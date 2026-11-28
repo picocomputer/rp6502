@@ -2,6 +2,10 @@
  * Copyright (c) 2026 Rumbledethumps
  *
  * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * The rest of an FPGA host's firmware, as the tests of its input drivers
+ * (tests/host/pocket/test_apf.c, tests/host/mister/test_hps.c) need it:
+ * they link core/hid's drivers with one host's input unit and nothing else.
  */
 
 #include "core/api/api.h"
@@ -60,16 +64,16 @@ void hid_set_leds(uint8_t leds)
     (void)leds;
 }
 
-static uint16_t apf_host_code_page = 437;
+static uint16_t hid_host_code_page = 437;
 
 uint16_t oem_get_code_page_run(void)
 {
-    return apf_host_code_page;
+    return hid_host_code_page;
 }
 
 bool oem_set_code_page_run(uint16_t cp)
 {
-    apf_host_code_page = cp;
+    hid_host_code_page = cp;
     return true;
 }
 
@@ -95,21 +99,21 @@ uint64_t host_clock_us(void)
 }
 
 /* The clock auto-repeat runs on, which the test moves. */
-uint64_t apf_host_ns;
+uint64_t hid_host_ns;
 
 uint64_t os_mono_ns(void)
 {
-    return apf_host_ns;
+    return hid_host_ns;
 }
 
 /* Ctrl-Alt-Delete, counted in place of breaking to the monitor. */
-int apf_host_chords;
+int hid_host_chords;
 
 bool proc_key_chord(uint8_t keycode, bool ctrl, bool alt)
 {
     if ((keycode != 0x4C && keycode != 0x63) || !ctrl || !alt)
         return false;
-    apf_host_chords++;
+    hid_host_chords++;
     return true;
 }
 

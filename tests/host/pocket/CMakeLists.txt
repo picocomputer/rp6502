@@ -21,7 +21,7 @@ rp6502_add_test(apf
         ${RP6502_SRC}/core/sys/config.c
         ${RP6502_SRC}/core/sys/timer.c
         ${RP6502_GEN}/layout_db.c ${RP6502_GEN}/unicode_oem.c
-        apf_host.c
+        ${RP6502_ROOT}/tests/host/fpga/hid_host.c
     INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_SRC}
         ${RP6502_GEN}
     DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN RP6502_EXFAT=0)

@@ -52,13 +52,18 @@ module emu
     /* UART115200 tells Main the core has a UART, so the OSD offers its
      * modes, and at what speed. FS1 is Load ROM, a file at ioctl index 1
      * with its save, S, mounted on SD slot 0. Status bit 0 is the OSD's
-     * reset, and Main raises it while it loads a core's boot ROMs. */
+     * reset, and Main raises it while it loads a core's boot ROMs. J names
+     * the joysticks' buttons from bit 4, the RIA's gamepad less C, Z and
+     * Home, by the names Main maps a controller's by, the SNES's positions
+     * (joymapping.cpp, map_joystick). It is J and not J1, which would
+     * give the keyboard to joystick 0 (user_io.cpp, joy_force). */
     `include "build_id.v"
     localparam CONF_STR = {
         "RP6502;UART115200;",
         "FS1,RP*,Load ROM;",
         "-;",
         "R[0],Reset;",
+        "J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;",
         "V,v", `BUILD_DATE
     };
 
@@ -71,6 +76,20 @@ module emu
     wire ioctl_download, ioctl_wr, ioctl_wait;
     wire [15:0] ioctl_index, ioctl_dout;
     wire [26:0] ioctl_addr;
+    /* Main's keyboard, mouse and joysticks. F12KEYMOD has the OSD open on
+     * Win+F12, so F12 alone is a key a program has. */
+    wire [10:0] ps2_key;
+    wire [24:0] ps2_mouse;
+    wire [15:0] ps2_mouse_ext;
+    wire [31:0] joystick_0, joystick_1, joystick_2, joystick_3;
+    wire [15:0] joystick_l_analog_0, joystick_l_analog_1;
+    wire [15:0] joystick_l_analog_2, joystick_l_analog_3;
+    wire [15:0] joystick_r_analog_0, joystick_r_analog_1;
+    wire [15:0] joystick_r_analog_2, joystick_r_analog_3;
+    wire [7:0] joystick_lt_analog_0, joystick_lt_analog_1;
+    wire [7:0] joystick_lt_analog_2, joystick_lt_analog_3;
+    wire [7:0] joystick_rt_analog_0, joystick_rt_analog_1;
+    wire [7:0] joystick_rt_analog_2, joystick_rt_analog_3;
     /* Main mounts the ROM's save, saves/RP6502/<rom>.sav, on SD slot 0
      * inside each Load ROM. Until the core has a filesystem it asks for no
      * block, so Main reads and writes none, and Main makes the file only
@@ -93,6 +112,29 @@ module emu
         .ioctl_addr(ioctl_addr),
         .ioctl_dout(ioctl_dout),
         .ioctl_wait(ioctl_wait),
+        .ps2_key(ps2_key),
+        .ps2_mouse(ps2_mouse),
+        .ps2_mouse_ext(ps2_mouse_ext),
+        .joystick_0(joystick_0),
+        .joystick_1(joystick_1),
+        .joystick_2(joystick_2),
+        .joystick_3(joystick_3),
+        .joystick_l_analog_0(joystick_l_analog_0),
+        .joystick_l_analog_1(joystick_l_analog_1),
+        .joystick_l_analog_2(joystick_l_analog_2),
+        .joystick_l_analog_3(joystick_l_analog_3),
+        .joystick_r_analog_0(joystick_r_analog_0),
+        .joystick_r_analog_1(joystick_r_analog_1),
+        .joystick_r_analog_2(joystick_r_analog_2),
+        .joystick_r_analog_3(joystick_r_analog_3),
+        .joystick_lt_analog_0(joystick_lt_analog_0),
+        .joystick_lt_analog_1(joystick_lt_analog_1),
+        .joystick_lt_analog_2(joystick_lt_analog_2),
+        .joystick_lt_analog_3(joystick_lt_analog_3),
+        .joystick_rt_analog_0(joystick_rt_analog_0),
+        .joystick_rt_analog_1(joystick_rt_analog_1),
+        .joystick_rt_analog_2(joystick_rt_analog_2),
+        .joystick_rt_analog_3(joystick_rt_analog_3),
         .img_mounted(),
         .img_readonly(),
         .img_size(),
@@ -168,6 +210,18 @@ module emu
         .ioctl_addr(ioctl_addr),
         .ioctl_dout(ioctl_dout),
         .mister_core_ioctl_wait(ioctl_wait),
+        .ps2_key(ps2_key),
+        .ps2_mouse(ps2_mouse),
+        .ps2_mouse_ext(ps2_mouse_ext),
+        .joystick({joystick_3, joystick_2, joystick_1, joystick_0}),
+        .joystick_l_analog({joystick_l_analog_3, joystick_l_analog_2,
+                            joystick_l_analog_1, joystick_l_analog_0}),
+        .joystick_r_analog({joystick_r_analog_3, joystick_r_analog_2,
+                            joystick_r_analog_1, joystick_r_analog_0}),
+        .joystick_trig({joystick_rt_analog_3, joystick_lt_analog_3,
+                        joystick_rt_analog_2, joystick_lt_analog_2,
+                        joystick_rt_analog_1, joystick_lt_analog_1,
+                        joystick_rt_analog_0, joystick_lt_analog_0}),
         .uart_rxd(UART_RXD),
         .mister_core_uart_txd(UART_TXD),
         .dram_a(SDRAM_A),

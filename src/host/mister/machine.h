@@ -9,7 +9,7 @@
 
 #include "host/fpga/sw/fpga_machine.h"
 
-/* No input driver mounts a HID slot yet. hid.c's arrays take one. */
-#define HID_MAX_SLOTS 1
+/* sw/hps.c mounts two HID slots, Main's keyboard and its mouse. */
+#define HID_MAX_SLOTS 2
 
 #endif /* _HOST_MACHINE_H_ */

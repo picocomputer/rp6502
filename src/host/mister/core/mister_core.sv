@@ -38,6 +38,14 @@
  * window, so the firmware runs the ROM again after a reset. It is the
  * download's end, a whole number of words, since Main pads an odd file
  * with a 0, and all ones for a ROM refused.
+ *
+ * Main's input, from hps_io, each taken into a register of clk_sys. A key
+ * is an event, ps2_key's toggle, so the keys queue, 16 deep, for the
+ * firmware to take one at each read, and one that finds the queue full
+ * is lost. The mouse's movements are kept as running sums that wrap, and
+ * the firmware takes what they moved since it last read them, so no
+ * movement is lost however slowly it reads; its buttons and the joysticks
+ * are what hps_io holds now.
  */
 
 module mister_core
@@ -62,6 +70,20 @@ module mister_core
     input logic [26:0] ioctl_addr,
     input logic [15:0] ioctl_dout,
     output logic mister_core_ioctl_wait,
+
+    /* hps_io's keyboard and mouse: ps2_key's set 2 code with bit 8 for
+     * E0, bit 9 for a key down and bit 10 toggling at each; ps2_mouse's
+     * three PS/2 bytes with bit 24 toggling at each, and ps2_mouse_ext's
+     * wheel in bits 7:0 and the buttons after the third in 15:8. */
+    input logic [10:0] ps2_key,
+    input logic [24:0] ps2_mouse,
+    input logic [15:0] ps2_mouse_ext,
+    /* hps_io's joystick_0 to _3, its left and right sticks, {Y, X}, and
+     * its triggers, {right, left}, player 0 the lowest. */
+    input logic [3:0][31:0] joystick,
+    input logic [3:0][15:0] joystick_l_analog,
+    input logic [3:0][15:0] joystick_r_analog,
+    input logic [3:0][15:0] joystick_trig,
 
     input logic uart_rxd,
     output logic mister_core_uart_txd,
@@ -322,6 +344,69 @@ module mister_core
             rtc_valid <= 1'b1;
         end
 
+    /* Main's input, taken into clk_sys's registers. */
+    logic [10:0] key_q;
+    logic [24:0] mouse_q;
+    logic [15:0] mouse_ext_q;
+    logic [3:0][31:0] joy_q;
+    logic [3:0][15:0] stick_l_q, stick_r_q, trig_q;
+    initial begin
+        key_q = '0;
+        mouse_q = '0;
+        mouse_ext_q = '0;
+    end
+    always_ff @(posedge clk_sys) begin
+        key_q <= ps2_key;
+        mouse_q <= ps2_mouse;
+        mouse_ext_q <= ps2_mouse_ext;
+        joy_q <= joystick;
+        stick_l_q <= joystick_l_analog;
+        stick_r_q <= joystick_r_analog;
+        trig_q <= joystick_trig;
+    end
+
+    /* The keys, a queue the firmware takes from with key_take, a read of
+     * PS2_KEY. hps_io's toggle powers up low. */
+    localparam int KEY_DEPTH = 16;
+    localparam int KEY_AW = $clog2(KEY_DEPTH);
+    logic [9:0] key_mem[KEY_DEPTH];
+    logic [KEY_AW:0] key_wp, key_rp;
+    logic key_t, key_valid, key_take;
+    initial {key_wp, key_rp, key_t} = '0;
+    always_comb key_valid = key_wp != key_rp;
+    always_ff @(posedge clk_sys) begin
+        key_t <= key_q[10];
+        if (key_q[10] != key_t
+                && key_wp - key_rp != (KEY_AW + 1)'(KEY_DEPTH)) begin
+            key_mem[key_wp[KEY_AW-1:0]] <= key_q[9:0];
+            key_wp <= key_wp + 1'd1;
+        end
+        if (key_take && key_valid)
+            key_rp <= key_rp + 1'd1;
+    end
+
+    /* The mouse's sums: X and Y are PS/2's nine bit counts, Y up, and the
+     * wheel ps2_mouse_ext's eight, up negative. */
+    logic mouse_t;
+    logic [15:0] mouse_x, mouse_y, mouse_w;
+    initial begin
+        mouse_t = 1'b0;
+        {mouse_x, mouse_y, mouse_w} = '0;
+    end
+    always_ff @(posedge clk_sys) begin
+        mouse_t <= mouse_q[24];
+        if (mouse_q[24] != mouse_t) begin
+            mouse_x <= mouse_x + {{7{mouse_q[4]}}, mouse_q[15:8]};
+            mouse_y <= mouse_y + {{7{mouse_q[5]}}, mouse_q[23:16]};
+            mouse_w <= mouse_w + {{8{mouse_ext_q[7]}}, mouse_ext_q[7:0]};
+        end
+    end
+
+    /* The buttons in HID's order: PS/2's left, right and middle, then the
+     * five Main puts in ps2_mouse_ext[12:8]. */
+    logic [7:0] mouse_buttons;
+    always_comb mouse_buttons = {mouse_ext_q[12:8], mouse_q[2:0]};
+
     /* The host window, sw/bridge.h, decoded by addr[17:16]. A read is
      * registered on its strobe. */
     logic [27:0] host_addr;
@@ -348,6 +433,12 @@ module mister_core
         .mister_uart_rx_data(uart_rx_data)
     );
 
+    /* Window 1 is what hps_io has from Main: below 0x40 the OSD, the
+     * clock, the keyboard and the mouse, and from 0x40 a player's three
+     * registers in each 16 bytes. */
+    always_comb key_take = host_stb && !host_we && host_addr[17:16] == 2'd1
+        && host_addr[6:2] == 5'd4;
+
     initial host_rdata = '0;
     always_ff @(posedge clk_sys)
         if (host_stb)
@@ -356,12 +447,26 @@ module mister_core
                     ? {23'd0, uart_rx_valid, uart_rx_data}
                     : {31'd0, uart_tx_room};
                 2'd1:
-                    case (host_addr[3:2])
-                        2'd0: host_rdata <= status;
-                        2'd1: host_rdata <= rtc_q[31:0];
-                        2'd2: host_rdata <= rtc_q[63:32];
-                        default: host_rdata <= {31'd0, rtc_valid};
-                    endcase
+                    if (host_addr[6])
+                        case (host_addr[3:2])
+                            2'd0: host_rdata <= joy_q[host_addr[5:4]];
+                            2'd1: host_rdata <= {stick_r_q[host_addr[5:4]],
+                                stick_l_q[host_addr[5:4]]};
+                            2'd2: host_rdata <= {16'd0, trig_q[host_addr[5:4]]};
+                            default: host_rdata <= '0;
+                        endcase
+                    else
+                        case (host_addr[5:2])
+                            4'd0: host_rdata <= status;
+                            4'd1: host_rdata <= rtc_q[31:0];
+                            4'd2: host_rdata <= rtc_q[63:32];
+                            4'd3: host_rdata <= {31'd0, rtc_valid};
+                            4'd4: host_rdata <= {21'd0, key_valid,
+                                key_mem[key_rp[KEY_AW-1:0]]};
+                            4'd5: host_rdata <= {mouse_y, mouse_x};
+                            4'd6: host_rdata <= {mouse_w, 8'd0, mouse_buttons};
+                            default: host_rdata <= '0;
+                        endcase
                 2'd2: host_rdata <= slot_size;
                 /* The register layout this bitstream shares with its
                  * firmware, at 0x80030000, read before any other. */
@@ -455,7 +560,8 @@ module mister_core
     always_comb unused_mister_core = ^{tx_data, tx_valid, rv_tx_data,
         rv_tx_valid, rv_halted, rx_taken, rv_exit_code, scanline,
         stage_rvalid, dram_cke, dram_dqm, sdram_ready, host_addr[27:18],
-        host_addr[15:4], host_addr[1:0], host_wdata[31:8], ioctl_index[15:8]};
+        host_addr[15:7], host_addr[1:0], host_wdata[31:8], ioctl_index[15:8],
+        mouse_q[7:6], mouse_q[3], mouse_ext_q[15:13]};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

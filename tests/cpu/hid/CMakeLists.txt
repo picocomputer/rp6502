@@ -25,6 +25,9 @@ rp6502_add_test(keymap
 rp6502_add_test(parse SOURCES test_parse.c ${RP6502_SRC}/core/hid/parse.c
     LIBS emu_core TIMEOUT 60)
 
+rp6502_add_test(ps2 SOURCES test_ps2.c ${RP6502_SRC}/core/hid/ps2.c
+    LIBS emu_core TIMEOUT 60)
+
 if(TARGET rp6502-emu)
     rp6502_add_script_test(NAME gamepad COMMAND gamepad.py)
     rp6502_add_script_test(NAME gamepad_bounds COMMAND gamepad.py)

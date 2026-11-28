@@ -15,8 +15,9 @@
  * has the same two numbers.
  *
  * The window is decoded by bits 17:16 of the address, as the Pocket's is:
- * 0 is the console's UART, 1 the OSD and the clock, 2 the ROM slot, and 3
- * the register layout version (VER_REG in mmio.h). */
+ * 0 is the console's UART, 1 what hps_io has from Main (the OSD, the clock,
+ * the keyboard, the mouse and the joysticks), 2 the ROM slot, and 3 the
+ * register layout version (VER_REG in mmio.h). */
 
 #ifndef _HOST_MISTER_SW_BRIDGE_H_
 #define _HOST_MISTER_SW_BRIDGE_H_
@@ -49,6 +50,37 @@
 #define RTC_TIME (*(volatile const uint32_t *)(uintptr_t)0x80010004u)
 #define RTC_DATE (*(volatile const uint32_t *)(uintptr_t)0x80010008u)
 #define RTC_VALID (*(volatile const uint32_t *)(uintptr_t)0x8001000Cu)
+
+/* The keyboard, hps_io's ps2_key: a key in PS/2 scan code set 2 each time
+ * one goes down or up, with no repeats (core/hid/ps2.h has the codes). A
+ * read of PS2_KEY takes the oldest of the 16 the core queues: bit 10 is
+ * set with the code in bits 8:0, PS2_E0 among them, and bit 9 set for a
+ * key that went down; with none waiting, bit 10 is clear and the rest is
+ * not a key. A Pause comes as a key down alone, never up. */
+#define PS2_KEY (*(volatile uint32_t *)(uintptr_t)0x80010010u)
+#define PS2_KEY_VALID 0x400u
+#define PS2_KEY_DOWN 0x200u
+
+/* The mouse, hps_io's ps2_mouse and ps2_mouse_ext, as running sums of
+ * every movement Main has sent, each 16 bits that wrap, so a read of
+ * neither loses nor takes anything. PS2_MOUSE_XY is {Y, X}, Y up
+ * positive, and PS2_MOUSE_WB is {wheel, 0, buttons}, the wheel up
+ * negative as PS/2 has it, and the buttons as they are now in HID's
+ * order: left, right, middle, then back and forward and the three
+ * after. */
+#define PS2_MOUSE_XY (*(volatile const uint32_t *)(uintptr_t)0x80010014u)
+#define PS2_MOUSE_WB (*(volatile const uint32_t *)(uintptr_t)0x80010018u)
+
+/* The joysticks, a player's three registers 16 bytes after the last's.
+ * JOY_BUTTONS is hps_io's joystick_n: right, left, down and up in bits 0
+ * to 3, then CONF_STR's J buttons from bit 4: A, B, X, Y, L, R, Select,
+ * Start, L2, R2, L3 and R3. JOY_STICKS is {right stick, left stick}, each
+ * {Y, X} of -128 to 127, Y down positive. JOY_TRIG is {0, right trigger,
+ * left trigger}, 0 to 255. All are 0 for a player Main has nothing for. */
+#define JOY_PLAYERS 4
+#define JOY_BUTTONS(n) (*(volatile const uint32_t *)(uintptr_t)(0x80010040u + (n) * 16u))
+#define JOY_STICKS(n) (*(volatile const uint32_t *)(uintptr_t)(0x80010044u + (n) * 16u))
+#define JOY_TRIG(n) (*(volatile const uint32_t *)(uintptr_t)(0x80010048u + (n) * 16u))
 
 /* ROM_SIZE is the size of the ROM in the slot, from the end of the last
  * Load ROM: 0 for none, and past ROM_MAX for one too large, which the

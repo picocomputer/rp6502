@@ -40,6 +40,7 @@
 #include "host/fpga/sw/proc.h"
 #include "host/fpga/sw/cfg.h"
 #include "host/fpga/sw/fab.h"
+#include "sw/hps.h"
 #include "sw/uart.h"
 #include "host/fpga/sw/log.h"
 #include "host/fpga/sw/ria.h"
@@ -96,7 +97,7 @@
     MODE0_DRIVER, FONT_DRIVER, CANVAS_DRIVER,           \
     VGA_FABRIC_DRIVER,                                  \
     LAYOUT_DRIVER, KEYBOARD_DRIVER,                     \
-    KEYMAP_DRIVER,                                      \
+    HPS_DRIVER, KEYMAP_DRIVER,                          \
     CLIP_DRIVER, TYPED_DRIVER,                          \
     MOUSE_DRIVER, GAMEPAD_DRIVER, TABLET_DRIVER,        \
     VTERM_MOUSE_DRIVER,                                 \

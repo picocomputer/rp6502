@@ -7,8 +7,8 @@
  * handshake as tb_hps.sv, and the first 32 MB of a MiSTer SDRAM board as
  * sdram_model.sv: COL_W 9, no extended mode register, eight refreshes
  * before the mode register, CKE tied high and DQMH and DQML on A12 and
- * A11. The test is the ARM, the OSD's status and the far end of the
- * UART.
+ * A11. The test is the ARM, the OSD's status, hps_io's keyboard, mouse
+ * and joysticks, and the far end of the UART.
  */
 
 module tb_mister (
@@ -23,6 +23,14 @@ module tb_mister (
     input logic reset,
     input logic [31:0] status,
     input logic [64:0] rtc,
+
+    input logic [10:0] ps2_key,
+    input logic [24:0] ps2_mouse,
+    input logic [15:0] ps2_mouse_ext,
+    input logic [3:0][31:0] joystick,
+    input logic [3:0][15:0] joystick_l_analog,
+    input logic [3:0][15:0] joystick_r_analog,
+    input logic [3:0][15:0] joystick_trig,
 
     input logic [31:0] gp_out,
     output logic tb_mister_ack,
@@ -79,6 +87,13 @@ module tb_mister (
         .ioctl_addr(addr),
         .ioctl_dout(dout),
         .mister_core_ioctl_wait(ioctl_wait),
+        .ps2_key(ps2_key),
+        .ps2_mouse(ps2_mouse),
+        .ps2_mouse_ext(ps2_mouse_ext),
+        .joystick(joystick),
+        .joystick_l_analog(joystick_l_analog),
+        .joystick_r_analog(joystick_r_analog),
+        .joystick_trig(joystick_trig),
         .uart_rxd(uart_rxd),
         .mister_core_uart_txd(tb_mister_uart_txd),
         .dram_a(a),

@@ -20,6 +20,8 @@
 
 #include "host/host.h"
 
+#include "tb_asm.h"
+#include "tb_rom.h"
 #include "tb_snap.h"
 #include "tb_stage.h"
 #include "utest.h"
@@ -359,6 +361,14 @@ static void power_on(int lat)
     dut->uart_rxd = 1;
     for (int i = 0; i < 3; i++)
         dut->rtc[i] = 0;
+    dut->ps2_key = 0;
+    dut->ps2_mouse = 0;
+    dut->ps2_mouse_ext = 0;
+    for (int i = 0; i < 4; i++)
+        dut->joystick[i] = 0;
+    dut->joystick_l_analog = 0;
+    dut->joystick_r_analog = 0;
+    dut->joystick_trig = 0;
     for (int i = 0; i < 32; i++)
         tick();
     dut->pll_locked = 1;
@@ -866,6 +876,159 @@ UTEST(mister, a_rom_too_large_is_refused)
     ASSERT_TRUE(load_rom(rom, 0, LOAD_ROM | 0x40u).ended);
     ASSERT_EQ(rom_size(), (uint32_t)rom.size() + 1);
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
+}
+
+/* Main's input, as hps_io gives it: a program that maps the keyboard's,
+ * the mouse's and the gamepads' blocks into XRAM, and then waits. */
+#define AT_KEYS 0xFE00u
+#define AT_MOUSE 0xFE40u
+#define AT_PADS 0xFF00u
+
+static std::vector<uint8_t> input_mapper()
+{
+    tb_asm p;
+    p.xreg(0, 0, 0, AT_KEYS);
+    p.xreg(0, 0, 1, AT_MOUSE);
+    p.xreg(0, 0, 2, AT_PADS);
+    p.jmp(p.here());
+    return tb_rom_image(TB_ORG, p.b);
+}
+
+static uint8_t xram_at(uint16_t a)
+{
+    auto *r = dut->rootp;
+    size_t w = a >> 2;
+    switch (a & 3)
+    {
+    case 0: return r->tb_mister__DOT__core__DOT__machine__DOT__xram__DOT__mem0[w];
+    case 1: return r->tb_mister__DOT__core__DOT__machine__DOT__xram__DOT__mem1[w];
+    case 2: return r->tb_mister__DOT__core__DOT__machine__DOT__xram__DOT__mem2[w];
+    default: return r->tb_mister__DOT__core__DOT__machine__DOT__xram__DOT__mem3[w];
+    }
+}
+
+static bool key_bit(uint8_t usage)
+{
+    return xram_at((uint16_t)(AT_KEYS + (usage >> 3))) >> (usage & 7) & 1;
+}
+
+/* Runs until what holds, a frame at most, so the firmware has polled. */
+template <typename F> static bool until(F what, long limit = 840000)
+{
+    while (limit > 0)
+    {
+        if (what())
+            return true;
+        cycles(1000);
+        limit -= 1000;
+    }
+    return what();
+}
+
+/* ps2_key as hps_io sets it at the end of a key's command: bit 10 toggled,
+ * bit 9 for down, bit 8 for E0. It holds for two clocks, as the next
+ * command could change it no sooner. */
+static void ps2_key(uint16_t code, bool down)
+{
+    uint16_t t = (uint16_t)(~dut->ps2_key & 0x400u);
+    dut->ps2_key = (uint16_t)(t | (down ? 0x200u : 0) | code);
+    cycles(2);
+}
+
+/* ps2_mouse as hps_io sets it at the end of a mouse's command: the three
+ * PS/2 bytes, bit 24 toggled. dx and dy are nine bits, Y up. */
+static void ps2_mouse(uint8_t buttons, int dx, int dy)
+{
+    uint32_t t = ~dut->ps2_mouse & (1u << 24);
+    uint32_t status = 0x08u | (buttons & 7u) | (dx < 0 ? 0x10u : 0)
+                      | (dy < 0 ? 0x20u : 0);
+    dut->ps2_mouse = t | (uint32_t)(dy & 0xFF) << 16 | (uint32_t)(dx & 0xFF) << 8
+                     | status;
+    cycles(2);
+}
+
+/* Keys, mouse and joysticks from hps_io's ports reach the XRAM blocks:
+ * through mister_core's registers and its key queue, sw/hps.c and the HID
+ * drivers. Keys that come faster than the firmware reads them wait in the
+ * queue, so a key that went down and up between two reads still did. */
+UTEST(mister, hps_io_input_reaches_xram)
+{
+    ASSERT_TRUE(booted(utest_result));
+    ASSERT_TRUE(load_rom(input_mapper()).ended);
+    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }, 20 * 840000L));
+    auto *r = dut->rootp;
+
+    ps2_key(0x1C, true); /* A */
+    ASSERT_TRUE(until([] { return key_bit(0x04); }));
+    ASSERT_EQ(xram_at(AT_KEYS) & 1, 0);
+    ps2_key(0x100 | 0x74, true); /* E0 74, right */
+    ASSERT_TRUE(until([] { return key_bit(0x4F); }));
+    ASSERT_FALSE(key_bit(0x5E)); /* not the keypad's 6 */
+    ps2_key(0x1C, false);
+    ps2_key(0x100 | 0x74, false);
+    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }));
+    ASSERT_FALSE(key_bit(0x04));
+    ASSERT_FALSE(key_bit(0x4F));
+
+    /* B down and up, then C down, before the firmware can read one. */
+    ps2_key(0x32, true);
+    ps2_key(0x32, false);
+    ps2_key(0x21, true);
+    ASSERT_EQ((r->tb_mister__DOT__core__DOT__key_wp
+               - r->tb_mister__DOT__core__DOT__key_rp) & 0x1F, 3u);
+    ASSERT_TRUE(until([] { return key_bit(0x06); }));
+    ASSERT_FALSE(key_bit(0x05));
+    ps2_key(0x21, false);
+    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }));
+    ASSERT_EQ(r->tb_mister__DOT__core__DOT__key_wp,
+              r->tb_mister__DOT__core__DOT__key_rp);
+
+    /* The mouse: right 0x40 with the left button, then left 2, a count
+     * of the block for each two; up 0x20; then from ps2_mouse_ext the
+     * fourth button and a notch of the wheel away from the user, which
+     * PS/2 counts -1 and HID +1. */
+    uint8_t x0 = xram_at(AT_MOUSE + 1), y0 = xram_at(AT_MOUSE + 2);
+    ps2_mouse(0x01, 0x40, 0);
+    ASSERT_TRUE(until([&] { return xram_at(AT_MOUSE + 1) == (uint8_t)(x0 + 0x20); }));
+    ASSERT_EQ(xram_at(AT_MOUSE), 0x01);
+    ps2_mouse(0x01, -2, 0x20);
+    ASSERT_TRUE(until([&] { return xram_at(AT_MOUSE + 2) == (uint8_t)(y0 - 0x10); }));
+    ASSERT_EQ(xram_at(AT_MOUSE + 1), (uint8_t)(x0 + 0x1F));
+    uint8_t w0 = xram_at(AT_MOUSE + 3);
+    dut->ps2_mouse_ext = 0x0100 | 0xFF;
+    ps2_mouse(0x00, 0, 0);
+    ASSERT_TRUE(until([&] { return xram_at(AT_MOUSE + 3) == (uint8_t)(w0 + 1); }));
+    ASSERT_EQ(xram_at(AT_MOUSE), 0x08);
+
+    /* Player 1 holds down with A, its left stick up and right and its
+     * left trigger most of the way; player 2 holds B. Player 3 has sent
+     * nothing, so is no controller. */
+    dut->joystick[0] = (1u << 2) | (1u << 4);
+    dut->joystick_l_analog = 0x817Fu;
+    dut->joystick_trig = 0x40C0u;
+    dut->joystick[1] = 1u << 5;
+    ASSERT_TRUE(until([] {
+        return xram_at(AT_PADS + 2) == 0x01 && xram_at(AT_PADS + 12) == 0x02;
+    }));
+    ASSERT_EQ(xram_at(AT_PADS), 0x80u | 0x20u | 0x02u); /* eastern, down */
+    ASSERT_EQ((int8_t)xram_at(AT_PADS + 4), 127);
+    ASSERT_EQ((int8_t)xram_at(AT_PADS + 5), -127);
+    ASSERT_EQ(xram_at(AT_PADS + 8), 0xC0);
+    ASSERT_EQ(xram_at(AT_PADS + 9), 0x40);
+    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u | 0x20u);
+    ASSERT_EQ(xram_at(AT_PADS + 12), 0x02);
+    for (int i = 0; i < 10; i++)
+        ASSERT_EQ(xram_at((uint16_t)(AT_PADS + 20 + i)), 0);
+
+    dut->joystick[0] = 0;
+    dut->joystick[1] = 0;
+    dut->joystick_l_analog = 0;
+    dut->joystick_trig = 0;
+    ASSERT_TRUE(until([] {
+        return xram_at(AT_PADS + 2) == 0 && xram_at(AT_PADS + 12) == 0;
+    }));
+    ASSERT_EQ(xram_at(AT_PADS), 0x80u | 0x20u);
+    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u | 0x20u);
 }
 
 UTEST_STATE();
