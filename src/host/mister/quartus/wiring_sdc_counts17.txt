@@ -7,9 +7,12 @@
 # from one fit to the next. An RTL change that should move a count changes
 # it here.
 #
-# These are the Pocket's counts, which the MiSTer's machine should match;
-# the core's first fit confirms them or replaces them.
+# These are Quartus 17.0.2's counts for this core. Synthesis retimes some of
+# the machine's registers (the pc_OTERM registers in cpu, for one), and
+# how many it makes differs with the version and the project, so each
+# version keeps its own file, and neither matches the Pocket's. Every
+# register counted lies inside the machine's cpu, via, regs or xram.
 64 *xram:xram|xram_f_rdata[*] *xram:xram|xram_s_rdata[*]
-148 *cpu:*
-195 *via:*
+224 *cpu:*
+197 *via:*
 2580 *regs:*

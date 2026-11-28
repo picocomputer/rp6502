@@ -155,7 +155,7 @@ foreach(v 17 25)
         MAX_M10K 553 MAX_REGISTERS 50000
         ROOT ${dir}
         DRC_BASELINE ${baseline}
-        COUNTS ${CMAKE_CURRENT_LIST_DIR}/quartus/wiring_sdc_counts.txt
+        COUNTS ${CMAKE_CURRENT_LIST_DIR}/quartus/wiring_sdc_counts${v}.txt
         IGNORED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_ignored.txt
         ACCEPTED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_filters.txt
         CORNERS ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_corners.txt

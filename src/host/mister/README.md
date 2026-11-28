@@ -139,9 +139,9 @@ The gates read these, in `quartus/`:
   `rbf17` and `rbf25` wait for theirs; the target `q17/fit.stamp` or
   `q25/fit.stamp` runs the fit and the Design Assistant without the
   gates, and leaves `output_files/RP6502.drc.rpt` to seed it from.
-- `wiring_sdc_counts.txt`: the registers each collection in
-  `src/core/sys/wiring.sdc` matches, the Pocket's until the core's first
-  fit confirms them.
+- `wiring_sdc_counts17.txt`, `wiring_sdc_counts25.txt`: the registers
+  each collection in `src/core/sys/wiring.sdc` matches, per version, since
+  synthesis retimes a different number of the machine's registers.
 - `sys_ignored.txt`: the assignments of `sys/` Quartus leaves unapplied.
 - `sys_corners.txt`: the clocks of `sys/` judged at one corner, as
   MiSTer's own builds judge every clock.
