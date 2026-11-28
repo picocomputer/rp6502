@@ -120,7 +120,7 @@ section totals drifted by:
         /tmp/before.elf build/ria-w/rp6502-ria-w.elf
 
 It exits non-zero when anything moved, so it also works as a gate in a
-script. The soft CPU's image is `build/rtl/assets/sw.elf` with
+script. The soft CPU's image is `build/rtl/assets/<host>/sw.elf` with
 `--nm riscv64-unknown-elf-nm`.
 
 To build the emulator, select Folder:sokol and Configure:Debug or

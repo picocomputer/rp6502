@@ -23,7 +23,7 @@ if {[get_collection_size [get_ports -nowarn {dram_clk}]] > 0} {
     set_input_delay  -clock dram_clk_pin -max  6.0 [get_ports {dram_dq[*]}]
     set_input_delay  -clock dram_clk_pin -min  2.5 [get_ports {dram_dq[*]}]
 
-    # pocket_sdram's dq_cap takes dram_dq on every falling edge of
+    # fpga_sdram's dq_cap takes dram_dq on every falling edge of
     # clk_sys, and nothing else is fed by the pins. The falling edge of
     # clk_sys is the rising edge of dram_clk, so a word that one
     # dram_clk_pin edge launches is latched on the next, a full period
@@ -37,7 +37,7 @@ if {[get_collection_size [get_ports -nowarn {dram_clk}]] > 0} {
     # word must not change until 1 ps after its own launch. The chip
     # holds it 2.5 ns, the minimum input delay.
     set_multicycle_path -setup -from [get_ports {dram_dq[*]}] \
-        -to [get_registers {*pocket_sdram*dq_cap*}] 2
+        -to [get_registers {*fpga_sdram*dq_cap*}] 2
 }
 
 # pocket_fifo passes its read and write pointers between clocks in gray

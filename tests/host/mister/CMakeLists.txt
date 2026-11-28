@@ -10,8 +10,8 @@ rp6502_add_module_test(mvideo SPLIT
     ARGS ${MISTER_TB}/mvideo.vlt
     TIMEOUT 300)
 
-# The tree's SDC files name only what the MiSTer RTL has. wiring.sdc is
-# checked too, though files.qip leaves it out until the machine joins.
+# The tree's SDC files, the core's and the machine's wiring.sdc, name only
+# what the MiSTer RTL has.
 rp6502_mister_rtl(MISTER_RTL)
 set(MISTER_GATE_RTL --rtl ${RP6502_MISTER_TREE}/RP6502.sv)
 foreach(src ${MISTER_RTL})
@@ -34,4 +34,32 @@ if(MISTER_SYS)
         COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/mister/gen/sys_sdc_gate.py
             --sdc ${MISTER_SYS}/sys_top.sdc ${MISTER_GATE_RTL})
     set_tests_properties(sys_sdc_names PROPERTIES LABELS "gate;host.mister")
+endif()
+
+# Every static and global of the MiSTer firmware's units is in a row of its
+# unit's savestate table, and every table that saves state is in the
+# MiSTer's driver list, as on the Pocket, so the savestates to come find
+# nothing left out. src/host/fpga/sw.cmake writes sw_units_mister.json.
+if(RP6502_SOFT_CPU)
+    add_test(NAME sst_inventory_mister
+        COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tests/sst_inventory.py
+            ${CMAKE_BINARY_DIR}/sw_units_mister.json ${RP6502_SRC} sw_units/)
+    set_tests_properties(sst_inventory_mister PROPERTIES
+        LABELS "gate;host.mister")
+endif()
+
+# mister_core with the MiSTer firmware, boot.rom, sent through a model of
+# sys_top's handshake and hps_io's download, into the SDRAM board's
+# geometry. How the snapshots work is in tests/bench/tb_snap.h.
+if(RP6502_SOFT_CPU)
+    rp6502_add_machine_test(mister FIRMWARE HOST mister SPLIT SAVABLE
+        TOP tb_mister
+        RTL ${RP6502_ASSETS}/mister_version_pkg.sv
+            ${RP6502_FPGA_RTL}
+            ${RP6502_MISTER_CORE}/mister_uart.sv
+            ${RP6502_MISTER_CORE}/mister_video.sv
+            ${RP6502_MISTER_CORE}/mister_core.sv
+            ${RP6502_FPGA_TB}/sdram_model.sv
+            ${MISTER_TB}/tb_hps.sv ${MISTER_TB}/tb_mister.sv
+        TIMEOUT 1200)
 endif()

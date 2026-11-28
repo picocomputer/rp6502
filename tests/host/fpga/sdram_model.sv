@@ -3,8 +3,9 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * This module is a behavioral model of the Pocket's SDRAM, an
- * AS4C32M16MSA-6BIN, which is a 512 Mbit x16 SDR part. The part is from
+ * This module is a behavioral model of an FPGA host's SDRAM, a x16 SDR
+ * part with four banks of 8192 rows: by default the Pocket's, an
+ * AS4C32M16MSA-6BIN, which is a 512 Mbit mobile part. The part is from
  * Analogue's docs,
  * https://www.analogue.co/developer/docs/openfpga/external-hardware, and
  * its behaviour from Alliance's datasheet,
@@ -16,6 +17,19 @@
  *   tRP   18 ns    1 clk      tRAS max 100 us  5040 clk
  *   tRC   60 ns    4 clk      tRFC      80 ns     5 clk
  *   tDPL   2 tCK   2 clk      tXSR      80 ns     5 clk
+ *
+ * A MiSTer SDRAM board's first 32 MB is COL_W 9 and EMRS 0: a standard
+ * part such as Winbond's W9825G6KH-6, which is no slower at any of
+ * these, has no extended mode register and asks for eight refreshes
+ * before its mode register (MIN_INIT_REF). Its board ties CKE high and
+ * wires DQMH and DQML to A12 and A11, so a bench gives the model those.
+ *
+ * The W9825G6KH's datasheet asks for DQM held high through the 200 us
+ * pause after power-up, which ends with the first command, and both
+ * ask for 8192 refreshes every 64 ms. The model is fatal when DQM is
+ * low in the pause, and when the chip goes REF_GAP clocks awake with
+ * no refresh: nine intervals of 393 clocks, 7.8 us, which allows the
+ * eight a controller may owe.
  *
  * clk is the chip's own clock. On the Pocket it is the controller's
  * clock inverted, so a bench gives the model its clock inverted, and
@@ -33,7 +47,16 @@
  * edge, 9.9 ns, and the chip is off the bus by then.
  */
 
-module sdram_model (
+module sdram_model #(
+    /* The column width, which sets the size: 1 << (15 + COL_W) words. */
+    parameter int COL_W = 10,
+    /* 1: a mobile part's extended mode register, which an ACT needs
+     * written first. 0: none, and a mode write to BA = 2'b10 is fatal. */
+    parameter bit EMRS = 1'b1,
+    /* The refreshes the part asks for between the PRECHARGE ALL and the
+     * MODE REGISTER SET. */
+    parameter int MIN_INIT_REF = 2
+) (
     input logic clk,
     input logic rst_n,
     input logic cke,
@@ -52,13 +75,15 @@ module sdram_model (
     output logic [31:0] sdram_model_sref_clocks
 );
 
-    logic [15:0] mem[1 << 25] /*verilator public_flat_rw*/;
+    localparam int REF_GAP = 9 * 393;
+
+    logic [15:0] mem[1 << (15 + COL_W)] /*verilator public_flat_rw*/;
 
     logic [12:0] row[4];
     logic row_open[4];
 
     logic saw_pall;
-    logic [1:0] saw_ref;
+    logic [3:0] saw_ref;
     logic saw_mrs;
     logic saw_emrs;
 
@@ -109,7 +134,9 @@ module sdram_model (
             saw_ref <= '0;
             saw_mrs <= 1'b0;
             saw_emrs <= 1'b0;
-            pasr <= 3'b110; /* one sixteenth: the least it can be */
+            /* one sixteenth: the least it can be; a part with no
+             * extended mode register refreshes all of itself. */
+            pasr <= EMRS ? 3'b110 : 3'b000;
             for (int b = 0; b < 4; b++)
                 bank_lost[b] <= 1'b0;
             since_ref <= 100;
@@ -143,6 +170,10 @@ module sdram_model (
 
             if (dq_oe && (rd_v0 || rd_v1))
                 $fatal(1, "sdram_model: DQ driven against read data");
+            if (!saw_pall && cmd == 3'b111 && dqm != 2'b11)
+                $fatal(1, "sdram_model: DQM low in the power-up pause");
+            if (saw_mrs && !in_sref && since_ref > REF_GAP)
+                $fatal(1, "sdram_model: no refresh in %0d clocks", since_ref);
 
             if (in_sref) begin
                 sdram_model_sref_clocks <= sdram_model_sref_clocks + 32'd1;
@@ -209,12 +240,14 @@ module sdram_model (
                         if (since_pre[b] < 1)
                             $fatal(1, "sdram_model: tRP violated before refresh");
                     since_ref <= 0;
-                    if (saw_ref != 2'd3)
-                        saw_ref <= saw_ref + 2'd1;
+                    if (saw_ref != 4'd15)
+                        saw_ref <= saw_ref + 4'd1;
                     sdram_model_refreshes <= sdram_model_refreshes + 32'd1;
                 end
                 3'b000:
                 if (ba == 2'b10) begin
+                    if (!EMRS)
+                        $fatal(1, "sdram_model: no extended mode register");
                     if (a[11:8] != 4'b0000)
                         $fatal(1, "sdram_model: EMRS reserved bits set, %b", a);
                     if (a[7:5] == 3'b101 || a[7:5] == 3'b110 || a[7:5] == 3'b111)
@@ -224,8 +257,9 @@ module sdram_model (
                     pasr <= a[2:0];
                     saw_emrs <= 1'b1;
                 end else begin
-                    if (saw_ref < 2'd2)
-                        $fatal(1, "sdram_model: MRS before two refreshes");
+                    if (saw_ref < 4'(MIN_INIT_REF))
+                        $fatal(1, "sdram_model: MRS after %0d refreshes, not %0d",
+                               saw_ref, MIN_INIT_REF);
                     if (a != 13'b000_0_00_010_0_000)
                         $fatal(1, "sdram_model: unexpected mode %b", a);
                     saw_mrs <= 1'b1;
@@ -233,7 +267,7 @@ module sdram_model (
                 3'b011: begin  /* ACTIVE */
                     if (!saw_mrs)
                         $fatal(1, "sdram_model: ACT before init");
-                    if (!saw_emrs)
+                    if (EMRS && !saw_emrs)
                         $fatal(1, "sdram_model: ACT before EMRS");
                     if (bank_lost[ba])
                         $fatal(1, "sdram_model: bank %0d went unrefreshed while asleep, PASR %b", ba, pasr);
@@ -258,7 +292,9 @@ module sdram_model (
                         $fatal(1, "sdram_model: tRCD violated on read");
                     if (dqm != 2'b00)
                         $fatal(1, "sdram_model: a masked read");
-                    rd_p0 <= mem[{ba, row[ba], a[9:0]}];
+                    if (10'(a[9:0] >> COL_W) != '0)
+                        $fatal(1, "sdram_model: a column past COL_W, %b", a);
+                    rd_p0 <= mem[{ba, row[ba], a[COL_W-1:0]}];
                     rd_v0 <= 1'b1;
                     if (a[10]) begin
                         row_open[ba] <= 1'b0;
@@ -272,10 +308,12 @@ module sdram_model (
                         $fatal(1, "sdram_model: tRCD violated on write");
                     if (!dq_oe)
                         $fatal(1, "sdram_model: write with dq released");
+                    if (10'(a[9:0] >> COL_W) != '0)
+                        $fatal(1, "sdram_model: a column past COL_W, %b", a);
                     if (!dqm[0])
-                        mem[{ba, row[ba], a[9:0]}][7:0] <= dq_in[7:0];
+                        mem[{ba, row[ba], a[COL_W-1:0]}][7:0] <= dq_in[7:0];
                     if (!dqm[1])
-                        mem[{ba, row[ba], a[9:0]}][15:8] <= dq_in[15:8];
+                        mem[{ba, row[ba], a[COL_W-1:0]}][15:8] <= dq_in[15:8];
                     since_wr[ba] <= 0;
                     if (a[10]) begin
                         row_open[ba] <= 1'b0;

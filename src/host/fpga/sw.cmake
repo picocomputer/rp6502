@@ -5,17 +5,24 @@ include(${RP6502_SRC}/core/log.cmake)
 rp6502_gen_c()
 rp6502_gen_assets()
 
-# rp6502_fpga_sw(DIR <host dir> SOURCES <host .c> DEPENDS <generated headers>)
+# rp6502_fpga_sw(HOST <host> DIR <host dir> SOURCES <host .c>
+#                DEPENDS <generated headers>)
 # builds the soft CPU's firmware from src/host/fpga/sw, core and a host's own
 # units.
+#  - HOST names the host in lower case. Every host's firmware can be in one
+#    build tree: its sw.elf, sw.bin and rp6502_version.h are in
+#    ${RP6502_ASSETS}/<host>/.
 #  - DIR is the first -I, where the host's machine.h, drivers.h and
-#    fpga_host.h are found by bare name.
+#    fpga_host.h are found by bare name. The host's own assets directory
+#    comes next.
 #  - The image is linked by src/host/fpga/sw/link.ld.
 #  - RP6502_SW_LOG, when set, replaces sw/log.c.
-#  - It sets SW_BIN and RP6502_SOFT_CPU in the caller's scope, makes the
-#    target sw_bin and writes ${CMAKE_BINARY_DIR}/sw_units.json.
+#  - It sets SW_BIN_<HOST> and RP6502_SOFT_CPU in the caller's scope, makes
+#    the target sw_bin_<host>, which the default build builds, and writes
+#    ${CMAKE_BINARY_DIR}/sw_units_<host>.json.
 function(rp6502_fpga_sw)
-    cmake_parse_arguments(PARSE_ARGV 0 F "" "DIR" "SOURCES;DEPENDS")
+    cmake_parse_arguments(PARSE_ARGV 0 F "" "HOST;DIR" "SOURCES;DEPENDS")
+    string(TOUPPER ${F_HOST} _HOST)
     find_program(RISCV_GCC riscv64-unknown-elf-gcc)
     find_program(RISCV_OBJCOPY riscv64-unknown-elf-objcopy)
     if(NOT RISCV_GCC OR NOT RISCV_OBJCOPY)
@@ -29,7 +36,9 @@ function(rp6502_fpga_sw)
     if(NOT _log)
         set(_log ${_sw}/log.c)
     endif()
-    set(SW_BIN ${RP6502_ASSETS}/sw.bin)
+    set(_out ${RP6502_ASSETS}/${F_HOST})
+    set(SW_BIN ${_out}/sw.bin)
+    file(MAKE_DIRECTORY ${_out})
     file(GLOB_RECURSE SW_HEADERS CONFIGURE_DEPENDS
         ${RP6502_SRC}/core/*.h
         ${RP6502_SRC}/core/def/*.def
@@ -116,9 +125,11 @@ function(rp6502_fpga_sw)
         ${RP6502_SRC}/core/term/draw.c
         ${RP6502_SRC}/core/sys/version.c
         ${_sw}/oem.c)
-    # The host's units come before the shared ones. The order steers LTO's
-    # inlining, and this one makes the smaller image.
-    set(SW_SOURCES ${_sw}/crt0.S ${_sw}/ver.c ${F_SOURCES} ${_shared})
+    # The start loop, then the host's units, then the process glue and the
+    # rest of the shared ones. The order steers LTO's inlining, and this one
+    # makes the smaller image.
+    set(SW_SOURCES ${_sw}/crt0.S ${_sw}/ver.c ${_sw}/fpga_main.c ${F_SOURCES}
+        ${_sw}/proc.c ${_shared})
     rp6502_log_flags(SW_LOG_FLAGS)
     # AUD_NATIVE_RATE is the 48 kHz the fabric mixes at, which pcm_step
     # divides by.
@@ -129,6 +140,7 @@ function(rp6502_fpga_sw)
         -ffunction-sections -fdata-sections -flto=auto
         -Werror=implicit-function-declaration
         -I ${F_DIR}
+        -I ${_out}
         -I ${RP6502_SRC}
         -I ${RP6502_GEN}
         -I ${RP6502_ASSETS}
@@ -140,7 +152,7 @@ function(rp6502_fpga_sw)
     # The firmware's version, for XTVERSION, is stamped as it is built.
     add_custom_command(OUTPUT ${SW_BIN}
         COMMAND ${CMAKE_COMMAND}
-            -DOUTPUT=${RP6502_ASSETS}/rp6502_version.h
+            -DOUTPUT=${_out}/rp6502_version.h
             -DSTAMP_SCRIPT=${RP6502_STAMP_SCRIPT}
             "-DSTAMP_VERSION=${RP6502_VERSION_VALUE}"
             "-DSTAMP_CI=${RP6502_CI_VALUE}"
@@ -149,21 +161,22 @@ function(rp6502_fpga_sw)
         COMMAND ${RISCV_GCC} ${SW_CFLAGS}
             -nostartfiles -Wl,--gc-sections
             -T ${_sw}/link.ld
-            -o ${RP6502_ASSETS}/sw.elf
+            -o ${_out}/sw.elf
             ${SW_SOURCES}
-        COMMAND ${RISCV_OBJCOPY} -O binary ${RP6502_ASSETS}/sw.elf ${SW_BIN}
+        COMMAND ${RISCV_OBJCOPY} -O binary ${_out}/sw.elf ${SW_BIN}
         DEPENDS ${SW_SOURCES} ${SW_HEADERS} ${_sw}/link.ld
             ${RP6502_GEN}/rsmp_half.h
             ${RP6502_GEN}/mode6_shapes.h
             ${F_DEPENDS}
-        COMMENT "Cross-compiling the soft CPU firmware"
+        COMMENT "Cross-compiling the ${F_HOST} soft CPU firmware"
         VERBATIM)
-    add_custom_target(sw_bin DEPENDS ${SW_BIN})
+    add_custom_target(sw_bin_${F_HOST} ALL DEPENDS ${SW_BIN})
 
     # One command builds the whole firmware, so compile_commands.json has no
-    # entry for each of its units. sw_units.json gives each one in that form,
-    # for tests/sst_inventory.py, which builds every unit again. sw/log.c is
-    # among them even where a test build links its own log in its place.
+    # entry for each of its units. sw_units_<host>.json gives each one in that
+    # form, for tests/sst_inventory.py, which builds every unit again.
+    # sw/log.c is among them even where a test build links its own log in its
+    # place.
     set(SW_UNITS ${SW_SOURCES} ${_sw}/log.c)
     list(REMOVE_DUPLICATES SW_UNITS)
     set(_entries "")
@@ -182,8 +195,8 @@ function(rp6502_fpga_sw)
             "\"arguments\": [${_args}\"-o\", \"sw_units/unit.o\"]},\n")
     endforeach()
     string(REGEX REPLACE ",\n$" "\n" _entries "${_entries}")
-    file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/sw_units.json
+    file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/sw_units_${F_HOST}.json
         CONTENT "[\n${_entries}]\n")
-    set(SW_BIN ${SW_BIN} PARENT_SCOPE)
+    set(SW_BIN_${_HOST} ${SW_BIN} PARENT_SCOPE)
     set(RP6502_SOFT_CPU ON PARENT_SCOPE)
 endfunction()

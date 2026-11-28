@@ -1,7 +1,14 @@
 include_guard(GLOBAL)
 
+include(${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga.cmake)
+
 set(RP6502_MISTER_CORE ${CMAKE_CURRENT_LIST_DIR}/core)
 set(RP6502_MISTER_TREE ${CMAKE_CURRENT_LIST_DIR}/tree)
+
+# gen/version.py joins core's generators before rtl.cmake makes the
+# packages, so its header and its package are made with theirs.
+include(${RP6502_SRC}/core/gen.cmake)
+rp6502_add_generator(${CMAKE_CURRENT_LIST_DIR}/gen/version.py)
 
 set(RP6502_MISTER_SYS_REPO "" CACHE PATH
     "A Template_MiSTer clone holding the commit in src/host/mister/sys.pin")
@@ -10,15 +17,17 @@ set(RP6502_MISTER_SYS_REPO "" CACHE PATH
 #
 # Sets <out> to the RTL the MiSTer tree copies into its flat rtl/ folder,
 # in the order files.qip lists it: the machine, the soft CPU's hazard3
-# modules and the MiSTer glue. Call it after rtl.cmake. In one folder two
-# files of one name would be one file, so that is an error, and it is the
-# error a hazard3 override would make if hazard3's own copy were listed
-# as well.
+# modules, the register layout's package, the RTL every FPGA host shares
+# and the MiSTer glue, mister_core last. Call it after rtl.cmake. In one
+# folder two files of one name would be one file, so that is an error, and
+# it is the error a hazard3 override would make if hazard3's own copy were
+# listed as well.
 function(rp6502_mister_rtl out)
     set(rtl ${RP6502_RTL_SOURCES} ${RP6502_RTL_HAZARD3}
+        ${RP6502_ASSETS}/mister_version_pkg.sv ${RP6502_FPGA_RTL}
+        ${RP6502_MISTER_CORE}/mister_uart.sv
         ${RP6502_MISTER_CORE}/mister_video.sv
-        # The test card leaves the tree when the machine takes its place.
-        ${RP6502_ROOT}/tests/host/mister/mister_bars.sv)
+        ${RP6502_MISTER_CORE}/mister_core.sv)
     file(GLOB_RECURSE tree_rtl ${RP6502_MISTER_TREE}/rtl/*)
     set(seen)
     foreach(src ${rtl} ${RP6502_RTL_INCLUDES} ${tree_rtl})

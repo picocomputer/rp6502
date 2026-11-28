@@ -5,11 +5,8 @@
  *
  * The core's top, which sys/sys_top.v instantiates as emu. It has the
  * shape of Template_MiSTer's Template.sv: every port this core does not
- * use is tied off, hps_io talks to the HPS and rtl/pll makes the clocks.
- *
- * For now the picture is a test card in the shape of the machine's pixel
- * stream, mister_bars, through mister_video, the path the machine's own
- * picture takes. The OSD picks its canvas.
+ * use is tied off, hps_io talks to the HPS, rtl/pll makes the clocks and
+ * mister_core is the machine.
  *
  * The video is each canvas at its own size and aspect, 60 Hz, progressive
  * (README.md's Video). A 320 wide canvas is 15 kHz, so an analog monitor
@@ -24,10 +21,7 @@ module emu
 
     assign ADC_BUS = 'Z;
     assign USER_OUT = '1;
-    assign {UART_RTS, UART_TXD, UART_DTR} = '0;
     assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
-    assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML,
-            SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
     assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE,
             DDRAM_RD, DDRAM_WE} = '0;
 
@@ -39,15 +33,12 @@ module emu
     assign HDMI_BOB_DEINT = 1'b0;
 
     assign AUDIO_S = 1'b1;
-    assign AUDIO_L = '0;
-    assign AUDIO_R = '0;
     assign AUDIO_MIX = '0;
 
     assign LED_DISK = '0;
     assign LED_POWER = '0;
     assign BUTTONS = '0;
 
-    /* clk_a2 and clk_ph are the machine's; the bars need only clk_sys. */
     wire clk_sys, clk_a2, clk_ph, pll_locked;
     pll pll (
         .refclk(CLK_50M),
@@ -58,14 +49,13 @@ module emu
         .locked(pll_locked)
     );
 
-    /* Status bit 0 is the OSD's reset, and Main raises it while it loads
-     * a core's boot ROMs. Test canvas lists vga.h's canvases by code. */
+    /* UART115200 tells Main the core has a UART, so the OSD offers its
+     * modes, and at what speed. Status bit 0 is the OSD's reset, and Main
+     * raises it while it loads a core's boot ROMs. */
     `include "build_id.v"
     localparam CONF_STR = {
-        "RP6502;;",
+        "RP6502;UART115200;",
         "-;",
-        "O[3:1],Test canvas,Console,320x240,320x180,640x480,640x360,",
-            "320x200,640x400;",
         "R[0],Reset;",
         "V,v", `BUILD_DATE
     };
@@ -74,8 +64,12 @@ module emu
      * measures, and the same canvas measures the same. */
     wire [1:0] buttons;
     wire [127:0] status;
+    wire [64:0] rtc;
     wire forced_scandoubler, direct_video;
-    hps_io #(.CONF_STR(CONF_STR), .F12KEYMOD(1)) hps_io (
+    wire ioctl_download, ioctl_wr, ioctl_wait;
+    wire [15:0] ioctl_index, ioctl_dout;
+    wire [26:0] ioctl_addr;
+    hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .F12KEYMOD(1)) hps_io (
         .clk_sys(clk_sys),
         .HPS_BUS(HPS_BUS),
         .EXT_BUS(),
@@ -84,42 +78,102 @@ module emu
         .direct_video(direct_video),
         .new_vmode(1'b0),
         .buttons(buttons),
-        .status(status)
+        .status(status),
+        .RTC(rtc),
+        .ioctl_download(ioctl_download),
+        .ioctl_index(ioctl_index),
+        .ioctl_wr(ioctl_wr),
+        .ioctl_addr(ioctl_addr),
+        .ioctl_dout(ioctl_dout),
+        .ioctl_wait(ioctl_wait)
     );
     assign VGA_SCALER = forced_scandoubler & ~direct_video;
 
-    /* Nothing is reset yet; the LED shows that the reset arrives. */
     wire reset = RESET | status[0] | buttons[1];
-    assign LED_USER = reset;
+    assign LED_USER = ioctl_download;
 
-    wire [15:0] bars_pixel;
-    wire bars_de, bars_frame;
-    wire [2:0] bars_canvas;
-    mister_bars bars (
-        .clk_sys(clk_sys),
-        .canvas(status[3:1]),
-        .mister_bars_pixel(bars_pixel),
-        .mister_bars_de(bars_de),
-        .mister_bars_frame(bars_frame),
-        .mister_bars_canvas(bars_canvas)
+    /* The SDRAM board: CKE tied high, one chip select, and DQMH and DQML
+     * following A12 and A11, which fpga_sdram drives with the mask. */
+    wire [15:0] dram_dq_out;
+    wire dram_dq_oe;
+    assign SDRAM_DQ = dram_dq_oe ? dram_dq_out : 16'hZZZZ;
+    assign SDRAM_CKE = 1'b1;
+    assign SDRAM_nCS = 1'b0;
+    assign {SDRAM_DQMH, SDRAM_DQML} = SDRAM_A[12:11];
+
+    /* SDRAM_CLK is clk_sys inverted, from a DDR output register in the
+     * pin's I/O cell, as Menu_MiSTer's sdram.sv makes it: the chip takes
+     * on the falling edge of clk_sys what fpga_sdram drove on the rising
+     * one, and fpga_sdram takes the chip's data on the next falling edge.
+     * RP6502.sdc declares it. */
+    altddio_out #(
+        .extend_oe_disable("OFF"),
+        .intended_device_family("Cyclone V"),
+        .invert_output("OFF"),
+        .lpm_hint("UNUSED"),
+        .lpm_type("altddio_out"),
+        .oe_reg("UNREGISTERED"),
+        .power_up_high("OFF"),
+        .width(1)
+    ) sdram_clk (
+        .datain_h(1'b0),
+        .datain_l(1'b1),
+        .outclock(clk_sys),
+        .dataout(SDRAM_CLK),
+        .aclr(1'b0),
+        .aset(1'b0),
+        .oe(1'b1),
+        .outclocken(1'b1),
+        .sclr(1'b0),
+        .sset(1'b0)
     );
 
-    mister_video video (
+    /* The console's serial line to the HPS, 115200 8N1 with no flow
+     * control. RTS and DTR are active low, so 0 says the core is always
+     * ready for the HPS, which sends with RTS/CTS in its console and PPP
+     * modes. */
+    assign {UART_RTS, UART_DTR} = '0;
+
+    wire [15:0] aud_l, aud_r;
+    mister_core mister_core (
         .clk_sys(clk_sys),
-        .vid_pixel(bars_pixel),
-        .vid_de(bars_de),
-        .vid_frame(bars_frame),
-        .vid_canvas(bars_canvas),
-        .mister_video_ce(CE_PIXEL),
-        .mister_video_r(VGA_R),
-        .mister_video_g(VGA_G),
-        .mister_video_b(VGA_B),
-        .mister_video_hs(VGA_HS),
-        .mister_video_vs(VGA_VS),
-        .mister_video_de(VGA_DE),
-        .mister_video_arx(VIDEO_ARX),
-        .mister_video_ary(VIDEO_ARY)
+        .clk_a2(clk_a2),
+        .clk_ph(clk_ph),
+        .pll_locked(pll_locked),
+        .reset(reset),
+        .status(status[31:0]),
+        .rtc(rtc),
+        .ioctl_download(ioctl_download),
+        .ioctl_index(ioctl_index),
+        .ioctl_wr(ioctl_wr),
+        .ioctl_addr(ioctl_addr),
+        .ioctl_dout(ioctl_dout),
+        .mister_core_ioctl_wait(ioctl_wait),
+        .uart_rxd(UART_RXD),
+        .mister_core_uart_txd(UART_TXD),
+        .dram_a(SDRAM_A),
+        .dram_ba(SDRAM_BA),
+        .dram_ras_n(SDRAM_nRAS),
+        .dram_cas_n(SDRAM_nCAS),
+        .dram_we_n(SDRAM_nWE),
+        .dram_dq_out(dram_dq_out),
+        .dram_dq_oe(dram_dq_oe),
+        .dram_dq_in(SDRAM_DQ),
+        .mister_core_ce(CE_PIXEL),
+        .mister_core_r(VGA_R),
+        .mister_core_g(VGA_G),
+        .mister_core_b(VGA_B),
+        .mister_core_hs(VGA_HS),
+        .mister_core_vs(VGA_VS),
+        .mister_core_de(VGA_DE),
+        .mister_core_arx(VIDEO_ARX),
+        .mister_core_ary(VIDEO_ARY),
+        .mister_core_aud_l(aud_l),
+        .mister_core_aud_r(aud_r),
+        .mister_core_fw_ok()
     );
     assign CLK_VIDEO = clk_sys;
+    assign AUDIO_L = aud_l;
+    assign AUDIO_R = aud_r;
 
 endmodule

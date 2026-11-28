@@ -5,6 +5,18 @@ parts, and `src/core/rtl.cmake` lists its sources and its SDC. An FPGA
 host such as `src/host/pocket` puts a board around it. This folder holds
 what every FPGA host needs and no board decides:
 
+- `core/`: RTL that a host builds beside the machine's. `fpga_sdram.sv`
+  is the SDRAM controller: a x16 SDR part of four banks, its column
+  width, clock and mode set by parameters, DQM on A12:A11 as well as
+  its own pins for a MiSTer board. Its bench, the chip model and
+  `test_fsdram` are in `tests/host/fpga`, built in the Pocket's geometry
+  and the MiSTer's.
+  `fpga_stage.sv` is the memory front end in front of it: wiring's
+  cache line port and staging store, a host's write queue and a host's
+  reader, shared out among the controller's three clients, its size
+  set by `AW`.
+- `fpga.cmake`: `RP6502_FPGA_RTL`, the files of `core/` a host's project
+  lists, which each host's `machine.cmake` includes.
 - `gen/`: the Quartus gates, and `version.py`, the machine's half of the
   register layout version. The gates fail the build on an SDC filter that
   matches no RTL, before a fit, and on a timing, resource, design-rule or
@@ -37,18 +49,23 @@ host needs it.
 
 ## The host seam
 
-A host's `sw.cmake` calls `rp6502_fpga_sw()` with its folder as `DIR`,
-its own units as `SOURCES` and its generated headers as `DEPENDS`. The
-host's units come first in the link, ahead of the shared ones: the order
-steers LTO's inlining, and this one makes the smaller image. `DIR` is the
-first `-I`, so three headers are found there by bare name:
+A host's `sw.cmake` calls `rp6502_fpga_sw()` with its name as `HOST`,
+its folder as `DIR`, its own units as `SOURCES` and its generated headers
+as `DEPENDS`. Each host's firmware is built into `assets/<host>/` as
+`sw.elf` and `sw.bin`, by the target `sw_bin_<host>`, and its path is
+`SW_BIN_<HOST>`. The link takes the start loop, `sw/fpga_main.c`, then
+the host's units, then `sw/proc.c` and the rest of the shared ones: the
+order steers LTO's inlining, and this one makes the smaller image. `DIR`
+is the first `-I`, so three headers are found there by bare name:
 
-- `machine.h` and `drivers.h`, as on every host;
-- `fpga_host.h`, what the shared firmware asks of the host's registers.
+- `machine.h`, which gives `HID_MAX_SLOTS` and includes
+  `sw/fpga_machine.h`, the soft CPU's settings every FPGA host shares;
+- `drivers.h`, as on every host;
+- `fpga_host.h`, what the shared firmware asks of the host.
 
 `crt0.S` takes one thing from `fpga_host.h`: `FPGA_REG_VERSION`, the
-register layout version it carries. For C the header gives four
-`static inline` functions, so the seam costs nothing:
+register layout version it carries. For C the header gives `static
+inline` functions, so the seam costs nothing:
 
 | function | gives |
 | --- | --- |
@@ -56,14 +73,24 @@ register layout version it carries. For C the header gives four
 | `uint32_t fpga_rtc_epoch(void)` | that time: local, in seconds since 1970 |
 | `int32_t fpga_tz_minutes(void)` | the UTC offset in minutes, east positive |
 | `int32_t fpga_kb_layout(void)` | a position in `def/keyboard.def` plus one, 0 for none yet |
+| `bool fpga_waking(void)` | a savestate's load is on its way or under way, so nothing else may start the machine |
+| `bool fpga_wake_task(void)` | answers the host's save and load requests, after `sys_commit`; true when a load is ready |
+| `void fpga_wake_load(void)` | makes or refuses the load `fpga_wake_task` found ready |
+| `int fpga_rom_adopt(api_errno *err)` | the staged ROM, open for `rom_load_fd`, or -1 |
+| `bool fpga_argv0(char *out, size_t cap)` | argv[0] for a start of the staged ROM; false for none |
+| `bool fpga_exec_path(const char *path, char *out, size_t cap)` | an exec's argv[0] made absolute; false when it does not fit |
 
 `sw/time.c` makes the wall time from the first three, and `sw/cfg.c`
-follows the zone and the layout as the host's settings change. A host
-that leaves one out fails to compile. The host's own units implement
-the rest of what core asks of a host that `sw/` does not: its
-filesystem, its process glue, its input driver's `hid_set_leds`,
-`hid_boot_enumerating` and `hid_remapped`, and `main`.
-`src/host/pocket` is the example.
+follows the zone and the layout as the host's settings change.
+`sw/fpga_main.c` starts the staged ROM when the host has landed one and
+runs the wakes; `sw/proc.c` names the ROM it starts. A host with no
+savestates gives `false` for `fpga_waking` and `fpga_wake_task`, and a
+host with no staged ROM -1 and `false`. A host that leaves one out fails
+to compile. The host's own units implement the rest of what core asks of
+a host that `sw/` does not: its filesystem and its input driver's
+`hid_set_leds`, `hid_boot_enumerating` and `hid_remapped`.
+`src/host/pocket` is the example, and `src/host/mister`, with no
+savestates, staged ROM or filesystem yet, the smallest.
 
 ## The clocks
 

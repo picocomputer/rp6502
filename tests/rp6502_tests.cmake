@@ -15,6 +15,8 @@ else()
 endif()
 
 set(RP6502_BENCH ${RP6502_TESTS_DIR}/bench)
+# The FPGA hosts' shared benches, such as the SDRAM chip model.
+set(RP6502_FPGA_TB ${RP6502_TESTS_DIR}/host/fpga)
 
 include(${RP6502_SRC}/core/gen.cmake)
 include(${RP6502_SRC}/core/log.cmake)

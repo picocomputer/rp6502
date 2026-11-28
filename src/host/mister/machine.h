@@ -1,0 +1,15 @@
+/*
+ * Copyright (c) 2026 Rumbledethumps
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+#ifndef _HOST_MACHINE_H_
+#define _HOST_MACHINE_H_
+
+#include "host/fpga/sw/fpga_machine.h"
+
+/* No input driver mounts a HID slot yet. hid.c's arrays take one. */
+#define HID_MAX_SLOTS 1
+
+#endif /* _HOST_MACHINE_H_ */

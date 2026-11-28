@@ -16,6 +16,7 @@ MACHINE_VERSION = 2
 # Each host's id is the high byte of its version, so a firmware built for
 # one host stops on another's bitstream. A new host takes its own initial.
 POCKET = 0x50  # 'P'
+MISTER = 0x4D  # 'M'
 
 
 def reg_version(host_id, host_version):

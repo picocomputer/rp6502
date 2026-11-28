@@ -4,39 +4,22 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "core/api/xreg.h"
-#include "core/com/com.h"
-#include "drivers.h"
+/* The start loop every FPGA host runs. What a host decides, its wakes
+ * from a savestate and where a staged ROM is found, comes through
+ * fpga_host.h. */
 
-#include "apf.h"
-#include "host/fpga/sw/cfg.h"
-#include "host/fpga/sw/tim.h"
+#include "fpga_host.h"
 #include "host/fpga/sw/mmio.h"
-#include "fs.h"
-#include "proc.h"
+#include "host/fpga/sw/proc.h"
 #include "host/fpga/sw/rom.h"
-#include "sleep.h"
-#include "core/rom/rom.h"
-#include "host/fpga/sw/vga.h"
-#include "host/fpga/sw/vid.h"
 #include "core/api/api.h"
-#include "core/api/attr.h"
-#include "core/tim/clk.h"
 #include "core/api/proc.h"
-#include "osal/dir.h"
-#include "core/api/std.h"
-#include "core/tim/tim.h"
+#include "core/com/com.h"
 #include "core/com/manifold.h"
-#include "core/hid/keyboard.h"
-#include "core/hid/keymap.h"
-#include "core/hid/layout.h"
-#include "core/hid/mouse.h"
-#include "core/hid/gamepad.h"
-#include "core/hid/tablet.h"
-#include "core/sys/sys.h"
+#include "core/rom/rom.h"
 #include "core/sys/debug_log.h"
-#include "core/com/rln.h"
-#include "core/sys/pix.h"
+#include "core/sys/sst.h"
+#include "core/sys/sys.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -72,7 +55,7 @@ static void main_stage(void)
 {
     rom_assets_reset();
     api_errno err;
-    int fd = fs_rom_adopt(&err);
+    int fd = fpga_rom_adopt(&err);
     bool staged = fd >= 0;
     bool ok = staged && rom_load_fd(fd);
     proc_restage();
@@ -112,7 +95,7 @@ int main(void)
          * MMIO_ROM_UPD and MMIO_ROM_LEN. The host of a wake sets both as well,
          * so neither is acted on while a load is on its way, and a load
          * that lands marks both as handled. */
-        bool wake = sleep_waking();
+        bool wake = fpga_waking();
         /* A new ROM is being written over the old one's file. The bitstream
          * already holds the 6502; the program stops here and nothing
          * starts until the image has landed and MMIO_ROM_LEN says so. */
@@ -129,7 +112,7 @@ int main(void)
             sys_stop();
         }
         sys_commit();
-        if (sleep_task())
+        if (fpga_wake_task())
         {
             /* The wake's ROM is handled here, before the load is answered,
              * and not after it is made: a load that fails can print for
@@ -137,7 +120,7 @@ int main(void)
             main_upd_seen = (uint8_t)MMIO_ROM_UPD;
             MMIO_ROM_LEN = 0;
             main_restaging = false;
-            sleep_load();
+            fpga_wake_load();
             continue;
         }
         /* The start comes after sys_commit rather than from a stop hook,
@@ -145,7 +128,7 @@ int main(void)
          * stopped, so a start asked for while the machine is already
          * stopped would never be made. Nothing starts while a load is on
          * its way, because the load replaces the machine. */
-        if (!sys_active() && !sleep_waking() && !coming)
+        if (!sys_active() && !fpga_waking() && !coming)
         {
             if (main_restaging)
             {

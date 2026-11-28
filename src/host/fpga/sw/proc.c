@@ -4,8 +4,12 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "fs.h"
-#include "proc.h"
+/* The process glue every FPGA host shares. Where a staged ROM's name comes
+ * from, and where an exec's relative path resolves, are the host's, through
+ * fpga_host.h. */
+
+#include "fpga_host.h"
+#include "host/fpga/sw/proc.h"
 #include "host/fpga/sw/rom.h"
 
 #include "core/api/api.h"
@@ -14,7 +18,6 @@
 #include "core/sys/sys.h"
 
 #include <stdio.h>
-#include <string.h>
 
 static char proc_argv0[API_PATH_MAX + 1];
 static bool proc_exec_pending;
@@ -28,11 +31,11 @@ static bool proc_exec_check(sst_cursor_t *c)
     return true;
 }
 
-#define PROC_POCKET_SST(X)                                              \
+#define PROC_FPGA_SST(X)                                              \
     X(STR, proc_argv0, "the path a start by name staged")               \
     X(BOOL, proc_exec_pending)                                          \
     X(VALIDATE, proc_exec_check)
-SST_TABLE(proc_pocket, PROC_POCKET_SST)
+SST_TABLE(proc_fpga, PROC_FPGA_SST)
 
 void proc_exec_drop(void)
 {
@@ -61,9 +64,7 @@ void proc_restage(void)
     proc_exec_drop();
     arg_clear();
     proc_run();
-    memcpy(proc_argv0, FS_DRIVE, sizeof FS_DRIVE - 1);
-    if (fs_getfile(FS_SLOT_ROM, proc_argv0 + sizeof FS_DRIVE - 1,
-                   sizeof proc_argv0 - (sizeof FS_DRIVE - 1)))
+    if (fpga_argv0(proc_argv0, sizeof proc_argv0))
         arg_append(proc_argv0);
     else
         proc_argv0[0] = 0;
@@ -86,23 +87,17 @@ bool proc_exec_inflight(void)
 }
 
 /* An exec leaves argv[0] as the program wrote it, so it is made absolute
- * here, to record where the ROM was. A relative path is taken under
- * FS_ASSETS_PATH, where the ROMs are, and not under the working directory:
- * an exec is the one call that does. A ':name' is left as written, because
- * it is not a path. The function is kept out of line so that abs takes
- * stack only during an exec, rather than in main's frame for as long as
- * the firmware runs. */
+ * here, by fpga_exec_path, to record where the ROM was. A ':name' is left
+ * as written, because it is not a path. The function is kept out of line
+ * so that abs takes stack only during an exec, rather than in main's frame
+ * for as long as the firmware runs. */
 __attribute__((noinline)) static bool proc_argv0_absolute(void)
 {
     const char *path = arg_index(0);
     if (path[0] == ':')
         return true;
     char abs[API_PATH_MAX + 1];
-    memcpy(abs, FS_DRIVE, sizeof FS_DRIVE - 1);
-    return fs_card_path(fs_strip_drive(path), FS_ASSETS_PATH,
-                        abs + sizeof FS_DRIVE - 1,
-                        sizeof abs - (sizeof FS_DRIVE - 1))
-           && arg_replace(0, abs);
+    return fpga_exec_path(path, abs, sizeof abs) && arg_replace(0, abs);
 }
 
 bool proc_exec_take(void)

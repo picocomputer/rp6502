@@ -81,8 +81,9 @@ module pocket_sst #(
     output logic [31:0] pocket_sst_rdata,
     input logic w_queued,
 
-    /* The SDRAM's read client, as pocket_sdram.sv has it. The port is
-     * this module's while pocket_sst_rd_pend is high. */
+    /* The SDRAM's read client, as fpga_sdram.sv has it, through
+     * fpga_stage, which gives the port to this module while
+     * pocket_sst_rd_pend is high. */
     output logic pocket_sst_rd_pend,
     output logic [23:0] pocket_sst_rd_addr,
     input logic rd_rvalid,

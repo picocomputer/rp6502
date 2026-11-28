@@ -3,13 +3,14 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * The Pocket's process glue, sw/proc.c, with the core's process rules,
+ * The FPGA hosts' process glue, host/fpga/sw/proc.c, through the Pocket's
+ * seam in its fpga_host.h, with the core's process rules,
  * core/api/proc.c, and stand-ins for the card, the ROM loader, the machine
  * and the console. A chain's end is counted by the console's clear of its
  * type-ahead, which proc_chain_end makes once.
  */
 
-#include "host/pocket/sw/proc.h"
+#include "host/fpga/sw/proc.h"
 #include "host/pocket/sw/fs.h"
 #include "host/fpga/sw/rom.h"
 #include "core/api/api.h"

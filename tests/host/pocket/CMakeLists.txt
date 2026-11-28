@@ -29,11 +29,12 @@ add_dependencies(test_apf rp6502_gen_c)
 
 rp6502_add_test(pproc
     SOURCES test_pproc.c
-        ${RP6502_SRC}/host/pocket/sw/proc.c
+        ${RP6502_SRC}/host/fpga/sw/proc.c
         ${RP6502_SRC}/core/api/proc.c
         ${RP6502_SRC}/core/api/arg.c
         ${RP6502_SRC}/core/ria/regs.c
-    INCLUDES ${RP6502_SRC}/host/pocket)
+    INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_GEN})
+add_dependencies(test_pproc rp6502_gen_c)
 
 set(POCKET_TB ${CMAKE_CURRENT_LIST_DIR})
 set(POCKET_STACK
@@ -41,12 +42,12 @@ set(POCKET_STACK
     ${RP6502_POCKET_CORE}/pocket_fifo.sv
     ${RP6502_POCKET_CORE}/pocket_video.sv
     ${RP6502_POCKET_CORE}/pocket_i2s.sv
-    ${RP6502_POCKET_CORE}/pocket_sdram.sv
+    ${RP6502_FPGA_RTL}
     ${RP6502_POCKET_CORE}/pocket_bridge.sv
     ${RP6502_POCKET_CORE}/pocket_file.sv
     ${RP6502_POCKET_CORE}/pocket_sst.sv
     ${RP6502_POCKET_CORE}/pocket_core.sv
-    ${POCKET_TB}/sdram_model.sv
+    ${RP6502_FPGA_TB}/sdram_model.sv
     ${POCKET_TB}/tb_pocket.sv)
 
 rp6502_add_module_test(fifo
@@ -58,9 +59,9 @@ rp6502_add_module_test(psst
     TOP tb_psst
     RTL ${RP6502_ASSETS}/pocket_version_pkg.sv
         ${RP6502_POCKET_CORE}/pocket_sst.sv
-        ${RP6502_POCKET_CORE}/pocket_sdram.sv
+        ${RP6502_FPGA_CORE}/fpga_sdram.sv
         ${RP6502_VENDOR}/openfpga_rp6502/core_bridge_cmd.v
-        ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_psst.sv
+        ${RP6502_FPGA_TB}/sdram_model.sv ${POCKET_TB}/tb_psst.sv
     INCLUDES ${RP6502_GEN}
     ARGS ${RP6502_BENCH}/apf.vlt
     DEPENDS rp6502_gen_assets rp6502_gen_c
@@ -85,18 +86,12 @@ rp6502_add_module_test(pi2s
         ${RP6502_POCKET_CORE}/pocket_i2s.sv
     TIMEOUT 120)
 
-rp6502_add_module_test(psdram
-    TOP tb_psdram
-    RTL ${RP6502_POCKET_CORE}/pocket_sdram.sv
-        ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_psdram.sv
-    TIMEOUT 300)
-
 rp6502_add_module_test(pbridge
     TOP tb_pbridge
     RTL ${RP6502_POCKET_CORE}/pocket_fifo.sv
-        ${RP6502_POCKET_CORE}/pocket_sdram.sv
+        ${RP6502_FPGA_CORE}/fpga_sdram.sv
         ${RP6502_POCKET_CORE}/pocket_bridge.sv
-        ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_pbridge.sv
+        ${RP6502_FPGA_TB}/sdram_model.sv ${POCKET_TB}/tb_pbridge.sv
     TIMEOUT 300)
 
 # The whole-core tests start from snapshots of a machine that has booted,
@@ -131,11 +126,11 @@ endif()
 
 # Every static and global of the firmware's units is in a row of its unit's
 # savestate table, and every table that saves state is in the Pocket's
-# driver list. src/host/fpga/sw.cmake writes sw_units.json.
+# driver list. src/host/fpga/sw.cmake writes sw_units_pocket.json.
 if(RP6502_SOFT_CPU)
     add_test(NAME sst_inventory_pocket
         COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tests/sst_inventory.py
-            ${CMAKE_BINARY_DIR}/sw_units.json ${RP6502_SRC} sw_units/)
+            ${CMAKE_BINARY_DIR}/sw_units_pocket.json ${RP6502_SRC} sw_units/)
     set_tests_properties(sst_inventory_pocket PROPERTIES
         LABELS "gate;host.pocket")
 endif()
@@ -161,6 +156,7 @@ add_test(NAME stage_map
         --sst ${RP6502_POCKET_CORE}/pocket_sst.sv
         --top ${RP6502_SRC}/host/pocket/core/core_top.sv
         --core ${RP6502_POCKET_CORE}/pocket_core.sv
+        --stage ${RP6502_FPGA_CORE}/fpga_stage.sv
         --bridge ${RP6502_POCKET_CORE}/pocket_bridge.sv
         --link ${RP6502_SRC}/host/fpga/sw/link.ld
         --version ${RP6502_SRC}/host/pocket/gen/version.py)
@@ -175,6 +171,7 @@ if(RP6502_HAVE_APF_RTL)
     endforeach()
     list(APPEND SDC_GATE_RTL
         --rtl-dir ${RP6502_POCKET_CORE}
+        --rtl-dir ${RP6502_FPGA_CORE}
         --rtl-dir ${RP6502_VENDOR}/hazard3/hdl
         --rtl-dir ${RP6502_VENDOR}/openfpga/src/fpga)
     add_test(NAME sdc_filters

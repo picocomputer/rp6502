@@ -85,7 +85,8 @@ idle main loop.
 
 **The rest of the SDRAM**, the ROM image, the savestate window, the
 file windows and the Get File scratch, the soft CPU reads and writes
-past the cache, through the staging store. Its reads come through a
+past the cache, through the staging store, which
+`src/host/fpga/core/fpga_stage.sv` keeps. Its reads come through a
 look-ahead in the SDRAM controller, which holds one line of 16 bytes.
 One trip to the SDRAM fetches the line, and the reads that follow in it
 are answered at once, a word at a time. Its writes go to the
@@ -119,10 +120,11 @@ against the others, checks the order, and fails unless the ROM slot is
 the first `data.json` record and runs from 0x00200000 to the end of the
 SDRAM.
 
-The controller decodes the SDRAM as 4 banks × 8192 rows × 1024 columns
-× 16 bits, so a row is **2 KB**. The datasheet requires 8192 auto
-refreshes every 64 ms, one every 7.8 µs, and `REFRESH_EVERY` is 390
-clocks at 50.4 MHz, which is 7.74 µs.
+The controller, `src/host/fpga/core/fpga_sdram.sv`, which the MiSTer
+shares, decodes the SDRAM as 4 banks × 8192 rows × 1024 columns
+× 16 bits (its `COL_W` of 10), so a row is **2 KB**. The datasheet
+requires 8192 auto refreshes every 64 ms, one every 7.8 µs, and
+`REFRESH_EVERY` is 390 clocks at 50.4 MHz, which is 7.74 µs.
 
 The SDRAM's AC timings, from the `-6` mobile datasheet, at 50.4 MHz
 where a clock is 19.841 ns:
@@ -199,7 +201,8 @@ the answer stays ok: the host has had it.
 
 ### Saving
 
-`sleep_task` answers the requests. `main` calls it right after
+`sleep_task` answers the requests. The shared start loop,
+`src/host/fpga/sw/fpga_main.c`, calls it as `fpga_wake_task` right after
 `sys_commit`, where the machine is settled as stopped or running and no
 driver is partway through a pass. A save waits there until no
 `pocket_file` command is in flight. A save while a file is open for
@@ -333,11 +336,12 @@ appears only when a device is used. `tests/host/pocket/test_apf.c` feeds
 register values through `apf.c` into the real drivers and checks the
 XRAM records they produce.
 
-There is no monitor, so `sys_break` in `main.c` returns false and
-Ctrl-Alt-Del is passed to the program as an ordinary keystroke. Alt-F4
-returns to the launcher when one is registered and the running program
-is not the launcher. Otherwise `sys_break_to_launcher` returns false and
-Alt-F4 is passed to the program too.
+There is no monitor (`RP6502_HAS_MONITOR` is 0 in
+`src/host/fpga/sw/fpga_machine.h`), so Ctrl-Alt-Del is passed to the
+program as an ordinary keystroke. Alt-F4 returns to the launcher when one
+is registered and the running program is not the launcher. Otherwise
+`proc_quit` in `core/api/proc.c` returns false and Alt-F4 is passed to
+the program too.
 
 ## The host's filesystem
 
@@ -382,7 +386,8 @@ image without its name, so the firmware reads the name with Get File
 into memory at an address given in the command. That memory is in the
 SDRAM staging store, at `GETFILE_BRIDGE`, because the host cannot write
 to the window that Open File reads its parameters from. The firmware
-issues Get File once per staged image, in `proc_restage()`. An `exec`
+issues Get File once per staged image, in `proc_restage()`, through
+`fpga_argv0` in `fpga_host.h`. An `exec`
 does not issue it, because the program that called `exec` has already
 set the arguments. `proc_exec_take` makes that argv[0] absolute before
 the load, taking a relative path under `/Assets/rp6502/common`, so
@@ -556,8 +561,9 @@ that the build makes:
   `core.json` names it; the conventional name is `bitstream.rbf_r` and
   the loader reads whichever file the manifest names.
 - `Assets/rp6502/common/firmware.bin` is the soft CPU's firmware,
-  `sw.bin` from the build tree's `assets` directory. It is the image of
-  the ROM block: the code, the constants and the data's first values.
+  `sw.bin` from the build tree's `assets/pocket` directory. It is the
+  image of the ROM block: the code, the constants and the data's first
+  values.
   The host loads it at 0x00000000, which the soft CPU sees as address
   zero too, and it may be as large as the 256 KB there. It is the only file
   the build puts in `Assets/rp6502/common/`. The fonts, the code page

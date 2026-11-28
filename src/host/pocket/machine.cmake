@@ -1,5 +1,7 @@
 include_guard(GLOBAL)
 
+include(${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga.cmake)
+
 set(RP6502_POCKET_CORE ${CMAKE_CURRENT_LIST_DIR}/core)
 
 # gen/version.py joins core's generators before rtl.cmake makes the

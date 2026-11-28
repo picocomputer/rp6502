@@ -4,8 +4,15 @@ project(rp6502-mister NONE)
 
 include(${CMAKE_CURRENT_LIST_DIR}/../../core/build.cmake)
 
+include(${RP6502_ROOT}/version.cmake)
+
+set(RP6502_LOG_LEVEL ERROR CACHE STRING
+    "What every log category says: NONE, ERROR, WARN, INFO, DEBUG")
+
 include(${CMAKE_CURRENT_LIST_DIR}/machine.cmake)
 include(${RP6502_SRC}/core/rtl.cmake)
+# The firmware, sw_bin_mister, is the release's boot.rom.
+include(${CMAKE_CURRENT_LIST_DIR}/sw.cmake)
 include(${RP6502_SRC}/host/fpga/quartus.cmake)
 # Releases are built with 17.0.2, as MiSTer's maintainers build, and 25.1,
 # the Pocket's Quartus, builds the same tree as a check.
@@ -27,8 +34,10 @@ endif()
 set(E ${CMAKE_BINARY_DIR}/RP6502_MiSTer)
 set(EXPORT_STAMP ${CMAKE_BINARY_DIR}/export.stamp)
 
-# The core's SDC files. wiring.sdc joins with the machine.
-set(MISTER_SDC RP6502.sdc)
+# The core's SDC files: the machine's, which rtl/ holds beside its RTL,
+# then the core's own.
+get_filename_component(WIRING_SDC ${RP6502_RTL_SDC} NAME)
+set(MISTER_SDC rtl/${WIRING_SDC} RP6502.sdc)
 set(QIP_LINES)
 foreach(src ${MISTER_RTL})
     get_filename_component(name ${src} NAME)
@@ -60,13 +69,14 @@ add_custom_command(OUTPUT ${EXPORT_STAMP}
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${MISTER_SYS} ${E}/sys
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${RP6502_MISTER_TREE} ${E}
     COMMAND ${CMAKE_COMMAND} -E copy ${MISTER_RTL} ${RP6502_RTL_INCLUDES}
-        ${E}/rtl
+        ${RP6502_RTL_SDC} ${E}/rtl
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_BINARY_DIR}/files.qip
         ${E}/files.qip
     COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/fpga/gen/sdc_gate.py
         ${SDC_GATE_ARGS} --rtl ${E}/RP6502.sv --rtl-dir ${E}/rtl
     COMMAND ${CMAKE_COMMAND} -E touch ${EXPORT_STAMP}
-    DEPENDS ${MISTER_RTL} ${RP6502_RTL_INCLUDES} ${TREE_FILES} ${SYS_FILES}
+    DEPENDS ${MISTER_RTL} ${RP6502_RTL_INCLUDES} ${RP6502_RTL_SDC}
+        ${TREE_FILES} ${SYS_FILES}
         ${CMAKE_BINARY_DIR}/files.qip
         ${RP6502_SRC}/host/fpga/gen/sdc_gate.py ${RP6502_PYTHON_LIBS}
     COMMENT "Exporting the MiSTer tree"
@@ -156,18 +166,23 @@ foreach(v 17 25)
     add_custom_target(rbf${v} DEPENDS ${dir}/signoff.stamp)
 endforeach()
 
-# The release: _Computer/RP6502_<date>.rbf as a MiSTer's SD card holds it,
-# zipped, and the same rbf in the tree's releases/. It runs after every
-# export, which empties releases/.
-if(TARGET rbf17)
+# The release: _Computer/RP6502_<date>.rbf and games/RP6502/boot.rom, the
+# firmware Main loads at core start, as a MiSTer's SD card holds them,
+# zipped, and the same two files in the tree's releases/. It runs after
+# every export, which empties releases/.
+if(TARGET rbf17 AND NOT SW_BIN_MISTER)
+    message(STATUS "No RISC-V toolchain - no boot.rom, so no package or "
+        "mister target. apt install gcc-riscv64-unknown-elf")
+elseif(TARGET rbf17)
     set(PACKAGE_STAMP ${CMAKE_BINARY_DIR}/package.stamp)
     add_custom_command(OUTPUT ${PACKAGE_STAMP}
         COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}/q17 -DTREE=${E}
-            -DPKG=${CMAKE_BINARY_DIR}/package
+            -DROM=${SW_BIN_MISTER} -DPKG=${CMAKE_BINARY_DIR}/package
             -DZIP=${CMAKE_BINARY_DIR}/RP6502_MiSTer.zip
             -P ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMAND ${CMAKE_COMMAND} -E touch ${PACKAGE_STAMP}
         DEPENDS ${CMAKE_BINARY_DIR}/q17/signoff.stamp ${EXPORT_STAMP}
+            ${SW_BIN_MISTER}
             ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMENT "Assembling the MiSTer release"
         VERBATIM)

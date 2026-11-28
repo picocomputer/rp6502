@@ -74,9 +74,11 @@ function(rp6502_add_module_test name)
     target_link_libraries(test_${name} PRIVATE ${_model})
 endfunction()
 
+# A FIRMWARE test boots HOST's firmware, the Pocket's unless it names
+# another; the C macro SW_BIN is its path.
 function(rp6502_add_machine_test name)
-    cmake_parse_arguments(M "TRACE;FIRMWARE;SPLIT;SAVABLE" "TOP;PREFIX;TIMEOUT"
-        "SOURCES;DEFS;RTL;DEPENDS" ${ARGN})
+    cmake_parse_arguments(M "TRACE;FIRMWARE;SPLIT;SAVABLE"
+        "TOP;PREFIX;TIMEOUT;HOST" "SOURCES;DEFS;RTL;DEPENDS" ${ARGN})
     if(NOT M_SOURCES)
         set(M_SOURCES test_${name}.cpp)
     endif()
@@ -98,8 +100,12 @@ function(rp6502_add_machine_test name)
     endif()
     set(_deps ${M_DEPENDS})
     if(M_FIRMWARE)
-        list(APPEND _args DEFS SW_BIN="${SW_BIN}" ${M_DEFS})
-        list(APPEND _deps sw_bin)
+        if(NOT M_HOST)
+            set(M_HOST pocket)
+        endif()
+        string(TOUPPER ${M_HOST} _HOST)
+        list(APPEND _args DEFS SW_BIN="${SW_BIN_${_HOST}}" ${M_DEFS})
+        list(APPEND _deps sw_bin_${M_HOST})
     elseif(M_DEFS)
         list(APPEND _args DEFS ${M_DEFS})
     endif()

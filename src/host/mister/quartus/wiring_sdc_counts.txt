@@ -7,9 +7,9 @@
 # from one fit to the next. An RTL change that should move a count changes
 # it here.
 #
-# The core shows the colour bars and has no machine yet, so files.qip
-# leaves wiring.sdc out and every collection matches nothing.
-0 *xram:xram|xram_f_rdata[*] *xram:xram|xram_s_rdata[*]
-0 *cpu:*
-0 *via:*
-0 *regs:*
+# These are the Pocket's counts, which the MiSTer's machine should match;
+# the core's first fit confirms them or replaces them.
+64 *xram:xram|xram_f_rdata[*] *xram:xram|xram_s_rdata[*]
+148 *cpu:*
+195 *via:*
+2580 *regs:*

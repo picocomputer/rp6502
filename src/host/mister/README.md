@@ -1,9 +1,10 @@
 # Porting to MiSTer
 
-These notes are for working on this core. For now the core shows colour
-bars, `mister_bars`, a test card in the shape of the machine's pixel
-stream, through `core/mister_video.sv`, the path the machine's picture
-will take. The OSD's Test canvas option picks the canvas.
+These notes are for working on this core. The core is the machine,
+`core/mister_core.sv`, with its firmware, `boot.rom`, which Main loads
+at core start. It boots to the console's terminal, on screen and on the
+UART to the HPS. Input, the OSD's ROM loading and a filesystem are still
+to come.
 
 ## Video
 
@@ -87,11 +88,14 @@ Template_MiSTer, <https://github.com/MiSTer-devel/Template_MiSTer>, to
 | `RP6502.qpf`, `.qsf`, `.sdc`, `.sv` | `tree/`, written by hand |
 | `rtl/pll.v`, `pll.qip`, `pll/` | `tree/rtl/`, the PLL wizard's output |
 | `rtl/*` | the machine's RTL, the soft CPU's hazard3 modules and the MiSTer glue, in one folder |
-| `files.qip` | generated: the RTL and includes in `rtl/`, then `RP6502.sdc` and `RP6502.sv`; the PLL comes in through `sys.qip` |
-| `releases/RP6502_<date>.rbf` | the package step |
+| `rtl/wiring.sdc` | `src/core/sys/wiring.sdc`, the machine's multicycles |
+| `files.qip` | generated: the RTL and includes in `rtl/`, then `rtl/wiring.sdc`, `RP6502.sdc` and `RP6502.sv`; the PLL comes in through `sys.qip` |
+| `releases/RP6502_<date>.rbf`, `releases/boot.rom` | the package step |
 
 `RP6502.qsf` is Template.qsf with `TIMEQUEST_MULTICORNER_ANALYSIS ON`,
-and our assignments after it. Its `LAST_QUARTUS_VERSION` stays "17.0.2
+and our assignments after it: synchronizer identification, no shift
+register recognition in the machine, as the Pocket builds it, and pcm's
+accumulator kept out of its DSP block. Its `LAST_QUARTUS_VERSION` stays "17.0.2
 Standard Edition", the line Template has, although Quartus rewrites it
 in any project it opens; the build only ever opens copies.
 
@@ -112,7 +116,7 @@ are no MiSTer targets, and tests/rtl skips `sys_sdc_names`.
 | `mister_export` | writes the tree; `sdc_gate.py` checks its SDC |
 | `mister_elab` | analysis and elaboration of a copy of the tree with 17.0.2 and with 25.1; seconds, worth running after every RTL edit |
 | `rbf17`, `rbf25` | the stock flow, `quartus_sh --flow compile RP6502`, in `build/mister/q17` or `q25`, then the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
-| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf`, `RP6502_MiSTer.zip`, and the rbf in the tree's `releases/` |
+| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf` and `games/RP6502/boot.rom`, both zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/` |
 | `mister` (all) | both elaborations, `rbf17` and `package` |
 
 Releases are built with 17.0.2. 25.1 builds the same tree as a check,
@@ -136,13 +140,105 @@ The gates read these, in `quartus/`:
   `q25/fit.stamp` runs the fit and the Design Assistant without the
   gates, and leaves `output_files/RP6502.drc.rpt` to seed it from.
 - `wiring_sdc_counts.txt`: the registers each collection in
-  `src/core/sys/wiring.sdc` matches. The bars have no machine, so
-  `files.qip` leaves `wiring.sdc` out and each count is 0.
+  `src/core/sys/wiring.sdc` matches, the Pocket's until the core's first
+  fit confirms them.
 - `sys_ignored.txt`: the assignments of `sys/` Quartus leaves unapplied.
 - `sys_corners.txt`: the clocks of `sys/` judged at one corner, as
   MiSTer's own builds judge every clock.
 - `sys_filters.txt`: the filters of `sys/`'s SDC that match nothing in
   this core, because they belong to a `sys/` feature it does not use.
+
+## The firmware
+
+`boot.rom` is the soft CPU's firmware, `sw_bin_mister`'s
+`build/mister/assets/mister/sw.bin`. It is the shared one in
+`src/host/fpga/sw`, with what the MiSTer decides behind its host seam
+(`src/host/fpga/README.md`):
+
+- `gen/version.py`: the register layout version, 0x4D002001, host id
+  'M'. It makes `mister_version.h` for the firmware and
+  `mister_version_pkg.sv` for the RTL.
+- `machine.h`, `drivers.h`: the Pocket's driver list without its APF,
+  filesystem and savestate parts. `RP6502_SST` is not defined, since the
+  core makes no savestates, so the stdio rows leave theirs out.
+- `fpga_host.h`: the RTC, and the seams of what the core does not have
+  yet. The clock is the local time Main sends as BCD before it lets the
+  core out of reset, which `fpga_rtc_epoch` turns into seconds, and the
+  time zone is UTC: the RTC is taken as UTC until the OSD has a setting.
+  Nothing wakes, no ROM is staged, and an exec fails. With no ROM the
+  start prints the one line "No ROM loaded." on the console.
+- `sw/bridge.h`: mister_core's host window at 0x80000000, decoded by
+  bits 17:16. 0 is the console's UART, 1 the OSD's status and the RTC,
+  and 3 the version that `ver_check` reads at 0x80030000.
+- `sw/uart.c`: the console's serial line. The UART is attached as the
+  console's wire (`core/com/manifold.h`), so it carries what the
+  terminal shows and what is typed on it reaches the console as on the
+  Pico's serial line: 115200 baud 8N1, with no flow control. The console
+  already keeps that pace, so a byte that finds the core's queue full
+  waits for room.
+- `sw/fs.c`: an empty `FS:` with its root as the working directory.
+  Opens fail with ENOENT and directory calls with ENOSYS.
+- `sw/hid.c`: an input driver with nothing mounted.
+
+## The core
+
+`core/mister_core.sv` is the machine as a MiSTer core: wiring,
+`fpga_stage` and `fpga_sdram` from `src/host/fpga/core`, the boot loader,
+the host window, the console's UART (`core/mister_uart.sv`) and
+`mister_video`.
+
+- **SDRAM.** The first chip select of a MiSTer SDRAM board, 32 MB:
+  `fpga_sdram` with `COL_W` 9, no extended mode register and no self
+  refresh. The board ties CKE high and wires DQMH and DQML to A12 and
+  A11, which carry the mask, so `dram_cke` and `dram_dqm` are not pins.
+  The soft CPU's 2 MB are at the bottom, its ROM block first.
+- **boot.rom.** Main sends it at core start with hps_io's download,
+  index 0, a 16-bit word on each `ioctl_wr` (WIDE=1). A download at
+  index 0 holds the soft CPU in reset from its start. Each word lands at
+  its byte address in the ROM block, held with `ioctl_wait` high until
+  the SDRAM takes it, so the first words wait out the controller's
+  power-up. The firmware runs once the download ends if a word came and
+  none was past the 256 KB ROM block; hps_io's final address is not the
+  file's length, since it adds 2 at the end even for an empty file.
+  Other indexes, such as boot1.rom's 0x40, are not the loader's. What
+  was loaded stays across the OSD's reset.
+- **The host window**, `sw/bridge.h`: the UART, `status[31:0]`, the
+  first RTC Main sends, held, and the version.
+- **The UART.** 115200 baud 8N1 with no flow control, a bit kept to
+  437.5 clocks by a phase accumulator so a byte is 4375, the console's
+  pace. One byte queues behind the one on the line, and 32 received
+  bytes wait, the depth of the Pico's UART.
+
+## The top
+
+`tree/RP6502.sv` is `emu`, in Template.sv's shape: `hps_io` (WIDE=1,
+F12KEYMOD), the PLL, `mister_core` and the board's pins.
+
+- **The OSD.** `CONF_STR` is `RP6502;UART115200;`, then Reset (status
+  bit 0) and the build date. `UART115200` tells Main the core has a UART
+  at that speed, so the OSD offers its UART modes and Main connects the
+  HPS's end of the line. Main raises status bit 0 while it loads
+  `boot.rom`.
+- **boot.rom** is `games/RP6502/boot.rom` on the SD card. Main sends
+  `boot0.rom` to `boot3.rom` from the same folder first, when there are
+  any, `boot0.rom` at the same index 0. `boot.rom` comes after them, and
+  each download at index 0 replaces the last, so `boot.rom` is what runs
+  (user_io.cpp; Main skips it only after an `FC0` option's file, which
+  this core has none of).
+- **The UART** is `UART_TXD` and `UART_RXD`. RTS and DTR, active low,
+  are held at 0, ready, and CTS is not read: the HPS sends with RTS/CTS
+  in its console and PPP modes, and the core takes what it sends.
+- **SDRAM.** DQ is driven while `fpga_sdram` writes, CKE is 1, nCS 0 and
+  DQMH and DQML follow A12 and A11. `SDRAM_CLK` is clk_sys inverted, from
+  a DDR output register (`altddio_out`, as Menu_MiSTer makes it), so the
+  chip takes a command on the falling edge of clk_sys after it was
+  driven, and `fpga_sdram` takes the chip's data on the next falling
+  edge.
+- **`RP6502.sdc`** declares `SDRAM_CLK` at the pad as clk_sys inverted
+  and gives the SDRAM's pins pocket.sdc's delays, with 1.5 ns more on
+  each maximum for the board on the GPIO header. Reads have a full
+  period from launch to capture, so, unlike the Pocket, no multicycle.
+- The LED shows the download.
 
 ## The PLL
 
@@ -166,9 +262,21 @@ In tests/rtl, under the label `host.mister`:
   the test to measure it as `sys/` does: every canvas, a change of
   canvas, and the same canvas selected again, which may change only
   the colour.
+- `mister`: `mister_core` with the real `boot.rom`, sent through a
+  model of `sys_top.v`'s handshake and `hps_io.sv`'s download
+  (`tb_hps.sv`) by an ARM at Main's `fpga_spi` pace, into the board's
+  SDRAM geometry. It boots to the terminal, checked by frame CRC, with
+  the ARM acting 0 and 20 clocks after what it reads; an OSD reset and a
+  second download boot clean; an empty, an oversized and an index 0x40
+  file never run; and the UART carries what the firmware prints, every
+  edge where 115200 puts it, and what is typed reaches the console.
 - `sdc_filters_mister`: `RP6502.sdc` and `wiring.sdc` name only what the
   MiSTer RTL has.
 - `sys_sdc_names`: none of `sys_top.sdc`'s bare name patterns can match
   this core's registers (`gen/sys_sdc_gate.py`).
 - `mister_tree`: `tree/` is still what 17.0.2 and a fresh `sys/` build,
   and `sys.pin` is whole (`gen/tree_gate.py`).
+- `sst_inventory_mister`: every static and global of the firmware is in
+  its unit's savestate table, and every table that saves state is in
+  `drivers.h`, as on the Pocket, so the savestates to come find nothing
+  left out.

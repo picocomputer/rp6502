@@ -76,7 +76,7 @@ S104 1
 #       the bridge_spiclk registers in Analogue's io_bridge_peripheral.
 R102 1
 #
-# C106  clk_sys clocks dq_cap in pocket_sdram.sv on its falling edge,
-#       which is the rising edge of the SDRAM's clock; pocket_sdram.sv
+# C106  clk_sys clocks dq_cap in fpga_sdram.sv on its falling edge,
+#       which is the rising edge of the SDRAM's clock; fpga_sdram.sv
 #       says why the read data is good there.
 C106 1

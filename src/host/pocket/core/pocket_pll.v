@@ -29,7 +29,7 @@ module pocket_pll (
 
     /* 9920 ps is 180 degrees of the 19841 ps period of 50.4 MHz. The
      * shift puts each rising edge of the SDRAM's clock midway between
-     * the clk_sys edges that launch pocket_sdram's outputs. */
+     * the clk_sys edges that launch fpga_sdram's outputs. */
     localparam DRAM_SHIFT = "9920 ps";
     /* 9921 ps is 90 degrees of the 39683 ps period of 25.2 MHz.
      * apf_top.v sends the pixels to the scaler as DDR launched on

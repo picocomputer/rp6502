@@ -1,0 +1,690 @@
+/*
+ * Copyright (c) 2026 Rumbledethumps
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * mister_core with the real MiSTer firmware, boot.rom, sent as Main sends
+ * it at core start: the OSD's reset (status[0]) raised, the file sent
+ * over hps_io's download at index 0 through sys_top's handshake, then the
+ * reset dropped (Main_MiSTer user_io.cpp, user_io_file_tx and the boot
+ * ROMs of the core's start). The ARM is modelled at fpga_spi's pace
+ * (fpga_io.cpp): each word is put on gp_out, then the strobe, then the
+ * ARM waits for the ack to rise, drops the strobe and waits for the ack
+ * to fall. Its latency is the clocks it takes to act on what it reads,
+ * 0 for the fastest an ARM could be and 20 for one nearer the real
+ * HPS's GPIO round trip.
+ */
+
+#include "Vtb_mister.h"
+#include "Vtb_mister___024root.h"
+
+#include "host/host.h"
+
+#include "tb_snap.h"
+#include "tb_stage.h"
+#include "utest.h"
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+static Vtb_mister *dut;
+
+/* fpga_io.cpp's and spi.cpp's bits of gp_out. */
+#define GP_STROBE (1u << 17)
+#define GP_FPGA_EN (1u << 18)
+
+/* hps_io.sv's commands. */
+#define FIO_FILE_TX 0x53u
+#define FIO_FILE_TX_DAT 0x54u
+#define FIO_FILE_INDEX 0x55u
+#define FIO_FILE_INFO 0x56u
+
+/* An op of the ARM: a word sent with fpga_spi, or EnableFpga and
+ * DisableFpga. */
+#define OP_EN 0x10000u
+#define OP_DIS 0x20000u
+
+/* A bit of 115200 baud is 437.5 clk_sys, so the bench counts the line in
+ * half clocks. */
+#define HALF_BIT 875L
+
+struct Bench
+{
+    long s_next = 330, a2_next = 124;
+    long t = 0, sys = 0;
+    int a2_ph = 0;
+
+    /* The ARM. */
+    int lat = 0;
+    std::vector<uint32_t> ops;
+    size_t pc = 0;
+    int phase = 0;
+    long wait = 0;
+    uint32_t gpo = 0;
+
+    /* What came out of the UART: rx_at is the start bit's fall in
+     * clk_sys, or -1 while the line is idle. */
+    long rx_at = -1;
+    int rx_bits = 0;
+    uint32_t rx_shift = 0;
+    int rx_prev = 1;
+    bool line_bad = false;
+    std::string said;
+
+    /* What goes into the UART, a byte at a time, and what the firmware
+     * read of it through UART_RX: a read of the host window whose word
+     * is a byte with bit 8 set, which nothing else in the window gives
+     * here. */
+    std::vector<uint8_t> send;
+    size_t send_at = 0;
+    long tx_at = -1;
+    bool stb_q = false;
+    std::string heard;
+
+    template <typename S> void io(S &s)
+    {
+        tb_snap_io(s, s_next);
+        tb_snap_io(s, a2_next);
+        tb_snap_io(s, t);
+        tb_snap_io(s, sys);
+        tb_snap_io(s, a2_ph);
+        tb_snap_io(s, lat);
+        tb_snap_io(s, ops);
+        tb_snap_io(s, pc);
+        tb_snap_io(s, phase);
+        tb_snap_io(s, wait);
+        tb_snap_io(s, gpo);
+        tb_snap_io(s, rx_at);
+        tb_snap_io(s, rx_bits);
+        tb_snap_io(s, rx_shift);
+        tb_snap_io(s, rx_prev);
+        tb_snap_io(s, line_bad);
+        tb_snap_io(s, said);
+        tb_snap_io(s, send);
+        tb_snap_io(s, send_at);
+        tb_snap_io(s, tx_at);
+        tb_snap_io(s, stb_q);
+        tb_snap_io(s, heard);
+    }
+};
+static Bench tb;
+
+/* The ARM's step before a clk_sys edge. An action it decides on after a
+ * read comes lat clocks later, and so does each write after the last. */
+static void arm_step()
+{
+    if (tb.pc >= tb.ops.size())
+        return;
+    if (tb.wait > 0)
+    {
+        tb.wait--;
+        return;
+    }
+    uint32_t op = tb.ops[tb.pc];
+    bool ack = dut->tb_mister_ack;
+    if (op & (OP_EN | OP_DIS))
+    {
+        tb.gpo = op & OP_EN ? tb.gpo | GP_FPGA_EN : tb.gpo & ~GP_FPGA_EN;
+        tb.pc++;
+        tb.wait = tb.lat;
+    }
+    else
+        switch (tb.phase)
+        {
+        case 0:
+            tb.gpo = (tb.gpo & ~(0xFFFFu | GP_STROBE)) | op;
+            tb.phase = 1;
+            tb.wait = tb.lat;
+            break;
+        case 1:
+            tb.gpo |= GP_STROBE;
+            tb.phase = 2;
+            tb.wait = tb.lat;
+            break;
+        case 2:
+            if (ack)
+            {
+                tb.phase = 3;
+                tb.wait = tb.lat;
+            }
+            break;
+        case 3:
+            tb.gpo &= ~GP_STROBE;
+            tb.phase = 4;
+            tb.wait = tb.lat;
+            break;
+        default:
+            if (!ack)
+            {
+                tb.phase = 0;
+                tb.pc++;
+                tb.wait = tb.lat;
+            }
+            break;
+        }
+    dut->gp_out = tb.gpo;
+}
+
+static bool arm_idle()
+{
+    return tb.pc >= tb.ops.size();
+}
+
+/* The far end of the UART after a clk_sys edge: it reads the core's TX,
+ * holding every edge of a byte to 115200 within a clock, and drives the
+ * core's RX. */
+static void line_step()
+{
+    int txd = dut->tb_mister_uart_txd;
+    long now = tb.sys;
+    if (tb.rx_at < 0)
+    {
+        if (!txd && tb.rx_prev)
+        {
+            tb.rx_at = now;
+            tb.rx_bits = 0;
+            tb.rx_shift = 0;
+        }
+    }
+    else
+    {
+        long h = 2 * (now - tb.rx_at);
+        if (txd != tb.rx_prev)
+        {
+            long m = (h + HALF_BIT / 2) / HALF_BIT;
+            long off = h - m * HALF_BIT;
+            if (off < -2 || off > 2)
+                tb.line_bad = true;
+        }
+        /* The first clock past the middle of the next bit. */
+        if (2 * h >= (2 * tb.rx_bits + 1) * HALF_BIT)
+        {
+            tb.rx_shift |= (uint32_t)txd << tb.rx_bits;
+            if (++tb.rx_bits == 10)
+            {
+                if ((tb.rx_shift & 1) || !(tb.rx_shift >> 9))
+                    tb.line_bad = true;
+                tb.said.push_back((char)(tb.rx_shift >> 1 & 0xFF));
+                tb.rx_at = -1;
+            }
+        }
+    }
+    tb.rx_prev = txd;
+
+    /* Into the core, back to back, each bit starting on the clock at or
+     * after its time. */
+    if (tb.tx_at < 0 && tb.send_at < tb.send.size())
+        tb.tx_at = now;
+    int rxd = 1;
+    if (tb.tx_at >= 0)
+    {
+        long k = 2 * (now - tb.tx_at) / HALF_BIT;
+        uint32_t frame = 0x200u | ((uint32_t)tb.send[tb.send_at] << 1);
+        if (k < 10)
+            rxd = (frame >> k) & 1;
+        else
+        {
+            tb.send_at++;
+            tb.tx_at = tb.send_at < tb.send.size() ? now : -1;
+            rxd = tb.tx_at < 0 ? 1 : 0;
+        }
+    }
+    dut->uart_rxd = rxd;
+
+    if (tb.stb_q)
+    {
+        uint32_t v = dut->rootp->tb_mister__DOT__core__DOT__host_rdata;
+        if (v >> 8 == 1u)
+            tb.heard.push_back((char)(v & 0xFF));
+    }
+    tb.stb_q = dut->rootp->tb_mister__DOT__core__DOT__host_stb;
+}
+
+/* clk_sys has the period 330, and clk_a2 twice its rate, rising 124 and
+ * 289 units after each clk_sys edge with clk_ph low across the first and
+ * high across the second, as test_pocket.cpp has them. */
+static void tick()
+{
+    long next = tb.s_next < tb.a2_next ? tb.s_next : tb.a2_next;
+    tb.t = next;
+    bool sedge = next == tb.s_next;
+    bool a2edge = next == tb.a2_next;
+    if (sedge)
+        arm_step();
+    if (a2edge)
+    {
+        dut->clk_ph = tb.a2_ph;
+        dut->clk_a2 = 1;
+    }
+    if (sedge)
+        dut->clk_sys = 1;
+    dut->eval();
+    if (sedge)
+    {
+        dut->clk_sys = 0;
+        tb.s_next += 330;
+        tb.sys++;
+        line_step();
+    }
+    if (a2edge)
+    {
+        dut->clk_a2 = 0;
+        tb.a2_next += 165;
+        tb.a2_ph ^= 1;
+    }
+    dut->eval();
+}
+
+static void cycle()
+{
+    long s = tb.sys;
+    while (tb.sys == s)
+        tick();
+}
+
+static void cycles(long n)
+{
+    while (n-- > 0)
+        cycle();
+}
+
+static auto &chip()
+{
+    return dut->rootp->tb_mister__DOT__chip__DOT__mem;
+}
+
+static bool soft_cpu_held()
+{
+    return !dut->rootp->tb_mister__DOT__core__DOT__mrst_n;
+}
+
+/* Main's user_io_file_tx for a file at an index, from set_index to the
+ * end of the download. */
+static void arm_send(const std::vector<uint8_t> &file, uint8_t index,
+                     const char *ext)
+{
+    std::vector<uint32_t> &o = tb.ops;
+    o.insert(o.end(), {OP_EN, FIO_FILE_INDEX, index, OP_DIS});
+    o.insert(o.end(), {OP_EN, FIO_FILE_INFO,
+                       (uint32_t)(ext[0] << 8 | ext[1]),
+                       (uint32_t)(ext[2] << 8 | ext[3]), OP_DIS});
+    o.insert(o.end(), {OP_EN, FIO_FILE_TX, 0xFF, OP_DIS});
+    for (size_t at = 0; at < file.size(); at += 4096)
+    {
+        size_t n = file.size() - at < 4096 ? file.size() - at : 4096;
+        o.insert(o.end(), {OP_EN, FIO_FILE_TX_DAT});
+        for (size_t i = 0; i < n; i += 2)
+        {
+            uint32_t lo = file[at + i];
+            uint32_t hi = i + 1 < n ? file[at + i + 1] : 0;
+            o.push_back(lo | hi << 8);
+        }
+        o.push_back(OP_DIS);
+    }
+    o.insert(o.end(), {OP_EN, FIO_FILE_TX, 0x00, OP_DIS});
+}
+
+/* Runs the ARM through what it was given. */
+static bool arm_run(long limit)
+{
+    while (!arm_idle() && limit-- > 0)
+        cycle();
+    tb.ops.clear();
+    tb.pc = 0;
+    return limit > 0;
+}
+
+static void power_on(int lat)
+{
+    tb = Bench{};
+    tb.lat = lat;
+    if (dut)
+    {
+        dut->final();
+        delete dut;
+    }
+    dut = new Vtb_mister;
+    dut->pll_locked = 0;
+    dut->reset = 0;
+    dut->status = 0;
+    dut->gp_out = 0;
+    dut->uart_rxd = 1;
+    for (int i = 0; i < 3; i++)
+        dut->rtc[i] = 0;
+    for (int i = 0; i < 32; i++)
+        tick();
+    dut->pll_locked = 1;
+}
+
+/* What RP6502.sv makes of status[0]. */
+static void osd_reset(bool on)
+{
+    dut->status = on ? 1u : 0u;
+    dut->reset = on;
+}
+
+/* Main's user_io_send_rtc after the boot ROMs: 2026-11-28 12:34:56, a
+ * Saturday, MSM6242B's layout as in sw/bridge.h, and the toggle. */
+static void send_rtc()
+{
+    dut->rtc[0] = 0x28123456u;
+    dut->rtc[1] = 0x40062611u;
+    dut->rtc[2] = dut->rtc[2] ^ 1u;
+}
+
+static std::vector<uint8_t> boot_rom()
+{
+    std::vector<uint8_t> fw;
+    tb_stage_load(SW_BIN, fw);
+    return fw;
+}
+
+static bool sdram_holds(const std::vector<uint8_t> &f, uint32_t base = 0)
+{
+    auto &m = chip();
+    for (size_t i = 0; i < f.size(); i += 2)
+    {
+        uint16_t w = (uint16_t)(f[i] | (i + 1 < f.size() ? f[i + 1] << 8 : 0));
+        if (m[(base + i) >> 1] != w)
+            return false;
+    }
+    return true;
+}
+
+/* One frame of mister_video as sys/ takes it: the pixels with CE and DE
+ * from one rise of VS to the next. */
+static size_t capture_frame(std::vector<uint32_t> &fb)
+{
+    fb.clear();
+    int vs = dut->tb_mister_vs;
+    long budget = 900000;
+    while (budget-- > 0)
+    {
+        cycle();
+        int now = dut->tb_mister_vs;
+        bool rise = now && !vs;
+        vs = now;
+        if (rise)
+            break;
+    }
+    budget = 900000;
+    while (budget-- > 0)
+    {
+        cycle();
+        int now = dut->tb_mister_vs;
+        if (now && !vs)
+            break;
+        vs = now;
+        if (dut->tb_mister_ce && dut->tb_mister_de)
+            fb.push_back((uint32_t)dut->tb_mister_r << 16 |
+                         (uint32_t)dut->tb_mister_g << 8 | dut->tb_mister_b);
+    }
+    return fb.size();
+}
+
+/* Runs until the terminal is stable: a frame like the one before it, with
+ * nothing said on the UART since. Returns its CRC, or 0 when it never
+ * settles. */
+static uint32_t settle(int limit = 60)
+{
+    std::vector<uint32_t> fb;
+    uint32_t prev = 0;
+    size_t said = tb.said.size();
+    for (int f = 0; f < limit; f++)
+    {
+        size_t n = capture_frame(fb);
+        uint32_t crc = host_crc32(0, fb.data(), n * sizeof(uint32_t));
+        bool lit = false;
+        for (uint32_t p : fb)
+            lit |= p != 0;
+        bool quiet = tb.said.size() == said && tb.rx_at < 0;
+        said = tb.said.size();
+        if (n == 640u * 480u && lit && quiet && crc == prev)
+        {
+            /* MISTER_PPM names a file to take the frame, to look at. */
+            if (const char *ppm = getenv("MISTER_PPM"))
+                if (FILE *o = fopen(ppm, "wb"))
+                {
+                    fprintf(o, "P6 640 480 255\n");
+                    for (uint32_t p : fb)
+                    {
+                        uint8_t px[3] = {(uint8_t)(p >> 16), (uint8_t)(p >> 8),
+                                         (uint8_t)p};
+                        fwrite(px, 1, 3, o);
+                    }
+                    fclose(o);
+                }
+            return crc;
+        }
+        prev = crc;
+    }
+    return 0;
+}
+
+/* The console's terminal as the firmware leaves it after its boot: its
+ * line and the cursor, which blinks, 15 frames shown and 15 not, so the
+ * frame that settles is either. */
+#define TERMINAL_CRC 0x9DB2805Du
+#define TERMINAL_BLINK_CRC 0xA110C1E7u
+
+static void check_terminal(int *utest_result, uint32_t crc)
+{
+    ASSERT_NE(crc, 0u);
+    if (getenv("RP6502_BLESS_CRC"))
+        fprintf(stderr, "    %-12s 0x%08X\n", "terminal", crc);
+    else if (crc != TERMINAL_BLINK_CRC)
+        ASSERT_EQ(crc, TERMINAL_CRC);
+}
+
+/* Main's core start: the reset raised, boot.rom sent at index 0, the RTC
+ * sent and the reset dropped. Through the download the soft CPU is held,
+ * and once it ends the SDRAM holds the file. unready counts the clocks a
+ * word waited, holding the ARM, for the controller to be ready. */
+static void core_start(int *utest_result, const std::vector<uint8_t> &fw,
+                       long *unready = nullptr)
+{
+    osd_reset(true);
+    cycles(64);
+    arm_send(fw, 0x00, "ROM\0");
+    /* fw_ok falls on the clock after the download rises. */
+    bool held = true, dl = false;
+    while (!arm_idle())
+    {
+        cycle();
+        held &= soft_cpu_held() && !(dl && dut->tb_mister_fw_ok);
+        dl = dut->rootp->tb_mister__DOT__download;
+        if (unready)
+            *unready += dut->rootp->tb_mister__DOT__core__DOT__held
+                        && !dut->rootp->tb_mister__DOT__core__DOT__sdram_ready;
+    }
+    ASSERT_TRUE(held);
+    ASSERT_TRUE(arm_run(1));
+    ASSERT_TRUE(sdram_holds(fw));
+    send_rtc();
+    cycles(64);
+    osd_reset(false);
+}
+
+/* Boots from power on with boot.rom at an ARM latency, to the terminal. */
+static void boot(int *utest_result, int lat)
+{
+    std::vector<uint8_t> fw = boot_rom();
+    ASSERT_GT(fw.size(), (size_t)0x10000);
+    power_on(lat);
+    ASSERT_FALSE(sdram_holds(fw));
+    /* Main starts at once: the first word waits for the controller. */
+    ASSERT_FALSE((bool)dut->rootp->tb_mister__DOT__core__DOT__sdram_ready);
+    long unready = 0;
+    core_start(utest_result, fw, &unready);
+    if (*utest_result)
+        return;
+    ASSERT_GT(unready, 1000L);
+    ASSERT_TRUE(dut->tb_mister_fw_ok);
+    check_terminal(utest_result, settle());
+    if (getenv("MISTER_DEBUG"))
+        fprintf(stderr, "said %zu: [%s] bad=%d\n", tb.said.size(),
+                tb.said.c_str(), (int)tb.line_bad);
+    ASSERT_FALSE(tb.line_bad);
+}
+
+/* The machine booted at latency 0 and settled, or the snapshot of it. */
+static bool booted(int *utest_result)
+{
+    tb_snap_key k;
+    tb_snap_io(k, boot_rom());
+    k.flush();
+    std::string path = tb_snap_path(tb_snap_dir(TEST_SCRATCH, "mister"), k.h);
+    std::vector<uint8_t> v;
+    if (tb_snap_read(path, v))
+    {
+        if (dut)
+        {
+            dut->final();
+            delete dut;
+        }
+        dut = tb_snap_make<Vtb_mister>(v, tb);
+        return true;
+    }
+    boot(utest_result, 0);
+    if (*utest_result)
+        return false;
+    tb_snap_write(path, tb_snap_take(*dut, tb));
+    return true;
+}
+
+UTEST(mister, boot_rom_boots_to_the_terminal_arm_latency_0)
+{
+    boot(utest_result, 0);
+}
+
+UTEST(mister, boot_rom_boots_to_the_terminal_arm_latency_20)
+{
+    boot(utest_result, 20);
+}
+
+/* The OSD's reset with no new download boots the same firmware again. */
+UTEST(mister, an_osd_reset_boots_clean)
+{
+    ASSERT_TRUE(booted(utest_result));
+    osd_reset(true);
+    cycles(100000);
+    ASSERT_TRUE(soft_cpu_held());
+    ASSERT_TRUE(dut->tb_mister_fw_ok);
+    osd_reset(false);
+    check_terminal(utest_result, settle());
+}
+
+/* Main loading the core again: the reset, boot.rom over the old one, the
+ * reset dropped. The soft CPU's memory, both blocks, is left unfit to run
+ * in the reset, so the boot is from what the download wrote. */
+UTEST(mister, a_download_after_a_reset_boots_clean)
+{
+    std::vector<uint8_t> fw = boot_rom();
+    ASSERT_TRUE(booted(utest_result));
+    osd_reset(true);
+    cycles(64);
+    ASSERT_TRUE(soft_cpu_held());
+    tb_stage_poke(chip(), TB_STAGE_MEM_BASE,
+                  std::vector<uint8_t>(TB_STAGE_MEM_SIZE, 0xFF));
+    ASSERT_FALSE(sdram_holds(fw));
+    core_start(utest_result, fw);
+    check_terminal(utest_result, settle());
+}
+
+/* hps_io adds 2 to the address at the end of a download whether or not a
+ * word came, so a 0-byte boot.rom ends at 2, and it never runs. */
+UTEST(mister, an_empty_boot_rom_never_runs)
+{
+    power_on(0);
+    osd_reset(true);
+    arm_send({}, 0x00, "ROM\0");
+    ASSERT_TRUE(arm_run(1000000));
+    ASSERT_EQ((uint32_t)dut->rootp->tb_mister__DOT__addr, 2u);
+    osd_reset(false);
+    cycles(2 * 840000);
+    ASSERT_FALSE(dut->tb_mister_fw_ok);
+    ASSERT_TRUE(soft_cpu_held());
+    ASSERT_TRUE(tb.said.empty());
+}
+
+/* A boot.rom past the ROM block never runs. */
+UTEST(mister, an_oversized_boot_rom_never_runs)
+{
+    std::vector<uint8_t> fw = boot_rom();
+    fw.resize(TB_STAGE_MEM_ROM_SIZE + 2, 0);
+    power_on(0);
+    osd_reset(true);
+    arm_send(fw, 0x00, "ROM\0");
+    ASSERT_TRUE(arm_run(20000000));
+    osd_reset(false);
+    cycles(2 * 840000);
+    ASSERT_FALSE(dut->tb_mister_fw_ok);
+    ASSERT_TRUE(soft_cpu_held());
+    ASSERT_TRUE(tb.said.empty());
+}
+
+/* Main sends boot1.rom at index 0x40 before boot.rom. It is not the
+ * firmware: nothing of it lands and nothing runs, and boot.rom after it
+ * boots as ever. */
+UTEST(mister, boot1_rom_at_index_0x40_is_ignored)
+{
+    std::vector<uint8_t> junk(4096, 0xA5);
+    power_on(0);
+    osd_reset(true);
+    arm_send(junk, 0x40, "ROM\0");
+    bool waited = false;
+    while (!arm_idle())
+    {
+        cycle();
+        waited |= (bool)dut->rootp->tb_mister__DOT__core__DOT__held;
+    }
+    ASSERT_TRUE(arm_run(1));
+    ASSERT_FALSE(waited);
+    ASSERT_FALSE(dut->tb_mister_fw_ok);
+    for (size_t i = 0; i < junk.size(); i += 2)
+        ASSERT_NE((uint32_t)chip()[i >> 1], 0xA5A5u);
+    core_start(utest_result, boot_rom());
+    check_terminal(utest_result, settle());
+}
+
+/* What the firmware prints goes out on the UART at 115200 8N1, every edge
+ * where 115200 puts it: the line it prints with no ROM. Bytes into the
+ * UART at 115200 reach the console, which takes each of them from the
+ * core's queue in order. */
+UTEST(mister, the_uart_carries_the_console)
+{
+    ASSERT_TRUE(booted(utest_result));
+    ASSERT_FALSE(tb.line_bad);
+    ASSERT_NE(tb.said.find("No ROM loaded."), std::string::npos);
+
+    /* As many as the console's ring holds, MANIFOLD_RING_SIZE, with no
+     * program to read them; it takes them as the line brings them. */
+    std::string typed;
+    for (int i = 0; i < 32; i++)
+        typed.push_back((char)(' ' + i));
+    tb.heard.clear();
+    tb.send.assign(typed.begin(), typed.end());
+    tb.send_at = 0;
+    cycles((long)(typed.size() + 4) * 4375);
+    if (getenv("MISTER_DEBUG"))
+        fprintf(stderr, "heard %zu [%s]\n", tb.heard.size(), tb.heard.c_str());
+    ASSERT_TRUE(tb.heard == typed);
+    auto *r = dut->rootp;
+    ASSERT_EQ(r->tb_mister__DOT__core__DOT__uart__DOT__rx_wp,
+              r->tb_mister__DOT__core__DOT__uart__DOT__rx_rp);
+    ASSERT_FALSE(tb.line_bad);
+}
+
+UTEST_STATE();
+
+int main(int argc, const char *const argv[])
+{
+    Verilated::commandArgs(argc, const_cast<char **>(argv));
+    dut = new Vtb_mister;
+    int rc = utest_main(argc, argv);
+    dut->final();
+    delete dut;
+    return rc;
+}

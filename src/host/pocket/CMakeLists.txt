@@ -22,7 +22,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     rp6502_submodule(vendor/openfpga SENTINEL src/fpga/ap_core.qsf
         WANTS "the Pocket bitstream" OPTIONAL RESULT RP6502_HAVE_APF)
 
-    if(RP6502_HAVE_APF AND SW_BIN AND QUARTUS_ASM)
+    if(RP6502_HAVE_APF AND SW_BIN_POCKET AND QUARTUS_ASM)
     file(MAKE_DIRECTORY ${POCKET_DIR})
     # apf_constraints.sdc reads core/core_constraints.sdc by a path relative to
     # the project directory, so this core's copy is staged at that path.
@@ -65,10 +65,13 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         "set_global_assignment -name VERILOG_FILE ${RP6502_SRC}/host/pocket/core/pocket_pll.v"
         "set_global_assignment -name SDC_FILE ${RP6502_RTL_SDC}"
         "set_global_assignment -name SDC_FILE ${RP6502_SRC}/host/pocket/quartus/pocket.sdc"
+        # Quartus finds an `include only by a search path, never in the
+        # project's files, and hazard3's sources and their overrides
+        # include its headers by name. The modules are all listed.
         "set_global_assignment -name SEARCH_PATH ${RP6502_VENDOR}/hazard3/hdl"
-        "set_global_assignment -name SEARCH_PATH ${RP6502_VENDOR}/hazard3/hdl/arith"
         "set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF")
-    foreach(src ${RP6502_RTL_SOURCES} ${RP6502_ASSETS}/pocket_version_pkg.sv)
+    foreach(src ${RP6502_RTL_SOURCES} ${RP6502_RTL_HAZARD3}
+            ${RP6502_ASSETS}/pocket_version_pkg.sv)
         if(src MATCHES "\\.sv$")
             list(APPEND BS_LINES
                 "set_global_assignment -name SYSTEMVERILOG_FILE ${src}")
@@ -80,7 +83,12 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         endif()
         list(APPEND BS_MACHINE_SOURCES ${src})
     endforeach()
-    foreach(src pocket_fifo pocket_video pocket_i2s pocket_sdram
+    foreach(src ${RP6502_FPGA_RTL})
+        list(APPEND BS_LINES
+            "set_global_assignment -name SYSTEMVERILOG_FILE ${src}")
+        list(APPEND BS_POCKET_SOURCES ${src})
+    endforeach()
+    foreach(src pocket_fifo pocket_video pocket_i2s
             pocket_bridge pocket_file pocket_sst pocket_bars pocket_dbg
             pocket_dbglog
             pocket_core)
@@ -109,6 +117,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         ${CMAKE_CURRENT_LIST_FILE}
         ${RP6502_SRC}/core/rtl.cmake
         ${RP6502_SRC}/core/gen.cmake
+        ${RP6502_SRC}/host/fpga/fpga.cmake
         ${RP6502_SRC}/host/fpga/quartus.cmake)
 
     # The firmware is not in the bitstream. The host loads it into the SDRAM
@@ -152,12 +161,12 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
             -P ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake
         COMMAND ${CMAKE_COMMAND} -E make_directory
             ${PKG_DIR}/Assets/rp6502/common
-        COMMAND ${CMAKE_COMMAND} -E copy ${SW_BIN}
+        COMMAND ${CMAKE_COMMAND} -E copy ${SW_BIN_POCKET}
             ${PKG_DIR}/Assets/rp6502/common/firmware.bin
         COMMAND ${CMAKE_COMMAND} -E copy ${POCKET_DIR}/core.bin
             ${PKG_DIR}/Cores/Rumbledethumps.RP6502/core.bin
         COMMAND ${CMAKE_COMMAND} -E touch ${POCKET_DIR}/package.stamp
-        DEPENDS ${POCKET_DIR}/core.bin ${SW_BIN} ${PKG_DIST_FILES}
+        DEPENDS ${POCKET_DIR}/core.bin ${SW_BIN_POCKET} ${PKG_DIST_FILES}
             ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake ${RP6502_STAMP_SCRIPT}
         COMMENT "Assembling the Pocket core package"
         VERBATIM)
@@ -170,7 +179,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
 
     elseif(NOT RP6502_HAVE_APF)
         message(STATUS "vendor/openfpga absent - no pocket target.")
-    elseif(NOT SW_BIN)
+    elseif(NOT SW_BIN_POCKET)
         message(STATUS
             "no RISC-V toolchain - no pocket target. "
             "apt install gcc-riscv64-unknown-elf")

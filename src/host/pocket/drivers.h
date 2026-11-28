@@ -38,7 +38,7 @@
 #include "host/fpga/sw/aud.h"
 #include "core/wdc/resb.h"
 #include "core/wdc/phi2.h"
-#include "sw/proc.h"
+#include "host/fpga/sw/proc.h"
 #include "host/fpga/sw/cfg.h"
 #include "host/fpga/sw/fab.h"
 #include "sw/fs.h"

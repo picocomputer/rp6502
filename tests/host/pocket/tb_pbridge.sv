@@ -134,25 +134,25 @@ module tb_pbridge (
     logic [15:0] dq_c2m, dq_m2c;
     logic dq_oe;
 
-    pocket_sdram ctrl (
+    fpga_sdram ctrl (
         .clk(clk_sys),
         .pll_locked(1'b1),
         .rd_pend(rd_pend),
         .rd_addr(rd_addr),
-        .pocket_sdram_rword(tb_pbridge_rword),
-        .pocket_sdram_rvalid(tb_pbridge_rvalid),
+        .fpga_sdram_rword(tb_pbridge_rword),
+        .fpga_sdram_rvalid(tb_pbridge_rvalid),
         .w_avail(w_avail),
         .w_addr(w_addr),
         .w_data(w_data),
         .w_mask(2'b11),
-        .pocket_sdram_wtake(w_take),
+        .fpga_sdram_wtake(w_take),
         .line_pend(line_pend),
         .line_we(line_we),
         .line_addr(line_addr),
         .line_wdata(line_wdata),
-        .pocket_sdram_line_rdata(tb_pbridge_line_rdata),
-        .pocket_sdram_line_done(tb_pbridge_line_done),
-        .pocket_sdram_ready(tb_pbridge_ready),
+        .fpga_sdram_line_rdata(tb_pbridge_line_rdata),
+        .fpga_sdram_line_done(tb_pbridge_line_done),
+        .fpga_sdram_ready(tb_pbridge_ready),
         .dram_cke(cke),
         .dram_a(a),
         .dram_ba(ba),

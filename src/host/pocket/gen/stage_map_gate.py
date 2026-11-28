@@ -59,6 +59,7 @@ def main() -> int:
     ap.add_argument("--sst")
     ap.add_argument("--top")
     ap.add_argument("--core")
+    ap.add_argument("--stage", help="fpga_stage.sv")
     ap.add_argument("--bridge")
     ap.add_argument("--link")
     ap.add_argument("--version", help="gen/version.py")
@@ -217,10 +218,26 @@ def main() -> int:
                          core):
             bad.append("pocket_core does not give pocket_bridge the ROM "
                        "and RAM blocks")
-        # The soft CPU's memory is at SDRAM 0, so the cache's line
-        # address goes to the SDRAM zero-extended.
-        if not re.search(r"\.line_addr\(22'\(line_addr\)\)", core):
-            bad.append("pocket_core does not zero-extend the cache's line "
+        # fpga_stage and fpga_sdram are given the SDRAM's size: AW word
+        # address bits, which are 15 + COL_W.
+        m = re.search(r"fpga_stage #\(\s*\.AW\((\d+)\)\s*\)", core)
+        if not m:
+            bad.append("pocket_core gives fpga_stage no AW")
+        else:
+            want("fpga_stage's SDRAM", 2 << int(m.group(1)), SDRAM_BYTES)
+        m = re.search(r"fpga_sdram #\([^;]*?\.COL_W\((\d+)\)", core)
+        if not m:
+            bad.append("pocket_core gives fpga_sdram no COL_W")
+        else:
+            want("fpga_sdram's SDRAM", 2 << (15 + int(m.group(1))),
+                 SDRAM_BYTES)
+    # The soft CPU's memory is at SDRAM 0, so the cache's line address
+    # goes to the SDRAM zero-extended.
+    if a.stage:
+        stage = Path(a.stage).read_text(encoding="utf-8")
+        if not re.search(r"fpga_stage_line_addr = \{\{\(AW-1-MEM_AW\)"
+                         r"\{1'b0\}\}, line_addr\};", stage):
+            bad.append("fpga_stage does not zero-extend the cache's line "
                        "address")
     if a.bridge:
         want_sv(a.bridge, r"parameter logic \[31:0\] MEM_BYTES",

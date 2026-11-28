@@ -175,9 +175,9 @@ module pocket_core
         .pocket_bridge_rtc_valid(rtc_valid_sys)
     );
 
-    /* The SDRAM's read client is the soft CPU's staging store, and
-     * pocket_sst's while it fetches a word of the savestate for the
-     * host, which stalls the soft CPU's read meanwhile. */
+    /* The staging store, wiring's line port, the bridge's write queue
+     * and pocket_sst's fetch of a savestate word, shared out among the
+     * controller's clients. */
     logic stage_pend, stage_we;
     logic [27:0] stage_addr;
     logic [31:0] stage_word, stage_wdata;
@@ -187,83 +187,89 @@ module pocket_core
     logic sst_rd_pend;
     logic [23:0] sst_rd_addr;
 
-    /* The soft CPU's writes to the staging store go to the SDRAM's write
-     * client a halfword at a time, and a half its strobes leave out is
-     * skipped. The bridge's writes go first, because its queue cannot
-     * make the host wait. A staging access waits while a write of the
-     * soft CPU's is still on its way, and the controller drops its
-     * look-ahead line when it takes a write, so a read after a write is
-     * given its bytes. sw_strb holds the bytes still to write. */
-    logic [23:0] sw_addr;
-    logic [31:0] sw_data;
-    logic [3:0] sw_strb;
-    logic sw_busy, sw_hi;
-    always_comb begin
-        sw_busy = sw_strb != 4'd0;
-        sw_hi = sw_strb[1:0] == 2'd0;
-        stage_stall = stage_pend && (sw_busy
-            || (!stage_we && (sst_rd_pend || !stage_rvalid)));
-    end
-
-    /* The controller takes a write a clock after it chooses it, so the
-     * choice is kept for the take. */
-    logic w_avail, w_take, w_cpu, w_cpu_q;
-    logic [24:0] w_addr;
-    logic [15:0] w_data;
-    logic [1:0] w_mask;
-    always_comb begin
-        w_cpu = !bw_avail;
-        w_avail = bw_avail || sw_busy;
-        w_addr = w_cpu ? {sw_addr, sw_hi} : bw_addr;
-        w_data = !w_cpu ? bw_data : sw_hi ? sw_data[31:16] : sw_data[15:0];
-        w_mask = !w_cpu ? 2'b11 : sw_hi ? sw_strb[3:2] : sw_strb[1:0];
-        bw_take = w_take && !w_cpu_q;
-    end
-    initial begin
-        sw_addr = '0;
-        sw_data = '0;
-        sw_strb = '0;
-        w_cpu_q = 1'b0;
-    end
-    always_ff @(posedge clk_sys) begin
-        w_cpu_q <= w_cpu;
-        if (w_take && w_cpu_q) begin
-            if (sw_hi)
-                sw_strb[3:2] <= 2'd0;
-            else
-                sw_strb[1:0] <= 2'd0;
-        end
-        if (stage_pend && stage_we && !stage_stall) begin
-            sw_addr <= stage_addr[25:2];
-            sw_data <= stage_wdata;
-            sw_strb <= stage_wstrb;
-        end
-    end
-
     logic line_pend, line_we;
     logic [MEM_AW-3:0] line_addr;
     logic [127:0] line_wdata, line_rdata;
     logic line_done;
 
-    pocket_sdram sdram (
+    logic rd_pend, w_avail, w_take, sd_line_pend, sd_line_we, sd_line_done;
+    logic [23:0] rd_addr;
+    logic [31:0] rword;
+    logic rvalid;
+    logic [24:0] w_addr;
+    logic [15:0] w_data;
+    logic [1:0] w_mask;
+    logic [21:0] sd_line_addr;
+    logic [127:0] sd_line_wdata, sd_line_rdata;
+
+    fpga_stage #(
+        .AW(25)
+    ) stage (
+        .clk(clk_sys),
+        .stage_pend(stage_pend),
+        .stage_we(stage_we),
+        .stage_addr(stage_addr),
+        .stage_wdata(stage_wdata),
+        .stage_wstrb(stage_wstrb),
+        .fpga_stage_stall(stage_stall),
+        .fpga_stage_word(stage_word),
+        .fpga_stage_rvalid(stage_rvalid),
+        .line_pend(line_pend),
+        .line_we(line_we),
+        .line_addr(line_addr),
+        .line_wdata(line_wdata),
+        .fpga_stage_line_rdata(line_rdata),
+        .fpga_stage_line_done(line_done),
+        .x_avail(bw_avail),
+        .x_addr(bw_addr),
+        .x_data(bw_data),
+        .fpga_stage_x_take(bw_take),
+        .xr_pend(sst_rd_pend),
+        .xr_addr(sst_rd_addr),
+        .fpga_stage_rd_pend(rd_pend),
+        .fpga_stage_rd_addr(rd_addr),
+        .rword(rword),
+        .rvalid(rvalid),
+        .fpga_stage_w_avail(w_avail),
+        .fpga_stage_w_addr(w_addr),
+        .fpga_stage_w_data(w_data),
+        .fpga_stage_w_mask(w_mask),
+        .w_take(w_take),
+        .fpga_stage_line_pend(sd_line_pend),
+        .fpga_stage_line_we(sd_line_we),
+        .fpga_stage_line_addr(sd_line_addr),
+        .fpga_stage_line_wdata(sd_line_wdata),
+        .line_rdata(sd_line_rdata),
+        .line_done(sd_line_done)
+    );
+
+    /* The AS4C32M16MSA: 64 MB, a mobile part that sleeps in self
+     * refresh. */
+    fpga_sdram #(
+        .CLK_KHZ(50400),
+        .COL_W(10),
+        .EMRS(1'b1),
+        .SELF_REFRESH(1'b1),
+        .CLOSE_IDLE_ROWS(1'b1)
+    ) sdram (
         .clk(clk_sys),
         .pll_locked(rst_n),
-        .rd_pend((stage_pend && !stage_we) || sst_rd_pend),
-        .rd_addr(sst_rd_pend ? sst_rd_addr : stage_addr[25:2]),
-        .pocket_sdram_rword(stage_word),
-        .pocket_sdram_rvalid(stage_rvalid),
+        .rd_pend(rd_pend),
+        .rd_addr(rd_addr),
+        .fpga_sdram_rword(rword),
+        .fpga_sdram_rvalid(rvalid),
         .w_avail(w_avail),
         .w_addr(w_addr),
         .w_data(w_data),
         .w_mask(w_mask),
-        .pocket_sdram_wtake(w_take),
-        .line_pend(line_pend),
-        .line_we(line_we),
-        .line_addr(22'(line_addr)),
-        .line_wdata(line_wdata),
-        .pocket_sdram_line_rdata(line_rdata),
-        .pocket_sdram_line_done(line_done),
-        .pocket_sdram_ready(pocket_core_ready),
+        .fpga_sdram_wtake(w_take),
+        .line_pend(sd_line_pend),
+        .line_we(sd_line_we),
+        .line_addr(sd_line_addr),
+        .line_wdata(sd_line_wdata),
+        .fpga_sdram_line_rdata(sd_line_rdata),
+        .fpga_sdram_line_done(sd_line_done),
+        .fpga_sdram_ready(pocket_core_ready),
         .dram_cke(dram_cke),
         .dram_a(dram_a),
         .dram_ba(dram_ba),
@@ -492,8 +498,7 @@ module pocket_core
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pocket_core;
-    always_comb unused_pocket_core = ^{rx_taken, rv_exit_code, scanline,
-                                       stage_addr[27:26], stage_addr[1:0]};
+    always_comb unused_pocket_core = ^{rx_taken, rv_exit_code, scanline};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule
