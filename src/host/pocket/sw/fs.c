@@ -6,6 +6,7 @@
 
 #include "bridge.h"
 #include "fs.h"
+#include "host/fpga/sw/stage.h"
 
 #include "core/str/path.h"
 #include "core/str/unicode.h"
@@ -13,7 +14,6 @@
 #include "core/sys/sst.h"
 #include "core/term/vterm.h"
 
-#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -191,27 +191,6 @@ bool fs_slot_len(uint32_t slot, uint32_t *len)
     return false;
 }
 
-/* Copies out of the staging store. A word read there costs what a byte
- * read does, so the copy reads whole words once the source is aligned.
- * The destination is written a byte at a time, since it can start at
- * any address. This is no memcpy, which also copies the byte-wide
- * windows, where a word read is one byte four times. */
-static void fs_stage_copy(char *dst, volatile const uint8_t *src, uint32_t n)
-{
-    for (; n && ((uintptr_t)src & 3u); n--)
-        *dst++ = (char)*src++;
-    for (; n >= 4; n -= 4, src += 4)
-    {
-        uint32_t w = *(volatile const uint32_t *)src;
-        *dst++ = (char)w;
-        *dst++ = (char)(w >> 8);
-        *dst++ = (char)(w >> 16);
-        *dst++ = (char)(w >> 24);
-    }
-    while (n--)
-        *dst++ = (char)*src++;
-}
-
 bool fs_getfile(uint32_t slot, char *out, size_t cap)
 {
     if (cap)
@@ -224,7 +203,7 @@ bool fs_getfile(uint32_t slot, char *out, size_t cap)
     FILE_ID = slot;
     FILE_BRIDGE = GETFILE_BRIDGE;
     uint32_t st = fs_command(FS_W_SYS, FILE_OP_GETFILE);
-    fs_stage_copy(utf8, GETFILE_WIN, FS_NAME_MAX - 1);
+    stage_copy(utf8, GETFILE_WIN, FS_NAME_MAX - 1);
     if (st & (FILE_ST_ERR | FILE_ST_TIMEOUT))
         return false;
     utf8[FS_NAME_MAX - 1] = 0;
@@ -376,13 +355,6 @@ static int fs_desc(int desc)
  * 512 KB chunks that take about 0.15 s each. */
 #define FS_STAGE_CHUNK 0x80000u
 
-static struct
-{
-    bool used;
-    uint32_t len;
-    uint32_t pos;
-} fs_rom;
-
 /* The bridge's commands are waited out before a save, and the files are
  * opened again by the rows of the drivers that hold them. */
 #define FS_POCKET_SST(X)                                                \
@@ -392,8 +364,7 @@ static struct
     X(SKIP, fs_mail_st)                                                 \
     X(SKIP, fs_grow)                                                    \
     X(SKIP, fs_failed, "a count of failed transfers, for the log")      \
-    X(SKIP, fs_said)                                                    \
-    X(SKIP, fs_rom, "opened again by the ASSET row's reopen")
+    X(SKIP, fs_said)
 SST_TABLE(fs_pocket, FS_POCKET_SST)
 
 static bool fs_rom_pull(uint32_t len)
@@ -453,28 +424,22 @@ int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
     char bound[FS_NAME_MAX];
     if (fs_getfile(FS_SLOT_ROM, bound, sizeof bound) && !strcmp(card, bound))
         return fs_rom_adopt(err);
-    assert(!fs_rom.used);
     uint32_t len;
     if (!fs_rom_fetch(card, &len, err))
         return -1;
-    fs_rom.used = true;
-    fs_rom.len = len;
-    fs_rom.pos = 0;
+    stage_rom_open(len);
     return FS_DESC_ROM;
 }
 
 int fs_rom_adopt(api_errno *err)
 {
-    assert(!fs_rom.used);
     uint32_t len;
     if (!fs_slot_len(FS_SLOT_ROM, &len) || !len || len > ROM_MAX)
     {
         *err = API_EIO;
         return -1;
     }
-    fs_rom.used = true;
-    fs_rom.len = len;
-    fs_rom.pos = 0;
+    stage_rom_open(len);
     return FS_DESC_ROM;
 }
 
@@ -597,10 +562,9 @@ void fs_std_settle(void)
 
 std_rw_result fs_std_close(int desc, api_errno *err)
 {
-    if (desc == FS_DESC_ROM && fs_rom.used)
+    if (desc == FS_DESC_ROM && stage_rom_used())
     {
-        fs_rom.used = false;
-        fs_rom.pos = 0;
+        stage_rom_close();
         return STD_OK;
     }
     if (fs_desc(desc) < 0)
@@ -617,14 +581,9 @@ std_rw_result fs_std_read(int desc, char *buf, uint32_t count,
                            uint32_t *got, api_errno *err)
 {
     *got = 0;
-    if (desc == FS_DESC_ROM && fs_rom.used)
+    if (desc == FS_DESC_ROM && stage_rom_used())
     {
-        uint32_t n = fs_rom.pos < fs_rom.len ? fs_rom.len - fs_rom.pos : 0;
-        if (n > count)
-            n = count;
-        fs_stage_copy(buf, ROM_IMG + fs_rom.pos, n);
-        fs_rom.pos += n;
-        *got = n;
+        *got = stage_rom_read(buf, count);
         return STD_OK;
     }
     if (fs_desc(desc) < 0)
@@ -700,7 +659,7 @@ std_rw_result fs_std_read(int desc, char *buf, uint32_t count,
         }
         at = fs_pool[desc].cache_at;
     }
-    fs_stage_copy(buf, SLOT_WIN(desc) + (pos - at), want);
+    stage_copy(buf, SLOT_WIN(desc) + (pos - at), want);
     fs_pool[desc].pos = pos + want;
     *got = want;
     return STD_OK;
@@ -816,19 +775,13 @@ static bool fs_extend(int d, uint32_t to)
 int fs_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos,
                   api_errno *err)
 {
-    if (desc == FS_DESC_ROM && fs_rom.used)
+    if (desc == FS_DESC_ROM && stage_rom_used())
     {
-        int32_t from = whence == SEEK_SET   ? 0
-                       : whence == SEEK_CUR ? (int32_t)fs_rom.pos
-                       : whence == SEEK_END ? (int32_t)fs_rom.len
-                                            : -1;
-        if (from < 0 || off < -from)
+        if (!stage_rom_lseek(whence, off, pos))
         {
             *err = API_EINVAL;
             return -1;
         }
-        fs_rom.pos = (uint32_t)(from + off);
-        *pos = (int32_t)fs_rom.pos;
         return 0;
     }
     if (fs_desc(desc) < 0)

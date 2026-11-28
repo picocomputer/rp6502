@@ -9,17 +9,22 @@
  *
  * The SDRAM's first 32 MB hold, in this order: the soft CPU's 2 MB, where
  * hps_io's download of boot.rom (ioctl index 0) lands at address 0, so the
- * soft CPU's address is the SDRAM's; and the ROM slot, from 0x00200000 to
- * the end of the 32 MB. Nothing is staged in the ROM slot yet.
+ * soft CPU's address is the SDRAM's; and the ROM slot, ROM_MAX bytes from
+ * 0x00200000 to the end of the 32 MB, where the OSD's Load ROM (ioctl
+ * index 1) lands. ROM_IMG is the slot in the staging store. mister_core
+ * has the same two numbers.
  *
  * The window is decoded by bits 17:16 of the address, as the Pocket's is:
- * 0 is the console's UART, 1 the OSD and the clock, 3 the register layout
- * version (VER_REG in mmio.h), and 2 reads 0. */
+ * 0 is the console's UART, 1 the OSD and the clock, 2 the ROM slot, and 3
+ * the register layout version (VER_REG in mmio.h). */
 
 #ifndef _HOST_MISTER_SW_BRIDGE_H_
 #define _HOST_MISTER_SW_BRIDGE_H_
 
 #include <stdint.h>
+
+#define ROM_IMG ((volatile const uint8_t *)(uintptr_t)0x60200000u)
+#define ROM_MAX 0x01E00000u
 
 /* The console's UART, 115200 baud 8N1 on the core's UART pins, with no
  * flow control. A write of UART_TX queues its low byte to send, and
@@ -44,5 +49,13 @@
 #define RTC_TIME (*(volatile const uint32_t *)(uintptr_t)0x80010004u)
 #define RTC_DATE (*(volatile const uint32_t *)(uintptr_t)0x80010008u)
 #define RTC_VALID (*(volatile const uint32_t *)(uintptr_t)0x8001000Cu)
+
+/* ROM_SIZE is the size of the ROM in the slot, from the end of the last
+ * Load ROM: 0 for none, and past ROM_MAX for one too large, which the
+ * slot refused. A file of an odd size reads one more, since hps_io sends
+ * it a 16-bit word at a time and the last word's high byte is 0. Each new
+ * ROM also ticks MMIO_ROM_UPD, and MMIO_ROM_STOP holds from the start of
+ * its download until ROM_SIZE has it. */
+#define ROM_SIZE (*(volatile const uint32_t *)(uintptr_t)0x80020000u)
 
 #endif /* _HOST_MISTER_SW_BRIDGE_H_ */

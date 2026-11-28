@@ -19,6 +19,7 @@
 #ifndef __ASSEMBLER__
 
 #include "sw/bridge.h"
+#include "sw/fs.h"
 #include "core/api/api.h"
 #include "core/tim/tim.h"
 
@@ -26,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 static inline bool fpga_rtc_valid(void)
 {
@@ -79,22 +81,30 @@ static inline void fpga_wake_load(void)
 {
 }
 
-/* Nothing stages a ROM yet, so the start says so on the console, the
- * fixed line a core with no ROM shows. */
+/* The ROM in the slot, from the OSD's Load ROM. With none, or with one
+ * the slot refused, the start says so on the console in one line. */
 static inline int fpga_rom_adopt(api_errno *err)
 {
-    printf("No ROM loaded.\n");
-    *err = API_ENOENT;
-    return -1;
+    int fd = fs_rom_adopt(err);
+    if (fd < 0)
+        printf(*err == API_ENOMEM ? "ROM too large, 30 MB at most.\n"
+                                  : "No ROM loaded.\n");
+    return fd;
 }
 
+/* argv[0] for a start of the ROM in the slot: FS_ROM_NAME, since Main
+ * never tells the core the file's name. False when there is none. */
 static inline bool fpga_argv0(char *out, size_t cap)
 {
-    (void)out, (void)cap;
-    return false;
+    uint32_t len = ROM_SIZE;
+    if (!len || len > ROM_MAX || cap < sizeof FS_ROM_NAME)
+        return false;
+    memcpy(out, FS_ROM_NAME, sizeof FS_ROM_NAME);
+    return true;
 }
 
-/* With no filesystem an exec has no ROM to find, so it fails here. */
+/* With no filesystem an exec of a path has no ROM to find, so it fails
+ * here. An exec of FS_ROM_NAME, a ':name', never comes here. */
 static inline bool fpga_exec_path(const char *path, char *out, size_t cap)
 {
     (void)path, (void)out, (void)cap;

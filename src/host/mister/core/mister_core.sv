@@ -4,15 +4,17 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * The machine as a MiSTer core: wiring, its memory front end and SDRAM
- * controller, the boot loader that takes boot.rom from hps_io, the host
- * window of sw/bridge.h, the console's UART and mister_video. RP6502.sv
- * gives it hps_io's ports, the PLL's clocks and the board's pins.
+ * controller, the loaders that take boot.rom and the OSD's ROMs from
+ * hps_io, the host window of sw/bridge.h, the console's UART and
+ * mister_video. RP6502.sv gives it hps_io's ports, the PLL's clocks and
+ * the board's pins.
  *
  * The SDRAM is the first chip select of a MiSTer SDRAM board, 32 MB: a
  * standard part with CKE tied high and DQMH and DQML on A12 and A11,
  * which fpga_sdram drives with the mask, so dram_cke and dram_dqm are
  * not pins. The soft CPU's 2 MB are at its bottom, its ROM block first,
- * where boot.rom lands, and the ROM slot follows from 0x00200000.
+ * where boot.rom lands, and the ROM slot follows from 0x00200000 to the
+ * end of the 32 MB.
  *
  * boot.rom. Main sends it at core start through hps_io's ioctl, index 0
  * (user_io.cpp), with WIDE=1, a 16-bit word on each ioctl_wr at
@@ -25,6 +27,17 @@
  * it is not looked at. Any other index is not this loader's. What was
  * loaded stays across a reset, so the OSD's reset boots clean with no new
  * download, as Main expects of a core it loaded once.
+ *
+ * The OSD's Load ROM, FS1 in CONF_STR, is a download at index 1 into the
+ * ROM slot, a word at its address past the slot's base, held as boot.rom's
+ * are. A word past the slot's 30 MB is dropped, and the ROM is refused.
+ * soc is told of it as the Pocket's bridge tells it of a ROM: rom_stop
+ * from the download's start, which holds the 6502 and stops the program,
+ * and once the last word is in the SDRAM, rom_set with rom_len, the
+ * size, one more rom_upd, and rom_stop low. The size stays in the host
+ * window, so the firmware runs the ROM again after a reset. It is the
+ * download's end, a whole number of words, since Main pads an odd file
+ * with a 0, and all ones for a ROM refused.
  */
 
 module mister_core
@@ -81,21 +94,52 @@ module mister_core
 
     /* The ROM block's bytes, the most a boot.rom may hold. */
     localparam int ROM_AB = $clog2(ROM_WORDS * 4);
+    /* The ROM slot, sw/bridge.h's ROM_IMG in the SDRAM and its ROM_MAX:
+     * from the end of the soft CPU's 2 MB to the end of the 32 MB. */
+    localparam logic [26:0] SLOT_BASE = 27'h020_0000;
+    localparam logic [26:0] SLOT_MAX = 27'h1E0_0000;
 
     logic locked_s1, locked_s2;
     initial {locked_s1, locked_s2} = '0;
     always_ff @(posedge clk_sys)
         {locked_s2, locked_s1} <= {locked_s1, pll_locked};
 
-    /* The boot loader. */
-    logic dl, dl_q, seen, bad, held, x_take;
-    logic [ROM_AB-2:0] held_addr;
+    /* The loaders. A word of either download is held until the staging
+     * store's writer takes it, with ioctl_wait high meanwhile. */
+    logic held, x_take;
+    logic [23:0] held_addr;
     logic [15:0] held_data;
-    initial {dl_q, mister_core_fw_ok, seen, bad, held} = '0;
-    always_comb dl = ioctl_download && ioctl_index[7:0] == 8'h00;
+    initial held = 1'b0;
     always_comb mister_core_ioctl_wait = held;
+
+    /* boot.rom, index 0. */
+    logic dl, dl_q, seen, bad;
+    initial {dl_q, mister_core_fw_ok, seen, bad} = '0;
+    always_comb dl = ioctl_download && ioctl_index[7:0] == 8'h00;
+
+    /* The OSD's Load ROM, index 1 in the low 6 bits, the high 2 being the
+     * extension's place in the F entry's list. slot_end is where the last
+     * word ended, slot_big says a word fell past the slot, and nothing of
+     * it is written there. slot_post waits for the last word to be taken
+     * before the ROM is posted to soc as the Pocket's bridge posts a slot:
+     * rom_set with rom_len for a clock, rom_upd one more, and rom_stop,
+     * high from the download's start, falling the clock soc takes it. */
+    logic sl, sl_q, slot_big, slot_post, rom_set, rom_stop;
+    logic [26:0] slot_end;
+    logic [31:0] slot_size;
+    logic [7:0] rom_upd;
+    initial begin
+        {sl_q, slot_big, slot_post, rom_set, rom_stop} = '0;
+        slot_end = '0;
+        slot_size = '0;
+        rom_upd = '0;
+    end
+    always_comb sl = ioctl_download && ioctl_index[5:0] == 6'd1;
+
     always_ff @(posedge clk_sys) begin
         dl_q <= dl;
+        sl_q <= sl;
+        rom_set <= 1'b0;
         if (dl && !dl_q)
             {mister_core_fw_ok, seen, bad} <= '0;
         if (!dl && dl_q)
@@ -107,10 +151,35 @@ module mister_core
                 bad <= 1'b1;
             else begin
                 held <= 1'b1;
-                held_addr <= ioctl_addr[ROM_AB-1:1];
+                held_addr <= 24'(ioctl_addr[ROM_AB-1:1]);
                 held_data <= ioctl_dout;
                 seen <= 1'b1;
             end
+        end
+        if (rom_set)
+            rom_stop <= 1'b0;
+        if (sl && !sl_q) begin
+            rom_stop <= 1'b1;
+            slot_big <= 1'b0;
+            slot_end <= '0;
+        end
+        if (sl && ioctl_wr) begin
+            slot_end <= ioctl_addr + 27'd2;
+            if (ioctl_addr >= SLOT_MAX)
+                slot_big <= 1'b1;
+            else begin
+                held <= 1'b1;
+                held_addr <= SLOT_BASE[24:1] + ioctl_addr[24:1];
+                held_data <= ioctl_dout;
+            end
+        end
+        if (!sl && sl_q)
+            slot_post <= 1'b1;
+        if (slot_post && !held) begin
+            slot_post <= 1'b0;
+            slot_size <= slot_big ? '1 : 32'(slot_end);
+            rom_set <= 1'b1;
+            rom_upd <= rom_upd + 8'd1;
         end
     end
 
@@ -179,7 +248,7 @@ module mister_core
         .fpga_stage_line_rdata(line_rdata),
         .fpga_stage_line_done(line_done),
         .x_avail(held),
-        .x_addr(24'(held_addr)),
+        .x_addr(held_addr),
         .x_data(held_data),
         .fpga_stage_x_take(x_take),
         .xr_pend(1'b0),
@@ -293,7 +362,7 @@ module mister_core
                         2'd2: host_rdata <= rtc_q[63:32];
                         default: host_rdata <= {31'd0, rtc_valid};
                     endcase
-                2'd2: host_rdata <= '0;
+                2'd2: host_rdata <= slot_size;
                 /* The register layout this bitstream shares with its
                  * firmware, at 0x80030000, read before any other. */
                 default: host_rdata <= REG_VERSION;
@@ -310,7 +379,7 @@ module mister_core
     logic [9:0] scanline;
 
     wiring machine (
-        .rom_stop(1'b0),
+        .rom_stop(rom_stop),
         .wiring_line_pend(line_pend),
         .wiring_line_we(line_we),
         .wiring_line_addr(line_addr),
@@ -342,9 +411,9 @@ module mister_core
         .wiring_host_we(host_we),
         .wiring_host_wdata(host_wdata),
         .host_rdata(host_rdata),
-        .rom_set(1'b0),
-        .rom_len(32'd0),
-        .rom_upd(8'd0),
+        .rom_set(rom_set),
+        .rom_len(slot_size),
+        .rom_upd(rom_upd),
         .wiring_vid_pixel(vid_pixel),
         .wiring_vid_de(vid_de),
         .wiring_vid_canvas(vid_canvas),
@@ -386,8 +455,7 @@ module mister_core
     always_comb unused_mister_core = ^{tx_data, tx_valid, rv_tx_data,
         rv_tx_valid, rv_halted, rx_taken, rv_exit_code, scanline,
         stage_rvalid, dram_cke, dram_dqm, sdram_ready, host_addr[27:18],
-        host_addr[15:4], host_addr[1:0], host_wdata[31:8], ioctl_index[15:8],
-        ioctl_addr[0]};
+        host_addr[15:4], host_addr[1:0], host_wdata[31:8], ioctl_index[15:8]};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

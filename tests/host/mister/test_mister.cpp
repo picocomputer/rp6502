@@ -301,16 +301,22 @@ static bool soft_cpu_held()
 }
 
 /* Main's user_io_file_tx for a file at an index, from set_index to the
- * end of the download. */
+ * end of the download. A start address other than 0 is sent with
+ * FIO_FILE_TX as hps_io takes it, which Main does only for a load into
+ * the DDR; here it stands for the words of a file before it. */
 static void arm_send(const std::vector<uint8_t> &file, uint8_t index,
-                     const char *ext)
+                     const char *ext, uint32_t start = 0)
 {
     std::vector<uint32_t> &o = tb.ops;
     o.insert(o.end(), {OP_EN, FIO_FILE_INDEX, index, OP_DIS});
     o.insert(o.end(), {OP_EN, FIO_FILE_INFO,
                        (uint32_t)(ext[0] << 8 | ext[1]),
                        (uint32_t)(ext[2] << 8 | ext[3]), OP_DIS});
-    o.insert(o.end(), {OP_EN, FIO_FILE_TX, 0xFF, OP_DIS});
+    if (start)
+        o.insert(o.end(), {OP_EN, FIO_FILE_TX, 0xFF, start & 0xFFFFu,
+                           start >> 16, OP_DIS});
+    else
+        o.insert(o.end(), {OP_EN, FIO_FILE_TX, 0xFF, OP_DIS});
     for (size_t at = 0; at < file.size(); at += 4096)
     {
         size_t n = file.size() - at < 4096 ? file.size() - at : 4096;
@@ -675,6 +681,191 @@ UTEST(mister, the_uart_carries_the_console)
     ASSERT_EQ(r->tb_mister__DOT__core__DOT__uart__DOT__rx_wp,
               r->tb_mister__DOT__core__DOT__uart__DOT__rx_rp);
     ASSERT_FALSE(tb.line_bad);
+}
+
+/* The OSD's Load ROM, F1 in CONF_STR: Main's user_io_file_tx at index 1,
+ * the extension as Main sends it, the dot first. */
+#define LOAD_ROM 0x01u
+#define RP6_EXT ".RP6"
+
+/* sw/bridge.h's ROM slot. */
+#define SLOT_BASE 0x00200000u
+#define SLOT_MAX 0x01E00000u
+
+static std::vector<uint8_t> read_rom(const char *path)
+{
+    std::vector<uint8_t> rom;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return rom;
+    uint8_t buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+        rom.insert(rom.end(), buf, buf + n);
+    fclose(f);
+    return rom;
+}
+
+static bool sixty_five_held()
+{
+    return !dut->rootp->tb_mister__DOT__core__DOT__machine__DOT__resb;
+}
+
+static uint32_t rom_size()
+{
+    return dut->rootp->tb_mister__DOT__core__DOT__slot_size;
+}
+
+/* What a Load ROM's download saw: the 6502 held by the time each word
+ * came, the download's start being a clock or two ahead of the hold, and
+ * the clocks the ARM was held by ioctl_wait. */
+struct Load
+{
+    bool held = true;
+    long waited = 0;
+    bool ended = false;
+};
+
+/* A Load ROM, as Main sends one, run to its end and a little past it,
+ * where the ROM's size is posted. index's high 2 bits are where the file's
+ * extension is in the F entry's list. */
+static Load load_rom(const std::vector<uint8_t> &rom, uint32_t start = 0,
+                     uint8_t index = LOAD_ROM)
+{
+    Load l;
+    arm_send(rom, index, RP6_EXT, start);
+    while (!arm_idle())
+    {
+        cycle();
+        if (dut->rootp->tb_mister__DOT__wr)
+            l.held &= sixty_five_held();
+        l.waited += dut->rootp->tb_mister__DOT__core__DOT__held;
+    }
+    arm_run(1);
+    cycles(16);
+    l.ended = !dut->rootp->tb_mister__DOT__core__DOT__rom_stop;
+    return l;
+}
+
+/* Runs until the UART has said what, at most limit frames. */
+static bool said_by(const std::string &what, size_t from, int limit = 60)
+{
+    for (int f = 0; f < limit; f++)
+    {
+        if (tb.said.find(what, from) != std::string::npos)
+            return true;
+        cycles(840000);
+    }
+    bool found = tb.said.find(what, from) != std::string::npos;
+    if (!found)
+        fprintf(stderr, "said: [%s]\n", tb.said.substr(from).c_str());
+    return found;
+}
+
+/* argv.rp6502 prints its argv, a | for each NUL: argv[0] ends it. */
+#define ARGV_SAYS ":MiSTer.rp6502|]"
+
+/* The terminal after the boot's line and argv.rp6502's, and after the
+ * boot's line and the refusal's, each with the cursor shown and not. A
+ * program the next ROM replaced leaves nothing of its own there. */
+#define ARGV_TERMINAL_CRC 0xA1D8148Du
+#define ARGV_TERMINAL_BLINK_CRC 0x4A036A6Au
+#define BIG_TERMINAL_CRC 0xA636FA6Bu
+#define BIG_TERMINAL_BLINK_CRC 0x4DED848Cu
+
+static void check_crc(int *utest_result, const char *name, uint32_t crc,
+                      uint32_t want, uint32_t blink)
+{
+    ASSERT_NE(crc, 0u);
+    if (getenv("RP6502_BLESS_CRC"))
+        fprintf(stderr, "    %-12s 0x%08X\n", name, crc);
+    else if (crc != blink)
+        ASSERT_EQ(crc, want);
+}
+
+/* A ROM from the OSD lands in the ROM slot, every word of it, with the
+ * ARM held by ioctl_wait while the SDRAM takes each, and runs: argv[0] is
+ * the slot's one name, and what it prints is on the terminal and the
+ * UART. Its size is the file's, odd here, plus the 0 hps_io's last word
+ * carries. The OSD's reset runs it again. */
+UTEST(mister, a_rom_from_the_osd_runs)
+{
+    std::vector<uint8_t> rom = read_rom(ARGV_ROM);
+    ASSERT_EQ(rom.size() & 1, (size_t)1);
+    ASSERT_TRUE(booted(utest_result));
+    size_t from = tb.said.size();
+    Load l = load_rom(rom);
+    ASSERT_TRUE(l.held && l.ended);
+    ASSERT_GT(l.waited, (long)(rom.size() / 2));
+    ASSERT_TRUE(sdram_holds(rom, SLOT_BASE));
+    ASSERT_EQ(rom_size(), (uint32_t)rom.size() + 1);
+    ASSERT_TRUE(said_by(ARGV_SAYS, from));
+    check_crc(utest_result, "argv", settle(), ARGV_TERMINAL_CRC,
+              ARGV_TERMINAL_BLINK_CRC);
+    ASSERT_FALSE(tb.line_bad);
+
+    from = tb.said.size();
+    osd_reset(true);
+    cycles(100000);
+    osd_reset(false);
+    ASSERT_TRUE(said_by(ARGV_SAYS, from));
+}
+
+/* A Load ROM while a program runs stops it at the download's start, as
+ * the Pocket's hot reload does, and the new ROM runs in its place. */
+UTEST(mister, a_second_rom_replaces_the_first)
+{
+    std::vector<uint8_t> first = read_rom(ROMS_DIR "/mode3_8bpp.rp6502");
+    std::vector<uint8_t> second = read_rom(ARGV_ROM);
+    ASSERT_FALSE(first.empty());
+    ASSERT_TRUE(booted(utest_result));
+    Load l = load_rom(first);
+    ASSERT_TRUE(l.held && l.ended);
+    ASSERT_TRUE(sdram_holds(first, SLOT_BASE));
+    cycles(4 * 840000);
+    ASSERT_FALSE(sixty_five_held());
+    std::vector<uint32_t> fb;
+    size_t n = capture_frame(fb);
+    uint32_t crc = host_crc32(0, fb.data(), n * sizeof(uint32_t));
+    ASSERT_NE(crc, TERMINAL_CRC);
+    ASSERT_NE(crc, TERMINAL_BLINK_CRC);
+
+    size_t from = tb.said.size();
+    l = load_rom(second);
+    ASSERT_TRUE(l.held && l.ended);
+    ASSERT_TRUE(sdram_holds(second, SLOT_BASE));
+    ASSERT_TRUE(said_by(ARGV_SAYS, from));
+    check_crc(utest_result, "hot", settle(), ARGV_TERMINAL_CRC,
+              ARGV_TERMINAL_BLINK_CRC);
+}
+
+/* A ROM past the slot's 30 MB is refused: what fell past the slot is
+ * written nowhere, the console says why, and nothing runs. A download
+ * that starts 2 bytes short of the end stands for the 30 MB before it.
+ * The next ROM loads and runs as ever, here at index 0x41, as Main sends
+ * a file whose extension is second in the F entry's list. */
+UTEST(mister, a_rom_too_large_is_refused)
+{
+    ASSERT_TRUE(booted(utest_result));
+    auto &m = chip();
+    uint16_t bottom = m[0];
+    size_t from = tb.said.size();
+    std::vector<uint8_t> big = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
+    Load l = load_rom(big, SLOT_MAX - 2);
+    ASSERT_TRUE(l.held && l.ended);
+    ASSERT_EQ((uint32_t)m[(SLOT_BASE + SLOT_MAX - 2) >> 1], 0x3412u);
+    ASSERT_EQ((uint32_t)m[0], (uint32_t)bottom);
+    ASSERT_EQ(rom_size(), 0xFFFFFFFFu);
+    ASSERT_TRUE(said_by("ROM too large, 30 MB at most.", from));
+    check_crc(utest_result, "big", settle(), BIG_TERMINAL_CRC,
+              BIG_TERMINAL_BLINK_CRC);
+    ASSERT_TRUE(sixty_five_held());
+
+    std::vector<uint8_t> rom = read_rom(ARGV_ROM);
+    from = tb.said.size();
+    ASSERT_TRUE(load_rom(rom, 0, LOAD_ROM | 0x40u).ended);
+    ASSERT_EQ(rom_size(), (uint32_t)rom.size() + 1);
+    ASSERT_TRUE(said_by(ARGV_SAYS, from));
 }
 
 UTEST_STATE();

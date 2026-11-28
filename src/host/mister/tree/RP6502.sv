@@ -50,11 +50,13 @@ module emu
     );
 
     /* UART115200 tells Main the core has a UART, so the OSD offers its
-     * modes, and at what speed. Status bit 0 is the OSD's reset, and Main
-     * raises it while it loads a core's boot ROMs. */
+     * modes, and at what speed. FS1 is Load ROM, a file at ioctl index 1
+     * with its save, S, mounted on SD slot 0. Status bit 0 is the OSD's
+     * reset, and Main raises it while it loads a core's boot ROMs. */
     `include "build_id.v"
     localparam CONF_STR = {
         "RP6502;UART115200;",
+        "FS1,RP*,Load ROM;",
         "-;",
         "R[0],Reset;",
         "V,v", `BUILD_DATE
@@ -69,7 +71,12 @@ module emu
     wire ioctl_download, ioctl_wr, ioctl_wait;
     wire [15:0] ioctl_index, ioctl_dout;
     wire [26:0] ioctl_addr;
-    hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .F12KEYMOD(1)) hps_io (
+    /* Main mounts the ROM's save, saves/RP6502/<rom>.sav, on SD slot 0
+     * inside each Load ROM. Until the core has a filesystem it asks for no
+     * block, so Main reads and writes none, and Main makes the file only
+     * on a write of its block 0, so none is made: the slot's block ports
+     * are tied off, its mount and size left open. */
+    hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1), .F12KEYMOD(1)) hps_io (
         .clk_sys(clk_sys),
         .HPS_BUS(HPS_BUS),
         .EXT_BUS(),
@@ -85,7 +92,19 @@ module emu
         .ioctl_wr(ioctl_wr),
         .ioctl_addr(ioctl_addr),
         .ioctl_dout(ioctl_dout),
-        .ioctl_wait(ioctl_wait)
+        .ioctl_wait(ioctl_wait),
+        .img_mounted(),
+        .img_readonly(),
+        .img_size(),
+        .sd_lba('{32'd0}),
+        .sd_blk_cnt('{6'd0}),
+        .sd_rd(1'b0),
+        .sd_wr(1'b0),
+        .sd_ack(),
+        .sd_buff_addr(),
+        .sd_buff_dout(),
+        .sd_buff_din('{16'd0}),
+        .sd_buff_wr()
     );
     assign VGA_SCALER = forced_scandoubler & ~direct_video;
 

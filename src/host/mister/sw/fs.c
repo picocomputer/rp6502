@@ -6,13 +6,21 @@
 
 /* The filesystem, osal/fs.h and osal/dir.h, which the MiSTer has none of
  * yet: FS: is an empty drive with its root as the working directory. Every
- * open fails with ENOENT and every directory call with ENOSYS, so no
- * descriptor is ever handed out to be used. */
+ * open fails with ENOENT and every directory call with ENOSYS. The one
+ * descriptor is the ROM in the slot, host/fpga/sw/stage.h's, which the
+ * start and an exec of FS_ROM_NAME open. */
 
+#include "fs.h"
+#include "bridge.h"
+#include "host/fpga/sw/stage.h"
 #include "osal/dir.h"
 #include "osal/fs.h"
 
 #include <string.h>
+#include <strings.h>
+
+/* The ROM's descriptor, the only one. */
+#define FS_DESC_ROM 0
 
 static bool fs_enoent(api_errno *err)
 {
@@ -56,11 +64,31 @@ void fs_save_start(void)
 {
 }
 
+int fs_rom_adopt(api_errno *err)
+{
+    uint32_t len = ROM_SIZE;
+    if (!len || len > ROM_MAX)
+    {
+        *err = len ? API_ENOMEM : API_ENOENT;
+        return -1;
+    }
+    stage_rom_open(len);
+    return FS_DESC_ROM;
+}
+
 int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
 {
-    (void)path, (void)flags;
-    fs_enoent(err);
-    return -1;
+    if (flags != FS_RD)
+    {
+        *err = API_EACCES;
+        return -1;
+    }
+    if (strcasecmp(path, FS_ROM_NAME))
+    {
+        fs_enoent(err);
+        return -1;
+    }
+    return fs_rom_adopt(err);
 }
 
 bool fs_rom_remove(const char *name, api_errno *err)
@@ -71,15 +99,20 @@ bool fs_rom_remove(const char *name, api_errno *err)
 
 std_rw_result fs_std_close(int desc, api_errno *err)
 {
-    (void)desc;
-    return fs_ebadf(err);
+    if (desc != FS_DESC_ROM || !stage_rom_used())
+        return fs_ebadf(err);
+    stage_rom_close();
+    return STD_OK;
 }
 
 std_rw_result fs_std_read(int desc, char *buf, uint32_t count, uint32_t *got,
                           api_errno *err)
 {
-    (void)desc, (void)buf, (void)count, (void)got;
-    return fs_ebadf(err);
+    *got = 0;
+    if (desc != FS_DESC_ROM || !stage_rom_used())
+        return fs_ebadf(err);
+    *got = stage_rom_read(buf, count);
+    return STD_OK;
 }
 
 std_rw_result fs_std_write(int desc, const char *buf, uint32_t count,
@@ -98,17 +131,25 @@ std_rw_result fs_std_sync(int desc, api_errno *err)
 int fs_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos,
                  api_errno *err)
 {
-    (void)desc, (void)whence, (void)off, (void)pos;
-    fs_ebadf(err);
-    return -1;
+    if (desc != FS_DESC_ROM || !stage_rom_used())
+    {
+        fs_ebadf(err);
+        return -1;
+    }
+    if (!stage_rom_lseek(whence, off, pos))
+    {
+        *err = API_EINVAL;
+        return -1;
+    }
+    return 0;
 }
 
-/* No program runs without a filesystem to load it from, so no path is
- * ever held. */
+/* The one program that can run is the ROM in the slot, so the one path
+ * worth holding is FS_ROM_NAME, which is held as it is, with nothing
+ * copied. Any other path is never run, so it is not held. */
 char *os_dir_path_hold(const char *path)
 {
-    (void)path;
-    return NULL;
+    return strcasecmp(path, FS_ROM_NAME) ? NULL : (char *)FS_ROM_NAME;
 }
 
 void os_dir_path_drop(char *path)

@@ -3,8 +3,8 @@
 These notes are for working on this core. The core is the machine,
 `core/mister_core.sv`, with its firmware, `boot.rom`, which Main loads
 at core start. It boots to the console's terminal, on screen and on the
-UART to the HPS. Input, the OSD's ROM loading and a filesystem are still
-to come.
+UART to the HPS, and runs the ROMs the OSD's Load ROM sends. Input and a
+filesystem are still to come.
 
 ## Video
 
@@ -161,15 +161,25 @@ The gates read these, in `quartus/`:
 - `machine.h`, `drivers.h`: the Pocket's driver list without its APF,
   filesystem and savestate parts. `RP6502_SST` is not defined, since the
   core makes no savestates, so the stdio rows leave theirs out.
-- `fpga_host.h`: the RTC, and the seams of what the core does not have
-  yet. The clock is the local time Main sends as BCD before it lets the
-  core out of reset, which `fpga_rtc_epoch` turns into seconds, and the
-  time zone is UTC: the RTC is taken as UTC until the OSD has a setting.
-  Nothing wakes, no ROM is staged, and an exec fails. With no ROM the
-  start prints the one line "No ROM loaded." on the console.
+- `fpga_host.h`: the RTC, the ROM slot, and the seams of what the core
+  does not have yet. The clock is the local time Main sends as BCD
+  before it lets the core out of reset, which `fpga_rtc_epoch` turns
+  into seconds, and the time zone is UTC: the RTC is taken as UTC until
+  the OSD has a setting. The start runs the ROM in the slot, and with
+  none prints the one line "No ROM loaded." on the console, or "ROM too
+  large, 30 MB at most." for one the slot refused. Nothing wakes, and an
+  exec of any path but the ROM's own name fails.
+- The ROM's name. Main tells the core a file's extension and never its
+  name, so the ROM in the slot is always `:MiSTer.rp6502` (`sw/fs.h`'s
+  `FS_ROM_NAME`), in the `:name` form of a ROM with no folder: its
+  argv[0], and a name an exec runs it again by. A known gap: a program
+  sees no real name, and its save's name, which Main makes from the
+  file's, is not the one the save name rule makes from argv[0].
 - `sw/bridge.h`: mister_core's host window at 0x80000000, decoded by
   bits 17:16. 0 is the console's UART, 1 the OSD's status and the RTC,
-  and 3 the version that `ver_check` reads at 0x80030000.
+  2 the ROM slot's size, `ROM_SIZE`, and 3 the version that
+  `ver_check` reads at 0x80030000. The ROM slot is `ROM_IMG`,
+  0x60200000 in the staging store, and `ROM_MAX`, 30 MB.
 - `sw/uart.c`: the console's serial line. The UART is attached as the
   console's wire (`core/com/manifold.h`), so it carries what the
   terminal shows and what is typed on it reaches the console as on the
@@ -177,7 +187,10 @@ The gates read these, in `quartus/`:
   already keeps that pace, so a byte that finds the core's queue full
   waits for room.
 - `sw/fs.c`: an empty `FS:` with its root as the working directory.
-  Opens fail with ENOENT and directory calls with ENOSYS.
+  Opens fail with ENOENT and directory calls with ENOSYS. Its one
+  descriptor is the ROM in the slot, read through the shared
+  `host/fpga/sw/stage.h`, which the start opens, and an exec of
+  `:MiSTer.rp6502`.
 - `sw/hid.c`: an input driver with nothing mounted.
 
 ## The core
@@ -202,8 +215,22 @@ the host window, the console's UART (`core/mister_uart.sv`) and
   file's length, since it adds 2 at the end even for an empty file.
   Other indexes, such as boot1.rom's 0x40, are not the loader's. What
   was loaded stays across the OSD's reset.
+- **Load ROM.** The OSD's file, index 1 in the low six bits of
+  `ioctl_index`, the high two being the extension's place in the F
+  entry, lands in the ROM slot from 0x00200000, each word held as
+  boot.rom's are. A word past the slot's 30 MB is written nowhere, and
+  the ROM is refused. soc hears of a ROM as the Pocket's bridge tells it
+  of one: `rom_stop` from the download's start, which holds the 6502,
+  so the program stops before a word lands; then, once the last word is
+  in the SDRAM, `rom_set` with `rom_len`, one more `rom_upd`, and
+  `rom_stop` low on the clock soc takes the size. The shared start loop
+  then loads and runs it. The size stays in the host window, so the
+  firmware runs the ROM again after the OSD's reset.
+  It is the download's end, a whole number of 16-bit words: Main pads
+  an odd file with a 0 byte, which the loader reads as an empty line.
+  A refused ROM's size reads all ones.
 - **The host window**, `sw/bridge.h`: the UART, `status[31:0]`, the
-  first RTC Main sends, held, and the version.
+  first RTC Main sends, held, the ROM slot's size and the version.
 - **The UART.** 115200 baud 8N1 with no flow control, a bit kept to
   437.5 clocks by a phase accumulator so a byte is 4375, the console's
   pace. One byte queues behind the one on the line, and 32 received
@@ -214,11 +241,21 @@ the host window, the console's UART (`core/mister_uart.sv`) and
 `tree/RP6502.sv` is `emu`, in Template.sv's shape: `hps_io` (WIDE=1,
 F12KEYMOD), the PLL, `mister_core` and the board's pins.
 
-- **The OSD.** `CONF_STR` is `RP6502;UART115200;`, then Reset (status
-  bit 0) and the build date. `UART115200` tells Main the core has a UART
-  at that speed, so the OSD offers its UART modes and Main connects the
-  HPS's end of the line. Main raises status bit 0 while it loads
-  `boot.rom`.
+- **The OSD.** `CONF_STR` is `RP6502;UART115200;`, then `FS1,RP*,Load
+  ROM;`, Reset (status bit 0) and the build date. `UART115200` tells
+  Main the core has a UART at that speed, so the OSD offers its UART
+  modes and Main connects the HPS's end of the line. Main raises status
+  bit 0 while it loads `boot.rom`. Load ROM lists every `.rp*` file and
+  sends the one chosen at index 1.
+- **The save.** The S of `FS1` has Main mount the ROM's save,
+  `saves/RP6502/<file>.sav` (the file's last extension replaced), on
+  hps_io's SD slot 0 inside each Load ROM, before the download ends
+  (user_io.cpp, `user_io_file_tx` and `user_io_file_mount`), so hps_io
+  has `VDNUM` 1. A missing save is mounted as one to make on its first
+  write, and Main makes it only on a write of its block 0. Until the
+  filesystem the core asks for no block, its block ports tied off, so
+  Main reads and writes none and no save is made; the mount is only
+  commands to hps_io, which nothing waits on. Main does make the folder.
 - **boot.rom** is `games/RP6502/boot.rom` on the SD card. Main sends
   `boot0.rom` to `boot3.rom` from the same folder first, when there are
   any, `boot0.rom` at the same index 0. `boot.rom` comes after them, and
@@ -270,6 +307,14 @@ In tests/rtl, under the label `host.mister`:
   second download boot clean; an empty, an oversized and an index 0x40
   file never run; and the UART carries what the firmware prints, every
   edge where 115200 puts it, and what is typed reaches the console.
+  Load ROM: `argv.rp6502`, an odd size, lands whole in the slot with the
+  ARM held by `ioctl_wait`, runs with `:MiSTer.rp6502` as argv[0], on
+  the terminal (frame CRC) and the UART, and runs again after the OSD's
+  reset; a ROM loaded while `mode3_8bpp` runs stops it before its first
+  word lands and runs in its place; and a ROM past 30 MB, modelled as a
+  download that starts 2 bytes short of the end, writes nothing past the
+  slot, is refused on the console, and the next ROM, at index 0x41,
+  runs.
 - `sdc_filters_mister`: `RP6502.sdc` and `wiring.sdc` name only what the
   MiSTer RTL has.
 - `sys_sdc_names`: none of `sys_top.sdc`'s bare name patterns can match

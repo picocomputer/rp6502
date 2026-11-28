@@ -83,14 +83,17 @@ inline` functions, so the seam costs nothing:
 `sw/time.c` makes the wall time from the first three, and `sw/cfg.c`
 follows the zone and the layout as the host's settings change.
 `sw/fpga_main.c` starts the staged ROM when the host has landed one and
-runs the wakes; `sw/proc.c` names the ROM it starts. A host with no
+runs the wakes; `sw/proc.c` names the ROM it starts. The ROM slot, the
+image at the host's `ROM_IMG` in the staging store, is read as a file
+through `sw/stage.h`, which the host's filesystem hands the descriptor
+for. A host with no
 savestates gives `false` for `fpga_waking` and `fpga_wake_task`, and a
 host with no staged ROM -1 and `false`. A host that leaves one out fails
 to compile. The host's own units implement the rest of what core asks of
 a host that `sw/` does not: its filesystem and its input driver's
 `hid_set_leds`, `hid_boot_enumerating` and `hid_remapped`.
 `src/host/pocket` is the example, and `src/host/mister`, with no
-savestates, staged ROM or filesystem yet, the smallest.
+savestates or filesystem yet, the smallest.
 
 ## The clocks
 

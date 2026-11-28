@@ -61,5 +61,7 @@ if(RP6502_SOFT_CPU)
             ${RP6502_MISTER_CORE}/mister_core.sv
             ${RP6502_FPGA_TB}/sdram_model.sv
             ${MISTER_TB}/tb_hps.sv ${MISTER_TB}/tb_mister.sv
+        DEFS ROMS_DIR="${RP6502_TEST_CORPUS}" ARGV_ROM="${ARGV_ROM}"
+        DEPENDS argv_roms
         TIMEOUT 1200)
 endif()
