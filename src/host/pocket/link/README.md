@@ -109,3 +109,35 @@ them that way.
 
 The bytes are framed as `src/host/pocket/sw/link_frame.h` says: fill
 bytes, an escape, and channels, 0 the console and 1 the debug output.
+
+## The bench loop
+
+Who does what, so nobody waits on a signal that never comes. The agent
+is whoever drives the computer; the person holds the Pocket.
+
+1. The agent builds a folder laid out as the card's root (only the files
+   that change) and starts
+   `pocketcard.py write FOLDER --then 'start the core and load X'`
+   in the background. It waits for the card.
+2. The person puts the Pocket in USB mode and says nothing.
+3. `pocketcard.py` attaches the Pocket (under WSL, with `usbipd.exe`),
+   mounts the card, copies and checks every file, and unmounts it. Its
+   last lines are the cue:
+   `CARD WRITTEN: ...` and `NEXT: leave USB mode on the Pocket, then ...`.
+   The agent passes the NEXT line on to the person at once. Nothing on
+   the Pocket's screen shows that the card was written.
+4. The person leaves USB mode, plugs the cable in after the core is
+   running, and starts the ROM. Again they need not say so.
+5. The agent already has `pocketlink.py serve --log FILE` (or a
+   `run --expect` with a long `--timeout`) clocking the link, so the
+   console turns up as soon as the firmware runs. Whether the card is
+   still mounted says nothing about whether the Pocket left USB mode, so
+   the agent watches the link, not the card.
+
+The card needs a line in `/etc/fstab` that lets the user mount it, once:
+
+```
+UUID=XXXX-XXXX /mnt/pocket vfat user,noauto,uid=1000,gid=1000,utf8 0 0
+```
+
+`pocketcard.py mount` and `pocketcard.py umount` mount it to look at it.
