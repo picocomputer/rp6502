@@ -193,9 +193,11 @@ term_grid_t *vterm_get_shown(const term_t *t);
  * (term_holds). A scroll still moving finishes at once. The frames are the
  * VGA's, vga_frame_count. With no VGA the console is a serial port to a
  * terminal of unknown kind, and nothing moves or is held. A machine that
- * draws the console draws the scroll from this record (draw.c). One that
- * draws nothing (VTERM_DRAWN 0) only holds the bytes, and its record is
- * the grid, the frame and the cancels alone. */
+ * draws the console draws the scroll from this record (draw.c), and its
+ * frame is the one after the frame its words reach the VGA in, which may be
+ * later than the frame after the byte: draw.c fixes it as it publishes them
+ * (taken). One that draws nothing (VTERM_DRAWN 0) only holds the bytes, and
+ * its record is the grid, the frame and the cancels alone. */
 typedef struct
 {
     const term_grid_t *grid; // the grid moving, or NULL for none
@@ -206,6 +208,7 @@ typedef struct
     uint8_t top, bot;
     bool up;
     uint8_t ghost;
+    bool taken; // a publish showing it was taken whole, which fixed frame
 #endif
 } vterm_smooth_t;
 extern vterm_smooth_t vterm_smoothing;
