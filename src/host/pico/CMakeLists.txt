@@ -3,7 +3,7 @@ set(RP6502_PROJECT_DEFINITIONS
     RP6502_LOCALE=EN
     RP6502_EXFAT=0
     # FatFs's volumes, MSC0: to MSC9:, and its locks, which
-    # osal/pico/fs.c and usb/msc.c check.
+    # osal/fat/fs.c and usb/msc.c check.
     RP6502_FF_VOLUMES=10
     RP6502_FF_LOCK=18
     RP6502_CREATOR=0

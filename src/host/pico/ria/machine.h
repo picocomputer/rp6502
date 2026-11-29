@@ -47,5 +47,8 @@
 /* It keeps the console's text, and draws nothing: text cells. */
 #define TERM_CELL_TEXT 1
 
+/* ROMs load from the USB drives too, so osal/fat keeps a ROM file. */
+#define FAT_ROM_FIL 1
+
 
 #endif /* _HOST_MACHINE_H_ */

@@ -54,7 +54,7 @@ additions:
 - ffconf.h does not define `FF_VOLUME_STRS`, so the volume names come from
   the table `VolumeStr` in src/host/pico/ria/usb/msc.c.
 - `FF_FS_LOCK` is the sum of the objects that can be open at once.
-  src/osal/pico/fs.c and src/host/pico/ria/usb/msc.c check the Pico's sum.
+  src/osal/fat/fs.c and src/host/pico/ria/usb/msc.c check the Pico's sum.
 
 ## diskio.h
 
@@ -62,13 +62,14 @@ additions:
   of a volume, at each mount. A device that writes the BYTE at `buff` as 1
   gets lowest-first; one that writes 0, or does not know the command, gets
   round-robin. src/host/pico/ria/usb/msc.c answers 1 for a drive on CBI, a
-  floppy, and 0 for a drive on BOT.
+  floppy, and 0 for a drive on BOT. src/osal/fat/sav.c, the block device of
+  SAVE:, answers 1, so its .sav stays as short as its files allow.
 
 ## ff.h
 
 - `FRESULT` has two more results, `FR_NO_SPACE` (20) and `FR_NOT_EMPTY`
   (21). Upstream FatFs gives `FR_DENIED` for both conditions, and for a
-  refused access too. src/osal/pico/errmap.c maps `FR_NO_SPACE` to ENOSPC
+  refused access too. src/osal/fat/errmap.c maps `FR_NO_SPACE` to ENOSPC
   and `FR_NOT_EMPTY` to EEXIST, as POSIX does, and `FR_DENIED` stays
   EACCES. src/host/pico/ria/mon/mon.c has a message for each.
 
@@ -139,7 +140,7 @@ additions:
   This change and `chk_ancestor()` use it.
 - `f_close()` releases the file and its lock even when the flush in
   `f_sync()` fails, and then returns the error of the flush. Upstream FatFs
-  keeps the file open on that error. src/osal/pico/fs.c gives up the file
+  keeps the file open on that error. src/osal/fat/fs.c gives up the file
   object after a close whatever the result, so the lock stayed behind: the
   file gave `FR_LOCKED` until the volume was mounted again, and each such
   close used up one of the `FF_FS_LOCK` locks.
@@ -158,7 +159,7 @@ additions:
   It returns the logical drive number of a path. For a path without a
   drive, it returns the number of the current drive. For a drive that does
   not exist, it returns -1. src/host/pico/ria/sys/path.c and
-  src/osal/pico/dir.c use it.
+  src/osal/fat/dir.c use it.
 - `f_mkfs()` calls `drive_mkfs_capture()` after it selects the FAT type and
   the cluster size, and before it writes or trims. A nonzero return ends
   `f_mkfs()` with `FR_OK` before any write. The disk monitor uses this call

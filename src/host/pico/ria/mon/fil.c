@@ -20,7 +20,7 @@
 #include "host/host.h"
 #include "ria/sys/ria.h"
 #include "osal/fs.h"
-#include "osal/pico/fs.h"
+#include "osal/fat/fat.h"
 #include "machine.h"
 #include <assert.h>
 #include <fatfs/ff.h>
@@ -460,11 +460,11 @@ void HOST_IN_FLASH_FUNC fil_mon_copy(const char *args)
         return;
     }
     // Both files use spare file objects of the 6502's pool, idle while the monitor runs
-    fil_copy_rd = fs_fat_spare();
+    fil_copy_rd = fat_fil_spare();
     fr = fil_copy_rd ? f_open(fil_copy_rd, src_path, FA_READ) : FR_TOO_MANY_OPEN_FILES;
     if (fr == FR_OK)
     {
-        fil_copy_wr = fs_fat_spare();
+        fil_copy_wr = fat_fil_spare();
         fr = fil_copy_wr ? f_open(fil_copy_wr, dst_path, FA_CREATE_NEW | FA_WRITE) : FR_TOO_MANY_OPEN_FILES;
         if (fr != FR_OK)
             f_close(fil_copy_rd);

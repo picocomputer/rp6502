@@ -13,6 +13,7 @@
 #include "core/tim/clk.h"
 #include "core/api/dir.h"
 #include "osal/fs.h"
+#include "osal/fat/fat.h"
 #include "ria/api/proc.h"
 #include "core/api/std.h"
 #include "core/com/console.h"
@@ -94,8 +95,9 @@
     USB_DRIVER, RTT_HID_DRIVER,                      \
     PHI2_DRIVER, RESB_DRIVER
 
-/* open() tries these drivers' STD rows in order, and the filesystem's
- * accepts every path, so it is last. ASSET_DRIVER is here for ROM:'s row
+/* open() tries these drivers' STD rows in order. FatFs's row claims every
+ * drive name the rows before it decline, so it is last, which makes it the
+ * boot drive. ASSET_DRIVER is here for ROM:'s row
  * alone: the monitor resets the assets itself, so its hooks are not in the
  * list above. */
 #define RP6502_STD_DRIVERS                           \
@@ -103,7 +105,7 @@
     VCP_DRIVER, MID_DRIVER,                          \
     ASSET_DRIVER, NFC_DRIVER,                        \
     PCM_DRIVER,                                      \
-    SAVE_DRIVER, FS_DRIVER
+    SAVE_DRIVER, FAT_DRIVER
 
 #define RP6502_COM_SOURCES                     \
     [COM_SOURCE_KEYBOARD] = KEYMAP_COM_SOURCE, \
