@@ -35,8 +35,10 @@
 #endif
 #define FF_USE_MKFS		RP6502_FF_MKFS
 /* This option switches f_mkfs(). (0:Disable or 1:Enable)
-/  RP6502: a machine with no drive to format sets RP6502_FF_MKFS 0. Its only
-/  volume, SAVE:, is formatted from a template (osal/fat/sav.h). */
+/  RP6502: f_mkfs here calls the Pico monitor's format hooks, drive_mkfs_capture()
+/  and drive_min_gpt() (host/pico/ria/mon/drive.c), so a machine with no format
+/  command, which has no monitor to define them, sets RP6502_FF_MKFS 0. Its
+/  SAVE: volume is formatted from a template instead (osal/fat/sav.h). */
 
 
 #define FF_USE_FASTSEEK	0

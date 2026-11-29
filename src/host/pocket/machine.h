@@ -13,4 +13,8 @@
  * for each of them. */
 #define HID_MAX_SLOTS 4
 
+/* This machine makes savestates, so its stdio rows keep their STD_SST
+ * parts. */
+#define RP6502_SST
+
 #endif /* _HOST_MACHINE_H_ */

@@ -9,16 +9,18 @@
 
 /* SAVE:, the FatFs volume in the running program's .sav (osal/fat/sav.h), on
  * a machine whose only FatFs volume it is: the desktop emulators, the web
- * build, which shares their tables, and the libretro core. It is FatFs volume 0, named SAVE, and save.c is its diskio.
+ * build and the libretro core. It is FatFs volume 0, named SAVE, and save.c
+ * is its diskio.
  *
- * SAVE: is there only while a program runs. The RUN walk mounts the .sav of
- * the program that starts, a boot or an exec, and the STOP walk unmounts it,
- * closing whatever the program left open on it first, so its data is
- * written, as a failed savestate load does too, since it leaves no
- * program. With no program running, SAVE: is a drive the machine does not
- * have, and every call on it fails with ENODEV, as a drive name no row
- * claims does. Mounting reads nothing: the volume is read when a program
- * first uses it, and a program that never writes to it leaves no .sav.
+ * SAVE: is there only while a program runs. A program's start mounts its
+ * .sav, a boot by name, the program of an exec once the one that asked has
+ * stopped, or a savestate's load, and the STOP walk unmounts it, closing
+ * whatever the program left open on it first, so its data is written, as a
+ * failed savestate load does too, since it leaves no program. A break
+ * unmounts it as well, since one in the pass of a start stops a program
+ * that never ran, which no STOP walk follows. With no program running,
+ * SAVE: is a drive the machine does not have, and every call on it fails
+ * with ENODEV, as a drive name no row claims does.
  *
  * At the END of a chain the boot drive is current again (dir_boot_drive), so
  * a program started by name never begins on the SAVE: of another. An exec
@@ -29,24 +31,27 @@
 #include <stdbool.h>
 
 /* SAVE: on the .sav of rom, argv[0] of the program: a drive path or a
- * ":name". Whatever was mounted before is unmounted first. A rom whose .sav
- * has no place leaves SAVE: unmounted. */
-void save_mount(const char *rom);
+ * ":name". Whatever was mounted before is unmounted first. A .sav that is
+ * there must open to read and write, be no other emulator's, and hold a
+ * volume. NULL once SAVE: is mounted; otherwise SAVE: stays unmounted and
+ * the program does not start, and this is the console's line that says
+ * why. With no .sav, SAVE: is mounted and nothing is made until the
+ * program first uses it. */
+const char *save_mount(const char *rom);
 void save_unmount(void);
 
 /* Each host gives the backing of sav.h a file. sav_back_attach finds the
- * .sav of rom, as save_mount takes it, without making it, and returns false
- * when there is none. It is named after the ROM file, by save_name. Its
- * folder is the host_save_dir of host/host.h when that is not NULL, and
- * otherwise the folder of the ROM file: for a drive path, the folder of the
- * path; for a ":name", the folder of the host file installed under it
- * (rom_alias_resolve), whose own name, not the ":name", names the .sav. A
- * ":name" with nothing installed has no .sav outside host_save_dir.
- * sav_back_detach closes the file.
+ * .sav of rom, as save_mount takes it, without opening or making it, and
+ * returns false when it cannot name one. The file is the host_save_file of
+ * host/host.h when that is not NULL. Otherwise it is named after the ROM
+ * file, by save_name, in the folder of the ROM file: for a drive path, the
+ * folder of the path; for a ":name", the folder of the host file installed
+ * under it (rom_alias_resolve), whose own name, not the ":name", names the
+ * .sav. sav_back_detach closes the file.
  *
  * Two emulators on one .sav would each cache its FAT, so the backing locks
- * the file while it is open, and the second finds SAVE: unreadable (EIO)
- * rather than damaging it. */
+ * the file while it has it open, and a second emulator's program does not
+ * start on it. */
 bool sav_back_attach(const char *rom);
 void sav_back_detach(void);
 
@@ -56,7 +61,6 @@ void sav_back_detach(void);
  * memory. */
 char *save_name(const char *name);
 
-void save_run(void);
 void save_stop(void);
 void save_end(void);
 extern const sst_table_t save_sst;
@@ -77,8 +81,8 @@ extern const sst_table_t save_sst;
     STD_SST(.ident = fat_std_ident,        \
             .reopen = fat_std_reopen,      \
             .resumes_writes = false)       \
-    RUN(save_run)                          \
     STOP(save_stop)                        \
+    BREAK(save_stop)                       \
     END(save_end)                          \
     RESET(save_stop)                       \
     SST("SAVE", save))

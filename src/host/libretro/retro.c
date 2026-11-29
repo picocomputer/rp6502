@@ -15,6 +15,7 @@
 #include "core/sys/debug_log.h"
 #include "osal/dir.h"
 #include "osal/fs.h"
+#include "osal/fat/save.h"
 #include "core/sys/proc.h"
 #include "core/rom/rom.h"
 #include "core/sys/sst.h"
@@ -53,10 +54,17 @@ static uint32_t frame_buf[VGA_MAX_WIDTH * VGA_MAX_HEIGHT];
 static float audio_out[RETRO_AUD_MAX * 2];
 static int16_t audio_buf[RETRO_AUD_MAX * 2];
 
+/* A host path on Windows separates with either slash. */
+#ifdef _WIN32
+#define RETRO_BACKSLASH 1
+#else
+#define RETRO_BACKSLASH 0
+#endif
+
 /* Each of these is allocated here and freed here. */
 static char *loaded_host; /* the content's absolute host path */
 static char *loaded_rom;  /* the ":name" the last boot loaded */
-static char *save_dir;    /* the frontend's save folder, or the content's */
+static char *save_file;   /* the .sav in the frontend's save folder, or NULL */
 static bool machine_inited;
 static int geom_w, geom_h;
 /* Frames run since the program stopped, up to 2, when the shutdown has gone
@@ -123,9 +131,15 @@ void host_log(int level, const char *category, const char *fmt, ...)
     va_end(sizing);
     if (n >= 0 && (size_t)n >= log_cap)
     {
-        log_cap = (size_t)n + 1;
-        log_text = realloc(log_text, log_cap);
-        vsnprintf(log_text, log_cap, fmt, ap);
+        char *grown = realloc(log_text, (size_t)n + 1);
+        if (!grown)
+            n = -1;
+        else
+        {
+            log_text = grown;
+            log_cap = (size_t)n + 1;
+            vsnprintf(log_text, log_cap, fmt, ap);
+        }
     }
     va_end(ap);
     if (n >= 0)
@@ -350,7 +364,7 @@ void retro_deinit(void)
     machine_inited = false;
     forget_rom();
     free(loaded_host), loaded_host = NULL;
-    free(save_dir), save_dir = NULL;
+    free(save_file), save_file = NULL;
     exit_frames = 0;
     geom_w = geom_h = 0;
     hint_shown = false;
@@ -445,9 +459,9 @@ uint32_t host_seed(void)
 
 /* SAVE:'s .sav goes in the frontend's save folder, named after the
  * content, as a frontend names its own saves. */
-const char *host_save_dir(void)
+const char *host_save_file(void)
 {
-    return save_dir;
+    return save_file;
 }
 
 
@@ -524,23 +538,28 @@ bool retro_load_game(const struct retro_game_info *game)
         return false;
     }
 
-    /* A frontend with no save folder has the .sav beside the content. */
+    /* A frontend with no save folder has the .sav beside the content,
+     * where it is without one named here. */
     const char *dir = NULL;
-    free(save_dir), save_dir = NULL;
+    free(save_file), save_file = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir) && dir && *dir)
-        save_dir = strdup(dir);
-    else
     {
-        save_dir = strdup(loaded_host);
-        char *slash = save_dir ? strrchr(save_dir, '/') : NULL;
-#ifdef _WIN32
-        char *back = save_dir ? strrchr(save_dir, '\\') : NULL;
-        if (back > slash)
-            slash = back;
-#endif
-        /* A root keeps its separator. */
-        if (slash)
-            slash[slash == save_dir || slash[-1] == ':'] = 0;
+        const char *base = loaded_host;
+        for (const char *p = loaded_host; *p; p++)
+            if (*p == '/' || (RETRO_BACKSLASH && *p == '\\'))
+                base = p + 1;
+        char *name = save_name(base);
+        size_t dn = strlen(dir);
+        bool sep = dir[dn - 1] == '/' || (RETRO_BACKSLASH && dir[dn - 1] == '\\');
+        save_file = name ? malloc(dn + 1 + strlen(name) + 1) : NULL;
+        if (save_file)
+            sprintf(save_file, "%s%s%s", dir, sep ? "" : "/", name);
+        free(name);
+        if (!save_file)
+        {
+            RP6502_LOG(retro, ERROR, "cannot name the .sav of '%s'", game->path);
+            return false;
+        }
     }
 
     environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)input_descriptors);
@@ -586,7 +605,7 @@ void retro_unload_game(void)
         proc_shutdown();
     forget_rom();
     free(loaded_host), loaded_host = NULL;
-    free(save_dir), save_dir = NULL;
+    free(save_file), save_file = NULL;
 }
 
 void retro_reset(void)

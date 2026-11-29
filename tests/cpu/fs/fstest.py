@@ -21,7 +21,7 @@ from rp6502_asm import (API_A, API_ERRNO, OP_ARGV, OP_CHDIR,
                         O_TRUNC, O_WRONLY, RW0_ADDR, RW0_DATA, SEEK_CUR,
                         SEEK_END, SEEK_SET, XSTACK, Asm, putc, puthex,
                         putnib)
-from rp6502_rom import main, rom, save_dir
+from rp6502_rom import main, rom, save_file
 
 
 FD = 0x0200
@@ -94,9 +94,8 @@ YREAD = 24      # 3072 bytes asked for in each read
 YLEN = CHUNK * YCHUNKS
 
 # The first check fails if NAME exists and an exclusive create of NAME2 fails
-# if NAME2 exists, so the test deletes the ROM's .sav before each run, which
+# if NAME2 exists, so the test deletes its .sav before each run, which
 # empties SAVE:.
-SAV = "fstest.sav"
 
 # The check that compares localtime with gmtime fails where the two agree, as
 # they do on a host set to UTC, so the emulator is run in a time zone five
@@ -1113,7 +1112,7 @@ def test_fstest():
     that is open for writing only once. The run passes when exactly those
     fail."""
     build()
-    (save_dir() / SAV).unlink(missing_ok=True)
+    save_file().unlink(missing_ok=True)
     os.environ["TZ"] = TZ
     with rp6502.Emu(rom("fstest")) as e:
         e.cmd('wait "BAD "')

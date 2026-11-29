@@ -133,7 +133,8 @@ target_compile_definitions(emu_core PUBLIC
     # eight directories and the one fat_names_dir opens (osal/fat/fs.c).
     RP6502_FF_VOLUMES=1
     RP6502_FF_LOCK=17
-    # SAVE: is formatted from its template, so nothing here calls f_mkfs.
+    # No format command, so no f_mkfs and none of the Pico monitor's format
+    # hooks that it calls; SAVE: is formatted from its template.
     RP6502_FF_MKFS=0
     RP6502_LOCALE=EN
     PICO_PROGRAM_NAME="RP6502-EMU")

@@ -85,8 +85,6 @@
     TIM_DRIVER, DIR_DRIVER, CLK_DRIVER, RANDOM_DRIVER,         \
     PHI2_DRIVER, CPU_DRIVER, VIA_DRIVER, BUS_DRIVER
 
-#define RP6502_SST
-
 /* open() tries these drivers' STD rows in order for a path with a drive
  * name. A game player gives its program no drive of the host's, so SAVE: is
  * the only drive, and as the last row it is the boot drive. */

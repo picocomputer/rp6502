@@ -27,13 +27,10 @@
 #define FAT_ROM_FIL 0
 #endif
 
-/* A machine that makes savestates sets FAT_KEEP_PATHS 1 in its machine.h.
- * Each open file and directory then keeps its absolute path on the heap, for
+/* On a machine that makes savestates, whose machine.h defines RP6502_SST,
+ * each open file and directory keeps its absolute path on the heap, for
  * fat_std_ident and the drive's dir_path, because FatFs cannot name what an
  * object has open. */
-#ifndef FAT_KEEP_PATHS
-#define FAT_KEEP_PATHS 0
-#endif
 
 /* The files a program can have open on FatFs, and the descriptor of the ROM
  * file. */
@@ -43,6 +40,10 @@
 /* fat_drive is the FatFs volumes of a machine's own, and fat_save_drive is
  * SAVE:, the same calls on a drive that is portable (osal/dir.h). */
 extern const struct drive_ops fat_drive, fat_save_drive;
+
+/* SAVE: is mounted with no .sav, and FatFs has not yet asked for its
+ * volume, as when its program has not used it: osal/fat/save.c. */
+bool fat_save_unused(void);
 
 /* Every drive name the rows before it decline: the FatFs volumes, and the
  * null drive. One that FatFs does not have fails there with ENODEV. */
@@ -61,7 +62,7 @@ int fat_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos, api_errno 
 int fat_rom_open(const char *path, api_errno *err);
 #endif
 
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
 /* A descriptor in core/api/std.h's savestate shape: its absolute path and its
  * position. The reopen opens the path again, which names its volume. */
 bool fat_std_ident(int desc, sst_cursor_t *c);

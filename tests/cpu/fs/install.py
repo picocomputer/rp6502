@@ -9,7 +9,7 @@ import shutil
 from pathlib import Path
 
 import rp6502
-from rp6502_rom import ADVENTURE, main, save_dir
+from rp6502_rom import ADVENTURE, main, work_dir
 
 
 def replaces(here):
@@ -44,7 +44,7 @@ def host_path(here):
 
 
 def test_install():
-    here = save_dir()
+    here = work_dir()
     os.chdir(here)
     replaces(here)
     # The host path case is POSIX only, as its C test was.

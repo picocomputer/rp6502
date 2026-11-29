@@ -6,8 +6,9 @@
  * exec.rp6502 writes 1 to XRAM $0000 when it starts with only argv[0], then
  * executes itself again with "Foo". The second run writes 2 and argv[1] from
  * $0001, so the six bytes show that both runs happened and that the argument
- * arrived. A game player, the libretro core, refuses every EXEC, so there
- * the first run exits and the second never writes its 2.
+ * arrived. A game player, the libretro core, the Pocket and the MiSTer,
+ * refuses every EXEC, so there the first run exits and the second never
+ * writes its 2.
  */
 
 #include "mut.h"

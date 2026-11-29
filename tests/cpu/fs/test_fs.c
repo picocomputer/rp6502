@@ -546,10 +546,12 @@ UTEST(fs, a_call_refuses_more_than_its_arguments)
 UTEST(fs, exec_data_takes_its_last_string_with_or_without_a_terminator)
 {
     push_bytes("\4\0\0\0a\0", 6);
-    ASSERT_TRUE(arg_pull_xstack(API_PATH_MAX));
+    ASSERT_STREQ(arg_peek_xstack(API_PATH_MAX), "a");
+    arg_take_xstack();
     ASSERT_STREQ(arg_index(0), "a");
     push_bytes("\4\0\0\0a", 5);
-    ASSERT_TRUE(arg_pull_xstack(API_PATH_MAX));
+    ASSERT_STREQ(arg_peek_xstack(API_PATH_MAX), "a");
+    arg_take_xstack();
     ASSERT_STREQ(arg_index(0), "a");
     arg_clear();
 }
@@ -559,7 +561,8 @@ UTEST(fs, a_refused_exec_keeps_the_arguments)
 {
     /* ["/a.rp6502", "x"] */
     push_bytes("\6\0\20\0\0\0/a.rp6502\0x", 17);
-    ASSERT_TRUE(arg_pull_xstack(API_PATH_MAX));
+    ASSERT_STREQ(arg_peek_xstack(API_PATH_MAX), "/a.rp6502");
+    arg_take_xstack();
     /* An offset that points past the strings. */
     push_bytes("\4\0\0\0b\0\7", 7);
     proc_api_exec();

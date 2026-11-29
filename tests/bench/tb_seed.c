@@ -17,12 +17,12 @@ uint32_t host_seed(void)
     return 0x6502C0DE;
 }
 
-const char *host_save_dir(void)
+const char *tb_save_file;
+
+const char *host_save_file(void)
 {
-    return NULL;
+    return tb_save_file;
 }
-
-
 
 /* The test bench's host is a Mac when a test says so (tb_seed.h). */
 bool tb_mac_keys;

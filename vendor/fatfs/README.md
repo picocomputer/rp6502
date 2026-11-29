@@ -52,9 +52,11 @@ additions:
   sets 10 volumes, and src/core/emu.cmake sets 1 for the emulators, whose
   one volume is SAVE:.
 - `FF_USE_MKFS` takes the value of `RP6502_FF_MKFS`, 1 unless the machine
-  sets it. src/core/emu.cmake sets 0, because the emulators' one volume is
-  formatted from a template (src/osal/fat/sav.h) and nothing there formats
-  a drive, so `drive_mkfs_capture()` and `drive_min_gpt()` are not needed.
+  sets it. f_mkfs calls the Pico monitor's format hooks,
+  `drive_mkfs_capture()` and `drive_min_gpt()`, which only the Pico
+  defines, so src/core/emu.cmake sets 0: the emulators have no format
+  command, and their one volume, SAVE:, is formatted from a template
+  (src/osal/fat/sav.h).
 - ffconf.h does not define `FF_VOLUME_STRS`, so the volume names come from
   the table `VolumeStr`: src/host/pico/ria/usb/msc.c on the Pico, and
   src/osal/fat/save.c, `{"SAVE"}`, on the emulators.

@@ -353,11 +353,10 @@ directory is `/Saves/rp6502/common`, the folder for the user's data, and
 no call moves it. getcwd returns `FS:/Saves/rp6502/common`, and a
 relative name resolves in that folder, so `foo.txt`, `FS:foo.txt`,
 `SAVE:foo.txt` and `FS:/Saves/rp6502/common/foo.txt` name the same file.
-The ROMs a user picks in the Pocket's menu are in `/Assets/rp6502/common`,
-and `exec` is the one call that takes a relative path under that folder
-and not under the working directory, so a program runs another ROM by
-its file name alone. A name that starts with a separator is absolute,
-and `/` and `\` both separate.
+The ROMs a user picks in the Pocket's menu are in `/Assets/rp6502/common`.
+The Pocket plays the one ROM its menu loaded, so EXEC fails with ENOSYS:
+`host/fpga/sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0. A name that
+starts with a separator is absolute, and `/` and `\` both separate.
 
 `SAVE:` names a file in `/Saves/rp6502/common/`. `fs_save_open` joins
 the name to that folder and opens it through the same code as a name on
@@ -380,7 +379,7 @@ anywhere after `FS:`, or any of `"*<>?|`, a control character or DEL,
 gives EINVAL. A `:` in the first part of a name without `FS:`, as in
 `VCP0:x`, ends the name of a drive this machine does not have and gives
 ENODEV. There is no null drive either: no ROM is installed on the
-Pocket, so an `exec` of a `:name` fails.
+Pocket.
 
 **argv[0] is `FS:` and the path from Get File.** The host stages the ROM
 image without its name, so the firmware reads the name with Get File
@@ -390,14 +389,7 @@ into memory at an address given in the command. That memory is in the
 SDRAM staging store, at `GETFILE_BRIDGE`, because the host cannot write
 to the window that Open File reads its parameters from. The firmware
 issues Get File once per staged image, in `proc_restage()`, through
-`fpga_argv0` in `fpga_host.h`. An `exec`
-does not issue it, because the program that called `exec` has already
-set the arguments. `proc_exec_take` makes that argv[0] absolute before
-the load, taking a relative path under `/Assets/rp6502/common`, so
-argv[0] always holds the absolute path of the ROM with its drive. An
-`exec` whose absolute path
-is longer than 255 bytes, or whose arguments no longer fit the xstack
-once the path is absolute, is refused with a message on the console.
+`fpga_argv0` in `fpga_host.h`.
 
 As measured on hardware, the response holds a NUL-terminated name at
 offset 0, which is where Open File's parameter struct holds its name.

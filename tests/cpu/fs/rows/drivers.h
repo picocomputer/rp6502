@@ -15,8 +15,6 @@
 #include "core/com/console.h"
 #include "rows.h"
 
-#define RP6502_SST
-
 #define RP6502_STD_DRIVERS \
     CONSOLE_DRIVER, ROWS_B_DRIVER, ROWS_A_DRIVER
 

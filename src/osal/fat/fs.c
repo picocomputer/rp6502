@@ -20,7 +20,7 @@
  * never given the ROM's. */
 static FIL fat_fil_pool[FAT_FIL_MAX + FAT_ROM_FIL];
 
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
 /* The absolute path each descriptor was opened by, or NULL. */
 static char *fat_paths[FAT_FIL_MAX];
 #define FAT_PATHS_SST(X) X(SKIP, fat_paths, "the STD row carries each through fat_std_ident")
@@ -37,7 +37,7 @@ SST_TABLE(osal_fat_fs, OSAL_FAT_FS_SST)
 static void fat_free_slot(FIL *fp)
 {
     fp->obj.fs = NULL;
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
     int desc = (int)(fp - fat_fil_pool);
     if (desc < FAT_FIL_MAX)
     {
@@ -163,7 +163,7 @@ int fat_std_open(const char *path, uint8_t flags, api_errno *err)
     }
 
     int desc = (int)(fp - fat_fil_pool);
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
     /* Made absolute now, because the program may chdir before a save. A
      * path that cannot be kept leaves the ident to fail. */
     fat_paths[desc] = fat_abs_path(path);
@@ -319,7 +319,7 @@ std_rw_result fat_std_sync(int desc, api_errno *err)
     return STD_OK;
 }
 
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
 bool fat_std_ident(int desc, sst_cursor_t *c)
 {
     FIL *fp = fat_validate_fil(desc);

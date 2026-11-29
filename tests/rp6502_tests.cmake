@@ -130,8 +130,8 @@ function(rp6502_add_script_test)
     # A relative path in a script's shot command or in a program's file calls
     # resolves against the working directory, so each script test gets its own
     # directory and tests run by ctest --parallel do not overwrite each other's
-    # files. The same directory holds each ROM's .sav, SAVE:'s volume, so no
-    # test writes a .sav beside the shared ROMs.
+    # files. The same directory holds the test's .sav, SAVE:'s volume for
+    # every ROM it runs, so no test writes a .sav beside the shared ROMs.
     set(_work ${CMAKE_CURRENT_BINARY_DIR}/script.${S_NAME})
     file(MAKE_DIRECTORY ${_work})
 
@@ -142,10 +142,10 @@ function(rp6502_add_script_test)
         add_test(NAME script.${S_NAME}
             COMMAND ${CMAKE_COMMAND} -E env RP6502_EMU=$<TARGET_FILE:rp6502-emu>
                 RP6502_ROMS=${RP6502_TEST_ROM_DIR}
-                ${RP6502_PYTHON} ${file} ${S_NAME} --save-dir ${_work} ${args})
+                ${RP6502_PYTHON} ${file} ${S_NAME} --save-file ${_work}/save.sav ${args})
     else()
         add_test(NAME script.${S_NAME}
-            COMMAND rp6502-emu --save-dir ${_work} --script ${file} ${args})
+            COMMAND rp6502-emu --save-file ${_work}/save.sav --script ${file} ${args})
     endif()
     if(NOT S_TIMEOUT)
         set(S_TIMEOUT 120)

@@ -17,17 +17,16 @@
 #include <stdint.h>
 
 /* Starts a program: stops the outgoing one, loads the new image into RAM,
- * sets its argv, and requests that the machine run, whose RUN walk mounts
- * the program's SAVE:.
+ * mounts its SAVE: (osal/fat/save.h), sets its argv, and requests that the
+ * machine run.
  *
  * argc < 0 keeps the argv that the outgoing program wrote before it stopped,
  * which is what an exec needs, and loads rom, which is that argv[0], made
- * absolute. An exec of a path that routes to SAVE: fails as a ROM name that
- * is not valid, since no program runs from SAVE:. Returns false with the
- * machine stopped, after printing the reason
- * on the console, when the argv does not fit or the load fails: rom_load
- * writes records into RAM as it reads them, so a failed load may already have
- * overwritten the program that was running.
+ * absolute; EXEC (core/api/proc.c) has already refused one on SAVE:.
+ * Returns false with the machine stopped, after printing the reason on the
+ * console, when the argv does not fit, the load fails, or the program's .sav
+ * cannot be mounted: rom_load writes records into RAM as it reads them, so
+ * a failed load may already have overwritten the program that was running.
  *
  * It returns once the run is requested, before the machine starts, so a
  * caller inside a driver pass lets that pass commit the request, and a host

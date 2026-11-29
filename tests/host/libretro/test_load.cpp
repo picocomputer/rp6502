@@ -368,8 +368,8 @@ UTEST(load, the_core_leaves_the_working_directory_alone)
 }
 
 /* SAVE: is a volume in <content>.sav in the frontend's save folder, made by
- * the first write, so a program that never writes leaves no file, nor the
- * folder. The file holds the volume's sectors: the directory entry of what
+ * the program's first use of it, so a program that never uses it leaves no
+ * file, nor the folder. The file holds the volume's sectors: the directory entry of what
  * the program wrote, and its data. */
 UTEST(load, a_save_goes_to_the_frontend_save_folder_named_for_the_content)
 {
@@ -395,6 +395,28 @@ UTEST(load, a_save_goes_to_the_frontend_save_folder_named_for_the_content)
     ASSERT_NE(got.find("FE      SAV"), std::string::npos);
     ASSERT_NE(got.find("ok"), std::string::npos);
     ASSERT_FALSE(std::filesystem::exists(saves / "quiet.sav"));
+}
+
+/* A .sav in the save folder that holds no volume refuses the load, and is
+ * left as it was. */
+UTEST(load, a_sav_without_a_volume_refuses_the_load)
+{
+    std::filesystem::path saves = std::filesystem::path(TEST_SCRATCH) / "bad_saves";
+    std::filesystem::remove_all(saves);
+    std::filesystem::create_directories(saves);
+    {
+        std::ofstream bad(saves / "badsav.sav", std::ios::binary);
+        bad << "high score 1000\n";
+    }
+    fe_save_dir(saves.string().c_str());
+    const char *quiet = write_rom("badsav.rp6502", rom_shell());
+    ASSERT_TRUE(quiet != NULL);
+    bool loaded = fe_load(quiet);
+    if (loaded)
+        fe.unload_game();
+    fe_save_dir(NULL);
+    ASSERT_FALSE(loaded);
+    ASSERT_EQ(file_text(saves / "badsav.sav"), std::string("high score 1000\n"));
 }
 
 /* With no save folder from the frontend, the .sav is beside the content,

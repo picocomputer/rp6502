@@ -27,7 +27,7 @@ static_assert(FF_SFN_BUF == F_ALTNAME_MAX);
 /* Indexed by core/api/dir.c's descriptor. */
 static DIR dirs[DIR_MAX_OPEN];
 
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
 /* The absolute path each directory was opened by, or NULL. */
 static char *dir_paths[DIR_MAX_OPEN];
 #define FAT_DIR_PATHS_SST(X) X(SKIP, dir_paths, "the DIR row reopens each by the path kept here")
@@ -44,7 +44,7 @@ SST_TABLE(osal_fat_dir, OSAL_FAT_DIR_SST)
 
 static void fat_forget_dir(int des)
 {
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
     free(dir_paths[des]);
     dir_paths[des] = NULL;
 #else
@@ -85,7 +85,7 @@ bool HOST_IN_RAM_FUNC fat_path_ok(const char *path, api_errno *err)
     return path_fat_ok(fat_after_drive(path), true, err);
 }
 
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
 /* f_getcwd names the current volume and its folder, and FatFs resolves the
  * "." and ".." that a path joined to it may hold. */
 char *fat_abs_path(const char *path)
@@ -172,7 +172,7 @@ static bool drive_opendir(int des, const char *path, api_errno *err)
     if (!fat_path_ok(path, err) ||
         !fat_ok(f_opendir(&dirs[des], (const TCHAR *)path), err))
         return false;
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
     dir_paths[des] = fat_abs_path(path);
 #endif
     return true;
@@ -312,10 +312,10 @@ static std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_
 }
 
 /* A FatFs DIR does not keep its path, so a machine that makes savestates
- * keeps it (FAT_KEEP_PATHS). */
+ * keeps it (RP6502_SST). */
 static bool drive_dir_path(int des, char *buf, size_t size)
 {
-#if FAT_KEEP_PATHS
+#ifdef RP6502_SST
     if (!dir_paths[des] || strlen(dir_paths[des]) >= size)
         return false;
     strcpy(buf, dir_paths[des]);
@@ -326,26 +326,58 @@ static bool drive_dir_path(int des, char *buf, size_t size)
 #endif
 }
 
-#define FAT_DRIVE_OPS(is_portable)  \
-    {                               \
-        .stat = drive_stat,         \
-        .unlink = drive_unlink,     \
-        .rename = drive_rename,     \
-        .mkdir = drive_mkdir,       \
-        .chdir = drive_chdir,       \
-        .chmod = drive_chmod,       \
-        .utime = drive_utime,       \
-        .getfree = drive_getfree,   \
-        .getcwd = drive_getcwd,     \
-        .getlabel = drive_getlabel, \
-        .setlabel = drive_setlabel, \
-        .opendir = drive_opendir,   \
-        .readdir = drive_readdir,   \
-        .closedir = drive_closedir, \
-        .rewinddir = drive_rewinddir, \
-        .dir_path = drive_dir_path, \
-        .portable = is_portable,    \
+/* SAVE: with no .sav, which FatFs has not asked for yet, is at its root,
+ * and is not read to say so or to be set there again, so a savestate, which
+ * asks for its folder and sets it again, makes no .sav. Once FatFs has
+ * asked, every call goes to it, and one that could not make the .sav fails
+ * them all alike. */
+static bool save_at_root(const char *path)
+{
+    path = fat_after_drive(path);
+    return !path[0] || ((path[0] == '/' || path[0] == '\\') && !path[1]);
+}
+
+static bool save_chdir(const char *path, api_errno *err)
+{
+    if (!fat_save_unused() || !save_at_root(path))
+        return drive_chdir(path, err);
+    f_chdrive((const TCHAR *)"SAVE:");
+    return true;
+}
+
+static bool save_getcwd(char *buf, size_t size, api_errno *err)
+{
+    if (!fat_save_unused())
+        return drive_getcwd(buf, size, err);
+    if (size < sizeof "SAVE:/")
+    {
+        *err = API_ERANGE;
+        return false;
+    }
+    strcpy(buf, "SAVE:/");
+    return true;
+}
+
+#define FAT_DRIVE_OPS(is_portable, chdir_, getcwd_) \
+    {                                               \
+        .stat = drive_stat,                         \
+        .unlink = drive_unlink,                     \
+        .rename = drive_rename,                     \
+        .mkdir = drive_mkdir,                       \
+        .chdir = chdir_,                            \
+        .chmod = drive_chmod,                       \
+        .utime = drive_utime,                       \
+        .getfree = drive_getfree,                   \
+        .getcwd = getcwd_,                          \
+        .getlabel = drive_getlabel,                 \
+        .setlabel = drive_setlabel,                 \
+        .opendir = drive_opendir,                   \
+        .readdir = drive_readdir,                   \
+        .closedir = drive_closedir,                 \
+        .rewinddir = drive_rewinddir,               \
+        .dir_path = drive_dir_path,                 \
+        .portable = is_portable,                    \
     }
 
-const drive_ops_t fat_drive = FAT_DRIVE_OPS(false);
-const drive_ops_t fat_save_drive = FAT_DRIVE_OPS(true);
+const drive_ops_t fat_drive = FAT_DRIVE_OPS(false, drive_chdir, drive_getcwd);
+const drive_ops_t fat_save_drive = FAT_DRIVE_OPS(true, save_chdir, save_getcwd);

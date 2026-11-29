@@ -12,6 +12,7 @@
 
 void dir_run(void);
 void dir_stop(void);
+void dir_reset(void);
 
 /* CHDIR, and the only way the current drive (std_cur, core/api/std.h)
  * changes: a path with a drive name that its drive accepts makes that drive
@@ -48,11 +49,13 @@ extern const sst_table_t dir_sst;
 
 /* A failed savestate load closes every directory either machine had open
  * and zeroes the entry counts, as a program start does, so no handle is held
- * while the machine waits for one. */
+ * while the machine waits for one. It leaves no program, so it makes the
+ * boot drive current again, as the END of a chain does: the cwd rows it got
+ * through before it failed may have made SAVE: current. */
 #define DIR_DRIVER DRIVER(                                  \
     RUN(dir_run)                                            \
     STOP(dir_stop)                                          \
-    RESET(dir_run)                                          \
+    RESET(dir_reset)                                        \
     SST("DIR_", dir))
 
 #endif /* _CORE_API_DIR_H_ */

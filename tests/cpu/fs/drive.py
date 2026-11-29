@@ -14,7 +14,7 @@ from rp6502_asm import (API_A, API_ERRNO, API_X, OP_CHDIR, OP_CHDRIVE,
                         OP_READ_XSTACK, OP_STAT, OP_REMOVE, O_CREAT, O_RDONLY,
                         O_RDWR, O_TRUNC, O_WRONLY, XSTACK, Asm, putc, puthex,
                         putnib)
-from rp6502_rom import ADVENTURE, main, rom, save_dir
+from rp6502_rom import ADVENTURE, main, rom, work_dir
 
 TMP = 0x0200
 FD = 0x0201
@@ -178,7 +178,7 @@ def test_drive():
     """Runs in a fresh folder holding second.rp6502 and a decoy
     adventure.rp6502. The script installs second.rp6502 and the real
     adventure ROM, so only a name without the colon reaches the decoy."""
-    here = save_dir() / "drive"
+    here = work_dir() / "drive"
     shutil.rmtree(here, ignore_errors=True)
     here.mkdir(parents=True)
     (here / "adventure.rp6502").write_bytes(b"NOT THE ROM")

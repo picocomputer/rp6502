@@ -107,34 +107,34 @@ uint32_t host_seed(void)
     return run_seed;
 }
 
-static const char *save_dir;
+static const char *save_file;
 
-const char *host_save_dir(void)
+const char *host_save_file(void)
 {
-    return save_dir;
+    return save_file;
 }
 
-/* A --save-dir that is not absolute is taken from the drive and folder the
+/* A --save-file that is not absolute is taken from the drive and folder the
  * emulator starts in, and made absolute here because a program's CHDIR moves
  * the process. On Windows only a drive with a separator, or two
  * leading separators, is absolute: "\x" is on the current drive and "C:x" is
  * in the current folder of C:. */
-static const char *save_dir_from(const char *dir)
+static const char *save_file_from(const char *file)
 {
     char base[3] = ".";
-    const char *rest = dir;
+    const char *rest = file;
 #ifdef _WIN32
-    bool drive = dir[0] && dir[1] == ':';
+    bool drive = file[0] && file[1] == ':';
     rest += drive ? 2 : 0;
     bool rooted = rest[0] == '/' || rest[0] == '\\';
     if (rooted && (drive || rest[1] == '/' || rest[1] == '\\'))
-        return dir;
+        return file;
     if (drive || rooted)
-        memcpy(base, dir, drive ? 2 : 1);
+        memcpy(base, file, drive ? 2 : 1);
     rest += rooted;
 #else
-    if (dir[0] == '/')
-        return dir;
+    if (file[0] == '/')
+        return file;
 #endif
     char *abs = fs_host_realpath(base);
     char *joined = abs ? malloc(strlen(abs) + strlen(rest) + 2) : NULL;
@@ -253,10 +253,10 @@ int main(int argc, char **argv)
 
     streams_mirror_stderr();
 
-    save_dir = o.save_dir ? save_dir_from(o.save_dir) : NULL;
-    if (o.save_dir && !save_dir)
+    save_file = o.save_file ? save_file_from(o.save_file) : NULL;
+    if (o.save_file && !save_file)
     {
-        fprintf(stderr, "rp6502-emu: cannot take the save folder '%s'\n", o.save_dir);
+        fprintf(stderr, "rp6502-emu: cannot take the save file '%s'\n", o.save_file);
         return 1;
     }
 

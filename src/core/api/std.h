@@ -39,6 +39,10 @@ bool std_api_isatty(void);
 
 // Whether a descriptor open now refuses an exec (std_driver_t).
 bool std_exec_refused(void);
+
+// Whether path is on a row that refuses an exec (std_driver_t), so holds no
+// program to exec. A path routes as an open's does.
+bool std_exec_path_refused(const char *path);
 bool std_api_read_xstack(void);
 bool std_api_read_xram(void);
 bool std_api_write_xstack(void);
@@ -80,9 +84,9 @@ typedef struct
     // A file of the filesystem, SAVE: included: a machine has STD_FILES_MAX
     // of them open at once.
     bool file;
-    // An open one refuses an exec. ROM: reads the running program's own
-    // image, and SAVE: is in the running program's save folder, neither of
-    // which is the next program's.
+    // An open one refuses an exec, and so does a path on it. ROM: reads the
+    // running program's own image, and SAVE: is in the running program's
+    // save folder, neither of which is the next program's.
     bool refuses_exec;
     // The console, which isatty answers 1 for.
     bool terminal;

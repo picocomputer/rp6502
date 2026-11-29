@@ -10,7 +10,7 @@ from rp6502_asm import (API_A, API_X, OP_CLOSEDIR, OP_DROP_XSTACK, OP_EXIT,
                         OP_GETFREE, OP_GETLABEL, OP_OPENDIR, OP_READDIR,
                         XSTACK, Asm, putc, puthex, puthex16,
                         putnib)
-from rp6502_rom import main, rom, save_dir
+from rp6502_rom import main, rom, work_dir
 
 SIZE_L = 0x0200
 SIZE_H = 0x0201
@@ -111,7 +111,7 @@ def test_dir():
     """Lists a folder of two files and a subfolder. The listing comes in the
     host's order, which is the order os.scandir gives for the same folder, so
     the entries are expected in that order."""
-    here = save_dir() / "listed"
+    here = work_dir() / "listed"
     here.mkdir(parents=True, exist_ok=True)
     (here / "alpha.txt").write_bytes(b"hello")
     (here / "beta.dat").write_bytes(b"wider content here")

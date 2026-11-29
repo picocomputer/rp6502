@@ -4,13 +4,17 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """SAVE: in the shipped emulator: a FatFs volume in the ROM's .sav, which
-sits beside the ROM file and is made by the program's first write. Folders
-and the working directory work on it, the next run finds what was written,
-and no program runs from it, not even by a relative name that the host's own
-folder also has."""
+sits beside the ROM file and is made by the program's first use of SAVE:.
+Folders and the working directory work on it, the next run finds what was
+written, and no program runs from it, not even by a relative name that the
+host's own folder also has: EXEC refuses it with EACCES, and the program
+goes on.
+--save-file puts the volume in the file it names instead. A .sav that holds
+no volume stops the ROM's start, with the reason on stderr."""
 
 import os
 import shutil
+import subprocess
 import sys
 
 import rp6502
@@ -19,13 +23,14 @@ from rp6502_asm import (API_A, API_ERRNO, API_X, OP_CHDIR, OP_CLOSE,
                         OP_GETCWD, OP_MKDIR, OP_OPEN, OP_READ_XSTACK,
                         OP_WRITE_XSTACK, O_CREAT, O_RDONLY, O_TRUNC,
                         O_WRONLY, XSTACK, Asm, putc, puthex, putnib)
-from rp6502_rom import main, rom, save_dir
+from rp6502_rom import main, rom, work_dir
 
 TMP = 0x0200
 FD = 0x0201
 
 # llvm-mos numbers, which the ROM selects before its first call.
 ERRNO_OPT_LLVM = 2
+EACCES_LLVM = 13
 
 
 def common(p):
@@ -111,14 +116,14 @@ def writer():
         p.jsr_abs("cwd")
 
     # next.rp6502 is in the host's folder, FS:'s working directory, and not
-    # on SAVE:. EXEC takes the argv, the program stops, and the load fails.
+    # on SAVE:. EXEC refuses it, and the program goes on to exit.
     p.push_str("SAVE:a")
     p.call(OP_CHDIR)
     p.push_str("next.rp6502")
     p.pushw(0)
     p.pushw(4)
     say_call(p, "exec", OP_EXEC)
-    p.stp()
+    exit0(p)
     return p
 
 
@@ -145,20 +150,22 @@ def reader():
     return p
 
 
-def without_save_dir():
-    """The emulator's words of the test without the --save-dir that ctest
+def without_save_file():
+    """The emulator's words of the test without the --save-file that ctest
     gives, so each .sav goes beside its ROM."""
-    if "--save-dir" in sys.argv:
-        i = sys.argv.index("--save-dir")
+    if "--save-file" in sys.argv:
+        i = sys.argv.index("--save-file")
         del sys.argv[i:i + 2]
 
 
 def test_savedrive():
-    here = save_dir() / "sav"
+    here = work_dir() / "sav"
     shutil.rmtree(here, ignore_errors=True)
     here.mkdir(parents=True)
     os.chdir(here)
-    without_save_dir()
+    named = here / "named" / "Other.sav"
+    named.parent.mkdir()
+    without_save_file()
     game = here / "Game.RP6502"
 
     shutil.copy(rom("savequiet"), here / "quiet.rp6502")
@@ -175,10 +182,9 @@ def test_savedrive():
         e.cmd('wait "chdir 0000 00\\r\\ncwd SAVE:/a\\r\\n"')
         e.cmd('wait "write 0002 00\\r\\nclose 0000 00\\r\\n"')
         e.cmd('wait "cwd SAVE:/\\r\\ncwd SAVE:/\\r\\n"')
-        # The failed load ends the chain with exit code 1, where the
-        # program that next.rp6502 holds would have exited with 0.
+        e.cmd(f'wait "exec FFFF {EACCES_LLVM:02X}\\r\\n"')
         e.cmd('wait exit')
-        e.cmd('expect exit 1')
+        e.cmd('expect exit 0')
     sav = (here / "Game.sav").read_bytes()
     if not sav or len(sav) % 512 or b"hi" not in sav:
         raise AssertionError(f"Game.sav holds {len(sav)} bytes")
@@ -188,6 +194,29 @@ def test_savedrive():
         e.cmd('wait "read hi\\r\\n"')
         e.cmd('wait exit')
         e.cmd('expect exit 0')
+
+    # --save-file names the volume, beside the ROM or not, and Game.sav is
+    # left as it was.
+    shutil.copy(rom("savewrite"), game)
+    before = (here / "Game.sav").read_bytes()
+    with rp6502.Emu("--save-file", str(named), str(game)) as e:
+        e.cmd('wait "write 0002 00\\r\\nclose 0000 00\\r\\n"')
+        e.cmd('wait exit')
+        e.cmd('expect exit 0')
+    if (here / "Game.sav").read_bytes() != before:
+        raise AssertionError("--save-file wrote Game.sav")
+    if b"hi" not in named.read_bytes():
+        raise AssertionError(f"{named.name} holds no save")
+
+    # A .sav that is no volume stops the start, and is left as it was.
+    bad = here / "Bad.sav"
+    bad.write_bytes(b"high score 1000\n")
+    shutil.copy(rom("savequiet"), here / "Bad.rp6502")
+    r = subprocess.run(rp6502.Emu.command("--headless", str(here / "Bad.rp6502")),
+                       capture_output=True, text=True)
+    assert (r.returncode, r.stderr) == (1, "rp6502-emu: ?Save file invalid\n"), r
+    if bad.read_bytes() != b"high score 1000\n":
+        raise AssertionError("Bad.sav was written")
 
 
 ROMS = {"savequiet": quiet, "savewrite": writer, "saveread": reader}

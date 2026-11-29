@@ -88,8 +88,6 @@
     TIM_DRIVER, DIR_DRIVER, CLK_DRIVER, RANDOM_DRIVER,         \
     PHI2_DRIVER, CPU_DRIVER, VIA_DRIVER, BUS_DRIVER
 
-#define RP6502_SST
-
 /* open() tries these drivers' STD rows in order for a path with a drive
  * name. The host's own drive, FS: or the Windows letters, is last, which
  * makes it the boot drive. */

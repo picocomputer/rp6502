@@ -109,6 +109,12 @@ void dir_stop(void)
         dir_close(i);
 }
 
+void dir_reset(void)
+{
+    dir_run();
+    dir_boot_drive();
+}
+
 /* A qualified path that the drive accepts makes its row the current drive.
  * An unqualified one is on the current drive already. */
 bool dir_chdir(const char *path, api_errno *err)

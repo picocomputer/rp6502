@@ -9,13 +9,13 @@
 #include "core/rom/rom.h"
 #include "core/api/proc.h"
 #include "core/api/arg.h"
-#include "core/api/std.h"
 #include "core/ria/regs.h"
 #include "core/wdc/sram.h"
 #include "core/sys/xram.h"
 #include "core/com/com.h"
 #include "core/str/str.h"
 #include "osal/dir.h"
+#include "osal/fat/save.h"
 #include "osal/os.h"
 #include <stdlib.h>
 #include <string.h>
@@ -100,10 +100,9 @@ static bool argv0_absolute(void)
     return ok;
 }
 
-bool proc_set_argv(const char *rom, int argc, char *const *args)
+/* argv0 is argv[0] as the program has it, already made absolute. */
+static bool set_argv(const char *argv0, int argc, char *const *args)
 {
-    char *abs = argv0_path(rom);
-    const char *argv0 = abs ? abs : rom;
     arg_clear();
     bool ok = argv_fits(argv0, argc, args);
     if (ok)
@@ -112,8 +111,15 @@ bool proc_set_argv(const char *rom, int argc, char *const *args)
         for (int i = 0; i < argc; i++)
             arg_append(args[i]);
     }
-    free(abs);
     proc_run();
+    return ok;
+}
+
+bool proc_set_argv(const char *rom, int argc, char *const *args)
+{
+    char *abs = argv0_path(rom);
+    bool ok = set_argv(abs ? abs : rom, argc, args);
+    free(abs);
     return ok;
 }
 
@@ -148,19 +154,6 @@ void proc_start_by_name(void)
     }
 }
 
-/* An exec's argv[0] is a path of the API, routed as an open's is, so with
- * the working directory on SAVE: a relative name is on SAVE: too, whatever
- * the host's own drive holds. No program runs from SAVE:, because ROM: reads
- * the image through the host's own file calls and not through a row. A path
- * no row claims, such as a ':name' on a machine with no drive for it, is
- * left to rom_load. */
-static bool proc_rom_refused(const char *rom)
-{
-    uint8_t row;
-    const struct drive_ops *d = std_drive_for(rom, &row);
-    return d && d->portable;
-}
-
 bool proc_boot(const char *rom, int argc, char *const *args, unsigned flags)
 {
     /* Either stops what was running before the load writes over it. */
@@ -170,8 +163,6 @@ bool proc_boot(const char *rom, int argc, char *const *args, unsigned flags)
         sys_stop_now();
     queued = false;
     boot_error = "";
-    if (argc < 0 && proc_rom_refused(arg_index(0)))
-        return proc_boot_failed(S(STR_ERR_ROM_NAME_INVALID), argc);
     if (argc < 0 ? !argv0_absolute() : !proc_argv_fits(rom, argc, args))
         return proc_boot_failed(S(STR_ERR_ROM_ARGV_OVERFLOW), argc);
     if (argc < 0)
@@ -183,8 +174,17 @@ bool proc_boot(const char *rom, int argc, char *const *args, unsigned flags)
     }
     if (!rom_load(rom))
         return proc_boot_failed(rom_load_error(), argc);
-    if (argc >= 0)
-        proc_set_argv(rom, argc, args);
+    /* SAVE: is the program's from its start, so a .sav it cannot have stops
+     * the start as a ROM that cannot load does. It is mounted by argv[0] as
+     * the program will have it, which an exec's already is. */
+    char *abs = argc < 0 ? NULL : argv0_path(rom);
+    const char *argv0 = abs ? abs : rom;
+    const char *why = save_mount(argv0);
+    if (!why && argc >= 0)
+        set_argv(argv0, argc, args);
+    free(abs);
+    if (why)
+        return proc_boot_failed(why, argc);
     sys_run();
     return true;
 }

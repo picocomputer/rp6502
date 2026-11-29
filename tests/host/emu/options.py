@@ -63,21 +63,21 @@ def test_options():
     # The emulator takes its options with their values, the shortened ones
     # too, the words that are not options, and everything after --. The
     # parser takes the rest, the value of --miss with it.
-    argv("--save-dir", "s", "--miss", "5", "--fr", "10", "--memseed=3", "-v",
+    argv("--save-file", "s", "--miss", "5", "--fr", "10", "--memseed=3", "-v",
          "a.rp6502", "--script", "--miss", "--", "x", "--miss")
     args = rp6502.parse_args(parser("--miss"))
     want((args.miss, args.v), ("5", True), "parse_args")
-    want(rp6502.Emu.command(), [emu, "--save-dir", "s", "--fr", "10",
+    want(rp6502.Emu.command(), [emu, "--save-file", "s", "--fr", "10",
                                 "--memseed=3", "--script", "--miss",
                                 "a.rp6502", "--", "x", "--miss"], "command")
 
     # A word that is not an option goes to the emulator unless the parser
     # takes it.
-    argv("--save-dir", "s", "a.rp6502", "b")
+    argv("--save-file", "s", "a.rp6502", "b")
     p = parser()
     p.add_argument("name")
     want(rp6502.parse_args(p).name, "a.rp6502", "a positional")
-    want(rp6502.Emu.command(), [emu, "--save-dir", "s", "b"], "its command")
+    want(rp6502.Emu.command(), [emu, "--save-file", "s", "b"], "its command")
 
     # A word that names no option, or more than one, is the test's.
     argv("--me", "1", "--mutex", "a.rp6502")

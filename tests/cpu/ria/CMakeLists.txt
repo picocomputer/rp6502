@@ -25,7 +25,7 @@ if(COMMAND rp6502_add_machine_test)
     if(RP6502_SOFT_CPU)
         rp6502_add_machine_test(exec FIRMWARE
             SOURCES test_exec.cpp ${RP6502_BENCH}/mut_rtl.cpp
-            DEFS EXEC_ROM="${EXEC_ROM}"
+            DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
             DEPENDS exec_roms
             TIMEOUT 900)
     endif()

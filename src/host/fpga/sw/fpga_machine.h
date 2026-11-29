@@ -20,6 +20,8 @@
 
 /* A program that ends returns the machine to its monitor. */
 #define RP6502_HAS_MONITOR 0
+/* The machine plays the one program its menu loaded, so EXEC fails. */
+#define RP6502_HAS_EXEC 0
 #define TERM_MAX_HEIGHT 30
 /* The host has no clipboard of its own, so it keeps the clipboard's code
  * page bytes for the machine, which builds core/hid/clip_codepage.c. */

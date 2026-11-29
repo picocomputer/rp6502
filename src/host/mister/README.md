@@ -165,20 +165,21 @@ The gates read these, in `quartus/`:
   `mister_version_pkg.sv` for the RTL.
 - `machine.h`, `drivers.h`: the Pocket's driver list with `hps.c` in
   place of its APF, and without its filesystem and savestate parts.
-  `RP6502_SST` is not defined, since the core makes no savestates, so
-  the stdio rows leave theirs out.
+  `machine.h` does not define `RP6502_SST`, since the core makes no
+  savestates, so the stdio rows leave theirs out.
 - `fpga_host.h`: the RTC, the ROM slot, and the seams of what the core
   does not have yet. The clock is the local time Main sends as BCD
   before it lets the core out of reset, which `fpga_rtc_epoch` turns
   into seconds, and the time zone is UTC: the RTC is taken as UTC until
   the OSD has a setting. The start runs the ROM in the slot, and with
   none prints the one line "No ROM loaded." on the console, or "ROM too
-  large, 30 MB at most." for one the slot refused. Nothing wakes, and an
-  exec of any path but the ROM's own name fails.
+  large, 30 MB at most." for one the slot refused. Nothing wakes, and
+  EXEC fails with ENOSYS, as on every game player:
+  `host/fpga/sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0.
 - The ROM's name. Main tells the core a file's extension and never its
   name, so the ROM in the slot is always `:MiSTer.rp6502` (`sw/fs.h`'s
   `FS_ROM_NAME`), in the `:name` form of a ROM with no folder: its
-  argv[0], and a name an exec runs it again by. A known gap: a program
+  argv[0]. A known gap: a program
   sees no real name, and its save's name, which Main makes from the
   file's, is not the one the save name rule makes from argv[0].
 - `sw/bridge.h`: mister_core's host window at 0x80000000, decoded by
@@ -198,8 +199,7 @@ The gates read these, in `quartus/`:
   those on a directory descriptor, which core/api/dir.c answers with
   EBADF since none is ever open. Its one
   descriptor is the ROM in the slot, read through the shared
-  `host/fpga/sw/stage.h`, which the start opens, and an exec of
-  `:MiSTer.rp6502`.
+  `host/fpga/sw/stage.h`, which the start opens.
 - `sw/hps.c`: Main's input, the window's registers to core/hid, as the
   Pocket's `apf.c` has the dock's (`machine.h`'s `HID_MAX_SLOTS` is 2):
   - The keyboard is a USB keyboard to the HID driver, its connection

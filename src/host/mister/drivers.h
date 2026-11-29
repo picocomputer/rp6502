@@ -106,9 +106,6 @@
     DIR_DRIVER, API_DRIVER,                             \
     CLK_DRIVER, PHI2_DRIVER
 
-/* This machine makes no savestates, so RP6502_SST is not defined and its
- * stdio rows leave their STD_SST parts out. */
-
 /* open() tries these drivers' STD rows in order, and the filesystem's
  * accepts every path, so it is last. */
 #define RP6502_STD_DRIVERS                           \

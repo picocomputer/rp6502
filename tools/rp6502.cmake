@@ -695,27 +695,29 @@ endfunction()
 
     rp6502_test(NAME <name> COMMAND <file> [<arg>...])
 
-  The test ``<name>`` runs ``<file>``, a path from the current source
-  folder: a ``.py`` file in Python, and any other file as an emulator
-  script. Each name must be unique in the project. The test runs in
-  ``test/<name>/`` in the build folder. That folder holds ``rp6502-emu``,
-  the emulator of the test, and ``save/``, which holds the ``.sav`` of each
-  ROM the test runs, the volume of its ``SAVE:``. A
-  script runs as ``rp6502-emu --save-dir <save> --script <file> <arg>...``.
-  A Python test runs as ``python <file> --save-dir <save> <arg>...``, with
-  ``tools/`` in ``PYTHONPATH`` and the emulator in the environment
-  variable ``RP6502_EMU``. Each ``<arg>`` is an emulator option or a ROM,
-  such as ``$<TARGET_PROPERTY:hello,RP6502_ROM>``, and the words after
-  ``--`` are the arguments of the ROM. A Python test may also take options
-  of its own, which ``rp6502.parse_args()`` of ``tools/rp6502.py`` reads.
+  ``<file>`` is a path from the current source folder. A ``.py`` file runs
+  in Python; any other file runs as an emulator script. Each ``<arg>`` is
+  an emulator option or a ROM, such as
+  ``$<TARGET_PROPERTY:hello,RP6502_ROM>``, and the words after ``--`` are
+  passed to the ROM. Test names must be unique in the project.
 
-  Each test runs through ``cmake -P tools/rp6502.cmake -- test``, which
-  holds the lock of ``test/<name>/`` while the test runs and removes
-  ``save/`` before it.
-  A second run of the same test waits for the first, and a run of one test
-  leaves the files of every other test. The output and the exit code of the
-  test pass through. With CMake before 3.29, a test that fails exits with
-  1, whatever its own exit code.
+  Each test has its own folder, ``test/<name>/`` in the build folder, and
+  runs there. A script runs as
+  ``rp6502-emu --save-file save.sav --script <file> <arg>...``.
+  A Python test runs as ``python <file> --save-file save.sav <arg>...``,
+  with ``tools/`` in ``PYTHONPATH`` and the emulator's path in
+  ``RP6502_EMU``. A Python test may take options of its own; read them
+  with ``rp6502.parse_args()`` from ``tools/rp6502.py``.
+
+  ``SAVE:`` starts empty on every run: ``save.sav`` is deleted before the
+  test starts, and every ROM the test runs shares it. It is made when a
+  ROM first uses ``SAVE:`` and stays in the test's folder after the run, a
+  FAT disk image of what the test saved.
+
+  Two runs of the same test never overlap; the second waits for the first.
+  Tests do not touch each other's folders. The test's output and exit code
+  are passed through, except that with CMake before 3.29 any failing test
+  exits with 1.
 
   The tests also add a setup test, ``rp6502.build``, which ctest runs
   before the other tests. It builds the project, under a lock of ``test/``,
@@ -749,17 +751,17 @@ function(rp6502_test)
     set(dir "${CMAKE_BINARY_DIR}/test/${name}")
     file(MAKE_DIRECTORY "${dir}")
     set(emu "${dir}/${RP6502_EMU_NAME}")
-    # The test runs under the lock of its folder, with save/ removed first.
+    # The test runs under the lock of its folder, with save.sav removed first.
     set(run "${CMAKE_COMMAND}" -P "${RP6502_TOOLS_DIR}/rp6502.cmake" -- test "${dir}")
     if (path MATCHES "\\.py$")
         add_test(NAME ${name}
-            COMMAND ${run} "${Python3_EXECUTABLE}" "${path}" --save-dir "${dir}/save" ${args}
+            COMMAND ${run} "${Python3_EXECUTABLE}" "${path}" --save-file "${dir}/save.sav" ${args}
             WORKING_DIRECTORY "${dir}")
         set_tests_properties(${name} PROPERTIES ENVIRONMENT
             "PYTHONPATH=${RP6502_TOOLS_DIR};PYTHONDONTWRITEBYTECODE=1;RP6502_EMU=${emu}")
     else()
         add_test(NAME ${name}
-            COMMAND ${run} "${emu}" --save-dir "${dir}/save" --script "${path}" ${args}
+            COMMAND ${run} "${emu}" --save-file "${dir}/save.sav" --script "${path}" ${args}
             WORKING_DIRECTORY "${dir}")
     endif()
     set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED rp6502.build)
@@ -1791,14 +1793,14 @@ endfunction()
 
 # cmake -P with words after -- runs a command of rp6502_test(), and never
 # updates the tools:
-#   test <folder> <command>...  a test, with <folder>/save/ emptied first
+#   test <folder> <command>...  a test, with <folder>/save.sav removed first
 #   build <folder>              cmake --build <folder>, one at a time
 if(CMAKE_SCRIPT_MODE_FILE)
     _rp6502_script_args(rp6502_words)
     if(rp6502_words)
         list(POP_FRONT rp6502_words rp6502_verb rp6502_folder)
         if(rp6502_verb STREQUAL "test" AND rp6502_words)
-            set(RP6502_EMPTY "${rp6502_folder}/save")
+            set(RP6502_EMPTY "${rp6502_folder}/save.sav")
             _rp6502_locked("${rp6502_folder}" ${rp6502_words})
         elseif(rp6502_verb STREQUAL "build" AND NOT rp6502_words)
             _rp6502_locked("${rp6502_folder}/test" "${CMAKE_COMMAND}" --build "${rp6502_folder}")

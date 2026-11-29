@@ -5,11 +5,11 @@
  */
 
 /* SAVE:'s block device, osal/fat/sav.c, under the FatFs drive of osal/fat,
- * on a backing in RAM. A volume nobody has written to reads as a fresh
- * format and leaves no file behind; the first write makes the file, template
- * first; and the file stays as short as what has been written. A second
- * volume, REF:, is a plain disk in RAM that f_mkfs formats, to check the
- * template that sav.py generates against what FatFs itself writes. */
+ * on a backing in RAM. With no file, the volume's first use makes one,
+ * template first; a file that is there is read as it is; and the file stays
+ * as short as what has been written. A second volume, REF:, is a plain disk
+ * in RAM that f_mkfs formats, to check the template that sav.py generates
+ * against what FatFs itself writes. */
 
 #include "osal/fat/fat.h"
 #include "osal/fat/sav.h"
@@ -23,19 +23,33 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The backing: -1 bytes is no file. */
+/* The backing: -1 bytes is no file. back_create_fails and back_write_fails
+ * make the next create, or the next write, fail as a host may. */
 static uint8_t *back;
 static int32_t back_size = -1;
 static unsigned back_creates, back_writes;
 static uint32_t back_first_write = 0xFFFFFFFF;
-
-int32_t sav_back_size(void) { return back_size; }
+static bool back_create_fails, back_write_fails, back_size_fails;
 
 bool sav_back_create(void)
 {
     back_creates++;
+    if (back_size >= 0 || back_create_fails)
+        return back_create_fails = false;
     back_size = 0;
     return true;
+}
+
+void sav_back_remove(void)
+{
+    free(back);
+    back = NULL;
+    back_size = -1;
+}
+
+int32_t sav_back_size(void)
+{
+    return back_size_fails ? -1 : back_size;
 }
 
 bool sav_back_read(uint32_t off, void *buf, uint32_t len)
@@ -48,8 +62,8 @@ bool sav_back_read(uint32_t off, void *buf, uint32_t len)
 
 bool sav_back_write(uint32_t off, const void *buf, uint32_t len)
 {
-    if (back_size < 0)
-        return false;
+    if (back_size < 0 || back_write_fails)
+        return back_write_fails = false;
     if (!back_writes++)
         back_first_write = off;
     if (off + len > (uint32_t)back_size)
@@ -68,8 +82,8 @@ void sav_back_trim(LBA_t first, LBA_t last) { (void)first, (void)last; }
 /* REF:, every sector a pointer, NULL for one never written. */
 static BYTE *ref[SAV_SECTORS];
 
-DSTATUS disk_initialize(BYTE p) { return p > 1 ? STA_NOINIT : 0; }
-DSTATUS disk_status(BYTE p) { return p > 1 ? STA_NOINIT : 0; }
+DSTATUS disk_initialize(BYTE p) { return p > 1 ? STA_NOINIT : p ? 0 : sav_disk_initialize(); }
+DSTATUS disk_status(BYTE p) { return p > 1 ? STA_NOINIT : p ? 0 : sav_disk_status(); }
 DRESULT disk_read(BYTE p, BYTE *b, LBA_t s, UINT c)
 {
     if (!p)
@@ -109,6 +123,8 @@ DRESULT disk_ioctl(BYTE p, BYTE cmd, void *b)
         return RES_PARERR;
     }
 }
+/* SAVE: here is a volume of the test's, always read as it is. */
+bool fat_save_unused(void) { return false; }
 static DWORD fattime;
 DWORD get_fattime(void) { return fattime; }
 int drive_mkfs_capture(BYTE t, DWORD a)
@@ -120,7 +136,8 @@ const char *VolumeStr[FF_VOLUMES] = {"SAVE", "REF"};
 
 static FATFS fs;
 
-/* SAVE: mounted on a backing that does not exist. */
+/* SAVE: mounted, as save_mount mounts it, on a backing that does not
+ * exist: nothing is read or made yet. */
 static void fresh(void)
 {
     f_unmount("SAVE:");
@@ -129,14 +146,19 @@ static void fresh(void)
     back_size = -1;
     back_creates = back_writes = 0;
     back_first_write = 0xFFFFFFFF;
+    back_create_fails = back_write_fails = back_size_fails = false;
     f_setcp(437);
-    f_mount(&fs, "SAVE:", 1);
+    sav_disk_attach(false);
+    f_mount(&fs, "SAVE:", 0);
 }
 
-static void remount(void)
+/* Mounted again on the file, as save_mount mounts a .sav that is there:
+ * at once, so a file without a volume fails the mount. */
+static FRESULT remount(void)
 {
     f_unmount("SAVE:");
-    f_mount(&fs, "SAVE:", 1);
+    sav_disk_attach(true);
+    return f_mount(&fs, "SAVE:", 1);
 }
 
 /* The first sector of the data area, from the boot sector. */
@@ -186,9 +208,9 @@ UTEST(sav, template_is_what_f_mkfs_writes)
     ASSERT_EQ(f_mkfs("REF:", &opt, work, sizeof work), FR_OK);
     fattime = 0;
 
-    // The template read through the device with no backing, against REF:.
+    // The file the first use makes, read through the device, against REF:.
     fresh();
-    f_unmount("SAVE:");
+    ASSERT_EQ(sav_disk_initialize(), 0);
     static BYTE tsec[512];
     static const BYTE zeros[512];
     unsigned nonzero = 0;
@@ -208,17 +230,24 @@ UTEST(sav, template_is_what_f_mkfs_writes)
             ASSERT_GT(sav_template[i].lba, sav_template[i - 1].lba);
     }
     ASSERT_EQ(sav_template[0].lba, 0);
-    ASSERT_EQ(back_size, -1);
 }
 
-UTEST(sav, a_volume_never_written_is_empty_and_makes_no_file)
+/* Mounting reads nothing and makes nothing. The first use of the volume,
+ * even one that only reads, makes the file, template first, and finds it
+ * empty. */
+UTEST(sav, the_first_use_makes_the_file_template_first)
 {
     fresh();
-    api_errno err;
-    ASSERT_TRUE(fat_drive.chdir("SAVE:/", &err));
+    ASSERT_EQ(back_size, -1);
+    ASSERT_EQ(back_creates, 0u);
 
+    api_errno err;
     f_stat_t info;
     ASSERT_TRUE(fat_drive.opendir(0, "SAVE:/", &err));
+    ASSERT_EQ(back_creates, 1u);
+    ASSERT_EQ(back_first_write, 0u);
+    ASSERT_GE(back_size, 512);
+    ASSERT_EQ(memcmp(back, sav_template[0].data, sav_template[0].len), 0);
     ASSERT_TRUE(fat_drive.readdir(0, &info, &err));
     ASSERT_EQ(info.fname[0], 0);
     ASSERT_TRUE(fat_drive.closedir(0, &err));
@@ -227,32 +256,20 @@ UTEST(sav, a_volume_never_written_is_empty_and_makes_no_file)
     ASSERT_EQ(fat_drive.getfree("SAVE:", &tot, &fre, &err), STD_OK);
     ASSERT_GT(tot, 0u);
     ASSERT_EQ(fre, tot);
-
     char label[12] = "x";
     ASSERT_TRUE(fat_drive.getlabel("SAVE:", label, sizeof label, &err));
     ASSERT_STREQ(label, "");
-
     ASSERT_LT(fat_std_open("SAVE:/GAME.DAT", FS_RD, &err), 0);
     ASSERT_EQ(err, API_ENOENT);
-    ASSERT_FALSE(fat_drive.stat("SAVE:/GAME.DAT", &info, &err));
-    ASSERT_EQ(err, API_ENOENT);
-    remount();
-
-    ASSERT_EQ(back_size, -1);
-    ASSERT_EQ(back_creates, 0u);
-    ASSERT_EQ(back_writes, 0u);
+    ASSERT_EQ(back_creates, 1u);
 }
 
-UTEST(sav, the_first_write_makes_the_file_template_first)
+/* A file that is there is the volume, read as it is. */
+UTEST(sav, a_file_that_is_there_is_read_as_it_is)
 {
     fresh();
     ASSERT_TRUE(put("SAVE:/HI.TXT", "hello"));
-    ASSERT_EQ(back_creates, 1u);
-    ASSERT_EQ(back_first_write, 0u);
-    ASSERT_GE(back_size, 512);
-    ASSERT_EQ(memcmp(back, sav_template[0].data, sav_template[0].len), 0);
-
-    remount();
+    ASSERT_EQ(remount(), FR_OK);
     api_errno err;
     char buf[16] = {0};
     uint32_t got;
@@ -265,46 +282,71 @@ UTEST(sav, the_first_write_makes_the_file_template_first)
     ASSERT_EQ(back_creates, 1u);
 }
 
-UTEST(sav, an_empty_file_is_formatted_like_no_file)
+/* A file that holds no volume, an empty one too, fails the mount, which
+ * stops the program's start, and nothing is written to it. */
+UTEST(sav, a_file_without_a_volume_fails_the_mount)
 {
     fresh();
-    back_size = 0; // a .sav of no bytes, as a host may leave
-    api_errno err;
-    uint32_t tot, fre;
-    remount();
-    ASSERT_EQ(fat_drive.getfree("SAVE:", &tot, &fre, &err), STD_OK);
-    ASSERT_EQ(fre, tot);
-    ASSERT_TRUE(put("SAVE:/A", "a"));
+    back = malloc(6);
+    ASSERT_TRUE(back != NULL);
+    memcpy(back, "hello\n", 6);
+    back_size = 6;
+    ASSERT_EQ(remount(), FR_NO_FILESYSTEM);
+    back_size = 0;
+    ASSERT_EQ(remount(), FR_NO_FILESYSTEM);
+    ASSERT_EQ(back_writes, 0u);
     ASSERT_EQ(back_creates, 0u);
-    ASSERT_EQ(back_first_write, 0u);
-    remount();
-    f_stat_t info;
-    ASSERT_TRUE(fat_drive.stat("SAVE:/A", &info, &err));
-    ASSERT_EQ(info.fsize, 1u);
 }
 
-UTEST(sav, a_first_write_cut_short_is_written_again)
+/* A file that cannot be made is a drive that is not ready, ENODEV, with
+ * nothing written, and the next call tries again. The volume is no longer
+ * one FatFs has not asked for. */
+UTEST(sav, a_file_that_cannot_be_made_is_not_ready)
 {
     fresh();
-    // The boot sector's first 100 bytes and nothing more, as a full host
-    // disk may leave the first write.
-    back_size = 100;
-    back = calloc(1, 100);
-    ASSERT_TRUE(back != NULL);
-    memcpy(back, sav_template[0].data, 100);
+    ASSERT_TRUE(sav_disk_untouched());
+    back_create_fails = true;
     api_errno err;
-    uint32_t tot, fre;
-    remount();
-    ASSERT_EQ(fat_drive.getfree("SAVE:", &tot, &fre, &err), STD_OK);
-    ASSERT_EQ(fre, tot);
+    ASSERT_LT(fat_std_open("SAVE:/A", FS_WR | FS_CREAT, &err), 0);
+    ASSERT_EQ(err, API_ENODEV);
+    ASSERT_FALSE(sav_disk_untouched());
+    ASSERT_EQ(back_size, -1);
+    ASSERT_EQ(back_writes, 0u);
     ASSERT_TRUE(put("SAVE:/A", "a"));
-    ASSERT_EQ(back_creates, 0u);
-    ASSERT_EQ(back_first_write, 0u);
+    ASSERT_EQ(back_creates, 2u);
+}
+
+/* Another emulator that made the file first: it is not this one's to make,
+ * so the volume is not ready, and nothing is written to it. */
+UTEST(sav, a_file_made_by_another_is_not_made_again)
+{
+    fresh();
+    back = calloc(1, 512);
+    ASSERT_TRUE(back != NULL);
+    back_size = 512;
+    api_errno err;
+    ASSERT_FALSE(fat_drive.mkdir("SAVE:/D", &err));
+    ASSERT_EQ(err, API_ENODEV);
+    ASSERT_EQ(back_writes, 0u);
+}
+
+/* A template cut short, as by a full host disk, leaves no file, so a later
+ * start finds none to refuse, and the next call makes it again. */
+UTEST(sav, a_template_cut_short_leaves_no_file)
+{
+    fresh();
+    back_write_fails = true;
+    api_errno err;
+    ASSERT_FALSE(fat_drive.mkdir("SAVE:/D", &err));
+    ASSERT_EQ(err, API_ENODEV);
+    ASSERT_EQ(back_creates, 1u);
+    ASSERT_EQ(back_size, -1);
+    ASSERT_TRUE(fat_drive.mkdir("SAVE:/D", &err));
+    ASSERT_EQ(back_creates, 2u);
     ASSERT_EQ(memcmp(back, sav_template[0].data, sav_template[0].len), 0);
-    remount();
+    ASSERT_EQ(remount(), FR_OK);
     f_stat_t info;
-    ASSERT_TRUE(fat_drive.stat("SAVE:/A", &info, &err));
-    ASSERT_EQ(info.fsize, 1u);
+    ASSERT_TRUE(fat_drive.stat("SAVE:/D", &info, &err));
 }
 
 UTEST(sav, a_delete_then_a_write_takes_the_lowest_cluster)
@@ -315,7 +357,7 @@ UTEST(sav, a_delete_then_a_write_takes_the_lowest_cluster)
     ASSERT_EQ(put_clusters("SAVE:/B", 2), 4u);
     ASSERT_EQ(f_unlink("SAVE:/A"), FR_OK);
     ASSERT_EQ(put_clusters("SAVE:/C", 1), a);
-    remount();
+    ASSERT_EQ(remount(), FR_OK);
     ASSERT_EQ(f_unlink("SAVE:/C"), FR_OK);
     ASSERT_EQ(put_clusters("SAVE:/D", 1), a);
 }
@@ -338,6 +380,27 @@ UTEST(sav, the_file_ends_at_the_last_sector_written)
     ASSERT_EQ(back_size, after_b);
 }
 
+/* A host that cannot tell how long the file is fails the read, EIO. */
+UTEST(sav, a_size_the_host_cannot_give_is_an_error)
+{
+    fresh();
+    ASSERT_TRUE(put("SAVE:/A", "a"));
+    ASSERT_EQ(remount(), FR_OK);
+    api_errno err;
+    uint32_t got;
+    char c;
+    int fd = fat_std_open("SAVE:/A", FS_RD, &err);
+    ASSERT_GE(fd, 0);
+    back_size_fails = true;
+    ASSERT_EQ(fat_std_read(fd, &c, 1, &got, &err), STD_ERROR);
+    ASSERT_EQ(err, API_EIO);
+    back_size_fails = false;
+    ASSERT_EQ(fat_std_close(fd, &err), STD_OK);
+    back_size_fails = true;
+    ASSERT_EQ(remount(), FR_DISK_ERR);
+    back_size_fails = false;
+}
+
 /* A volume to look at with other readers, such as 7-Zip and mtools:
  * TEST_SCRATCH/test_sav.sav. */
 UTEST(sav, leaves_an_image_for_other_readers)
@@ -347,7 +410,7 @@ UTEST(sav, leaves_an_image_for_other_readers)
     ASSERT_TRUE(put("SAVE:/HISCORE.DAT", "1000 RUMBLE\n"));
     ASSERT_TRUE(put("SAVE:/LEVELS/Level One.txt", "a long name\n"));
     ASSERT_EQ(f_setlabel("SAVE:MYGAME"), FR_OK);
-    remount();
+    ASSERT_EQ(remount(), FR_OK);
     FILE *f = fopen(TEST_SCRATCH "/test_sav.sav", "wb");
     ASSERT_TRUE(f != NULL);
     ASSERT_EQ(fwrite(back, 1, (size_t)back_size, f), (size_t)back_size);
