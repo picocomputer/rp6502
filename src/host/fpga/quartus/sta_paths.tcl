@@ -40,6 +40,12 @@ proc matches {name} {
 }
 
 set f [open output_files/$project.names.rpt w]
+# Physical synthesis retimes and duplicates registers as it places them, so
+# the fitted netlist's register names change from one fit to the next. The
+# collections are counted in the synthesis netlist instead, whose names come
+# from the RTL alone.
+delete_timing_netlist
+create_timing_netlist -post_map
 foreach sdc $sdcs {
     set in [open $sdc]
     set text [read $in]
@@ -49,17 +55,12 @@ foreach sdc $sdcs {
             {get_registers[\s\\]+\{([^\}]*)\}} $text] {
         if {[lsearch -exact $seen $pattern] >= 0} continue
         lappend seen $pattern
-        # The fitter's copies of a register, named ~DUPLICATE, come and go
-        # with placement, so only the design's own registers are counted.
-        set n 0
-        foreach_in_collection r [get_registers -nowarn $pattern] {
-            if {![string match *~DUPLICATE* [get_node_info -name $r]]} {
-                incr n
-            }
-        }
-        puts $f "collection;$n;$pattern"
+        puts $f "collection;[get_collection_size \
+            [get_registers -nowarn $pattern]];$pattern"
     }
 }
+delete_timing_netlist
+create_timing_netlist
 set top [get_global_assignment -name TOP_LEVEL_ENTITY]
 foreach_in_collection a [get_all_instance_assignments -name *] {
     lassign $a - from to name - entity

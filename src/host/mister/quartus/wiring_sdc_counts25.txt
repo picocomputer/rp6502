@@ -2,17 +2,16 @@
 # collection in src/core/sys/wiring.sdc matches a number of registers other
 # than the one given here, so a rename that moves a register into or out of
 # a multicycle cannot pass unseen. Each line is the count and then the
-# collection as the SDC writes it. The counts are the fit's registers less
-# the copies the fitter makes for placement (~DUPLICATE), which come and go
-# from one fit to the next. An RTL change that should move a count changes
-# it here.
+# collection as the SDC writes it. sta_paths.tcl counts them in the
+# synthesis netlist, before physical synthesis retimes and duplicates
+# registers, so the count follows the RTL and the Quartus version and not
+# the placement. An RTL change that should move a count changes it here.
 #
-# These are Quartus 25.1's counts for this core. Synthesis retimes some of
-# the machine's registers (the pc_OTERM registers in cpu, for one), and
-# how many it makes differs with the version and the project, so each
-# version keeps its own file, and neither matches the Pocket's. Every
-# register counted lies inside the machine's cpu, via, regs or xram.
-64 *xram:xram|xram_f_rdata[*] *xram:xram|xram_s_rdata[*]
-238 *cpu:*
-197 *via:*
-2584 *regs:*
+# These are this core's counts with Quartus 25.1. Synthesis differs
+# with the version and the project's settings, so each version keeps its
+# own file. Every register counted lies inside the machine's cpu, via,
+# regs or xram.
+77 *xram:xram|xram_f_rdata[*] *xram:xram|xram_s_rdata[*]
+280 *cpu:*
+230 *via:*
+2604 *regs:*
