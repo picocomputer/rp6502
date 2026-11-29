@@ -4,8 +4,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """A Python test that reads its own words with rp6502.parse_args() leaves
 the emulator the options that --list-options lists, as getopt_long reads
-them, and the ROMs and the ROM arguments. An emulator from before
---list-options gets every word, as it did before."""
+them, and the ROMs and the ROM arguments. An emulator without
+--list-options is too old for the tools."""
 
 import argparse
 import os
@@ -110,20 +110,16 @@ def test_options():
     want(raises(lambda: rp6502.parse_args(p), rp6502.ScriptError),
          "--frames is reserved for the emulator", "a subparser's option")
 
-    # Python, as the emulator, has no --list-options, so it gets every word,
-    # and the test gets none.
+    # Python, as the emulator, has no --list-options, so it is too old for
+    # the tools.
     os.environ["RP6502_EMU"] = sys.executable
     try:
-        argv("--miss", "5", "--aspect", "4:3", "a.rp6502")
-        want(rp6502.parse_args(parser("--miss", "--frames")).miss, None,
-             "parse_args of an older emulator")
-        want(rp6502.Emu.command(), [sys.executable, "--miss", "5", "--aspect",
-                                    "4:3", "a.rp6502"],
-             "the command of an older emulator")
-        argv("--aspect", "4:3", "--seed", "5")
-        want(rp6502.Emu.command("a.rp6502"),
-             [sys.executable, "a.rp6502", "--aspect", "4:3", "--seed", "5"],
-             "an older emulator's options with values")
+        argv("a.rp6502")
+        old = f"{sys.executable} is too old for these tools: update the emulator"
+        want(raises(lambda: rp6502.parse_args(parser("--miss")), rp6502.ScriptError),
+             old, "parse_args of an older emulator")
+        want(raises(lambda: rp6502.Emu.command(), rp6502.ScriptError),
+             old, "the command of an older emulator")
     finally:
         os.environ["RP6502_EMU"] = emu
     assert not errors, "\n".join(errors)

@@ -1724,11 +1724,6 @@ class Emu:
     words are the options that it lists, with their values, the words that
     are not options, and the words after --."""
 
-    # The options that take a value in any emulator from before
-    # --list-options.
-    _VALUED = {"screenshot", "frames", "scale", "filter", "aspect", "script",
-               "install", "save-dir", "bgcolor", "phi2", "cp", "seed", "fill",
-               "memseed", "memfill", "ini"}
     # The one option of the emulator that can repeat.
     _REPEATABLE = {"install"}
 
@@ -1769,7 +1764,7 @@ class Emu:
         options = Emu._options()
         given, given_rom = Emu._split(list(args))
         argv, argv_rom = Emu._split(sys.argv[1:])
-        if options is not None and Emu._roms is not None:
+        if Emu._roms is not None:
             argv = Emu._take(argv, options)[0] + Emu._roms
         given_names, given_roms = Emu._names(given, options)
         argv_names, argv_roms = Emu._names(argv, options)
@@ -1790,15 +1785,18 @@ class Emu:
     @staticmethod
     def _options():
         """The long options of $RP6502_EMU, as a dict of each name to whether
-        it takes a value, from its --list-options. None for an emulator from
-        before --list-options, which exits with an error."""
+        it takes a value, from its --list-options. An emulator without
+        --list-options is too old for these tools and raises ScriptError."""
         emu = os.environ["RP6502_EMU"]
         if emu not in Emu._listed:
             result = subprocess.run([emu, "--list-options"],
                                     stdin=subprocess.DEVNULL,
                                     capture_output=True, encoding="utf-8",
                                     errors="replace")
-            Emu._listed[emu] = None if result.returncode else {
+            if result.returncode:
+                raise ScriptError(
+                    f"{emu} is too old for these tools: update the emulator")
+            Emu._listed[emu] = {
                 word[2:].rstrip("="): word.endswith("=")
                 for word in result.stdout.split()}
         return Emu._listed[emu]
@@ -1858,11 +1856,8 @@ class Emu:
             word = words[i]
             if word.startswith("--") and len(word) > 2:
                 name = word[2:].split("=", 1)[0]
-                if options is None:
-                    valued = name in Emu._VALUED
-                else:
-                    name = Emu._option(word, options) or name
-                    valued = options.get(name, False)
+                name = Emu._option(word, options) or name
+                valued = options.get(name, False)
                 names.append(name)
                 if "=" not in word and valued:
                     i += 1
@@ -1947,12 +1942,8 @@ def parse_args(parser) -> argparse.Namespace:
     argparse.ArgumentParser, and returns what parser.parse_args() returns.
     The emulator takes its options with their values, the words after --,
     and the words that are not options and that <parser> does not take. An
-    option of <parser> that the emulator would take raises ScriptError. An
-    emulator from before --list-options takes every word, and <parser>
-    parses none."""
+    option of <parser> that the emulator would take raises ScriptError."""
     options = Emu._options()
-    if options is None:
-        return parser.parse_args([])
     for action in Emu._actions(parser):
         # The -h and --help of argparse: -h is the test's, --help the
         # emulator's.
