@@ -988,12 +988,22 @@ UTEST(mister, hps_io_input_reaches_xram)
      * fourth button and a notch of the wheel away from the user, which
      * PS/2 counts -1 and HID +1. */
     uint8_t x0 = xram_at(AT_MOUSE + 1), y0 = xram_at(AT_MOUSE + 2);
+    uint16_t sx0 = r->tb_mister__DOT__core__DOT__mouse_x;
+    uint16_t sy0 = r->tb_mister__DOT__core__DOT__mouse_y;
     ps2_mouse(0x01, 0x40, 0);
     ASSERT_TRUE(until([&] { return xram_at(AT_MOUSE + 1) == (uint8_t)(x0 + 0x20); }));
     ASSERT_EQ(xram_at(AT_MOUSE), 0x01);
     ps2_mouse(0x01, -2, 0x20);
     ASSERT_TRUE(until([&] { return xram_at(AT_MOUSE + 2) == (uint8_t)(y0 - 0x10); }));
     ASSERT_EQ(xram_at(AT_MOUSE + 1), (uint8_t)(x0 + 0x1F));
+    /* The block's counts are eight bits, which hide the high byte of the
+     * sums that the console's pointer follows: a nine bit -2 is -2 in all
+     * sixteen. */
+    ASSERT_EQ((uint16_t)(r->tb_mister__DOT__core__DOT__mouse_x - sx0), 0x003Eu);
+    ASSERT_EQ((uint16_t)(r->tb_mister__DOT__core__DOT__mouse_y - sy0), 0x0020u);
+    ps2_mouse(0x00, 0, -0x20);
+    ASSERT_TRUE(until([&] { return xram_at(AT_MOUSE + 2) == y0; }));
+    ASSERT_EQ((uint16_t)(r->tb_mister__DOT__core__DOT__mouse_y - sy0), 0u);
     uint8_t w0 = xram_at(AT_MOUSE + 3);
     dut->ps2_mouse_ext = 0x0100 | 0xFF;
     ps2_mouse(0x00, 0, 0);

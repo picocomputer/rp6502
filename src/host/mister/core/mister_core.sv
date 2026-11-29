@@ -396,8 +396,8 @@ module mister_core
     always_ff @(posedge clk_sys) begin
         mouse_t <= mouse_q[24];
         if (mouse_q[24] != mouse_t) begin
-            mouse_x <= mouse_x + {{7{mouse_q[4]}}, mouse_q[15:8]};
-            mouse_y <= mouse_y + {{7{mouse_q[5]}}, mouse_q[23:16]};
+            mouse_x <= mouse_x + {{8{mouse_q[4]}}, mouse_q[15:8]};
+            mouse_y <= mouse_y + {{8{mouse_q[5]}}, mouse_q[23:16]};
             mouse_w <= mouse_w + {{8{mouse_ext_q[7]}}, mouse_ext_q[7:0]};
         end
     end
