@@ -42,6 +42,9 @@
  *                   core/api/std.h, other than its sst
  *   STD_SST(...)    the fields of that row's sst, which a machine that
  *                   makes no savestate leaves out
+ *   DRIVE(ops)      the row is a drive, whose directory calls are the
+ *                   drive_ops_t ops of osal/dir.h: the row's .drive, and a
+ *                   walk can count the drives with it
  *
  * The tasks of a row run in the order the row lists them. A walk defines the
  * labels it uses, then opens with core/sys/driver_walk.h, which makes every

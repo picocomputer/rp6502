@@ -20,6 +20,12 @@
 
 #include <string.h>
 
+/* A machine that plays one program, as a game player does, sets
+ * RP6502_HAS_EXEC 0 in its machine.h, and EXEC fails there with ENOSYS. */
+#ifndef RP6502_HAS_EXEC
+#define RP6502_HAS_EXEC 1
+#endif
+
 static char *proc_running_path;
 static char *proc_launcher_path;
 static int16_t proc_exit_code;
@@ -217,6 +223,8 @@ bool HOST_IN_FLASH_FUNC proc_api_argv(void)
  * the exec with EBUSY and leaves the argv as it was. */
 bool HOST_IN_FLASH_FUNC proc_api_exec(void)
 {
+    if (!RP6502_HAS_EXEC)
+        return api_return_errno(API_ENOSYS);
     if (std_exec_refused())
         return api_return_errno(API_EBUSY);
     if (!arg_pull_xstack(API_PATH_MAX))

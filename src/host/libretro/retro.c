@@ -55,8 +55,8 @@ static int16_t audio_buf[RETRO_AUD_MAX * 2];
 
 /* Each of these is allocated here and freed here. */
 static char *loaded_host; /* the content's absolute host path */
-static char *loaded_rom;  /* the path or ":name" the last boot loaded */
-static char *save_dir;    /* the frontend's save folder + "/rp6502", or NULL */
+static char *loaded_rom;  /* the ":name" the last boot loaded */
+static char *save_dir;    /* the frontend's save folder, or the content's */
 static bool machine_inited;
 static int geom_w, geom_h;
 /* Frames run since the program stopped, up to 2, when the shutdown has gone
@@ -69,29 +69,12 @@ static bool hint_shown;
  * requests a savestate as soon as the core loads content. */
 static bool booted;
 
-/* The drive path of the content in the code page in force, or, for a path
- * that has no drive path, the ":name" of an install on the null drive, since
- * a program could not open that path either. Allocated for the caller to
- * free. */
+/* The content as the ":name" of an install on the null drive, in the code
+ * page in force. A program here has SAVE: for its only drive and sees no
+ * folder of the host's, so its argv[0] names none. Allocated for the caller
+ * to free. */
 static char *rom_path(const char *host)
 {
-    if (oem_maps_utf8(host))
-    {
-        /* oem_from_utf8 writes one byte per UTF-8 sequence, so the UTF-8
-         * length holds the result. A name FAT refuses has no drive path
-         * either, and os_dir_realpath returns NULL for it. So does a path
-         * whose absolute form is longer than API_PATH_MAX. */
-        size_t sz = strlen(host) + 1;
-        char *oem = malloc(sz);
-        if (oem)
-            oem_from_utf8(host, oem, sz);
-        char *abs = oem ? os_dir_realpath(oem) : NULL;
-        bool named = abs && strlen(abs) <= API_PATH_MAX;
-        free(abs);
-        if (named)
-            return oem;
-        free(oem);
-    }
     const char *name = rom_alias_insert(host);
     char *rom = name ? malloc(strlen(name) + 2) : NULL;
     if (rom)
@@ -368,7 +351,6 @@ void retro_deinit(void)
     forget_rom();
     free(loaded_host), loaded_host = NULL;
     free(save_dir), save_dir = NULL;
-    fs_save_free();
     exit_frames = 0;
     geom_w = geom_h = 0;
     hint_shown = false;
@@ -461,6 +443,8 @@ uint32_t host_seed(void)
     return run_seed;
 }
 
+/* SAVE:'s .sav goes in the frontend's save folder, named after the
+ * content, as a frontend names its own saves. */
 const char *host_save_dir(void)
 {
     return save_dir;
@@ -540,13 +524,23 @@ bool retro_load_game(const struct retro_game_info *game)
         return false;
     }
 
+    /* A frontend with no save folder has the .sav beside the content. */
     const char *dir = NULL;
     free(save_dir), save_dir = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir) && dir && *dir)
+        save_dir = strdup(dir);
+    else
     {
-        save_dir = malloc(strlen(dir) + sizeof "/rp6502");
-        if (save_dir)
-            sprintf(save_dir, "%s/rp6502", dir);
+        save_dir = strdup(loaded_host);
+        char *slash = save_dir ? strrchr(save_dir, '/') : NULL;
+#ifdef _WIN32
+        char *back = save_dir ? strrchr(save_dir, '\\') : NULL;
+        if (back > slash)
+            slash = back;
+#endif
+        /* A root keeps its separator. */
+        if (slash)
+            slash[slash == save_dir || slash[-1] == ':'] = 0;
     }
 
     environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)input_descriptors);

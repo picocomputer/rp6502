@@ -12,6 +12,7 @@
 #include "core/api/std.h"
 #include "core/rom/rom.h"
 #include "osal/fs.h"
+#include "osal/fat/save.h"
 #include "core/ria/regs.h"
 #include "host/host.h"
 #include "osal/dir.h"
@@ -52,17 +53,20 @@ static bool drive_mkdir_at(const char *path)
 }
 
 /* Option 2 is API_ERRNO_OPT_LLVM, selected so that errno checks can
- * distinguish one error from another. SAVE: is set to the new folder, as a
- * ROM start sets it when the host has no save folder. */
+ * distinguish one error from another. SAVE: is the .sav of a ROM in the new
+ * folder, test.sav, as a ROM start there mounts it. */
 static bool fresh_cwd(void)
 {
     char dir[TEST_PATH_MAX];
     if (!host_make_tmpdir(dir, sizeof(dir)))
         return false;
     std_reset();
+    dir_boot_drive();
     if (!drive_chdir_to(dir) || !drive_cwd(g_dir, sizeof(g_dir)))
         return false;
-    fs_save_start();
+    char rom[sizeof g_dir + 16];
+    snprintf(rom, sizeof rom, "%s/test.rp6502", g_dir);
+    save_mount(rom);
     api_set_errno_opt(2);
     return true;
 }
@@ -789,88 +793,6 @@ static void dsys_rename(const char *from, const char *to)
     memcpy(&xstack[xstack_ptr + nt], from, nf);
 }
 
-UTEST(fs, a_save_lands_in_the_folder_fixed_at_start)
-{
-    ASSERT_TRUE(fresh_cwd());
-
-    int f = ssys_open("SAVE:hopper.hiscore", O_WR | O_CREAT_ | O_TRUNC_);
-    ASSERT_TRUE(f >= 0);
-    ASSERT_EQ(ssys_write(f, "1234", 4), 4);
-    ssys_close(f);
-    ASSERT_TRUE(host_exists("hopper.hiscore"));
-
-    dsys_path("sub");
-    dir_api_mkdir();
-    ASSERT_EQ(dsys_ax(), 0);
-    dsys_path("sub");
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), 0);
-
-    char buf[8] = {0};
-    f = ssys_open("save:/hopper.hiscore", O_RD);
-    ASSERT_TRUE(f >= 0);
-    ASSERT_EQ(ssys_read(f, buf, 8), 4);
-    ASSERT_EQ(memcmp(buf, "1234", 4), 0);
-    ssys_close(f);
-    ASSERT_TRUE(ssys_open("hopper.hiscore", O_RD) < 0);
-
-    f = ssys_open("SAVE:\\hopper.hiscore", O_WR | O_APPEND_);
-    ASSERT_TRUE(f >= 0);
-    ASSERT_EQ(ssys_write(f, "5", 1), 1);
-    ssys_close(f);
-    ASSERT_EQ(stat_size("../hopper.hiscore"), 5);
-
-    ASSERT_TRUE(ssys_open("SAVE:hopper.hiscore", O_WR | O_CREAT_ | O_EXCL_) < 0);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_EEXIST));
-}
-
-UTEST(fs, a_save_name_follows_one_rule_everywhere)
-{
-    ASSERT_TRUE(fresh_cwd());
-
-    static const char *const refused[] = {
-        "SAVE:", "SAVE:/", "SAVE:..", "SAVE:../x", "SAVE:a/b", "SAVE:FS:/x",
-        "SAVE:x.", "SAVE:a b", "SAVE:CON", "SAVE:con.txt", "SAVE:Com1",
-        "SAVE:lpt9.sav", "SAVE:nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"};
-    for (size_t i = 0; i < sizeof refused / sizeof *refused; i++)
-    {
-        ASSERT_TRUE(ssys_open(refused[i], O_WR | O_CREAT_) < 0);
-        ASSERT_EQ(ssys_errno(), api_platform_errno(API_EINVAL));
-    }
-
-    static const char *const taken[] = {
-        "SAVE:fs_32_chars_long_name.0123456789", "SAVE:console.txt",
-        "SAVE:hopper.X42"};
-    for (size_t i = 0; i < sizeof taken / sizeof *taken; i++)
-    {
-        int f = ssys_open(taken[i], O_WR | O_CREAT_ | O_TRUNC_);
-        ASSERT_TRUE(f >= 0);
-        ssys_close(f);
-    }
-    ASSERT_TRUE(host_exists("fs_32_chars_long_name.0123456789"));
-}
-
-UTEST(fs, only_open_takes_save)
-{
-    ASSERT_TRUE(fresh_cwd());
-    make_file("SAVE:kept.sav", "k", 1);
-    ASSERT_TRUE(host_exists("kept.sav"));
-
-    dsys_path("SAVE:x");
-    dir_api_mkdir();
-    ASSERT_EQ(dsys_ax(), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENODEV));
-    dsys_path("SAVE:kept.sav");
-    dir_api_stat();
-    ASSERT_EQ(dsys_ax(), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENODEV));
-    dsys_path("SAVE:kept.sav");
-    dir_api_remove();
-    ASSERT_EQ(dsys_ax(), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENODEV));
-    ASSERT_TRUE(host_exists("kept.sav"));
-}
-
 UTEST(fs, a_path_follows_the_fat_rules)
 {
     ASSERT_TRUE(fresh_cwd());
@@ -1265,9 +1187,9 @@ static uint8_t g_blob[STD_SST_MAX];
 static int g_save_fd, g_plain_fd;
 
 /* A save and a plain file, each open with its position partway in, are
- * recorded in a savestate with their flags. SAVE: then moves to a new folder
- * whose save of the same name holds other bytes, so only a reopen by name
- * reads those. */
+ * recorded in a savestate with their flags. SAVE: then moves to the .sav of
+ * a new folder, whose save of the same name holds other bytes, so only a
+ * reopen by name reads those. */
 static bool take_two_files(unsigned flags, sst_cursor_t *c)
 {
     if (!fresh_cwd())
@@ -1387,7 +1309,10 @@ UTEST(fs, eight_files_and_sixteen_descriptors)
     int f[8];
     for (int i = 0; i < 8; i++)
     {
-        f[i] = ssys_open(i < 4 ? "a.txt" : "SAVE:a.sav", i < 4 ? O_RD : O_WR | O_CREAT_);
+        /* FatFs opens a file for writing only once. */
+        char save[] = "SAVE:a0.sav";
+        save[6] = (char)('0' + i);
+        f[i] = ssys_open(i < 4 ? "a.txt" : save, i < 4 ? O_RD : O_WR | O_CREAT_);
         ASSERT_TRUE(f[i] >= 0);
     }
     ASSERT_TRUE(ssys_open("a.txt", O_RD) < 0);

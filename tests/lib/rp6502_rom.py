@@ -33,7 +33,8 @@ def rom(name):
 
 
 def save_dir():
-    """Returns the folder behind SAVE:, which ctest gives with --save-dir."""
+    """Returns the test's own folder, which ctest gives with --save-dir, so
+    it also holds the .sav of each ROM the test runs."""
     return Path(sys.argv[sys.argv.index("--save-dir") + 1]).resolve()
 
 

@@ -192,8 +192,9 @@
             flushing = new Promise((r) => Module.FS.syncfs(false, r)).then(() => { flushing = null; });
         }
 
-        // SAVE: opens files in /saves. With settings.db, /saves is IDBFS,
-        // stored in the IndexedDB database named by settings.db. IDBFS names a
+        // SAVE: is a FatFs volume in the ROM's .sav, which --save-dir puts
+        // in /saves. With settings.db, /saves is IDBFS, stored in the
+        // IndexedDB database named by settings.db. IDBFS names a
         // database after its mountpoint and keys a file by its full path, so
         // the name is swapped and each key is the file's path inside /saves,
         // as every existing database holds it.

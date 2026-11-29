@@ -253,7 +253,7 @@ int main(int argc, char **argv)
 
     streams_mirror_stderr();
 
-    save_dir = o.save_dir ? save_dir_from(o.save_dir) : os_save_dir();
+    save_dir = o.save_dir ? save_dir_from(o.save_dir) : NULL;
     if (o.save_dir && !save_dir)
     {
         fprintf(stderr, "rp6502-emu: cannot take the save folder '%s'\n", o.save_dir);

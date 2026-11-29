@@ -361,8 +361,8 @@ and `/` and `\` both separate.
 
 `SAVE:` names a file in `/Saves/rp6502/common/`. `fs_save_open` joins
 the name to that folder and opens it through the same code as a name on
-`FS:`. The folder is the same for every ROM, so `fs_save_start` is
-empty.
+`FS:`. The folder is the same for every ROM, so nothing sets it when a
+ROM starts.
 
 **The host resolves no relative name and no `.` or `..`.** A name sent
 without a leading slash fails to open, so `fs_card_path` makes every

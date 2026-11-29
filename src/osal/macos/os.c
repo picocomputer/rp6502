@@ -23,8 +23,7 @@ uint32_t os_random(void)
 }
 
 /* Apple's guidelines put an application's files in a folder of Application
- * Support named for its bundle identifier, and the config and the saves are
- * both in it. */
+ * Support named for its bundle identifier, and the config is in it. */
 static char *app_support_dir(void)
 {
     static const char tail[] =
@@ -44,7 +43,3 @@ char *os_config_dir(void)
     return app_support_dir();
 }
 
-char *os_save_dir(void)
-{
-    return app_support_dir();
-}

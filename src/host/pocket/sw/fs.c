@@ -550,12 +550,6 @@ int fs_save_open(const char *name, uint8_t flags, api_errno *err)
     return fs_open_card(name, FS_SAVES_PATH, flags, err);
 }
 
-/* SAVE: is FS_SAVES_PATH for every ROM, so there is nothing to set when a
- * ROM starts. */
-void fs_save_start(void)
-{
-}
-
 void fs_std_settle(void)
 {
 }

@@ -74,3 +74,6 @@
 #ifndef STD_SST
 #define STD_SST(...)
 #endif
+#ifndef DRIVE
+#define DRIVE(ops)
+#endif

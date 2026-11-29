@@ -25,6 +25,7 @@
 #include "ria/sys/cfg.h"
 #include "osal/pico/lfs.h"
 #include "osal/fs.h"
+#include "core/api/save.h"
 #include "core/rom/rom.h"
 #include "ria/sys/pix.h"
 #include "ria/sys/ria.h"

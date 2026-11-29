@@ -9,11 +9,22 @@
 #include "osal/fat/sav.h"
 #include <string.h>
 
+/* The backing holds the volume once it reaches the end of the template's
+ * last sector. Short of that, nothing or only a part of the template was
+ * written, as when the host's disk filled during the first write, so the
+ * volume still reads from the template and the next write writes it again.
+ * Nothing but the template is written before that end is reached. */
+static bool sav_formatted(int32_t size)
+{
+    const sav_sector_t *t = &sav_template[sav_template_count - 1];
+    return size >= (int32_t)((uint32_t)t->lba * SAV_SECTOR_SIZE + t->len);
+}
+
 DRESULT sav_disk_read(BYTE *buff, LBA_t sector, UINT count)
 {
     uint32_t len = count * SAV_SECTOR_SIZE;
     int32_t size = sav_back_size();
-    if (size <= 0)
+    if (!sav_formatted(size))
     {
         memset(buff, 0, len);
         for (uint8_t i = 0; i < sav_template_count; i++)
@@ -37,7 +48,7 @@ DRESULT sav_disk_read(BYTE *buff, LBA_t sector, UINT count)
 DRESULT sav_disk_write(const BYTE *buff, LBA_t sector, UINT count)
 {
     int32_t size = sav_back_size();
-    if (size <= 0)
+    if (!sav_formatted(size))
     {
         if (size < 0 && !sav_back_create())
             return RES_ERROR;

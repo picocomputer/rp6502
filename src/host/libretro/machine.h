@@ -17,6 +17,10 @@
 #define HID_MAX_SLOTS 16
 /* A program that ends returns the machine to its monitor. */
 #define RP6502_HAS_MONITOR 0
+/* The core plays the one program the frontend loaded, so EXEC fails. */
+#define RP6502_HAS_EXEC 0
+/* Savestates reopen SAVE:'s files and folders by their paths. */
+#define FAT_KEEP_PATHS 1
 #define TERM_MAX_HEIGHT 30
 /* The host has no clipboard of its own, so it keeps the clipboard's code
  * page bytes for the machine, which builds core/hid/clip_codepage.c. */

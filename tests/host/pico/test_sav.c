@@ -283,6 +283,30 @@ UTEST(sav, an_empty_file_is_formatted_like_no_file)
     ASSERT_EQ(info.fsize, 1u);
 }
 
+UTEST(sav, a_first_write_cut_short_is_written_again)
+{
+    fresh();
+    // The boot sector's first 100 bytes and nothing more, as a full host
+    // disk may leave the first write.
+    back_size = 100;
+    back = calloc(1, 100);
+    ASSERT_TRUE(back != NULL);
+    memcpy(back, sav_template[0].data, 100);
+    api_errno err;
+    uint32_t tot, fre;
+    remount();
+    ASSERT_EQ(fat_drive.getfree("SAVE:", &tot, &fre, &err), STD_OK);
+    ASSERT_EQ(fre, tot);
+    ASSERT_TRUE(put("SAVE:/A", "a"));
+    ASSERT_EQ(back_creates, 0u);
+    ASSERT_EQ(back_first_write, 0u);
+    ASSERT_EQ(memcmp(back, sav_template[0].data, sav_template[0].len), 0);
+    remount();
+    f_stat_t info;
+    ASSERT_TRUE(fat_drive.stat("SAVE:/A", &info, &err));
+    ASSERT_EQ(info.fsize, 1u);
+}
+
 UTEST(sav, a_delete_then_a_write_takes_the_lowest_cluster)
 {
     fresh();

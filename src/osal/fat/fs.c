@@ -11,12 +11,51 @@
 #include "machine.h"
 #include <assert.h>
 #include <stdio.h> /* SEEK_SET/CUR/END */
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 /* The eight files a program can be handed, and the ROM file where the
  * machine has one. fat_std_open never counts that high, so a program is
  * never given the ROM's. */
 static FIL fat_fil_pool[FAT_FIL_MAX + FAT_ROM_FIL];
+
+#if FAT_KEEP_PATHS
+/* The absolute path each descriptor was opened by, or NULL. */
+static char *fat_paths[FAT_FIL_MAX];
+#define FAT_PATHS_SST(X) X(SKIP, fat_paths, "the STD row carries each through fat_std_ident")
+#else
+#define FAT_PATHS_SST(X)
+#endif
+
+#define OSAL_FAT_FS_SST(X)                                                \
+    X(SKIP, fat_fil_pool, "the STD row reopens each by its path")         \
+    FAT_PATHS_SST(X)
+SST_TABLE(osal_fat_fs, OSAL_FAT_FS_SST)
+
+/* The slot of a descriptor closed or released, which forgets its path. */
+static void fat_free_slot(FIL *fp)
+{
+    fp->obj.fs = NULL;
+#if FAT_KEEP_PATHS
+    int desc = (int)(fp - fat_fil_pool);
+    if (desc < FAT_FIL_MAX)
+    {
+        free(fat_paths[desc]);
+        fat_paths[desc] = NULL;
+    }
+#endif
+}
+
+void fat_release_files(const FATFS *fs)
+{
+    for (int i = 0; i < FAT_FIL_MAX + FAT_ROM_FIL; i++)
+        if (fat_fil_pool[i].obj.fs == fs)
+        {
+            f_close(&fat_fil_pool[i]);
+            fat_free_slot(&fat_fil_pool[i]);
+        }
+}
 
 /* FatFs takes a lock for each open file and directory. ffconf.h cannot see
  * these limits, so its sum is checked here: the files, the ROM file, the
@@ -60,6 +99,11 @@ bool fat_std_handles(const char *path)
 {
     (void)path;
     return true;
+}
+
+bool fat_save_handles(const char *path)
+{
+    return strncasecmp(path, "SAVE:", 5) == 0;
 }
 
 int fat_std_open(const char *path, uint8_t flags, api_errno *err)
@@ -118,7 +162,13 @@ int fat_std_open(const char *path, uint8_t flags, api_errno *err)
         return -1;
     }
 
-    return (int)(fp - fat_fil_pool);
+    int desc = (int)(fp - fat_fil_pool);
+#if FAT_KEEP_PATHS
+    /* Made absolute now, because the program may chdir before a save. A
+     * path that cannot be kept leaves the ident to fail. */
+    fat_paths[desc] = fat_abs_path(path);
+#endif
+    return desc;
 }
 
 std_rw_result fat_std_close(int desc, api_errno *err)
@@ -130,7 +180,7 @@ std_rw_result fat_std_close(int desc, api_errno *err)
         return STD_ERROR;
     }
     FRESULT fresult = f_close(fp);
-    fp->obj.fs = NULL;
+    fat_free_slot(fp);
     if (fresult != FR_OK)
     {
         *err = fresult_to_api(fresult);
@@ -268,3 +318,43 @@ std_rw_result fat_std_sync(int desc, api_errno *err)
     }
     return STD_OK;
 }
+
+#if FAT_KEEP_PATHS
+bool fat_std_ident(int desc, sst_cursor_t *c)
+{
+    FIL *fp = fat_validate_fil(desc);
+    if (!fp || desc >= FAT_FIL_MAX || !fat_paths[desc] || f_tell(fp) > INT32_MAX)
+        return false;
+    sst_put_str(c, fat_paths[desc], FS_PATH_SLOT);
+    sst_put_i32(c, (int32_t)f_tell(fp));
+    return sst_ok(c);
+}
+
+/* The file is opened as it is now: the savestate does not carry what it
+ * holds, and a seek past its end stops there. */
+int fat_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err)
+{
+    char path[FS_PATH_SLOT];
+    sst_get_str(c, path, FS_PATH_SLOT);
+    int32_t pos = sst_get_i32(c);
+    if (!sst_ok(c) || pos < 0)
+    {
+        *err = API_EINVAL;
+        return -1;
+    }
+    int desc = fat_std_open(path, mode, err);
+    if (desc < 0)
+        return -1;
+    /* f_lseek past the end of a writable file would grow it. */
+    FIL *fp = &fat_fil_pool[desc];
+    FRESULT fresult = f_lseek(fp, (FSIZE_t)pos < f_size(fp) ? (FSIZE_t)pos : f_size(fp));
+    if (fresult != FR_OK)
+    {
+        *err = fresult_to_api(fresult);
+        api_errno ignored;
+        fat_std_close(desc, &ignored);
+        return -1;
+    }
+    return desc;
+}
+#endif

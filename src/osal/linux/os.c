@@ -62,7 +62,3 @@ char *os_config_dir(void)
     return xdg_dir("XDG_CONFIG_HOME", "/.config", "/rp6502-emu");
 }
 
-char *os_save_dir(void)
-{
-    return xdg_dir("XDG_DATA_HOME", "/.local/share", "/rp6502");
-}

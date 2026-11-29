@@ -65,6 +65,14 @@ rp6502_add_test(sav
     DEFS RP6502_EXFAT=0 RP6502_FF_VOLUMES=2 RP6502_FF_LOCK=17)
 add_dependencies(test_sav rp6502_gen_c)
 
+# The flat SAVE: folder's name rules, core/api/save.c, which the Pico, the
+# Pocket and the MiSTer still have.
+rp6502_add_test(saverules
+    SOURCES test_saverules.c ${RP6502_SRC}/core/api/save.c
+    INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC} ${RP6502_GEN} ${RP6502_VENDOR}
+    DEFS RP6502_FF_VOLUMES=1 RP6502_FF_LOCK=17 PICO_PROGRAM_NAME="RP6502-RIA"
+        RP6502_LOCALE=EN)
+
 # The RIA's terminal, which follows the VGA's in text cells, built as the
 # RIA's machine.h builds it.
 rp6502_add_test(ria_cells

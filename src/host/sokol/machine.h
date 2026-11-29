@@ -17,6 +17,8 @@
 #define HID_MAX_SLOTS 16
 /* A program that ends returns the machine to its monitor. */
 #define RP6502_HAS_MONITOR 0
+/* Savestates reopen SAVE:'s files and folders by their paths. */
+#define FAT_KEEP_PATHS 1
 #define TERM_MAX_HEIGHT 30
 #define MANIFOLD_RING_SIZE 256
 /* The size of the typed queue. */

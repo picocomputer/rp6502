@@ -23,14 +23,14 @@ extern const struct drive_ops rows_a_drive, rows_b_drive;
     STD(.handles = rows_a_handles,       \
         .open = rows_a_open,             \
         .close = rows_close,             \
-        .file = true,                    \
-        .drive = &rows_a_drive))
+        .file = true)                    \
+    DRIVE(rows_a_drive))
 
 #define ROWS_B_DRIVER DRIVER(            \
     STD(.handles = rows_b_handles,       \
         .open = rows_b_open,             \
         .close = rows_close,             \
-        .file = true,                    \
-        .drive = &rows_b_drive))
+        .file = true)                    \
+    DRIVE(rows_b_drive))
 
 #endif /* _ROWS_H_ */

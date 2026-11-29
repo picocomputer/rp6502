@@ -33,7 +33,7 @@ elseif(TARGET rp6502_libretro)
     rp6502_add_test(exec LIBS ${CMAKE_DL_LIBS}
         SOURCES test_exec.cpp ${RP6502_BENCH}/mut_libretro.c
         INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
-        DEFS EXEC_ROM="${EXEC_ROM}"
+        DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
             RETRO_SO="$<TARGET_FILE:rp6502_libretro>"
         DEPENDS exec_roms rp6502_libretro
         TIMEOUT 120)

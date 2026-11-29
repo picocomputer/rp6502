@@ -30,6 +30,7 @@ typedef struct
     char dir[DIR_MAX_OPEN][64];
     int next[DIR_MAX_OPEN];
     int reads; /* readdir calls, every slot */
+    bool lost; /* getcwd fails, as a host's does for a folder deleted */
 } fake_t;
 
 static fake_t fake_a = {.name = 'A'}, fake_b = {.name = 'B'};
@@ -80,7 +81,11 @@ static bool fake_chdir(fake_t *f, const char *path, api_errno *err)
 
 static bool fake_getcwd(fake_t *f, char *buf, size_t size, api_errno *err)
 {
-    (void)err;
+    if (f->lost)
+    {
+        *err = API_ENOENT;
+        return false;
+    }
     snprintf(buf, size, "%c:%s", f->name, f->cwd);
     return true;
 }
@@ -487,6 +492,33 @@ UTEST(rows, the_dir_savestate_carries_the_current_drive)
     ASSERT_FALSE(fake_b.open[da]);
     ASSERT_EQ(rows_readdir(da, name, sizeof name), 0);
     ASSERT_STREQ(name, "e1");
+    dir_stop();
+}
+
+/* The current drive's folder that getcwd cannot give is left out, and the
+ * load makes the boot drive current, not the drive whose folder came
+ * before it in the state. */
+UTEST(rows, a_current_folder_getcwd_cannot_give_leaves_the_boot_drive)
+{
+    fresh();
+    ASSERT_EQ(rows_chdir("B:/sub"), 0);
+    ASSERT_EQ(rows_chdir("A:/x"), 0);
+    fake_a.lost = true;
+
+    static uint8_t blob[8192];
+    sst_cursor_t c = {.at = blob, .end = blob + dir_sst.size};
+    dir_sst.save(&c, 0);
+    ASSERT_TRUE(sst_ok(&c));
+    fake_a.lost = false;
+
+    ASSERT_EQ(rows_chdir("B:"), 0);
+    c = (sst_cursor_t){.at = blob, .end = blob + dir_sst.size};
+    ASSERT_TRUE(dir_sst.load(&c, 0));
+    ASSERT_TRUE(std_drive_at(std_cur) == &rows_a_drive);
+    char cwd[64];
+    rows_getcwd(cwd, sizeof cwd);
+    ASSERT_STREQ(cwd, "A:/x");
+    ASSERT_STREQ(fake_b.cwd, "/sub");
     dir_stop();
 }
 

@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Paths arrive in the 6502's OEM code page and may carry this drive's name;
- * path_to_utf8 in osal/posix/dir.h takes both off before every libc call. A
- * SAVE: name and the host path of an installed file are not drive paths and do
- * not go through it.
+ * path_to_utf8 in osal/posix/dir.h takes both off before every libc call. The
+ * host path of an installed file is not a drive path and does not go through
+ * it. SAVE: is a drive of its own, osal/fat's.
  */
 
 #include "osal/fs.h"
@@ -15,8 +15,6 @@
 #include "osal/posix/errmap.h"
 #include "osal/posix/fs.h"
 #include "core/rom/rom.h"
-#include "core/str/str.h"
-#include "host/host.h"
 #include <errno.h>
 #include <unistd.h>
 #include <sys/resource.h>
@@ -59,14 +57,9 @@ static bool fs_syncing;
 #define FS_SYNCING_SST(X)
 #endif
 
-/* The SAVE: folder, set at each program start. A savestate's SAVE: files
- * reopen by name in the loading machine's folder, so it is not carried. */
-static char *fs_save_dir;
-
 #define OSAL_FS_SST(X)                                                    \
     X(SKIP, fs_kept, "the STD row carries each through fs_std_ident")     \
-    FS_SYNCING_SST(X)                                                     \
-    X(SKIP, fs_save_dir)
+    FS_SYNCING_SST(X)
 SST_TABLE(osal_fs, OSAL_FS_SST)
 
 /* A name that cannot be kept takes no slot, so an ident of the descriptor
@@ -123,8 +116,7 @@ int fs_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err)
         *err = API_EINVAL;
         return -1;
     }
-    int fd = save_std_handles(path) ? save_std_open(path, mode, err)
-                                    : fs_std_open(path, mode, err);
+    int fd = fs_std_open(path, mode, err);
     if (fd < 0)
         return -1;
     if (lseek(fd, pos, SEEK_SET) < 0)
@@ -172,7 +164,7 @@ static int fs_open_native(const char *host, uint8_t flags, api_errno *err)
     return fd;
 }
 
-/* The open used by fs_std_open and fs_save_open. name is what a savestate
+/* The open used by fs_std_open. name is what a savestate
  * records for the descriptor, or NULL to record the drive path of the file at
  * host. That path is found after the open, so realpath resolves a file just
  * created, and a later chdir cannot change it. */
@@ -219,44 +211,6 @@ int fs_std_open(const char *path, uint8_t flags, api_errno *err)
     }
     int fd = fs_open_kept(u8, flags, NULL, err);
     free(u8);
-    return fd;
-}
-
-void fs_save_start(void)
-{
-    const char *dir = host_save_dir();
-    free(fs_save_dir);
-    fs_save_dir = dir ? strdup(dir) : getcwd(NULL, 0);
-}
-
-void fs_save_free(void)
-{
-    free(fs_save_dir), fs_save_dir = NULL;
-}
-
-/* The name keeps to the ASCII that core/api/save.h allows, which is the same
- * in UTF-8 as in the code page. */
-int fs_save_open(const char *name, uint8_t flags, api_errno *err)
-{
-    if (!fs_save_dir)
-    {
-        *err = API_ENODEV;
-        return -1;
-    }
-    size_t sz = strlen(fs_save_dir) + 1 + strlen(name) + 1;
-    char *host = malloc(sz);
-    if (!host)
-    {
-        *err = API_ENOMEM;
-        return -1;
-    }
-    snprintf(host, sz, "%s/%s", fs_save_dir, name);
-    if (flags & FS_CREAT)
-        os_ensure_parent_dir(host);
-    char kept[STR_SAVE_COLON_LEN + SAVE_NAME_MAX + 1];
-    snprintf(kept, sizeof kept, "%s%s", STR_SAVE_COLON, name);
-    int fd = fs_open_kept(host, flags, kept, err);
-    free(host);
     return fd;
 }
 

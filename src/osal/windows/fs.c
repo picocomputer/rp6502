@@ -24,8 +24,6 @@
 #include "osal/fs.h"
 #include "core/rom/rom.h"
 #include "core/str/oem.h"
-#include "core/str/str.h"
-#include "host/host.h"
 #include "osal/os.h"
 #include "osal/dir.h"
 #include "osal/windows/dir.h"
@@ -62,13 +60,9 @@ static struct win_file
     /* What a savestate needs to open this file again in a later session. The
      * path is made absolute so a later chdir cannot change it.
      * GetFullPathNameW works on the text alone and never reads the
-     * filesystem, so it resolves a name that does not exist yet. A save
-     * records SAVE:name instead, which opens again in the SAVE: folder of
-     * that later session. */
+     * filesystem, so it resolves a name that does not exist yet. */
     char path[API_PATH_MAX + 1];
 } win_files[WIN_MAX_FILES + 1];
-
-static wchar_t *win_save_dir;
 
 static struct win_file *win_fil(int fd)
 {
@@ -96,11 +90,8 @@ static bool g_immediate;
 #define FS_XFER_SST(X)
 #endif
 
-/* win_save_dir is set at each program start. A savestate's SAVE: files reopen
- * by name in the loading machine's folder, so it is not carried. */
 #define OSAL_FS_SST(X)                                                    \
     X(SKIP, win_files, "the STD row carries each through fs_std_ident")   \
-    X(SKIP, win_save_dir)                                                 \
     FS_XFER_SST(X)
 SST_TABLE(osal_fs, OSAL_FS_SST)
 
@@ -202,53 +193,6 @@ int fs_std_open(const char *path, uint8_t flags, api_errno *err)
     return fd;
 }
 
-void fs_save_start(void)
-{
-    api_errno ignored;
-    const char *dir = host_save_dir();
-    wchar_t *w = win_utf8_to_wide(dir ? dir : ".", &ignored);
-    free(win_save_dir);
-    win_save_dir = w ? win_full_path(w, &ignored) : NULL;
-    free(w);
-}
-
-void fs_save_free(void)
-{
-    free(win_save_dir), win_save_dir = NULL;
-}
-
-int fs_save_open(const char *name, uint8_t flags, api_errno *err)
-{
-    if (!win_save_dir)
-    {
-        *err = API_ENODEV;
-        return -1;
-    }
-    size_t dn = wcslen(win_save_dir), nn = strlen(name);
-    wchar_t *w = malloc((dn + 1 + nn + 1) * sizeof *w);
-    if (!w)
-    {
-        *err = API_ENOMEM;
-        return -1;
-    }
-    wcscpy(w, win_save_dir);
-    if (w[dn - 1] != L'\\' && w[dn - 1] != L'/')
-        w[dn++] = L'\\';
-    /* save_std_open passes only ASCII, so each byte becomes one UTF-16 unit. */
-    for (size_t i = 0; i <= nn; i++)
-        w[dn + i] = (wchar_t)name[i];
-    if (flags & FS_CREAT)
-        win_make_parents(w);
-    HANDLE h = win_create(w, flags, err);
-    free(w);
-    if (h == INVALID_HANDLE_VALUE)
-        return -1;
-    char keep[STR_SAVE_COLON_LEN + SAVE_NAME_MAX + 1];
-    memcpy(keep, STR_SAVE_COLON, STR_SAVE_COLON_LEN);
-    strcpy(keep + STR_SAVE_COLON_LEN, name);
-    return win_adopt(h, flags, keep, err);
-}
-
 bool fs_std_ident(int desc, sst_cursor_t *c)
 {
     struct win_file *f = win_fil(desc);
@@ -269,8 +213,7 @@ int fs_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err)
         *err = API_EINVAL;
         return -1;
     }
-    int fd = save_std_handles(path) ? save_std_open(path, mode, err)
-                                    : fs_std_open(path, mode, err);
+    int fd = fs_std_open(path, mode, err);
     if (fd < 0)
         return -1;
     win_files[fd].pos = pos;

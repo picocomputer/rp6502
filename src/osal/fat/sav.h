@@ -14,7 +14,9 @@
  * no file at all: the volume reads as freshly formatted, from a template in
  * flash of the sectors that a format leaves nonzero. The first write makes
  * the file and writes the template into it, LBA 0 first, and then the
- * write. The device keeps nothing in RAM.
+ * write. A file that ends before the template does, as an empty one or one
+ * whose first write was cut short, reads as the template too, and the next
+ * write writes the template again. The device keeps nothing in RAM.
  *
  * A machine's diskio sends its SAVE volume's calls here, and the machine
  * gives the device its backing, the sav_back_ calls below. */

@@ -699,7 +699,8 @@ endfunction()
   folder: a ``.py`` file in Python, and any other file as an emulator
   script. Each name must be unique in the project. The test runs in
   ``test/<name>/`` in the build folder. That folder holds ``rp6502-emu``,
-  the emulator of the test, and ``save/``, the folder behind ``SAVE:``. A
+  the emulator of the test, and ``save/``, which holds the ``.sav`` of each
+  ROM the test runs, the volume of its ``SAVE:``. A
   script runs as ``rp6502-emu --save-dir <save> --script <file> <arg>...``.
   A Python test runs as ``python <file> --save-dir <save> <arg>...``, with
   ``tools/`` in ``PYTHONPATH`` and the emulator in the environment

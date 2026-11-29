@@ -10,6 +10,7 @@
 #include "core/api/api.h"
 #include "osal/dir.h"
 #include "osal/fs.h"
+#include "core/api/save.h"
 #include "core/api/std.h"
 
 #include <stdbool.h>

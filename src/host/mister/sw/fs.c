@@ -15,6 +15,7 @@
 #include "host/fpga/sw/stage.h"
 #include "osal/dir.h"
 #include "osal/fs.h"
+#include "core/api/save.h"
 
 #include <string.h>
 #include <strings.h>
@@ -58,10 +59,6 @@ int fs_save_open(const char *name, uint8_t flags, api_errno *err)
     (void)name, (void)flags;
     fs_enoent(err);
     return -1;
-}
-
-void fs_save_start(void)
-{
 }
 
 int fs_rom_adopt(api_errno *err)

@@ -13,6 +13,7 @@
 #include "core/tim/clk.h"
 #include "core/api/dir.h"
 #include "osal/fs.h"
+#include "core/api/save.h"
 #include "osal/fat/fat.h"
 #include "ria/api/proc.h"
 #include "core/api/std.h"

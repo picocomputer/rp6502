@@ -61,11 +61,6 @@ NAME4 = "SAVE:fs4.dat"
 NAME5 = "SAVE:fs5.dat"
 LONGEST = "SAVE:fs_32_chars_long_name.0123456789"
 
-# Each of these breaks one of the SAVE: name rules.
-REFUSED = ["SAVE:", "SAVE:..", "SAVE:../x", "SAVE:a/b", "SAVE:FS:/x",
-           "SAVE:x.", "SAVE:CON", "SAVE:lpt1.sav", "SAVE:a b",
-           "SAVE:" + "n" * 33]
-
 GAP = 32
 
 # llvm-mos numbers, which the ROM selects before its first call.
@@ -99,11 +94,9 @@ YREAD = 24      # 3072 bytes asked for in each read
 YLEN = CHUNK * YCHUNKS
 
 # The first check fails if NAME exists and an exclusive create of NAME2 fails
-# if NAME2 exists, so drive() deletes the files in CREATES from the SAVE:
-# folder before each run.
-CREATES = ([n[len("SAVE:"):]
-            for n in (NAME, NAME2, NAME3, NAME4, NAME5, LONGEST)]
-           + ["pfx.dat"] + [f"s{i}.dat" for i in range(9)])
+# if NAME2 exists, so the test deletes the ROM's .sav before each run, which
+# empties SAVE:.
+SAV = "fstest.sav"
 
 # The check that compares localtime with gmtime fails where the two agree, as
 # they do on a host set to UTC, so the emulator is run in a time zone five
@@ -975,8 +968,8 @@ def build():
     check("eq16")
     p.jsr_abs("do_close")
 
-    # SAVE: is one flat folder: one separator after the colon is dropped and
-    # the device name may be in any case.
+    # SAVE:x and SAVE:/x name the same file, and the drive name may be in
+    # any case, whether SAVE: is a volume or the Pocket's flat folder.
     for name in ("SAVE:/" + NAME[len("SAVE:"):],
                  "save:\\" + NAME[len("SAVE:"):]):
         open_it(name, O_RDONLY)
@@ -984,22 +977,10 @@ def build():
         check("not_ff")
         p.jsr_abs("do_close")
 
-    for name in REFUSED:
-        expect_errno(EINVAL)
-        open_it(name, O_WRONLY | O_CREAT)
-        check("errno_is")
-
     open_it(LONGEST, O_WRONLY | O_CREAT | O_TRUNC)
     p.lda_abs(FD)
     check("not_ff")
     p.jsr_abs("do_close")
-
-    # Only open accepts SAVE:. A machine without stat gives ENOSYS.
-    expect_errno(ENODEV, ENOSYS)
-    p.push_str(NAME)
-    p.call(OP_STAT)
-    check("errno_is")
-    p.call(OP_DROP_XSTACK)
 
     expect_errno(EINVAL)
     open_it(NAME, O_CREAT)
@@ -1058,14 +1039,16 @@ def build():
     check("errno_is")
     p.call(OP_DROP_XSTACK)
 
-    # A file open for writing can be opened again.
+    # A file open for writing can be opened again on the Pocket's flat
+    # SAVE:. FatFs refuses that with EBUSY, so the second open is a platform
+    # check: SAVE: is a FatFs volume on the desktop emulators.
     open_it(NAME, O_WRONLY)
     p.lda_abs(FD)
     p.sta_abs(FD2)
     check("not_ff")
     open_it(NAME, O_RDONLY)
     p.lda_abs(FD)
-    check("not_ff")
+    check("not_ff", platform=True)
     p.jsr_abs("do_close")
     p.lda_abs(FD2)
     p.sta_abs(FD)
@@ -1125,12 +1108,12 @@ def fstest_rom():
 
 
 def test_fstest():
-    """A host-backed drive fails the three platform checks, because its
-    SAVE: folder is not /Saves/rp6502/common and its working directory is
-    not the Pocket's. The run passes when exactly those three fail."""
+    """A desktop emulator fails the platform checks: its working directory is
+    not the Pocket's, and its SAVE: is a FatFs volume, which opens a file
+    that is open for writing only once. The run passes when exactly those
+    fail."""
     build()
-    for name in CREATES:
-        (save_dir() / name).unlink(missing_ok=True)
+    (save_dir() / SAV).unlink(missing_ok=True)
     os.environ["TZ"] = TZ
     with rp6502.Emu(rom("fstest")) as e:
         e.cmd('wait "BAD "')

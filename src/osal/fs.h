@@ -7,7 +7,6 @@
 #ifndef _OSAL_FS_H_
 #define _OSAL_FS_H_
 
-#include "core/api/save.h"
 #include "core/api/std.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -65,34 +64,6 @@ bool fs_rom_remove(const char *name, api_errno *err);
 char *fs_host_realpath(const char *host);
 int fs_rom_open_host(const char *host, api_errno *err);
 
-/* fs_save_start sets the SAVE: folder each time a program starts: the
- * host_save_dir of host/host.h, or the working directory at that moment when
- * that is NULL. fs_save_open opens name in that folder, so a CHDIR by the
- * program does not move its saves. save_std_open has already checked
- * name against the rules in core/api/save.h. The descriptor is one the
- * fs_std_ functions accept, and fs_std_ident records it as SAVE:name, so a
- * savestate holds no host path for it and fs_std_reopen opens it again
- * through save_std_open. The folder is kept after a stop, because a savestate
- * loaded into a stopped machine still reopens its SAVE: files there. A host
- * that unloads this library frees it with fs_save_free. */
-int fs_save_open(const char *name, uint8_t flags, api_errno *err);
-void fs_save_start(void);
-void fs_save_free(void);
-
-#define SAVE_DRIVER DRIVER(          \
-    STD(.handles = save_std_handles, \
-        .open = save_std_open,       \
-        .close = fs_std_close,       \
-        .read = fs_std_read,         \
-        .write = fs_std_write,       \
-        .sync = fs_std_sync,         \
-        .lseek = fs_std_lseek,       \
-        .file = true,                \
-        .refuses_exec = true)        \
-    STD_SST(.ident = fs_std_ident,   \
-            .reopen = fs_std_reopen, \
-            .resumes_writes = false))
-
 #define FS_DRIVER DRIVER(            \
     STD(.handles = fs_std_handles,   \
         .open = fs_std_open,         \
@@ -101,8 +72,8 @@ void fs_save_free(void);
         .write = fs_std_write,       \
         .sync = fs_std_sync,         \
         .lseek = fs_std_lseek,       \
-        .file = true,                \
-        .drive = &fs_drive)          \
+        .file = true)                \
+    DRIVE(fs_drive)                  \
     STD_SST(.ident = fs_std_ident,   \
             .reopen = fs_std_reopen, \
             .resumes_writes = false))

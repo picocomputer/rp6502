@@ -17,11 +17,14 @@
 #include <stdint.h>
 
 /* Starts a program: stops the outgoing one, loads the new image into RAM,
- * sets its argv and the SAVE: folder, and requests that the machine run.
+ * sets its argv, and requests that the machine run, whose RUN walk mounts
+ * the program's SAVE:.
  *
  * argc < 0 keeps the argv that the outgoing program wrote before it stopped,
  * which is what an exec needs, and loads rom, which is that argv[0], made
- * absolute. Returns false with the machine stopped, after printing the reason
+ * absolute. An exec of a path that routes to SAVE: fails as a ROM name that
+ * is not valid, since no program runs from SAVE:. Returns false with the
+ * machine stopped, after printing the reason
  * on the console, when the argv does not fit or the load fails: rom_load
  * writes records into RAM as it reads them, so a failed load may already have
  * overwritten the program that was running.

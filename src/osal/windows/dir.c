@@ -42,10 +42,10 @@ static bool win_drive_mounted(char letter)
 }
 
 /* Win32 opens a device for these final names, with any extension and any
- * trailing spaces, so no file can be stored under one. A trailing separator
+ * trailing spaces. A trailing separator
  * does not hide one, because Win32 reads "CON\" as a folder named CON, which
  * mkdir would create and no plain path could open again. */
-static bool win_reserved(const wchar_t *w)
+bool win_reserved(const wchar_t *w)
 {
     size_t end = wcslen(w);
     while (end && (w[end - 1] == L'\\' || w[end - 1] == L'/'))
@@ -758,11 +758,4 @@ const drive_ops_t fs_drive = {
     .rewinddir = drive_rewinddir,
     .dir_path = drive_dir_path,
 };
-
-/* A Windows filesystem takes filenames as UTF-16, so there is no code page to
- * set. */
-void oem_fs_code_page(uint16_t cp)
-{
-    (void)cp;
-}
 

@@ -30,8 +30,13 @@
 /  f_findnext(). (0:Disable, 1:Enable 2:Enable with matching altname[] too) */
 
 
-#define FF_USE_MKFS		1
-/* This option switches f_mkfs(). (0:Disable or 1:Enable) */
+#ifndef RP6502_FF_MKFS
+#define RP6502_FF_MKFS	1
+#endif
+#define FF_USE_MKFS		RP6502_FF_MKFS
+/* This option switches f_mkfs(). (0:Disable or 1:Enable)
+/  RP6502: a machine with no drive to format sets RP6502_FF_MKFS 0. Its only
+/  volume, SAVE:, is formatted from a template (osal/fat/sav.h). */
 
 
 #define FF_USE_FASTSEEK	0

@@ -52,6 +52,7 @@
 #include "core/vga/canvas.h"
 #include "core/vga/mode/mode0.h"
 #include "osal/fs.h"
+#include "core/api/save.h"
 #include "core/rom/rom.h"
 #include "core/aud/pcm.h"
 

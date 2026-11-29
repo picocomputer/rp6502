@@ -445,6 +445,7 @@ SST_TABLE(std, STD_SST_ROWS)
 static const std_driver_t std_driver_table[] = {
 #define DRIVER(row) {row}
 #define STD(...) __VA_ARGS__,
+#define DRIVE(ops) .drive = &ops,
 #ifdef RP6502_SST
 #define STD_SST(...) .sst = {__VA_ARGS__},
 #endif

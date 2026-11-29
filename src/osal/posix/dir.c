@@ -621,9 +621,3 @@ const drive_ops_t fs_drive = {
     .dir_path = drive_dir_path,
 };
 
-/* A POSIX filesystem takes filenames as bytes; there is no page to set. */
-void oem_fs_code_page(uint16_t cp)
-{
-    (void)cp;
-}
-

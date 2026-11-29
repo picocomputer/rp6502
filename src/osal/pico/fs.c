@@ -8,6 +8,7 @@
 #include "osal/pico/errmap.h"
 #include "osal/dir.h"
 #include "osal/fs.h"
+#include "core/api/save.h"
 #include "fatfs/ff.h"
 #include "osal/pico/lfs.h"
 #include "machine.h"

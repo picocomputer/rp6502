@@ -20,6 +20,12 @@ void dir_stop(void);
  * drive never drifts from what the drive itself holds. */
 bool dir_chdir(const char *path, api_errno *err);
 
+/* The boot drive current again, the last row of the STD table, as when the
+ * machine came up. A chain that ends leaves a drive that goes with the
+ * program, as SAVE: does, so the next program started by name begins on the
+ * machine's own drive. */
+void dir_boot_drive(void);
+
 bool dir_api_stat(void);
 bool dir_api_opendir(void);
 bool dir_api_readdir(void);

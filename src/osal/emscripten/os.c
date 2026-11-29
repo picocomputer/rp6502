@@ -21,11 +21,6 @@ uint32_t os_random(void)
     return (uint32_t)(s ^ (s >> 32));
 }
 
-char *os_save_dir(void)
-{
-    return NULL;
-}
-
 /* Browser storage */
 
 /* The JavaScript below writes these as numbers, so each value is fixed. */

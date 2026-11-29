@@ -8,8 +8,19 @@
 
 #include "core/api/dir.h"
 #include "machine.h"
+#include "drivers.h"
 
 #include <string.h>
+
+/* The rows of the STD table that are drives, which the savestate gives a
+ * working directory each. */
+#define DRIVE(ops) +1
+#include "core/sys/driver_walk.h"
+enum
+{
+    DIR_DRIVES = 0 DRIVERS_FORWARD(RP6502_STD_DRIVERS)
+};
+#include "core/sys/driver_walk_end.h"
 
 static int32_t tells[DIR_MAX_OPEN];
 
@@ -110,38 +121,100 @@ bool dir_chdir(const char *path, api_errno *err)
     return true;
 }
 
+/* The boot drive is the last row, the one std_cur starts as. Its own folder
+ * is where it was, as a chdir of its bare name leaves it. */
+void dir_boot_drive(void)
+{
+    size_t count;
+    std_drivers(&count);
+    std_cur = (uint8_t)(count - 1);
+}
+
 /* A savestate carries an open directory as a path and a count, because the
  * only position a drive here will take is a read per entry: a load reopens
  * the path and reads forward to the count. The path is absolute and names its
  * drive, so it routes the directory to its row again.
  *
- * Under SST_SHARED the path slots are written empty, because the savestate is
- * sent to another machine for netplay, and a path under one player's home
- * directory may not exist on the other player's machine. Loading such a state
- * leaves the open directories and the working directory as they are, though
- * the entry counts still come from the state. The working directory is also
- * written empty when getcwd returns it with character 127, which a chdir
- * refuses, so loading the state leaves the working directory unchanged rather
- * than failing. The working directory is the current drive's, with its drive
- * name, so its chdir also makes that drive current again. */
+ * The working directory of each drive follows, the current drive's last.
+ * Each is absolute and names its drive, so the load chdirs them in order and
+ * the last one makes its drive current again, with no row number carried.
+ * The working directory of a drive that is the host's own is the host
+ * process's, and a chdir of it moves the whole process, so it is restored
+ * only by a load with no flags: SST_TRUSTED and SST_SHARED share that
+ * process with something else. A load with flags chdirs to its bare drive
+ * name instead, which changes the current drive and moves nothing.
+ *
+ * Under SST_SHARED the savestate is sent to another machine for netplay, and
+ * a path under one player's home directory may not exist on the other
+ * player's machine. So the directories open on the host's own drives are
+ * written empty, and those drives' working directories as their bare names.
+ * Loading such a state leaves the host's own open directories as they are,
+ * though the entry counts still come from the state. A portable drive,
+ * SAVE:, is the same on every machine, so its open directories and its
+ * working directory are carried and restored whatever the flags; when the
+ * other machine's SAVE: lacks the folder, the load is refused, as it is for
+ * a SAVE: file that will not reopen. A working directory that getcwd returns
+ * with character 127, which a chdir refuses, is written as its bare drive
+ * name too. One that getcwd cannot give is written empty and left alone,
+ * and when that is the current drive's, the load makes the boot drive
+ * current, since only a host's own drive fails so, and on every machine
+ * with a savestate that is the boot drive.
+ *
+ * The row stays version 1. A machine with one drive writes the one working
+ * directory it always did, so its older savestates still load, and on one
+ * with more the row is larger, which the manifest refuses. */
 #define DIR_SLOT (API_PATH_MAX + 1)
+
+/* The drive name that starts an absolute path, which ends at its ':'. */
+static void dir_bare(char *path)
+{
+    char *colon = strchr(path, ':');
+    if (colon)
+        colon[1] = 0;
+}
+
+static void dir_cwd_put(sst_cursor_t *c, unsigned flags, const drive_ops_t *d)
+{
+    char cwd[DIR_SLOT];
+    api_errno err;
+    if (!d->getcwd(cwd, sizeof cwd, &err))
+        cwd[0] = 0;
+    else if (!d->portable && (flags & SST_SHARED || strchr(cwd, 0x7F)))
+        dir_bare(cwd);
+    sst_put_str(c, cwd, DIR_SLOT);
+}
 
 static void dir_paths_put(sst_cursor_t *c, unsigned flags)
 {
     for (int i = 0; i < DIR_MAX_OPEN; i++)
     {
         char path[DIR_SLOT];
-        bool open = !(flags & SST_SHARED) && dir_rows[i] &&
-                    std_drive_at(dir_rows[i] - 1)->dir_path(i, path, sizeof path);
+        const drive_ops_t *d = dir_rows[i] ? std_drive_at(dir_rows[i] - 1) : NULL;
+        bool open = d && (d->portable || !(flags & SST_SHARED)) &&
+                    d->dir_path(i, path, sizeof path);
         sst_put_bool(c, open);
         sst_put_str(c, open ? path : "", DIR_SLOT);
     }
-    char cwd[DIR_SLOT];
-    api_errno err;
-    if (flags & SST_SHARED || !std_drive_at(std_cur)->getcwd(cwd, sizeof cwd, &err) ||
-        strchr(cwd, 0x7F))
-        cwd[0] = 0;
-    sst_put_str(c, cwd, DIR_SLOT);
+    if (DIR_DRIVES > 1)
+    {
+        /* DIR_DRIVES counts the rows of this machine's table, which is the
+         * table std_drivers returns. */
+        size_t count;
+        std_drivers(&count);
+        int others = 0;
+        for (size_t row = 0; row < count; row++)
+        {
+            const drive_ops_t *d = std_drive_at((uint8_t)row);
+            if (d && row != std_cur && ++others < DIR_DRIVES)
+                dir_cwd_put(c, flags, d);
+        }
+        if (others != DIR_DRIVES - 1)
+        {
+            sst_fail(c);
+            return;
+        }
+    }
+    dir_cwd_put(c, flags, std_drive_at(std_cur));
 }
 
 static bool dir_paths_get(sst_cursor_t *c, unsigned flags)
@@ -153,21 +226,54 @@ static bool dir_paths_get(sst_cursor_t *c, unsigned flags)
         open[i] = sst_get_bool(c);
         paths[i] = sst_view_str(c, DIR_SLOT);
     }
-    const char *cwd = sst_view_str(c, DIR_SLOT);
+    const char *cwds[DIR_DRIVES];
+    for (int i = 0; i < DIR_DRIVES; i++)
+        cwds[i] = sst_view_str(c, DIR_SLOT);
     if (!sst_ok(c))
         return false;
 
-    /* Only a load with no flags restores the working directory, because a
-     * chdir of a host drive moves the whole host process and a caller
-     * passing SST_TRUSTED or SST_SHARED shares that process with something
-     * else. */
     api_errno err;
-    if (!flags && cwd[0] && !dir_chdir(cwd, &err))
+    /* With one drive, it is current already, and its folder is all there is
+     * to restore. */
+    if (DIR_DRIVES == 1 && cwds[0][0] && (!flags || std_drive_at(std_cur)->portable) &&
+        !dir_chdir(cwds[0], &err))
         return sst_refuse(c, "the working directory is gone");
-    if (flags & SST_SHARED)
-        return true;
+    for (int i = 0; DIR_DRIVES > 1 && i < DIR_DRIVES; i++)
+    {
+        if (!cwds[i][0])
+            continue;
+        uint8_t row;
+        const drive_ops_t *d = std_drive_for(cwds[i], &row);
+        /* A netplay peer's own drive may have a name this machine's lacks,
+         * as a Windows letter has on POSIX, and stands for this machine's
+         * own drive, the boot drive. */
+        if (!d && flags)
+        {
+            dir_boot_drive();
+            continue;
+        }
+        if (!d)
+            return sst_refuse(c, "a working directory is on no drive");
+        const char *cwd = cwds[i];
+        char bare[DIR_SLOT];
+        if (flags && !d->portable)
+        {
+            strcpy(bare, cwd);
+            dir_bare(bare);
+            cwd = bare;
+        }
+        if (!dir_chdir(cwd, &err))
+            return sst_refuse(c, "the working directory is gone");
+    }
+    if (DIR_DRIVES > 1 && !cwds[DIR_DRIVES - 1][0])
+        dir_boot_drive();
     for (int i = 0; i < DIR_MAX_OPEN; i++)
     {
+        /* Under SST_SHARED a directory open on the host's own drive is
+         * this machine's, and the state has none in its place. */
+        if (flags & SST_SHARED && !open[i] && dir_rows[i] &&
+            !std_drive_at(dir_rows[i] - 1)->portable)
+            continue;
         dir_close(i);
         if (!open[i])
             continue;
@@ -193,7 +299,7 @@ static bool dir_paths_get(sst_cursor_t *c, unsigned flags)
 #define DIR_SST(X)                                                        \
     X(U32S, tells)                                                        \
     X(FN, dir_paths_put, dir_paths_get,                                   \
-      DIR_MAX_OPEN * (1 + DIR_SLOT) + DIR_SLOT, 1)                        \
+      DIR_MAX_OPEN * (1 + DIR_SLOT) + DIR_DRIVES * DIR_SLOT, 1)           \
     X(SKIP, dir_rows, "routed again from the absolute path at reopen")
 SST_TABLE(dir, DIR_SST)
 

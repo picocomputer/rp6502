@@ -14,6 +14,7 @@
 #include "core/tim/clk.h"
 #include "core/api/dir.h"
 #include "osal/fs.h"
+#include "osal/fat/save.h"
 #include "core/api/proc.h"
 #include "core/sys/proc.h"
 #include "core/api/std.h"
@@ -66,10 +67,15 @@
  * order, and the mouse's load checks its points against the screens' rows
  * DRAW's load lays out. CLIP comes before TYPED because the keyboard
  * queue's load checks the paste being typed against the buffers CLIP's
- * load fills. */
+ * load fills. FAT_SAVE comes after PROC, because its RUN mounts the .sav of
+ * the program PROC's RUN has named and its load mounts the one of the
+ * program CHAN's load has named, and before STD and DIR, whose loads reopen
+ * what is open on it and whose STOPs close what they have before it
+ * unmounts. */
 #define RP6502_MACH_DRIVERS                                    \
     RIA_DRIVER, REGS_DRIVER, SRAM_DRIVER, XRAM_DRIVER,         \
-    ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER, STR_DRIVER,    \
+    ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER, FAT_SAVE_DRIVER, \
+    STR_DRIVER,                                                \
     ASSET_DRIVER, MANIFOLD_DRIVER, MANIFOLD_TX_DRIVER,         \
     COM_DRIVER, STD_DRIVER, CONSOLE_DRIVER, TTY_DRIVER,        \
     TIO_DRIVER, RLN_DRIVER, API_DRIVER, XREG_DRIVER,           \
@@ -84,12 +90,13 @@
 
 #define RP6502_SST
 
-/* open() tries these drivers' STD rows in order, and the filesystem's
- * accepts every path, so it is last. */
+/* open() tries these drivers' STD rows in order for a path with a drive
+ * name. The host's own drive, FS: or the Windows letters, is last, which
+ * makes it the boot drive. */
 #define RP6502_STD_DRIVERS                           \
     CONSOLE_DRIVER, TTY_DRIVER,                      \
     ASSET_DRIVER, PCM_DRIVER,                        \
-    SAVE_DRIVER, FS_DRIVER
+    FAT_SAVE_DRIVER, FS_DRIVER
 
 #define RP6502_COM_SOURCES                       \
     [COM_SOURCE_KEYBOARD] = TYPED_COM_SOURCE,  \

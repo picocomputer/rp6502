@@ -80,6 +80,7 @@ rp6502_test_roms(drive_roms cpu/fs/drive.py drive)
 rp6502_test_roms(execrel_roms cpu/fs/execrel.py execrel)
 rp6502_test_roms(file_roms cpu/fs/file.py file)
 rp6502_test_roms(fstest_roms cpu/fs/fstest.py fstest)
+rp6502_test_roms(savedrive_roms cpu/fs/savedrive.py savequiet savewrite saveread)
 rp6502_test_roms(stream_roms cpu/fs/stream.py stream)
 rp6502_test_roms(gamepad_roms cpu/hid/gamepad.py gamepad gamepad_bounds)
 rp6502_test_roms(keyboard_roms cpu/hid/keyboard.py keyboard)
@@ -129,8 +130,8 @@ function(rp6502_add_script_test)
     # A relative path in a script's shot command or in a program's file calls
     # resolves against the working directory, so each script test gets its own
     # directory and tests run by ctest --parallel do not overwrite each other's
-    # files. The same directory is the SAVE: folder, so no test writes into
-    # the save folder of the user who runs it.
+    # files. The same directory holds each ROM's .sav, SAVE:'s volume, so no
+    # test writes a .sav beside the shared ROMs.
     set(_work ${CMAKE_CURRENT_BINARY_DIR}/script.${S_NAME})
     file(MAKE_DIRECTORY ${_work})
 

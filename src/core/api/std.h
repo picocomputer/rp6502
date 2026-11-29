@@ -87,7 +87,7 @@ typedef struct
     // The console, which isatty answers 1 for.
     bool terminal;
     // A row that is a drive has its directory calls here, and NULL is a
-    // device.
+    // device. The row names them with DRIVE(ops) (core/sys/driver.h).
     const struct drive_ops *drive;
     // The savestate's part, optional like the rest.
     struct

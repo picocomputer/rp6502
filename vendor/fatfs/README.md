@@ -49,10 +49,15 @@ additions:
   build sets `RP6502_EXFAT` to 0.
 - `FF_VOLUMES` and `FF_FS_LOCK` take the values of `RP6502_FF_VOLUMES` and
   `RP6502_FF_LOCK`, which each machine sets with `RP6502_EXFAT`. The Pico
-  sets 10 volumes, and src/core/emu.cmake sets 1 for the emulators, which
-  use only the types of ff.h.
+  sets 10 volumes, and src/core/emu.cmake sets 1 for the emulators, whose
+  one volume is SAVE:.
+- `FF_USE_MKFS` takes the value of `RP6502_FF_MKFS`, 1 unless the machine
+  sets it. src/core/emu.cmake sets 0, because the emulators' one volume is
+  formatted from a template (src/osal/fat/sav.h) and nothing there formats
+  a drive, so `drive_mkfs_capture()` and `drive_min_gpt()` are not needed.
 - ffconf.h does not define `FF_VOLUME_STRS`, so the volume names come from
-  the table `VolumeStr` in src/host/pico/ria/usb/msc.c.
+  the table `VolumeStr`: src/host/pico/ria/usb/msc.c on the Pico, and
+  src/osal/fat/save.c, `{"SAVE"}`, on the emulators.
 - `FF_FS_LOCK` is the sum of the objects that can be open at once.
   src/osal/fat/fs.c and src/host/pico/ria/usb/msc.c check the Pico's sum.
 

@@ -30,8 +30,3 @@ uint32_t os_random(void)
     return (uint32_t)(s ^ (s >> 32));
 }
 
-/* No host on Android asks for a save folder. */
-char *os_save_dir(void)
-{
-    return NULL;
-}

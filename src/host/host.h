@@ -21,8 +21,11 @@ extern "C"
     uint64_t host_clock_us(void);
     uint32_t host_crc32(uint32_t crc, const void *buf, size_t len);
 
-    /* The SAVE: folder, as a host path in UTF-8, or NULL for a host that has
-     * none, where SAVE: is the working directory when the ROM starts. */
+    /* The folder that each program's .sav goes in, which SAVE: is a volume
+     * in (osal/fat/save.h), as a host path in UTF-8: a game player's save
+     * folder, or the --save-dir that a test or the web page gives. NULL puts
+     * the .sav beside the ROM file, or for a ":name", in the working
+     * directory. */
     const char *host_save_dir(void);
 
     /* The clipboard, which every host keeps in a clip.c of its own. A host

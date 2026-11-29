@@ -28,3 +28,4 @@
 #undef SST
 #undef STD
 #undef STD_SST
+#undef DRIVE

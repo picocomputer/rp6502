@@ -74,7 +74,6 @@ add_library(emu_core STATIC
     ${RP6502_SRC}/core/api/attr.c
     ${RP6502_SRC}/core/api/dir.c
     ${RP6502_SRC}/core/api/ops.c
-    ${RP6502_SRC}/core/api/save.c
     ${RP6502_SRC}/core/str/path.c
     ${RP6502_SRC}/core/str/oem.c
     ${RP6502_SRC}/core/str/unicode.c
@@ -118,6 +117,9 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_dependencies(emu_core rp6502_gen_c)
+# SAVE:, a FatFs volume in the running program's .sav.
+include(${RP6502_SRC}/osal/fat/fat.cmake)
+rp6502_osal_fat_save(emu_core)
 target_include_directories(emu_core PUBLIC
     ${RP6502_GEN}
     ${RP6502_SRC}
@@ -127,9 +129,12 @@ target_compile_definitions(emu_core PUBLIC
     ROM_ALIAS_MAX=16 # --install is documented as repeatable to sixteen.
     _GNU_SOURCE
     RP6502_EXFAT=0
-    # FatFs's volumes and locks. The emulators use only ff.h's types.
+    # FatFs's one volume, SAVE:, and a lock for each of its eight files, its
+    # eight directories and the one fat_names_dir opens (osal/fat/fs.c).
     RP6502_FF_VOLUMES=1
-    RP6502_FF_LOCK=18
+    RP6502_FF_LOCK=17
+    # SAVE: is formatted from its template, so nothing here calls f_mkfs.
+    RP6502_FF_MKFS=0
     RP6502_LOCALE=EN
     PICO_PROGRAM_NAME="RP6502-EMU")
 include(${RP6502_SRC}/core/log.cmake)

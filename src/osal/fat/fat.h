@@ -27,16 +27,28 @@
 #define FAT_ROM_FIL 0
 #endif
 
+/* A machine that makes savestates sets FAT_KEEP_PATHS 1 in its machine.h.
+ * Each open file and directory then keeps its absolute path on the heap, for
+ * fat_std_ident and the drive's dir_path, because FatFs cannot name what an
+ * object has open. */
+#ifndef FAT_KEEP_PATHS
+#define FAT_KEEP_PATHS 0
+#endif
+
 /* The files a program can have open on FatFs, and the descriptor of the ROM
  * file. */
 #define FAT_FIL_MAX 8
 #define FAT_DESC_ROM FAT_FIL_MAX
 
-extern const struct drive_ops fat_drive;
+/* fat_drive is the FatFs volumes of a machine's own, and fat_save_drive is
+ * SAVE:, the same calls on a drive that is portable (osal/dir.h). */
+extern const struct drive_ops fat_drive, fat_save_drive;
 
 /* Every drive name the rows before it decline: the FatFs volumes, and the
  * null drive. One that FatFs does not have fails there with ENODEV. */
 bool fat_std_handles(const char *path);
+/* SAVE: alone. */
+bool fat_save_handles(const char *path);
 int fat_std_open(const char *path, uint8_t flags, api_errno *err);
 std_rw_result fat_std_close(int desc, api_errno *err);
 std_rw_result fat_std_read(int desc, char *buf, uint32_t count, uint32_t *got, api_errno *err);
@@ -48,6 +60,24 @@ int fat_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos, api_errno 
 /* Opens path for reading as the ROM file, FAT_DESC_ROM. */
 int fat_rom_open(const char *path, api_errno *err);
 #endif
+
+#if FAT_KEEP_PATHS
+/* A descriptor in core/api/std.h's savestate shape: its absolute path and its
+ * position. The reopen opens the path again, which names its volume. */
+bool fat_std_ident(int desc, sst_cursor_t *c);
+int fat_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err);
+
+/* The absolute form of path, which starts with its volume's name, as a heap
+ * copy, or NULL when it does not fit a path or names a folder of a volume
+ * that is not the current one, which FatFs keeps no record of. */
+char *fat_abs_path(const char *path);
+#endif
+
+/* Every file and directory open on fs closed, their data written, before fs
+ * is unmounted. A descriptor of one is then not open: a later call on it
+ * fails with EBADF. fat_release_files is the files' half. */
+void fat_release(const FATFS *fs);
+void fat_release_files(const FATFS *fs);
 
 /* A file object of the pool that no descriptor holds, or NULL. f_open takes
  * it and f_close gives it back. The Pico's monitor uses these while the 6502
@@ -76,7 +106,7 @@ api_errno fresult_to_api(unsigned fresult);
         .write = fat_std_write,       \
         .sync = fat_std_sync,         \
         .lseek = fat_std_lseek,       \
-        .file = true,                 \
-        .drive = &fat_drive))
+        .file = true)                 \
+    DRIVE(fat_drive))
 
 #endif /* _OSAL_FAT_FAT_H_ */
