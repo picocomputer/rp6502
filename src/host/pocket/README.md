@@ -30,6 +30,9 @@ Measured on the owner's Pocket:
   One sent then gets no reply until the bridge's deadline.
 - Flush, `0x0188`, gets no reply and ends at the bridge's deadline with
   result 7. Open File, Slot Write, Slot Read and Get File all reply.
+- With the ROM slot at 0x00200000 and the savestate window at
+  0x000C1000, a hot reload of the ROM and a Memories save and load both
+  work.
 
 ## The board's memory
 
