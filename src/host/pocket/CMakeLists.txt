@@ -6,9 +6,6 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../core/build.cmake)
 
 include(${RP6502_ROOT}/version.cmake)
 
-set(RP6502_LOG_LEVEL ERROR CACHE STRING
-    "What every log category says: NONE, ERROR, WARN, INFO, DEBUG")
-
 include(${CMAKE_CURRENT_LIST_DIR}/machine.cmake)
 include(${RP6502_SRC}/core/rtl.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/sw.cmake)

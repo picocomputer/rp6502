@@ -982,7 +982,7 @@ static void hot_reload(const std::vector<uint8_t> &rom)
     dut->dataslot_allcomplete = 1;
 }
 
-/* A savestate that fails its checks: the wake prints "bad savestate" and
+/* A savestate that fails its checks: the wake prints "?Savestate refused" and
  * the 6502 stays in reset, as it does after a program ends, until the user
  * picks a ROM, which starts. */
 UTEST(psleep, a_bad_savestate_stops_the_machine_until_a_rom_is_picked)
@@ -996,10 +996,10 @@ UTEST(psleep, a_bad_savestate_stops_the_machine_until_a_rom_is_picked)
     ASSERT_EQ(ANSWER_LOAD_IN_RESET, sst_cmd(true, true, false));
     release_reset();
     for (long i = 0;
-         i < 2000 && screen().find("bad savestate") == std::string::npos; i++)
+         i < 2000 && screen().find("?Savestate refused") == std::string::npos; i++)
         for (long k = 0; k < 10000; k++)
             step();
-    ASSERT_NE(std::string::npos, screen().find("bad savestate"));
+    ASSERT_NE(std::string::npos, screen().find("?Savestate refused"));
     for (long i = 0; i < 2000000L; i++)
         step();
     ASSERT_FALSE((int)MEM(resb));

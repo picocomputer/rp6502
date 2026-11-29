@@ -33,6 +33,9 @@ find_package(verilator CONFIG REQUIRED
 # machine.cmake comes before rtl.cmake.
 include(${RP6502_SRC}/host/pocket/machine.cmake)
 include(${RP6502_SRC}/host/mister/machine.cmake)
+# SAVE:'s template, which emu.cmake below compiles, joins the generators
+# before rtl.cmake makes the generated targets.
+include(${RP6502_SRC}/osal/fat/fat.cmake)
 include(${RP6502_SRC}/core/rtl.cmake)
 set(RP6502_SW_LOG ${RP6502_ROOT}/tests/bench/sw_log.c)
 include(${RP6502_SRC}/host/pocket/sw.cmake)

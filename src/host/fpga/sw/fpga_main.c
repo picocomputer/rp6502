@@ -11,13 +11,13 @@
 #include "fpga_host.h"
 #include "host/fpga/sw/mmio.h"
 #include "host/fpga/sw/proc.h"
-#include "host/fpga/sw/rom.h"
 #include "core/api/api.h"
+#include "core/api/arg.h"
 #include "core/api/proc.h"
 #include "core/com/com.h"
 #include "core/com/manifold.h"
 #include "core/rom/rom.h"
-#include "core/sys/debug_log.h"
+#include "core/str/str.h"
 #include "core/sys/sst.h"
 #include "core/sys/sys.h"
 
@@ -51,22 +51,46 @@ static bool main_restaging;
     X(SKIP, main_restaging)
 SST_TABLE(main, MAIN_SST)
 
+/* Why the staged ROM did not start: a ROM that could not be had, as the
+ * host stages it, or the loader's own reason for one it refused. */
+static const char *main_refusal(int fd, api_errno err)
+{
+    if (fd >= 0)
+        return rom_load_error();
+    switch (err)
+    {
+    case API_ENOENT:
+        return S(STR_ERR_NO_ROM_LOADED);
+    case API_ENOMEM:
+        return S(STR_ERR_ROM_TOO_LARGE);
+    default:
+        return api_errno_str(err);
+    }
+}
+
+/* A start of the staged ROM, which the LAUNCH walk may refuse as on every
+ * machine. One that is refused says why in one '?' line on the console, as
+ * a refused start does on every machine. */
 static void main_stage(void)
 {
     rom_assets_reset();
     api_errno err;
     int fd = fpga_rom_adopt(&err);
-    bool staged = fd >= 0;
-    bool ok = staged && rom_load_fd(fd);
+    bool ok = fd >= 0 && rom_load_fd(fd);
     proc_restage();
     /* MMIO_ROM_LEN is cleared only after the load has succeeded or failed,
      * because tb_quiet in tests/bench/tb_quiet.h does not count a run with
      * an image as quiet until MMIO_ROM_LEN reads zero. */
     MMIO_ROM_LEN = 0;
-    if (ok)
+    const char *argv0 = arg_index(0);
+    const char *why = ok ? sys_launch(argv0 ? argv0 : "") : main_refusal(fd, err);
+    if (!why)
+    {
         sys_run();
-    else if (staged)
-        RP6502_LOG(rom, ERROR, "bad image");
+        return;
+    }
+    com_clean_line();
+    com_printf("%s", why);
 }
 
 int main(void)
@@ -128,15 +152,10 @@ int main(void)
          * stopped, so a start asked for while the machine is already
          * stopped would never be made. Nothing starts while a load is on
          * its way, because the load replaces the machine. */
-        if (!sys_active() && !fpga_waking() && !coming)
+        if (!sys_active() && !fpga_waking() && !coming && main_restaging)
         {
-            if (main_restaging)
-            {
-                main_restaging = false;
-                main_stage();
-            }
-            else if (proc_exec_take())
-                sys_run();
+            main_restaging = false;
+            main_stage();
         }
     }
 }

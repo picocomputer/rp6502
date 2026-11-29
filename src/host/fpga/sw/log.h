@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-/* The debug port, MMIO_CONSOLE: the port behind the host's debug pin and
- * its debug log, which on the Pocket is target command 0x0152's events.
- * host_log writes the machine's own log lines to it. */
+/* The debug port, MMIO_CONSOLE, a register of the machine's. host_log
+ * writes the machine's own log lines to it, at the level the tree was
+ * configured with, src/core/log.cmake's RP6502_LOG_LEVEL. The test bench
+ * reads it, tests/bench/sw_log.c. No host takes it off the board: on the
+ * Pocket the debug link, host/pocket/sw/link.h, is the way in. */
 
 #ifndef _HOST_FPGA_SW_LOG_H_
 #define _HOST_FPGA_SW_LOG_H_

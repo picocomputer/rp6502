@@ -34,8 +34,8 @@ set(RP6502_OSAL ${RP6502_SRC}/osal/emscripten)
 include(${RP6502_SRC}/core/emu.cmake)
 # The web build is the sokol machine in a browser, so it takes the drivers.h
 # and machine.h beside that machine rather than copies that could drift from
-# them. Its own, found first, change only what a page is not: it has no
-# drive of the host's, so SAVE: is its only drive, and no EXEC.
+# them. Its own machine.h, found first, changes only what a page is not: it
+# has no drive of the host's, so SAVE: is its only drive, and no EXEC.
 target_include_directories(emu_core BEFORE PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_include_directories(emu_core PUBLIC ${RP6502_SRC}/host/sokol)
 # The browser has no <aio.h>, so the file driver, which loads the ROM from

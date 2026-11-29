@@ -58,9 +58,10 @@
  * the first MEM_ROM_MAX bytes are the ROM block,
  * which the host loads as firmware.bin, and the MEM_RAM_MAX bytes at
  * MEM_RAM are the RAM block. MEM_MAX is the cache's window, a power of
- * two, and the soft CPU's alone: the two blocks can grow in it. The
- * Pocket's stage_map_gate.py checks these against link.ld and the
- * hardware. */
+ * two, and the soft CPU's alone: the two blocks can grow in it.
+ * host/fpga/gen/mem_map_gate.py checks these against link.ld and the
+ * hardware. A host's sw/bridge.h places its own windows at STAGE plus
+ * their bridge addresses. */
 #define MEM_MAX 0x00080000u
 #define MEM_ROM_MAX 0x00040000u
 #define MEM_RAM 0x00040000u

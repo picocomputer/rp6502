@@ -1,31 +1,8 @@
-rp6502_add_test(apf
+# sw/apf.c into the real HID drivers, with the Pocket's machine.h.
+include(${RP6502_ROOT}/tests/host/fpga/hid.cmake)
+rp6502_fpga_hid_test(apf
     SOURCES test_apf.c
-        ${RP6502_SRC}/core/hid/hid.c
-        ${RP6502_SRC}/core/hid/keyboard.c
-        ${RP6502_SRC}/core/hid/key.c
-        ${RP6502_SRC}/core/hid/layout.c
-        ${RP6502_SRC}/core/hid/keymap.c
-        ${RP6502_SRC}/core/hid/hostkey.c
-        ${RP6502_SRC}/core/sys/event.c
-        ${RP6502_SRC}/core/sys/event_pointer.c
-        ${RP6502_SRC}/core/sys/event_pads.c
-        ${RP6502_SRC}/core/hid/typed.c
-        ${RP6502_SRC}/core/hid/vtkey.c
-        ${RP6502_SRC}/core/sys/div64.c
-        ${RP6502_SRC}/core/sys/ring.c
-        ${RP6502_SRC}/core/hid/mouse.c
-        ${RP6502_SRC}/core/hid/gamepad.c
-        ${RP6502_SRC}/core/hid/tablet.c
-        ${RP6502_SRC}/core/str/unicode.c
-        ${RP6502_SRC}/core/str/str.c
-        ${RP6502_SRC}/core/sys/config.c
-        ${RP6502_SRC}/core/sys/timer.c
-        ${RP6502_GEN}/layout_db.c ${RP6502_GEN}/unicode_oem.c
-        ${RP6502_ROOT}/tests/host/fpga/hid_host.c
-    INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_SRC}
-        ${RP6502_GEN}
-    DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN RP6502_EXFAT=0)
-add_dependencies(test_apf rp6502_gen_c)
+    HOST pocket)
 
 rp6502_add_test(pproc
     SOURCES test_pproc.c
@@ -160,13 +137,10 @@ add_test(NAME stage_map
         --mmio ${RP6502_SRC}/host/fpga/sw/mmio.h
         --mmio ${RP6502_SRC}/host/pocket/sw/bridge.h
         --bench ${RP6502_ROOT}/tests/bench/tb_stage.h
-        --mem ${RP6502_SRC}/core/riscv/mem_pkg.sv
         --sst ${RP6502_POCKET_CORE}/pocket_sst.sv
         --top ${RP6502_SRC}/host/pocket/core/core_top.sv
         --core ${RP6502_POCKET_CORE}/pocket_core.sv
-        --stage ${RP6502_FPGA_CORE}/fpga_stage.sv
         --bridge ${RP6502_POCKET_CORE}/pocket_bridge.sv
-        --link ${RP6502_SRC}/host/fpga/sw/link.ld
         --version ${RP6502_SRC}/host/pocket/gen/version.py)
 set_tests_properties(stage_map PROPERTIES LABELS "gate;host.pocket")
 
@@ -182,13 +156,13 @@ if(RP6502_HAVE_APF_RTL)
         --rtl-dir ${RP6502_FPGA_CORE}
         --rtl-dir ${RP6502_VENDOR}/hazard3/hdl
         --rtl-dir ${RP6502_VENDOR}/openfpga/src/fpga)
-    add_test(NAME sdc_filters
+    add_test(NAME sdc_filters_pocket
         COMMAND ${RP6502_PYTHON}
             ${RP6502_SRC}/host/fpga/gen/sdc_gate.py
             --sdc ${RP6502_RTL_SDC}
             --sdc ${RP6502_SRC}/host/pocket/quartus/pocket.sdc
             ${SDC_GATE_RTL})
-    set_tests_properties(sdc_filters PROPERTIES LABELS "gate;host.pocket")
+    set_tests_properties(sdc_filters_pocket PROPERTIES LABELS "gate;host.pocket")
 else()
     message(WARNING "openfpga template absent -- timing constraint gate skipped.")
 endif()

@@ -6,58 +6,74 @@
  * The backing of SAVE:'s block device (osal/fat/sav.h) in a browser: the
  * sectors of the page's one ROM's .sav, which page.js keeps in RAM and, with
  * the page's db setting, in IndexedDB, one record a sector. A sector that is
- * not there reads as zeros, so a freed one is dropped. The page holds its
- * database under a lock, so no second player has the volume while this one
- * does. See page.js.
+ * not there reads as zeros, so the sectors the volume frees are dropped.
+ * With db, the page starts the machine only once it has
+ * read the database whole under a lock that keeps other players off it, so
+ * the database is there to take a new .sav, and no other player has the
+ * volume while this one does. The page plays one ROM, so the path names
+ * nothing here. See page.js.
  */
 
+#include "osal/fat/sav.h"
 #include "osal/fat/save.h"
 #include <emscripten.h>
 
 /* The sectors held, up to the last one. */
-EM_JS(uint32_t, sav_js_sectors, (void), { return Module.rp6502.sav.sectors(); });
+EM_JS(uint32_t, sav_js_sectors, (void), { return Module.rp6502.sav.top; });
 EM_JS(void, sav_js_read, (uint32_t off, void *buf, uint32_t len),
       { Module.rp6502.sav.read(off, buf, len); });
 /* 0 once a store has failed. */
 EM_JS(int, sav_js_write, (uint32_t off, const void *buf, uint32_t len),
       { return Module.rp6502.sav.write(off, buf, len); });
-EM_JS(int, sav_js_ok, (void), { return Module.rp6502.sav.ok(); });
-EM_JS(void, sav_js_trim, (uint32_t first, uint32_t last),
-      { Module.rp6502.sav.trim(first, last); });
-EM_JS(void, sav_js_flush, (void), { Module.rp6502.sav.flush(); });
+/* A sav_kept_t: 0 kept, 1 still being stored, 2 lost. */
+EM_JS(int, sav_js_kept, (void), { return Module.rp6502.sav.kept(); });
+EM_JS(void, sav_js_truncate, (uint32_t sectors),
+      { Module.rp6502.sav.truncate(sectors); });
+EM_JS(void, sav_js_drop, (uint32_t first, uint32_t count),
+      { Module.rp6502.sav.drop(first, count); });
+EM_JS(void, sav_js_template, (uint32_t lba, const void *data, uint32_t len),
+      { Module.rp6502.template(lba, HEAPU8.slice(data, data + len)); });
 
-/* The page plays one ROM, and its sectors are that ROM's .sav. */
-bool sav_back_attach(const char *rom)
+/* What the page's half of a player (page.js) asks of this module, which it
+ * runs too, with no machine. */
+
+/* The empty volume, sector by sector through sav_js_template, which the
+ * page downloads as the .sav before the program has written to SAVE:. */
+EMSCRIPTEN_KEEPALIVE void sav_web_template(void)
 {
-    (void)rom;
-    return true;
+    for (uint8_t i = 0; i < sav_template_count; i++)
+        sav_js_template(sav_template[i].lba, sav_template[i].data, sav_template[i].len);
 }
 
-void sav_back_detach(void)
+/* The name of rom's .sav, which the page gives a downloaded one, by the
+ * rule that names every .sav. Empty for a name the rule refuses. page.js
+ * passes and reads the strings with these helpers. */
+EM_JS_DEPS(sav_web, "$withStackSave,$stringToUTF8OnStack,$UTF8ToString");
+EMSCRIPTEN_KEEPALIVE const char *sav_web_name(const char *rom)
 {
+    static char name[SAVE_FILE_MAX];
+    return save_file_in(name, sizeof name, "", rom) ? name : "";
 }
 
 /* The page's lock has kept other players off the sectors since before the
- * machine started. */
-sav_back_t sav_back_open(void)
+ * machine started, and a create has nothing to make. */
+sav_back_t sav_back_open(const char *path, bool create, uint32_t *size)
 {
-    return sav_js_sectors() ? SAV_BACK_OPEN : SAV_BACK_ABSENT;
+    (void)path;
+    uint32_t sectors = sav_js_sectors();
+    if (!sectors && !create)
+        return SAV_BACK_ABSENT;
+    if (sectors && create)
+        return SAV_BACK_HELD;
+    *size = sectors * SAV_SECTOR_SIZE;
+    return SAV_BACK_OPEN;
 }
 
-bool sav_back_create(void)
+/* The page started the machine only with somewhere to keep the sectors. */
+sav_back_t sav_back_creatable(const char *path)
 {
-    return true;
-}
-
-/* A template that did not go in failed with a store, which no removal
- * mends. */
-void sav_back_remove(void)
-{
-}
-
-int32_t sav_back_size(void)
-{
-    return (int32_t)(sav_js_sectors() * SAV_SECTOR_SIZE);
+    (void)path;
+    return SAV_BACK_ABSENT;
 }
 
 bool sav_back_read(uint32_t off, void *buf, uint32_t len)
@@ -73,15 +89,39 @@ bool sav_back_write(uint32_t off, const void *buf, uint32_t len)
     return sav_js_write(off, buf, len) != 0;
 }
 
-/* The page stores what changed after each script that changed it; a sync
- * stores it at once. */
+/* The page stores what changed once the script that changed it is done, in
+ * the background, so a sync has started it already, and sav_back_kept says
+ * when it is done. */
 bool sav_back_sync(void)
 {
-    sav_js_flush();
-    return sav_js_ok() != 0;
+    return sav_js_kept() != SAV_LOST;
 }
 
-void sav_back_trim(LBA_t first, LBA_t last)
+sav_kept_t sav_back_kept(void)
 {
-    sav_js_trim((uint32_t)first, (uint32_t)last);
+    return (sav_kept_t)sav_js_kept();
+}
+
+bool sav_back_truncate(uint32_t size)
+{
+    sav_js_truncate((size + SAV_SECTOR_SIZE - 1) / SAV_SECTOR_SIZE);
+    return true;
+}
+
+/* The sectors the volume freed leave the page's store, as those past its
+ * end do. */
+void sav_back_drop(uint32_t off, uint32_t len)
+{
+    sav_js_drop(off / SAV_SECTOR_SIZE, len / SAV_SECTOR_SIZE);
+}
+
+void sav_back_close(void)
+{
+}
+
+/* A first write that did not all go in failed with a store, and the sectors
+ * it left are dropped. */
+void sav_back_remove(void)
+{
+    sav_js_truncate(0);
 }

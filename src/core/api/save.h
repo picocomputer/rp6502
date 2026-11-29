@@ -7,13 +7,15 @@
 #ifndef _CORE_API_SAVE_H_
 #define _CORE_API_SAVE_H_
 
-/* SAVE: as one flat folder of saves, which the Pico, the Pocket and the
- * MiSTer still have. The desktop emulators, the web build and the libretro
- * core have SAVE: as a FatFs volume instead (osal/fat/save.h), and these machines will move
- * to it too. The name rules are the same on every machine that has this
- * folder, so a name that opens on one opens on all of them. fs_save_open in
- * each host opens the file for a name, and the filesystem row's functions
- * (SAVE_DRIVER below) handle every call after the open. */
+/* SAVE: as one flat folder of saves, which the Pocket has. The MiSTer
+ * names this row too, but its fs_save_open fails every open with ENODEV,
+ * as on a drive the machine lacks, so it has no working SAVE: yet. The
+ * Pico, the desktop emulators, the web build and the libretro core have
+ * SAVE: as a FatFs volume instead (osal/fat/save.h). The name rules are
+ * the same on every machine that has this folder, so a name that opens on
+ * one opens on all of them. fs_save_open in each host opens the file for
+ * a name, and the filesystem row's functions (SAVE_DRIVER below) handle
+ * every call after the open. */
 
 #include "core/api/api.h"
 #include "osal/fs.h"
@@ -29,14 +31,10 @@ bool save_std_handles(const char *path);
  * fails with API_EINVAL. */
 int save_std_open(const char *path, uint8_t flags, api_errno *err);
 
-/* fs_save_open opens name in the SAVE: folder, which a CHDIR by the program
- * does not move. save_std_open has already checked name against the rules
- * above. The descriptor is one the fs_std_ functions accept. On the Pico,
- * whose folder is the working directory, the monitor calls fs_save_start
- * each time a program starts to set it; the Pocket's and the MiSTer's
- * folder is fixed. */
+/* fs_save_open opens name in the SAVE: folder, which is fixed. save_std_open
+ * has already checked name against the rules above. The descriptor is one
+ * the fs_std_ functions accept. */
 int fs_save_open(const char *name, uint8_t flags, api_errno *err);
-void fs_save_start(void);
 
 #define SAVE_DRIVER DRIVER(          \
     STD(.handles = save_std_handles, \

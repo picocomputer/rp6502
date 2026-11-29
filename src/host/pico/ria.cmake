@@ -69,7 +69,10 @@ set(RIA_RAM_SOURCES
     ${RP6502_ROOT}/src/host/pico/ria/usb/msc.c
     ${RP6502_ROOT}/src/host/pico/ria/usb/usb.c
     ${RP6502_ROOT}/src/osal/fat/fs.c
+    ${RP6502_ROOT}/src/osal/fat/sav.c
+    ${RP6502_ROOT}/src/osal/fat/save.c
     ${RP6502_ROOT}/src/osal/pico/fs.c
+    ${RP6502_ROOT}/src/osal/pico/sav.c
     ${RP6502_ROOT}/src/core/api/std.c
     ${RP6502_ROOT}/src/core/com/console.c
     ${RP6502_ROOT}/src/core/com/tty.c
@@ -241,7 +244,6 @@ target_sources(${RIA_TARGET} PRIVATE
     ${RP6502_ROOT}/src/core/api/attr.c
     ${RP6502_ROOT}/src/core/api/dir.c
     ${RP6502_ROOT}/src/core/api/ops.c
-    ${RP6502_ROOT}/src/core/api/save.c
     ${RP6502_ROOT}/src/core/api/xreg0.c
     ${RP6502_ROOT}/src/core/rom/alias.c
     ${RP6502_ROOT}/src/core/rom/asset.c

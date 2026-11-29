@@ -16,6 +16,7 @@
 #include "ria/usb/usb.h"
 #include "fatfs/ff.h"
 #include "fatfs/diskio.h"
+#include "osal/fat/sav.h"
 #include "core/sys/debug_log.h"
 #include "core/tim/tim.h"
 #include <stdio.h>
@@ -65,8 +66,10 @@ static_assert((int)MSC_STATUS_PHASE_ERROR == (int)MSC_CSW_STATUS_PHASE_ERROR);
 // during active I/O.
 #define MSC_DISK_STATUS_TIMEOUT_MS 250
 
-// USB drives are volumes 0 to 9 of FatFs, MSC0: to MSC9:.
+// USB drives are volumes 0 to 9 of FatFs, MSC0: to MSC9:. Volume 10 is SAVE:,
+// the running program's .sav (osal/fat/sav.h), which only its name reaches.
 #define MSC_VOLUMES 10
+#define MSC_SAVE_PDRV MSC_VOLUMES
 
 // Validate essential settings from ffconf.h
 static_assert(sizeof(TCHAR) == sizeof(char));
@@ -82,10 +85,9 @@ static_assert(FF_SFN_BUF == 12);
 static_assert(FF_FS_RPATH == 2);
 static_assert(FF_MULTI_PARTITION == 0);
 static_assert(FF_USE_MKFS == 1);
-static_assert(FF_FS_LOCK == 8 + 1 + 8 + 1);
 static_assert(FF_FS_NORTC == 0);
 static_assert(FF_USE_TRIM == 1);
-static_assert(FF_VOLUMES == MSC_VOLUMES);
+static_assert(FF_VOLUMES == MSC_VOLUMES + 1);
 static_assert(FF_STR_VOLUME_ID == 1);
 #ifdef FF_VOLUME_STRS
 #error FF_VOLUME_STRS must not be defined
@@ -102,10 +104,11 @@ const char VolumeStrMSC6[] = "MSC6";
 const char VolumeStrMSC7[] = "MSC7";
 const char VolumeStrMSC8[] = "MSC8";
 const char VolumeStrMSC9[] = "MSC9";
+const char VolumeStrSAVE[] = "SAVE";
 const char *VolumeStr[FF_VOLUMES] = {
     VolumeStrMSC0, VolumeStrMSC1, VolumeStrMSC2, VolumeStrMSC3,
     VolumeStrMSC4, VolumeStrMSC5, VolumeStrMSC6, VolumeStrMSC7,
-    VolumeStrMSC8, VolumeStrMSC9};
+    VolumeStrMSC8, VolumeStrMSC9, VolumeStrSAVE};
 
 // Build a FatFS volume path like "MSC0:" for volume.
 static void msc_vol_path(TCHAR buf[6], uint8_t vol)
@@ -1597,6 +1600,8 @@ static void msc_check_medium(uint8_t vol)
 
 DSTATUS disk_status(BYTE pdrv)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_status();
     // We only support partition 0. One vol per physical drive.
     uint8_t vol = pdrv;
     if (msc_pdrv[vol].status == msc_volume_mounted)
@@ -1611,6 +1616,8 @@ DSTATUS disk_status(BYTE pdrv)
 
 DSTATUS HOST_IN_FLASH_FUNC disk_initialize(BYTE pdrv)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_initialize();
     uint8_t vol = pdrv;
     MSC_LOG_VOL(vol, DEBUG, "disk_initialize, status=%d", msc_pdrv[vol].status);
 
@@ -1705,6 +1712,8 @@ static DRESULT msc_status_to_dresult(uint8_t vol, msc_status_t status)
 
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_read(buff, sector, count);
     uint8_t vol = pdrv;
     uint32_t const block_size = msc_pdrv[vol].block_size;
     uint8_t const dev_addr = msc_pdrv[vol].dev_addr;
@@ -1736,6 +1745,8 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_write(buff, sector, count);
     uint8_t vol = pdrv;
     if (msc_pdrv[vol].write_prot)
         return RES_WRPRT;
@@ -1772,6 +1783,8 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
 
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_ioctl(cmd, buff);
     uint8_t vol = pdrv;
     switch (cmd)
     {

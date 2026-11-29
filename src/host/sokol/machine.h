@@ -15,6 +15,12 @@
 #define HOST_REGISTER_RAM(name) name
 
 #define HID_MAX_SLOTS 16
+/* The host's own drive, FS: or the Windows letters, beside SAVE:. The web
+ * and libretro builds are this machine with no drive of the host's, and set
+ * it to 0 before they include this file (drivers.h). */
+#ifndef RP6502_HOST_DRIVE
+#define RP6502_HOST_DRIVE 1
+#endif
 /* A program that ends returns the machine to its monitor. */
 #define RP6502_HAS_MONITOR 0
 /* This machine makes savestates: its stdio rows keep their STD_SST parts,

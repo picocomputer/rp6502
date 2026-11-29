@@ -9,6 +9,7 @@
 
 #include "core/api/std.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define FS_RD 0x01
@@ -63,6 +64,11 @@ bool fs_rom_remove(const char *name, api_errno *err);
  * same descriptor space. */
 char *fs_host_realpath(const char *host);
 int fs_rom_open_host(const char *host, api_errno *err);
+
+/* The absolute host path of path, a drive path on the host's own drive,
+ * absolute or relative to its working directory, into buf of size bytes.
+ * False when the host cannot name it or it does not fit. */
+bool fs_host_path(const char *path, char *buf, size_t size);
 
 #define FS_DRIVER DRIVER(            \
     STD(.handles = fs_std_handles,   \

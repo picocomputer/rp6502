@@ -2,17 +2,18 @@
  * Copyright (c) 2026 Rumbledethumps
  *
  * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * rom_deposit for core/rom/rom.c's loader: the 6502's RAM, XRAM and the
+ * RIA's vector registers through the machine's windows.
  */
 
-#include "osal/fs.h"
 #include "mmio.h"
-#include "rom.h"
 #include "core/rom/rom.h"
-#include "core/sys/buf1k.h"
 
-#include <stdio.h>
-
-static void rom_deposit(const rom_record_t *rec, const uint8_t *buf)
+/* $FF00-$FFF9 is the RIA's and dropped, as a 6502 write there would be.
+ * The $FFFA-$FFFF vectors go to the RAM and to the registers the RIA
+ * answers a read of that window from. */
+void rom_deposit(const rom_record_t *rec, const uint8_t *buf)
 {
     for (uint32_t i = 0; i < rec->len; i++)
     {
@@ -25,42 +26,4 @@ static void rom_deposit(const rom_record_t *rec, const uint8_t *buf)
         if (a >= 0xFFFA && a <= 0xFFFF)
             REGS_WIN[a & 0x1F] = b;
     }
-}
-
-bool rom_load_fd(int fd)
-{
-    api_errno err;
-    rom_pump_t pump;
-    if (!rom_pump_open_fd(&pump, fd, &err))
-        return false;
-    rom_record_t rec;
-    rom_pump_result r;
-    while ((r = rom_pump_next(&pump, &rec, &err)) != ROM_PUMP_EOF)
-    {
-        if (r == ROM_PUMP_SKIP)
-            continue;
-        if (r == ROM_PUMP_ERROR)
-        {
-            rom_pump_close(&pump);
-            return false;
-        }
-        rom_deposit(&rec, buf1k);
-    }
-    if (!rom_pump_complete(&pump))
-    {
-        rom_pump_close(&pump);
-        return false;
-    }
-    rom_asset_adopt(pump.fd, pump.assets_start);
-    return true;
-}
-
-bool rom_load(const char *path)
-{
-    rom_assets_reset();
-    api_errno err;
-    int fd = fs_rom_open(path, FS_RD, &err);
-    if (fd < 0)
-        return false;
-    return rom_load_fd(fd);
 }

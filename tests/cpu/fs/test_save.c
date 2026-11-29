@@ -6,12 +6,13 @@
 
 /* SAVE:, the FatFs volume in the running program's .sav (osal/fat/save.h),
  * on a machine that boots a ROM copied into a folder of its own: the .sav is
- * beside it, made by the program's first use of SAVE: and not before, and
+ * beside it, made by the program's first write to SAVE: and not before, and
  * SAVE: is there only while the program runs. A .sav that is there and
- * cannot be the volume stops the program's start, with the reason on the
+ * cannot be the volume stops the program's launch, with the reason on the
  * console. The machine is the host's build, so this runs on the desktop
  * emulators, where FS: or the letters are the boot drive, and in the
- * libretro core, where SAVE: is the only drive. */
+ * libretro core, where SAVE: is the only drive, and a launch with no .sav
+ * checks that one could be made. */
 
 #include "core/api/arg.h"
 #include "core/api/dir.h"
@@ -40,6 +41,8 @@
 #define unlink _unlink
 #define S_READ_ONLY _S_IREAD
 #define S_WRITABLE (_S_IREAD | _S_IWRITE)
+#define getcwd _getcwd
+#define chdir _chdir
 #else
 #include <fcntl.h>
 #include <sys/file.h>
@@ -56,9 +59,11 @@
 
 static char g_dir[TEST_PATH_MAX]; /* the ROM's folder, a host path */
 
+/* A path too long for out is no path, which no host call finds. */
 static void host_join(char *out, size_t sz, const char *name)
 {
-    snprintf(out, sz, "%s/%s", g_dir, name);
+    if (snprintf(out, sz, "%s/%s", g_dir, name) >= (int)sz)
+        out[0] = 0;
 }
 
 static bool host_copy(const char *from, const char *to)
@@ -106,6 +111,7 @@ static bool on_save(void)
  * The host's own drive, where there is one, is in that folder too. */
 static bool fresh(void)
 {
+    tb_set_save_file(NULL);
     if (!host_make_tmpdir(g_dir, sizeof g_dir))
         return false;
     char rom[TEST_PATH_MAX];
@@ -142,10 +148,10 @@ static void cwd(char *buf, size_t sz)
         buf[0] = 0;
 }
 
-/* A program that never uses SAVE: leaves no .sav. The first use makes
- * it, even one that only reads, and SAVE: is then an empty volume, freshly
- * formatted. */
-UTEST(save, the_first_use_makes_the_sav)
+/* A program that never writes to SAVE: leaves no .sav, though it may look:
+ * until the first write SAVE: is an empty volume, freshly formatted. The
+ * first write makes the .sav. */
+UTEST(save, the_first_write_makes_the_sav)
 {
     ASSERT_TRUE(fresh());
     stop();
@@ -153,7 +159,6 @@ UTEST(save, the_first_use_makes_the_sav)
 
     ASSERT_TRUE(boot());
     ASSERT_EQ(call_path(dir_api_opendir, "SAVE:/"), 0);
-    ASSERT_TRUE(host_size("Game.sav") > 0);
     dsys_des(0);
     dir_api_readdir();
     ASSERT_EQ(dsys_ax(), 0);
@@ -165,11 +170,21 @@ UTEST(save, the_first_use_makes_the_sav)
 
     ASSERT_EQ(call_path(dir_api_stat, "SAVE:/x"), -1);
     ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENOENT));
+    ASSERT_TRUE(ssys_open("SAVE:/x", O_RD) < 0);
+    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENOENT));
     ASSERT_EQ(call_path(dir_api_getfree, "SAVE:"), 0);
     uint32_t fre, tot;
     dsys_getfree(&fre, &tot);
     ASSERT_EQ(fre, tot);
     ASSERT_TRUE(tot > 120000); /* 64 MB, less the FATs and the root */
+    ASSERT_EQ(call_path(dir_api_chdir, "SAVE:/"), 0);
+    char here[API_PATH_MAX + 1];
+    cwd(here, sizeof here);
+    ASSERT_STREQ(here, "SAVE:/");
+    ASSERT_EQ(host_size("Game.sav"), -1);
+
+    ASSERT_EQ(call_path(dir_api_mkdir, "SAVE:/a"), 0);
+    ASSERT_TRUE(host_size("Game.sav") > 0);
 }
 
 /* Folders work as on any drive, an unqualified path is on the current one,
@@ -281,6 +296,7 @@ UTEST(save, save_is_gone_once_the_program_stops)
     ssys_close(f);
 }
 
+#if RP6502_HAS_EXEC
 /* An exec as the 6502 asks for one: the program stops, and the load comes
  * after, with the drives as the program left them. */
 static void exec(const char *path)
@@ -292,6 +308,7 @@ static void exec(const char *path)
     proc_exec_task();
     sys_commit();
 }
+#endif
 
 /* An EXEC as the 6502 makes it, with path alone in its argv. */
 static int16_t api_exec(const char *path)
@@ -306,10 +323,11 @@ static int16_t api_exec(const char *path)
 }
 
 /* No program runs from SAVE:. An exec with a SAVE: file open is refused
- * with EBUSY, as before, and one whose path routes to SAVE: with EACCES, a
- * relative one too while the working directory is there, even when the
- * host's own drive has a ROM by that name. The program that asked keeps
- * running with its arguments. A game player has no exec at all. */
+ * with EBUSY, which comes first, and one whose path routes to SAVE: with
+ * EACCES, a relative one too while the working directory is there, even
+ * when the host's own drive has a ROM by that name. The program that asked
+ * keeps running with its arguments. A game player has no exec at all:
+ * ENOSYS. */
 UTEST(save, no_program_runs_from_save)
 {
     ASSERT_TRUE(fresh());
@@ -320,19 +338,18 @@ UTEST(save, no_program_runs_from_save)
     cwd(was, sizeof was);
     /* A working directory on a UNC share has no drive name to go back to. */
     bool has_own = !on_save() && strchr(was, ':');
-#if defined(RP6502_HAS_EXEC) && !RP6502_HAS_EXEC
-    const api_errno refused = API_ENOSYS;
+#if RP6502_HAS_EXEC
+    const api_errno busy = API_EBUSY, refused = API_EACCES;
 #else
-    const api_errno refused = API_EACCES;
+    const api_errno busy = API_ENOSYS, refused = API_ENOSYS;
 #endif
 
     int f = ssys_open("SAVE:/next.rp6502", O_WR | O_CREAT_);
     ASSERT_TRUE(f >= 0);
     ASSERT_TRUE(std_exec_refused());
-#if defined(RP6502_HAS_EXEC) && !RP6502_HAS_EXEC
     ASSERT_EQ(api_exec("SAVE:/next.rp6502"), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENOSYS));
-#endif
+    ASSERT_EQ(ssys_errno(), api_platform_errno(busy));
+    ASSERT_TRUE(sys_running());
     ASSERT_EQ(ssys_close(f), 0);
     ASSERT_FALSE(std_exec_refused());
 
@@ -343,11 +360,12 @@ UTEST(save, no_program_runs_from_save)
     ASSERT_EQ(ssys_errno(), api_platform_errno(refused));
     ASSERT_EQ(api_exec("SAVE:/next.rp6502"), -1);
     ASSERT_EQ(ssys_errno(), api_platform_errno(refused));
-    ASSERT_FALSE(proc_exec_inflight());
     ASSERT_TRUE(sys_running());
     ASSERT_STREQ(arg_index(0), argv0);
     ASSERT_EQ(arg_index(1), NULL);
 
+#if RP6502_HAS_EXEC
+    ASSERT_FALSE(proc_exec_inflight());
     /* From the host's own folder, the same name boots. */
     if (has_own)
     {
@@ -359,12 +377,16 @@ UTEST(save, no_program_runs_from_save)
         ASSERT_STREQ(proc_boot_error(), "");
         ASSERT_TRUE(sys_running());
     }
+#else
+    (void)has_own;
+#endif
 }
 
 /* A ROM installed as a ":name" has its .sav beside the file it was
  * installed from, named after that file and not after the ":name". */
 UTEST(save, an_installed_rom_saves_beside_its_file)
 {
+    tb_set_save_file(NULL);
     ASSERT_TRUE(host_make_tmpdir(g_dir, sizeof g_dir));
 #ifdef _WIN32
     static const char file[] = "Real Game.rp6502", sav[] = "Real Game.sav";
@@ -515,9 +537,10 @@ UTEST(save, a_sav_that_cannot_be_opened_stops_the_start)
 }
 
 /* A .sav that cannot be made, here in a folder that is a file, fails the
- * program's call with ENODEV, as a drive that is not ready does, and the
- * program goes on. */
-UTEST(save, a_sav_that_cannot_be_made_fails_the_call)
+ * program's first write with EIO, and the program goes on, reading SAVE: as
+ * the empty volume it is. Where SAVE: is the only drive, the launch checks
+ * the folder first, and refuses. */
+UTEST(save, a_sav_that_cannot_be_made_fails_the_write)
 {
     ASSERT_TRUE(fresh());
     stop();
@@ -526,21 +549,91 @@ UTEST(save, a_sav_that_cannot_be_made_fails_the_call)
     FILE *w = fopen(plain, "wb");
     ASSERT_TRUE(w != NULL);
     fclose(w);
-    snprintf(named, sizeof named, "%s/x.sav", plain);
-    tb_save_file = named;
-    ASSERT_TRUE(boot());
-    ASSERT_TRUE(ssys_open("SAVE:/t.txt", O_WR | O_CREAT_) < 0);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENODEV));
-    ASSERT_EQ(call_path(dir_api_opendir, "SAVE:/"), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENODEV));
-    ASSERT_EQ(call_path(dir_api_chdir, "SAVE:/"), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENODEV));
+    ASSERT_TRUE(snprintf(named, sizeof named, "%s/x.sav", plain) < (int)sizeof named);
+    tb_set_save_file(named);
+    bool booted = boot();
+    char why[64];
+    snprintf(why, sizeof why, "%s", proc_boot_error());
+    if (std_only_portable())
+    {
+        tb_set_save_file(NULL);
+        ASSERT_FALSE(booted);
+        ASSERT_STREQ(why, "?Save file unreadable\n");
+        return;
+    }
+    ASSERT_TRUE(booted);
+    ASSERT_EQ(call_path(dir_api_opendir, "SAVE:/"), 0);
+    dsys_des(0);
+    dir_api_closedir();
+    ASSERT_EQ(call_path(dir_api_mkdir, "SAVE:/d"), -1);
+    ASSERT_EQ(ssys_errno(), api_platform_errno(API_EIO));
     ASSERT_TRUE(sys_running());
     stop();
-    tb_save_file = NULL;
+    tb_set_save_file(NULL);
 }
 
-#if !defined(RP6502_HAS_EXEC) || RP6502_HAS_EXEC
+/* With no .sav, a machine whose only drive is SAVE: launches only where one
+ * could be made: here a folder that refuses writing, below which the .sav
+ * would be made with the folder it is in. Elsewhere nothing is checked
+ * until the first write. Root can write anything, and Windows tells only by
+ * making a file, so it does not hold there. */
+UTEST(save, a_launch_with_no_sav_checks_the_folder_on_a_save_only_machine)
+{
+#ifdef _WIN32
+    UTEST_SKIP("Windows tells whether a folder takes a file only by making one");
+#else
+    if (geteuid() == 0)
+        UTEST_SKIP("root writes any folder");
+    ASSERT_TRUE(fresh());
+    stop();
+    char ro[TEST_PATH_MAX], named[TEST_PATH_MAX];
+    host_join(ro, sizeof ro, "ro");
+    ASSERT_EQ(mkdir(ro, 0755), 0);
+    ASSERT_TRUE(snprintf(named, sizeof named, "%s/new/x.sav", ro) < (int)sizeof named);
+    tb_set_save_file(named);
+    ASSERT_TRUE(boot());
+    stop();
+    ASSERT_EQ(chmod(ro, 0555), 0);
+    bool booted = boot();
+    char why[64];
+    snprintf(why, sizeof why, "%s", proc_boot_error());
+    stop();
+    ASSERT_EQ(chmod(ro, 0755), 0);
+    tb_set_save_file(NULL);
+    if (std_only_portable())
+    {
+        ASSERT_FALSE(booted);
+        ASSERT_STREQ(why, "?Save file read-only\n");
+    }
+    else
+        ASSERT_TRUE(booted);
+    ASSERT_EQ(host_size("ro/new/x.sav"), -1);
+#endif
+}
+
+/* A relative .sav path is against the host's working directory, as the
+ * create takes it, and a folder in it that is not there yet is made with
+ * the .sav, so a launch takes it, where it is checked too. */
+UTEST(save, a_relative_sav_in_a_folder_still_to_make_launches)
+{
+    ASSERT_TRUE(fresh());
+    stop();
+    char was[TEST_PATH_MAX];
+    ASSERT_TRUE(getcwd(was, sizeof was) != NULL);
+    ASSERT_EQ(chdir(g_dir), 0);
+    tb_set_save_file("new/x.sav");
+    bool booted = boot();
+    int f = booted ? ssys_open("SAVE:/s.txt", O_WR | O_CREAT_) : -1;
+    bool closed = f >= 0 && ssys_close(f) == 0;
+    stop();
+    tb_set_save_file(NULL);
+    ASSERT_EQ(chdir(was), 0);
+    ASSERT_TRUE(booted);
+    ASSERT_TRUE(closed);
+    ASSERT_TRUE(host_size("new/x.sav") > 0);
+}
+
+#if RP6502_HAS_EXEC
 /* An exec of a ROM whose .sav cannot be the volume fails as one of a ROM
  * that cannot load does: the program that asked has stopped, and the
  * reason is on the console. */
@@ -570,13 +663,13 @@ UTEST(save, a_sav_the_host_names_is_the_one)
     stop();
     char named[TEST_PATH_MAX];
     host_join(named, sizeof named, "named.sav");
-    tb_save_file = named;
+    tb_set_save_file(named);
     ASSERT_TRUE(boot());
     int f = ssys_open("SAVE:/s.txt", O_WR | O_CREAT_);
     ASSERT_TRUE(f >= 0);
     ASSERT_EQ(ssys_close(f), 0);
     stop();
-    tb_save_file = NULL;
+    tb_set_save_file(NULL);
     ASSERT_TRUE(host_size("named.sav") > 0);
     ASSERT_EQ(host_size("Game.sav"), -1);
 }
@@ -692,27 +785,20 @@ UTEST(save, a_savestate_refuses_a_sav_that_cannot_be_mounted)
     fclose(w);
     const char *why = sst_load(g_state, sst_size(), 0);
     ASSERT_TRUE(why != NULL);
-    ASSERT_STREQ(why, "SAVE: Save file invalid");
+    ASSERT_STREQ(why, "SAVE: save file invalid");
     free(g_state);
     g_state = NULL;
 }
 
-/* A load is a start, so with no .sav open, one made since the state was
- * taken is checked as a start checks it. With none, the load makes none. */
-UTEST(save, a_savestate_load_checks_a_sav_made_since)
+/* A load of the running program's own state keeps its SAVE:, and with no
+ * .sav makes none. */
+UTEST(save, a_savestate_load_makes_no_sav)
 {
     ASSERT_TRUE(fresh());
     ASSERT_TRUE(take_state(0));
     ASSERT_TRUE(sst_load(g_state, sst_size(), 0) == NULL);
+    ASSERT_TRUE(sst_load(g_state, sst_size(), SST_SHARED) == NULL);
     ASSERT_EQ(host_size("Game.sav"), -1);
-    char path[TEST_PATH_MAX];
-    host_join(path, sizeof path, "Game.sav");
-    FILE *w = fopen(path, "wb");
-    ASSERT_TRUE(w != NULL);
-    fclose(w);
-    const char *why = sst_load(g_state, sst_size(), 0);
-    ASSERT_TRUE(why != NULL);
-    ASSERT_STREQ(why, "SAVE: Save file invalid");
     free(g_state);
     g_state = NULL;
 }

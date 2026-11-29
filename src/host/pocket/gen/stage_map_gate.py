@@ -8,9 +8,11 @@ import json
 import re
 from pathlib import Path
 
-# This is STAGE in host/fpga/sw/mmio.h, the soft CPU's address for bridge
-# address 0 of the staging store.
-STAGE_BASE = 0x60000000
+# The Pocket's layout of its SDRAM above the soft CPU's memory, checked
+# against data.json, sw/bridge.h, the bench and the Pocket's RTL. The soft
+# CPU's memory itself, which every FPGA host shares, is
+# host/fpga/gen/mem_map_gate.py's. The firmware reaches each region at
+# mmio.h's STAGE plus its bridge address, as sw/bridge.h defines them.
 
 FILE_SLOT_FIRST = 1
 FILE_SLOT_COUNT = 8
@@ -55,13 +57,10 @@ def main() -> int:
     ap.add_argument("--mmio", action="append", required=True,
                     help="a firmware header of defines; give each one")
     ap.add_argument("--bench")
-    ap.add_argument("--mem", help="package holding the soft CPU's memory")
     ap.add_argument("--sst")
     ap.add_argument("--top")
     ap.add_argument("--core")
-    ap.add_argument("--stage", help="fpga_stage.sv")
     ap.add_argument("--bridge")
-    ap.add_argument("--link")
     ap.add_argument("--version", help="gen/version.py")
     a = ap.parse_args()
 
@@ -92,17 +91,8 @@ def main() -> int:
     want("ROM slot's end", mm["ROM_BRIDGE"] + mm["ROM_MAX"], SDRAM_BYTES)
 
     # The bottom 2 MB, in order. The soft CPU's memory is first, MEM_MAX
-    # bytes at MEM_BRIDGE, 0: the cache's window, a power of two at a
-    # multiple of its size, with the ROM block at its start, the RAM block
-    # after it, and nothing else in it.
+    # bytes at MEM_BRIDGE, 0, as on every FPGA host.
     want("memory base", mm["MEM_BRIDGE"], 0)
-    want("RAM block base", mm["MEM_RAM"], mm["MEM_ROM_MAX"])
-    if mm["MEM_RAM"] + mm["MEM_RAM_MAX"] > mm["MEM_MAX"]:
-        bad.append("the RAM block runs off the cache's window")
-    if mm["MEM_MAX"] & (mm["MEM_MAX"] - 1) or \
-            mm["MEM_BRIDGE"] % mm["MEM_MAX"]:
-        bad.append("the cache's window is not a power of two at a "
-                   "multiple of its size")
     fw = [i for i, s in ds.items() if s.get("filename") == FIRMWARE_FILE]
     if len(fw) != 1:
         bad.append(f"data.json has {len(fw)} {FIRMWARE_FILE} slots")
@@ -116,8 +106,6 @@ def main() -> int:
                        "leaves reset")
     want("first file window", addr(FILE_SLOT_FIRST),
          mm["MEM_BRIDGE"] + mm["MEM_MAX"])
-    want("first file window in the staging store",
-         mm["SLOT_WIN_BASE"], STAGE_BASE + mm["SLOT_WIN_BRIDGE"])
     want("first file window's bridge address",
          mm["SLOT_WIN_BRIDGE"], addr(FILE_SLOT_FIRST))
     files_end = addr(FILE_SLOT_FIRST) + FILE_SLOT_COUNT * mm["SLOT_WIN_SIZE"]
@@ -126,8 +114,6 @@ def main() -> int:
          mm["GETFILE_BRIDGE"] + mm["GETFILE_MAX"])
     want("savestate window's end",
          mm["SST_BLOB_BRIDGE"] + mm["SST_BLOB_MAX"], mm["ROM_BRIDGE"])
-    want("savestate window in the staging store",
-         mm["SST_BLOB"], STAGE_BASE + mm["SST_BLOB_BRIDGE"])
 
     for d in range(FILE_SLOT_COUNT):
         base = addr(FILE_SLOT_FIRST) + d * mm["SLOT_WIN_SIZE"]
@@ -140,9 +126,6 @@ def main() -> int:
     for slot_id in sorted(set(ds) - known):
         bad.append(f"slot {slot_id} ({ds[slot_id]['name']}) is not the ROM, "
                    "a file slot or the firmware")
-
-    want("Get File scratch window",
-         mm["GETFILE_WIN"], STAGE_BASE + mm["GETFILE_BRIDGE"])
 
     # Every region of the SDRAM, each slot at the most it can hold. No two
     # may share a byte and none may run off the chip.
@@ -231,41 +214,10 @@ def main() -> int:
         else:
             want("fpga_sdram's SDRAM", 2 << (15 + int(m.group(1))),
                  SDRAM_BYTES)
-    # The soft CPU's memory is at SDRAM 0, so the cache's line address
-    # goes to the SDRAM zero-extended.
-    if a.stage:
-        stage = Path(a.stage).read_text(encoding="utf-8")
-        if not re.search(r"fpga_stage_line_addr = \{\{\(AW-1-MEM_AW\)"
-                         r"\{1'b0\}\}, line_addr\};", stage):
-            bad.append("fpga_stage does not zero-extend the cache's line "
-                       "address")
     if a.bridge:
         want_sv(a.bridge, r"parameter logic \[31:0\] MEM_BYTES",
                 "pocket_bridge's ROM and RAM blocks",
                 mm["MEM_RAM"] + mm["MEM_RAM_MAX"])
-    pkg = {}
-    if a.mem:
-        pkg = dict(re.findall(r"localparam int (\w+) = (\d+);",
-                              Path(a.mem).read_text(encoding="utf-8")))
-        for name, size in (("MEM_WORDS", "MEM_MAX"),
-                           ("ROM_WORDS", "MEM_ROM_MAX")):
-            if name not in pkg:
-                bad.append(f"the memory package has no {name}")
-            else:
-                want(f"package {name}", int(pkg[name]) * 4, mm[size])
-    if a.link:
-        link = Path(a.link).read_text(encoding="utf-8")
-        for name, flags, base, size in (("ROM", "rx", 0, "MEM_ROM_MAX"),
-                                        ("RAM", "rw", mm["MEM_RAM"],
-                                         "MEM_RAM_MAX")):
-            m = re.search(rf"{name} \({flags}\) : ORIGIN = (0x[0-9A-Fa-f]+), "
-                          r"LENGTH = (\d+)K", link)
-            if not m:
-                bad.append(f"link.ld has no {name} region")
-            else:
-                want(f"linked {name} base", int(m.group(1), 16), base)
-                want(f"linked {name} size", int(m.group(2)) * 1024, mm[size])
-
     # pocket_sst's defaults are the window tb_psst.sv tests.
     if a.sst:
         want_sv(a.sst, r"parameter logic \[31:0\] BLOB_BASE",

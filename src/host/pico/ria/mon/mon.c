@@ -18,8 +18,6 @@
 #include "ria/mon/status.h"
 #include "ria/mon/uf2.h"
 #include "ria-w/net/cyw.h"
-#include "osal/fs.h"
-#include "core/api/save.h"
 #include "core/com/rln.h"
 #include "core/str/str.h"
 #include "core/com/com.h"
@@ -88,11 +86,12 @@ static void HOST_IN_FLASH_FUNC mon_reboot(const char *args)
     watchdog_reboot(0, 0, 0);
 }
 
+/* The 6502 starts again on what RAM holds, with no program named, so with
+ * no SAVE: (osal/fat/save.h), which only a program's launch mounts. */
 static void HOST_IN_FLASH_FUNC mon_reset(const char *args)
 {
     (void)args;
     arg_clear();
-    fs_save_start();
     sys_run();
 }
 

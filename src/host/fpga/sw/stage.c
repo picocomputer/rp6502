@@ -39,44 +39,55 @@ static struct
     X(SKIP, stage_rom, "opened again by the ASSET row's reopen")
 SST_TABLE(stage, STAGE_SST)
 
-void stage_rom_open(uint32_t len)
+int stage_rom_adopt(uint32_t len, api_errno *err)
 {
+    if (!len || len > ROM_MAX)
+    {
+        *err = len ? API_ENOMEM : API_ENOENT;
+        return -1;
+    }
     assert(!stage_rom.used);
     stage_rom.used = true;
     stage_rom.len = len;
     stage_rom.pos = 0;
+    return STAGE_DESC_ROM;
 }
 
-bool stage_rom_used(void)
+bool stage_rom_desc(int desc)
 {
-    return stage_rom.used;
+    return desc == STAGE_DESC_ROM && stage_rom.used;
 }
 
-void stage_rom_close(void)
+std_rw_result stage_rom_close(void)
 {
     stage_rom.used = false;
     stage_rom.pos = 0;
+    return STD_OK;
 }
 
-uint32_t stage_rom_read(char *buf, uint32_t count)
+std_rw_result stage_rom_read(char *buf, uint32_t count, uint32_t *got)
 {
     uint32_t n = stage_rom.pos < stage_rom.len ? stage_rom.len - stage_rom.pos : 0;
     if (n > count)
         n = count;
     stage_copy(buf, ROM_IMG + stage_rom.pos, n);
     stage_rom.pos += n;
-    return n;
+    *got = n;
+    return STD_OK;
 }
 
-bool stage_rom_lseek(int8_t whence, int32_t off, int32_t *pos)
+int stage_rom_lseek(int8_t whence, int32_t off, int32_t *pos, api_errno *err)
 {
     int32_t from = whence == SEEK_SET   ? 0
                    : whence == SEEK_CUR ? (int32_t)stage_rom.pos
                    : whence == SEEK_END ? (int32_t)stage_rom.len
                                         : -1;
     if (from < 0 || off < -from)
-        return false;
+    {
+        *err = API_EINVAL;
+        return -1;
+    }
     stage_rom.pos = (uint32_t)(from + off);
     *pos = (int32_t)stage_rom.pos;
-    return true;
+    return 0;
 }

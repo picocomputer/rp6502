@@ -41,6 +41,7 @@ CHANNELS = 8
 RENAME = 64
 CH_CONSOLE = 0
 CH_DEBUG = 1
+CH_APF = 2  # the APF file monitor, sw/link_apf.h; apfmon.py talks to it
 
 # An exchange takes about 2 ms. One not answered in this long is taken as
 # dropped by the cable and sent again; a late answer still counts.
@@ -72,6 +73,12 @@ def default_socket():
     if run and os.path.isdir(run):
         return os.path.join(run, "pocketlink.sock")
     return os.path.expanduser("~/.cache/pocketlink.sock")
+
+
+def apf_socket(path):
+    """Where a serve at path passes channel 2, the APF file monitor."""
+    base = path[:-5] if path.endswith(".sock") else path
+    return base + "-apf.sock"
 
 
 class Encoder:
@@ -416,6 +423,8 @@ def cmd_serve(args):
     """Keeps the link clocked, appends the console to --log, and serves
     run and term through a Unix socket: what a client writes is typed,
     and every client gets what the console prints while it is connected.
+    A second socket, apf_socket(path), does the same for channel 2, the
+    APF file monitor that apfmon.py talks to.
     """
     path = args.socket or default_socket()
     if os.path.exists(path):
@@ -427,10 +436,25 @@ def cmd_serve(args):
         except OSError:
             probe.close()
             os.unlink(path)
+    apath = apf_socket(path)
+    if os.path.exists(apath):
+        os.unlink(apath)
     link = open_link(args)
     log = open(args.log, "ab", buffering=0) if args.log else None
     echo = sys.stdout.buffer
     clients = []
+    apf_clients = []
+    # Each monitor client's bytes go to channel 2 a whole line at a time,
+    # so two clients' lines do not mix.
+    apf_pending = {}
+
+    def send_all(group, b):
+        for c in list(group):
+            try:
+                c.sendall(b)
+            except OSError:
+                group.remove(c)
+                c.close()
 
     def take(b):
         if log:
@@ -438,44 +462,63 @@ def cmd_serve(args):
         if not args.quiet:
             echo.write(b)
             echo.flush()
-        for c in list(clients):
-            try:
-                c.sendall(b)
-            except OSError:
-                clients.remove(c)
-                c.close()
+        send_all(clients, b)
 
     link.sinks[CH_CONSOLE] = take
     link.sinks[CH_DEBUG] = debug_sink(args)
+    link.sinks[CH_APF] = lambda b: send_all(apf_clients, b)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     lsock.bind(path)
     lsock.listen()
-    sys.stderr.write(f"pocketlink: serving at {path}; Ctrl-C quits\n")
+    asock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    asock.bind(apath)
+    asock.listen()
+    groups = {lsock: (clients, CH_CONSOLE), asock: (apf_clients, CH_APF)}
+    sys.stderr.write(f"pocketlink: serving at {path}, the APF monitor at "
+                     f"{apath}; Ctrl-C quits\n")
     try:
         while True:
-            r = select.select([lsock] + clients, [], [], 0)[0]
+            r = select.select([lsock, asock] + clients + apf_clients,
+                              [], [], 0)[0]
             for s in r:
-                if s is lsock:
-                    c, _ = lsock.accept()
+                if s in groups:
+                    c, _ = s.accept()
                     # A client that stops reading is dropped, not waited
                     # for, so the link stays clocked.
                     c.setblocking(False)
-                    clients.append(c)
+                    groups[s][0].append(c)
+                    if s is asock:
+                        apf_pending[c] = bytearray()
                     continue
+                group, chan = (clients, CH_CONSOLE) if s in clients \
+                    else (apf_clients, CH_APF)
                 try:
                     data = s.recv(4096)
                 except OSError:
                     data = b""
-                if data:
-                    link.write(CH_CONSOLE, data)
+                if data and chan == CH_APF:
+                    pend = apf_pending[s]
+                    pend += data
+                    end = pend.rfind(b"\n") + 1
+                    if end:
+                        link.write(chan, bytes(pend[:end]))
+                        del pend[:end]
+                elif data:
+                    link.write(chan, data)
                 else:
-                    clients.remove(s)
+                    group.remove(s)
+                    apf_pending.pop(s, None)
                     s.close()
             link.pump()
     finally:
         lsock.close()
-        os.unlink(path)
+        asock.close()
+        for p in (path, apath):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
 
 
 class Steps(argparse.Action):

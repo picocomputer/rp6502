@@ -1726,6 +1726,10 @@ class Emu:
 
     # The one option of the emulator that can repeat.
     _REPEATABLE = {"install"}
+    # The option that rp6502_test() gives every test, which an Emu() of its
+    # own replaces: a second emulator running at the same time as the first
+    # needs a .sav of its own.
+    _REPLACEABLE = {"save-file"}
 
     @staticmethod
     def _actions(parser):
@@ -1759,7 +1763,8 @@ class Emu:
     def command(*args) -> list:
         """The command line $RP6502_EMU <args> <the emulator's words of
         sys.argv[1:]>, with the ROM arguments after -- from one of the two.
-        An option other than --install or a ROM in both, or ROM arguments in
+        A --save-file in <args> replaces the one of sys.argv[1:]. Any other
+        option but --install in both, a ROM in both, or ROM arguments in
         both, raise ScriptError."""
         options = Emu._options()
         given, given_rom = Emu._split(list(args))
@@ -1767,6 +1772,7 @@ class Emu:
         if Emu._roms is not None:
             argv = Emu._take(argv, options)[0] + Emu._roms
         given_names, given_roms = Emu._names(given, options)
+        argv = Emu._drop(argv, Emu._REPLACEABLE & set(given_names), options)
         argv_names, argv_roms = Emu._names(argv, options)
         for name in given_names:
             if name in argv_names and name not in Emu._REPEATABLE:
@@ -1830,6 +1836,20 @@ class Emu:
                 i += count - 1
             i += 1
         return taken, rest
+
+    @staticmethod
+    def _drop(words, names, options) -> list:
+        """<words>, the words before --, without the options of <names> and
+        their values."""
+        kept = []
+        i = 0
+        while i < len(words):
+            name = Emu._option(words[i], options)
+            count = 2 if name and options[name] and "=" not in words[i] else 1
+            if name not in names:
+                kept += words[i : i + count]
+            i += count
+        return kept
 
     @staticmethod
     def _positional(word) -> bool:

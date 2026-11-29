@@ -7,6 +7,7 @@
 #include "core/api/api.h"
 #include "core/api/arg.h"
 #include "core/api/dir.h"
+#include "core/api/std.h"
 #include "core/ria/regs.h"
 #include "ria/api/proc.h"
 #include "core/aud/bel.h"
@@ -118,7 +119,8 @@ static bool proc_nfc_find(const char *text, char *path, size_t path_size,
             return false;
         strncpy(path, abs, path_size - 1);
         path[path_size - 1] = '\0';
-        if (!proc_nfc_is_file(path))
+        // SAVE: holds no program, as an exec of one finds (std.h).
+        if (std_exec_path_refused(path) || !proc_nfc_is_file(path))
             return false;
     }
     else

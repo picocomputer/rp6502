@@ -20,6 +20,8 @@ set(RP6502_FPGA_TB ${RP6502_TESTS_DIR}/host/fpga)
 
 include(${RP6502_SRC}/core/gen.cmake)
 include(${RP6502_SRC}/core/log.cmake)
+# SAVE:'s template, which the tests of osal/fat compile.
+include(${RP6502_SRC}/osal/fat/fat.cmake)
 rp6502_gen_c()
 
 set(RP6502_TEST_ROM_DIR ${CMAKE_BINARY_DIR}/roms)
@@ -108,11 +110,15 @@ rp6502_test_roms(sleepasset_roms host/pocket/sleepasset.py sleepasset)
 rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile)
 
 # rp6502_add_script_test(NAME <name> COMMAND <file> [<arg>...]
-#                        [TIMEOUT <seconds>])
+#                        [TIMEOUT <seconds>] [NO_SAVE_FILE])
 # Adds the test script.<name>. A .py <file> runs its test <name>, and any
-# other <file> is an emulator script. Each <arg> goes to the emulator.
+# other <file> is an emulator script. Each <arg> goes to the emulator. The
+# test runs as the SDK's rp6502_test() runs one (tools/rp6502.cmake): in a
+# folder of its own, under that folder's lock, with --save-file save.sav
+# there, deleted first, so SAVE: starts empty on every run. NO_SAVE_FILE
+# leaves --save-file out, for a test of where the emulator puts a .sav.
 function(rp6502_add_script_test)
-    cmake_parse_arguments(PARSE_ARGV 0 S "" "NAME;TIMEOUT" "COMMAND")
+    cmake_parse_arguments(PARSE_ARGV 0 S "NO_SAVE_FILE" "NAME;TIMEOUT" "COMMAND")
     if(NOT TARGET rp6502-emu)
         message(FATAL_ERROR
             "rp6502_add_script_test(NAME ${S_NAME}) drives the shipped binary.\n"
@@ -120,7 +126,7 @@ function(rp6502_add_script_test)
     endif()
     if(NOT S_NAME OR NOT S_COMMAND OR S_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "rp6502_add_script_test(NAME <name> COMMAND <file> "
-            "[<arg>...] [TIMEOUT <seconds>])")
+            "[<arg>...] [TIMEOUT <seconds>] [NO_SAVE_FILE])")
     endif()
     set(args "${S_COMMAND}")
     list(POP_FRONT args file)
@@ -130,22 +136,28 @@ function(rp6502_add_script_test)
     # A relative path in a script's shot command or in a program's file calls
     # resolves against the working directory, so each script test gets its own
     # directory and tests run by ctest --parallel do not overwrite each other's
-    # files. The same directory holds the test's .sav, SAVE:'s volume for
+    # files. The same directory holds the test's save.sav, SAVE:'s volume for
     # every ROM it runs, so no test writes a .sav beside the shared ROMs.
     set(_work ${CMAKE_CURRENT_BINARY_DIR}/script.${S_NAME})
     file(MAKE_DIRECTORY ${_work})
+    set(_run ${CMAKE_COMMAND} -P ${RP6502_ROOT}/tools/rp6502.cmake -- test ${_work})
+    set(_save)
+    if(NOT S_NO_SAVE_FILE)
+        set(_save --save-file ${_work}/save.sav)
+    endif()
 
     file(RELATIVE_PATH _dir ${RP6502_TESTS_DIR} ${CMAKE_CURRENT_LIST_DIR})
     string(REPLACE "/" "." _dir "${_dir}")
 
     if(file MATCHES "\\.py$")
         add_test(NAME script.${S_NAME}
-            COMMAND ${CMAKE_COMMAND} -E env RP6502_EMU=$<TARGET_FILE:rp6502-emu>
+            COMMAND ${_run} ${CMAKE_COMMAND} -E env
+                RP6502_EMU=$<TARGET_FILE:rp6502-emu>
                 RP6502_ROMS=${RP6502_TEST_ROM_DIR}
-                ${RP6502_PYTHON} ${file} ${S_NAME} --save-file ${_work}/save.sav ${args})
+                ${RP6502_PYTHON} ${file} ${S_NAME} ${_save} ${args})
     else()
         add_test(NAME script.${S_NAME}
-            COMMAND rp6502-emu --save-file ${_work}/save.sav --script ${file} ${args})
+            COMMAND ${_run} $<TARGET_FILE:rp6502-emu> ${_save} --script ${file} ${args})
     endif()
     if(NOT S_TIMEOUT)
         set(S_TIMEOUT 120)

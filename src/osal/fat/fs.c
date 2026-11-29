@@ -13,7 +13,6 @@
 #include <stdio.h> /* SEEK_SET/CUR/END */
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 /* The eight files a program can be handed, and the ROM file where the
  * machine has one. fat_std_open never counts that high, so a program is
@@ -59,8 +58,16 @@ void fat_release_files(const FATFS *fs)
 
 /* FatFs takes a lock for each open file and directory. ffconf.h cannot see
  * these limits, so its sum is checked here: the files, the ROM file, the
- * directories, and the directory that fat_names_dir() opens. */
-static_assert(FF_FS_LOCK == FAT_FIL_MAX + FAT_ROM_FIL + DIR_MAX_OPEN + 1);
+ * file SAVE: is in, the directories, and the directory that
+ * fat_names_dir() opens. */
+static_assert(FF_FS_LOCK == FAT_FIL_MAX + FAT_ROM_FIL + FAT_SAV_FIL + DIR_MAX_OPEN + 1);
+
+/* FatFs is the only one that takes the code page: the host's own drives
+ * take names as bytes or as UTF-16. */
+void oem_fs_code_page(uint16_t cp)
+{
+    f_setcp(cp);
+}
 
 FIL *HOST_IN_FLASH_FUNC fat_fil_spare(void)
 {
@@ -99,11 +106,6 @@ bool fat_std_handles(const char *path)
 {
     (void)path;
     return true;
-}
-
-bool fat_save_handles(const char *path)
-{
-    return strncasecmp(path, "SAVE:", 5) == 0;
 }
 
 int fat_std_open(const char *path, uint8_t flags, api_errno *err)

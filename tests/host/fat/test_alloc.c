@@ -77,8 +77,7 @@ int drive_mkfs_capture(BYTE t, DWORD a)
     (void)a;
     return 0;
 }
-const char *VolumeStr[FF_VOLUMES] = {"MSC0", "MSC1", "MSC2", "MSC3", "MSC4",
-                                     "MSC5", "MSC6", "MSC7", "MSC8", "MSC9"};
+const char *VolumeStr[FF_VOLUMES] = {"RAM"};
 
 static FATFS fs;
 
@@ -96,14 +95,14 @@ static void format(BYTE fmt, bool lowest_first)
     BYTE work[FF_MAX_SS];
     MKFS_PARM opt = {fmt, 0, 0, 512, 0};
     f_setcp(437);
-    f_mkfs("MSC0:", &opt, work, sizeof work);
-    f_mount(&fs, "MSC0:", 1);
+    f_mkfs("RAM:", &opt, work, sizeof work);
+    f_mount(&fs, "RAM:", 1);
 }
 
 static void remount(void)
 {
-    f_unmount("MSC0:");
-    f_mount(&fs, "MSC0:", 1);
+    f_unmount("RAM:");
+    f_mount(&fs, "RAM:", 1);
 }
 
 /* Writes a file of n clusters and returns its first cluster. */
@@ -126,30 +125,30 @@ static DWORD put(const char *name, unsigned n)
 static DWORD after_a_delete(BYTE fmt, bool lowest_first, bool mount_again)
 {
     format(fmt, lowest_first);
-    put("MSC0:/A", 3);
-    put("MSC0:/B", 3);
-    f_unlink("MSC0:/A");
+    put("RAM:/A", 3);
+    put("RAM:/B", 3);
+    f_unlink("RAM:/A");
     if (mount_again)
         remount();
-    return put("MSC0:/C", 3);
+    return put("RAM:/C", 3);
 }
 
 UTEST(alloc, lowest_first_fills_the_hole_of_a_deleted_file)
 {
     format(FM_FAT, true);
-    DWORD a = put("MSC0:/A", 3);
-    put("MSC0:/B", 3);
-    f_unlink("MSC0:/A");
-    ASSERT_EQ(put("MSC0:/C", 3), a);
+    DWORD a = put("RAM:/A", 3);
+    put("RAM:/B", 3);
+    f_unlink("RAM:/A");
+    ASSERT_EQ(put("RAM:/C", 3), a);
 }
 
 UTEST(alloc, round_robin_goes_on_past_the_last_file)
 {
     format(FM_FAT, false);
-    DWORD a = put("MSC0:/A", 3);
-    DWORD b = put("MSC0:/B", 3);
-    f_unlink("MSC0:/A");
-    DWORD c = put("MSC0:/C", 3);
+    DWORD a = put("RAM:/A", 3);
+    DWORD b = put("RAM:/B", 3);
+    f_unlink("RAM:/A");
+    DWORD c = put("RAM:/C", 3);
     ASSERT_NE(c, a);
     ASSERT_EQ(c, b + 3);
 }
@@ -159,23 +158,23 @@ UTEST(alloc, a_disk_that_does_not_answer_is_round_robin)
     format(FM_FAT, true);
     answers = false;
     remount();
-    put("MSC0:/A", 3);
-    DWORD b = put("MSC0:/B", 3);
-    f_unlink("MSC0:/A");
-    ASSERT_EQ(put("MSC0:/C", 3), b + 3);
+    put("RAM:/A", 3);
+    DWORD b = put("RAM:/B", 3);
+    f_unlink("RAM:/A");
+    ASSERT_EQ(put("RAM:/C", 3), b + 3);
 }
 
 /* A file that grows fills the hole too, from its start. */
 UTEST(alloc, lowest_first_grows_a_file_into_the_hole)
 {
     format(FM_FAT, true);
-    DWORD a = put("MSC0:/A", 3);
-    put("MSC0:/B", 3);
-    f_unlink("MSC0:/A");
+    DWORD a = put("RAM:/A", 3);
+    put("RAM:/B", 3);
+    f_unlink("RAM:/A");
     FIL f;
     UINT bw;
     static const BYTE data[512];
-    ASSERT_EQ((int)f_open(&f, "MSC0:/C", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
+    ASSERT_EQ((int)f_open(&f, "RAM:/C", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
     for (int i = 0; i < 3; i++)
         f_write(&f, data, sizeof data, &bw);
     ASSERT_EQ(f.obj.sclust, a);
@@ -188,14 +187,14 @@ UTEST(alloc, lowest_first_grows_a_file_into_the_hole)
 UTEST(alloc, lowest_first_moves_a_blocked_file_into_the_lowest_hole)
 {
     format(FM_FAT, true);
-    DWORD a = put("MSC0:/A", 3);
+    DWORD a = put("RAM:/A", 3);
     FIL f;
     UINT bw;
     static const BYTE data[512];
-    ASSERT_EQ((int)f_open(&f, "MSC0:/B", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
+    ASSERT_EQ((int)f_open(&f, "RAM:/B", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
     f_write(&f, data, sizeof data, &bw);
-    put("MSC0:/C", 1); // the cluster after B's first
-    f_unlink("MSC0:/A");
+    put("RAM:/C", 1); // the cluster after B's first
+    f_unlink("RAM:/A");
     f_write(&f, data, sizeof data, &bw);
     ASSERT_EQ(f.clust, a);
     f_close(&f);
@@ -206,17 +205,17 @@ UTEST(alloc, lowest_first_moves_a_blocked_file_into_the_lowest_hole)
 UTEST(alloc, lowest_first_keeps_a_hole_a_stretched_file_passed)
 {
     format(FM_FAT, true);
-    DWORD a = put("MSC0:/A", 3);
+    DWORD a = put("RAM:/A", 3);
     FIL f;
     UINT bw;
     static const BYTE data[512];
-    ASSERT_EQ((int)f_open(&f, "MSC0:/B", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
+    ASSERT_EQ((int)f_open(&f, "RAM:/B", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
     f_write(&f, data, sizeof data, &bw);
-    f_unlink("MSC0:/A");
+    f_unlink("RAM:/A");
     f_write(&f, data, sizeof data, &bw); // the cluster after B's first
     ASSERT_EQ(f.clust, a + 4);
     f_close(&f);
-    ASSERT_EQ(put("MSC0:/C", 1), a);
+    ASSERT_EQ(put("RAM:/C", 1), a);
 }
 
 /* An overwritten file is a delete and a create, and its new start is the
@@ -224,11 +223,11 @@ UTEST(alloc, lowest_first_keeps_a_hole_a_stretched_file_passed)
 UTEST(alloc, lowest_first_overwrites_a_file_into_a_lower_hole)
 {
     format(FM_FAT, true);
-    DWORD a = put("MSC0:/A", 3);
-    put("MSC0:/B", 3);
-    put("MSC0:/C", 3);
-    f_unlink("MSC0:/A");
-    ASSERT_EQ(put("MSC0:/C", 1), a);
+    DWORD a = put("RAM:/A", 3);
+    put("RAM:/B", 3);
+    put("RAM:/C", 3);
+    f_unlink("RAM:/A");
+    ASSERT_EQ(put("RAM:/C", 1), a);
 }
 
 /* FAT12 keeps no hint across a mount, so both policies start from the
@@ -236,7 +235,7 @@ UTEST(alloc, lowest_first_overwrites_a_file_into_a_lower_hole)
 UTEST(alloc, fat12_starts_lowest_after_a_mount_either_way)
 {
     format(FM_FAT, true);
-    DWORD a = put("MSC0:/A", 1);
+    DWORD a = put("RAM:/A", 1);
     ASSERT_EQ(after_a_delete(FM_FAT, true, true), a);
     ASSERT_EQ(after_a_delete(FM_FAT, false, true), a);
 }
@@ -246,7 +245,7 @@ UTEST(alloc, fat12_starts_lowest_after_a_mount_either_way)
 UTEST(alloc, fat32_lowest_first_passes_over_the_fsinfo_hint)
 {
     format(FM_FAT32, true);
-    DWORD a = put("MSC0:/A", 1);
+    DWORD a = put("RAM:/A", 1);
     ASSERT_EQ(after_a_delete(FM_FAT32, true, true), a);
     ASSERT_NE(after_a_delete(FM_FAT32, false, true), a);
     ASSERT_EQ(after_a_delete(FM_FAT32, true, false), a);

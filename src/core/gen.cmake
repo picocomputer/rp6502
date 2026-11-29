@@ -15,11 +15,6 @@ set(RP6502_GENERATORS
     vga/mode/mode6.py
     wdc/cpu.py)
 list(TRANSFORM RP6502_GENERATORS PREPEND ${CMAKE_CURRENT_LIST_DIR}/)
-# The SAVE: volume's template, for osal/fat/sav.c. It is listed here and not
-# through rp6502_add_generator, because emu.cmake includes osal/fat after the
-# generated targets exist; every tree generates it, and only the machines
-# with SAVE: as a volume (rp6502_osal_fat_save) compile it.
-list(APPEND RP6502_GENERATORS ${RP6502_ROOT}/src/osal/fat/sav.py)
 
 # A generator outside core joins the list before anything makes the targets.
 function(rp6502_add_generator gen)

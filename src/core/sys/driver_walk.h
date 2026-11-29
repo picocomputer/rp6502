@@ -28,6 +28,9 @@
 #ifndef TASK_ALWAYS
 #define TASK_ALWAYS(f)
 #endif
+#ifndef LAUNCH
+#define LAUNCH(f)
+#endif
 #ifndef RUN
 #define RUN(f)
 #endif

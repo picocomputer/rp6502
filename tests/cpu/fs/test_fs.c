@@ -66,7 +66,8 @@ static bool fresh_cwd(void)
         return false;
     char rom[sizeof g_dir + 16];
     snprintf(rom, sizeof rom, "%s/test.rp6502", g_dir);
-    save_mount(rom);
+    if (save_mount(rom) != SAVE_MOUNTED)
+        return false;
     api_set_errno_opt(2);
     return true;
 }

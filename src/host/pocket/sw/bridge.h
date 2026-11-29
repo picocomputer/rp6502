@@ -11,6 +11,8 @@
 #ifndef _HOST_POCKET_SW_BRIDGE_H_
 #define _HOST_POCKET_SW_BRIDGE_H_
 
+#include "host/fpga/sw/mmio.h"
+
 #include <stdint.h>
 
 /* These addresses must agree with the slots in data.json.
@@ -21,22 +23,23 @@
  * scratch; and last the savestate window, SST_BLOB_MAX bytes at
  * SST_BLOB_BRIDGE, where the host reads a save and writes a load, both at
  * the window's start. The ROM slot is everything above, ROM_MAX bytes at
- * ROM_BRIDGE to the end of the SDRAM. SST_BLOB is the window in the
- * staging store, where the firmware writes a save and reads a load. */
-#define ROM_IMG ((volatile const uint8_t *)(uintptr_t)0x60200000u)
+ * ROM_BRIDGE to the end of the SDRAM. The firmware reaches each one in the
+ * staging store, mmio.h's STAGE, at its bridge address: ROM_IMG, SLOT_WIN,
+ * GETFILE_WIN, and SST_BLOB, where the firmware writes a save and reads a
+ * load. */
 #define ROM_BRIDGE 0x00200000u
+#define ROM_IMG (STAGE + ROM_BRIDGE)
 #define ROM_MAX 0x03E00000u
 #define MEM_BRIDGE 0x00000000u
 #define SLOT_WIN_SIZE 0x8000u
-#define SLOT_WIN_BASE ((volatile const uint8_t *)(uintptr_t)0x60080000u)
-#define SLOT_WIN(d) (SLOT_WIN_BASE + (uint32_t)(d) * SLOT_WIN_SIZE)
 #define SLOT_WIN_BRIDGE(d) (0x00080000u + (uint32_t)(d) * SLOT_WIN_SIZE)
+#define SLOT_WIN(d) (STAGE + SLOT_WIN_BRIDGE(d))
 #define FILE_XFER_MAX SLOT_WIN_SIZE
-#define GETFILE_WIN ((volatile const uint8_t *)(uintptr_t)0x600C0000u)
 #define GETFILE_BRIDGE 0x000C0000u
+#define GETFILE_WIN (STAGE + GETFILE_BRIDGE)
 #define GETFILE_MAX 0x1000u
 #define SST_BLOB_BRIDGE 0x000C1000u
-#define SST_BLOB ((uint8_t *)0x600C1000u)
+#define SST_BLOB ((uint8_t *)(uintptr_t)(STAGE + SST_BLOB_BRIDGE))
 #define SST_BLOB_MAX 0x0013F000u
 
 /* FILE_WIN is the write port of a dual-port RAM in pocket_file.sv. The

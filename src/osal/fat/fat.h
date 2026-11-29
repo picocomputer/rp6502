@@ -15,6 +15,7 @@
 
 #include "core/api/api.h"
 #include "core/api/std.h"
+#include "osal/dir.h"
 #include "fatfs/ff.h"
 #include "machine.h"
 #include <stdbool.h>
@@ -27,6 +28,13 @@
 #define FAT_ROM_FIL 0
 #endif
 
+/* A machine whose SAVE: is backed by a file on another FatFs volume, the
+ * Pico, sets FAT_SAV_FIL 1 in its machine.h, for the lock FatFs takes on
+ * that file. */
+#ifndef FAT_SAV_FIL
+#define FAT_SAV_FIL 0
+#endif
+
 /* On a machine that makes savestates, whose machine.h defines RP6502_SST,
  * each open file and directory keeps its absolute path on the heap, for
  * fat_std_ident and the drive's dir_path, because FatFs cannot name what an
@@ -37,19 +45,35 @@
 #define FAT_FIL_MAX 8
 #define FAT_DESC_ROM FAT_FIL_MAX
 
-/* fat_drive is the FatFs volumes of a machine's own, and fat_save_drive is
- * SAVE:, the same calls on a drive that is portable (osal/dir.h). */
-extern const struct drive_ops fat_drive, fat_save_drive;
-
-/* SAVE: is mounted with no .sav, and FatFs has not yet asked for its
- * volume, as when its program has not used it: osal/fat/save.c. */
-bool fat_save_unused(void);
+/* The FatFs volumes of a machine's own, as one drive row, whose
+ * directory calls are these. SAVE: is a row of its own (osal/fat/save.h),
+ * which calls these with every path naming SAVE:. fat_getcwd is
+ * fat_drive_getcwd for buf already holding a drive name, whose folder it
+ * gives, or nothing, for the current volume's (an RP6502 change to
+ * f_getcwd). */
+extern const struct drive_ops fat_drive;
+bool fat_drive_stat(const char *path, f_stat_t *info, api_errno *err);
+bool fat_drive_unlink(const char *path, api_errno *err);
+bool fat_drive_rename(const char *oldname, const char *newname, api_errno *err);
+bool fat_drive_mkdir(const char *path, api_errno *err);
+bool fat_drive_chdir(const char *path, api_errno *err);
+bool fat_drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err);
+bool fat_drive_utime(const char *path, const f_stat_t *info, api_errno *err);
+std_rw_result fat_drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect,
+                                api_errno *err);
+bool fat_drive_getcwd(char *buf, size_t size, api_errno *err);
+bool fat_getcwd(char *buf, size_t size, api_errno *err);
+bool fat_drive_getlabel(const char *path, char *label, size_t size, api_errno *err);
+bool fat_drive_setlabel(const char *path, api_errno *err);
+bool fat_drive_opendir(int des, const char *path, api_errno *err);
+bool fat_drive_readdir(int des, f_stat_t *info, api_errno *err);
+bool fat_drive_closedir(int des, api_errno *err);
+bool fat_drive_rewinddir(int des, api_errno *err);
+bool fat_drive_dir_path(int des, char *buf, size_t size);
 
 /* Every drive name the rows before it decline: the FatFs volumes, and the
  * null drive. One that FatFs does not have fails there with ENODEV. */
 bool fat_std_handles(const char *path);
-/* SAVE: alone. */
-bool fat_save_handles(const char *path);
 int fat_std_open(const char *path, uint8_t flags, api_errno *err);
 std_rw_result fat_std_close(int desc, api_errno *err);
 std_rw_result fat_std_read(int desc, char *buf, uint32_t count, uint32_t *got, api_errno *err);
@@ -69,8 +93,7 @@ bool fat_std_ident(int desc, sst_cursor_t *c);
 int fat_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err);
 
 /* The absolute form of path, which starts with its volume's name, as a heap
- * copy, or NULL when it does not fit a path or names a folder of a volume
- * that is not the current one, which FatFs keeps no record of. */
+ * copy, or NULL when it does not fit a path. */
 char *fat_abs_path(const char *path);
 #endif
 

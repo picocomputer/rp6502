@@ -29,9 +29,6 @@
 #include <sys/statvfs.h>
 #include <time.h>
 #include <utime.h>
-#ifdef __EMSCRIPTEN__
-#include "osal/emscripten/os.h"
-#endif
 
 /* A descriptor is this host's own fd, so there is no pool of open files here.
  * The OS cannot report the name a descriptor was opened by, and a savestate
@@ -47,19 +44,8 @@ static struct
     char path[API_PATH_MAX + 1];
 } fs_kept[FS_KEPT_MAX];
 
-#ifdef __EMSCRIPTEN__
-/* Whether the syncfs being dispatched has started its FS.syncfs. Only one call
- * is in flight at a time, so one flag serves every descriptor, and a close
- * clears it, so a sync that a stop interrupted never completes a later one. */
-static bool fs_syncing;
-#define FS_SYNCING_SST(X) X(SKIP, fs_syncing, "the host's sync in flight")
-#else
-#define FS_SYNCING_SST(X)
-#endif
-
 #define OSAL_FS_SST(X)                                                    \
-    X(SKIP, fs_kept, "the STD row carries each through fs_std_ident")     \
-    FS_SYNCING_SST(X)
+    X(SKIP, fs_kept, "the STD row carries each through fs_std_ident")
 SST_TABLE(osal_fs, OSAL_FS_SST)
 
 /* A name that cannot be kept takes no slot, so an ident of the descriptor
@@ -82,13 +68,6 @@ void fs_closing(int desc)
     for (int i = 0; i < FS_KEPT_MAX; i++)
         if (fs_kept[i].fd == desc + 1)
             fs_kept[i].fd = 0;
-#ifdef __EMSCRIPTEN__
-    fs_syncing = false;
-    /* IDBFS stores a file that was open for writing when it closes. */
-    int fl = fcntl(desc, F_GETFL);
-    if (fl >= 0 && (fl & O_ACCMODE) != O_RDONLY)
-        os_estimate_stale();
-#endif
 }
 
 bool fs_std_ident(int desc, sst_cursor_t *c)
@@ -219,6 +198,25 @@ char *fs_host_realpath(const char *host)
     return realpath(host, NULL);
 }
 
+/* An absolute drive path is an absolute host path, in UTF-8, and a relative
+ * one is relative to the process's working directory, which the drive's
+ * chdir moves. */
+bool fs_host_path(const char *path, char *buf, size_t size)
+{
+    api_errno ignored;
+    char *u8 = path_to_utf8(path, &ignored);
+    if (!u8)
+        return false;
+    char *cwd = u8[0] == '/' ? NULL : getcwd(NULL, 0);
+    int len = u8[0] == '/' ? snprintf(buf, size, "%s", u8)
+              : cwd        ? snprintf(buf, size, "%s%s%s", cwd,
+                                      cwd[strlen(cwd) - 1] == '/' ? "" : "/", u8)
+                           : -1;
+    free(cwd);
+    free(u8);
+    return len >= 0 && (size_t)len < size;
+}
+
 /* Moved to the top of the descriptor space, which open() uses only once every
  * lower number is in use, so the ROM image does not take the low numbers that
  * a program's files get. Nothing is recorded for a savestate, because
@@ -278,16 +276,6 @@ static int64_t fs_size_of(int fd)
  * 0 or an errno. An extending ftruncate leaves a hole on most host file
  * systems and succeeds on a full drive, so the gap is allocated here and a
  * full drive fails the seek. A failure cuts the file back to size. */
-#ifdef __EMSCRIPTEN__
-/* MEMFS holds every byte in memory, so ftruncate already allocates the gap.
- * It also goes through setattr, where the browser page marks the file to be
- * stored in IndexedDB, and posix_fallocate does not. */
-static int fs_extend(int desc, int64_t size, int64_t target)
-{
-    (void)size;
-    return ftruncate(desc, (off_t)target) != 0 ? errno : 0;
-}
-#else
 static int fs_zero_fill(int desc, int64_t size, int64_t target)
 {
     static const char zeros[4096];
@@ -316,7 +304,6 @@ static int fs_extend(int desc, int64_t size, int64_t target)
         (void)!ftruncate(desc, (off_t)size);
     return e;
 }
-#endif
 
 int fs_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos, api_errno *err)
 {
@@ -389,31 +376,12 @@ int fs_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos, api_errno *
     return 0;
 }
 
-/* fsync does nothing in the browser, where FS.syncfs stores the files and
- * reports completion in a callback on a later turn of the page's event
- * loop. */
 std_rw_result fs_std_sync(int desc, api_errno *err)
 {
-#ifdef __EMSCRIPTEN__
-    (void)desc;
-    if (!fs_syncing)
-    {
-        os_syncfs_start();
-        fs_syncing = true;
-    }
-    std_rw_result r = os_syncfs_poll(err);
-    if (r != STD_PENDING)
-    {
-        fs_syncing = false;
-        os_estimate_stale();
-    }
-    return r;
-#else
     if (fsync(desc) != 0)
     {
         *err = errno_to_api(errno);
         return STD_ERROR;
     }
     return STD_OK;
-#endif
 }

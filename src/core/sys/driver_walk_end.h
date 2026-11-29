@@ -13,6 +13,7 @@
 #undef TASK_FATFS
 #undef TASK_PUMPED
 #undef TASK_ALWAYS
+#undef LAUNCH
 #undef RUN
 #undef STOP
 #undef END

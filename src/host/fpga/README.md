@@ -17,8 +17,10 @@ what every FPGA host needs and no board decides:
   set by `AW`.
 - `fpga.cmake`: `RP6502_FPGA_RTL`, the files of `core/` a host's project
   lists, which each host's `machine.cmake` includes.
-- `gen/`: the Quartus gates, and `version.py`, the machine's half of the
-  register layout version. The gates fail the build on an SDC filter that
+- `gen/`: the Quartus gates, `mem_map_gate.py`, which checks the soft
+  CPU's memory map in `sw/mmio.h` against `sw/link.ld`, the cache's
+  `mem_pkg.sv` and `fpga_stage.sv` for every host, and `version.py`, the
+  machine's half of the register layout version. The gates fail the build on an SDC filter that
   matches no RTL, before a fit, and on a timing, resource, design-rule or
   dropped-constraint problem in a fit's reports, on an assignment that
   reaches nothing, and on a source file read from outside a project that
@@ -69,8 +71,9 @@ is the first `-I`, so three headers are found there by bare name:
 - `fpga_host.h`, what the shared firmware asks of the host.
 
 `crt0.S` takes one thing from `fpga_host.h`: `FPGA_REG_VERSION`, the
-register layout version it carries. For C the header gives `static
-inline` functions, so the seam costs nothing:
+register layout version it carries. For C the header gives
+`FPGA_FS_CWD`, the working directory of `FS:`, and `static inline`
+functions, so the seam costs nothing:
 
 | function | gives |
 | --- | --- |
@@ -81,21 +84,28 @@ inline` functions, so the seam costs nothing:
 | `bool fpga_waking(void)` | a savestate's load is on its way or under way, so nothing else may start the machine |
 | `bool fpga_wake_task(void)` | answers the host's save and load requests, after `sys_commit`; true when a load is ready |
 | `void fpga_wake_load(void)` | makes or refuses the load `fpga_wake_task` found ready |
-| `int fpga_rom_adopt(api_errno *err)` | the staged ROM, open for `rom_load_fd`, or -1 |
+| `int fpga_rom_adopt(api_errno *err)` | the staged ROM, open for `rom_load_fd`, or -1: ENOENT for none, ENOMEM for one past `ROM_MAX` |
 | `bool fpga_argv0(char *out, size_t cap)` | argv[0] for a start of the staged ROM; false for none |
-| `bool fpga_exec_path(const char *path, char *out, size_t cap)` | an exec's argv[0] made absolute; false when it does not fit |
 
 `sw/time.c` makes the wall time from the first three, and `sw/cfg.c`
 follows the zone and the layout as the host's settings change.
-`sw/fpga_main.c` starts the staged ROM when the host has landed one and
-runs the wakes; `sw/proc.c` names the ROM it starts. The ROM slot, the
-image at the host's `ROM_IMG` in the staging store, is read as a file
-through `sw/stage.h`, which the host's filesystem hands the descriptor
-for. A host with no
+`sw/fpga_main.c` starts the staged ROM when the host has landed one,
+loading it with core's `core/rom/rom.c`, whose records `sw/rom.c` lands,
+and runs the wakes. A start that is refused says why in one `?` line on
+the console, as on every machine. `sw/proc.c` names the ROM it starts.
+An FPGA host plays the one ROM its host staged, so there is no exec
+(`sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0) and nothing for a
+launcher to come back to. The ROM slot, the image at the host's
+`ROM_IMG` in the staging store, is read as a file through `sw/stage.h`,
+which owns its descriptor, `STAGE_DESC_ROM`, and the rule for what was
+staged; the host gives the length, and its filesystem passes that
+descriptor's calls on. Until a host has a filesystem with directories,
+`sw/drive.c` is `FS:`'s directory calls: its working directory is
+`FPGA_FS_CWD` and the rest are ENOSYS. A host with no
 savestates gives `false` for `fpga_waking` and `fpga_wake_task`, and a
 host with no staged ROM -1 and `false`. A host that leaves one out fails
 to compile. The host's own units implement the rest of what core asks of
-a host that `sw/` does not: its filesystem and its input driver's
+a host that `sw/` does not: its files and its input driver's
 `hid_set_leds`, `hid_boot_enumerating` and `hid_remapped`.
 `src/host/pocket` is the example, and `src/host/mister`, with no
 savestates or filesystem yet, the smallest.

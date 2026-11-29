@@ -22,6 +22,7 @@ import atexit
 import configparser
 import glob
 import importlib.util
+import io
 import os
 import re
 import runpy
@@ -57,11 +58,30 @@ import rp6502  # noqa: E402
 #
 # A generated file has the same bytes on every host: UTF-8, with a bare LF
 # ending each line, which Python's text mode would otherwise turn into CRLF
-# on Windows.
+# on Windows. A file whose bytes would not change is left alone, so its time
+# stays put and nothing built from it, such as a Quartus fit, runs again.
+
+class _GeneratedText(io.StringIO):
+    def __init__(self, path):
+        super().__init__(newline="\n")
+        self._path = Path(path)
+
+    def __exit__(self, kind, value, trace):
+        if kind is None:
+            data = self.getvalue().encode("utf-8")
+            try:
+                same = self._path.read_bytes() == data
+            except OSError:
+                same = False
+            if not same:
+                self._path.write_bytes(data)
+        return super().__exit__(kind, value, trace)
+
 
 def open_text(path):
-    """A generated text file, opened for writing."""
-    return open(path, "w", encoding="utf-8", newline="\n")
+    """A generated text file, opened for writing. It is written when the
+    with block ends, and only if its bytes change."""
+    return _GeneratedText(path)
 
 
 def write_text(path, text):

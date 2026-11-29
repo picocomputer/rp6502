@@ -9,10 +9,17 @@
 
 #include "core/ria/regs.h"
 #include "core/sys/sst.h"
+#include "machine.h"
 
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+
+/* A machine that plays one program, as a game player does, sets
+ * RP6502_HAS_EXEC 0 in its machine.h, and EXEC fails there with ENOSYS. */
+#ifndef RP6502_HAS_EXEC
+#define RP6502_HAS_EXEC 1
+#endif
 
 void proc_run(void);
 
@@ -74,8 +81,9 @@ void proc_break(void);
  * false leaves the key to type. */
 bool proc_key_chord(uint8_t keycode, bool ctrl, bool alt);
 
-/* Each machine answers these three for itself.
- */
+/* Each machine with exec answers these three for itself. A machine with
+ * RP6502_HAS_EXEC 0 has no exec and no launcher to bring back, so nothing
+ * here calls them there. */
 
 /* Op 0x09 asked for a new program: commit to it, stopping whatever this
  * machine has to stop. argv[0] already names it. */

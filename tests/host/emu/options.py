@@ -4,8 +4,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """A Python test that reads its own words with rp6502.parse_args() leaves
 the emulator the options that --list-options lists, as getopt_long reads
-them, and the ROMs and the ROM arguments. An emulator without
---list-options is too old for the tools."""
+them, and the ROMs and the ROM arguments. A --save-file given to Emu()
+replaces the test's. An emulator without --list-options is too old for the
+tools."""
 
 import argparse
 import os
@@ -102,6 +103,14 @@ def test_options():
     argv("--fr", "10")
     want(raises(lambda: rp6502.Emu.command("--frames", "3"), rp6502.ScriptError),
          "--frames is in Emu() and in the arguments of the test", "a repeat")
+
+    # A --save-file in Emu() replaces the test's, in either form and
+    # shortened, for a second emulator running at the same time.
+    for words in (("--save-file", "s"), ("--save-file=s",), ("--save", "s")):
+        argv(*words, "--fr", "10", "a.rp6502")
+        want(rp6502.Emu.command("--save-file", "t"),
+             [emu, "--save-file", "t", "--fr", "10", "a.rp6502"],
+             f"a --save-file of its own over {words}")
 
     # An option of a subparser is the test's too.
     argv("a.rp6502")

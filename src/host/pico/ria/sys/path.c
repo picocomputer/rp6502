@@ -39,27 +39,14 @@ const char *path_abs(const char *path)
     }
     else
     {
-        FRESULT fr;
-        if (colon)
-        {
-            // f_getcwd reads only the current drive, so the target drive is
-            // made current for the call and the current drive is restored
-            // afterward, by its name, since a digit names only volumes 0-9.
-            char current[8];
-            char *end = current;
-            for (const char *name = VolumeStr[f_getldnumber("")]; *name;)
-                *end++ = *name++;
-            end[0] = ':';
-            end[1] = '\0';
-            fr = f_chdrive(path);
-            if (fr == FR_OK)
-            {
-                fr = f_getcwd(path_buf, sizeof(path_buf));
-                f_chdrive(current);
-            }
-        }
-        else
-            fr = f_getcwd(path_buf, sizeof(path_buf));
+        // f_getcwd gives the folder of the drive named in path_buf, or of
+        // the current drive when it is empty (an RP6502 change to FatFs).
+        size_t name = colon ? (size_t)(colon - path) + 1 : 0;
+        if (name >= sizeof(path_buf))
+            return NULL;
+        memcpy(path_buf, path, name);
+        path_buf[name] = '\0';
+        FRESULT fr = f_getcwd(path_buf, sizeof(path_buf));
         if (fr != FR_OK)
             return NULL;
         const char *buf_colon = strchr(path_buf, ':');

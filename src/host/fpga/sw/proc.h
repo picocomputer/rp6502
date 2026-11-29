@@ -7,30 +7,18 @@
 #ifndef _HOST_FPGA_SW_PROC_H_
 #define _HOST_FPGA_SW_PROC_H_
 
-#include "core/api/api.h"
 #include "core/api/proc.h"
-#include "core/sys/sst.h"
 
-#include <stdint.h>
-
-/* proc_restage asks the host for the staged ROM's name, which can block,
- * and must be called with the machine stopped. */
+/* Before a start of the staged ROM: the launcher goes and argv is the
+ * ROM's argv[0] from the host, or empty when the host gives none. It asks
+ * the host for the name, which can block, so it is called with the machine
+ * stopped. */
 void proc_restage(void);
 
-bool proc_exec_take(void);
-
-/* Drops an exec on its way and the launcher, so nothing starts by itself. */
-void proc_exec_drop(void);
-
-extern const sst_table_t proc_fpga_sst;
-
-/* After a failed savestate load: no exec on its way and proc_chain_reset. */
-void proc_reset(void);
-
+/* With no exec there is nothing of this machine's own to save: the
+ * running program and argv are core's CHAN and ARG rows. */
 #define PROC_DRIVER DRIVER(                                    \
     RUN(proc_run)                                              \
-    STOP(proc_stop)                                            \
-    RESET(proc_reset)                                          \
-    SST("PROC", proc_fpga))
+    STOP(proc_stop))
 
 #endif /* _HOST_FPGA_SW_PROC_H_ */

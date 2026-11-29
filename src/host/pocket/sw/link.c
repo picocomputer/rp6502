@@ -6,6 +6,7 @@
 
 #include "link.h"
 #include "link_frame.h"
+#include "link_apf.h"
 #include "bridge.h"
 #include "core/com/manifold.h"
 #include "core/sys/sst.h"
@@ -97,8 +98,9 @@ static void link_wire_tx(const char *buf, int len)
     link_write(LINK_CH_CONSOLE, buf, (size_t)len);
 }
 
-/* Channel 0 is the console's. What arrives on another channel is dropped
- * here; a developer's patch for one problem takes it. */
+/* Channel 0 is the console's and channel 2 the file monitor's,
+ * link_apf.h. What arrives on another channel is dropped here; a
+ * developer's patch for one problem takes it. */
 static size_t link_wire_rx(char *buf, size_t max)
 {
     size_t n = 0;
@@ -106,10 +108,13 @@ static size_t link_wire_rx(char *buf, size_t max)
     while (n < max && link_rx_tail != link_rx_head)
     {
         uint8_t ch, b;
-        if (link_dec_take(&link_dec, link_rx_ring[link_rx_tail++ % LINK_RX_RING],
-                          &ch, &b) &&
-            ch == LINK_CH_CONSOLE)
+        if (!link_dec_take(&link_dec, link_rx_ring[link_rx_tail++ % LINK_RX_RING],
+                           &ch, &b))
+            continue;
+        if (ch == LINK_CH_CONSOLE)
             buf[n++] = (char)b;
+        else if (ch == LINK_CH_APF)
+            link_apf_rx(b);
     }
     return n;
 }

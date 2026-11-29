@@ -49,8 +49,8 @@ additions:
   build sets `RP6502_EXFAT` to 0.
 - `FF_VOLUMES` and `FF_FS_LOCK` take the values of `RP6502_FF_VOLUMES` and
   `RP6502_FF_LOCK`, which each machine sets with `RP6502_EXFAT`. The Pico
-  sets 10 volumes, and src/core/emu.cmake sets 1 for the emulators, whose
-  one volume is SAVE:.
+  sets 11 volumes, MSC0: to MSC9: and SAVE:, and src/core/emu.cmake sets 1
+  for the emulators, whose one volume is SAVE:.
 - `FF_USE_MKFS` takes the value of `RP6502_FF_MKFS`, 1 unless the machine
   sets it. f_mkfs calls the Pico monitor's format hooks,
   `drive_mkfs_capture()` and `drive_min_gpt()`, which only the Pico
@@ -58,10 +58,11 @@ additions:
   command, and their one volume, SAVE:, is formatted from a template
   (src/osal/fat/sav.h).
 - ffconf.h does not define `FF_VOLUME_STRS`, so the volume names come from
-  the table `VolumeStr`: src/host/pico/ria/usb/msc.c on the Pico, and
-  src/osal/fat/save.c, `{"SAVE"}`, on the emulators.
+  the table `VolumeStr`: src/host/pico/ria/usb/msc.c on the Pico, whose
+  eleventh is `"SAVE"`, and src/osal/fat/save_disk.c, `{"SAVE"}`, on the
+  emulators.
 - `FF_FS_LOCK` is the sum of the objects that can be open at once.
-  src/osal/fat/fs.c and src/host/pico/ria/usb/msc.c check the Pico's sum.
+  src/osal/fat/fs.c checks the sum on every machine.
 
 ## diskio.h
 
@@ -70,7 +71,8 @@ additions:
   gets lowest-first; one that writes 0, or does not know the command, gets
   round-robin. src/host/pico/ria/usb/msc.c answers 1 for a drive on CBI, a
   floppy, and 0 for a drive on BOT. src/osal/fat/sav.c, the block device of
-  SAVE:, answers 1, so its .sav stays as short as its files allow.
+  SAVE:, answers 1, and cuts its .sav at the clusters freed at its end
+  (`CTRL_TRIM`), so the .sav stays as short as its files allow.
 
 ## ff.h
 
@@ -82,12 +84,24 @@ additions:
 
 ## ff.c
 
-- `FF_VOLUMES` may be 11, one more than upstream allows. The Pico's
-  eleventh volume is reached only by its name, since a digit names only
-  volumes 0 to 9.
+- `FF_VOLUMES` may be 11, one more than upstream allows, for the Pico's
+  SAVE: beside MSC0-MSC9. An eleventh volume is reached only by its name,
+  since a digit names only volumes 0 to 9.
+- With `FF_USE_LFN` 1, each volume has a working buffer for names of its
+  own, `LfnBuf[vol]` (and `DirBuf[vol]` with exFAT), where upstream FatFs
+  has one for all. On the Pico, the block device of SAVE: opens, makes or
+  removes its `.sav` on a USB drive from inside a FatFs call on SAVE:, which
+  may be part way through a name of its own in its buffer
+  (src/osal/pico/sav.c).
 - With `FF_STR_VOLUME_ID`, `f_getcwd()` puts the volume name before the
   path even when `FF_VOLUMES` is 1. Upstream FatFs leaves the name out when
   there is only one volume, so the path would not name its drive.
+- `f_getcwd()` reads a drive name from `buff` and gives the current
+  directory of that volume, or of the current volume when `buff` is an
+  empty string, so a caller must set `buff[0]` first. Upstream FatFs gives
+  only the current volume's, so the folder of another volume could be had
+  only by making it current. src/osal/fat/save.c relies on this to keep
+  SAVE: off FatFs's current volume.
 - A volume that the block device answers `GET_ALLOC_LOWEST` for with 1
   allocates its lowest free cluster first, as DOS and Windows fastfat do.
   Upstream FatFs allocates round-robin: each new chain starts after the

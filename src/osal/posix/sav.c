@@ -4,17 +4,13 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * The backing of SAVE:'s block device (osal/fat/sav.h): the program's .sav,
- * a host file, found and opened, and locked, when the program starts, or
- * made when the program first uses SAVE:. See osal/fat/save.h for where it
- * is.
+ * a host file, opened and locked when the program starts, or made at the
+ * program's first write to SAVE:. osal/fat/save.c names it.
  */
 
-#include "osal/fat/save.h"
-#include "core/rom/rom.h"
+#include "osal/fat/sav.h"
 #include "core/sys/sst.h"
-#include "host/host.h"
 #include "osal/os.h"
-#include "osal/posix/dir.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -23,133 +19,90 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char *sav_host; /* the .sav's absolute host path while attached */
+static const char *sav_host; /* the .sav's host path while it is open */
 static int sav_fd = -1;
 
 #define OSAL_SAV_SST(X)                                                   \
-    X(SKIP, sav_host, "found again from the running program")             \
+    X(SKIP, sav_host, "opened again from the running program")            \
     X(SKIP, sav_fd)
 SST_TABLE(osal_sav, OSAL_SAV_SST)
 
-/* The host path of rom's ROM file, in UTF-8, allocated, or NULL. rom is
- * absolute, so the .sav is found where it is even after the program has
- * moved the process's working directory, FS:'s. An installed ROM's host
- * path is already UTF-8 and absolute. */
-static char *sav_rom_file(const char *rom)
-{
-    const char *host = rom_alias_resolve(rom);
-    if (host)
-        return strdup(host);
-    if (rom[0] == ':')
-        return NULL;
-    api_errno ignored;
-    return path_to_utf8(rom, &ignored);
-}
-
-/* Beside the ROM file, named after it. A host name may hold a '\', which
- * is a separator only to a drive path, so the name is what follows the last
- * '/'. */
-static char *sav_beside(const char *file)
-{
-    const char *slash = strrchr(file, '/');
-    char *name = save_name(slash + 1);
-    size_t dir = (size_t)(slash - file) + 1;
-    char *sav = name ? malloc(dir + strlen(name) + 1) : NULL;
-    if (sav)
-    {
-        memcpy(sav, file, dir);
-        strcpy(sav + dir, name);
-    }
-    free(name);
-    return sav;
-}
-
-bool sav_back_attach(const char *rom)
-{
-    sav_back_detach();
-    const char *named = host_save_file();
-    if (named)
-        sav_host = strdup(named);
-    else
-    {
-        char *file = sav_rom_file(rom);
-        sav_host = file ? sav_beside(file) : NULL;
-        free(file);
-    }
-    return sav_host != NULL;
-}
-
-void sav_back_detach(void)
-{
-    if (sav_fd >= 0)
-        close(sav_fd);
-    sav_fd = -1;
-    free(sav_host);
-    sav_host = NULL;
-}
-
-/* The lock keeps a second emulator off the file while this one has it,
- * since each would cache the volume's FAT apart. 0 once it is locked, or
- * the errno of the lock, with the file closed. */
-static int sav_lock(void)
-{
-    if (flock(sav_fd, LOCK_EX | LOCK_NB) == 0)
-        return 0;
-    int err = errno;
-    close(sav_fd);
-    sav_fd = -1;
-    return err;
-}
-
 /* A file that refuses writing and still opens to read is read-only. */
-static sav_back_t sav_refused(void)
+static sav_back_t sav_refused(const char *path)
 {
-    int fd = open(sav_host, O_RDONLY | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return SAV_BACK_UNREADABLE;
     close(fd);
     return SAV_BACK_READONLY;
 }
 
-sav_back_t sav_back_open(void)
+/* The lock keeps a second emulator off the file while this one has it,
+ * since each would cache the volume's FAT apart. A save folder that does
+ * not exist yet, as a frontend's may not, is made with the .sav. A file
+ * this call makes is locked waiting: a launch that opened it in between
+ * finds no volume in it and lets go at once, and the file is not this
+ * call's to remove while another has it. */
+sav_back_t sav_back_open(const char *path, bool create, uint32_t *size)
 {
-    sav_fd = open(sav_host, O_RDWR | O_CLOEXEC);
-    if (sav_fd < 0)
-        return errno == ENOENT || errno == ENOTDIR                   ? SAV_BACK_ABSENT
-               : errno == EACCES || errno == EPERM || errno == EROFS ? sav_refused()
+    if (create)
+        os_ensure_parent_dir(path);
+    int fd = open(path, O_RDWR | O_CLOEXEC | (create ? O_CREAT | O_EXCL : 0), 0666);
+    if (fd < 0)
+        return errno == EEXIST                                       ? SAV_BACK_HELD
+               : errno == ENOENT || errno == ENOTDIR                 ? SAV_BACK_ABSENT
+               : errno == EACCES || errno == EPERM || errno == EROFS ? sav_refused(path)
                                                                      : SAV_BACK_UNREADABLE;
-    int err = sav_lock();
-    return !err ? SAV_BACK_OPEN : err == EWOULDBLOCK ? SAV_BACK_HELD : SAV_BACK_UNREADABLE;
-}
-
-/* A save folder that does not exist yet, as a frontend's may not, is made
- * with the .sav. A file this call made and could not lock is empty, so it
- * goes again. */
-bool sav_back_create(void)
-{
-    os_ensure_parent_dir(sav_host);
-    sav_fd = open(sav_host, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
-    if (sav_fd < 0)
-        return false;
-    if (!sav_lock())
-        return true;
-    unlink(sav_host);
-    return false;
-}
-
-void sav_back_remove(void)
-{
-    close(sav_fd);
-    sav_fd = -1;
-    unlink(sav_host);
-}
-
-int32_t sav_back_size(void)
-{
+    if (flock(fd, create ? LOCK_EX : LOCK_EX | LOCK_NB) != 0)
+    {
+        sav_back_t why = errno == EWOULDBLOCK ? SAV_BACK_HELD : SAV_BACK_UNREADABLE;
+        close(fd);
+        return why;
+    }
+    sav_fd = fd;
+    sav_host = path;
     struct stat st;
-    if (fstat(sav_fd, &st) != 0)
-        return -1;
-    return st.st_size > INT32_MAX ? INT32_MAX : (int32_t)st.st_size;
+    if (fstat(fd, &st) != 0)
+    {
+        if (create)
+            sav_back_remove();
+        else
+            sav_back_close();
+        return SAV_BACK_UNREADABLE;
+    }
+    *size = st.st_size > INT32_MAX ? INT32_MAX : (uint32_t)st.st_size;
+    return SAV_BACK_OPEN;
+}
+
+/* The folder the .sav would be made in, or the nearest one above it that
+ * there is, since the create makes the rest, must take a new file. */
+sav_back_t sav_back_creatable(const char *path)
+{
+    char *dir = strdup(path);
+    if (!dir)
+        return SAV_BACK_UNREADABLE;
+    sav_back_t found = SAV_BACK_UNREADABLE;
+    for (;;)
+    {
+        char *slash = strrchr(dir, '/');
+        if (slash)
+            slash[slash == dir] = 0;
+        else
+            strcpy(dir, ".");
+        struct stat st;
+        if (stat(dir, &st) != 0)
+        {
+            if (errno == ENOENT && slash && slash != dir)
+                continue;
+            break;
+        }
+        found = !S_ISDIR(st.st_mode)        ? SAV_BACK_UNREADABLE
+                : access(dir, W_OK | X_OK) ? SAV_BACK_READONLY
+                                           : SAV_BACK_ABSENT;
+        break;
+    }
+    free(dir);
+    return found;
 }
 
 bool sav_back_read(uint32_t off, void *buf, uint32_t len)
@@ -168,7 +121,36 @@ bool sav_back_sync(void)
     return fsync(sav_fd) == 0;
 }
 
-void sav_back_trim(LBA_t first, LBA_t last)
+/* The sync kept it, or said it had not. */
+sav_kept_t sav_back_kept(void)
 {
-    (void)first, (void)last;
+    return SAV_KEPT;
+}
+
+bool sav_back_truncate(uint32_t size)
+{
+    return ftruncate(sav_fd, (off_t)size) == 0;
+}
+
+/* A file keeps the sectors the volume freed. */
+void sav_back_drop(uint32_t off, uint32_t len)
+{
+    (void)off;
+    (void)len;
+}
+
+void sav_back_close(void)
+{
+    if (sav_fd >= 0)
+        close(sav_fd);
+    sav_fd = -1;
+    sav_host = NULL;
+}
+
+/* Removed while it is still locked, so no other emulator has it between. */
+void sav_back_remove(void)
+{
+    if (sav_host)
+        unlink(sav_host);
+    sav_back_close();
 }

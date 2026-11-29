@@ -340,37 +340,57 @@ UTEST(load, exec_is_refused)
     ASSERT_FALSE(fe_load(gone.u8string().c_str()));
 }
 
-UTEST(load, the_core_leaves_the_working_directory_alone)
+/* Makes the folder SAVE:sub and moves into it, with each result at XRAM
+ * $0100 and $0101: 0 for a call that worked. */
+static std::vector<uint8_t> chdir_rom()
+{
+    tb_asm a;
+    a.store(TB_RW0_ADDR, 0x00);
+    a.store(TB_RW0_ADDR + 1, 0x01);
+    a.push_str("SAVE:sub");
+    a.call(0x28); /* MKDIR */
+    a.sta(TB_RW0_DATA);
+    a.push_str("SAVE:sub");
+    a.call(0x29); /* CHDIR */
+    a.sta(TB_RW0_DATA);
+    a.stp();
+    return tb_rom_image(TB_ORG, a.b);
+}
+
+/* A program's CHDIR moves SAVE:'s folder, which is the volume's own, and
+ * leaves the frontend's working directory where it was, through a reset
+ * too. */
+UTEST(load, a_chdir_leaves_the_frontends_working_directory_alone)
 {
     std::filesystem::path before = std::filesystem::current_path();
     std::filesystem::path saves = std::filesystem::path(TEST_SCRATCH) / "cwd_saves";
     std::filesystem::path away = std::filesystem::path(TEST_SCRATCH) / "away";
-    std::filesystem::create_directories(saves);
+    std::filesystem::remove_all(saves);
     std::filesystem::create_directories(away);
-    const char *path = write_rom("cwd.rp6502", rom_shell());
+    const char *path = write_rom("cwd.rp6502", chdir_rom());
     ASSERT_TRUE(path != NULL);
     std::filesystem::current_path(away);
     std::filesystem::path here = std::filesystem::current_path();
 
-    for (int with_saves = 0; with_saves < 2; with_saves++)
-    {
-        fe_save_dir(with_saves ? saves.string().c_str() : NULL);
-        ASSERT_TRUE(fe_load(path));
-        fe_run(4);
-        ASSERT_TRUE(std::filesystem::current_path() == here);
-        fe.reset();
-        fe_run(4);
-        ASSERT_TRUE(std::filesystem::current_path() == here);
-        fe.unload_game();
-    }
+    fe_save_dir(saves.string().c_str());
+    ASSERT_TRUE(fe_load(path));
+    fe_run(10);
+    ASSERT_EQ(xram_at(0x0100), (uint8_t)0);
+    ASSERT_EQ(xram_at(0x0101), (uint8_t)0);
+    ASSERT_TRUE(std::filesystem::current_path() == here);
+    fe.reset();
+    fe_run(10);
+    ASSERT_TRUE(std::filesystem::current_path() == here);
+    fe.unload_game();
     fe_save_dir(NULL);
     std::filesystem::current_path(before);
+    ASSERT_TRUE(std::filesystem::exists(saves / "cwd.sav"));
 }
 
 /* SAVE: is a volume in <content>.sav in the frontend's save folder, made by
- * the program's first use of it, so a program that never uses it leaves no
- * file, nor the folder. The file holds the volume's sectors: the directory entry of what
- * the program wrote, and its data. */
+ * the program's first write to it, so a program that never writes leaves no
+ * file, nor the folder. The file holds the volume's sectors: the directory
+ * entry of what the program wrote, and its data. */
 UTEST(load, a_save_goes_to_the_frontend_save_folder_named_for_the_content)
 {
     std::filesystem::path saves = std::filesystem::path(TEST_SCRATCH) / "fe_saves";

@@ -27,10 +27,6 @@ void win_to_slash(char *p);
 wchar_t *win_utf8_to_wide(const char *u8, api_errno *err);
 char *win_wide_to_utf8(const wchar_t *w);
 
-/* Whether Win32 opens a device for the last name of w, such as CON or
- * COM1.txt, so that no file can be stored under it. */
-bool win_reserved(const wchar_t *w);
-
 /* The absolute form Win32 gives a path, allocated. NULL sets *err. */
 wchar_t *win_full_path(const wchar_t *w, api_errno *err);
 

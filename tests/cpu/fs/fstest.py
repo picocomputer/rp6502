@@ -21,7 +21,7 @@ from rp6502_asm import (API_A, API_ERRNO, OP_ARGV, OP_CHDIR,
                         O_TRUNC, O_WRONLY, RW0_ADDR, RW0_DATA, SEEK_CUR,
                         SEEK_END, SEEK_SET, XSTACK, Asm, putc, puthex,
                         putnib)
-from rp6502_rom import main, rom, save_file
+from rp6502_rom import main, rom
 
 
 FD = 0x0200
@@ -53,7 +53,7 @@ CHUNKS = 12
 TOTAL = CHUNK * CHUNKS
 
 # Every file the ROM creates is a SAVE: file, so the ROM writes nothing into
-# the working directory, which on the Pocket is the folder of the core itself.
+# the working directory, which on the Pocket is POCKET_CWD.
 NAME = "SAVE:fs1.dat"
 NAME2 = "SAVE:fs2.dat"
 NAME3 = "SAVE:fs3.dat"
@@ -72,7 +72,9 @@ ENODEV = 19
 EINVAL = 22
 ENOSYS = 38
 
-# The Pocket keeps its working directory in one fixed folder.
+# The Pocket keeps its working directory in one fixed folder. This, the checks
+# marked platform=True and PLATFORM are the Pocket's flat SAVE:, and go when
+# the Pocket moves to SAVE: as a volume and its only drive.
 POCKET_CWD = "FS:/Saves/rp6502/common"
 
 # The first XRAM read of NAME3 and the first of the asset each request one
@@ -94,8 +96,7 @@ YREAD = 24      # 3072 bytes asked for in each read
 YLEN = CHUNK * YCHUNKS
 
 # The first check fails if NAME exists and an exclusive create of NAME2 fails
-# if NAME2 exists, so the test deletes its .sav before each run, which
-# empties SAVE:.
+# if NAME2 exists, so SAVE: has to start empty, as ctest's save.sav does.
 
 # The check that compares localtime with gmtime fails where the two agree, as
 # they do on a host set to UTC, so the emulator is run in a time zone five
@@ -1040,7 +1041,8 @@ def build():
 
     # A file open for writing can be opened again on the Pocket's flat
     # SAVE:. FatFs refuses that with EBUSY, so the second open is a platform
-    # check: SAVE: is a FatFs volume on the desktop emulators.
+    # check of the Pocket's flat SAVE:: SAVE: is a FatFs volume on the
+    # desktop emulators.
     open_it(NAME, O_WRONLY)
     p.lda_abs(FD)
     p.sta_abs(FD2)
@@ -1112,7 +1114,6 @@ def test_fstest():
     that is open for writing only once. The run passes when exactly those
     fail."""
     build()
-    save_file().unlink(missing_ok=True)
     os.environ["TZ"] = TZ
     with rp6502.Emu(rom("fstest")) as e:
         e.cmd('wait "BAD "')

@@ -5,9 +5,9 @@
 # off, at the slow 1100 mV 100C corner only.
 #
 # pll_hdmi drives ascal's output and the HDMI pins, all of it sys/. Its
-# worst setup paths sit within a few tens of picoseconds of zero at the
-# slow -40C corner and move with placement: stock Template_MiSTer at sys/
-# 890cc311 closes them at +0.446 ns on 17.0.2, and the colour bar core's
-# fit on 17.0.2 missed by 0.037 ns. The core's own
-# clocks are still judged at every corner.
+# worst setup paths sit a few hundred picoseconds or less above zero at
+# the slow -40C corner and move with placement, which this core does not
+# steer: stock Template_MiSTer at sys/ 890cc311 closes them at +0.446 ns
+# on 17.0.2, and this core's fit of 2026-11-29 at +0.140 ns. The core's
+# own clocks are still judged at every corner.
 pll_hdmi|* ; Slow 1100mV 100C

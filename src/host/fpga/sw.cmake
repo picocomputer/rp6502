@@ -28,7 +28,8 @@ function(rp6502_fpga_sw)
     find_program(RISCV_OBJCOPY riscv64-unknown-elf-objcopy)
     if(NOT RISCV_GCC OR NOT RISCV_OBJCOPY)
         message(WARNING
-            "riscv64-unknown-elf-gcc not found — soft CPU tests skipped.\n"
+            "riscv64-unknown-elf-gcc not found — no ${F_HOST} soft CPU firmware, "
+            "so no ${F_HOST} package and no soft CPU tests.\n"
             "  sudo apt-get install gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf")
         return()
     endif()
@@ -57,10 +58,12 @@ function(rp6502_fpga_sw)
         ${RP6502_SRC}/core/sys/crc32.c
         ${RP6502_SRC}/core/sys/sst.c
         ${_sw}/rom.c ${_sw}/stage.c ${_sw}/time.c ${_sw}/clip.c
-        ${_sw}/trap.c ${_log} ${_sw}/vga.c ${_sw}/vid.c
+        ${_sw}/trap.c ${_log} ${_sw}/vga.c ${_sw}/vid.c ${_sw}/drive.c
+        ${RP6502_SRC}/osal/hold.c
         ${RP6502_SRC}/core/aud/pcm.c
         ${RP6502_SRC}/core/aud/bel.c
         ${RP6502_SRC}/core/sys/pix.c
+        ${RP6502_SRC}/core/rom/rom.c
         ${RP6502_SRC}/core/rom/alias.c
         ${RP6502_SRC}/core/rom/asset.c
         ${RP6502_SRC}/core/rom/pump.c

@@ -264,6 +264,23 @@ char *fs_host_realpath(const char *host)
     return out;
 }
 
+/* GetFullPathNameW puts a relative path in the working directory, which the
+ * drive's chdir moves. */
+bool fs_host_path(const char *path, char *buf, size_t size)
+{
+    api_errno ignored;
+    wchar_t *w = path_to_wide(path, &ignored);
+    wchar_t *full = w ? win_full_path(w, &ignored) : NULL;
+    free(w);
+    char *out = full ? win_wide_to_utf8(full) : NULL;
+    free(full);
+    size_t len = out ? strlen(out) : size;
+    if (len < size)
+        memcpy(buf, out, len + 1);
+    free(out);
+    return len < size;
+}
+
 bool fs_rom_remove(const char *name, api_errno *err)
 {
     (void)name;

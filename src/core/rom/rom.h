@@ -80,8 +80,18 @@ int rom_alias_open(const char *path, api_errno *err);
  * for the entry on demand. Returns false on any format or CRC error. */
 bool rom_load(const char *path);
 
-/* The console message for the reason that the last rom_load failed. */
+/* rom_load on a descriptor already open on an image, which the host staged
+ * for an FPGA machine. The load owns fd from here, as rom_load owns what it
+ * opens. */
+bool rom_load_fd(int fd);
+
+/* The console message for the reason that the last rom_load or rom_load_fd
+ * failed. */
 const char *rom_load_error(void);
+
+/* Each machine that links rom.c defines this: one record of a load, landed
+ * where the bus would have left it. */
+void rom_deposit(const rom_record_t *rec, const uint8_t *buf);
 
 /* The loader hands its descriptor and asset-directory offset to the ROM: drive,
  * which owns the descriptor from here; rom_assets_reset closes it. */

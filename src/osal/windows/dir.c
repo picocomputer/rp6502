@@ -42,10 +42,10 @@ static bool win_drive_mounted(char letter)
 }
 
 /* Win32 opens a device for these final names, with any extension and any
- * trailing spaces. A trailing separator
+ * trailing spaces, so no file can be stored under one. A trailing separator
  * does not hide one, because Win32 reads "CON\" as a folder named CON, which
  * mkdir would create and no plain path could open again. */
-bool win_reserved(const wchar_t *w)
+static bool win_reserved(const wchar_t *w)
 {
     size_t end = wcslen(w);
     while (end && (w[end - 1] == L'\\' || w[end - 1] == L'/'))
@@ -691,8 +691,9 @@ static bool drive_getcwd(char *buf, size_t size, api_errno *err)
     return ok;
 }
 
-/* Only the Pico has volume labels, so the emulator never reads or renames a
- * host volume. */
+/* The host's own drive has no labels: the emulator neither reads nor renames
+ * the host's, so both calls refuse with ENOSYS. FatFs volumes, SAVE: among
+ * them, have labels (osal/fat/dir.c). */
 static bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
 {
     (void)path, (void)label, (void)size;

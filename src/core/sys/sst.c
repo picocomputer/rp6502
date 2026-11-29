@@ -139,8 +139,7 @@ static uint32_t sst_manifest(void)
 static uint8_t *sst_body;
 static size_t sst_offset;
 static const char *sst_why;
-/* A row's refusal names the row: its four-letter id, then the reason, up
- * to any newline, as a console line has one. */
+/* A row's refusal names the row: its four-letter id, then the reason. */
 static char sst_why_row[64];
 
 static const char *sst_row_why(const char *id, const char *reason)
@@ -148,7 +147,7 @@ static const char *sst_row_why(const char *id, const char *reason)
     memcpy(sst_why_row, id, 4);
     sst_why_row[4] = ':';
     sst_why_row[5] = ' ';
-    size_t n = strcspn(reason, "\n");
+    size_t n = strlen(reason);
     if (n > sizeof sst_why_row - 7)
         n = sizeof sst_why_row - 7;
     memcpy(sst_why_row + 6, reason, n);

@@ -185,7 +185,16 @@ static bool run_until_quiet(long *presses = nullptr)
 
         if (dut->tb_pocket_tx_valid || dut->tb_pocket_rv_tx_valid)
             moved = true;
-        if (dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__resb)
+        /* A ROM the host has posted and the firmware has not yet loaded
+         * replaces whatever ran before it, so a run counts only from the
+         * load on. Without this, a load into a machine whose last program
+         * had already stopped reads as quiet at the first frame edge, with
+         * the 6502 held in reset for the load. main_stage clears
+         * mmio_rom_len only once the load has succeeded or failed, before
+         * the 6502 is released. */
+        if (dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__soc__DOT__mmio_rom_len)
+            ran = false;
+        else if (dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__resb)
             ran = true;
         int vs = dut->tb_pocket_vs;
         bool frame_edge = vs && !prev;

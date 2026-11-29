@@ -1,3 +1,5 @@
+include(${RP6502_SRC}/host/pico/fatfs.cmake)
+
 # msc.c with FatFs, built for the host against TinyUSB's headers, which need a
 # GNU-compatible compiler.
 if(NOT MSVC)
@@ -13,7 +15,7 @@ if(NOT MSVC)
                 ${RP6502_SRC}/host/pico/ria ${RP6502_SRC}/host/pico
                 ${RP6502_VENDOR} ${RP6502_VENDOR}/tinyusb/src
             DEFS CFG_TUSB_MCU=OPT_MCU_NONE CFG_TUSB_OS=OPT_OS_NONE
-                RP6502_EXFAT=0 RP6502_FF_VOLUMES=10 RP6502_FF_LOCK=18
+                ${RP6502_RIA_FATFS_DEFINITIONS}
                 PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
         rp6502_add_test(vcp
             SOURCES test_vcp.c ${RP6502_SRC}/host/pico/ria/usb/vcp.c
@@ -35,43 +37,27 @@ rp6502_add_test(ndef
     DEFS RP6502_FF_VOLUMES=1 RP6502_FF_LOCK=18)
 add_dependencies(test_ndef rp6502_gen_c)
 
-# path.c with FatFs on a disk in RAM, with an eleventh volume that only its
-# name reaches.
+# path.c with FatFs as the RIA builds it, on a disk in RAM, with SAVE, the
+# volume that only its name reaches.
 rp6502_add_test(path
     SOURCES test_path.c ${RP6502_SRC}/host/pico/ria/sys/path.c
         ${RP6502_VENDOR}/fatfs/ff.c ${RP6502_VENDOR}/fatfs/ffunicode.c
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico/ria
         ${RP6502_SRC}/host/pico ${RP6502_VENDOR}
-    DEFS RP6502_EXFAT=0 RP6502_FF_VOLUMES=11 RP6502_FF_LOCK=18
+    DEFS ${RP6502_RIA_FATFS_DEFINITIONS}
         PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
 
-# FatFs's allocation policies, lowest-first and round-robin, on a disk in RAM.
-rp6502_add_test(fatfs_alloc
-    SOURCES test_alloc.c
-        ${RP6502_VENDOR}/fatfs/ff.c ${RP6502_VENDOR}/fatfs/ffunicode.c
-    INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_VENDOR}
-    DEFS RP6502_EXFAT=0 RP6502_FF_VOLUMES=10 RP6502_FF_LOCK=18)
-
-# SAVE:'s block device and osal/fat's drive over it, on a backing in RAM,
-# beside a disk in RAM that f_mkfs formats to check the generated template.
+# The Pico's SAVE:, osal/fat/sav.c over osal/pico/sav.c, its .sav on a USB
+# drive in RAM, with FatFs as the Pico builds it.
 set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
-rp6502_add_test(sav
-    SOURCES test_sav.c
-        ${RP6502_SRC}/osal/fat/sav.c ${RP6502_SRC}/osal/fat/fs.c
-        ${RP6502_SRC}/osal/fat/dir.c ${RP6502_SRC}/osal/fat/errmap.c
-        ${RP6502_SRC}/core/str/path.c ${RP6502_GEN}/sav_template.c
+rp6502_add_test(pico_sav
+    SOURCES test_picosav.c
+        ${RP6502_SRC}/osal/pico/sav.c ${RP6502_SRC}/osal/fat/sav.c
+        ${RP6502_GEN}/sav_template.c
         ${RP6502_VENDOR}/fatfs/ff.c ${RP6502_VENDOR}/fatfs/ffunicode.c
-    INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_VENDOR}
-    DEFS RP6502_EXFAT=0 RP6502_FF_VOLUMES=2 RP6502_FF_LOCK=17)
-add_dependencies(test_sav rp6502_gen_c)
-
-# The flat SAVE: folder's name rules, core/api/save.c, which the Pico, the
-# Pocket and the MiSTer still have.
-rp6502_add_test(saverules
-    SOURCES test_saverules.c ${RP6502_SRC}/core/api/save.c
-    INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC} ${RP6502_GEN} ${RP6502_VENDOR}
-    DEFS RP6502_FF_VOLUMES=1 RP6502_FF_LOCK=17 PICO_PROGRAM_NAME="RP6502-RIA"
-        RP6502_LOCALE=EN)
+    INCLUDES ${RP6502_ROOT}/tests/host/fat/stub ${RP6502_VENDOR}
+    DEFS RP6502_EXFAT=0 RP6502_FF_VOLUMES=2 RP6502_FF_LOCK=4 FAT_SAV_FIL=1)
+add_dependencies(test_pico_sav rp6502_gen_c)
 
 # The RIA's terminal, which follows the VGA's in text cells, built as the
 # RIA's machine.h builds it.

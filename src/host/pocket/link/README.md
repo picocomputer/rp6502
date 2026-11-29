@@ -108,7 +108,115 @@ of a message on the wire last first, for a cable that turns out to send
 them that way.
 
 The bytes are framed as `src/host/pocket/sw/link_frame.h` says: fill
-bytes, an escape, and channels, 0 the console and 1 the debug output.
+bytes, an escape, and channels, 0 the console, 1 the debug output and 2
+the APF file monitor.
+
+## The APF file monitor
+
+`apfmon.py` asks the Pocket's file system questions live. A link
+firmware answers text commands on channel 2 by running Analogue's target
+file commands (Open File, Read, Write, Get File and the size table)
+through the bitstream's `pocket_file`, and says what came back and how
+long it took. The firmware's side is `src/host/pocket/sw/link_apf.c`.
+
+```
+pocketlink.py serve --log console.txt &     # optional, but keeps the link clocked
+apfmon.py                                    # a prompt: apf> open 7 /Saves/rp6502/common/x.sav 3 16384
+apfmon.py --cmd 'getfile 7' --cmd 'table' --json
+```
+
+```python
+import apfmon
+m = apfmon.Monitor()
+m.open(7, "/Saves/rp6502/common/x.sav", 3, 16384)   # {'ok': True, 'rc': 0, 'size': 16384, 'us': ...}
+m.write(7, 0, 512, seed=1)
+m.read(7, 0, 512, seed=1)["match"]                  # 1
+```
+
+With a `serve` running, `apfmon.py` goes through its second socket,
+`pocketlink-apf.sock` beside `pocketlink.sock` (`--socket` names the
+first); without one it takes the cable itself. `Monitor` methods return
+the answer as a dict: `ok`, `op`, every `key=value` with numbers as ints,
+`name` as bytes, `head` as bytes, `pairs` as a list of (slot, size); an
+`err` answer has `ok` False and `error`. `apfmon.pattern(seed, pos)` is
+the firmware's test pattern.
+
+**The protocol.** One line in, one line out, `\n` ending each. A line
+may start with a tag, `#` and up to 14 more characters, which its answer
+starts with too; `apfmon.py` tags every line. A number is decimal or
+`0x` hex. PATH is a word, or a double-quoted string in which `\"`, `\\`
+and `\xHH` are escapes, so any byte can go to the host; it is sent as
+given, with no drive, no relative name resolved and no code page.
+
+| command | answer after `ok CMD` |
+| --- | --- |
+| `ping` | `proto=1 slots=1-8 write_max=512 read_max=32768` |
+| `open SLOT PATH FLAGS SIZE [POLLSLOT]` | `slot flags size_asked rc tmo st us wait_us size`, where `size` is the slot's size table entry right after, `none` or `failed` as for `dt` |
+| `write SLOT OFFSET LEN SEED` | `slot off len seed rc tmo st us wait_us`; the bytes are the pattern of SEED at the file's offsets |
+| `read SLOT OFFSET LEN [SEED]` | `slot off len rc tmo st us wait_us untouched head`, and with SEED `match=1`, or `match=0 bad_at=N` |
+| `dt SLOT` | `slot size`, the size table entry, `none` when the slot is not in the table, or `failed` when a lookup did not answer |
+| `table` | `pairs=slot:size,...`, the size table's 20 pairs as they are |
+| `getfile SLOT` | `slot rc tmo st us wait_us wrote untouched name` |
+| `flush SLOT` | always `err`: the bitstream has no flush command |
+| `sleep MS` | `ms`, after that long, without blocking the bridge |
+| `busy` | `running cmd state us polls fs_idle st`, answered while a command runs when it is the next line waiting (see below) |
+
+`err REASON` answers a line that is not a command, a line longer than
+1099 bytes (with the line's tag), an open, read or write on a slot the
+running program has open, and a command whose status a program's stop
+dropped. Lines are taken one command at a time; the firmware holds two,
+and a third is dropped and reported by an untagged `err dropped N lines`.
+A `busy` is answered mid-command only when it is the next line waiting,
+so it must come from a second client while the first one's command runs:
+apfmon waits for each answer before it sends the next line, so run a
+second apfmon through the same serve. A `busy` queued behind another
+command waits for both.
+
+The fields:
+
+- `st` is `pocket_file`'s status word as the firmware reads it at the
+  end: bit 0 busy, bits 3:1 the host's result, bit 4 `pocket_file`'s own
+  1.8 s deadline, bit 5 bridge writes still draining, bit 6 the host wrote
+  the response struct. `rc` is bits 3:1 and `tmo` bit 4. The bitstream
+  keeps only bits 2:0 of the host's result, so a result above 7 cannot be
+  told apart from its low three bits; 7 is also what `core_bridge_cmd`
+  answers when the host has not finished in about 0.9 s.
+- `us` is how long the command took, from its start to the moment its
+  status was collected, in microseconds of the bitstream's uptime clock.
+  The status is collected by the main loop or by a program's blocking
+  file call waiting for the bridge, so `us` is an upper bound, late by
+  at most one pass of the main loop (longer while console output waits
+  on the link). `wait_us` is how long it waited first for a running
+  program's file command to finish, at main-loop resolution.
+- An open answered 7 is followed at once by plain opens, flags 0 and
+  size 0, of the same PATH on POLLSLOT (the same slot when left out),
+  until one answers other than 7 or 120 s pass. The answer then adds
+  `slot2 polls busy_us rc_after st_after`, or `still_busy=1`; `busy_us`
+  runs from the first open's start to the last poll's end.
+- `read` fills the slot's 32 KB window in the staging store with 0xA5
+  first and reads into it, so `untouched` counts the bytes at the end
+  that the host did not write (or wrote as 0xA5). `head` is the first 16
+  bytes in hex. `getfile` does the same with its 256-byte struct.
+
+**Which slots.** Slot 0 is the ROM and slot 9 the firmware; the monitor
+refuses them for open, read and write. A program's files take slots 1 to
+8 lowest first (`sw/fs.c`, descriptor d on slot d + 1), and every slot's
+read window is the window of that descriptor. Run a trivial ROM, such as
+one that only waits, and every File slot is free; with a program that
+opens files, experiment on 8 and 7 down; the monitor refuses open, read
+and write on a slot the program has open (POLLSLOT included), and
+getfile, dt and table only look. The monitor shares the bridge with the
+program's files a command at a time, never inside one of theirs. That
+does not keep the host's own state apart: after an open answered 7 the
+host is still working, and the poll that follows keeps it busy for up to
+120 s, so a running program's SAVE: and FS: calls in that time can reach
+a busy host and fail with EIO. Run open and poll experiments with a
+program that is not using its files.
+
+**What the link needs.** Channel 2 is read when the console reads its
+wire, so a console whose input is full, a program not reading a flood of
+typed keys, holds the monitor's lines too. Its answers wait for the link
+like the console's.
 
 ## The bench loop
 

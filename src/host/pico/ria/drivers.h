@@ -13,8 +13,8 @@
 #include "core/tim/clk.h"
 #include "core/api/dir.h"
 #include "osal/fs.h"
-#include "core/api/save.h"
 #include "osal/fat/fat.h"
+#include "osal/fat/save.h"
 #include "ria/api/proc.h"
 #include "core/api/std.h"
 #include "core/com/console.h"
@@ -70,17 +70,20 @@
  * keymap.c checks, and every init after usb_init runs before usb_task
  * can mount a keyboard, so a slow init can use up the window first. PHI2
  * comes after RIA and PIX because phi2_init sets the clock dividers of state
- * machines that ria_init and pix_init configure.
+ * machines that ria_init and pix_init configure. FAT_SAVE comes before STD
+ * and DIR, since the stop walk runs backward: they close what the program
+ * has open on SAVE: before it unmounts.
  *
- * The tasks run in the same order. ROM must come before NFC and API, because nfc_task and api_task can start an exec that stops the
- * running program, and rom_task must not start the load until sys_commit has
- * performed that stop. */
+ * The tasks run in the same order. ROM must come before NFC and API, because
+ * nfc_task and api_task can start an exec that stops the running program,
+ * and rom_task must not start the load until sys_commit has performed that
+ * stop. */
 #define RP6502_MACH_DRIVERS                          \
     RP2350_DRIVER,                                   \
     MANIFOLD_UART_DRIVER, COM_DRIVER, MON_DRIVER,    \
     RIA_DRIVER, PIX_DRIVER, VGA_DRIVER,              \
     LFS_DRIVER, CFG_DRIVER,                          \
-    PROC_DRIVER, STR_DRIVER,                         \
+    PROC_DRIVER, FAT_SAVE_DRIVER, STR_DRIVER,        \
     STD_DRIVER, CONSOLE_DRIVER, TTY_DRIVER,          \
     OEM_DRIVER, LED_DRIVER,                          \
     AUD_DRIVER, MID_DRIVER, KEYBOARD_DRIVER,         \
@@ -96,9 +99,9 @@
     USB_DRIVER, RTT_HID_DRIVER,                      \
     PHI2_DRIVER, RESB_DRIVER
 
-/* open() tries these drivers' STD rows in order. FatFs's row claims every
- * drive name the rows before it decline, so it is last, which makes it the
- * boot drive. ASSET_DRIVER is here for ROM:'s row
+/* open() tries these drivers' STD rows in order. SAVE:'s row claims its
+ * name ahead of FatFs's, which claims every drive name the rows before it
+ * decline, so it is last, which makes it the boot drive. ASSET_DRIVER is here for ROM:'s row
  * alone: the monitor resets the assets itself, so its hooks are not in the
  * list above. */
 #define RP6502_STD_DRIVERS                           \
@@ -106,7 +109,7 @@
     VCP_DRIVER, MID_DRIVER,                          \
     ASSET_DRIVER, NFC_DRIVER,                        \
     PCM_DRIVER,                                      \
-    SAVE_DRIVER, FAT_DRIVER
+    FAT_SAVE_DRIVER, FAT_DRIVER
 
 #define RP6502_COM_SOURCES                     \
     [COM_SOURCE_KEYBOARD] = KEYMAP_COM_SOURCE, \

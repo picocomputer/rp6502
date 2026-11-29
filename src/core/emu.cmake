@@ -10,6 +10,9 @@ if(ipo_ok AND CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 include(${RP6502_SRC}/core/gen.cmake)
+# SAVE:, a FatFs volume in the running program's .sav, whose template is
+# generated with the rest.
+include(${RP6502_SRC}/osal/fat/fat.cmake)
 rp6502_gen_c()
 
 add_library(emu_core STATIC
@@ -40,6 +43,7 @@ add_library(emu_core STATIC
     ${RP6502_SRC}/core/hid/typed.c
     ${RP6502_SRC}/core/rom/alias.c
     ${RP6502_SRC}/core/rom/rom.c
+    ${RP6502_SRC}/core/rom/deposit.c
     ${RP6502_SRC}/core/rom/asset.c
     ${RP6502_SRC}/core/rom/pump.c
     ${RP6502_SRC}/core/sys/buf1k.c
@@ -117,8 +121,6 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_dependencies(emu_core rp6502_gen_c)
-# SAVE:, a FatFs volume in the running program's .sav.
-include(${RP6502_SRC}/osal/fat/fat.cmake)
 rp6502_osal_fat_save(emu_core)
 target_include_directories(emu_core PUBLIC
     ${RP6502_GEN}

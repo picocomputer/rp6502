@@ -10,8 +10,9 @@
  * host's blob at the start of the window, and its request. A wake is a
  * load into a firmware that has just booted, and a load into a running
  * machine stops it first, so the stop closes its files the usual way. A
- * load that fails says "bad savestate" and leaves the machine stopped, as
- * a program that has ended does, until a ROM is started.
+ * load that fails says why in a '?' line on the console and leaves the
+ * machine stopped, as a program that has ended does, until a ROM is
+ * started.
  *
  * Where the Pocket's side of this comes from:
  * - 0x00A0 and 0x00A4 drive sleep and wake, and the host reads a save
@@ -37,13 +38,14 @@
 #include "host/fpga/sw/mmio.h"
 
 #include "core/api/std.h"
+#include "core/com/com.h"
+#include "core/str/str.h"
 #include "core/sys/debug_log.h"
 #include "core/sys/event.h"
 #include "core/sys/sst.h"
 #include "core/sys/sys.h"
 #include "pocket_version.h"
 
-#include <stdio.h>
 
 bool sleep_waking(void)
 {
@@ -81,8 +83,6 @@ static void sleep_save(void)
  * ROM. */
 void sleep_load(void)
 {
-    uint32_t started = UPTIME_LO;
-    uint32_t failed = fs_failed_count();
     /* The host serves no file command while its load request is
      * unanswered, and the rows reopen files, so the request is answered
      * once the blob checks out and before the rows run, which do not
@@ -97,13 +97,10 @@ void sleep_load(void)
     }
     if (why)
     {
-        /* Said on the screen, because the debug log is off across a sleep:
-         * the reason, how long the load took and how many file commands
-         * failed in it. */
-        RP6502_LOG(sst, ERROR, "load: %s", why);
-        printf("\nbad savestate: %s\n%lu ms, %lu file errors\n", why,
-               (unsigned long)((UPTIME_LO - started) / 1000u),
-               (unsigned long)(fs_failed_count() - failed));
+        /* A refused load is a refused start, so it says why in one '?'
+         * line on the console, as a refused start does. */
+        com_clean_line();
+        com_printf(S(STR_ERR_SAVESTATE_REFUSED), why);
     }
     /* The loaded machine has the players it saved, so the controllers are
      * told again, each port its player or none. */

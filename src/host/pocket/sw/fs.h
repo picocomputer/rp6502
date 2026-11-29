@@ -29,10 +29,8 @@
  * new image through the first slot record. */
 #define FS_SLOT_ROM 0
 
-/* FS_DESC_ROM is one past the eight descriptors that fs_std_open
- * allocates, so it never collides with one of them. */
-#define FS_DESC_ROM 8
-
+/* Opens the image in the ROM slot, host/fpga/sw/stage.h's STAGE_DESC_ROM,
+ * which is clear of the eight descriptors fs_std_open hands out. */
 int fs_rom_adopt(api_errno *err);
 
 void fs_stop(void);
@@ -41,8 +39,19 @@ void fs_stop(void);
  * loop, and a savestate is made only between them. */
 bool fs_idle(void);
 
-/* File commands that ended in an error or a timeout since boot. */
-uint32_t fs_failed_count(void);
+#if RP6502_LINK_CONSOLE
+/* One command for the debug link's monitor, sw/link_apf.c, which sets the
+ * command's registers itself while fs_idle. fs_ext_start starts op and is
+ * false while another command is in flight. fs_ext_poll is true once the
+ * command is done, with its final FILE_CTL status in *st and in *at the
+ * uptime when the status was collected, which may be inside another
+ * caller's fs_wait_free. A program's stop drops a status nobody has
+ * collected, so a monitor that finds fs_idle with no status has lost it.
+ * fs_slot_used is true while a program's descriptor has the File slot. */
+bool fs_ext_start(uint32_t op);
+bool fs_ext_poll(uint32_t *st, uint32_t *at);
+bool fs_slot_used(uint32_t slot);
+#endif
 
 bool fs_slot_len(uint32_t slot, uint32_t *len);
 

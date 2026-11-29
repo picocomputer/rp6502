@@ -27,6 +27,10 @@
 #include <stdint.h>
 #include <string.h>
 
+/* FS:'s working directory, which no call moves: the folder for the user's
+ * data. */
+#define FPGA_FS_CWD FS_DRIVE FS_SAVES_PATH
+
 /* The RTC reading is the local time in seconds since 1970, from APF
  * command 0x0090, which the host sends once at core boot and which sets
  * RTC_VALID. The command has no time zone field. */
@@ -85,17 +89,6 @@ static inline bool fpga_argv0(char *out, size_t cap)
     memcpy(out, FS_DRIVE, sizeof FS_DRIVE - 1);
     return fs_getfile(FS_SLOT_ROM, out + sizeof FS_DRIVE - 1,
                       cap - (sizeof FS_DRIVE - 1));
-}
-
-/* An exec's argv[0] made absolute. A relative path is taken under
- * FS_ASSETS_PATH, where the ROMs are, and not under the working directory:
- * an exec is the one call that does. False when it does not fit in cap. */
-static inline bool fpga_exec_path(const char *path, char *out, size_t cap)
-{
-    memcpy(out, FS_DRIVE, sizeof FS_DRIVE - 1);
-    return fs_card_path(fs_strip_drive(path), FS_ASSETS_PATH,
-                        out + sizeof FS_DRIVE - 1,
-                        cap - (sizeof FS_DRIVE - 1));
 }
 
 #endif /* __ASSEMBLER__ */

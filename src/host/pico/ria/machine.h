@@ -49,6 +49,8 @@
 
 /* ROMs load from the USB drives too, so osal/fat keeps a ROM file. */
 #define FAT_ROM_FIL 1
+/* SAVE:'s .sav is a file on a USB drive (osal/pico/sav.c). */
+#define FAT_SAV_FIL 1
 
 
 #endif /* _HOST_MACHINE_H_ */

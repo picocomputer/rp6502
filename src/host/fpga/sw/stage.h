@@ -11,6 +11,9 @@
 #ifndef _HOST_FPGA_SW_STAGE_H_
 #define _HOST_FPGA_SW_STAGE_H_
 
+#include "core/api/api.h"
+#include "core/api/std.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -21,17 +24,26 @@
  * byte-wide windows, where a word read is one byte four times. */
 void stage_copy(char *dst, volatile const uint8_t *src, uint32_t n);
 
-/* Opens the ROM slot as a file of len bytes, at its start. It is open
- * until stage_rom_close. */
-void stage_rom_open(uint32_t len);
-bool stage_rom_used(void);
-void stage_rom_close(void);
+/* The ROM slot's descriptor, the same on every FPGA host. It is one past
+ * the eight files a filesystem hands out, the number osal/fat/fat.h gives
+ * FAT_DESC_ROM, so it stays clear of them when osal/fat comes to these
+ * hosts. */
+#define STAGE_DESC_ROM 8
 
-/* Reads up to count bytes from where the file is, and returns how many. */
-uint32_t stage_rom_read(char *buf, uint32_t count);
+/* Opens the ROM slot as a file of len bytes, the host's length of what it
+ * staged, at its start: STAGE_DESC_ROM, or -1 with ENOENT when len is 0,
+ * nothing staged, and ENOMEM when it is past the host's ROM_MAX. It is
+ * open until it is closed. */
+int stage_rom_adopt(uint32_t len, api_errno *err);
 
-/* lseek's whence and offset. False, EINVAL, for a position before the
- * start or an unknown whence. */
-bool stage_rom_lseek(int8_t whence, int32_t off, int32_t *pos);
+/* Whether desc is the ROM slot, open. A host's fs.c passes such a
+ * descriptor's calls on to these. */
+bool stage_rom_desc(int desc);
+std_rw_result stage_rom_close(void);
+std_rw_result stage_rom_read(char *buf, uint32_t count, uint32_t *got);
+
+/* lseek's whence and offset: EINVAL for a position before the start or an
+ * unknown whence. */
+int stage_rom_lseek(int8_t whence, int32_t off, int32_t *pos, api_errno *err);
 
 #endif /* _HOST_FPGA_SW_STAGE_H_ */

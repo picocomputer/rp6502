@@ -9,9 +9,19 @@ for the bench loop that README.md describes.
 
 pocketcard.py write PACKAGE waits for the card, mounts it, copies every
 file under PACKAGE to the same path on the card, checks each one, and
-unmounts it. Its last line says the card is written and what to do next;
-that line is the cue the person at the Pocket waits for. Under WSL it
-attaches the Pocket with usbipd.exe when Windows has it.
+unmounts it. Under WSL it attaches the Pocket with usbipd.exe when Windows
+has it. Its last two lines, CARD WRITTEN and NEXT, are for the agent that
+started it, not for the person at the Pocket, who sees nothing of them:
+
+1. The agent starts pocketcard.py write in the background, with --then
+   saying what the person does after USB mode, and watches its output.
+2. The person puts the Pocket in USB mode and says nothing.
+3. On CARD WRITTEN, the agent tells the person the NEXT line at once:
+   nothing on the Pocket shows that the card was written, so the agent's
+   message is the only way the person learns it.
+4. The person leaves USB mode and does what NEXT says, and again need not
+   say so. The agent watches the link (pocketlink.py), not the card, to
+   see the firmware come up.
 
 pocketcard.py mount and pocketcard.py umount mount the card at MOUNT for
 looking at it, and unmount it again.
@@ -147,7 +157,8 @@ def main():
     w = sub.add_parser("write", help="copy a folder's files onto the card")
     w.add_argument("package", help="a folder laid out as the card's root")
     w.add_argument("--then", default="",
-                   help="what to do after leaving USB mode, for the last line")
+                   help="what the person does after leaving USB mode, for the NEXT "
+                        "line, which the agent passes on to the person")
     sub.add_parser("mount", help="mount the card to look at it")
     sub.add_parser("umount", help="unmount the card")
     a = p.parse_args()

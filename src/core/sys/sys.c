@@ -90,6 +90,19 @@ void HOST_IN_FLASH_FUNC sys_set_flashing(void)
 #include "core/sys/driver_walk_end.h"
 }
 
+const char *HOST_IN_FLASH_FUNC sys_launch(const char *argv0)
+{
+    const char *why = NULL;
+#define LAUNCH(f)      \
+    if (!why)          \
+        why = f(argv0);
+#include "core/sys/driver_walk.h"
+    DRIVERS_FORWARD(RP6502_MACH_DRIVERS)
+#include "core/sys/driver_walk_end.h"
+    (void)argv0;
+    return why;
+}
+
 /* RESB is low through the run, stop and break fan-outs. */
 static void HOST_IN_FLASH_FUNC sys_on_run(void)
 {

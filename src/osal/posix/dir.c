@@ -32,14 +32,12 @@
 #include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
-#ifdef __EMSCRIPTEN__
-#include "osal/emscripten/os.h"
-#endif
 
 #define DIR_NAME_MAX 256 /* an entry's name, not a path */
 
-/* FS: is the only drive here, so a path without it, such as a host path from
- * the command line, is already a host path. */
+/* FS: is the only drive this row is given, since the FAT row before it
+ * claims SAVE:. So a path without FS:, such as a host path from the command
+ * line, is already a host path. */
 static const char *strip_drive(const char *path)
 {
     return strncasecmp(path, "FS:", 3) == 0 ? path + 3 : path;
@@ -408,10 +406,6 @@ static bool drive_unlink(const char *path, api_errno *err)
     }
     ok = ok && posix_ok(remove(u8) == 0, err);
     free(u8);
-#ifdef __EMSCRIPTEN__
-    if (ok)
-        os_estimate_stale();
-#endif
     return ok;
 }
 
@@ -445,10 +439,6 @@ static bool drive_rename(const char *oldname, const char *newname, api_errno *er
     }
     ok = ok && posix_ok(rename(u8old, u8new) == 0, err);
     free(u8old), free(u8new);
-#ifdef __EMSCRIPTEN__
-    if (ok)
-        os_estimate_stale();
-#endif
     return ok;
 }
 
@@ -459,10 +449,6 @@ static bool drive_mkdir(const char *path, api_errno *err)
         return false;
     bool ok = posix_ok(mkdir(u8[0] ? u8 : ".", 0777) == 0, err);
     free(u8);
-#ifdef __EMSCRIPTEN__
-    if (ok)
-        os_estimate_stale();
-#endif
     return ok;
 }
 
@@ -552,8 +538,9 @@ static bool drive_getcwd(char *buf, size_t size, api_errno *err)
     return ok;
 }
 
-/* Only the Pico has volume labels. The emulator neither reads nor renames the
- * host's, so both label calls refuse. */
+/* The host's own drive has no labels: the emulator neither reads nor renames
+ * the host's, so both calls refuse with ENOSYS. FatFs volumes, SAVE: among
+ * them, have labels (osal/fat/dir.c). */
 static bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
 {
     (void)path, (void)label, (void)size;
@@ -582,21 +569,9 @@ static std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_
     free(u8);
     if (!ok)
         return STD_ERROR;
-#ifdef __EMSCRIPTEN__
-    /* The browser's filesystem reports made-up sizes. What the page may store
-     * is the quota the browser gives it, less what it already uses. */
-    uint64_t quota, usage;
-    os_estimate_start();
-    std_rw_result r = os_estimate_poll(&quota, &usage, err);
-    if (r != STD_OK)
-        return r;
-    uint64_t tot = quota / 512;
-    uint64_t fre = (usage < quota ? quota - usage : 0) / 512;
-#else
     uint64_t unit = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
     uint64_t tot = ((uint64_t)vfs.f_blocks * unit) / 512;
     uint64_t fre = ((uint64_t)vfs.f_bavail * unit) / 512;
-#endif
     *tot_sect = tot > 0xFFFFFFFF ? 0xFFFFFFFF : (uint32_t)tot;
     *fre_sect = fre > 0xFFFFFFFF ? 0xFFFFFFFF : (uint32_t)fre;
     return STD_OK;

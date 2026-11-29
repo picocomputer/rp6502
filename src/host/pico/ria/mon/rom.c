@@ -25,7 +25,6 @@
 #include "ria/sys/cfg.h"
 #include "osal/pico/lfs.h"
 #include "osal/fs.h"
-#include "core/api/save.h"
 #include "core/rom/rom.h"
 #include "ria/sys/pix.h"
 #include "ria/sys/ria.h"
@@ -85,8 +84,16 @@ static void HOST_IN_FLASH_FUNC rom_loading(void)
                 return;
             rom_asset_adopt(rom_pump.fd, rom_pump.assets_start);
             rom_pump.fd = -1;
+            const char *argv0 = arg_index(0);
+            const char *why = sys_launch(argv0 ? argv0 : "");
+            if (why)
+            {
+                rom_state = ROM_IDLE;
+                mon_add_response_utf8(why);
+                proc_exec_failed();
+                return;
+            }
             rom_state = ROM_RUNNING;
-            fs_save_start();
             sys_run();
         }
         else
@@ -312,7 +319,7 @@ bool HOST_IN_FLASH_FUNC rom_exec(void)
     {
         if (!strchr(argv0, ':'))
         {
-            char cwd[256];
+            char cwd[256] = "";
             FRESULT fr = f_getcwd(cwd, sizeof(cwd));
             if (fr != FR_OK)
             {

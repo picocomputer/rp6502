@@ -15,6 +15,7 @@
 #include "host/usbh_pvt.h"
 #include "fatfs/ff.h"
 #include "fatfs/diskio.h"
+#include "osal/fat/sav.h"
 #include "ria/usb/msc.h"
 #include "ria/usb/usb.h"
 #include "core/tim/tim.h"
@@ -49,6 +50,54 @@ bool tim_localtime(int64_t t, tim_tm_t *out)
 {
     (void)t, (void)out;
     return false;
+}
+
+/* SAVE:'s block device, which only says which call reached it. */
+
+static enum
+{
+    SAV_NONE,
+    SAV_STATUS,
+    SAV_INITIALIZE,
+    SAV_READ,
+    SAV_WRITE,
+    SAV_IOCTL,
+} sav_called;
+static LBA_t sav_sector;
+
+DSTATUS sav_disk_status(void)
+{
+    sav_called = SAV_STATUS;
+    return 0;
+}
+
+DSTATUS sav_disk_initialize(void)
+{
+    sav_called = SAV_INITIALIZE;
+    return 0;
+}
+
+DRESULT sav_disk_read(BYTE *buff, LBA_t sector, UINT count)
+{
+    (void)buff, (void)count;
+    sav_called = SAV_READ;
+    sav_sector = sector;
+    return RES_OK;
+}
+
+DRESULT sav_disk_write(const BYTE *buff, LBA_t sector, UINT count)
+{
+    (void)buff, (void)count;
+    sav_called = SAV_WRITE;
+    sav_sector = sector;
+    return RES_OK;
+}
+
+DRESULT sav_disk_ioctl(BYTE cmd, void *buff)
+{
+    (void)cmd, (void)buff;
+    sav_called = SAV_IOCTL;
+    return RES_OK;
 }
 
 /* The drives. A floppy drive learns that a disk went in or out from its disk
@@ -705,6 +754,27 @@ UTEST(msc, timed_out_read_resets_and_clears_every_pipe)
     EXPECT_GE(drive.clears[EP_OUT & 0x0F], 1u);
     EXPECT_GE(drive.clears[EP_STATUS & 0x0F], 1u);
     ASSERT_EQ((int)disk_read(0, buf, 100, 1), RES_OK);
+}
+
+/* SAVE:, by its name alone, is the volume after MSC9:, and its calls go to
+ * its own block device, never to a USB drive. */
+UTEST(msc, save_is_the_eleventh_volume_and_its_own_device)
+{
+    ASSERT_EQ(f_getldnumber("SAVE:"), 10);
+    BYTE buf[512];
+    sav_called = SAV_NONE;
+    EXPECT_EQ((int)disk_status(10), 0);
+    EXPECT_EQ((int)sav_called, (int)SAV_STATUS);
+    EXPECT_EQ((int)disk_initialize(10), 0);
+    EXPECT_EQ((int)sav_called, (int)SAV_INITIALIZE);
+    EXPECT_EQ((int)disk_read(10, buf, 7, 1), RES_OK);
+    EXPECT_EQ((int)sav_called, (int)SAV_READ);
+    EXPECT_EQ(sav_sector, (LBA_t)7);
+    EXPECT_EQ((int)disk_write(10, buf, 9, 1), RES_OK);
+    EXPECT_EQ((int)sav_called, (int)SAV_WRITE);
+    EXPECT_EQ(sav_sector, (LBA_t)9);
+    EXPECT_EQ((int)disk_ioctl(10, CTRL_SYNC, NULL), RES_OK);
+    EXPECT_EQ((int)sav_called, (int)SAV_IOCTL);
 }
 
 UTEST_MAIN();

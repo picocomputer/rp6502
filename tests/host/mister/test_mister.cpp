@@ -459,19 +459,6 @@ static uint32_t settle(int limit = 60)
         said = tb.said.size();
         if (n == 640u * 480u && lit && quiet && crc == prev)
         {
-            /* MISTER_PPM names a file to take the frame, to look at. */
-            if (const char *ppm = getenv("MISTER_PPM"))
-                if (FILE *o = fopen(ppm, "wb"))
-                {
-                    fprintf(o, "P6 640 480 255\n");
-                    for (uint32_t p : fb)
-                    {
-                        uint8_t px[3] = {(uint8_t)(p >> 16), (uint8_t)(p >> 8),
-                                         (uint8_t)p};
-                        fwrite(px, 1, 3, o);
-                    }
-                    fclose(o);
-                }
             return crc;
         }
         prev = crc;
@@ -482,8 +469,8 @@ static uint32_t settle(int limit = 60)
 /* The console's terminal as the firmware leaves it after its boot: its
  * line and the cursor, which blinks, 15 frames shown and 15 not, so the
  * frame that settles is either. */
-#define TERMINAL_CRC 0x9DB2805Du
-#define TERMINAL_BLINK_CRC 0xA110C1E7u
+#define TERMINAL_CRC 0xCDFE531Du
+#define TERMINAL_BLINK_CRC 0xF15C12A7u
 
 static void check_terminal(int *utest_result, uint32_t crc)
 {
@@ -539,9 +526,6 @@ static void boot(int *utest_result, int lat)
     ASSERT_GT(unready, 1000L);
     ASSERT_TRUE(dut->tb_mister_fw_ok);
     check_terminal(utest_result, settle());
-    if (getenv("MISTER_DEBUG"))
-        fprintf(stderr, "said %zu: [%s] bad=%d\n", tb.said.size(),
-                tb.said.c_str(), (int)tb.line_bad);
     ASSERT_FALSE(tb.line_bad);
 }
 
@@ -673,7 +657,7 @@ UTEST(mister, the_uart_carries_the_console)
 {
     ASSERT_TRUE(booted(utest_result));
     ASSERT_FALSE(tb.line_bad);
-    ASSERT_NE(tb.said.find("No ROM loaded."), std::string::npos);
+    ASSERT_NE(tb.said.find("?No ROM loaded"), std::string::npos);
 
     /* As many as the console's ring holds, MANIFOLD_RING_SIZE, with no
      * program to read them; it takes them as the line brings them. */
@@ -684,8 +668,6 @@ UTEST(mister, the_uart_carries_the_console)
     tb.send.assign(typed.begin(), typed.end());
     tb.send_at = 0;
     cycles((long)(typed.size() + 4) * 4375);
-    if (getenv("MISTER_DEBUG"))
-        fprintf(stderr, "heard %zu [%s]\n", tb.heard.size(), tb.heard.c_str());
     ASSERT_TRUE(tb.heard == typed);
     auto *r = dut->rootp;
     ASSERT_EQ(r->tb_mister__DOT__core__DOT__uart__DOT__rx_wp,
@@ -698,9 +680,9 @@ UTEST(mister, the_uart_carries_the_console)
 #define LOAD_ROM 0x01u
 #define RP6_EXT ".RP6"
 
-/* sw/bridge.h's ROM slot. */
-#define SLOT_BASE 0x00200000u
-#define SLOT_MAX 0x01E00000u
+/* sw/bridge.h's ROM slot: ROM_BRIDGE, its SDRAM address, and ROM_MAX. */
+#define ROM_BASE 0x00200000u
+#define ROM_MAX 0x01E00000u
 
 static std::vector<uint8_t> read_rom(const char *path)
 {
@@ -778,10 +760,10 @@ static bool said_by(const std::string &what, size_t from, int limit = 60)
 /* The terminal after the boot's line and argv.rp6502's, and after the
  * boot's line and the refusal's, each with the cursor shown and not. A
  * program the next ROM replaced leaves nothing of its own there. */
-#define ARGV_TERMINAL_CRC 0xA1D8148Du
-#define ARGV_TERMINAL_BLINK_CRC 0x4A036A6Au
-#define BIG_TERMINAL_CRC 0xA636FA6Bu
-#define BIG_TERMINAL_BLINK_CRC 0x4DED848Cu
+#define ARGV_TERMINAL_CRC 0xF194C7CDu
+#define ARGV_TERMINAL_BLINK_CRC 0x1A4FB92Au
+#define BIG_TERMINAL_CRC 0x43839F4Cu
+#define BIG_TERMINAL_BLINK_CRC 0xA858E1ABu
 
 static void check_crc(int *utest_result, const char *name, uint32_t crc,
                       uint32_t want, uint32_t blink)
@@ -807,7 +789,7 @@ UTEST(mister, a_rom_from_the_osd_runs)
     Load l = load_rom(rom);
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_GT(l.waited, (long)(rom.size() / 2));
-    ASSERT_TRUE(sdram_holds(rom, SLOT_BASE));
+    ASSERT_TRUE(sdram_holds(rom, ROM_BASE));
     ASSERT_EQ(rom_size(), (uint32_t)rom.size() + 1);
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
     check_crc(utest_result, "argv", settle(), ARGV_TERMINAL_CRC,
@@ -831,7 +813,7 @@ UTEST(mister, a_second_rom_replaces_the_first)
     ASSERT_TRUE(booted(utest_result));
     Load l = load_rom(first);
     ASSERT_TRUE(l.held && l.ended);
-    ASSERT_TRUE(sdram_holds(first, SLOT_BASE));
+    ASSERT_TRUE(sdram_holds(first, ROM_BASE));
     cycles(4 * 840000);
     ASSERT_FALSE(sixty_five_held());
     std::vector<uint32_t> fb;
@@ -843,7 +825,7 @@ UTEST(mister, a_second_rom_replaces_the_first)
     size_t from = tb.said.size();
     l = load_rom(second);
     ASSERT_TRUE(l.held && l.ended);
-    ASSERT_TRUE(sdram_holds(second, SLOT_BASE));
+    ASSERT_TRUE(sdram_holds(second, ROM_BASE));
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
     check_crc(utest_result, "hot", settle(), ARGV_TERMINAL_CRC,
               ARGV_TERMINAL_BLINK_CRC);
@@ -861,12 +843,12 @@ UTEST(mister, a_rom_too_large_is_refused)
     uint16_t bottom = m[0];
     size_t from = tb.said.size();
     std::vector<uint8_t> big = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
-    Load l = load_rom(big, SLOT_MAX - 2);
+    Load l = load_rom(big, ROM_MAX - 2);
     ASSERT_TRUE(l.held && l.ended);
-    ASSERT_EQ((uint32_t)m[(SLOT_BASE + SLOT_MAX - 2) >> 1], 0x3412u);
+    ASSERT_EQ((uint32_t)m[(ROM_BASE + ROM_MAX - 2) >> 1], 0x3412u);
     ASSERT_EQ((uint32_t)m[0], (uint32_t)bottom);
     ASSERT_EQ(rom_size(), 0xFFFFFFFFu);
-    ASSERT_TRUE(said_by("ROM too large, 30 MB at most.", from));
+    ASSERT_TRUE(said_by("?ROM too large", from));
     check_crc(utest_result, "big", settle(), BIG_TERMINAL_CRC,
               BIG_TERMINAL_BLINK_CRC);
     ASSERT_TRUE(sixty_five_held());

@@ -34,6 +34,8 @@
 
 #if RP6502_LINK_CONSOLE
 
+#include "link_apf.h"
+
 void link_init(void);
 
 /* Bytes on channel ch. Waits for room while the link is clocked. */
@@ -46,8 +48,8 @@ void link_debugf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #define LINK_DEBUGF(...) link_debugf(__VA_ARGS__)
 
 /* LINK_POCKET_DRIVER follows MANIFOLD_TX_DRIVER, so the console it
- * attaches to is ready. */
-#define LINK_POCKET_DRIVER DRIVER(INIT(link_init))
+ * attaches to is ready. Its task is the file monitor's, link_apf.h. */
+#define LINK_POCKET_DRIVER DRIVER(INIT(link_init) TASK_PUMPED(link_apf_task))
 
 #else
 

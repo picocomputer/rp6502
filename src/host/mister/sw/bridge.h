@@ -11,8 +11,8 @@
  * hps_io's download of boot.rom (ioctl index 0) lands at address 0, so the
  * soft CPU's address is the SDRAM's; and the ROM slot, ROM_MAX bytes from
  * 0x00200000 to the end of the 32 MB, where the OSD's Load ROM (ioctl
- * index 1) lands. ROM_IMG is the slot in the staging store. mister_core
- * has the same two numbers.
+ * index 1) lands. ROM_IMG is the slot in the staging store, mmio.h's STAGE,
+ * at its bridge address. mister_core has the same two numbers.
  *
  * The window is decoded by bits 17:16 of the address, as the Pocket's is:
  * 0 is the console's UART, 1 what hps_io has from Main (the OSD, the clock,
@@ -22,9 +22,12 @@
 #ifndef _HOST_MISTER_SW_BRIDGE_H_
 #define _HOST_MISTER_SW_BRIDGE_H_
 
+#include "host/fpga/sw/mmio.h"
+
 #include <stdint.h>
 
-#define ROM_IMG ((volatile const uint8_t *)(uintptr_t)0x60200000u)
+#define ROM_BRIDGE 0x00200000u
+#define ROM_IMG (STAGE + ROM_BRIDGE)
 #define ROM_MAX 0x01E00000u
 
 /* The console's UART, 115200 baud 8N1 on the core's UART pins, with no

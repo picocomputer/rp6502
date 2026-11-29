@@ -76,15 +76,10 @@ share of the soft CPU's clocks spent with the cache busy on a miss:
 | A program playing the audio engines | 4.8% | 11.6% |
 | A program reading a file | 33.3% | 44.3% |
 
-The 4-way cache came first. A pointer that went round each set's ways
-remembered every miss the set ever had, so a savestate could leave the
-API loop in a slower state for good: the program's clock ran 5% slower
-after a sleep. Least recently used at four ways was steady but no
-faster, because some sets of the API loop need more than four ways.
-Eight ways cost about 300 ALMs and one block more than four, and still
-meet timing. Smaller shapes, measured before with the pointer, waited
-more on every work: 4 KB, or two ways, which also could not hold the
-idle main loop.
+Least recently used keeps a set's order steady, so a savestate leaves
+the API loop no slower than it was. Some sets of the API loop need more
+than four ways, and eight ways meet timing. A smaller cache, 4 KB, or
+two ways, waits more on every work and cannot hold the idle main loop.
 
 **The rest of the SDRAM**, the ROM image, the savestate window, the
 file windows and the Get File scratch, the soft CPU reads and writes
@@ -239,7 +234,7 @@ again, because the load put back what was held at the save.
   absolute mtime reading. The time of day is the RTC reading plus
   `UPTIME`, a microsecond count that nothing stops or writes, so it
   follows real time through the hold and the load.
-- `PROC` and `ASET` bring back the running program's name and its image.
+- `CHAN` and `ASET` bring back the running program's name and its image.
   On a wake the host has loaded slot 0 again, so `fs_rom_open` takes the
   image there when Get File says the slot holds that file.
 - `STD_` reopens the program's files by name, through `fs_std_reopen`.
@@ -255,11 +250,12 @@ as handled so they start no program.
 **A refused load stops there.** Nothing starts while a load is on its
 way, because the load replaces the machine. A load with no undo leaves a
 half loaded machine when a row refuses, and a fresh boot has nothing to
-undo to, so a refused load says `bad savestate` and stops the machine,
-which tears down whatever part of it was loaded. A launcher or an exec
-that came with that part is dropped, so the machine stays stopped, as it
-does after a program ends, until the user picks a ROM. A row that
-refuses does so after the host has been answered ok.
+undo to, so a refused load says `?Savestate refused:` and the reason on
+the console and stops the machine, which tears down whatever part of it
+was loaded. A launcher that came with that part is dropped, so the
+machine stays stopped, as it does after a program ends, until the user
+picks a ROM. A row that refuses does so after the host has been
+answered ok.
 
 ### What does not survive a sleep
 
@@ -340,11 +336,11 @@ register values through `apf.c` into the real drivers and checks the
 XRAM records they produce.
 
 There is no monitor (`RP6502_HAS_MONITOR` is 0 in
-`src/host/fpga/sw/fpga_machine.h`), so Ctrl-Alt-Del is passed to the
-program as an ordinary keystroke. Alt-F4 returns to the launcher when one
-is registered and the running program is not the launcher. Otherwise
-`proc_quit` in `core/api/proc.c` returns false and Alt-F4 is passed to
-the program too.
+`src/host/fpga/sw/fpga_machine.h`) and no exec, so there is nothing for
+Ctrl-Alt-Del or Alt-F4 to return to: both are passed to the program as
+ordinary keystrokes. A program that registers itself as the launcher is
+the program running, so `proc_quit` in `core/api/proc.c` passes Alt-F4
+on for it too.
 
 ## The host's filesystem
 
@@ -378,8 +374,7 @@ A name follows the FAT rules before it is resolved, through
 anywhere after `FS:`, or any of `"*<>?|`, a control character or DEL,
 gives EINVAL. A `:` in the first part of a name without `FS:`, as in
 `VCP0:x`, ends the name of a drive this machine does not have and gives
-ENODEV. There is no null drive either: no ROM is installed on the
-Pocket.
+ENODEV.
 
 **argv[0] is `FS:` and the path from Get File.** The host stages the ROM
 image without its name, so the firmware reads the name with Get File
@@ -388,8 +383,11 @@ image without its name, so the firmware reads the name with Get File
 into memory at an address given in the command. That memory is in the
 SDRAM staging store, at `GETFILE_BRIDGE`, because the host cannot write
 to the window that Open File reads its parameters from. The firmware
-issues Get File once per staged image, in `proc_restage()`, through
-`fpga_argv0` in `fpga_host.h`.
+issues Get File on the ROM slot in two places: once per staged image,
+in `proc_restage()` through `fpga_argv0` in `fpga_host.h`, and on every
+ROM load by name, in `fs_rom_open`, which takes the image already in
+the slot when the slot holds that file, as after a wake, where the
+ASSET row's reopen loads it again.
 
 As measured on hardware, the response holds a NUL-terminated name at
 offset 0, which is where Open File's parameter struct holds its name.
@@ -400,10 +398,13 @@ rename, mkdir, opendir, chmod, utime, getlabel, setlabel and getfree all
 return ENOSYS. So does chdir, unless its path is the one getcwd returns,
 which the load of a savestate passes. No directory is ever open, so readdir
 and the other calls on a directory descriptor return EBADF, which
-core/api/dir.c gives for a descriptor it has not opened. A directory call
-on a `SAVE:` path is ENODEV, as on every machine. The saves that exist
-are found by opening names in turn, such as `SAVE:hopper.slot0` upward. An `O_RDONLY` open fails on a missing
-name without creating anything.
+core/api/dir.c gives for a descriptor it has not opened. The directory
+calls are the shared `host/fpga/sw/drive.c`'s. The Pocket's `SAVE:` is
+still the interim flat drive, so a directory call on a `SAVE:` path is
+ENODEV here, unlike the FatFs `SAVE:` of the Pico and the emulators. The
+saves that exist are found by opening names in turn, such as
+`SAVE:hopper.slot0` upward. An `O_RDONLY` open fails on a missing name
+without creating anything.
 
 Because the host has no stat, an open gives EACCES for a directory only
 when the path is `/Assets/rp6502/common`, `/Saves/rp6502/common` or a
@@ -527,27 +528,19 @@ to finish instead of deadlocking against it.
 
 ## Reading the console
 
-The soft CPU's log holds the firmware's own lines, such as
-`ERROR rom: bad image`, and never a program's output, which goes to the
-screen, and in a firmware built for the bench to the debug link below
-too. The log leaves the core by two paths, and every bitstream
-has both. The log level is set when the tree is configured, by
-`RP6502_LOG_LEVEL`. This directory's `CMakeLists.txt` sets it to ERROR
-by default, and with `-DRP6502_LOG_LEVEL=DEBUG` the firmware logs every
-line.
+What the console prints goes to the screen, and in a firmware built for
+the bench to the debug link below too. A start that is refused, such as
+a ROM that does not load, says why there in one `?` line, as on every
+machine.
 
-**Through the Pocket.** The log's bytes are sent to the host in target
-command 0x0152, four bytes in each command's 32-bit event id with the
-first byte in the top eight bits, so the id reads left to right as
-ASCII: `4552524F` is `ERRO`. A word of fewer than four bytes at the end
-of a burst is left-justified and zero-filled. Each command is a round
-trip through the host, so the log lags, and bytes are dropped when the
-firmware logs faster than the host completes the commands.
-
-**Through the debug pin.** The same bytes are sent on `dbg_tx`, pin K21,
-at 115200 baud, 8N1 and 1.8 V, with no host command in the path.
-`dbg_rx` is pin K22. Analogue's template calls the pair "6515D breakout
-usb uart"; that is their board, and none is on this bench.
+The firmware's own log lines, `RP6502_LOG` in `core/sys/debug_log.h`,
+go to the machine's debug port, `MMIO_CONSOLE` in
+`src/host/fpga/sw/log.h`, at the level the tree is configured with,
+`RP6502_LOG_LEVEL`: none in a release, ERROR in a Debug build. Only the
+simulation reads that port; the bitstream's old routing of it to the
+host and a pin goes at the next fit. On a Pocket the debug link is the
+way to see the firmware: the console, and channel 1 for a developer's
+own output.
 
 ## The debug link
 
@@ -592,8 +585,24 @@ while chasing one problem: `LINK_DEBUG(buf, len)` and
 `LINK_DEBUGF(fmt, ...)` from `sw/link.h` send there, they compile to
 nothing without the option, and `pocketlink.py --debug FILE` saves what
 arrives. Bytes from the computer on channel 1 are dropped by `sw/link.c`,
-where a patch can take them. Channels 2 to 7 are reserved, for MIDI to
-a computer or a debugger one day.
+where a patch can take them. Channel 2 is the APF file monitor, below.
+Channels 3 to 7 are reserved, for MIDI to a computer or a debugger one
+day.
+
+**The file monitor.** A link firmware also runs Analogue's target file
+commands as a computer tells it on channel 2, `sw/link_apf.c`, and
+answers with their raw results and timing: Open File with any path,
+flags and size, Read and Write with a seeded test pattern, Get File and
+the size table, and, when an open answers 7, how long the host stays
+busy. It answers the questions about the Pocket's file system that the
+host models in `tests/host/pocket` rest on, without a probe ROM per
+question. It takes its turn at the bridge between a program's file
+commands, through `fs_ext_start` in `sw/fs.c`, and refuses to open, read
+or write a File slot a program has open, so experiments run beside a
+trivial ROM. An open the host answers late leaves the host busy, so a
+running program's own file calls can fail meanwhile.
+`link/apfmon.py` is the computer's end, a prompt or a Python module, and
+`link/README.md` gives the protocol.
 
 **The port.** `core/pocket_link.sv` is in every bitstream, the option or
 not, and only the firmware decides whether it is used. It follows the
@@ -680,16 +689,12 @@ machine runs, the bridge drops any write the host makes to the soft
 CPU's memory.
 
 `core_top` takes one parameter. `CORE_TEST_PATTERN` replaces the
-picture with colour bars while leaving the machine built and still
-logging on both console paths, so one build separates "is the video
-path alive" from "is the machine alive".
+picture with colour bars while leaving the machine built, so one build
+separates "is the video path alive" from "is the machine alive".
 
-At the ERROR log level, the default, the firmware logs nothing at boot
-unless something fails, and this is among the failures it reports:
-
-| log line | meaning |
-| --- | --- |
-| `ERROR rom: bad image` | the ROM staged but did not load |
+A ROM that stages but does not load prints the loader's reason on the
+console, such as `?ROM data invalid` or `?ROM has no reset vector`, and
+one too large for the ROM slot `?ROM too large`.
 
 From this directory, `cmake --preset release` then
 `cmake --build --preset release` assembles the card tree into

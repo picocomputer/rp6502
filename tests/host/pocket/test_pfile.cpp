@@ -717,10 +717,13 @@ UTEST(pfile, a_window_filled_again_is_read_again)
 }
 
 /* The Pocket plays the one program it loaded, so EXEC fails with ENOSYS
- * and the program that asked goes on: it prints the call's AX, then '!'. */
+ * before it looks at the path, here one of no file, and the program that
+ * asked goes on: it prints the call's AX, then errno with llvm-mos's
+ * numbers, then '!'. */
 static std::vector<uint8_t> exec_rom(const char *name)
 {
     tb_asm p;
+    p.call_a(0x06, 2); /* OP_ERRNO_OPT, llvm-mos */
     /* The argv block is one offset, the zero pair that ends the table, then
      * the name, all pushed from the end so that they land in reading
      * order. */
@@ -732,6 +735,7 @@ static std::vector<uint8_t> exec_rom(const char *name)
     p.pushw(4);
     p.call(0x09); /* OP_EXEC */
     p.put_ax();
+    p.put_errno();
     p.lda('!');
     p.putc_a();
     p.stp();
@@ -740,14 +744,12 @@ static std::vector<uint8_t> exec_rom(const char *name)
 
 UTEST(pfile, an_exec_is_refused_and_the_program_goes_on)
 {
-    std::vector<uint8_t> argv = read_file(ARGV_ROM);
-    ASSERT_FALSE(argv.empty());
-    boot(exec_rom("argv.rp6502"), false);
-    g_files["/Assets/rp6502/common/argv.rp6502"] = argv;
+    static const std::string refused("\xFF\xFF\x26\x00!", 5); /* ENOSYS, 38 */
+    boot(exec_rom("none.rp6502"), false);
     for (long i = 0; i < 40000000L && g_console.find('!') == std::string::npos; i++)
         step();
-    if (g_console != "\xFF\xFF!")
+    if (g_console != refused)
         fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(g_console == "\xFF\xFF!");
+    ASSERT_TRUE(g_console == refused);
     teardown();
 }

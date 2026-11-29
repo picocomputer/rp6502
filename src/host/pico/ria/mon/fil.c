@@ -120,6 +120,7 @@ static int HOST_IN_FLASH_FUNC fil_cwd_response(char *buf, size_t buf_size,
     if (state < 0)
         return state;
     char *cwd = (char *)buf1k;
+    cwd[0] = '\0'; // f_getcwd of the current drive
     FRESULT result = f_getcwd(cwd, BUF1K_SIZE);
     mon_add_response_fatfs(result);
     if (result != FR_OK)
@@ -141,8 +142,6 @@ static int HOST_IN_FLASH_FUNC fil_dir_path_response(char *buf,
 
 void HOST_IN_FLASH_FUNC fil_mon_chdir(const char *args)
 {
-    FRESULT result;
-    DIR dir;
     if (!*args)
     {
         mon_add_response_fn(fil_cwd_response);
@@ -154,17 +153,10 @@ void HOST_IN_FLASH_FUNC fil_mon_chdir(const char *args)
         mon_add_response_utf8(S(STR_ERR_INVALID_ARGUMENT));
         return;
     }
-    result = f_opendir(&dir, path);
-    mon_add_response_fatfs(result);
-    if (result == FR_OK)
-    {
-        result = f_closedir(&dir);
-        mon_add_response_fatfs(result);
-    }
     // dir_chdir, as CHDIR of the API, also makes a drive that the path
     // names current.
     api_errno err;
-    if (result == FR_OK && !dir_chdir(path, &err))
+    if (!dir_chdir(path, &err))
         mon_add_response_errno(err);
 }
 
@@ -188,16 +180,8 @@ void HOST_IN_FLASH_FUNC fil_mon_chdrive(const char *args)
         mon_add_response_utf8(S(STR_ERR_INVALID_ARGUMENT));
         return;
     }
-    DIR dir;
-    FRESULT result = f_opendir(&dir, tok);
-    mon_add_response_fatfs(result);
-    if (result == FR_OK)
-    {
-        result = f_closedir(&dir);
-        mon_add_response_fatfs(result);
-    }
     api_errno err;
-    if (result == FR_OK && !dir_chdir(tok, &err))
+    if (!dir_chdir(tok, &err))
         mon_add_response_errno(err);
 }
 

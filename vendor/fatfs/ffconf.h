@@ -195,7 +195,7 @@
 #define FF_VOLUMES		RP6502_FF_VOLUMES
 /* Number of volumes (logical drives) to be used. (1-10)
 /  RP6502: the machine sets RP6502_FF_VOLUMES, as it sets RP6502_EXFAT, and
-/  ff.c allows 11. */
+/  ff.c allows 11, the Pico's MSC0: to MSC9: and SAVE:. */
 
 
 #define FF_STR_VOLUME_ID	1
@@ -211,11 +211,10 @@
 /  const char* VolumeStr[FF_VOLUMES] = {"ram","flash","sd","usb",...
 */
 int f_getldnumber (const char* path);	/* RP6502: get_ldnumber for callers, defined after it in ff.c */
-/* RP6502: The current drive is static in ff.c, and resolving a path on
-/  another drive (sys/path.c) or comparing the drives of two names
-/  (osal/pico/dir.c) needs it. f_getldnumber returns the logical drive number
-/  a path names, the current drive's when it names none, or -1 for a drive
-/  that does not exist. Re-apply it on a FatFs upgrade. */
+/* RP6502: The current drive is static in ff.c, and comparing the drives of
+/  two names (osal/fat/dir.c, sys/path.c) needs it. f_getldnumber returns the logical drive
+/  number a path names, the current drive's when it names none, or -1 for a
+/  drive that does not exist. Re-apply it on a FatFs upgrade. */
 
 
 #define FF_MULTI_PARTITION	0
@@ -308,10 +307,10 @@ unsigned long long drive_min_gpt (void);	/* RP6502: runtime FF_MIN_GPT hook (mon
 
 
 /* RP6502: the machine sets RP6502_FF_LOCK, one lock for each object that can
-/  be open at once. On the Pico, these are the program's files and the ROM file
-/  of osal/pico/fs.c, the program's directories of osal/dir.h, and the
-/  directory that fat_names_dir() opens to test a path. osal/pico/fs.c and
-/  usb/msc.c check the sum against those limits. */
+/  be open at once: osal/fat's FAT_FIL_MAX files, its ROM file where
+/  FAT_ROM_FIL is 1, the file SAVE: is in where FAT_SAV_FIL is 1 (both the
+/  Pico), the DIR_MAX_OPEN directories of osal/dir.h, and the one directory
+/  that fat_names_dir() opens to test a path. osal/fat/fs.c checks the sum. */
 #define FF_FS_LOCK		RP6502_FF_LOCK
 /* The option FF_FS_LOCK switches file lock function to control duplicated file open
 /  and illegal operation to open objects. This option must be 0 when FF_FS_READONLY

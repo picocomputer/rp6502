@@ -711,8 +711,12 @@ endfunction()
 
   ``SAVE:`` starts empty on every run: ``save.sav`` is deleted before the
   test starts, and every ROM the test runs shares it. It is made when a
-  ROM first uses ``SAVE:`` and stays in the test's folder after the run, a
-  FAT disk image of what the test saved.
+  ROM first writes to ``SAVE:`` and stays in the test's folder after the run, a
+  FAT disk image of what the test saved. While a ROM runs, its emulator
+  holds ``save.sav``, and a ROM that starts in another emulator then is
+  refused, so a Python test runs its emulators one at a time, or gives a
+  second one that runs at the same time a ``--save-file`` of its own in
+  ``Emu()``, which replaces the test's.
 
   Two runs of the same test never overlap; the second waits for the first.
   Tests do not touch each other's folders. The test's output and exit code
@@ -1772,8 +1776,8 @@ function(_rp6502_locked folder)
         message(STATUS "Waiting for another run to finish with ${folder}")
         file(LOCK "${folder}" DIRECTORY GUARD PROCESS)
     endif()
-    if(RP6502_EMPTY)
-        file(REMOVE_RECURSE "${RP6502_EMPTY}")
+    if(RP6502_SAVE_FILE)
+        file(REMOVE "${RP6502_SAVE_FILE}")
     endif()
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE code)
     if(code STREQUAL "0")
@@ -1799,10 +1803,12 @@ if(CMAKE_SCRIPT_MODE_FILE)
     _rp6502_script_args(rp6502_words)
     if(rp6502_words)
         list(POP_FRONT rp6502_words rp6502_verb rp6502_folder)
-        if(rp6502_verb STREQUAL "test" AND rp6502_words)
-            set(RP6502_EMPTY "${rp6502_folder}/save.sav")
+        # By its length, since a command such as false is false to if().
+        list(LENGTH rp6502_words rp6502_count)
+        if(rp6502_verb STREQUAL "test" AND rp6502_count GREATER 0)
+            set(RP6502_SAVE_FILE "${rp6502_folder}/save.sav")
             _rp6502_locked("${rp6502_folder}" ${rp6502_words})
-        elseif(rp6502_verb STREQUAL "build" AND NOT rp6502_words)
+        elseif(rp6502_verb STREQUAL "build" AND rp6502_count EQUAL 0)
             _rp6502_locked("${rp6502_folder}/test" "${CMAKE_COMMAND}" --build "${rp6502_folder}")
         else()
             message(FATAL_ERROR "cmake -P rp6502.cmake [-- test <folder> <command>... | -- build <folder>]")

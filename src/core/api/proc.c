@@ -20,12 +20,6 @@
 
 #include <string.h>
 
-/* A machine that plays one program, as a game player does, sets
- * RP6502_HAS_EXEC 0 in its machine.h, and EXEC fails there with ENOSYS. */
-#ifndef RP6502_HAS_EXEC
-#define RP6502_HAS_EXEC 1
-#endif
-
 static char *proc_running_path;
 static char *proc_launcher_path;
 static int16_t proc_exit_code;
@@ -164,8 +158,14 @@ bool HOST_IN_RAM_FUNC proc_key_chord(uint8_t keycode, bool ctrl, bool alt)
     return false;
 }
 
+/* With no exec, no launcher can be other than the program running, so a
+ * stop always ends the chain. */
 void proc_stop(void)
 {
+#if !RP6502_HAS_EXEC
+    set_path(&proc_running_path, NULL);
+    proc_chain_end();
+#else
     /* A load the exiting program or the user already asked for is on its
      * way, so the launcher must not be scheduled over it. */
     bool inflight = proc_exec_inflight();
@@ -188,6 +188,7 @@ void proc_stop(void)
         }
     }
     proc_chain_end();
+#endif
 }
 
 void proc_chain_end(void)
@@ -229,8 +230,9 @@ bool HOST_IN_FLASH_FUNC proc_api_argv(void)
  *   too. */
 bool HOST_IN_FLASH_FUNC proc_api_exec(void)
 {
-    if (!RP6502_HAS_EXEC)
-        return api_return_errno(API_ENOSYS);
+#if !RP6502_HAS_EXEC
+    return api_return_errno(API_ENOSYS);
+#else
     if (std_exec_refused())
         return api_return_errno(API_EBUSY);
     const char *rom = arg_peek_xstack(API_PATH_MAX);
@@ -241,4 +243,5 @@ bool HOST_IN_FLASH_FUNC proc_api_exec(void)
     arg_take_xstack();
     proc_exec_start();
     return api_return_ax(0);
+#endif
 }

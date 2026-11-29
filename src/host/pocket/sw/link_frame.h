@@ -30,7 +30,8 @@
  * that many bytes to the wrong channel.
  *
  * Channels: 0 the console, 1 a developer's own debug output (link.h's
- * LINK_DEBUG), 2 to 7 reserved: a later MIDI stream or debugger. */
+ * LINK_DEBUG), 2 the APF file monitor (link_apf.h), 3 to 7 reserved: a
+ * later MIDI stream or debugger. */
 
 #ifndef _HOST_POCKET_SW_LINK_FRAME_H_
 #define _HOST_POCKET_SW_LINK_FRAME_H_

@@ -7,6 +7,10 @@
 #ifndef _HOST_DRIVERS_H_
 #define _HOST_DRIVERS_H_
 
+/* The machine.h of the machine being built, which may be the web's or
+ * libretro's in place of the one beside this file: in angle brackets, so
+ * the include path is searched and not this file's folder first. */
+#include <machine.h>
 #include "core/sys/driver.h"
 #include "core/api/api.h"
 #include "core/api/xreg.h"
@@ -67,10 +71,9 @@
  * order, and the mouse's load checks its points against the screens' rows
  * DRAW's load lays out. CLIP comes before TYPED because the keyboard
  * queue's load checks the paste being typed against the buffers CLIP's
- * load fills. FAT_SAVE comes after PROC, because its RUN mounts the .sav of
- * the program PROC's RUN has named and its load mounts the one of the
- * program CHAN's load has named, and before STD and DIR, whose loads reopen
- * what is open on it and whose STOPs close what they have before it
+ * load fills. FAT_SAVE comes after PROC, because its load mounts the .sav
+ * of the program CHAN's load has named, and before STD and DIR, whose loads
+ * reopen what is open on it and whose STOPs close what they have before it
  * unmounts. */
 #define RP6502_MACH_DRIVERS                                    \
     RIA_DRIVER, REGS_DRIVER, SRAM_DRIVER, XRAM_DRIVER,         \
@@ -89,13 +92,27 @@
     PHI2_DRIVER, CPU_DRIVER, VIA_DRIVER, BUS_DRIVER
 
 /* open() tries these drivers' STD rows in order for a path with a drive
- * name. The host's own drive, FS: or the Windows letters, is last, which
- * makes it the boot drive. */
+ * name, and the last row is the boot drive. On the desktop that is the
+ * host's own drive, FS: or the Windows letters. A page or a game player
+ * gives its program no drive of the host's (RP6502_HOST_DRIVE 0), so there
+ * SAVE: is the only drive and the boot drive, and the launch of a ROM with
+ * no .sav checks that the page or the frontend could keep one
+ * (std_only_portable). */
+#if RP6502_HOST_DRIVE
 #define RP6502_STD_DRIVERS                           \
     CONSOLE_DRIVER, TTY_DRIVER,                      \
     ASSET_DRIVER, PCM_DRIVER,                        \
     FAT_SAVE_DRIVER, FS_DRIVER
+#else
+#define RP6502_STD_DRIVERS                           \
+    CONSOLE_DRIVER, TTY_DRIVER,                      \
+    ASSET_DRIVER, PCM_DRIVER,                        \
+    FAT_SAVE_DRIVER
+#endif
 
+/* No host attaches a serial port to this machine, so the only bytes that ever
+ * reach the UART source are the terminal's replies to a program's queries,
+ * which core/com/manifold.c promotes into that ring. */
 #define RP6502_COM_SOURCES                       \
     [COM_SOURCE_KEYBOARD] = TYPED_COM_SOURCE,  \
     [COM_SOURCE_UART] = MANIFOLD_UART_SOURCE

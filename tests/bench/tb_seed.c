@@ -9,6 +9,7 @@
 #include "tb_seed.h"
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,11 +18,18 @@ uint32_t host_seed(void)
     return 0x6502C0DE;
 }
 
-const char *tb_save_file;
+/* A copy, so a test that stops early never leaves the host naming a
+ * buffer that is gone. */
+static char tb_save_path[4096];
+
+void tb_set_save_file(const char *path)
+{
+    snprintf(tb_save_path, sizeof tb_save_path, "%s", path ? path : "");
+}
 
 const char *host_save_file(void)
 {
-    return tb_save_file;
+    return tb_save_path[0] ? tb_save_path : NULL;
 }
 
 /* The test bench's host is a Mac when a test says so (tb_seed.h). */

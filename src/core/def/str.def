@@ -1,7 +1,7 @@
 /* ADD A LANGUAGE - no C knowledge needed, and you never touch a .c/.h file.
  *
  * 1. Copy def/str_en.def to a new def/str_<lang>.def.
- * 2. Add #include "core/def/str_<lang>.def" line below.
+ * 2. Add #include "core/def/str_<lang>.def" line below, inside the #if.
  * 3. Edit the new file:
  *      - Set XSUFFIX to a unique ALL_CAPS tag (e.g. FR) and edit the XBEGIN
  *        line: the code users type in SET LOC (e.g. "FR"), the language's own
@@ -15,5 +15,8 @@
  */
 
 #include "core/def/str_en.def"
+/* A machine with no locale setting has English alone (core/str/str.c). */
+#if RP6502_HAS_LOCALE_SETTING
 #include "core/def/str_fr.def"
 #include "core/def/str_pl.def"
+#endif

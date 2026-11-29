@@ -10,6 +10,7 @@
 #include "machine.h"
 #include "drivers.h"
 
+#include <assert.h>
 #include <string.h>
 
 /* The rows of the STD table that are drives, which the savestate gives a
@@ -21,6 +22,9 @@ enum
     DIR_DRIVES = 0 DRIVERS_FORWARD(RP6502_STD_DRIVERS)
 };
 #include "core/sys/driver_walk_end.h"
+
+/* The boot drive is one of them (std_init checks it is the last row). */
+static_assert(DIR_DRIVES >= 1, "an STD table without a drive has no boot drive");
 
 static int32_t tells[DIR_MAX_OPEN];
 

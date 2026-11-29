@@ -64,34 +64,41 @@
 
     function inWorker() {
         const {settings, origin} = player;
-        let held = null, gone = false, failed = false, quitting = false;
+        // failed holds why the machine did not start or stopped.
+        let held = null, gone = false, failed = '', quitting = false;
         let unlock = null;
+        // What the page sends for the machine before its runtime is up
+        // waits for it.
+        let ready = false;
+        const early = [];
         const post = (msg, transfer) => postMessage(msg, transfer || []);
         const fail = (text) => {
             if (failed || quitting)
                 return;
-            failed = true;
+            failed = text;
             post({fail: text});
         };
+        const NO_STORE = 'This browser does not let this page keep its saves.';
 
         // SAVE: is a FatFs volume in the ROM's .sav, which the page keeps as
         // its sectors (osal/emscripten/sav.c): in RAM while the machine
         // runs, and with settings.db in the IndexedDB database of that name,
-        // one record a sector, keyed by its number. A sector that is not
-        // there reads as zeros, and one the volume frees is deleted. The
-        // database is read whole before the machine starts, and each write
-        // goes to it after the script that made it, in one transaction. Once
-        // a transaction fails, lost is set and every write and sync after it
-        // fails, so the program hears of it.
+        // one record a sector, keyed by its number. One database holds the
+        // one volume of the one ROM it is named for. A sector that is not
+        // there reads as zeros, and those the volume frees are deleted.
+        // With db, the machine starts only once the database is
+        // read whole, under a lock that keeps other players off it. Each
+        // write goes to it once the script that made it is done, in one
+        // transaction, and a sync waits until what it wrote is stored
+        // (kept). Once a transaction fails, lost is set and every write and
+        // sync after it fails, so the program hears of it.
         const SECTOR = 512, SECTORS = 131072;
         const sav = player.sav = {
             map: new Map(), top: 0, db: null,
             dirty: new Set(), queued: false, writing: null, frozen: false, lost: false,
-            sectors() {
-                return this.top;
-            },
-            ok() {
-                return this.lost ? 0 : 1;
+            // A sav_kept_t: 0 kept, 1 still being stored, 2 lost.
+            kept() {
+                return this.lost ? 2 : this.db && (this.dirty.size || this.writing) ? 1 : 0;
             },
             read(off, at, len) {
                 for (let n = 0; n < len;) {
@@ -104,7 +111,6 @@
                         HEAPU8.fill(0, at + n, at + n + k);
                     n += k;
                 }
-                return 1;
             },
             write(off, at, len) {
                 if (this.lost)
@@ -123,13 +129,21 @@
                 this.queue();
                 return 1;
             },
-            trim(first, last) {
-                for (let lba = first; lba <= last; lba++)
-                    if (this.map.delete(lba))
+            // The count sectors from first read as zeros again.
+            drop(first, count) {
+                for (const lba of [...this.map.keys()])
+                    if (lba >= first && lba - first < count) {
+                        this.map.delete(lba);
                         this.dirty.add(lba);
+                    }
+                this.queue();
+            },
+            // The volume ends at sector n.
+            truncate(n) {
+                this.drop(n, SECTORS);
+                this.top = Math.min(this.top, n);
                 while (this.top && !this.map.has(this.top - 1))
                     this.top--;
-                this.queue();
             },
             queue() {
                 if (this.queued || !this.db)
@@ -161,10 +175,15 @@
                         resolve();
                     };
                 }));
-                this.writing = done.then(() => { if (this.writing === done) this.writing = null; });
-                return this.writing;
+                const settled = done.then(() => {
+                    if (this.writing === settled)
+                        this.writing = null;
+                });
+                return this.writing = settled;
             },
-            // The .sav as a file: every sector up to the last one held.
+            // The .sav as a file: every sector up to the last one held,
+            // and none before the program first writes to SAVE:, which the
+            // page then gives as the empty volume.
             file() {
                 const out = new Uint8Array(this.top * SECTOR);
                 for (const [k, sec] of this.map)
@@ -172,6 +191,13 @@
                 return out.buffer;
             },
         };
+        // With db, the saves are read once the lock is held, which is
+        // before the machine starts, and they are the database's from then
+        // on, whether the machine starts or not. A download or an upload
+        // waits for that, also while another player has the lock, and is
+        // refused only when the saves cannot be read. Without db, nothing
+        // is read: what the program writes this visit is all there is.
+        const saves = settings.db ? lockSaves() : Promise.resolve();
 
         let timer = 0;
         player.link = {
@@ -225,9 +251,6 @@
             };
         }
 
-        // What the page sends before the machine's runtime is up waits for it.
-        let ready = false;
-        const early = [];
         const take = (e) => {
             const m = e.data;
             if (m.quit)
@@ -236,6 +259,17 @@
                 gone = true;
                 held?.();
             }
+            // The saves need only the database, not the machine, so a
+            // download or an upload is taken even when the machine is held
+            // or did not start, such as for a .sav that is no volume, which
+            // an upload can then replace.
+            else if (m.upload)
+                saves.then(() => upload(m.id, m.upload), () => post({id: m.id, refused: failed || NO_STORE}));
+            else if (m.download)
+                saves.then(() => {
+                    const buf = sav.file();
+                    post({id: m.id, save: buf}, [buf]);
+                }, () => post({id: m.id, refused: failed || NO_STORE}));
             else if (!ready)
                 early.push(e);
             else if (m.events) {
@@ -245,13 +279,6 @@
                 connect(m.port);
             else if (m.running !== undefined)
                 sound.running = m.running;
-            else if (m.flush)
-                flush();
-            else if (m.download) {
-                const buf = sav.file();
-                post({save: buf}, [buf]);
-            } else if (m.upload)
-                upload(m.upload);
         };
         onmessage = take;
         for (const e of player.early.splice(0))
@@ -271,26 +298,35 @@
             fail('Emulator crashed: ' + (trap ? trap[1] : text.split('\n')[0]));
         };
 
-        // The database and its one store, made on first use. A database of
-        // the same name from before has the store added beside what it held.
+        // The database and its one store, sectors, made on first use. Any
+        // other store in it is deleted: a database of the same name may be
+        // one that a web player before 0.45 kept its files in, which this
+        // one does not read.
         function openSaves() {
             const open = (version) => new Promise((resolve, reject) => {
                 const req = version ? indexedDB.open(settings.db, version) : indexedDB.open(settings.db);
                 req.onupgradeneeded = () => {
-                    if (!req.result.objectStoreNames.contains('sectors'))
-                        req.result.createObjectStore('sectors');
+                    const db = req.result;
+                    for (const name of [...db.objectStoreNames])
+                        if (name !== 'sectors')
+                            db.deleteObjectStore(name);
+                    if (!db.objectStoreNames.contains('sectors'))
+                        db.createObjectStore('sectors');
                 };
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
             return open().then((db) => {
-                if (db.objectStoreNames.contains('sectors'))
+                const names = [...db.objectStoreNames];
+                if (names.length === 1 && names[0] === 'sectors')
                     return db;
                 const version = db.version + 1;
                 db.close();
                 return open(version);
             });
         }
+        // Read whole into sav.map before the machine starts. A failure
+        // leaves sav.db unset and rejects, and the machine does not start.
         function loadSaves() {
             return openSaves().then((db) => new Promise((resolve, reject) => {
                 const tx = db.transaction('sectors', 'readonly');
@@ -309,24 +345,17 @@
                     c.continue();
                 };
                 req.onerror = () => reject(req.error);
-            })).catch((e) => {
-                // Where the browser blocks storage, the saves last until the
-                // page closes.
-                console.error('rp6502: the saves are not kept:', e);
-            });
+            }));
         }
 
-        // An uploaded .sav takes the place of what is stored, and the page
-        // starts again on it. Until then nothing more is stored, so the
-        // program that is running cannot write its volume over it.
-        function upload(buf) {
-            if (!sav.db) {
-                post({refused: 'This browser keeps no saves for this page, so the save was not loaded.'});
-                return;
-            }
+        // An uploaded .sav takes the place of what is stored, and the
+        // player then starts again on it (player.js). From the upload on,
+        // nothing more is stored, so the program that is running cannot
+        // write its volume over it. When the store fails, the database
+        // holds what it did, and the program's writes go on to it.
+        function upload(id, buf) {
             sav.frozen = true;
             const bytes = new Uint8Array(buf);
-            const done = () => post({uploaded: true});
             Promise.resolve(sav.writing).then(() => {
                 const tx = sav.db.transaction('sectors', 'readwrite');
                 const os = tx.objectStore('sectors');
@@ -340,10 +369,12 @@
                     if (k === 0 || sec.some((b) => b))
                         os.put(sec, k);
                 }
-                tx.oncomplete = done;
+                tx.oncomplete = () => post({id, uploaded: true});
                 tx.onabort = tx.onerror = () => {
                     console.error('rp6502: the save was not stored:', tx.error);
-                    fail('The save could not be stored.');
+                    sav.frozen = false;
+                    sav.queue();
+                    post({id, refused: 'The browser could not store the save.'});
                 };
             });
         }
@@ -362,46 +393,40 @@
             clearTimeout(timer);
             store().then(() => post({stored: true}));
         }
-        // Best effort when the page is hidden or closed.
-        function flush() {
-            sav.flush();
-        }
 
         // Two players on one database would each hold the volume's FAT in
         // RAM and write their own over the other's, so the second waits
-        // until the first is destroyed or its window closes.
+        // until the first is destroyed or its window closes. Where the
+        // browser blocks storage, the lock or the database fails, and the
+        // machine does not start.
         function lockSaves() {
-            return new Promise((resolve) => {
+            return new Promise((resolve, reject) => {
+                // A player that stopped before it got the lock reads
+                // nothing.
                 const locked = () => {
-                    if (quitting || failed)
+                    if (quitting || failed) {
+                        reject(new Error(failed || 'The player was destroyed.'));
                         return;
-                    loadSaves().then(resolve);
+                    }
+                    loadSaves().then(resolve, reject);
                     return new Promise((r) => { unlock = r; });
                 };
+                // A browser with no locks has none for another player to
+                // hold either.
                 if (!navigator.locks) {
-                    loadSaves().then(resolve);
+                    loadSaves().then(resolve, reject);
                     return;
                 }
                 navigator.locks.request(settings.db, {ifAvailable: true}, (lock) => {
-                    if (lock)
+                    if (lock || failed || quitting)
                         return locked();
-                    if (failed)
-                        return;
                     post({waiting: true});
                     return navigator.locks.request(settings.db, () => {
-                        if (failed || quitting)
-                            return;
-                        post({waiting: false});
+                        if (!failed && !quitting)
+                            post({waiting: false});
                         return locked();
                     });
-                }).catch((e) => {
-                    if (quitting || failed)
-                        return;
-                    // Where the browser blocks storage, the lock request fails
-                    // too, and the saves last until the page closes.
-                    console.error(e);
-                    resolve();
-                });
+                }).catch(reject);
             });
         }
 
@@ -411,28 +436,31 @@
                          (e) => fail('Emulator failed to start: ' + e.message));
         }
 
-        // A failed fetch never settles, so the start waits and the message
-        // stays.
-        const files = settings.files.map(([name, url]) => fetch(url).then((r) => {
+        // The page's one ROM, fetched by its full URL. A failed fetch never
+        // settles, so the start waits and the message stays.
+        const {name, url} = settings.rom;
+        const rom = fetch(url).then((r) => {
             if (!r.ok)
                 throw new Error('HTTP ' + r.status);
             return r.arrayBuffer();
-        }).then((buf) => [name, buf]).catch((e) => {
+        }).catch((e) => {
             fail(`Could not load ${url} (${e.message}).`);
             return new Promise(() => {});
-        }));
+        });
 
         Module.arguments = settings.args;
         Module.preRun = () => {
             Module.FS.mkdir('/roms');
-            wait('roms', Promise.all(files).then((list) => {
-                for (const [name, buf] of list)
-                    Module.FS.writeFile('/roms/' + name, new Uint8Array(buf));
-            }));
+            wait('rom', rom.then((buf) => Module.FS.writeFile('/roms/' + name, new Uint8Array(buf))));
             if (settings.held && !gone)
                 wait('hold', new Promise((r) => { held = r; }));
             if (settings.db)
-                wait('saves', lockSaves());
+                wait('saves', saves.catch((e) => {
+                    if (!failed && !quitting)
+                        console.error('rp6502: the saves cannot be kept:', e);
+                    fail(NO_STORE);
+                    return new Promise(() => {});
+                }));
         };
         // The page stamps its display callbacks on its own clock.
         Module.onRuntimeInitialized = () => {
@@ -482,10 +510,24 @@
             border: root.style.getPropertyValue('--rp6502-border'),
         };
 
+        // A note, such as why a save did not go out or in, goes at a click
+        // on it; any other message stays until what it reports is over.
+        let noted = false;
         function show(text) {
+            noted = false;
             msg.textContent = text;
             msg.style.display = 'grid';
         }
+        function note(text) {
+            show(text);
+            noted = !failed;
+        }
+        msg.addEventListener('click', () => {
+            if (noted) {
+                noted = false;
+                msg.style.display = 'none';
+            }
+        });
         function release() {
             JSEvents?.removeAllEventListeners();
             removeEventListener('paste', Module.sokol_paste);
@@ -527,7 +569,10 @@
             // even after a failure, since what was saved before it stands.
             if (!worker)
                 return Promise.resolve();
-            const done = new Promise((r) => { stored = r; }).then(() => worker?.terminate());
+            const done = new Promise((r) => { stored = r; }).then(() => {
+                worker?.terminate();
+                refuse('The player was destroyed.');
+            });
             worker.postMessage({quit: true});
             return done;
         };
@@ -538,18 +583,18 @@
         root.append(screen);
 
         const fileName = (url) => url.split(/[?#]/)[0].split('/').pop();
-        // A ROM's .sav is named as the emulator names it: a .rp6502 at the
-        // end, in any case, made .sav, or .sav added.
-        const savName = (rom) => rom.replace(/\.rp6502$/i, '') + '.sav';
         const SAV_BYTES = 64 * 1024 * 1024;
         // The line of settings.footer, and under it links to the repository,
-        // the ROM and the Picocomputer.
+        // the ROM and the Picocomputer. With footer: true, only the links.
         function footer() {
             const div = document.createElement('div');
             div.className = 'rp6502-footer';
-            const line = document.createElement('p');
-            line.className = 'rp6502-line';
-            line.innerHTML = settings.footer;
+            if (settings.footer !== true) {
+                const line = document.createElement('p');
+                line.className = 'rp6502-line';
+                line.innerHTML = settings.footer;
+                div.append(line);
+            }
             const links = document.createElement('p');
             links.className = 'rp6502-links';
             const link = (href, text) => {
@@ -569,12 +614,12 @@
             rom.download = fileName(settings.rom);
             parts.push(rom);
             // The ROM's .sav, SAVE:'s volume, out to a file and in from one,
-            // which the page then starts again on.
+            // which the player then starts again on.
             if (settings.db) {
                 const down = link('#', 'Download save');
                 down.addEventListener('click', (e) => {
                     e.preventDefault();
-                    worker?.postMessage({download: true});
+                    player.download().catch((err) => note(err.message));
                 }, {signal});
                 const up = link('#', 'Upload save');
                 const pick = document.createElement('input');
@@ -584,15 +629,9 @@
                 pick.addEventListener('change', () => {
                     const file = pick.files[0];
                     pick.value = '';
-                    if (!file || !worker)
+                    if (!file || !confirm(`Replace this game's save with ${file.name} and start the game again?`))
                         return;
-                    if (file.size > SAV_BYTES) {
-                        show(file.name + ' is larger than a save can be.');
-                        return;
-                    }
-                    if (!confirm(`Replace this game's save with ${file.name} and start the game again?`))
-                        return;
-                    file.arrayBuffer().then((buf) => worker?.postMessage({upload: buf}, [buf]));
+                    player.uploadSave(file).catch((err) => note(err.message));
                 }, {signal});
                 up.addEventListener('click', (e) => {
                     e.preventDefault();
@@ -605,7 +644,7 @@
             site.target = '_blank';
             parts.push(site);
             parts.forEach((a, i) => links.append(...(i ? [' – ', a] : [a])));
-            div.append(line, links);
+            div.append(links);
             return div;
         }
         if (settings.footer) {
@@ -666,7 +705,7 @@
         if (settings.args)
             args.push('--', ...settings.args);
         Module.arguments = args;
-        const files = [[fileName(settings.rom), new URL(settings.rom, document.baseURI).href]];
+        const rom = {name: fileName(settings.rom), url: new URL(settings.rom, document.baseURI).href};
 
         if (settings.bgcolor)
             root.style.setProperty('--rp6502-bgcolor', '#' + settings.bgcolor.replace(/^#/, ''));
@@ -970,6 +1009,65 @@
             }).catch((err) => console.error('rp6502: no AudioWorklet:', err));
         }
 
+        // What the worker answers about the saves, by the id of the ask.
+        const asks = new Map();
+        let asked = 0;
+        function ask(m, transfer) {
+            if (!worker)
+                return Promise.reject(new Error(signal.aborted ? 'The player was destroyed.'
+                                                               : 'The game is still loading.'));
+            const id = ++asked;
+            worker.postMessage({...m, id}, transfer || []);
+            return new Promise((resolve, reject) => asks.set(id, {resolve, reject}));
+        }
+        function answer(m) {
+            const a = asks.get(m.id);
+            asks.delete(m.id);
+            if (m.refused !== undefined)
+                a?.reject(new Error(m.refused));
+            else
+                a?.resolve(m);
+        }
+        function refuse(text) {
+            for (const a of asks.values())
+                a.reject(new Error(text));
+            asks.clear();
+        }
+        // The ROM's .sav, named by the emulator's rule (osal/fat/save.c).
+        const savName = (rom) => withStackSave(() => UTF8ToString(Module._sav_web_name(stringToUTF8OnStack(rom))));
+        // The empty volume as a .sav, the template SAVE: reads as until the
+        // program first writes to it, from this half's own runtime, which
+        // is up before the machine's (osal/emscripten/sav.c).
+        function emptySave() {
+            const sectors = [];
+            player.template = (lba, data) => sectors.push([lba, data]);
+            Module._sav_web_template();
+            const out = new Uint8Array(512 * Math.max(...sectors.map(([lba]) => lba + 1)));
+            for (const [lba, data] of sectors)
+                out.set(data, lba * 512);
+            return out;
+        }
+        // The ROM's .sav out to a file.
+        player.download = () => ask({download: true}).then((m) => {
+            const a = document.createElement('a');
+            const save = m.save.byteLength ? m.save : emptySave();
+            a.href = URL.createObjectURL(new Blob([save], {type: 'application/octet-stream'}));
+            a.download = savName(fileName(settings.rom));
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 0);
+        });
+        // A .sav in place of the one stored. player.js starts the player
+        // again on it once this resolves.
+        player.upload = (file) => {
+            if (!(file instanceof Blob))
+                return Promise.reject(new TypeError('rp6502: uploadSave takes a File or a Blob'));
+            if (!settings.db)
+                return Promise.reject(new Error('This player keeps no saves, as its db setting is blank.'));
+            if (file.size > SAV_BYTES)
+                return Promise.reject(new Error((file.name || 'The file') + ' is larger than a save can be.'));
+            return file.arrayBuffer().then((buf) => ask({upload: buf}, [buf]));
+        };
+
         const linkPost = linker((m, t) => worker?.postMessage(m, t));
         player.link = {post: linkPost};
         function onWorker(e) {
@@ -991,16 +1089,8 @@
                 Module._link_up();
             else if (m.stored)
                 stored?.();
-            else if (m.save) {
-                const a = document.createElement('a');
-                a.href = URL.createObjectURL(new Blob([m.save], {type: 'application/octet-stream'}));
-                a.download = savName(fileName(settings.rom));
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(a.href), 0);
-            } else if (m.uploaded)
-                location.reload();
-            else if (m.refused)
-                alert(m.refused);
+            else if (m.id)
+                answer(m);
         }
         function startWorker() {
             worker = player.spawn();
@@ -1011,21 +1101,15 @@
                 worker.terminate();
                 worker = null;
                 stored?.();
+                refuse('The emulator failed to start.');
                 fail('Emulator failed to start: ' + (e.message || 'see the browser console'));
             };
             worker.postMessage({init: {
-                settings: {args, files, db: settings.db || '', held: autoplay === 'off' || autoplay === 'auto',
+                settings: {args, rom, db: settings.db || '', held: autoplay === 'off' || autoplay === 'auto',
                            rate: audio?.audioWorklet ? audio.sampleRate : 0},
                 origin: performance.timeOrigin,
             }, module: player.module});
             started.then(() => worker.postMessage({go: true}));
-            // Best effort when the tab is hidden or closed.
-            const flush = () => worker.postMessage({flush: true});
-            addEventListener('pagehide', flush, {signal});
-            document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'hidden')
-                    flush();
-            }, {signal});
             connectSound();
         }
 

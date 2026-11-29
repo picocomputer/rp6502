@@ -6,19 +6,22 @@
 
 #include "bridge.h"
 #include "fs.h"
+#include "host/fpga/sw/mmio.h"
 #include "host/fpga/sw/stage.h"
 
 #include "core/str/path.h"
 #include "core/str/unicode.h"
-#include "core/sys/debug_log.h"
 #include "core/sys/sst.h"
 #include "core/term/vterm.h"
 
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 #define FS_SLOT_FIRST 1
 #define FS_OPEN_MAX 8
+static_assert(STAGE_DESC_ROM >= FS_OPEN_MAX,
+              "the ROM slot's descriptor is clear of the files'");
 
 #define FS_NAME_MAX 256
 #define FS_PARAM_FLAGS 256
@@ -50,11 +53,14 @@ static struct
 #define FS_W_NONE 0u
 #define FS_W(d) ((uint32_t)(d) + 1u)
 #define FS_W_SYS (FS_OPEN_MAX + 1u)
-#define FS_W_MAX (FS_OPEN_MAX + 2u)
+#define FS_W_EXT (FS_OPEN_MAX + 2u)
+#define FS_W_MAX (FS_OPEN_MAX + 3u)
 
 static uint8_t fs_owner;
 static bool fs_mail[FS_W_MAX];
 static uint32_t fs_mail_st[FS_W_MAX];
+/* When each status was collected, on the uptime clock. */
+static uint32_t fs_mail_at[FS_W_MAX];
 
 /* Starting a command is separate from polling for its status because
  * core_bridge_cmd.v waits about 0.9 s for a host that does not reply before
@@ -76,14 +82,8 @@ static void fs_reap(void)
         return;
     fs_mail[fs_owner] = true;
     fs_mail_st[fs_owner] = v;
+    fs_mail_at[fs_owner] = UPTIME_LO;
     fs_owner = FS_W_NONE;
-}
-
-static uint32_t fs_failed;
-
-uint32_t fs_failed_count(void)
-{
-    return fs_failed;
 }
 
 static bool fs_poll(uint32_t who, uint32_t *st)
@@ -93,8 +93,6 @@ static bool fs_poll(uint32_t who, uint32_t *st)
         return false;
     fs_mail[who] = false;
     *st = fs_mail_st[who];
-    if (*st & (FILE_ST_ERR | FILE_ST_TIMEOUT))
-        fs_failed++;
     return true;
 }
 
@@ -118,14 +116,32 @@ bool fs_idle(void)
     return fs_owner == FS_W_NONE;
 }
 
-/* Only the first few failed transfers are logged. */
-#define FS_SAY_MAX 4
-static uint8_t fs_said;
-
-static bool fs_note(void)
+#if RP6502_LINK_CONSOLE
+bool fs_ext_start(uint32_t op)
 {
-    return fs_said < FS_SAY_MAX && ++fs_said;
+    if (fs_owner != FS_W_NONE)
+        return false;
+    fs_start(FS_W_EXT, op);
+    return true;
 }
+
+bool fs_ext_poll(uint32_t *st, uint32_t *at)
+{
+    fs_reap();
+    if (!fs_mail[FS_W_EXT])
+        return false;
+    fs_mail[FS_W_EXT] = false;
+    *st = fs_mail_st[FS_W_EXT];
+    *at = fs_mail_at[FS_W_EXT];
+    return true;
+}
+
+bool fs_slot_used(uint32_t slot)
+{
+    return slot >= FS_SLOT_FIRST && slot < FS_SLOT_FIRST + FS_OPEN_MAX
+           && fs_pool[slot - FS_SLOT_FIRST].used;
+}
+#endif
 
 static uint32_t fs_command(uint32_t who, uint32_t op)
 {
@@ -362,9 +378,8 @@ static int fs_desc(int desc)
     X(SKIP, fs_owner, "a bridge command in flight, which a save waits out") \
     X(SKIP, fs_mail)                                                    \
     X(SKIP, fs_mail_st)                                                 \
-    X(SKIP, fs_grow)                                                    \
-    X(SKIP, fs_failed, "a count of failed transfers, for the log")      \
-    X(SKIP, fs_said)
+    X(SKIP, fs_mail_at)                                                 \
+    X(SKIP, fs_grow)
 SST_TABLE(fs_pocket, FS_POCKET_SST)
 
 static bool fs_rom_pull(uint32_t len)
@@ -401,11 +416,12 @@ static bool fs_rom_fetch(const char *card, uint32_t *len, api_errno *err)
     return true;
 }
 
+/* Only the loader opens a ROM here, for reading. */
 int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
 {
     if (flags != FS_RD)
     {
-        *err = (flags == (FS_WR | FS_CREAT | FS_EXCL)) ? API_EACCES : API_EINVAL;
+        *err = API_EINVAL;
         return -1;
     }
     const char *rest = fs_strip_drive(path);
@@ -427,27 +443,18 @@ int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
     uint32_t len;
     if (!fs_rom_fetch(card, &len, err))
         return -1;
-    stage_rom_open(len);
-    return FS_DESC_ROM;
+    return stage_rom_adopt(len, err);
 }
 
 int fs_rom_adopt(api_errno *err)
 {
     uint32_t len;
-    if (!fs_slot_len(FS_SLOT_ROM, &len) || !len || len > ROM_MAX)
+    if (!fs_slot_len(FS_SLOT_ROM, &len))
     {
         *err = API_EIO;
         return -1;
     }
-    stage_rom_open(len);
-    return FS_DESC_ROM;
-}
-
-bool fs_rom_remove(const char *name, api_errno *err)
-{
-    (void)name;
-    *err = API_ENOENT;
-    return false;
+    return stage_rom_adopt(len, err);
 }
 
 bool fs_std_handles(const char *path)
@@ -556,11 +563,8 @@ void fs_std_settle(void)
 
 std_rw_result fs_std_close(int desc, api_errno *err)
 {
-    if (desc == FS_DESC_ROM && stage_rom_used())
-    {
-        stage_rom_close();
-        return STD_OK;
-    }
+    if (stage_rom_desc(desc))
+        return stage_rom_close();
     if (fs_desc(desc) < 0)
     {
         *err = API_EBADF;
@@ -575,11 +579,8 @@ std_rw_result fs_std_read(int desc, char *buf, uint32_t count,
                            uint32_t *got, api_errno *err)
 {
     *got = 0;
-    if (desc == FS_DESC_ROM && stage_rom_used())
-    {
-        *got = stage_rom_read(buf, count);
-        return STD_OK;
-    }
+    if (stage_rom_desc(desc))
+        return stage_rom_read(buf, count, got);
     if (fs_desc(desc) < 0)
     {
         *err = API_EBADF;
@@ -637,9 +638,6 @@ std_rw_result fs_std_read(int desc, char *buf, uint32_t count,
             return STD_PENDING;
         if (st & (FILE_ST_ERR | FILE_ST_TIMEOUT))
         {
-            if (fs_note())
-                RP6502_LOG(fs, DEBUG, "read %u off=%u len=%u st=%02x", (unsigned)desc,
-                           (unsigned)from, (unsigned)n, (unsigned)(st & 0xFFu));
             fs_pool[desc].cache_len = 0;
             *err = API_EIO;
             return STD_ERROR;
@@ -716,9 +714,6 @@ std_rw_result fs_std_write(int desc, const char *buf, uint32_t count,
         return STD_PENDING;
     if (st & (FILE_ST_ERR | FILE_ST_TIMEOUT))
     {
-        if (fs_note())
-            RP6502_LOG(fs, DEBUG, "write %u off=%u len=%u st=%02x", (unsigned)desc,
-                       (unsigned)pos, (unsigned)want, (unsigned)(st & 0xFFu));
         *err = API_EIO;
         return STD_ERROR;
     }
@@ -769,15 +764,8 @@ static bool fs_extend(int d, uint32_t to)
 int fs_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos,
                   api_errno *err)
 {
-    if (desc == FS_DESC_ROM && stage_rom_used())
-    {
-        if (!stage_rom_lseek(whence, off, pos))
-        {
-            *err = API_EINVAL;
-            return -1;
-        }
-        return 0;
-    }
+    if (stage_rom_desc(desc))
+        return stage_rom_lseek(whence, off, pos, err);
     if (fs_desc(desc) < 0)
     {
         *err = API_EBADF;

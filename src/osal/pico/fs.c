@@ -6,9 +6,8 @@
 
 #include "osal/fat/fat.h"
 #include "osal/pico/errmap.h"
-#include "osal/dir.h"
 #include "osal/fs.h"
-#include "core/api/save.h"
+#include "core/str/path.h"
 #include "fatfs/ff.h"
 #include "osal/pico/lfs.h"
 #include "machine.h"
@@ -101,38 +100,48 @@ static bool rom_lfs_file(int desc, lfs_file_t **file)
     return false;
 }
 
-/* The SAVE: folder, as f_getcwd returned it when the 6502 last started, or
- * empty when no drive was mounted then. */
-static char save_dir[API_PATH_MAX + 1];
-
-void HOST_IN_FLASH_FUNC fs_save_start(void)
+/* A path with a drive and a separator after it is absolute already. Any
+ * other is in the working directory of its drive, or of the current one: a
+ * separator after the drive, or at the start, puts it at that drive's
+ * root. */
+bool HOST_IN_FLASH_FUNC fs_host_path(const char *path, char *buf, size_t size)
 {
-    if (f_getcwd(save_dir, sizeof save_dir) != FR_OK)
-        save_dir[0] = '\0';
-}
-
-int fs_save_open(const char *name, uint8_t flags, api_errno *err)
-{
-    if (!save_dir[0])
+    const char *colon = strchr(path, ':');
+    const char *rest = colon ? colon + 1 : path;
+    size_t len = colon ? (size_t)(rest - path) : 0;
+    if (len >= size)
+        return false;
+    memcpy(buf, path, len);
+    buf[len] = 0;
+    if (!colon || !path_is_sep(*rest))
     {
-        *err = API_ENODEV;
-        return -1;
+        /* f_getcwd gives the folder of the drive named in buf, or of the
+         * current drive when buf is empty (an RP6502 change to FatFs). */
+        if (f_getcwd(buf, size) != FR_OK)
+            return false;
+        char *drive_end = strchr(buf, ':');
+        if (!drive_end)
+            return false;
+        len = path_is_sep(*rest) ? (size_t)(drive_end + 1 - buf) : strlen(buf);
     }
-    char path[sizeof save_dir + 1 + SAVE_NAME_MAX];
-    size_t len = strlen(save_dir);
-    memcpy(path, save_dir, len);
-    if (path[len - 1] != '/')
-        path[len++] = '/';
-    strcpy(path + len, name);
-    return fat_std_open(path, flags, err);
+    while (path_is_sep(*rest))
+        rest++;
+    bool sep = !len || buf[len - 1] != '/';
+    if (len + sep + strlen(rest) >= size)
+        return false;
+    if (sep)
+        buf[len++] = '/';
+    strcpy(buf + len, rest);
+    return true;
 }
 
 void fs_std_settle(void)
 {
 }
 
-/* The fs_std_ calls take a ROM descriptor too, since ROM: (core/rom) reads
- * the file fs_rom_open gave it through them. SAVE: files are FatFs files. */
+/* The fs_std_ calls are for the descriptors of fs_rom_open: the loader and
+ * ROM: (core/rom) read a ROM through them, and an install writes one. A
+ * program's files are osal/fat's own rows'. */
 std_rw_result fs_std_close(int desc, api_errno *err)
 {
     lfs_file_t *lf;
@@ -207,10 +216,4 @@ int fs_std_lseek(int desc, int8_t whence, int32_t offset, int32_t *pos, api_errn
     }
     *pos = (int32_t)lfsresult;
     return 0;
-}
-
-/* Nothing syncs a ROM file: ROM: only reads, and an install closes. */
-std_rw_result fs_std_sync(int desc, api_errno *err)
-{
-    return fat_std_sync(desc, err);
 }

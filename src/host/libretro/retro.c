@@ -13,7 +13,6 @@
 #include "core/sys/version.h"
 #include "core/aud/mix.h"
 #include "core/sys/debug_log.h"
-#include "osal/dir.h"
 #include "osal/fs.h"
 #include "osal/fat/save.h"
 #include "core/sys/proc.h"
@@ -54,13 +53,6 @@ static uint32_t frame_buf[VGA_MAX_WIDTH * VGA_MAX_HEIGHT];
 static float audio_out[RETRO_AUD_MAX * 2];
 static int16_t audio_buf[RETRO_AUD_MAX * 2];
 
-/* A host path on Windows separates with either slash. */
-#ifdef _WIN32
-#define RETRO_BACKSLASH 1
-#else
-#define RETRO_BACKSLASH 0
-#endif
-
 /* Each of these is allocated here and freed here. */
 static char *loaded_host; /* the content's absolute host path */
 static char *loaded_rom;  /* the ":name" the last boot loaded */
@@ -92,7 +84,7 @@ static char *rom_path(const char *host)
 
 static void forget_rom(void)
 {
-    if (loaded_rom && loaded_rom[0] == ':')
+    if (loaded_rom)
         rom_alias_remove(loaded_rom);
     free(loaded_rom), loaded_rom = NULL;
 }
@@ -527,8 +519,8 @@ bool retro_load_game(const struct retro_game_info *game)
         return false;
     }
 
-    /* Made absolute now, because a program's CHDIR moves the whole frontend
-     * process and retro_reset has to find the same file again. */
+    /* Made absolute now, so retro_reset and the .sav's name find the same
+     * file whatever the frontend's working directory is by then. */
     forget_rom();
     free(loaded_host);
     loaded_host = fs_host_realpath(game->path);
@@ -544,19 +536,10 @@ bool retro_load_game(const struct retro_game_info *game)
     free(save_file), save_file = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir) && dir && *dir)
     {
-        const char *base = loaded_host;
-        for (const char *p = loaded_host; *p; p++)
-            if (*p == '/' || (RETRO_BACKSLASH && *p == '\\'))
-                base = p + 1;
-        char *name = save_name(base);
-        size_t dn = strlen(dir);
-        bool sep = dir[dn - 1] == '/' || (RETRO_BACKSLASH && dir[dn - 1] == '\\');
-        save_file = name ? malloc(dn + 1 + strlen(name) + 1) : NULL;
-        if (save_file)
-            sprintf(save_file, "%s%s%s", dir, sep ? "" : "/", name);
-        free(name);
-        if (!save_file)
+        save_file = malloc(SAVE_FILE_MAX);
+        if (!save_file || !save_file_in(save_file, SAVE_FILE_MAX, dir, loaded_host))
         {
+            free(save_file), save_file = NULL;
             RP6502_LOG(retro, ERROR, "cannot name the .sav of '%s'", game->path);
             return false;
         }
@@ -765,7 +748,6 @@ bool retro_serialize(void *data, size_t size)
 {
     if (!booted)
         return false;
-    fs_std_settle();
     const char *why = sst_save(data, size, savestate_flags());
     if (why)
         RP6502_LOG(retro, ERROR, "cannot save state: %s", why);
@@ -776,7 +758,6 @@ bool retro_unserialize(const void *data, size_t size)
 {
     if (!booted)
         return false;
-    fs_std_settle();
     unsigned flags = savestate_flags();
     const char *why = sst_load(data, size, flags);
     if (why)

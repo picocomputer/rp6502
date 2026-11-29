@@ -29,6 +29,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* FS:'s working directory, its root, which no call moves. */
+#define FPGA_FS_CWD "FS:/"
+
 static inline bool fpga_rtc_valid(void)
 {
     return RTC_VALID != 0;
@@ -81,15 +84,11 @@ static inline void fpga_wake_load(void)
 {
 }
 
-/* The ROM in the slot, from the OSD's Load ROM. With none, or with one
- * the slot refused, the start says so on the console in one line. */
+/* The ROM in the slot, from the OSD's Load ROM: ENOENT with none, and
+ * ENOMEM for one the slot refused. */
 static inline int fpga_rom_adopt(api_errno *err)
 {
-    int fd = fs_rom_adopt(err);
-    if (fd < 0)
-        printf(*err == API_ENOMEM ? "ROM too large, 30 MB at most.\n"
-                                  : "No ROM loaded.\n");
-    return fd;
+    return fs_rom_adopt(err);
 }
 
 /* argv[0] for a start of the ROM in the slot: FS_ROM_NAME, since Main
@@ -101,14 +100,6 @@ static inline bool fpga_argv0(char *out, size_t cap)
         return false;
     memcpy(out, FS_ROM_NAME, sizeof FS_ROM_NAME);
     return true;
-}
-
-/* With no filesystem an exec of a path has no ROM to find, so it fails
- * here. An exec of FS_ROM_NAME, a ':name', never comes here. */
-static inline bool fpga_exec_path(const char *path, char *out, size_t cap)
-{
-    (void)path, (void)out, (void)cap;
-    return false;
 }
 
 #endif /* __ASSEMBLER__ */

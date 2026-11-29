@@ -17,6 +17,7 @@
 #include "machine.h"
 #include "drivers.h"
 
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -476,6 +477,14 @@ static int std_row_for(const char *path)
     return -1;
 }
 
+bool std_only_portable(void)
+{
+    for (size_t i = 0; i < sizeof std_driver_table / sizeof std_driver_table[0]; i++)
+        if (std_driver_table[i].drive && !std_driver_table[i].drive->portable)
+            return false;
+    return true;
+}
+
 const drive_ops_t *HOST_IN_FLASH_FUNC std_drive_at(uint8_t row)
 {
     return std_driver_table[row].drive;
@@ -877,8 +886,11 @@ void std_reset(void)
     }
 }
 
+/* The boot drive, the last row, is a drive: core/api/dir.c makes it
+ * current and asks it for its folder with no check. */
 void HOST_IN_FLASH_FUNC std_init(void)
 {
+    assert(std_driver_table[sizeof std_driver_table / sizeof std_driver_table[0] - 1].drive);
     std_reset();
 }
 

@@ -106,8 +106,8 @@
     DIR_DRIVER, API_DRIVER,                             \
     CLK_DRIVER, PHI2_DRIVER
 
-/* open() tries these drivers' STD rows in order, and the filesystem's
- * accepts every path, so it is last. */
+/* open() tries these drivers' STD rows in order for a path with a drive
+ * name. The filesystem is last, which makes it the boot drive. */
 #define RP6502_STD_DRIVERS                           \
     CONSOLE_DRIVER, TTY_DRIVER,                      \
     ASSET_DRIVER, PCM_DRIVER,                        \

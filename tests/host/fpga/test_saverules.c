@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-/* core/api/save.c, the flat SAVE: folder that the Pico, the Pocket and the
- * MiSTer still have: one rule for a name everywhere, and one separator after
- * the colon dropped, before the machine's fs_save_open sees the name. */
+/* core/api/save.c, the flat SAVE: folder of the FPGA hosts: one rule for a
+ * name everywhere, and one separator after the colon dropped, before the
+ * machine's fs_save_open sees the name. */
 
 #include "core/api/save.h"
 #include "core/str/str.h"

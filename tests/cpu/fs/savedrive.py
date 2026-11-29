@@ -3,34 +3,24 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""SAVE: in the shipped emulator: a FatFs volume in the ROM's .sav, which
-sits beside the ROM file and is made by the program's first use of SAVE:.
-Folders and the working directory work on it, the next run finds what was
-written, and no program runs from it, not even by a relative name that the
-host's own folder also has: EXEC refuses it with EACCES, and the program
-goes on.
+"""SAVE: in the shipped emulator, from its command line: Game.RP6502's
+volume is Game.sav beside it, and what one run writes the next reads.
 --save-file puts the volume in the file it names instead. A .sav that holds
-no volume stops the ROM's start, with the reason on stderr."""
+no volume stops the start: the reason on stderr and exit code 1. What SAVE:
+does as a drive is tests/cpu/fs/test_save.c's. ctest gives this test no
+--save-file (NO_SAVE_FILE)."""
 
-import os
 import shutil
 import subprocess
-import sys
 
 import rp6502
-from rp6502_asm import (API_A, API_ERRNO, API_X, OP_CHDIR, OP_CLOSE,
-                        OP_DROP_XSTACK, OP_ERRNO_OPT, OP_EXEC, OP_EXIT,
-                        OP_GETCWD, OP_MKDIR, OP_OPEN, OP_READ_XSTACK,
-                        OP_WRITE_XSTACK, O_CREAT, O_RDONLY, O_TRUNC,
-                        O_WRONLY, XSTACK, Asm, putc, puthex, putnib)
+from rp6502_asm import (API_A, API_ERRNO, API_X, OP_CLOSE, OP_EXIT, OP_OPEN,
+                        OP_READ_XSTACK, OP_WRITE_XSTACK, O_CREAT, O_RDONLY,
+                        O_TRUNC, O_WRONLY, XSTACK, Asm, putc, puthex, putnib)
 from rp6502_rom import main, rom, work_dir
 
 TMP = 0x0200
 FD = 0x0201
-
-# llvm-mos numbers, which the ROM selects before its first call.
-ERRNO_OPT_LLVM = 2
-EACCES_LLVM = 13
 
 
 def common(p):
@@ -50,27 +40,7 @@ def common(p):
     p.say("\r\n")
     p.rts()
 
-    # The working directory, as the xstack holds it after GETCWD.
-    p.symbol("cwd")
-    p.call(OP_GETCWD)
-    p.say("cwd ")
-    p.symbol("cwd.next")
-    p.lda_abs(XSTACK)
-    p.beq("cwd.end")
-    p.jsr_abs("putc")
-    p.bra("cwd.next")
-    p.symbol("cwd.end")
-    p.say("\r\n")
-    p.rts()
-
     p.symbol("main")
-    p.call_a(OP_ERRNO_OPT, ERRNO_OPT_LLVM)
-
-
-def say_call(p, name, op):
-    p.say(name + " ")
-    p.call(op)
-    p.jsr_abs("result")
 
 
 def exit0(p):
@@ -83,7 +53,6 @@ def exit0(p):
 def quiet():
     p = Asm()
     common(p)
-    p.jsr_abs("cwd")
     exit0(p)
     return p
 
@@ -91,13 +60,7 @@ def quiet():
 def writer():
     p = Asm()
     common(p)
-    p.push_str("SAVE:/a")
-    say_call(p, "mkdir", OP_MKDIR)
-    p.push_str("SAVE:/a")
-    say_call(p, "chdir", OP_CHDIR)
-    p.jsr_abs("cwd")
-
-    p.push_str("x")
+    p.push_str("SAVE:/x")
     p.store(API_A, O_WRONLY | O_CREAT | O_TRUNC)
     p.call(OP_OPEN)
     p.sta_abs(FD)
@@ -105,24 +68,14 @@ def writer():
     p.push(ord("h"))
     p.lda_abs(FD)
     p.sta_abs(API_A)
-    say_call(p, "write", OP_WRITE_XSTACK)
+    p.say("write ")
+    p.call(OP_WRITE_XSTACK)
+    p.jsr_abs("result")
     p.lda_abs(FD)
     p.sta_abs(API_A)
-    say_call(p, "close", OP_CLOSE)
-
-    for _ in range(2):
-        p.push_str("..")
-        p.call(OP_CHDIR)
-        p.jsr_abs("cwd")
-
-    # next.rp6502 is in the host's folder, FS:'s working directory, and not
-    # on SAVE:. EXEC refuses it, and the program goes on to exit.
-    p.push_str("SAVE:a")
-    p.call(OP_CHDIR)
-    p.push_str("next.rp6502")
-    p.pushw(0)
-    p.pushw(4)
-    say_call(p, "exec", OP_EXEC)
+    p.say("close ")
+    p.call(OP_CLOSE)
+    p.jsr_abs("result")
     exit0(p)
     return p
 
@@ -130,7 +83,7 @@ def writer():
 def reader():
     p = Asm()
     common(p)
-    p.push_str("SAVE:/a/x")
+    p.push_str("SAVE:/x")
     p.store(API_A, O_RDONLY)
     p.call(OP_OPEN)
     p.sta_abs(FD)
@@ -139,52 +92,32 @@ def reader():
     p.lda_abs(FD)
     p.sta_abs(API_A)
     p.call(OP_READ_XSTACK)
+    # Each read of XSTACK takes the next byte off the xstack.
     p.say("read ")
     p.lda_abs(XSTACK)
     p.jsr_abs("putc")
     p.lda_abs(XSTACK)
     p.jsr_abs("putc")
     p.say("\r\n")
-    p.call(OP_DROP_XSTACK)
     exit0(p)
     return p
 
 
-def without_save_file():
-    """The emulator's words of the test without the --save-file that ctest
-    gives, so each .sav goes beside its ROM."""
-    if "--save-file" in sys.argv:
-        i = sys.argv.index("--save-file")
-        del sys.argv[i:i + 2]
+def wrote(e):
+    e.cmd('wait "write 0002 00\\r\\nclose 0000 00\\r\\n"')
+    e.cmd('wait exit')
+    e.cmd('expect exit 0')
 
 
 def test_savedrive():
     here = work_dir() / "sav"
     shutil.rmtree(here, ignore_errors=True)
     here.mkdir(parents=True)
-    os.chdir(here)
-    named = here / "named" / "Other.sav"
-    named.parent.mkdir()
-    without_save_file()
     game = here / "Game.RP6502"
 
-    shutil.copy(rom("savequiet"), here / "quiet.rp6502")
-    with rp6502.Emu(str(here / "quiet.rp6502")) as e:
-        e.cmd('wait exit')
-        e.cmd('expect exit 0')
-    if (here / "quiet.sav").exists():
-        raise AssertionError("a program that never wrote left quiet.sav")
-
     shutil.copy(rom("savewrite"), game)
-    shutil.copy(rom("savequiet"), here / "next.rp6502")
     with rp6502.Emu(str(game)) as e:
-        e.cmd('wait "mkdir 0000 00\\r\\n"')
-        e.cmd('wait "chdir 0000 00\\r\\ncwd SAVE:/a\\r\\n"')
-        e.cmd('wait "write 0002 00\\r\\nclose 0000 00\\r\\n"')
-        e.cmd('wait "cwd SAVE:/\\r\\ncwd SAVE:/\\r\\n"')
-        e.cmd(f'wait "exec FFFF {EACCES_LLVM:02X}\\r\\n"')
-        e.cmd('wait exit')
-        e.cmd('expect exit 0')
+        wrote(e)
     sav = (here / "Game.sav").read_bytes()
     if not sav or len(sav) % 512 or b"hi" not in sav:
         raise AssertionError(f"Game.sav holds {len(sav)} bytes")
@@ -195,15 +128,14 @@ def test_savedrive():
         e.cmd('wait exit')
         e.cmd('expect exit 0')
 
-    # --save-file names the volume, beside the ROM or not, and Game.sav is
-    # left as it was.
+    # --save-file names the volume, away from the ROM, and Game.sav is left
+    # as it was.
+    named = here / "named" / "Other.sav"
+    named.parent.mkdir()
     shutil.copy(rom("savewrite"), game)
-    before = (here / "Game.sav").read_bytes()
     with rp6502.Emu("--save-file", str(named), str(game)) as e:
-        e.cmd('wait "write 0002 00\\r\\nclose 0000 00\\r\\n"')
-        e.cmd('wait exit')
-        e.cmd('expect exit 0')
-    if (here / "Game.sav").read_bytes() != before:
+        wrote(e)
+    if (here / "Game.sav").read_bytes() != sav:
         raise AssertionError("--save-file wrote Game.sav")
     if b"hi" not in named.read_bytes():
         raise AssertionError(f"{named.name} holds no save")

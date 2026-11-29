@@ -4,39 +4,24 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "fs.h"
-#include "core/sys/sst.h"
+/* FS:'s directory calls, osal/dir.h, on an FPGA host whose filesystem has
+ * none: the working directory is fixed at the host's FPGA_FS_CWD, and every
+ * other call is ENOSYS. A chdir to where it already is succeeds, which a
+ * savestate's load of the working directory makes. */
+
+#include "fpga_host.h"
 
 #include "core/api/dir.h"
+#include "core/sys/sst.h"
+#include "osal/dir.h"
+#include "osal/fs.h"
 
 #include <string.h>
 
-static char paths[2][API_PATH_MAX + 1];
+#define DRIVE_SST(X) X(SKIP, fs_drive, "fixed at build")
+SST_TABLE(drive, DRIVE_SST)
 
-#define DIR_POCKET_SST(X)                                       \
-    X(SKIP, paths, "held again by the paths a load puts back")   \
-    X(SKIP, fs_drive, "fixed at build")
-SST_TABLE(dir_pocket, DIR_POCKET_SST)
-
-char *os_dir_path_hold(const char *path)
-{
-    size_t len = strlen(path);
-    for (size_t i = 0; i < 2; i++)
-        if (!paths[i][0] && len < sizeof paths[i])
-        {
-            memcpy(paths[i], path, len + 1);
-            return paths[i];
-        }
-    return NULL;
-}
-
-void os_dir_path_drop(char *path)
-{
-    path[0] = '\0';
-}
-
-/* The working directory is fixed, at FS_SAVES_PATH, with the user's data. */
-static const char drive_cwd[] = FS_DRIVE FS_SAVES_PATH;
+static const char drive_cwd[] = FPGA_FS_CWD;
 
 static bool drive_getcwd(char *buf, size_t size, api_errno *err)
 {
@@ -79,8 +64,6 @@ static bool drive_mkdir(const char *path, api_errno *err)
     return drive_enosys(err);
 }
 
-/* A change to where it already is succeeds, which a savestate's load of
- * the working directory makes. */
 static bool drive_chdir(const char *path, api_errno *err)
 {
     if (!strcmp(path, drive_cwd))
@@ -100,7 +83,8 @@ static bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
     return drive_enosys(err);
 }
 
-static std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect, api_errno *err)
+static std_rw_result drive_getfree(const char *path, uint32_t *tot_sect,
+                                   uint32_t *fre_sect, api_errno *err)
 {
     (void)path, (void)tot_sect, (void)fre_sect;
     *err = API_ENOSYS;

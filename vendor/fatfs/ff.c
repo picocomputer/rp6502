@@ -523,10 +523,14 @@ static const BYTE LfnOfs[] = {1,3,5,7,9,14,16,18,20,22,24,28,30};	/* FAT: Offset
 #define MAXDIRB(nc)	((nc + 44U) / 15 * SZDIRE)	/* exFAT: Size of directory entry block scratchpad buffer needed for the name length */
 
 #if FF_USE_LFN == 1		/* LFN enabled with static working buffer */
+/* RP6502: one set of working buffers for each volume, so a call on one volume
+/  that the block device of another makes while that volume's call is under
+/  way (the Pico's SAVE:, in a .sav file on a USB drive) leaves the name the
+/  outer call is working on alone. */
 #if FF_FS_EXFAT
-static BYTE	DirBuf[MAXDIRB(FF_MAX_LFN)];	/* Directory entry block scratchpad buffer */
+static BYTE	DirBuf[FF_VOLUMES][MAXDIRB(FF_MAX_LFN)];	/* Directory entry block scratchpad buffer */
 #endif
-static WCHAR LfnBuf[FF_MAX_LFN + 1];		/* LFN working buffer */
+static WCHAR LfnBuf[FF_VOLUMES][FF_MAX_LFN + 1];		/* LFN working buffer */
 #define DEF_NAMEBUFF
 #define INIT_NAMEBUFF(fs)
 #define FREE_NAMEBUFF()
@@ -3697,9 +3701,9 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 	fs->id = ++Fsid;		/* Volume mount ID */
 
 #if FF_USE_LFN == 1			/* Initilize pointers to the static working buffers */
-	fs->lfnbuf = LfnBuf;	/* LFN working buffer */
+	fs->lfnbuf = LfnBuf[vol];	/* LFN working buffer (RP6502: the volume's own) */
 #if FF_FS_EXFAT
-	fs->dirbuf = DirBuf;	/* Directory block scratchpad buuffer */
+	fs->dirbuf = DirBuf[vol];	/* Directory block scratchpad buuffer (RP6502: the volume's own) */
 #endif
 #endif
 
@@ -4474,11 +4478,16 @@ FRESULT HOST_IN_FLASH_FUNC f_getcwd (
 #endif
 	FILINFO fno;
 	DEF_NAMEBUFF
+	const TCHAR *vp = buff;	/* RP6502: buff holds a drive name, whose current directory is given, or a null str for the current drive's */
 
 
-	buff[0] = 0;	/* A null str to get current drive */
-	res = mount_volume((const TCHAR**)&buff, &fs, 0);
+	res = mount_volume(&vp, &fs, 0);
 	if (res == FR_OK) {
+#if FF_VOLUMES >= 2 || FF_STR_VOLUME_ID
+		BYTE cv;	/* RP6502: the volume found, which names the path in place of CurrVol */
+
+		for (cv = FF_VOLUMES - 1; cv && fs != FatFs[cv]; cv--) ;
+#endif
 		dj.obj.fs = fs;
 		INIT_NAMEBUFF(fs);
 #if FF_FS_EXFAT
@@ -4488,10 +4497,10 @@ FRESULT HOST_IN_FLASH_FUNC f_getcwd (
 
 #if FF_VOLUMES >= 2 || FF_STR_VOLUME_ID	/* Add drive prefix if needed (RP6502: a string ID even for one volume) */
 #if FF_STR_VOLUME_ID == 0	/* Numeric volume ID */
-			if (wi < len) buff[wi++] = '0' + CurrVol;
+			if (wi < len) buff[wi++] = '0' + cv;
 #else						/* String volume ID */
 			if (FF_STR_VOLUME_ID == 2 && wi < len) buff[wi++] = '/';
-			for (vid = (const char*)VolumeStr[CurrVol]; *vid && wi < len; buff[wi++] = *vid++) ;
+			for (vid = (const char*)VolumeStr[cv]; *vid && wi < len; buff[wi++] = *vid++) ;
 #endif
 			if (FF_STR_VOLUME_ID <= 1 && wi < len) buff[wi++] = ':';
 #endif
@@ -4553,7 +4562,7 @@ FRESULT HOST_IN_FLASH_FUNC f_getcwd (
 #if FF_VOLUMES >= 2 || FF_STR_VOLUME_ID	/* Put drive prefix (RP6502: a string ID even for one volume) */
 				vl = 0;
 #if FF_STR_VOLUME_ID >= 1	/* String volume ID */
-				for (nl = 0, vid = (const char*)VolumeStr[CurrVol]; vid[nl]; nl++) ;	/* Volume ID length */
+				for (nl = 0, vid = (const char*)VolumeStr[cv]; vid[nl]; nl++) ;	/* Volume ID length */
 				if (i >= nl + 2) {
 					if (FF_STR_VOLUME_ID == 2) *tp++ = '/';	/* Unix style */
 					for (vl = 0; vl < nl; *tp++ = vid[vl], vl++) ;
@@ -4562,7 +4571,7 @@ FRESULT HOST_IN_FLASH_FUNC f_getcwd (
 				}
 #else						/* Numeric volume ID */
 				if (i >= 3) {
-					*tp++ = '0' + CurrVol;
+					*tp++ = '0' + cv;
 					*tp++ = ':';
 					vl = 2;
 				}

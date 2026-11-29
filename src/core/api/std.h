@@ -121,6 +121,15 @@ extern uint8_t std_cur;
 const struct drive_ops *std_drive_for(const char *path, uint8_t *row);
 const struct drive_ops *std_drive_at(uint8_t row);
 
+/* Whether every drive the machine has is portable (osal/dir.h): a game
+ * player's and the web's, whose only drive is SAVE:. A machine says so by
+ * its table, with no more said. osal/fat/save.c then asks the backing at
+ * launch whether a .sav could be made (sav_back_creatable), which checks
+ * what it can without writing: the folder in RetroArch, the browser's
+ * storage on the web. Every other machine has a drive of its own besides
+ * SAVE:, so no backing is asked there and the first write finds out. */
+bool std_only_portable(void);
+
 /* Whether an open file refuses a savestate: one open for writing, on a
  * driver that does not resume writes. Every savestate asks here, core's own
  * and one a machine makes without core/sys/sst.c. */

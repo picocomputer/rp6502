@@ -32,16 +32,10 @@ def rom(name):
     return str(Path(os.environ["RP6502_ROMS"]) / f"{name}.rp6502")
 
 
-def save_file():
-    """Returns the .sav that ctest gives with --save-file, the volume of
-    SAVE: for each ROM the test runs, so no test writes a .sav beside the
-    shared ROMs."""
-    return Path(sys.argv[sys.argv.index("--save-file") + 1]).resolve()
-
-
 def work_dir():
-    """Returns the test's own folder, which holds its save_file()."""
-    return save_file().parent
+    """Returns the test's own folder, where ctest runs it, which holds the
+    save.sav that ctest gives it with --save-file."""
+    return Path.cwd().resolve()
 
 
 def script(text, *words):

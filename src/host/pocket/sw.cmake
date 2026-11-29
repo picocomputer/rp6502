@@ -8,12 +8,13 @@ option(RP6502_LINK_CONSOLE "Put the Pocket's console on the link port" OFF)
 set(_link_src "")
 set(_link_defs "")
 if(RP6502_LINK_CONSOLE)
-    set(_link_src ${_p}/link.c ${_p}/link_frame.c)
+    set(_link_src ${_p}/link.c ${_p}/link_frame.c ${_p}/link_apf.c
+        ${_p}/link_apf_cmd.c)
     set(_link_defs RP6502_LINK_CONSOLE=1)
 endif()
 
 rp6502_fpga_sw(HOST pocket DIR ${CMAKE_CURRENT_LIST_DIR}
-    SOURCES ${_p}/apf.c ${_p}/sleep.c ${_p}/hid.c ${_p}/dir.c ${_p}/fs.c
+    SOURCES ${_p}/apf.c ${_p}/sleep.c ${_p}/hid.c ${_p}/fs.c
         ${_link_src}
     DEFS ${_link_defs}
     DEPENDS ${RP6502_GEN}/pocket_version.h)

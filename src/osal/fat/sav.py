@@ -6,7 +6,7 @@
 # The template of a fresh SAVE: volume for osal/fat/sav.c: the sectors that
 # FatFs's f_mkfs leaves nonzero when it formats the .sav, each trimmed of its
 # trailing zeros. The layout follows the FAT12/16 branch of f_mkfs in
-# vendor/fatfs/ff.c for these options, and tests/host/pico/test_sav.c formats
+# vendor/fatfs/ff.c for these options, and tests/host/fat/test_sav.c formats
 # a disk with f_mkfs and checks it against this, byte for byte.
 
 import build
