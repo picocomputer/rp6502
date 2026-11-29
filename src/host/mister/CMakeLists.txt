@@ -14,12 +14,11 @@ include(${RP6502_SRC}/core/rtl.cmake)
 # The firmware, sw_bin_mister, is the release's boot.rom.
 include(${CMAKE_CURRENT_LIST_DIR}/sw.cmake)
 include(${RP6502_SRC}/host/fpga/quartus.cmake)
-# Releases are built with 17.0.2, as MiSTer's maintainers build, and 25.1,
-# the Pocket's Quartus, builds the same tree as a check.
-rp6502_quartus_tools(Q17 HINTS $ENV{HOME}/intelFPGA_lite/17.0/quartus/bin
+# The core is built with Quartus 17.0.2 Lite, as MiSTer's maintainers
+# build, and as the Pocket is. Another Quartus is left out rather than fit
+# with.
+rp6502_quartus_tools(QUARTUS HINTS $ENV{HOME}/intelFPGA_lite/17.0/quartus/bin
     VERSION "Version 17\\.0\\.2 ")
-rp6502_quartus_tools(Q25 HINTS $ENV{HOME}/altera_lite/25.1std/quartus/bin
-    VERSION "Version 25\\.1")
 
 rp6502_mister_rtl(MISTER_RTL)
 rp6502_mister_sys(MISTER_SYS WANTS "every MiSTer target")
@@ -83,112 +82,86 @@ add_custom_command(OUTPUT ${EXPORT_STAMP}
     VERBATIM)
 add_custom_target(mister_export DEPENDS ${EXPORT_STAMP})
 
-# sys.qip takes the PLL's qip by Quartus's major version, and sys/ has one
-# only for 13 and 17. A 25.1 build copy gets pll_q25.qip as a copy of
-# pll_q17.qip; sys/ itself, and the export, are never changed.
-macro(mister_shim v dir)
-    set(shim)
-    if(${v} EQUAL 25)
-        set(shim COMMAND ${CMAKE_COMMAND} -E copy
-            ${dir}/sys/pll_q17.qip ${dir}/sys/pll_q25.qip)
-    endif()
-endmacro()
-
 # mister_elab analyses and elaborates the exported tree, which takes
-# seconds, in a fresh copy for each Quartus. Quartus rewrites a project it
-# opens, so neither copy is the export. build_id.v, which RP6502.sv
-# includes, is written by the flow's pre-flow script, run here by hand.
-set(ELAB_STAMPS)
-foreach(v 17 25)
-    if(NOT (Q${v}_MAP AND Q${v}_SH))
-        continue()
-    endif()
-    set(dir ${CMAKE_BINARY_DIR}/elab${v})
-    mister_shim(${v} ${dir})
-    add_custom_command(OUTPUT ${dir}.stamp
-        COMMAND ${CMAKE_COMMAND} -E rm -rf ${dir}
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${dir}
-        ${shim}
-        COMMAND ${CMAKE_COMMAND} -E chdir ${dir}
-            ${Q${v}_SH} -t sys/build_id.tcl compile RP6502 RP6502
-        COMMAND ${CMAKE_COMMAND} -E chdir ${dir}
-            ${Q${v}_MAP} --analysis_and_elaboration RP6502
-        COMMAND ${CMAKE_COMMAND} -E touch ${dir}.stamp
-        DEPENDS ${EXPORT_STAMP}
-        COMMENT "Elaborating the MiSTer tree with Quartus ${v}"
-        JOB_POOL quartus
-        VERBATIM)
-    list(APPEND ELAB_STAMPS ${dir}.stamp)
-endforeach()
-if(NOT ELAB_STAMPS)
-    message(STATUS "Neither Quartus 17.0.2 nor 25.1 - no MiSTer Quartus "
-        "targets.")
+# seconds, in a fresh copy. Quartus rewrites a project it opens, so the
+# copy is not the export. build_id.v, which RP6502.sv includes, is written
+# by the flow's pre-flow script, run here by hand.
+if(NOT (QUARTUS_MAP AND QUARTUS_SH))
+    message(STATUS "No Quartus 17.0.2 - no MiSTer Quartus targets.")
     return()
 endif()
-add_custom_target(mister_elab DEPENDS ${ELAB_STAMPS})
+set(ELAB_DIR ${CMAKE_BINARY_DIR}/elab)
+add_custom_command(OUTPUT ${ELAB_DIR}.stamp
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${ELAB_DIR}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${ELAB_DIR}
+    COMMAND ${CMAKE_COMMAND} -E chdir ${ELAB_DIR}
+        ${QUARTUS_SH} -t sys/build_id.tcl compile RP6502 RP6502
+    COMMAND ${CMAKE_COMMAND} -E chdir ${ELAB_DIR}
+        ${QUARTUS_MAP} --analysis_and_elaboration RP6502
+    COMMAND ${CMAKE_COMMAND} -E touch ${ELAB_DIR}.stamp
+    DEPENDS ${EXPORT_STAMP}
+    COMMENT "Elaborating the MiSTer tree"
+    JOB_POOL quartus
+    VERBATIM)
+add_custom_target(mister_elab DEPENDS ${ELAB_DIR}.stamp)
 
-# rbf17 and rbf25 build a copy of the export that keeps its db/, with the
-# stock flow, as MiSTer's maintainers build it: quartus_sh --flow compile
-# runs build_id.tcl, synthesis, the fit, the assembler and the timing
-# analyzer. Every file of the export is copied over the last build's, the
-# qsf that Quartus rewrote among them. The gates then judge the reports.
-# A drc baseline is seeded from this core's own fit with that version;
-# until it exists, ninja refuses the rbf target, and the build of q<v>/
-# fit.stamp alone gives the fit to seed it from.
-foreach(v 17 25)
-    if(NOT (Q${v}_MAP AND Q${v}_SH AND Q${v}_STA AND Q${v}_DRC))
-        message(STATUS "Quartus ${v} incomplete - no rbf${v} target.")
-        continue()
-    endif()
-    set(baseline ${CMAKE_CURRENT_LIST_DIR}/quartus/drc_baseline${v}.txt)
-    if(NOT EXISTS ${baseline})
-        message(WARNING "No ${baseline}: rbf${v} cannot run until it is "
-            "seeded. Build q${v}/fit.stamp and seed it from "
-            "q${v}/output_files/RP6502.drc.rpt.")
-    endif()
-    set(dir ${CMAKE_BINARY_DIR}/q${v})
-    file(MAKE_DIRECTORY ${dir})
-    mister_shim(${v} ${dir})
-    rp6502_quartus_gates(NAME "MiSTer (Quartus ${v})" DIR ${dir}
-        PROJECT RP6502 TOOLS Q${v}
-        # the 5CSEBA6U23I7 has 553 M10K blocks
-        MAX_M10K 553 MAX_REGISTERS 50000
-        ROOT ${dir}
-        DRC_BASELINE ${baseline}
-        COUNTS ${CMAKE_CURRENT_LIST_DIR}/quartus/wiring_sdc_counts${v}.txt
-        IGNORED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_ignored.txt
-        ACCEPTED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_filters.txt
-        CORNERS ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_corners.txt
-        FLOW COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${dir}
-            ${shim}
-            COMMAND ${Q${v}_SH} --flow compile RP6502
-        DEPENDS ${EXPORT_STAMP} ${CMAKE_BINARY_DIR}/elab${v}.stamp)
-    add_custom_target(rbf${v} DEPENDS ${dir}/signoff.stamp)
-endforeach()
+# rbf builds a copy of the export in bitstream/ that keeps its db/, with
+# the stock flow, as MiSTer's maintainers build it: quartus_sh --flow
+# compile runs build_id.tcl, synthesis, the fit, the assembler and the
+# timing analyzer. Every file of the export is copied over the last
+# build's, the qsf that Quartus rewrote among them. The gates then judge
+# the reports. The drc baseline is seeded from this core's own fit; until
+# it exists, ninja refuses rbf, and the build of bitstream/fit.stamp alone
+# gives the fit to seed it from.
+if(NOT (QUARTUS_STA AND QUARTUS_DRC))
+    message(STATUS "Quartus 17.0.2 incomplete - no rbf target.")
+    return()
+endif()
+set(BASELINE ${CMAKE_CURRENT_LIST_DIR}/quartus/drc_baseline.txt)
+if(NOT EXISTS ${BASELINE})
+    message(WARNING "No ${BASELINE}: rbf cannot run until it is seeded. "
+        "Build bitstream/fit.stamp and seed it from "
+        "bitstream/output_files/RP6502.drc.rpt.")
+endif()
+set(FIT_DIR ${CMAKE_BINARY_DIR}/bitstream)
+file(MAKE_DIRECTORY ${FIT_DIR})
+rp6502_quartus_gates(NAME "MiSTer" DIR ${FIT_DIR}
+    PROJECT RP6502 TOOLS QUARTUS
+    # the 5CSEBA6U23I7 has 553 M10K blocks
+    MAX_M10K 553 MAX_REGISTERS 50000
+    ROOT ${FIT_DIR}
+    DRC_BASELINE ${BASELINE}
+    COUNTS ${CMAKE_CURRENT_LIST_DIR}/quartus/wiring_sdc_counts.txt
+    IGNORED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_ignored.txt
+    ACCEPTED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_filters.txt
+    CORNERS ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_corners.txt
+    FLOW COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${FIT_DIR}
+        COMMAND ${QUARTUS_SH} --flow compile RP6502
+    DEPENDS ${EXPORT_STAMP} ${ELAB_DIR}.stamp)
+add_custom_target(rbf DEPENDS ${FIT_DIR}/signoff.stamp)
 
 # The release: _Computer/RP6502_<date>.rbf and games/RP6502/boot.rom, the
 # firmware Main loads at core start, as a MiSTer's SD card holds them,
 # zipped, and the same two files in the tree's releases/. It runs after
 # every export, which empties releases/.
-if(TARGET rbf17 AND NOT SW_BIN_MISTER)
+if(NOT SW_BIN_MISTER)
     message(STATUS "No RISC-V toolchain - no boot.rom, so no package or "
         "mister target. apt install gcc-riscv64-unknown-elf")
-elseif(TARGET rbf17)
+else()
     set(PACKAGE_STAMP ${CMAKE_BINARY_DIR}/package.stamp)
     add_custom_command(OUTPUT ${PACKAGE_STAMP}
-        COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}/q17 -DTREE=${E}
+        COMMAND ${CMAKE_COMMAND} -DBUILD=${FIT_DIR} -DTREE=${E}
             -DROM=${SW_BIN_MISTER} -DPKG=${CMAKE_BINARY_DIR}/package
             -DZIP=${CMAKE_BINARY_DIR}/RP6502_MiSTer.zip
             -P ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMAND ${CMAKE_COMMAND} -E touch ${PACKAGE_STAMP}
-        DEPENDS ${CMAKE_BINARY_DIR}/q17/signoff.stamp ${EXPORT_STAMP}
+        DEPENDS ${FIT_DIR}/signoff.stamp ${EXPORT_STAMP}
             ${SW_BIN_MISTER}
             ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMENT "Assembling the MiSTer release"
         VERBATIM)
     add_custom_target(package DEPENDS ${PACKAGE_STAMP})
-    # The one target a plain build makes: both elaborations, the 17.0.2
-    # fit and its release. rbf25 is asked for by name, at every milestone
-    # and before every release.
-    add_custom_target(mister ALL DEPENDS ${ELAB_STAMPS} ${PACKAGE_STAMP})
+    # The one target a plain build makes: the elaboration, the fit and its
+    # release.
+    add_custom_target(mister ALL DEPENDS ${ELAB_DIR}.stamp ${PACKAGE_STAMP})
 endif()

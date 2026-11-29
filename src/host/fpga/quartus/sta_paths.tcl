@@ -39,13 +39,23 @@ proc matches {name} {
         + [get_collection_size [get_cells -nowarn "$name|*"]]}
 }
 
+# How many registers a collection matches, the fitter's own counted as the
+# register they came from. The netlist is the fitted one, since 17.0.2
+# ignores -post_map once the fitter has run. Physical synthesis copies
+# registers, naming each copy <name>~DUPLICATE, and retimes them, naming
+# each register a move makes <name>_OTERM<n>, as many as the placement
+# asks for. <name> is the register moved, or the logic a register was
+# moved past, which then counts as one register of that name.
+proc registers {pattern} {
+    set names {}
+    foreach_in_collection r [get_registers -nowarn $pattern] {
+        set name [string map {~DUPLICATE {}} [get_register_info -name $r]]
+        dict set names [regsub -all {_OTERM[0-9]+} $name {}] {}
+    }
+    dict size $names
+}
+
 set f [open output_files/$project.names.rpt w]
-# Physical synthesis retimes and duplicates registers as it places them, so
-# the fitted netlist's register names change from one fit to the next. The
-# collections are counted in the synthesis netlist instead, whose names come
-# from the RTL alone.
-delete_timing_netlist
-create_timing_netlist -post_map
 foreach sdc $sdcs {
     set in [open $sdc]
     set text [read $in]
@@ -55,12 +65,9 @@ foreach sdc $sdcs {
             {get_registers[\s\\]+\{([^\}]*)\}} $text] {
         if {[lsearch -exact $seen $pattern] >= 0} continue
         lappend seen $pattern
-        puts $f "collection;[get_collection_size \
-            [get_registers -nowarn $pattern]];$pattern"
+        puts $f "collection;[registers $pattern];$pattern"
     }
 }
-delete_timing_netlist
-create_timing_netlist
 set top [get_global_assignment -name TOP_LEVEL_ENTITY]
 foreach_in_collection a [get_all_instance_assignments -name *] {
     lassign $a - from to name - entity

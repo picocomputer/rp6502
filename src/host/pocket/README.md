@@ -607,9 +607,10 @@ From this directory, `cmake --preset release` then
 `build/pocket/package`. Zip the contents of `build/pocket/package` with
 its directories at the archive root.
 
-That tree needs Quartus, `gcc-riscv64-unknown-elf` and
-`picolibc-riscv64-unknown-elf`, and it needs neither Verilator nor the
-test suite.
+That tree needs Quartus 17.0.2 Lite, from
+`~/intelFPGA_lite/17.0/quartus/bin` or the PATH, `gcc-riscv64-unknown-elf`
+and `picolibc-riscv64-unknown-elf`, and it needs neither Verilator nor
+the test suite. Another Quartus is left out, and the configure says so.
 
 ## What each change costs
 
@@ -617,7 +618,7 @@ The default target is the only one needed, because the three steps this
 build runs differ greatly in cost and CMake reruns only the steps whose
 inputs an edit changed.
 
-Synthesis, placement and routing take about nine minutes and depend on
+Synthesis, placement and routing take about seven minutes and depend on
 the RTL, the constraints and the fitter assignments. Compiling the
 firmware takes seconds and depends on the firmware's sources. Copying
 the card tree is instant.

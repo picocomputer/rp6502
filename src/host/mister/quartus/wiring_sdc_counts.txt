@@ -1,0 +1,24 @@
+# sta_gate.py in src/host/fpga/gen fails the build when a register
+# collection in src/core/sys/wiring.sdc matches a number of registers other
+# than the one given here, so a rename that moves a register into or out of
+# a multicycle cannot pass unseen. Each line is the count and then the
+# collection as the SDC writes it. sta_paths.tcl counts them in the fitted
+# netlist and counts each register physical synthesis copies (~DUPLICATE)
+# or retimes (_OTERM<n>) as the one it came from, so the count follows the
+# RTL and the Quartus version, not the placement, but for a register
+# retimed past logic, which counts under that logic's name. An RTL change
+# that should move a count changes it here.
+#
+# These are this core's counts with Quartus 17.0.2, the Quartus it is
+# built with. Synthesis differs with the version and the project's
+# settings, so a new Quartus is a new count. Every register counted lies
+# inside the machine's cpu, via, regs or xram. xram and cpu are the
+# synthesis netlist's, the Pocket's numbers, once the cpu's _OTERM
+# registers are folded (128 on the fit these were taken from). via adds
+# two registers retimed past via_data~0 and via_data~1, and regs adds to
+# its 1300 the registers of its MLABs' ports, which only the fitted
+# netlist names.
+64 *xram:xram|xram_f_rdata[*] *xram:xram|xram_s_rdata[*]
+148 *cpu:*
+197 *via:*
+2584 *regs:*

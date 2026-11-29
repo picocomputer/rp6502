@@ -5,14 +5,13 @@
 # register as one node, so a number here can be lower than the structure
 # count in the report.
 #
-# These are the findings of Quartus 25.1's fit. drc_baseline17.txt has
-# 17.0.2's, and has the same counts. Each rule gives its count split
-# between sys/, the framework pinned in sys.pin (tree 890cc311), which
-# is upstream and never edited, and ours: RP6502.sv, rtl/pll and
-# mister_core, which is the machine's wiring, fpga_stage, fpga_sdram,
-# the boot loader, mister_uart and mister_video. Template's own fit,
-# Template_MiSTer at the same tree built with 25.1, reports the same
-# sys/ findings, rule for rule.
+# These are the findings of Quartus 17.0.2's fit, the Quartus the core
+# is built with. Each rule gives its count split between sys/, the framework
+# pinned in sys.pin (tree 890cc311), which is upstream and never edited,
+# and ours: RP6502.sv, rtl/pll and mister_core, which is the machine's
+# wiring, fpga_stage, fpga_sdram, the boot loader, mister_uart and
+# mister_video. Template's own fit, Template_MiSTer at the same tree
+# built with 17.0.2, reports the same sys/ findings, rule for rule.
 #
 # sys_top.sdc puts clk_sys, the HDMI PLL's clock, the audio PLL's clock,
 # FPGA_CLK1_50, FPGA_CLK2_50 and FPGA_CLK3_50 in exclusive clock groups,
@@ -114,27 +113,28 @@ C105 1
 #       A run that goes metastable can only move the reset by a clock.
 D101 587
 #
-# D102  sys/ 8 or 9, ours 2. Multi-bit crossings that are synchronized
+# D102  sys/ 8, ours 2. Multi-bit crossings that are synchronized
 #       but may land misaligned:
-#         FB_STRIDE to ascal|o_stride; FB_FMT to pal_req
+#         FB_STRIDE to ascal|o_stride
 #         ascal|o_hsize and o_vsize to i_ohsize and i_ovsize
 #         acx to the IIR filter's out_m and out_r
+#         osd|rot to osd_de and osd_pixel
 #         osd_h and osd_w to osd_de
 #         cfg_custom_p2 to adj_data
-#         osd|rot to osd_de and osd_pixel, which either version lists on
-#           some fits and not on others
 #       Settings, as in D101. Ours are AUDIO_L and AUDIO_R into
 #       audio_out's cl1 and cr1, and D101 says why a misaligned sample
-#       is never taken. The count holds the higher of sys/'s two.
-D102 11
+#       is never taken. Earlier fits also listed FB_FMT to pal_req, and
+#       some left out osd|rot, so the count was 11. The last fits, with
+#       17.0.2 and with 25.1, list neither FB_FMT here nor in D103.
+D102 10
 #
-# D103  sys/ 114, ours 0. Bits taken through a synchronizer that the
+# D103  sys/ 111, ours 0. Bits taken through a synchronizer that the
 #       rule does not accept:
 #          40  acx into the IIR filter
 #          33  cfg_custom_p2 and cfg_done into the HDMI PLL's adjuster
 #          18  the OSD's osd_w, osd_h, rot and info, and its hs_out,
 #              vs_out and de_out into the HDMI output registers
-#          18  FB_STRIDE, FB_FMT and FB_EN into ascal
+#          15  FB_STRIDE and FB_EN into ascal
 #           2  ascal|o_v_poly_adaptive and o_vss
 #           2  csync_hdmi's csync_hs and csync_vs
 #           1  reset_req into alsa, sysmem and pll_hdmi_adj
@@ -143,8 +143,9 @@ D102 11
 #       clk_vid, an input of hdmi_clk_sw. Without direct video
 #       hdmi_clk_sw picks the HDMI PLL's clock, so the two are one
 #       clock; with it the registers take hdmi_dv_*, not the OSD. The
-#       rest are settings, as in D101.
-D103 114
+#       rest are settings, as in D101. Earlier fits listed FB_FMT's
+#       three into ascal too, as D102 says, and the count was 114.
+D103 111
 #
 # R101  sys/ 2, ours 0. Combinational resets: ~mcp_en & ~av_dis on
 #       the aclr of vgaclk_ddr, the VGA clock's DDIO, and audio_out's

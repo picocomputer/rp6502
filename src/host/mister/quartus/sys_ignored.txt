@@ -2,8 +2,8 @@
 # Quartus ignored or that matches nothing, but for those listed here, one
 # "<name> ; <target>" a line. These are sys/'s own (sys.tcl, pll_hdmi),
 # and stock Template_MiSTer at sys/ 890cc311 leaves them unapplied on
-# 17.0.2 and 25.1, with the SDRAM pins' Fast Input, Fast Output and Fast
-# Output Enable Registers besides, which this core's SDRAM registers take.
+# 17.0.2, with the SDRAM pins' Fast Input, Fast Output and Fast Output
+# Enable Registers besides, which this core's SDRAM registers take.
 #
 # sys.tcl asks that no register named *|SDRAM_* use a synchronous
 # control signal, and fpga_sdram names none so: its registers drive the

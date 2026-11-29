@@ -13,7 +13,10 @@ include(${CMAKE_CURRENT_LIST_DIR}/machine.cmake)
 include(${RP6502_SRC}/core/rtl.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/sw.cmake)
 include(${RP6502_SRC}/host/fpga/quartus.cmake)
-rp6502_quartus_tools(QUARTUS HINTS $ENV{HOME}/altera_lite/25.1std/quartus/bin)
+# The core is built with Quartus 17.0.2 Lite, as the MiSTer's is, locally
+# and in CI. Another Quartus is left out rather than fit with.
+rp6502_quartus_tools(QUARTUS HINTS $ENV{HOME}/intelFPGA_lite/17.0/quartus/bin
+    VERSION "Version 17\\.0\\.2 ")
 
 if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     set(POCKET_DIR ${CMAKE_BINARY_DIR}/bitstream)
@@ -30,8 +33,12 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         DESTINATION ${POCKET_DIR}/core)
     file(STRINGS ${APF}/ap_core.qsf BS_TEMPLATE)
     set(BS_LINES "")
+    # The template was saved by 18.1.1, which names the timing analyzer's
+    # settings TIMING_ANALYZER_. 17.0.2 knows them only as TIMEQUEST_.
     foreach(line ${BS_TEMPLATE})
         if(NOT line MATCHES "_FILE|SEARCH_PATH|SIGNALTAP")
+            string(REPLACE "-name TIMING_ANALYZER_" "-name TIMEQUEST_"
+                line "${line}")
             list(APPEND BS_LINES "${line}")
         endif()
     endforeach()
@@ -172,9 +179,9 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         VERBATIM)
     # The one Pocket target, which always ends with the package. There is no
     # target that stops after the fit or the bitstream: the fit takes about
-    # ten minutes (608 s on 2026-11-27), and the sign-off, the bitstream and
-    # the package after it about fifteen seconds together, so stopping early
-    # saves nothing and leaves no package to load on a Pocket.
+    # seven minutes (395 s with 17.0.2 on 2026-11-28), and the sign-off, the
+    # bitstream and the package after it about fifteen seconds together, so
+    # stopping early saves nothing and leaves no package to load on a Pocket.
     add_custom_target(pocket ALL DEPENDS ${POCKET_DIR}/package.stamp)
 
     elseif(NOT RP6502_HAVE_APF)

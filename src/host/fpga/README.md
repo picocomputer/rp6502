@@ -22,8 +22,8 @@ what every FPGA host needs and no board decides:
   matches no RTL, before a fit, and on a timing, resource, design-rule or
   dropped-constraint problem in a fit's reports, on an assignment that
   reaches nothing, and on a source file read from outside a project that
-  must build from its own folder. They have been run on the reports of
-  Quartus 17.0.2 and 25.1; CI fits the Pocket with 21.1.
+  must build from its own folder. Every FPGA host is fit with Quartus
+  17.0.2 Lite, locally and in CI.
 - `quartus/sta_paths.tcl`: writes the worst paths of every corner beside
   the fit's reports, and the names report: how many registers each of
   the machine SDC's collections matches, and how many nodes each instance

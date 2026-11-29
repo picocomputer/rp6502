@@ -150,11 +150,12 @@ to fetch a ROM or stream the wasm. `python3 -m http.server 8000` in
 `build/web/bundle` is enough to try it.
 
 To build the Pocket core, select Folder:pocket. F7 assembles the SD card tree
-into `build/pocket/package`. It needs Quartus and `gcc-riscv64-unknown-elf`
-and nothing else.
+into `build/pocket/package`. It needs Quartus 17.0.2 Lite and
+`gcc-riscv64-unknown-elf` and nothing else.
 
-To build the MiSTer core, select Folder:mister. It needs Quartus 17.0.2 and
-25.1, and a Template_MiSTer clone for `sys/` (`src/host/mister/README.md`).
+To build the MiSTer core, select Folder:mister. Both cores are built with
+Quartus 17.0.2 Lite. The MiSTer also needs `gcc-riscv64-unknown-elf` and a
+Template_MiSTer clone for `sys/` (`src/host/mister/README.md`).
 
 ## Testing
 

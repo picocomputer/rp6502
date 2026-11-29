@@ -1,0 +1,50 @@
+# Puts Quartus on the PATH as shims into its container, for the FPGA jobs.
+#
+# Quartus is the only thing those jobs need the old image for, so it is the
+# only thing that goes inside it. The image is Debian 9 and every tag of it
+# was built in one week of July 2022: its glibc is older than any Node the
+# checkout action runs on, and its archives never carried a RISC-V
+# compiler. Running a job in the container fails on the first of those
+# before it can fail on the second.
+#
+# So the container stops being the environment and becomes seven programs.
+# Each shim is a docker run over the same workspace mounted at the same
+# path, which is what lets the absolute paths in a generated .qsf mean the
+# same thing on both sides of the mount. find_program() in
+# src/host/fpga/quartus.cmake takes them off PATH like any other binary -
+# its HINTS name a local install that a runner does not have. quartus_sh
+# runs a whole flow inside one container, the tools it starts among them.
+#
+# --user keeps what Quartus writes owned by the runner, so the host side of
+# the build can still write into the directories it created.
+name: Quartus
+description: Quartus's tools on the PATH, each a docker run of the image
+inputs:
+  image:
+    description: The Quartus image
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Quartus by way of the container
+      shell: bash
+      env:
+        QUARTUS_IMAGE: ${{ inputs.image }}
+      run: |
+        set -euxo pipefail
+        docker pull "$QUARTUS_IMAGE"
+        shims="$HOME/.quartus-shims"
+        mkdir -p "$shims"
+        for tool in quartus_map quartus_fit quartus_sta \
+                    quartus_asm quartus_drc quartus_cdb quartus_sh; do
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'exec docker run --rm \' \
+            '  --user "$(id -u):$(id -g)" -e HOME=/tmp \' \
+            "  -v \"$GITHUB_WORKSPACE:$GITHUB_WORKSPACE\" -w \"\$PWD\" \\" \
+            "  \"$QUARTUS_IMAGE\" $tool \"\$@\"" \
+            > "$shims/$tool"
+          chmod +x "$shims/$tool"
+        done
+        echo "$shims" >> "$GITHUB_PATH"
+        "$shims/quartus_map" --version

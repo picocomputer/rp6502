@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# cmake -DBUILD=<q17 build> -DTREE=<exported tree> -DROM=<sw.bin>
+# cmake -DBUILD=<the fit> -DTREE=<exported tree> -DROM=<sw.bin>
 #       -DPKG=<folder> -DZIP=<file> -P package.cmake
 #
 # Lays out the release the way a MiSTer's SD card holds it, under PKG, and

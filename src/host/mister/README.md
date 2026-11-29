@@ -114,34 +114,37 @@ are no MiSTer targets, and tests/rtl skips `sys_sdc_names`.
 | target | does |
 | --- | --- |
 | `mister_export` | writes the tree; `sdc_gate.py` checks its SDC |
-| `mister_elab` | analysis and elaboration of a copy of the tree with 17.0.2 and with 25.1; seconds, worth running after every RTL edit |
-| `rbf17`, `rbf25` | the stock flow, `quartus_sh --flow compile RP6502`, in `build/mister/q17` or `q25`, then the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
+| `mister_elab` | analysis and elaboration of a copy of the tree, in `build/mister/elab`; seconds, worth running after every RTL edit |
+| `rbf` | the stock flow, `quartus_sh --flow compile RP6502`, in `build/mister/bitstream`, then the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
 | `package` | `build/mister/package/_Computer/RP6502_<date>.rbf` and `games/RP6502/boot.rom`, both zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/` |
-| `mister` (all) | both elaborations, `rbf17` and `package` |
+| `mister` (all) | the elaboration, `rbf` and `package` |
 
-Releases are built with 17.0.2. 25.1 builds the same tree as a check,
-asked for by name with `rbf25`, at every milestone and before every
-release. `sys.qip` picks the PLL's qip by Quartus's major version and
-`sys/` has one only for 13 and 17, so a 25.1 copy gets `sys/pll_q25.qip`,
-a copy of `pll_q17.qip`. `sys/` itself is never changed.
+The core is built with Quartus 17.0.2 Lite, as MiSTer's maintainers build
+it and as the Pocket is, from `~/intelFPGA_lite/17.0/quartus/bin` or the
+PATH. CMake leaves out any other version. `bitstream` keeps its `db/`
+between builds, and every file of the export is copied over it before
+each one, the qsf Quartus rewrote among them.
 
-`q17` and `q25` keep their `db/` between builds, and every file of the
-export is copied over them before each one, the qsf Quartus rewrote
-among them.
+CI's `mister` job builds the same preset with the same Quartus, the
+`raetro/quartus:mister` image, and takes `sys/` from Template_MiSTer at
+the commit `sys.pin` names. A release carries its zip as
+`rp6502-<version>-mister.zip`.
 
 The `<date>` of a release is the `BUILD_DATE` that `sys/build_id.tcl`
 wrote for the fit, the date the OSD's V line shows.
 
 The gates read these, in `quartus/`:
 
-- `drc_baseline17.txt`, `drc_baseline25.txt`: the Design Assistant's
-  findings each version may report, seeded from this core's own fits.
-  `rbf17` and `rbf25` wait for theirs; the target `q17/fit.stamp` or
-  `q25/fit.stamp` runs the fit and the Design Assistant without the
-  gates, and leaves `output_files/RP6502.drc.rpt` to seed it from.
-- `wiring_sdc_counts17.txt`, `wiring_sdc_counts25.txt`: the registers
-  each collection in `src/core/sys/wiring.sdc` matches, per version, since
-  synthesis retimes a different number of the machine's registers.
+- `drc_baseline.txt`: the Design Assistant's findings the fit may
+  report, seeded from this core's own fit. `rbf` waits for it; the target
+  `bitstream/fit.stamp` runs the fit and the Design Assistant without
+  the gates, and leaves `output_files/RP6502.drc.rpt` to seed it from.
+- `wiring_sdc_counts.txt`: the registers each collection in
+  `src/core/sys/wiring.sdc` matches in the fitted netlist, the fitter's
+  copies and retimed registers counted as the registers they came from.
+  They differ from the Pocket's only where this fit names registers the
+  Pocket's does not: two retimed past logic in via, and MLAB ports in
+  regs.
 - `sys_ignored.txt`: the assignments of `sys/` Quartus leaves unapplied.
 - `sys_corners.txt`: the clocks of `sys/` judged at one corner, as
   MiSTer's own builds judge every clock.
