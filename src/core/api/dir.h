@@ -13,6 +13,13 @@
 void dir_run(void);
 void dir_stop(void);
 
+/* CHDIR, and the only way the current drive (std_cur, core/api/std.h)
+ * changes: a path with a drive name that its drive accepts makes that drive
+ * current, as well as moving its working directory. Everything on a machine
+ * that changes the working directory comes through here, so the current
+ * drive never drifts from what the drive itself holds. */
+bool dir_chdir(const char *path, api_errno *err);
+
 bool dir_api_stat(void);
 bool dir_api_opendir(void);
 bool dir_api_readdir(void);

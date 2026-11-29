@@ -135,10 +135,12 @@ static bool rom_lfs_file(int desc, lfs_file_t **file)
     return false;
 }
 
+// Every drive name the rows before it decline: the FatFs volumes, and the
+// null drive. One that FatFs does not have fails there with ENODEV.
 bool fs_std_handles(const char *path)
 {
     (void)path;
-    return true; // catch-all, registered last
+    return true;
 }
 
 int fs_std_open(const char *path, uint8_t flags, api_errno *err)

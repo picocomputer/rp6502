@@ -24,6 +24,7 @@ static_assert(FF_LFN_UNICODE == 0);
 static_assert(FF_LFN_BUF == F_NAME_MAX);
 static_assert(FF_SFN_BUF == F_ALTNAME_MAX);
 
+/* Indexed by core/api/dir.c's descriptor. */
 static DIR dirs[DIR_MAX_OPEN];
 
 /* core/api/proc.c holds at most two paths: what is running and what to
@@ -82,16 +83,6 @@ bool fat_names_dir(const char *path)
     return true;
 }
 
-bool drive_validate(int des, api_errno *err)
-{
-    if (des < 0 || des >= DIR_MAX_OPEN || dirs[des].obj.fs == 0)
-    {
-        *err = API_EBADF;
-        return false;
-    }
-    return true;
-}
-
 static void stat_from_fatfs(f_stat_t *info, const FILINFO *fno)
 {
     memcpy(info->fname, fno->fname, sizeof info->fname);
@@ -107,7 +98,7 @@ static void stat_from_fatfs(f_stat_t *info, const FILINFO *fno)
 /* f_stat refuses a path that resolves to the root of a volume as an invalid
  * name, so the root entry is made here for such a path when it opens as a
  * directory. */
-bool drive_stat(const char *path, f_stat_t *info, api_errno *err)
+static bool drive_stat(const char *path, f_stat_t *info, api_errno *err)
 {
     const char *rest = fat_after_drive(path);
     if (!path_fat_ok(rest, true, err))
@@ -130,25 +121,13 @@ bool drive_stat(const char *path, f_stat_t *info, api_errno *err)
     return true;
 }
 
-bool drive_opendir(const char *path, int *des, api_errno *err)
+static bool drive_opendir(int des, const char *path, api_errno *err)
 {
-    int i = 0;
-    for (; i < DIR_MAX_OPEN; i++)
-        if (dirs[i].obj.fs == 0)
-            break;
-    if (i == DIR_MAX_OPEN)
-    {
-        *err = API_EMFILE;
-        return false;
-    }
-    if (!fat_path_ok(path, err) ||
-        !fat_ok(f_opendir(&dirs[i], (const TCHAR *)path), err))
-        return false;
-    *des = i;
-    return true;
+    return fat_path_ok(path, err) &&
+           fat_ok(f_opendir(&dirs[des], (const TCHAR *)path), err);
 }
 
-bool drive_readdir(int des, f_stat_t *info, api_errno *err)
+static bool drive_readdir(int des, f_stat_t *info, api_errno *err)
 {
     FILINFO fno;
     if (!fat_ok(f_readdir(&dirs[des], &fno), err))
@@ -157,26 +136,24 @@ bool drive_readdir(int des, f_stat_t *info, api_errno *err)
     return true;
 }
 
-bool drive_closedir(int des, api_errno *err)
+static bool drive_closedir(int des, api_errno *err)
 {
-    FRESULT fresult = f_closedir(&dirs[des]);
-    dirs[des].obj.fs = 0;
-    return fat_ok(fresult, err);
+    return fat_ok(f_closedir(&dirs[des]), err);
 }
 
-bool drive_rewinddir(int des, api_errno *err)
+static bool drive_rewinddir(int des, api_errno *err)
 {
     return fat_ok(f_rewinddir(&dirs[des]), err);
 }
 
-bool drive_unlink(const char *path, api_errno *err)
+static bool drive_unlink(const char *path, api_errno *err)
 {
     return fat_path_ok(path, err) && fat_ok(f_unlink((const TCHAR *)path), err);
 }
 
 /* RENAME follows rename(2). FatFs refuses a new name that exists, so an
  * entry of the same type there is removed first, which is not atomic. */
-bool drive_rename(const char *oldname, const char *newname, api_errno *err)
+static bool drive_rename(const char *oldname, const char *newname, api_errno *err)
 {
     if (!fat_path_ok(oldname, err) || !fat_path_ok(newname, err))
         return false;
@@ -201,7 +178,7 @@ bool drive_rename(const char *oldname, const char *newname, api_errno *err)
     return fat_ok(fr, err);
 }
 
-bool drive_mkdir(const char *path, api_errno *err)
+static bool drive_mkdir(const char *path, api_errno *err)
 {
     if (!fat_path_ok(path, err))
         return false;
@@ -216,7 +193,7 @@ bool drive_mkdir(const char *path, api_errno *err)
 /* f_chdir sets the folder of the drive it names without making that drive
  * current, so the drive is made current after it, as on the other
  * machines. */
-bool drive_chdir(const char *path, api_errno *err)
+static bool drive_chdir(const char *path, api_errno *err)
 {
     if (!fat_path_ok(path, err) || !fat_ok(f_chdir((const TCHAR *)path), err))
         return false;
@@ -225,13 +202,13 @@ bool drive_chdir(const char *path, api_errno *err)
     return true;
 }
 
-bool drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err)
+static bool drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err)
 {
     return fat_path_ok(path, err) &&
            fat_ok(f_chmod((const TCHAR *)path, attr, mask), err);
 }
 
-bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
+static bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
 {
     /* f_utime reads only fdate, ftime, crdate and crtime out of a FILINFO. */
     FILINFO fno = {.fdate = info->fdate,
@@ -242,7 +219,7 @@ bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
            fat_ok(f_utime((const TCHAR *)path, &fno), err);
 }
 
-bool drive_getcwd(char *buf, size_t size, api_errno *err)
+static bool drive_getcwd(char *buf, size_t size, api_errno *err)
 {
     FRESULT fresult = f_getcwd((TCHAR *)buf, (UINT)size);
     if (fresult == FR_OK)
@@ -252,12 +229,12 @@ bool drive_getcwd(char *buf, size_t size, api_errno *err)
     return false;
 }
 
-bool drive_setlabel(const char *path, api_errno *err)
+static bool drive_setlabel(const char *path, api_errno *err)
 {
     return fat_ok(f_setlabel((const TCHAR *)path), err);
 }
 
-bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
+static bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
 {
     /* FF_FS_EXFAT is RP6502_EXFAT, which host/pico/CMakeLists.txt pins to 0.
      * With it off, f_getlabel writes at most the 12 bytes core/api/dir.c
@@ -267,8 +244,8 @@ bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
     return fat_ok(f_getlabel((const TCHAR *)path, (TCHAR *)label, &vsn), err);
 }
 
-std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect,
-                            api_errno *err)
+static std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect,
+                                   api_errno *err)
 {
     DWORD fre_clust;
     FATFS *fs;
@@ -282,15 +259,28 @@ std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_
     return STD_OK;
 }
 
-bool drive_dir_path(int des, char *buf, size_t size)
+/* The Pico makes no savestates, so it never names an open directory. */
+static bool drive_dir_path(int des, char *buf, size_t size)
 {
     (void)des, (void)buf, (void)size;
     return false;
 }
 
-bool drive_reopendir(int des, const char *path, api_errno *err)
-{
-    (void)des, (void)path;
-    *err = API_ENOSYS;
-    return false;
-}
+const drive_ops_t fs_drive = {
+    .stat = drive_stat,
+    .unlink = drive_unlink,
+    .rename = drive_rename,
+    .mkdir = drive_mkdir,
+    .chdir = drive_chdir,
+    .chmod = drive_chmod,
+    .utime = drive_utime,
+    .getfree = drive_getfree,
+    .getcwd = drive_getcwd,
+    .getlabel = drive_getlabel,
+    .setlabel = drive_setlabel,
+    .opendir = drive_opendir,
+    .readdir = drive_readdir,
+    .closedir = drive_closedir,
+    .rewinddir = drive_rewinddir,
+    .dir_path = drive_dir_path,
+};

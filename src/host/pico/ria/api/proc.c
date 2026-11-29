@@ -6,6 +6,7 @@
 
 #include "core/api/api.h"
 #include "core/api/arg.h"
+#include "core/api/dir.h"
 #include "core/ria/regs.h"
 #include "ria/api/proc.h"
 #include "core/aud/bel.h"
@@ -203,8 +204,8 @@ void proc_nfc(const uint8_t *tag_data, size_t len)
         char *term = (*(slash - 1) == ':') ? slash + 1 : slash;
         char saved = *term;
         *term = '\0';
-        f_chdrive(path);
-        f_chdir(path);
+        api_errno ignored;
+        dir_chdir(path, &ignored);
         *term = saved;
     }
 

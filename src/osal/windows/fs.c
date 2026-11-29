@@ -104,12 +104,10 @@ static bool g_immediate;
     FS_XFER_SST(X)
 SST_TABLE(osal_fs, OSAL_FS_SST)
 
+/* A drive letter, and the null drive, whose ":name" is an installed file. */
 bool fs_std_handles(const char *path)
 {
-    (void)path;
-    /* FS_DRIVER comes last in every RP6502_STD_DRIVERS, so this catch-all
-     * sees only what the drivers before it declined. */
-    return true;
+    return path[0] == ':' || win_has_drive(path);
 }
 
 /* A directory fails here as ERROR_ACCESS_DENIED, because opening one needs

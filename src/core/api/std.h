@@ -54,11 +54,15 @@ typedef enum
     STD_PENDING, /* incomplete, would block */
 } std_rw_result;
 
-// One stdio file driver. Each machine lists its own table of these, and open()
-// tries the rows in order until one claims the path with handles().
+struct drive_ops; // osal/dir.h
+
+// One stdio file driver. Each machine lists its own table of these. A path
+// with a drive name, a ':' ahead of any separator, goes to the first row whose
+// handles() claims it, and a path without one goes to the current drive.
 typedef struct
 {
-    // handles, open, and close are required
+    // handles, open, and close are required. handles is asked only about a
+    // path with a drive name.
     bool (*handles)(const char *);
     int (*open)(const char *, uint8_t, api_errno *);
     // close and sync return STD_PENDING while draining (re-dispatched on
@@ -82,6 +86,9 @@ typedef struct
     bool refuses_exec;
     // The console, which isatty answers 1 for.
     bool terminal;
+    // A row that is a drive has its directory calls here, and NULL is a
+    // device.
+    const struct drive_ops *drive;
     // The savestate's part, optional like the rest.
     struct
     {
@@ -99,6 +106,16 @@ typedef struct
 } std_driver_t;
 
 const std_driver_t *std_drivers(size_t *count);
+
+/* The row of the current drive. It starts as the last row of the table,
+ * which is the boot drive, and dir_chdir (core/api/dir.h) is what changes
+ * it. */
+extern uint8_t std_cur;
+
+/* The drive of the row path goes to, and that row, or NULL when the path is
+ * on a device or on no row, which is ENODEV. */
+const struct drive_ops *std_drive_for(const char *path, uint8_t *row);
+const struct drive_ops *std_drive_at(uint8_t row);
 
 /* Whether an open file refuses a savestate: one open for writing, on a
  * driver that does not resume writes. Every savestate asks here, core's own

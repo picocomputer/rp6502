@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
@@ -136,10 +137,10 @@ int fs_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err)
     return fd;
 }
 
+/* FS: and the null drive, whose ":name" is an installed file. */
 bool fs_std_handles(const char *path)
 {
-    (void)path;
-    return true; /* catch-all, registered last */
+    return path[0] == ':' || strncasecmp(path, "FS:", 3) == 0;
 }
 
 static int fs_open_native(const char *host, uint8_t flags, api_errno *err)

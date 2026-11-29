@@ -10,6 +10,7 @@
 #include "core/sys/ria.h"
 #include "core/com/com.h"
 #include "core/sys/sys.h"
+#include "core/api/dir.h"
 #include "core/api/proc.h"
 #include "core/str/path.h"
 #include "core/str/str.h"
@@ -160,18 +161,11 @@ void HOST_IN_FLASH_FUNC fil_mon_chdir(const char *args)
         result = f_closedir(&dir);
         mon_add_response_fatfs(result);
     }
-    if (result == FR_OK)
-    {
-        result = f_chdir(path);
-        mon_add_response_fatfs(result);
-    }
-    // f_chdir leaves the current drive alone, so a path with a drive also
-    // makes that drive current, as CHDIR of the API does.
-    if (result == FR_OK && strchr(path, ':'))
-    {
-        result = f_chdrive(path);
-        mon_add_response_fatfs(result);
-    }
+    // dir_chdir, as CHDIR of the API, also makes a drive that the path
+    // names current.
+    api_errno err;
+    if (result == FR_OK && !dir_chdir(path, &err))
+        mon_add_response_errno(err);
 }
 
 void HOST_IN_FLASH_FUNC fil_mon_mkdir(const char *args)
@@ -202,11 +196,9 @@ void HOST_IN_FLASH_FUNC fil_mon_chdrive(const char *args)
         result = f_closedir(&dir);
         mon_add_response_fatfs(result);
     }
-    if (result == FR_OK)
-    {
-        result = f_chdrive(tok);
-        mon_add_response_fatfs(result);
-    }
+    api_errno err;
+    if (result == FR_OK && !dir_chdir(tok, &err))
+        mon_add_response_errno(err);
 }
 
 static int HOST_IN_FLASH_FUNC fil_dir_entry_response(char *buf,

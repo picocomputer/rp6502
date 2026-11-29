@@ -13,6 +13,44 @@
 
 static int32_t tells[DIR_MAX_OPEN];
 
+/* The row of the drive each directory descriptor is open on, plus one, and 0
+ * for a free one. The descriptors are this file's, and each drive keeps the
+ * directory itself in its own pool under the same number. */
+static uint8_t dir_rows[DIR_MAX_OPEN];
+
+/* The drive path goes to, or NULL for a device or a drive this machine does
+ * not have. A NULL path is one the xstack did not hold, whose error the pop
+ * has set. */
+static const drive_ops_t *dir_drive(const char *path, uint8_t *row, api_errno *err)
+{
+    if (!path)
+        return NULL;
+    const drive_ops_t *d = std_drive_for(path, row);
+    if (!d)
+        *err = API_ENODEV;
+    return d;
+}
+
+/* The drive an open directory is on, or NULL for a descriptor that is not
+ * open. */
+static const drive_ops_t *dir_open_on(int des, api_errno *err)
+{
+    if ((unsigned)des >= DIR_MAX_OPEN || !dir_rows[des])
+    {
+        *err = API_EBADF;
+        return NULL;
+    }
+    return std_drive_at(dir_rows[des] - 1);
+}
+
+static void dir_close(int des)
+{
+    api_errno ignored;
+    if (dir_rows[des])
+        std_drive_at(dir_rows[des] - 1)->closedir(des, &ignored);
+    dir_rows[des] = 0;
+}
+
 static void dir_push_stat(f_stat_t *info)
 {
     /* The xstack grows downward, so the fields are pushed last first to land
@@ -38,9 +76,9 @@ static bool dir_return(bool ok, const api_errno *err)
 
 /* End of directory is an empty name rather than an error, so it does not
  * advance the count. */
-static bool dir_next(int des, f_stat_t *info, api_errno *err)
+static bool dir_next(const drive_ops_t *d, int des, f_stat_t *info, api_errno *err)
 {
-    if (!drive_readdir(des, info, err))
+    if (!d->readdir(des, info, err))
         return false;
     if (info->fname[0])
         tells[des]++;
@@ -56,24 +94,36 @@ void dir_run(void)
 
 void dir_stop(void)
 {
-    api_errno err;
     for (int i = 0; i < DIR_MAX_OPEN; i++)
-        if (drive_validate(i, &err))
-            drive_closedir(i, &err);
+        dir_close(i);
+}
+
+/* A qualified path that the drive accepts makes its row the current drive.
+ * An unqualified one is on the current drive already. */
+bool dir_chdir(const char *path, api_errno *err)
+{
+    uint8_t row;
+    const drive_ops_t *d = dir_drive(path, &row, err);
+    if (!d || !d->chdir(path, err))
+        return false;
+    std_cur = row;
+    return true;
 }
 
 /* A savestate carries an open directory as a path and a count, because the
  * only position a drive here will take is a read per entry: a load reopens
- * the path and reads forward to the count.
+ * the path and reads forward to the count. The path is absolute and names its
+ * drive, so it routes the directory to its row again.
  *
  * Under SST_SHARED the path slots are written empty, because the savestate is
  * sent to another machine for netplay, and a path under one player's home
  * directory may not exist on the other player's machine. Loading such a state
  * leaves the open directories and the working directory as they are, though
  * the entry counts still come from the state. The working directory is also
- * written empty when getcwd returns it with character 127, which drive_chdir
+ * written empty when getcwd returns it with character 127, which a chdir
  * refuses, so loading the state leaves the working directory unchanged rather
- * than failing. */
+ * than failing. The working directory is the current drive's, with its drive
+ * name, so its chdir also makes that drive current again. */
 #define DIR_SLOT (API_PATH_MAX + 1)
 
 static void dir_paths_put(sst_cursor_t *c, unsigned flags)
@@ -81,13 +131,14 @@ static void dir_paths_put(sst_cursor_t *c, unsigned flags)
     for (int i = 0; i < DIR_MAX_OPEN; i++)
     {
         char path[DIR_SLOT];
-        bool open = !(flags & SST_SHARED) && drive_dir_path(i, path, sizeof path);
+        bool open = !(flags & SST_SHARED) && dir_rows[i] &&
+                    std_drive_at(dir_rows[i] - 1)->dir_path(i, path, sizeof path);
         sst_put_bool(c, open);
         sst_put_str(c, open ? path : "", DIR_SLOT);
     }
     char cwd[DIR_SLOT];
     api_errno err;
-    if (flags & SST_SHARED || !drive_getcwd(cwd, sizeof cwd, &err) ||
+    if (flags & SST_SHARED || !std_drive_at(std_cur)->getcwd(cwd, sizeof cwd, &err) ||
         strchr(cwd, 0x7F))
         cwd[0] = 0;
     sst_put_str(c, cwd, DIR_SLOT);
@@ -106,49 +157,54 @@ static bool dir_paths_get(sst_cursor_t *c, unsigned flags)
     if (!sst_ok(c))
         return false;
 
-    /* Only a load with no flags restores the working directory, because
-     * drive_chdir moves the whole host process and a caller passing
-     * SST_TRUSTED or SST_SHARED shares that process with something else. */
+    /* Only a load with no flags restores the working directory, because a
+     * chdir of a host drive moves the whole host process and a caller
+     * passing SST_TRUSTED or SST_SHARED shares that process with something
+     * else. */
     api_errno err;
-    if (!flags && cwd[0] && !drive_chdir(cwd, &err))
+    if (!flags && cwd[0] && !dir_chdir(cwd, &err))
         return sst_refuse(c, "the working directory is gone");
     if (flags & SST_SHARED)
         return true;
     for (int i = 0; i < DIR_MAX_OPEN; i++)
     {
+        dir_close(i);
         if (!open[i])
-        {
-            if (drive_validate(i, &err))
-                drive_closedir(i, &err);
             continue;
-        }
-        if (!drive_reopendir(i, paths[i], &err))
+        uint8_t row;
+        const drive_ops_t *d = dir_drive(paths[i], &row, &err);
+        if (!d || !d->opendir(i, paths[i], &err))
             return sst_refuse(c, "an open directory is gone");
+        dir_rows[i] = (uint8_t)(row + 1);
         /* POSIX does not promise a host lists a directory in the same order
          * twice, so this winds to the same count and not to the same
          * entries. */
         f_stat_t info;
         for (int32_t n = 0; n < tells[i]; n++)
-            if (!drive_readdir(i, &info, &err) || !info.fname[0])
+            if (!d->readdir(i, &info, &err) || !info.fname[0])
                 return sst_refuse(c, "an open directory has fewer entries");
     }
     return true;
 }
 
-/* The open directories themselves are the drive's, which keeps them in
- * osal/<host>/dir.c; dir_paths_put names them. */
+/* The open directories themselves are the drives', which keep them in
+ * osal/<host>/dir.c; dir_paths_put names them, and dir_rows is routed again
+ * from those names. */
 #define DIR_SST(X)                                                        \
     X(U32S, tells)                                                        \
     X(FN, dir_paths_put, dir_paths_get,                                   \
-      DIR_MAX_OPEN * (1 + DIR_SLOT) + DIR_SLOT, 1)
+      DIR_MAX_OPEN * (1 + DIR_SLOT) + DIR_SLOT, 1)                        \
+    X(SKIP, dir_rows, "routed again from the absolute path at reopen")
 SST_TABLE(dir, DIR_SST)
 
 bool HOST_IN_FLASH_FUNC dir_api_stat(void)
 {
     api_errno err;
     const char *path = api_pop_path_end(&err);
+    uint8_t row;
+    const drive_ops_t *d = dir_drive(path, &row, &err);
     f_stat_t info;
-    if (!path || !drive_stat(path, &info, &err))
+    if (!d || !d->stat(path, &info, &err))
         return api_return_errno(err);
     dir_push_stat(&info);
     return api_return_ax(0);
@@ -157,10 +213,18 @@ bool HOST_IN_FLASH_FUNC dir_api_stat(void)
 bool HOST_IN_FLASH_FUNC dir_api_opendir(void)
 {
     const char *path = api_pop_str_end(API_PATH_MAX);
-    int des;
     api_errno err = API_EINVAL;
-    if (!path || !drive_opendir(path, &des, &err))
+    if (!path)
         return api_return_errno(err);
+    int des = 0;
+    while (dir_rows[des])
+        if (++des == DIR_MAX_OPEN)
+            return api_return_errno(API_EMFILE);
+    uint8_t row;
+    const drive_ops_t *d = dir_drive(path, &row, &err);
+    if (!d || !d->opendir(des, path, &err))
+        return api_return_errno(err);
+    dir_rows[des] = (uint8_t)(row + 1);
     tells[des] = 0;
     return api_return_ax((uint16_t)des);
 }
@@ -171,10 +235,9 @@ bool HOST_IN_FLASH_FUNC dir_api_readdir(void)
         return api_return_errno(API_EINVAL);
     int des = API_A;
     api_errno err;
-    if (!drive_validate(des, &err))
-        return api_return_errno(err);
+    const drive_ops_t *d = dir_open_on(des, &err);
     f_stat_t info;
-    if (!dir_next(des, &info, &err))
+    if (!d || !dir_next(d, des, &info, &err))
         return api_return_errno(err);
     dir_push_stat(&info);
     return api_return_ax(0);
@@ -184,16 +247,19 @@ bool HOST_IN_FLASH_FUNC dir_api_closedir(void)
 {
     int des = API_A;
     api_errno err;
-    if (!drive_validate(des, &err))
+    const drive_ops_t *d = dir_open_on(des, &err);
+    if (!d)
         return api_return_errno(err);
-    return dir_return(drive_closedir(des, &err), &err);
+    bool ok = d->closedir(des, &err);
+    dir_rows[des] = 0;
+    return dir_return(ok, &err);
 }
 
 bool HOST_IN_FLASH_FUNC dir_api_telldir(void)
 {
     int des = API_A;
     api_errno err;
-    if (!drive_validate(des, &err))
+    if (!dir_open_on(des, &err))
         return api_return_errno(err);
     return api_return_axsreg((uint32_t)tells[des]);
 }
@@ -205,20 +271,21 @@ bool HOST_IN_FLASH_FUNC dir_api_seekdir(void)
     if (!api_pop_int32_end(&loc))
         return api_return_errno(API_EINVAL);
     api_errno err;
-    if (!drive_validate(des, &err))
+    const drive_ops_t *d = dir_open_on(des, &err);
+    if (!d)
         return api_return_errno(err);
     if (loc < 0)
         return api_return_errno(API_EINVAL);
     if (tells[des] > loc)
     {
-        if (!drive_rewinddir(des, &err))
+        if (!d->rewinddir(des, &err))
             return api_return_errno(err);
         tells[des] = 0;
     }
     while (tells[des] < loc)
     {
         f_stat_t info;
-        if (!dir_next(des, &info, &err))
+        if (!dir_next(d, des, &info, &err))
             return api_return_errno(err);
         if (!info.fname[0])
             return api_return_errno(API_EINVAL);
@@ -230,9 +297,8 @@ bool HOST_IN_FLASH_FUNC dir_api_rewinddir(void)
 {
     int des = API_A;
     api_errno err;
-    if (!drive_validate(des, &err))
-        return api_return_errno(err);
-    if (!drive_rewinddir(des, &err))
+    const drive_ops_t *d = dir_open_on(des, &err);
+    if (!d || !d->rewinddir(des, &err))
         return api_return_errno(err);
     tells[des] = 0;
     return api_return_ax(0);
@@ -242,13 +308,16 @@ bool HOST_IN_FLASH_FUNC dir_api_remove(void)
 {
     api_errno err;
     const char *path = api_pop_path_end(&err);
-    return dir_return(path && drive_unlink(path, &err), &err);
+    uint8_t row;
+    const drive_ops_t *d = dir_drive(path, &row, &err);
+    return dir_return(d && d->unlink(path, &err), &err);
 }
 
+/* A rename stays on one drive, as rename(2) stays on one filesystem. */
 bool HOST_IN_FLASH_FUNC dir_api_rename(void)
 {
     /* The xstack holds newname, then oldname, which is the reverse of the
-     * order drive_rename takes them. */
+     * order a drive's rename takes them. */
     const char *newname = api_pop_str(API_PATH_MAX);
     const char *oldname = newname ? api_pop_str_end(API_PATH_MAX) : NULL;
     if (!oldname)
@@ -256,7 +325,14 @@ bool HOST_IN_FLASH_FUNC dir_api_rename(void)
     if (!oldname[0] || !newname[0])
         return api_return_errno(API_ENOENT);
     api_errno err;
-    return dir_return(drive_rename(oldname, newname, &err), &err);
+    uint8_t row, new_row;
+    const drive_ops_t *d = dir_drive(oldname, &row, &err);
+    if (d && (!dir_drive(newname, &new_row, &err) || new_row != row))
+    {
+        err = API_ENODEV;
+        d = NULL;
+    }
+    return dir_return(d && d->rename(oldname, newname, &err), &err);
 }
 
 bool HOST_IN_FLASH_FUNC dir_api_chmod(void)
@@ -267,7 +343,9 @@ bool HOST_IN_FLASH_FUNC dir_api_chmod(void)
         return api_return_errno(API_EINVAL);
     api_errno err;
     const char *path = api_pop_path_end(&err);
-    return dir_return(path && drive_chmod(path, attr, mask, &err), &err);
+    uint8_t row;
+    const drive_ops_t *d = dir_drive(path, &row, &err);
+    return dir_return(d && d->chmod(path, attr, mask, &err), &err);
 }
 
 bool HOST_IN_FLASH_FUNC dir_api_utime(void)
@@ -283,21 +361,25 @@ bool HOST_IN_FLASH_FUNC dir_api_utime(void)
         return api_return_errno(API_EINVAL);
     api_errno err;
     const char *path = api_pop_path_end(&err);
-    return dir_return(path && drive_utime(path, &info, &err), &err);
+    uint8_t row;
+    const drive_ops_t *d = dir_drive(path, &row, &err);
+    return dir_return(d && d->utime(path, &info, &err), &err);
 }
 
 bool HOST_IN_FLASH_FUNC dir_api_mkdir(void)
 {
     api_errno err;
     const char *path = api_pop_path_end(&err);
-    return dir_return(path && drive_mkdir(path, &err), &err);
+    uint8_t row;
+    const drive_ops_t *d = dir_drive(path, &row, &err);
+    return dir_return(d && d->mkdir(path, &err), &err);
 }
 
 bool HOST_IN_FLASH_FUNC dir_api_chdir(void)
 {
     api_errno err;
     const char *path = api_pop_path_end(&err);
-    return dir_return(path && drive_chdir(path, &err), &err);
+    return dir_return(dir_chdir(path, &err), &err);
 }
 
 /* The drive writes the path at the bottom of the xstack; it is relocated to
@@ -307,7 +389,7 @@ bool HOST_IN_FLASH_FUNC dir_api_getcwd(void)
     if (xstack_ptr != XSTACK_SIZE)
         return api_return_errno(API_EINVAL);
     api_errno err;
-    bool ok = drive_getcwd((char *)xstack, XSTACK_SIZE, &err);
+    bool ok = std_drive_at(std_cur)->getcwd((char *)xstack, XSTACK_SIZE, &err);
     if (!ok)
         return api_return_errno(err);
     uint16_t len = (uint16_t)strlen((char *)xstack);
@@ -329,7 +411,9 @@ bool HOST_IN_FLASH_FUNC dir_api_setlabel(void)
 {
     const char *path = api_pop_str_end(API_PATH_MAX);
     api_errno err = API_EINVAL;
-    return dir_return(dir_after_drive(path) && drive_setlabel(path, &err), &err);
+    uint8_t row;
+    const drive_ops_t *d = dir_after_drive(path) ? dir_drive(path, &row, &err) : NULL;
+    return dir_return(d && d->setlabel(path, &err), &err);
 }
 
 bool HOST_IN_FLASH_FUNC dir_api_getlabel(void)
@@ -338,7 +422,9 @@ bool HOST_IN_FLASH_FUNC dir_api_getlabel(void)
     const char *rest = dir_after_drive(path);
     char label[12];
     api_errno err = API_EINVAL;
-    if (!rest || *rest || !drive_getlabel(path, label, sizeof(label), &err))
+    uint8_t row;
+    const drive_ops_t *d = rest && !*rest ? dir_drive(path, &row, &err) : NULL;
+    if (!d || !d->getlabel(path, label, sizeof(label), &err))
         return api_return_errno(err);
     size_t len = strlen(label);
     for (size_t i = len; i;)
@@ -346,15 +432,17 @@ bool HOST_IN_FLASH_FUNC dir_api_getlabel(void)
     return api_return_ax((uint16_t)len);
 }
 
-/* The path goes back on the xstack while drive_getfree returns STD_PENDING,
- * because the op is dispatched again with it. */
+/* The path goes back on the xstack while a drive's getfree returns
+ * STD_PENDING, because the op is dispatched again with it. */
 bool HOST_IN_FLASH_FUNC dir_api_getfree(void)
 {
     size_t at = xstack_ptr;
     const char *path = api_pop_str_end(API_PATH_MAX);
     uint32_t tot_sect, fre_sect;
     api_errno err = API_EINVAL;
-    std_rw_result r = path ? drive_getfree(path, &tot_sect, &fre_sect, &err) : STD_ERROR;
+    uint8_t row;
+    const drive_ops_t *d = dir_drive(path, &row, &err);
+    std_rw_result r = d ? d->getfree(path, &tot_sect, &fre_sect, &err) : STD_ERROR;
     if (r == STD_PENDING)
     {
         xstack_ptr = at;

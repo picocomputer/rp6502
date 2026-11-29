@@ -19,6 +19,9 @@
 #define FS_APPEND 0x40
 #define FS_EXCL 0x80
 
+/* The host's own drive, osal/dir.h's calls of it. fs_std_handles claims its
+ * drive names, as core/api/std.h asks of a drive row. */
+extern const struct drive_ops fs_drive;
 bool fs_std_handles(const char *path);
 int fs_std_open(const char *path, uint8_t flags, api_errno *err);
 std_rw_result fs_std_close(int desc, api_errno *err);
@@ -98,7 +101,8 @@ void fs_save_free(void);
         .write = fs_std_write,       \
         .sync = fs_std_sync,         \
         .lseek = fs_std_lseek,       \
-        .file = true)                \
+        .file = true,                \
+        .drive = &fs_drive)          \
     STD_SST(.ident = fs_std_ident,   \
             .reopen = fs_std_reopen, \
             .resumes_writes = false))

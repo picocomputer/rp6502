@@ -36,19 +36,19 @@ static char g_dir[256];
 static bool drive_chdir_to(const char *path)
 {
     api_errno err;
-    return drive_chdir(path, &err);
+    return dir_chdir(path, &err);
 }
 
 static bool drive_cwd(char *buf, size_t sz)
 {
     api_errno err;
-    return drive_getcwd(buf, sz, &err);
+    return fs_drive.getcwd(buf, sz, &err);
 }
 
 static bool drive_mkdir_at(const char *path)
 {
     api_errno err;
-    return drive_mkdir(path, &err);
+    return fs_drive.mkdir(path, &err);
 }
 
 /* Option 2 is API_ERRNO_OPT_LLVM, selected so that errno checks can

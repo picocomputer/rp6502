@@ -23,7 +23,7 @@
 static bool drive_chdir_to(const char *path)
 {
     api_errno err;
-    return drive_chdir(path, &err);
+    return dir_chdir(path, &err);
 }
 
 static bool fresh(void)
