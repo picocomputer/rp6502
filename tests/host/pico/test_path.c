@@ -48,7 +48,8 @@ int drive_mkfs_capture(BYTE t, DWORD a)
     return 0;
 }
 const char *VolumeStr[FF_VOLUMES] = {"MSC0", "MSC1", "MSC2", "MSC3", "MSC4",
-                                     "MSC5", "MSC6", "MSC7", "MSC8", "MSC9"};
+                                     "MSC5", "MSC6", "MSC7", "MSC8", "MSC9",
+                                     "SAVE"};
 
 /* core/str/str.c's, at code page 437, which links too much of the RIA. */
 WCHAR ff_oem2uni(WCHAR, WORD);
@@ -122,6 +123,17 @@ UTEST(path, another_file_is_not_the_same)
     mount();
     ASSERT_FALSE(path_eq(card("MSC0:/Games/Jigsaw2.rp6502"), argv0("/Games/Jigsaw.rp6502")));
     ASSERT_FALSE(path_eq(card("MSC0:/Games/Jigsaw.rp6502"), ""));
+}
+
+/* A path relative to another drive is resolved there, and the current drive
+ * is the same after, even one that no digit names. */
+UTEST(path, another_drive_leaves_the_current_drive_current)
+{
+    mount();
+    ASSERT_EQ((int)f_chdrive("SAVE:"), FR_OK);
+    ASSERT_STREQ(card("MSC0:Games"), "MSC0:/Games");
+    EXPECT_EQ(f_getldnumber(""), 10);
+    f_chdrive("MSC0:");
 }
 
 UTEST(path, installed_roms_compare_by_name)

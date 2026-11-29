@@ -80,7 +80,8 @@ rp6502_add_test(unicode
     SOURCES test_unicode.c ${RP6502_SRC}/core/str/unicode.c
         ${RP6502_GEN}/unicode_oem.c ${RP6502_VENDOR}/fatfs/ffunicode.c
     INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_SRC} ${RP6502_VENDOR}
-        ${RP6502_GEN})
+        ${RP6502_GEN}
+    DEFS RP6502_FF_VOLUMES=1 RP6502_FF_LOCK=18)
 add_dependencies(test_unicode rp6502_gen_c)
 set_source_files_properties(${RP6502_VENDOR}/fatfs/ffunicode.c
     TARGET_DIRECTORY test_unicode PROPERTIES COMPILE_DEFINITIONS

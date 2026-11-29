@@ -462,7 +462,7 @@ typedef struct {	/* Open object identifier with status */
 /* File/Volume controls           */
 /*--------------------------------*/
 
-#if FF_VOLUMES < 1 || FF_VOLUMES > 10
+#if FF_VOLUMES < 1 || FF_VOLUMES > 11	/* RP6502: 11, the Pico's MSC0-MSC9 and SAVE, which only its name reaches */
 #error Wrong FF_VOLUMES setting
 #endif
 static FATFS *FatFs[FF_VOLUMES];	/* Pointer to the filesystem objects (logical drives) */
@@ -1115,6 +1115,14 @@ static FRESULT move_window (	/* Returns FR_OK or FR_DISK_ERR */
 /* Synchronize filesystem and data on the storage                        */
 /*-----------------------------------------------------------------------*/
 
+/* RP6502: fsi_flag b6 makes a volume fill its lowest free cluster first, as
+/  DOS and Windows fastfat do. last_clst then means that every cluster from 2
+/  to last_clst is in use: remove_chain pulls it down to below a cluster it
+/  frees, and create_chain moves it up only past clusters it knows are taken.
+/  The block device chooses this at mount with GET_ALLOC_LOWEST. Without it,
+/  FatFs allocates round-robin. */
+#define FSI_LOWEST	0x40
+
 static FRESULT sync_fs (	/* Returns FR_OK or FR_DISK_ERR */
 	FATFS* fs		/* Filesystem object */
 )
@@ -1124,8 +1132,8 @@ static FRESULT sync_fs (	/* Returns FR_OK or FR_DISK_ERR */
 
 	res = sync_window(fs);
 	if (res == FR_OK) {
-		if (fs->fsi_flag == 1) {	/* Allocation changed? */
-			fs->fsi_flag = 0;
+		if ((fs->fsi_flag & 0x81) == 1) {	/* Allocation changed? (RP6502: b6 is FSI_LOWEST) */
+			fs->fsi_flag &= (BYTE)~1;
 			if (fs->fs_type == FS_FAT32) {	/* FAT32: Update FSInfo sector */
 				/* Create FSInfo structure */
 				memset(fs->win, 0, sizeof fs->win);
@@ -1487,6 +1495,7 @@ static FRESULT remove_chain (	/* FR_OK(0):succeeded, !=0:error */
 			fs->free_clst++;
 			fs->fsi_flag |= 1;
 		}
+		if ((fs->fsi_flag & FSI_LOWEST) && clst <= fs->last_clst) fs->last_clst = clst - 1;	/* RP6502: the lowest free cluster is the next to allocate */
 #if FF_FS_EXFAT || FF_USE_TRIM
 		if (ecl + 1 == nxt) {	/* Is next cluster contiguous? */
 			ecl = nxt;
@@ -1602,7 +1611,7 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 			if (cs == 1 || cs == 0xFFFFFFFF) return cs;	/* Test for error */
 			if (cs != 0) {						/* Not free? */
 				cs = fs->last_clst;				/* Start at suggested cluster if it is valid */
-				if (cs >= 2 && cs < fs->n_fatent) scl = cs;
+				if ((cs >= 2 || (fs->fsi_flag & FSI_LOWEST)) && cs < fs->n_fatent) scl = cs;	/* RP6502: lowest-first starts after last_clst, 1 included */
 				ncl = 0;
 			}
 		}
@@ -1627,7 +1636,7 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 	}
 
 	if (res == FR_OK) {			/* Update allocation information if the function succeeded */
-		fs->last_clst = ncl;
+		if (!(fs->fsi_flag & FSI_LOWEST) || ncl != clst + 1 || clst == fs->last_clst) fs->last_clst = ncl;	/* RP6502: a lowest-first chain stretched into its next cluster may pass a free one */
 		if (fs->free_clst > 0 && fs->free_clst <= fs->n_fatent - 2) {
 			fs->free_clst--;
 			fs->fsi_flag |= 1;
@@ -3673,6 +3682,14 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 #endif
 			}
 		}
+		{	/* RP6502: the block device chooses the allocation policy, round-robin when it does not answer */
+			BYTE lowest = 0;
+			disk_ioctl(fs->pdrv, GET_ALLOC_LOWEST, &lowest);
+			if (lowest) {
+				fs->fsi_flag |= FSI_LOWEST;
+				fs->last_clst = 1;	/* No cluster known to be in use, and FSInfo's hint is passed over */
+			}
+		}
 #endif	/* !FF_FS_READONLY */
 	}
 
@@ -3900,7 +3917,7 @@ FRESULT f_open (
 						res = remove_chain(&dj.obj, cl, 0);
 						if (res == FR_OK) {
 							res = move_window(fs, sc);
-							fs->last_clst = cl - 1;		/* Reuse the cluster hole */
+							if (!(fs->fsi_flag & FSI_LOWEST)) fs->last_clst = cl - 1;		/* Reuse the cluster hole (RP6502: remove_chain did, lowest-first) */
 						}
 					}
 				}
@@ -4449,7 +4466,7 @@ FRESULT HOST_IN_FLASH_FUNC f_getcwd (
 	FRESULT res;
 	DIR dj;
 	FATFS *fs;
-#if FF_VOLUMES >= 2
+#if FF_VOLUMES >= 2 || FF_STR_VOLUME_ID	/* RP6502: a string volume ID prefixes the path even for one volume */
 	UINT vl;
 #if FF_STR_VOLUME_ID
 	const char *vid;
@@ -4469,7 +4486,7 @@ FRESULT HOST_IN_FLASH_FUNC f_getcwd (
 			UINT wi = 0;
 			UINT di, ni;
 
-#if FF_VOLUMES >= 2			/* Add drive prefix if needed */
+#if FF_VOLUMES >= 2 || FF_STR_VOLUME_ID	/* Add drive prefix if needed (RP6502: a string ID even for one volume) */
 #if FF_STR_VOLUME_ID == 0	/* Numeric volume ID */
 			if (wi < len) buff[wi++] = '0' + CurrVol;
 #else						/* String volume ID */
@@ -4533,7 +4550,7 @@ FRESULT HOST_IN_FLASH_FUNC f_getcwd (
 			}
 			if (res == FR_OK) {
 				if (i == len) buff[--i] = '/';	/* Is it the root-directory? */
-#if FF_VOLUMES >= 2			/* Put drive prefix */
+#if FF_VOLUMES >= 2 || FF_STR_VOLUME_ID	/* Put drive prefix (RP6502: a string ID even for one volume) */
 				vl = 0;
 #if FF_STR_VOLUME_ID >= 1	/* String volume ID */
 				for (nl = 0, vid = (const char*)VolumeStr[CurrVol]; vid[nl]; nl++) ;	/* Volume ID length */

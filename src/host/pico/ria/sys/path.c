@@ -44,8 +44,13 @@ const char *path_abs(const char *path)
         {
             // f_getcwd reads only the current drive, so the target drive is
             // made current for the call and the current drive is restored
-            // afterward.
-            const char current[] = {(char)('0' + f_getldnumber("")), ':', '\0'};
+            // afterward, by its name, since a digit names only volumes 0-9.
+            char current[8];
+            char *end = current;
+            for (const char *name = VolumeStr[f_getldnumber("")]; *name;)
+                *end++ = *name++;
+            end[0] = ':';
+            end[1] = '\0';
             fr = f_chdrive(path);
             if (fr == FR_OK)
             {

@@ -30,8 +30,8 @@ table.
 
 ## Changes in this copy
 
-Each change in ff.c, ff.h, and ffunicode.c has a comment that contains
-"RP6502". After an upgrade of FatFs, apply each change again.
+Each change in ff.c, ff.h, diskio.h, and ffunicode.c has a comment that
+contains "RP6502". After an upgrade of FatFs, apply each change again.
 
 ## ffconf.h
 
@@ -47,10 +47,22 @@ additions:
   `FF_MIN_GPT` has an effect only when `FF_LBA64` is 1.
 - `FF_LBA64` and `FF_FS_EXFAT` take the value of `RP6502_EXFAT`. Every
   build sets `RP6502_EXFAT` to 0.
+- `FF_VOLUMES` and `FF_FS_LOCK` take the values of `RP6502_FF_VOLUMES` and
+  `RP6502_FF_LOCK`, which each machine sets with `RP6502_EXFAT`. The Pico
+  sets 10 volumes, and src/core/emu.cmake sets 1 for the emulators, which
+  use only the types of ff.h.
 - ffconf.h does not define `FF_VOLUME_STRS`, so the volume names come from
   the table `VolumeStr` in src/host/pico/ria/usb/msc.c.
 - `FF_FS_LOCK` is the sum of the objects that can be open at once.
-  src/osal/pico/fs.c and src/host/pico/ria/usb/msc.c check the sum.
+  src/osal/pico/fs.c and src/host/pico/ria/usb/msc.c check the Pico's sum.
+
+## diskio.h
+
+- `GET_ALLOC_LOWEST` (9) asks the block device for the allocation policy
+  of a volume, at each mount. A device that writes the BYTE at `buff` as 1
+  gets lowest-first; one that writes 0, or does not know the command, gets
+  round-robin. src/host/pico/ria/usb/msc.c answers 1 for a drive on CBI, a
+  floppy, and 0 for a drive on BOT.
 
 ## ff.h
 
@@ -62,6 +74,32 @@ additions:
 
 ## ff.c
 
+- `FF_VOLUMES` may be 11, one more than upstream allows. The Pico's
+  eleventh volume is reached only by its name, since a digit names only
+  volumes 0 to 9.
+- With `FF_STR_VOLUME_ID`, `f_getcwd()` puts the volume name before the
+  path even when `FF_VOLUMES` is 1. Upstream FatFs leaves the name out when
+  there is only one volume, so the path would not name its drive.
+- A volume that the block device answers `GET_ALLOC_LOWEST` for with 1
+  allocates its lowest free cluster first, as DOS and Windows fastfat do.
+  Upstream FatFs allocates round-robin: each new chain starts after the
+  last cluster allocated, and the hole a deleted file leaves is filled only
+  after the allocation wraps around the end of the volume. Bit 6 of
+  `fsi_flag`, `FSI_LOWEST`, marks such a volume, and `sync_fs()` masks it.
+  On it, `last_clst` means that every cluster from 2 to `last_clst` is in
+  use:
+  - `mount_volume()` sets `last_clst` to 1, so the first allocation after a
+    mount is the lowest free cluster, and the hint in a FAT32 FSInfo
+    sector is passed over. exFAT keeps round-robin.
+  - `remove_chain()` pulls `last_clst` below each cluster it frees.
+  - `create_chain()` still stretches a chain into the cluster after its
+    end when that one is free, as fastfat does. That moves `last_clst` up
+    only when the chain ended at `last_clst`, since a free cluster can lie
+    between. When the next cluster is taken, the search starts after
+    `last_clst`, 1 included.
+  - `f_open()` with `FA_CREATE_ALWAYS` leaves `last_clst` as
+    `remove_chain()` left it, where upstream FatFs sets it below the
+    removed chain.
 - A full drive gives `FR_NO_SPACE`, not `FR_DENIED`: `dir_next()` when no
   cluster is free to stretch a directory, `dir_alloc()` when no directory
   entry is free, and `f_mkdir()` when no cluster is free for the new

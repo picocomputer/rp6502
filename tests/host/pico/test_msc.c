@@ -649,6 +649,31 @@ UTEST(msc, cbi_passes_without_request_sense)
     ASSERT_EQ(drive.request_senses, before);
 }
 
+/* A floppy fills from its lowest free cluster, as DOS does, so a new file
+ * takes the place of a deleted one. */
+static DWORD write_file(const char *name)
+{
+    FIL f;
+    UINT bw;
+    if (f_open(&f, name, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK)
+        return 0;
+    f_write(&f, "ka-chunk", 8, &bw);
+    DWORD first = f.obj.sclust;
+    f_close(&f);
+    return first;
+}
+
+UTEST(msc, a_floppy_reuses_the_clusters_of_a_deleted_file)
+{
+    plug_in(MODEL_YE, false);
+    format();
+    DWORD first = write_file("MSC0:/FIRST.TXT");
+    ASSERT_NE(first, (DWORD)0);
+    ASSERT_NE(write_file("MSC0:/SECOND.TXT"), (DWORD)0);
+    ASSERT_EQ((int)f_unlink("MSC0:/FIRST.TXT"), FR_OK);
+    ASSERT_EQ(write_file("MSC0:/THIRD.TXT"), first);
+}
+
 /* A drive may halt bulk IN after the last data of a READ that failed, so the
  * pipe is cleared before REQUEST SENSE (CBI 2.4.3.1.3). */
 UTEST(msc, failed_read_clears_bulk_in_before_request_sense)

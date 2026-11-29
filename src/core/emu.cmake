@@ -127,6 +127,9 @@ target_compile_definitions(emu_core PUBLIC
     ROM_ALIAS_MAX=16 # --install is documented as repeatable to sixteen.
     _GNU_SOURCE
     RP6502_EXFAT=0
+    # FatFs's volumes and locks. The emulators use only ff.h's types.
+    RP6502_FF_VOLUMES=1
+    RP6502_FF_LOCK=18
     RP6502_LOCALE=EN
     PICO_PROGRAM_NAME="RP6502-EMU")
 include(${RP6502_SRC}/core/log.cmake)

@@ -13,7 +13,8 @@ if(NOT MSVC)
                 ${RP6502_SRC}/host/pico/ria ${RP6502_SRC}/host/pico
                 ${RP6502_VENDOR} ${RP6502_VENDOR}/tinyusb/src
             DEFS CFG_TUSB_MCU=OPT_MCU_NONE CFG_TUSB_OS=OPT_OS_NONE
-                RP6502_EXFAT=0 PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
+                RP6502_EXFAT=0 RP6502_FF_VOLUMES=10 RP6502_FF_LOCK=18
+                PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
         rp6502_add_test(vcp
             SOURCES test_vcp.c ${RP6502_SRC}/host/pico/ria/usb/vcp.c
             INCLUDES ${CMAKE_CURRENT_LIST_DIR}/vcp ${CMAKE_CURRENT_LIST_DIR}/stub
@@ -30,16 +31,26 @@ rp6502_add_test(ndef
     SOURCES test_ndef.c ${RP6502_SRC}/host/pico/ria/usb/ndef.c
         ${RP6502_SRC}/core/str/unicode.c ${RP6502_GEN}/unicode_oem.c
     INCLUDES ${RP6502_SRC}/host/pico ${RP6502_SRC}/host/pocket ${RP6502_GEN}
-        ${RP6502_VENDOR})
+        ${RP6502_VENDOR}
+    DEFS RP6502_FF_VOLUMES=1 RP6502_FF_LOCK=18)
 add_dependencies(test_ndef rp6502_gen_c)
 
-# path.c with FatFs on a disk in RAM.
+# path.c with FatFs on a disk in RAM, with an eleventh volume that only its
+# name reaches.
 rp6502_add_test(path
     SOURCES test_path.c ${RP6502_SRC}/host/pico/ria/sys/path.c
         ${RP6502_VENDOR}/fatfs/ff.c ${RP6502_VENDOR}/fatfs/ffunicode.c
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico/ria
         ${RP6502_SRC}/host/pico ${RP6502_VENDOR}
-    DEFS RP6502_EXFAT=0 PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
+    DEFS RP6502_EXFAT=0 RP6502_FF_VOLUMES=11 RP6502_FF_LOCK=18
+        PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
+
+# FatFs's allocation policies, lowest-first and round-robin, on a disk in RAM.
+rp6502_add_test(fatfs_alloc
+    SOURCES test_alloc.c
+        ${RP6502_VENDOR}/fatfs/ff.c ${RP6502_VENDOR}/fatfs/ffunicode.c
+    INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_VENDOR}
+    DEFS RP6502_EXFAT=0 RP6502_FF_VOLUMES=10 RP6502_FF_LOCK=18)
 
 # The RIA's terminal, which follows the VGA's in text cells, built as the
 # RIA's machine.h builds it.
