@@ -83,7 +83,12 @@ module pocket_core
     output logic pocket_core_tx_valid,
     output logic [7:0] pocket_core_rv_tx_data,
     output logic pocket_core_rv_tx_valid,
-    output logic pocket_core_rv_halted
+    output logic pocket_core_rv_halted,
+
+    /* The link port's pins, pocket_link's. */
+    input logic link_sck,
+    input logic link_si,
+    output logic pocket_core_link_so
 );
 
     /* The soft CPU's memory is the bottom of the SDRAM, so its address
@@ -301,6 +306,9 @@ module pocket_core
                 5'd4: set_rdata <= {31'd0, rtc_valid_sys};
                 5'd5: set_rdata <= set_tz_min;
                 5'd6: set_rdata <= set_tz_sign;
+                /* The link port, pocket_link, at 0x1C and 0x20. */
+                5'd7: set_rdata <= {30'd0, link_active, link_tx_room};
+                5'd8: set_rdata <= {23'd0, link_rx_valid, link_rx_data};
                 /* The controllers, at 0x40 + 12 * slot. */
                 5'd16: set_rdata <= cont_key_sys[0];
                 5'd17: set_rdata <= cont_joy_sys[0];
@@ -334,6 +342,27 @@ module pocket_core
             2'd2: host_rdata = sst_rdata;
             default: host_rdata = ver_rdata;
         endcase
+
+    /* LINK_TX takes a byte to send and reads its room and the link's
+     * activity; a read of LINK_RX takes the byte it returns. */
+    logic link_sel;
+    always_comb link_sel = host_stb && host_addr[17:16] == 2'd1;
+    logic link_tx_room, link_active, link_rx_valid;
+    logic [7:0] link_rx_data;
+
+    pocket_link link (
+        .clk(clk_sys),
+        .sck(link_sck),
+        .si(link_si),
+        .pocket_link_so(pocket_core_link_so),
+        .tx_put(link_sel && host_we && host_addr[6:2] == 5'd7),
+        .tx_data(host_wdata[7:0]),
+        .pocket_link_tx_room(link_tx_room),
+        .rx_take(link_sel && !host_we && host_addr[6:2] == 5'd8),
+        .pocket_link_rx_valid(link_rx_valid),
+        .pocket_link_rx_data(link_rx_data),
+        .pocket_link_active(link_active)
+    );
 
     logic [1:0] host_sel_q;
     initial host_sel_q = '0;

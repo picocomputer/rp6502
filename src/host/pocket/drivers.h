@@ -35,6 +35,7 @@
 #include "core/sys/random.h"
 #include "core/term/draw.h"
 #include "sw/apf.h"
+#include "sw/link.h"
 #include "host/fpga/sw/aud.h"
 #include "core/wdc/resb.h"
 #include "core/wdc/phi2.h"
@@ -91,7 +92,7 @@
     ASSET_DRIVER, XREG_DRIVER,                          \
     RANDOM_DRIVER, STR_DRIVER,                          \
     MANIFOLD_DRIVER, MANIFOLD_TX_DRIVER,                \
-    RIA_DRIVER, COM_DRIVER,                             \
+    LINK_POCKET_DRIVER, RIA_DRIVER, COM_DRIVER,         \
     STD_DRIVER, CONSOLE_DRIVER, TTY_DRIVER,             \
     FS_POCKET_DRIVER,                                   \
     AUD_FABRIC_DRIVER, BEL_DRIVER,                      \
@@ -114,8 +115,10 @@
     ASSET_DRIVER, PCM_DRIVER,                        \
     SAVE_DRIVER, FS_DRIVER
 
-/* No serial line feeds the UART row on this machine, but the row stays
- * because the terminal's replies to a program's queries arrive through it. */
+/* No serial line feeds the UART row on this machine but the debug link,
+ * sw/link.h, in a firmware built for the bench. The row stays in every
+ * build because the terminal's replies to a program's queries arrive
+ * through it. */
 #define RP6502_COM_SOURCES                     \
     [COM_SOURCE_KEYBOARD] = KEYMAP_COM_SOURCE, \
     [COM_SOURCE_UART] = MANIFOLD_UART_SOURCE

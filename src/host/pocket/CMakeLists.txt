@@ -97,7 +97,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     endforeach()
     foreach(src pocket_fifo pocket_video pocket_i2s
             pocket_bridge pocket_file pocket_sst pocket_bars pocket_dbg
-            pocket_dbglog
+            pocket_dbglog pocket_link
             pocket_core)
         list(APPEND BS_LINES
             "set_global_assignment -name SYSTEMVERILOG_FILE ${RP6502_POCKET_CORE}/${src}.sv")

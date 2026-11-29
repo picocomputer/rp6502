@@ -155,8 +155,11 @@ assign cart_pin30_pwroff_reset = 1'b0;
 assign cart_tran_pin31 = 1'bz;
 assign cart_tran_pin31_dir = 1'b0;
 
-assign port_tran_so = 1'bz;
-assign port_tran_so_dir = 1'b0;
+// The link port is pocket_link's, a clock follower: SO is driven, and SI
+// and SCK are read. SD is not used.
+wire link_so;
+assign port_tran_so = link_so;
+assign port_tran_so_dir = 1'b1;
 assign port_tran_si = 1'bz;
 assign port_tran_si_dir = 1'b0;
 assign port_tran_sck = 1'bz;
@@ -512,7 +515,11 @@ pocket_core core (
     .pocket_core_tx_valid  ( ),
     .pocket_core_rv_tx_data  ( con_rv_data ),
     .pocket_core_rv_tx_valid ( con_rv_valid ),
-    .pocket_core_rv_halted   ( )
+    .pocket_core_rv_halted   ( ),
+
+    .link_sck            ( port_tran_sck ),
+    .link_si             ( port_tran_si ),
+    .pocket_core_link_so ( link_so )
 );
 
 wire [7:0] con_rv_data;

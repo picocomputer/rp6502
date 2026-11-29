@@ -46,6 +46,7 @@ set(POCKET_STACK
     ${RP6502_POCKET_CORE}/pocket_bridge.sv
     ${RP6502_POCKET_CORE}/pocket_file.sv
     ${RP6502_POCKET_CORE}/pocket_sst.sv
+    ${RP6502_POCKET_CORE}/pocket_link.sv
     ${RP6502_POCKET_CORE}/pocket_core.sv
     ${RP6502_FPGA_TB}/sdram_model.sv
     ${POCKET_TB}/tb_pocket.sv)
@@ -71,6 +72,13 @@ rp6502_add_module_test(pdbglog
     TOP pocket_dbglog
     RTL ${RP6502_POCKET_CORE}/pocket_fifo.sv
         ${RP6502_POCKET_CORE}/pocket_dbglog.sv
+    TIMEOUT 120)
+
+rp6502_add_module_test(plink
+    TOP pocket_link
+    RTL ${RP6502_POCKET_CORE}/pocket_link.sv
+    SOURCES test_plink.cpp ${RP6502_SRC}/host/pocket/sw/link_frame.c
+    INCLUDES ${RP6502_SRC}/host/pocket/sw
     TIMEOUT 120)
 
 rp6502_add_module_test(pvideo

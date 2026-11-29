@@ -6,7 +6,7 @@ rp6502_gen_c()
 rp6502_gen_assets()
 
 # rp6502_fpga_sw(HOST <host> DIR <host dir> SOURCES <host .c>
-#                DEPENDS <generated headers>)
+#                [DEFS <NAME=value>] DEPENDS <generated headers>)
 # builds the soft CPU's firmware from src/host/fpga/sw, core and a host's own
 # units.
 #  - HOST names the host in lower case. Every host's firmware can be in one
@@ -15,13 +15,14 @@ rp6502_gen_assets()
 #  - DIR is the first -I, where the host's machine.h, drivers.h and
 #    fpga_host.h are found by bare name. The host's own assets directory
 #    comes next.
+#  - DEFS are the host's own macros, each a -D on every unit.
 #  - The image is linked by src/host/fpga/sw/link.ld.
 #  - RP6502_SW_LOG, when set, replaces sw/log.c.
 #  - It sets SW_BIN_<HOST> and RP6502_SOFT_CPU in the caller's scope, makes
 #    the target sw_bin_<host>, which the default build builds, and writes
 #    ${CMAKE_BINARY_DIR}/sw_units_<host>.json.
 function(rp6502_fpga_sw)
-    cmake_parse_arguments(PARSE_ARGV 0 F "" "HOST;DIR" "SOURCES;DEPENDS")
+    cmake_parse_arguments(PARSE_ARGV 0 F "" "HOST;DIR" "SOURCES;DEFS;DEPENDS")
     string(TOUPPER ${F_HOST} _HOST)
     find_program(RISCV_GCC riscv64-unknown-elf-gcc)
     find_program(RISCV_OBJCOPY riscv64-unknown-elf-objcopy)
@@ -149,6 +150,9 @@ function(rp6502_fpga_sw)
         -DRP6502_VGA_FABRIC
         -DAUD_NATIVE_RATE=48000
         ${SW_LOG_FLAGS})
+    foreach(_def ${F_DEFS})
+        list(APPEND SW_CFLAGS -D${_def})
+    endforeach()
     # The firmware's version, for XTVERSION, is stamped as it is built.
     add_custom_command(OUTPUT ${SW_BIN}
         COMMAND ${CMAKE_COMMAND}

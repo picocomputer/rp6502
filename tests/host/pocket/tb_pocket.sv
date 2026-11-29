@@ -102,6 +102,7 @@ module tb_pocket (
     logic dq_oe;
     logic [31:0] refreshes;
     logic [31:0] sref_clocks;
+    logic link_so;
 
     pocket_core core (
         .clk_a2(clk_a2),
@@ -174,7 +175,11 @@ module tb_pocket (
         .pocket_core_tx_valid(tb_pocket_tx_valid),
         .pocket_core_rv_tx_data(tb_pocket_rv_tx_data),
         .pocket_core_rv_tx_valid(tb_pocket_rv_tx_valid),
-        .pocket_core_rv_halted(tb_pocket_rv_halted)
+        .pocket_core_rv_halted(tb_pocket_rv_halted),
+        /* No cable: the link's clock idles high and nothing clocks it. */
+        .link_sck(1'b1),
+        .link_si(1'b1),
+        .pocket_core_link_so(link_so)
     );
 
     sdram_model chip (
@@ -196,7 +201,7 @@ module tb_pocket (
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_tb_pocket;
-    always_comb unused_tb_pocket = ^{refreshes, sref_clocks};
+    always_comb unused_tb_pocket = ^{refreshes, sref_clocks, link_so};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule
