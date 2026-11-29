@@ -566,6 +566,12 @@ bytes at a time with the Pocket, about 2 KB/s each way.
 README says how to run it. With the cable on the computer alone it
 reports only fill bytes, so the computer side can be checked first.
 
+**The link port needs cartridge power.** `core.json` sets `link_port`
+and a `cartridge_adapter` of `0x40000000`, cartridge power always on.
+With cartridge power off the Pocket's link socket passes nothing: on the
+bench the cable clocked away and the core saw not one edge, until
+cartridge power came on. Analogue's documents say neither.
+
 **The console runs at the link's speed.** A byte to send waits for room
 while the cable clocks the link, so a busy console slows the machine
 down to the link's 2 KB/s. A byte for a link nobody has clocked in the
