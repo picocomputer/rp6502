@@ -404,11 +404,13 @@ offset 0, which is where Open File's parameter struct holds its name.
 
 The list of target commands, the commands the core sends to the host,
 ends at Open File, so there is no delete, rename or mkdir. stat, unlink,
-rename, mkdir, opendir, readdir and the other calls on a directory
-descriptor, chmod, utime, getlabel, setlabel and getfree all return
-ENOSYS. So does chdir, unless its path is the one getcwd returns, which
-the load of a savestate passes. The saves that exist are found by opening names in turn,
-such as `SAVE:hopper.slot0` upward. An `O_RDONLY` open fails on a missing
+rename, mkdir, opendir, chmod, utime, getlabel, setlabel and getfree all
+return ENOSYS. So does chdir, unless its path is the one getcwd returns,
+which the load of a savestate passes. No directory is ever open, so readdir
+and the other calls on a directory descriptor return EBADF, which
+core/api/dir.c gives for a descriptor it has not opened. A directory call
+on a `SAVE:` path is ENODEV, as on every machine. The saves that exist
+are found by opening names in turn, such as `SAVE:hopper.slot0` upward. An `O_RDONLY` open fails on a missing
 name without creating anything.
 
 Because the host has no stat, an open gives EACCES for a directory only
@@ -631,7 +633,10 @@ bitstream. A firmware change compiles, is copied into the package, and
 runs no Quartus tool. On a card that already has the core, replacing
 `Assets/rp6502/common/firmware.bin` is the whole update.
 
-The timing analyzer and the Design Assistant run with the fitter.
+The timing analyzer and the Design Assistant run with the fitter. The
+gates count what the machine's SDC collections match in the synthesis
+netlist, after synthesis and before the fit, against
+`quartus/wiring_sdc_counts.txt`, so a count is the same on every fit.
 
 **The project file is not a dependency of the fit.** Quartus rewrites
 the `.qsf` during a compile, and the next configure writes the generated

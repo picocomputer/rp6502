@@ -13,7 +13,8 @@
 # same thing on both sides of the mount. find_program() in
 # src/host/fpga/quartus.cmake takes them off PATH like any other binary -
 # its HINTS name a local install that a runner does not have. quartus_sh
-# runs a whole flow inside one container, the tools it starts among them.
+# runs the MiSTer's sys/build_id.tcl, which the stock flow would run before
+# synthesis.
 #
 # --user keeps what Quartus writes owned by the runner, so the host side of
 # the build can still write into the directories it created.

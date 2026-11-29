@@ -106,14 +106,18 @@ add_custom_command(OUTPUT ${ELAB_DIR}.stamp
 add_custom_target(mister_elab DEPENDS ${ELAB_DIR}.stamp)
 
 # rbf builds a copy of the export in bitstream/ that keeps its db/, with
-# the stock flow, as MiSTer's maintainers build it: quartus_sh --flow
-# compile runs build_id.tcl, synthesis, the fit, the assembler and the
-# timing analyzer. Every file of the export is copied over the last
-# build's, the qsf that Quartus rewrote among them. The gates then judge
-# the reports. The drc baseline is seeded from this core's own fit; until
-# it exists, ninja refuses rbf, and the build of bitstream/fit.stamp alone
-# gives the fit to seed it from.
-if(NOT (QUARTUS_STA AND QUARTUS_DRC))
+# the stock flow's steps, as quartus_sh --flow compile runs them for
+# MiSTer's maintainers: sys/build_id.tcl, its pre-flow script, then
+# synthesis, the fit, the assembler and the timing analyzer, each with the
+# flow's own options. They run one by one rather than as the flow so that
+# the gates can count the synthesis netlist between synthesis and the
+# fit, as the Pocket's do; the tree and its qsf are the same either way.
+# Every file of the export is copied over the last build's, the qsf that
+# Quartus rewrote among them. The gates then judge the reports. The drc
+# baseline is seeded from this core's own fit; until it exists, ninja
+# refuses rbf, and the build of bitstream/fit.stamp alone gives the fit to
+# seed it from.
+if(NOT (QUARTUS_FIT AND QUARTUS_ASM AND QUARTUS_STA AND QUARTUS_DRC))
     message(STATUS "Quartus 17.0.2 incomplete - no rbf target.")
     return()
 endif()
@@ -135,8 +139,15 @@ rp6502_quartus_gates(NAME "MiSTer" DIR ${FIT_DIR}
     IGNORED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_ignored.txt
     ACCEPTED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_filters.txt
     CORNERS ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_corners.txt
-    FLOW COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${FIT_DIR}
-        COMMAND ${QUARTUS_SH} --flow compile RP6502
+    MAP COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${FIT_DIR}
+        COMMAND ${QUARTUS_SH} -t sys/build_id.tcl compile RP6502 RP6502
+        COMMAND ${QUARTUS_MAP} --read_settings_files=on
+            --write_settings_files=off RP6502 -c RP6502
+    FIT COMMAND ${QUARTUS_FIT} --read_settings_files=off
+            --write_settings_files=off RP6502 -c RP6502
+        COMMAND ${QUARTUS_ASM} --read_settings_files=off
+            --write_settings_files=off RP6502 -c RP6502
+        COMMAND ${QUARTUS_STA} RP6502 -c RP6502
     DEPENDS ${EXPORT_STAMP} ${ELAB_DIR}.stamp)
 add_custom_target(rbf DEPENDS ${FIT_DIR}/signoff.stamp)
 

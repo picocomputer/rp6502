@@ -58,8 +58,10 @@ def print_paths(report: Path) -> None:
 # The machine's SDC applies its multicycles to whatever registers its
 # wildcards match, so a register renamed into or out of one, or a host's
 # instance whose name happens to end in cpu, changes a constraint without
-# any warning. sta_paths.tcl writes the size of each collection to the
-# names report, and each host keeps the sizes its fit should have.
+# any warning. sta_names.tcl writes the size of each collection in the
+# synthesis netlist to the names report, and each host keeps the sizes
+# its synthesis should have. The fitted netlist's would not do: physical
+# synthesis copies and retimes registers as each placement asks.
 def check_counts(names: Path, counts: Path) -> list[str]:
     found: dict[str, int] = {}
     for line in names.read_text(errors="replace").splitlines():
@@ -104,7 +106,7 @@ def main() -> int:
     ap.add_argument("paths_rpt", nargs="?",
                     help="sta_paths.tcl's worst paths, shown on a failure")
     ap.add_argument("--names", type=Path,
-                    help="sta_paths.tcl's names report")
+                    help="sta_names.tcl's names report")
     ap.add_argument("--counts", type=Path,
                     help="the register count each SDC collection must match")
     ap.add_argument("--accepted", type=Path,
@@ -206,7 +208,8 @@ def main() -> int:
             print(f"sta_gate: {line}", file=sys.stderr)
         print(f"sta_gate: a constraint now covers other registers than"
               f" it did; check the SDC against the RTL, then set"
-              f" {a.counts.name} to what the fit matches", file=sys.stderr)
+              f" {a.counts.name} to what synthesis matches",
+              file=sys.stderr)
     if bad or dropped or moved:
         return 1
     print("\nsta_gate: closed on " + ("every corner" + (

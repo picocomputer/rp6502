@@ -46,26 +46,27 @@ endfunction()
 #     MAX_M10K <blocks> [MAX_REGISTERS <n>] [ROOT <dir>]
 #     DRC_BASELINE <file> COUNTS <file> [IGNORED <file>] [ACCEPTED <file>]
 #     [CORNERS <file>]
-#     FLOW COMMAND ... [FIT COMMAND ...] DEPENDS ...)
+#     MAP COMMAND ... FIT COMMAND ... DEPENDS ...)
 #
 # Compiles the Quartus project <project> in <dir> with the commands a host
-# gives, and fails the build on whatever its reports show is wrong. FLOW
-# runs first and must leave the synthesis report; map_gate checks it, then
-# FIT runs. A host that compiles in steps passes its synthesis as FLOW and
-# the rest as FIT, so a design that cannot fit stops before the fitter
-# starts; a host that runs the stock flow passes all of it as FLOW. By the
-# end of FIT the timing analyzer must have run. TOOLS is the prefix
-# rp6502_quartus_tools() was given. DEPENDS is what the compile reads.
+# gives, in two steps, and fails the build on whatever its reports show is
+# wrong. MAP is the synthesis and must leave the synthesis report and
+# database; FIT is the rest, and by its end the timing analyzer must have
+# run. TOOLS is the prefix rp6502_quartus_tools() was given. DEPENDS is
+# what the compile reads.
 #
-# <dir>/fit.stamp is the compile and every report the gates read, the
-# Design Assistant's among them, so a host seeds DRC_BASELINE from it.
+# <dir>/map.stamp is the synthesis, map_gate, and sta_names.tcl's count of
+# the synthesis netlist, which it can take only before the fitter runs, so
+# a design that cannot fit stops before the fitter starts. <dir>/fit.stamp
+# is the rest of the compile and every report the gates read, the Design
+# Assistant's among them, so a host seeds DRC_BASELINE from it.
 # <dir>/signoff.stamp is the gates; a host builds what it ships from it:
 #
 # - map_gate: the registers and the block memory against the device, and
 #   with ROOT, every source file Quartus read lies under ROOT;
-# - sta_paths.tcl: the worst paths of every corner, and what the netlist
-#   matches for each instance assignment and each register collection in
-#   the machine's SDC;
+# - sta_names.tcl: what the synthesis netlist matches for each instance
+#   assignment and each register collection in the machine's SDC;
+# - sta_paths.tcl: the worst paths of every corner of the fit;
 # - sta_gate: every corner's slack, but at one corner for the clocks
 #   CORNERS lists, no dropped constraint but the filters ACCEPTED lists,
 #   and the collections' sizes against COUNTS;
@@ -75,9 +76,10 @@ endfunction()
 function(rp6502_quartus_gates)
     cmake_parse_arguments(PARSE_ARGV 0 G ""
         "NAME;DIR;PROJECT;TOOLS;MAX_M10K;MAX_REGISTERS;ROOT;DRC_BASELINE;COUNTS;IGNORED;ACCEPTED;CORNERS"
-        "FLOW;FIT;DEPENDS")
+        "MAP;FIT;DEPENDS")
     set(gen ${RP6502_SRC}/host/fpga/gen)
-    set(tcl ${RP6502_SRC}/host/fpga/quartus/sta_paths.tcl)
+    set(names_tcl ${RP6502_SRC}/host/fpga/quartus/sta_names.tcl)
+    set(paths_tcl ${RP6502_SRC}/host/fpga/quartus/sta_paths.tcl)
     set(rpt ${G_DIR}/output_files/${G_PROJECT})
     set(map_gate_args --max-m10k ${G_MAX_M10K})
     if(G_MAX_REGISTERS)
@@ -98,16 +100,27 @@ function(rp6502_quartus_gates)
         list(APPEND accepted_args --corners ${G_CORNERS})
     endif()
 
-    add_custom_command(OUTPUT ${G_DIR}/fit.stamp
-        ${G_FLOW}
+    add_custom_command(OUTPUT ${G_DIR}/map.stamp
+        ${G_MAP}
         COMMAND ${RP6502_PYTHON} ${gen}/map_gate.py ${rpt}.map.rpt
             ${map_gate_args}
+        COMMAND ${${G_TOOLS}_STA} -t ${names_tcl} ${G_PROJECT}
+            ${RP6502_RTL_SDC}
+        COMMAND ${CMAKE_COMMAND} -E touch ${G_DIR}/map.stamp
+        WORKING_DIRECTORY ${G_DIR}
+        DEPENDS ${G_DEPENDS} ${gen}/map_gate.py ${names_tcl}
+            ${RP6502_RTL_SDC}
+        COMMENT "Synthesising the ${G_NAME} core"
+        JOB_POOL quartus
+        VERBATIM)
+
+    add_custom_command(OUTPUT ${G_DIR}/fit.stamp
         ${G_FIT}
-        COMMAND ${${G_TOOLS}_STA} -t ${tcl} ${G_PROJECT} ${RP6502_RTL_SDC}
+        COMMAND ${${G_TOOLS}_STA} -t ${paths_tcl} ${G_PROJECT}
         COMMAND ${${G_TOOLS}_DRC} ${G_PROJECT}
         COMMAND ${CMAKE_COMMAND} -E touch ${G_DIR}/fit.stamp
         WORKING_DIRECTORY ${G_DIR}
-        DEPENDS ${G_DEPENDS} ${gen}/map_gate.py ${tcl} ${RP6502_RTL_SDC}
+        DEPENDS ${G_DIR}/map.stamp ${paths_tcl}
         COMMENT "Fitting the ${G_NAME} core"
         JOB_POOL quartus
         VERBATIM)
@@ -122,9 +135,9 @@ function(rp6502_quartus_gates)
             ${rpt}.fit.rpt ${rpt}.names.rpt ${ignored_args}
         COMMAND ${CMAKE_COMMAND} -E touch ${G_DIR}/signoff.stamp
         WORKING_DIRECTORY ${G_DIR}
-        DEPENDS ${G_DIR}/fit.stamp ${gen}/sta_gate.py ${gen}/drc_gate.py
-            ${gen}/assignment_gate.py ${G_DRC_BASELINE} ${G_COUNTS}
-            ${G_IGNORED} ${G_ACCEPTED} ${G_CORNERS}
+        DEPENDS ${G_DIR}/map.stamp ${G_DIR}/fit.stamp ${gen}/sta_gate.py
+            ${gen}/drc_gate.py ${gen}/assignment_gate.py ${G_DRC_BASELINE}
+            ${G_COUNTS} ${G_IGNORED} ${G_ACCEPTED} ${G_CORNERS}
         COMMENT "Signing off the ${G_NAME} fit"
         JOB_POOL quartus
         VERBATIM)

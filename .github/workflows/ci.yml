@@ -905,8 +905,8 @@ jobs:
   # mister: the MiSTer core, built as the pocket job builds the Pocket's, on
   # its own runner with the same image and shims. The release target is the
   # whole graph: the firmware that is boot.rom, the export of the tree in
-  # Template_MiSTer's shape, its elaboration, the stock flow's fit, the
-  # gates, and the zip of _Computer/RP6502_<date>.rbf and
+  # Template_MiSTer's shape, its elaboration, the stock flow's steps run one
+  # by one, the gates, and the zip of _Computer/RP6502_<date>.rbf and
   # games/RP6502/boot.rom as a MiSTer's SD card holds them.
   #
   # sys/ is upstream's, never ours, and CMake takes it from a Template_MiSTer

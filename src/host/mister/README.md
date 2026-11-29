@@ -115,13 +115,17 @@ are no MiSTer targets, and tests/rtl skips `sys_sdc_names`.
 | --- | --- |
 | `mister_export` | writes the tree; `sdc_gate.py` checks its SDC |
 | `mister_elab` | analysis and elaboration of a copy of the tree, in `build/mister/elab`; seconds, worth running after every RTL edit |
-| `rbf` | the stock flow, `quartus_sh --flow compile RP6502`, in `build/mister/bitstream`, then the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
+| `rbf` | the stock flow's steps, as `quartus_sh --flow compile RP6502` runs them, one by one in `build/mister/bitstream`, with the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
 | `package` | `build/mister/package/_Computer/RP6502_<date>.rbf` and `games/RP6502/boot.rom`, both zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/` |
 | `mister` (all) | the elaboration, `rbf` and `package` |
 
 The core is built with Quartus 17.0.2 Lite, as MiSTer's maintainers build
 it and as the Pocket is, from `~/intelFPGA_lite/17.0/quartus/bin` or the
-PATH. CMake leaves out any other version. `bitstream` keeps its `db/`
+PATH. CMake leaves out any other version. `rbf` runs `sys/build_id.tcl`,
+`quartus_map`, `quartus_fit`, `quartus_asm` and `quartus_sta` with the
+flow's own options, rather than the flow, so the gates can count the
+synthesis netlist before the fit, as they do the Pocket's; what it builds
+is what the flow builds from the same tree. `bitstream` keeps its `db/`
 between builds, and every file of the export is copied over it before
 each one, the qsf Quartus rewrote among them.
 
@@ -140,11 +144,9 @@ The gates read these, in `quartus/`:
   `bitstream/fit.stamp` runs the fit and the Design Assistant without
   the gates, and leaves `output_files/RP6502.drc.rpt` to seed it from.
 - `wiring_sdc_counts.txt`: the registers each collection in
-  `src/core/sys/wiring.sdc` matches in the fitted netlist, the fitter's
-  copies and retimed registers counted as the registers they came from.
-  They differ from the Pocket's only where this fit names registers the
-  Pocket's does not: two retimed past logic in via, and MLAB ports in
-  regs.
+  `src/core/sys/wiring.sdc` matches in the synthesis netlist, counted
+  after `quartus_map` and before `quartus_fit`, so they are the same on
+  every fit. They are the Pocket's.
 - `sys_ignored.txt`: the assignments of `sys/` Quartus leaves unapplied.
 - `sys_corners.txt`: the clocks of `sys/` judged at one corner, as
   MiSTer's own builds judge every clock.
@@ -192,7 +194,9 @@ The gates read these, in `quartus/`:
   already keeps that pace, so a byte that finds the core's queue full
   waits for room.
 - `sw/fs.c`: an empty `FS:` with its root as the working directory.
-  Opens fail with ENOENT and directory calls with ENOSYS. Its one
+  Opens fail with ENOENT and directory calls with ENOSYS, apart from
+  those on a directory descriptor, which core/api/dir.c answers with
+  EBADF since none is ever open. Its one
   descriptor is the ROM in the slot, read through the shared
   `host/fpga/sw/stage.h`, which the start opens, and an exec of
   `:MiSTer.rp6502`.

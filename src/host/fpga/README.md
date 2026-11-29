@@ -24,18 +24,22 @@ what every FPGA host needs and no board decides:
   reaches nothing, and on a source file read from outside a project that
   must build from its own folder. Every FPGA host is fit with Quartus
   17.0.2 Lite, locally and in CI.
+- `quartus/sta_names.tcl`: writes the names report, between synthesis
+  and the fit: how many registers each of the machine SDC's collections
+  matches in the synthesis netlist, and how many nodes each instance
+  assignment's target does. The fitted netlist would not do, since
+  physical synthesis copies and retimes registers as each placement asks,
+  and 17.0.2 gives no other once the fitter has run.
 - `quartus/sta_paths.tcl`: writes the worst paths of every corner beside
-  the fit's reports, and the names report: how many registers each of
-  the machine SDC's collections matches, and how many nodes each instance
-  assignment's target does.
+  the fit's reports.
 - `quartus.cmake`: two functions. `rp6502_quartus_tools()` finds one
   Quartus's tools, from a folder a host hints at or the PATH, and can
   insist on a version. `rp6502_quartus_gates()` compiles a host's project
-  with the commands it gives, a stock flow or one in steps, and runs every
-  gate on the reports. Its comment lists them; a host gives the device's
-  limits and its baselines: the design-rule findings it accepts, the size
-  of each SDC collection, and the assignments it cannot avoid leaving
-  unapplied.
+  with the commands it gives, its synthesis and then the rest, and runs
+  every gate on the reports. Its comment lists them; a host gives the
+  device's limits and its baselines: the design-rule findings it accepts,
+  the size of each SDC collection, and the assignments it cannot avoid
+  leaving unapplied.
 - `sw/`: the soft CPU's firmware, all but the host's own units. `mmio.h`
   is the machine's map as the soft CPU sees it, and `link.ld` places the
   image.

@@ -16,11 +16,11 @@
 #   on an instance path that is not in the design: nothing at all.
 #
 # So this gate reads the warnings and the panel, and for the silent case
-# the names report sta_paths.tcl writes, which counts what the netlist
-# matches for each instance assignment's target. A count of 0 fails. The
-# file given as --ignored lists the assignments a host cannot avoid, one
-# "<name> ; <target>" a line, the name as the panel shows it or as the
-# assignment spells it.
+# the names report sta_names.tcl writes, which counts what the synthesis
+# netlist, the one the assignments name, matches for each instance
+# assignment's target. A count of 0 fails. The file given as --ignored
+# lists the assignments a host cannot avoid, one "<name> ; <target>" a
+# line, the name as the panel shows it or as the assignment spells it.
 
 import argparse
 import re

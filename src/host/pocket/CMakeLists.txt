@@ -136,7 +136,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         MAX_M10K 308
         DRC_BASELINE ${RP6502_SRC}/host/pocket/quartus/drc_baseline.txt
         COUNTS ${RP6502_SRC}/host/pocket/quartus/wiring_sdc_counts.txt
-        FLOW COMMAND ${QUARTUS_MAP} rp6502
+        MAP COMMAND ${QUARTUS_MAP} rp6502
         FIT COMMAND ${QUARTUS_FIT} rp6502
             COMMAND ${QUARTUS_STA} rp6502
         DEPENDS ${BS_SOURCES})
