@@ -20,6 +20,10 @@
  * template into it, LBA 0 first, and then the write. A first write cut
  * short leaves no file, and the next write tries again.
  *
+ * A volume with nowhere to put its file is write-protected: it reads as the
+ * template, and FatFs refuses every write to it, FR_WRITE_PROTECTED, before
+ * the device sees one.
+ *
  * A machine's diskio sends its SAVE volume's calls here, and the machine
  * gives the device its backing, the sav_back_ calls below. sav_disk_attach
  * starts each mount, with the file open, size bytes long, or with none, at
@@ -34,8 +38,8 @@
 #define SAV_SECTORS 131072u /* 64 MB */
 
 /* path is the backing's name for the .sav, kept until the detach, or NULL
- * when the .sav has nowhere to go, so the first write fails. open says
- * whether sav_back_open has opened it, size bytes long. */
+ * when the .sav has nowhere to go, which makes the volume write-protected.
+ * open says whether sav_back_open has opened it, size bytes long. */
 void sav_disk_attach(const char *path, bool open, uint32_t size);
 void sav_disk_detach(void);
 DSTATUS sav_disk_status(void);
@@ -66,6 +70,7 @@ typedef enum
     SAV_BACK_READONLY,   /* a file that cannot be written */
     SAV_BACK_HELD,       /* a file that another emulator has, or made first */
     SAV_BACK_UNREADABLE, /* a file the host fails to open for another reason */
+    SAV_BACK_NOWHERE,    /* no file, and by the host's design nowhere to make one */
 } sav_back_t;
 
 /* The backing of the volume, which each host provides: one file at a time,
@@ -76,8 +81,10 @@ typedef enum
  *   and sets *size to the bytes it holds. With create, it makes the file,
  *   empty, only when there is none, and opens and locks it the same way;
  *   a file that is there already is SAV_BACK_HELD, since another emulator
- *   made it first. Anything but SAV_BACK_OPEN leaves no file open, and no
- *   file made.
+ *   made it first. A host that keeps no saves at all, the web page without
+ *   its db setting, is SAV_BACK_NOWHERE, and SAVE: is then the empty
+ *   volume, write-protected. Anything but SAV_BACK_OPEN leaves no file
+ *   open, and no file made.
  * - sav_back_creatable: whether a create would find a place for the file,
  *   checked without making or writing anything: SAV_BACK_ABSENT when it
  *   would, or what stops it. Only a machine whose only drive is SAVE:

@@ -181,17 +181,18 @@ save_why_t save_mount(const char *rom)
         return SAVE_UNREADABLE;
     uint32_t size = 0;
     sav_back_t found = save_file[0] ? sav_back_open(save_file, false, &size)
-                                    : SAV_BACK_ABSENT;
-    if (found == SAV_BACK_ABSENT && save_file[0] && std_only_portable())
+                                    : SAV_BACK_NOWHERE;
+    if (found == SAV_BACK_ABSENT && std_only_portable())
         found = sav_back_creatable(save_file);
-    if (found != SAV_BACK_OPEN && found != SAV_BACK_ABSENT)
+    if (found != SAV_BACK_OPEN && found != SAV_BACK_ABSENT && found != SAV_BACK_NOWHERE)
     {
         save_rom[0] = 0;
         return save_why(found);
     }
-    sav_disk_attach(save_file[0] ? save_file : NULL, found == SAV_BACK_OPEN, size);
+    sav_disk_attach(found == SAV_BACK_NOWHERE ? NULL : save_file, found == SAV_BACK_OPEN, size);
     /* Mounted now, so a .sav that holds no volume stops the launch. With
-     * none, the volume is the template, and the mount reads only that. */
+     * none, the volume is the template, and the mount reads only that. With
+     * nowhere to put one, it is the template write-protected. */
     FRESULT fr = f_mount(&save_fs, "SAVE:", 1);
     if (fr == FR_OK)
         return SAVE_MOUNTED;

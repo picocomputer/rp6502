@@ -57,9 +57,11 @@ typedef enum
  * until the program first writes to it; where SAVE: is the machine's only
  * drive (std_only_portable), the place the .sav would be made is checked
  * first, without making it, as far as the backing can tell that way
- * (sav_back_creatable). An installed ROM with no working directory to
- * put its .sav in, on a Pico with no USB drive, still starts, and its first
- * write fails. Anything but SAVE_MOUNTED leaves SAVE: unmounted. */
+ * (sav_back_creatable). A .sav with nowhere to go, an installed ROM's with
+ * no working directory on a Pico with no USB drive, or any on a web page
+ * without its db setting (SAV_BACK_NOWHERE), still starts: SAVE: is the
+ * empty volume, write-protected, and every write to it fails with EACCES.
+ * Anything but SAVE_MOUNTED leaves SAVE: unmounted. */
 save_why_t save_mount(const char *rom);
 void save_unmount(void);
 

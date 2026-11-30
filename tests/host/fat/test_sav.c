@@ -401,8 +401,8 @@ UTEST(sav, a_file_that_cannot_be_made_fails_the_write)
 }
 
 /* A .sav with nowhere to go, an installed ROM's on a Pico with no USB
- * drive: SAVE: reads as the empty volume, and every write fails, EIO,
- * with nothing made. */
+ * drive, or any on a web page without db: SAVE: reads as the empty volume,
+ * write-protected, so every write fails, EACCES, with nothing made. */
 UTEST(sav, a_file_with_nowhere_to_go_fails_every_write)
 {
     ASSERT_EQ(fresh(), FR_OK);
@@ -414,8 +414,9 @@ UTEST(sav, a_file_with_nowhere_to_go_fails_every_write)
     f_stat_t info;
     ASSERT_TRUE(fat_drive.stat("SAVE:/", &info, &err));
     ASSERT_FALSE(fat_drive.mkdir("SAVE:/A", &err));
-    ASSERT_EQ(err, API_EIO);
-    ASSERT_FALSE(put("SAVE:/B", "b"));
+    ASSERT_EQ(err, API_EACCES);
+    ASSERT_EQ(fat_std_open("SAVE:/B", FS_WR | FS_CREAT | FS_TRUNC, &err), -1);
+    ASSERT_EQ(err, API_EACCES);
     ASSERT_EQ(back_creates, 0u);
     ASSERT_EQ(back_size, -1);
 }

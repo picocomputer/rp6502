@@ -701,6 +701,9 @@ jobs:
             -DRP6502_CI="${{ needs.version.outputs.fwci }}"
           cmake --build --preset release
 
+      - name: Test web
+        run: ctest --test-dir build/web --output-on-failure
+
       - name: Package web
         run: |
           set -euxo pipefail

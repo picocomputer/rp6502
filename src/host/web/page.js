@@ -80,124 +80,15 @@
         };
         const NO_STORE = 'This browser does not let this page keep its saves.';
 
-        // SAVE: is a FatFs volume in the ROM's .sav, which the page keeps as
-        // its sectors (osal/emscripten/sav.c): in RAM while the machine
-        // runs, and with settings.db in the IndexedDB database of that name,
-        // one record a sector, keyed by its number. One database holds the
-        // one volume of the one ROM it is named for. A sector that is not
-        // there reads as zeros, and those the volume frees are deleted.
-        // With db, the machine starts only once the database is
-        // read whole, under a lock that keeps other players off it. Each
-        // write goes to it once the script that made it is done, in one
-        // transaction, and a sync waits until what it wrote is stored
-        // (kept). Once a transaction fails, lost is set and every write and
-        // sync after it fails, so the program hears of it.
-        const SECTOR = 512, SECTORS = 131072;
-        const sav = player.sav = {
-            map: new Map(), top: 0, db: null,
-            dirty: new Set(), queued: false, writing: null, frozen: false, lost: false,
-            // A sav_kept_t: 0 kept, 1 still being stored, 2 lost.
-            kept() {
-                return this.lost ? 2 : this.db && (this.dirty.size || this.writing) ? 1 : 0;
-            },
-            read(off, at, len) {
-                for (let n = 0; n < len;) {
-                    const lba = Math.floor((off + n) / SECTOR), in_ = (off + n) % SECTOR;
-                    const k = Math.min(SECTOR - in_, len - n);
-                    const sec = this.map.get(lba);
-                    if (sec)
-                        HEAPU8.set(sec.subarray(in_, in_ + k), at + n);
-                    else
-                        HEAPU8.fill(0, at + n, at + n + k);
-                    n += k;
-                }
-            },
-            write(off, at, len) {
-                if (this.lost)
-                    return 0;
-                for (let n = 0; n < len;) {
-                    const lba = Math.floor((off + n) / SECTOR), in_ = (off + n) % SECTOR;
-                    const k = Math.min(SECTOR - in_, len - n);
-                    let sec = this.map.get(lba);
-                    if (!sec)
-                        this.map.set(lba, sec = new Uint8Array(SECTOR));
-                    sec.set(HEAPU8.subarray(at + n, at + n + k), in_);
-                    this.dirty.add(lba);
-                    this.top = Math.max(this.top, lba + 1);
-                    n += k;
-                }
-                this.queue();
-                return 1;
-            },
-            // The count sectors from first read as zeros again.
-            drop(first, count) {
-                for (const lba of [...this.map.keys()])
-                    if (lba >= first && lba - first < count) {
-                        this.map.delete(lba);
-                        this.dirty.add(lba);
-                    }
-                this.queue();
-            },
-            // The volume ends at sector n.
-            truncate(n) {
-                this.drop(n, SECTORS);
-                this.top = Math.min(this.top, n);
-                while (this.top && !this.map.has(this.top - 1))
-                    this.top--;
-            },
-            queue() {
-                if (this.queued || !this.db)
-                    return;
-                this.queued = true;
-                queueMicrotask(() => this.flush());
-            },
-            // One transaction of what changed, after the one before it.
-            flush() {
-                this.queued = false;
-                if (!this.db || this.frozen || !this.dirty.size)
-                    return this.writing;
-                const keys = [...this.dirty];
-                this.dirty.clear();
-                const before = this.writing || Promise.resolve();
-                const done = before.then(() => new Promise((resolve) => {
-                    const tx = this.db.transaction('sectors', 'readwrite');
-                    const os = tx.objectStore('sectors');
-                    for (const k of keys) {
-                        const sec = this.map.get(k);
-                        if (sec)
-                            os.put(sec.slice(), k);
-                        else
-                            os.delete(k);
-                    }
-                    tx.oncomplete = () => resolve();
-                    tx.onabort = tx.onerror = () => {
-                        this.lost = true;
-                        resolve();
-                    };
-                }));
-                const settled = done.then(() => {
-                    if (this.writing === settled)
-                        this.writing = null;
-                });
-                return this.writing = settled;
-            },
-            // The .sav as a file: every sector up to the last one held,
-            // and none before the program first writes to SAVE:, which the
-            // page then gives as the empty volume.
-            file() {
-                const out = new Uint8Array(this.top * SECTOR);
-                for (const [k, sec] of this.map)
-                    out.set(sec, k * SECTOR);
-                return out.buffer;
-            },
-        };
-        // With db, the saves are read once the lock is held, which is
-        // before the machine starts, and they are the database's from then
-        // on, whether the machine starts or not. A download or an upload
-        // waits for that, also while another player has the lock, and is
-        // refused only when the saves cannot be read. Without db, nothing
-        // is read: what the program writes this visit is all there is.
-        const saves = settings.db ? lockSaves() : Promise.resolve();
+        // The sectors of SAVE:'s volume, which only a page with db keeps
+        // (sav.js).
+        const sav = player.sav = savSectors();
+        // The saves are read once the lock is held, which is before the
+        // machine starts, and they are the database's from then on, whether
+        // the machine starts or not. A download or an upload waits for that,
+        // also while another player has the lock, and is refused only when
+        // the saves cannot be read. Without db, the page asks for neither.
+        const saves = settings.db ? lockSaves() : null;
 
         let timer = 0;
         player.link = {
@@ -338,7 +229,7 @@
                         resolve();
                         return;
                     }
-                    if (Number.isInteger(c.key) && c.key >= 0 && c.key < SECTORS) {
+                    if (Number.isInteger(c.key) && c.key >= 0 && c.key < SAV_SECTORS) {
                         sav.map.set(c.key, new Uint8Array(c.value));
                         sav.top = Math.max(sav.top, c.key + 1);
                     }
@@ -363,9 +254,9 @@
                 // Sector 0 is always kept, so an upload that holds nothing,
                 // or only zeros, is a .sav that is there and not a volume,
                 // and the start refuses it, as it would any other.
-                for (let k = 0; k === 0 || k * SECTOR < bytes.length; k++) {
-                    const sec = new Uint8Array(SECTOR);
-                    sec.set(bytes.subarray(k * SECTOR, (k + 1) * SECTOR));
+                for (let k = 0; k === 0 || k * SAV_SECTOR < bytes.length; k++) {
+                    const sec = new Uint8Array(SAV_SECTOR);
+                    sec.set(bytes.subarray(k * SAV_SECTOR, (k + 1) * SAV_SECTOR));
                     if (k === 0 || sec.some((b) => b))
                         os.put(sec, k);
                 }
@@ -614,7 +505,8 @@
             rom.download = fileName(settings.rom);
             parts.push(rom);
             // The ROM's .sav, SAVE:'s volume, out to a file and in from one,
-            // which the player then starts again on.
+            // which the player then starts again on. Without db there is
+            // none, so the links are left out.
             if (settings.db) {
                 const down = link('#', 'Download save');
                 down.addEventListener('click', (e) => {
@@ -1047,22 +939,29 @@
                 out.set(data, lba * 512);
             return out;
         }
+        // A player without db keeps no saves: its SAVE: is an empty volume
+        // that refuses every write, so there is none to download or upload.
+        const NO_DB = 'This player keeps no saves, as its db setting is blank.';
         // The ROM's .sav out to a file.
-        player.download = () => ask({download: true}).then((m) => {
-            const a = document.createElement('a');
-            const save = m.save.byteLength ? m.save : emptySave();
-            a.href = URL.createObjectURL(new Blob([save], {type: 'application/octet-stream'}));
-            a.download = savName(fileName(settings.rom));
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(a.href), 0);
-        });
+        player.download = () => {
+            if (!settings.db)
+                return Promise.reject(new Error(NO_DB));
+            return ask({download: true}).then((m) => {
+                const a = document.createElement('a');
+                const save = m.save.byteLength ? m.save : emptySave();
+                a.href = URL.createObjectURL(new Blob([save], {type: 'application/octet-stream'}));
+                a.download = savName(fileName(settings.rom));
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 0);
+            });
+        };
         // A .sav in place of the one stored. player.js starts the player
         // again on it once this resolves.
         player.upload = (file) => {
             if (!(file instanceof Blob))
                 return Promise.reject(new TypeError('rp6502: uploadSave takes a File or a Blob'));
             if (!settings.db)
-                return Promise.reject(new Error('This player keeps no saves, as its db setting is blank.'));
+                return Promise.reject(new Error(NO_DB));
             if (file.size > SAV_BYTES)
                 return Promise.reject(new Error((file.name || 'The file') + ' is larger than a save can be.'));
             return file.arrayBuffer().then((buf) => ask({upload: buf}, [buf]));

@@ -4,20 +4,23 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * The backing of SAVE:'s block device (osal/fat/sav.h) in a browser: the
- * sectors of the page's one ROM's .sav, which page.js keeps in RAM and, with
- * the page's db setting, in IndexedDB, one record a sector. A sector that is
- * not there reads as zeros, so the sectors the volume frees are dropped.
- * With db, the page starts the machine only once it has
- * read the database whole under a lock that keeps other players off it, so
- * the database is there to take a new .sav, and no other player has the
- * volume while this one does. The page plays one ROM, so the path names
- * nothing here. See page.js.
+ * sectors of the page's one ROM's .sav, which the page keeps in the
+ * IndexedDB database its db setting names, one record a sector, and in RAM
+ * while the machine runs (sav.js). A sector that is not there reads as
+ * zeros, so the sectors the volume frees are dropped. The page starts the
+ * machine only once it has read the database whole under a lock that keeps
+ * other players off it, so the database is there to take a new .sav, and no
+ * other player has the volume while this one does. A page without db keeps
+ * no saves, so its SAVE: is the empty volume, write-protected. The page
+ * plays one ROM, so the path names nothing here. See page.js.
  */
 
 #include "osal/fat/sav.h"
 #include "osal/fat/save.h"
 #include <emscripten.h>
 
+/* Whether the page keeps saves: it has the db setting. */
+EM_JS(int, sav_js_keeps, (void), { return !!Module.rp6502.settings.db; });
 /* The sectors held, up to the last one. */
 EM_JS(uint32_t, sav_js_sectors, (void), { return Module.rp6502.sav.top; });
 EM_JS(void, sav_js_read, (uint32_t off, void *buf, uint32_t len),
@@ -60,6 +63,8 @@ EMSCRIPTEN_KEEPALIVE const char *sav_web_name(const char *rom)
 sav_back_t sav_back_open(const char *path, bool create, uint32_t *size)
 {
     (void)path;
+    if (!sav_js_keeps())
+        return SAV_BACK_NOWHERE;
     uint32_t sectors = sav_js_sectors();
     if (!sectors && !create)
         return SAV_BACK_ABSENT;

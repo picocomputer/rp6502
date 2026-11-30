@@ -40,7 +40,7 @@ target_include_directories(emu_core BEFORE PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_include_directories(emu_core PUBLIC ${RP6502_SRC}/host/sokol)
 # The browser has no <aio.h>, so the file driver, which loads the ROM from
 # the page's /roms, takes the synchronous transport. SAVE:'s .sav is the
-# sectors page.js keeps, in IndexedDB with the db setting (sav.c).
+# sectors the page keeps in IndexedDB with the db setting (sav.c, sav.js).
 include(${RP6502_SRC}/osal/posix/posix.cmake)
 rp6502_osal_posix(emu_core TRANSPORT sync NO_SAV)
 target_sources(emu_core PRIVATE ${RP6502_OSAL}/os.c ${RP6502_OSAL}/sav.c)
@@ -88,10 +88,12 @@ target_link_options(rp6502-emu PRIVATE
     "-sEXPORT_NAME=rp6502"
     "-sABORT_ON_WASM_EXCEPTIONS=1"
     "-sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency"
+    "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/sav.js"
     "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/page.js"
     "SHELL:--extern-pre-js ${CMAKE_CURRENT_LIST_DIR}/player-pre.js"
     "SHELL:--extern-post-js ${CMAKE_CURRENT_LIST_DIR}/player.js")
 set_property(TARGET rp6502-emu APPEND PROPERTY LINK_DEPENDS
+    ${CMAKE_CURRENT_LIST_DIR}/sav.js
     ${CMAKE_CURRENT_LIST_DIR}/page.js
     ${CMAKE_CURRENT_LIST_DIR}/player-pre.js
     ${CMAKE_CURRENT_LIST_DIR}/player.js)
@@ -114,3 +116,6 @@ add_custom_target(web_bundle ALL
     VERBATIM)
 add_dependencies(web_bundle rp6502-emu)
 
+# The web player's own tests, which Node runs (ctest in build/web).
+enable_testing()
+add_subdirectory(${RP6502_ROOT}/tests/host/web tests/host/web)

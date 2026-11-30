@@ -46,10 +46,13 @@ void sav_disk_detach(void)
     sav_end = 0;
 }
 
-/* The volume is ready while it is mounted, with a file or without one. */
+/* The volume is ready while it is mounted, with a file or without one, and
+ * write-protected with nowhere to put the file. */
 DSTATUS sav_disk_status(void)
 {
-    return sav_has == SAV_DETACHED ? STA_NOINIT : 0;
+    if (sav_has == SAV_DETACHED)
+        return STA_NOINIT;
+    return sav_path ? 0 : STA_PROTECT;
 }
 
 DSTATUS sav_disk_initialize(void)
@@ -97,12 +100,11 @@ static bool sav_write(uint32_t off, const void *buf, uint32_t len)
 }
 
 /* The file of a first write, made with the template in it, LBA 0 first. One
- * whose template did not all go in holds no volume, so it is removed. With
- * no path, there is nowhere to make it. */
+ * whose template did not all go in holds no volume, so it is removed. */
 static bool sav_make(void)
 {
     uint32_t size;
-    if (!sav_path || sav_back_open(sav_path, true, &size) != SAV_BACK_OPEN)
+    if (sav_back_open(sav_path, true, &size) != SAV_BACK_OPEN)
         return false;
     sav_has = SAV_FILE;
     sav_end = 0;
@@ -121,6 +123,8 @@ DRESULT sav_disk_write(const BYTE *buff, LBA_t sector, UINT count)
 {
     if (sav_has == SAV_DETACHED)
         return RES_NOTRDY;
+    if (!sav_path)
+        return RES_WRPRT;
     bool first = sav_has == SAV_NO_FILE;
     if ((!first || sav_make()) &&
         sav_write((uint32_t)sector * SAV_SECTOR_SIZE, buff, count * SAV_SECTOR_SIZE))
