@@ -7,8 +7,9 @@
  * handshake as tb_hps.sv, and the first 32 MB of a MiSTer SDRAM board as
  * sdram_model.sv: COL_W 9, no extended mode register, eight refreshes
  * before the mode register, CKE tied high and DQMH and DQML on A12 and
- * A11. The test is the ARM, the OSD's status, hps_io's keyboard, mouse
- * and joysticks, and the far end of the UART.
+ * A11. The test is the ARM, Main's .sav on SD slot 0 behind it, the
+ * OSD's status, hps_io's keyboard, mouse and joysticks, and the far end
+ * of the UART.
  */
 
 module tb_mister (
@@ -34,6 +35,8 @@ module tb_mister (
 
     input logic [31:0] gp_out,
     output logic tb_mister_ack,
+    /* gp_in's data: hps_io's answer to the ARM's last word. */
+    output logic [15:0] tb_mister_io_dout,
 
     input logic uart_rxd,
     output logic tb_mister_uart_txd,
@@ -52,6 +55,13 @@ module tb_mister (
     logic [15:0] index, dout;
     logic [26:0] addr;
 
+    logic img_mounted, img_readonly, sd_rd, sd_wr, sd_ack, sd_buff_wr;
+    logic [63:0] img_size;
+    logic [31:0] sd_lba;
+    logic [5:0] sd_blk_cnt;
+    logic [12:0] sd_buff_addr;
+    logic [15:0] sd_buff_dout, sd_buff_din;
+
     tb_hps hps (
         .clk_sys(clk_sys),
         .gp_out(gp_out),
@@ -61,7 +71,20 @@ module tb_mister (
         .tb_hps_index(index),
         .tb_hps_wr(wr),
         .tb_hps_addr(addr),
-        .tb_hps_dout(dout)
+        .tb_hps_dout(dout),
+        .tb_hps_io_dout(tb_mister_io_dout),
+        .tb_hps_img_mounted(img_mounted),
+        .tb_hps_img_readonly(img_readonly),
+        .tb_hps_img_size(img_size),
+        .sd_lba(sd_lba),
+        .sd_blk_cnt(sd_blk_cnt),
+        .sd_rd(sd_rd),
+        .sd_wr(sd_wr),
+        .tb_hps_sd_ack(sd_ack),
+        .tb_hps_sd_buff_addr(sd_buff_addr),
+        .tb_hps_sd_buff_dout(sd_buff_dout),
+        .sd_buff_din(sd_buff_din),
+        .tb_hps_sd_buff_wr(sd_buff_wr)
     );
 
     logic [12:0] a;
@@ -94,6 +117,18 @@ module tb_mister (
         .joystick_l_analog(joystick_l_analog),
         .joystick_r_analog(joystick_r_analog),
         .joystick_trig(joystick_trig),
+        .img_mounted(img_mounted),
+        .img_readonly(img_readonly),
+        .img_size(img_size),
+        .mister_core_sd_lba(sd_lba),
+        .mister_core_sd_blk_cnt(sd_blk_cnt),
+        .mister_core_sd_rd(sd_rd),
+        .mister_core_sd_wr(sd_wr),
+        .sd_ack(sd_ack),
+        .sd_buff_addr(sd_buff_addr),
+        .sd_buff_dout(sd_buff_dout),
+        .mister_core_sd_buff_din(sd_buff_din),
+        .sd_buff_wr(sd_buff_wr),
         .uart_rxd(uart_rxd),
         .mister_core_uart_txd(tb_mister_uart_txd),
         .dram_a(a),

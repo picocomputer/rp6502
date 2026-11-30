@@ -33,11 +33,3 @@ add_test(NAME mem_map
         --link ${RP6502_SRC}/host/fpga/sw/link.ld
         --stage ${RP6502_FPGA_CORE}/fpga_stage.sv)
 set_tests_properties(mem_map PROPERTIES LABELS "gate;host.fpga")
-
-# The flat SAVE: folder's name rules, core/api/save.c, which the MiSTer
-# builds, with its machine.h. It goes when the MiSTer moves to SAVE: as a
-# volume.
-rp6502_add_test(saverules
-    SOURCES test_saverules.c ${RP6502_SRC}/core/api/save.c
-    INCLUDES ${RP6502_SRC}/host/mister ${RP6502_SRC} ${RP6502_GEN} ${RP6502_VENDOR}
-    DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN RP6502_EXFAT=0)

@@ -49,17 +49,18 @@ module emu
         .locked(pll_locked)
     );
 
-    /* UART115200 tells Main the core has a UART, so the OSD offers its
-     * modes, and at what speed. FS1 is Load ROM, a file at ioctl index 1
-     * with its save, S, mounted on SD slot 0. Status bit 0 is the OSD's
-     * reset, and Main raises it while it loads a core's boot ROMs. J names
+    /* CONF_STR has no UART field, so the OSD has no UART mode and Main
+     * leaves the console's serial line to MiSTer's Linux, which has it as
+     * /dev/ttyS1. FS1 is Load ROM, a file at ioctl index 1 with its save,
+     * S, mounted on SD slot 0. Status bit 0 is the OSD's reset, and Main
+     * raises it while it loads a core's boot ROMs. J names
      * the joysticks' buttons from bit 4, the RIA's gamepad less C, Z and
      * Home, by the names Main maps a controller's by, the SNES's positions
      * (joymapping.cpp, map_joystick). It is J and not J1, which would
      * give the keyboard to joystick 0 (user_io.cpp, joy_force). */
     `include "build_id.v"
     localparam CONF_STR = {
-        "RP6502;UART115200;",
+        "RP6502;;",
         "FS1,RP*,Load ROM;",
         "-;",
         "R[0],Reset;",
@@ -91,10 +92,15 @@ module emu
     wire [7:0] joystick_rt_analog_0, joystick_rt_analog_1;
     wire [7:0] joystick_rt_analog_2, joystick_rt_analog_3;
     /* Main mounts the ROM's save, saves/RP6502/<rom>.sav, on SD slot 0
-     * inside each Load ROM. Until the core has a filesystem it asks for no
-     * block, so Main reads and writes none, and Main makes the file only
-     * on a write of its block 0, so none is made: the slot's block ports
-     * are tied off, its mount and size left open. */
+     * inside each Load ROM, and serves the block requests mister_core
+     * makes of it, SAVE:'s volume, 512-byte blocks (BLKSZ 2), at most 32
+     * of them, 16 KiB, a request. */
+    wire img_mounted, img_readonly, sd_rd, sd_wr, sd_ack, sd_buff_wr;
+    wire [63:0] img_size;
+    wire [31:0] sd_lba;
+    wire [5:0] sd_blk_cnt;
+    wire [12:0] sd_buff_addr;
+    wire [15:0] sd_buff_dout, sd_buff_din;
     hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1), .F12KEYMOD(1)) hps_io (
         .clk_sys(clk_sys),
         .HPS_BUS(HPS_BUS),
@@ -135,18 +141,18 @@ module emu
         .joystick_rt_analog_1(joystick_rt_analog_1),
         .joystick_rt_analog_2(joystick_rt_analog_2),
         .joystick_rt_analog_3(joystick_rt_analog_3),
-        .img_mounted(),
-        .img_readonly(),
-        .img_size(),
-        .sd_lba('{32'd0}),
-        .sd_blk_cnt('{6'd0}),
-        .sd_rd(1'b0),
-        .sd_wr(1'b0),
-        .sd_ack(),
-        .sd_buff_addr(),
-        .sd_buff_dout(),
-        .sd_buff_din('{16'd0}),
-        .sd_buff_wr()
+        .img_mounted(img_mounted),
+        .img_readonly(img_readonly),
+        .img_size(img_size),
+        .sd_lba('{sd_lba}),
+        .sd_blk_cnt('{sd_blk_cnt}),
+        .sd_rd(sd_rd),
+        .sd_wr(sd_wr),
+        .sd_ack(sd_ack),
+        .sd_buff_addr(sd_buff_addr),
+        .sd_buff_dout(sd_buff_dout),
+        .sd_buff_din('{sd_buff_din}),
+        .sd_buff_wr(sd_buff_wr)
     );
     assign VGA_SCALER = forced_scandoubler & ~direct_video;
 
@@ -222,6 +228,18 @@ module emu
                         joystick_rt_analog_2, joystick_lt_analog_2,
                         joystick_rt_analog_1, joystick_lt_analog_1,
                         joystick_rt_analog_0, joystick_lt_analog_0}),
+        .img_mounted(img_mounted),
+        .img_readonly(img_readonly),
+        .img_size(img_size),
+        .mister_core_sd_lba(sd_lba),
+        .mister_core_sd_blk_cnt(sd_blk_cnt),
+        .mister_core_sd_rd(sd_rd),
+        .mister_core_sd_wr(sd_wr),
+        .sd_ack(sd_ack),
+        .sd_buff_addr(sd_buff_addr),
+        .sd_buff_dout(sd_buff_dout),
+        .mister_core_sd_buff_din(sd_buff_din),
+        .sd_buff_wr(sd_buff_wr),
         .uart_rxd(UART_RXD),
         .mister_core_uart_txd(UART_TXD),
         .dram_a(SDRAM_A),

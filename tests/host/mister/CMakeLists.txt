@@ -56,11 +56,18 @@ if(RP6502_SOFT_CPU)
 endif()
 
 # mister_core with the MiSTer firmware, boot.rom, sent through a model of
-# sys_top's handshake and hps_io's download, into the SDRAM board's
-# geometry. How the snapshots work is in tests/bench/tb_snap.h.
+# sys_top's handshake and hps_io's download and SD slot, into the SDRAM
+# board's geometry, with Main's save on the slot as tb_mainsav.h serves
+# it. The bench lays fresh volumes down from SAVE:'s template, so it links
+# sav_template.c with the MiSTer's machine.h and FatFs settings, in
+# tb_savvol.c. How the snapshots work
+# is in tests/bench/tb_snap.h.
 if(RP6502_SOFT_CPU)
+    include(${RP6502_SRC}/host/mister/fatfs.cmake)
+    set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
     rp6502_add_machine_test(mister FIRMWARE HOST mister SPLIT SAVABLE
         TOP tb_mister
+        SOURCES test_mister.cpp ${MISTER_TB}/tb_savvol.c ${RP6502_GEN}/sav_template.c
         RTL ${RP6502_ASSETS}/mister_version_pkg.sv
             ${RP6502_FPGA_RTL}
             ${RP6502_MISTER_CORE}/mister_uart.sv
@@ -68,7 +75,23 @@ if(RP6502_SOFT_CPU)
             ${RP6502_MISTER_CORE}/mister_core.sv
             ${RP6502_FPGA_TB}/sdram_model.sv
             ${MISTER_TB}/tb_hps.sv ${MISTER_TB}/tb_mister.sv
+        INCLUDES ${RP6502_SRC}/host/mister ${RP6502_VENDOR}
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}" ARGV_ROM="${ARGV_ROM}"
-        DEPENDS argv_roms
+            SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
+            FILETEST_ROM="${FILETEST_ROM}"
+            ${RP6502_MISTER_FATFS_DEFINITIONS}
+        DEPENDS argv_roms savgrow_roms filetest_roms rp6502_gen_c
         TIMEOUT 1200)
+
+    # What filetest.rp6502 printed in mister.the_whole_drive_conforms,
+    # judged by tests/filetest/expect.py.
+    add_test(NAME filetest.mister-rtl
+        COMMAND ${RP6502_PYTHON} ${RP6502_TESTS_DIR}/filetest/run.py
+            judge --machine mister-rtl ${CMAKE_CURRENT_BINARY_DIR}/filetest.log)
+    set_tests_properties(mister.the_whole_drive_conforms PROPERTIES
+        FIXTURES_SETUP filetest_mister_log)
+    set_tests_properties(filetest.mister-rtl PROPERTIES
+        FIXTURES_REQUIRED filetest_mister_log
+        TIMEOUT 60
+        LABELS "script;host.mister")
 endif()

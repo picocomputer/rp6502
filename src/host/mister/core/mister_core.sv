@@ -5,8 +5,8 @@
  *
  * The machine as a MiSTer core: wiring, its memory front end and SDRAM
  * controller, the loaders that take boot.rom and the OSD's ROMs from
- * hps_io, the host window of sw/bridge.h, the console's UART and
- * mister_video. RP6502.sv gives it hps_io's ports, the PLL's clocks and
+ * hps_io, the host window of sw/bridge.h with hps_io's SD slot 0, where
+ * Main mounts the ROM's .sav, the console's UART and mister_video. RP6502.sv gives it hps_io's ports, the PLL's clocks and
  * the board's pins.
  *
  * The SDRAM is the first chip select of a MiSTer SDRAM board, 32 MB: a
@@ -84,6 +84,22 @@ module mister_core
     input logic [3:0][15:0] joystick_l_analog,
     input logic [3:0][15:0] joystick_r_analog,
     input logic [3:0][15:0] joystick_trig,
+
+    /* hps_io's SD slot 0, which holds the running ROM's .sav: the mount,
+     * its block requests and its buffer port, WIDE=1, a 16-bit word at
+     * each of sd_buff_addr's 8192 words, 16 KiB. */
+    input logic img_mounted,
+    input logic img_readonly,
+    input logic [63:0] img_size,
+    output logic [31:0] mister_core_sd_lba,
+    output logic [5:0] mister_core_sd_blk_cnt,
+    output logic mister_core_sd_rd,
+    output logic mister_core_sd_wr,
+    input logic sd_ack,
+    input logic [12:0] sd_buff_addr,
+    input logic [15:0] sd_buff_dout,
+    output logic [15:0] mister_core_sd_buff_din,
+    input logic sd_buff_wr,
 
     input logic uart_rxd,
     output logic mister_core_uart_txd,
@@ -409,16 +425,18 @@ module mister_core
     logic [7:0] mouse_buttons;
     always_comb mouse_buttons = {mouse_ext_q[12:8], mouse_q[2:0]};
 
-    /* The host window, sw/bridge.h, decoded by addr[17:16]. A read is
-     * registered on its strobe. */
+    /* The host window, sw/bridge.h, decoded by addr[18:16]. A read of a
+     * register is registered on its strobe, into host_rdata, and one of
+     * the SD buffer is the buffer's own registered read, which holds until
+     * the next strobe; host_word is what the soft CPU reads. */
     logic [27:0] host_addr;
     logic host_stb, host_we;
-    logic [31:0] host_wdata, host_rdata;
+    logic [31:0] host_wdata, host_rdata, host_word;
 
     logic uart_tx_room, uart_rx_valid;
     logic [7:0] uart_rx_data;
     logic uart_sel;
-    always_comb uart_sel = host_stb && host_addr[17:16] == 2'd0;
+    always_comb uart_sel = host_stb && host_addr[18:16] == 3'd0;
 
     mister_uart #(
         .CLK_KHZ(50400),
@@ -438,17 +456,131 @@ module mister_core
     /* Window 1 is what hps_io has from Main: below 0x40 the OSD, the
      * clock, the keyboard and the mouse, and from 0x40 a player's three
      * registers in each 16 bytes. */
-    always_comb key_take = host_stb && !host_we && host_addr[17:16] == 2'd1
+    always_comb key_take = host_stb && !host_we && host_addr[18:16] == 3'd1
         && host_addr[6:2] == 5'd4;
+
+    /* Window 4 is SAVE:'s .sav, hps_io's SD slot 0: below 0x4000 its
+     * registers, and from 0x4000 the 16 KiB buffer of a request.
+     *
+     * The mount. Main mounts the ROM's save inside each Load ROM, before
+     * the download ends: img_size, then img_mounted for a few clocks with
+     * img_readonly. Each rise counts in sd_mounts and takes the two in.
+     * sd_size is the .sav's size as the core knows it: img_size at the
+     * mount, and what the firmware writes there as it grows the file,
+     * which Main never reports. It is kept across the OSD's reset, which
+     * runs the ROM again on the same mount.
+     *
+     * A request. The firmware sets SD_LBA and writes SD_CTL, which raises
+     * sd_rd or sd_wr with sd_blk_cnt until Main takes it, at the rise of
+     * sd_ack; the request is done when sd_ack falls. A request Main has
+     * not taken when the soft CPU is reset, or when a new mount comes,
+     * is taken back and marked dropped, so Main never serves one meant
+     * for another run or another .sav. */
+    logic sd_sel, sd_buf_sel, sd_busy;
+    always_comb begin
+        sd_sel = host_stb && host_addr[18:16] == 3'd4;
+        sd_buf_sel = sd_sel && host_addr[14];
+        sd_busy = mister_core_sd_rd || mister_core_sd_wr || sd_ack;
+    end
+
+    logic mount_q, sd_mounted, sd_ro, sd_dropped;
+    logic [7:0] sd_mounts;
+    logic [63:0] sd_size;
+    initial begin
+        {mount_q, sd_mounted, sd_ro, sd_dropped} = '0;
+        sd_mounts = '0;
+        sd_size = '0;
+        {mister_core_sd_rd, mister_core_sd_wr} = '0;
+        mister_core_sd_lba = '0;
+        mister_core_sd_blk_cnt = '0;
+    end
+    always_ff @(posedge clk_sys) begin
+        mount_q <= img_mounted;
+        if (img_mounted && !mount_q) begin
+            sd_mounted <= 1'b1;
+            sd_ro <= img_readonly;
+            sd_size <= img_size;
+            sd_mounts <= sd_mounts + 8'd1;
+        end
+        if (sd_ack)
+            {mister_core_sd_rd, mister_core_sd_wr} <= '0;
+        else if ((img_mounted && !mount_q || !mrst_n)
+                && (mister_core_sd_rd || mister_core_sd_wr)) begin
+            {mister_core_sd_rd, mister_core_sd_wr} <= '0;
+            sd_dropped <= 1'b1;
+        end
+        if (sd_sel && host_we && !host_addr[14])
+            case (host_addr[4:2])
+                3'd1: sd_size <= {32'd0, host_wdata};
+                3'd3: mister_core_sd_lba <= host_wdata;
+                3'd4:
+                    if (!sd_busy && host_wdata[1:0] != 2'b11
+                            && host_wdata[1:0] != 2'b00) begin
+                        mister_core_sd_rd <= host_wdata[0];
+                        mister_core_sd_wr <= host_wdata[1];
+                        mister_core_sd_blk_cnt <= host_wdata[13:8];
+                        sd_dropped <= 1'b0;
+                    end
+                default: ;
+            endcase
+    end
+
+    /* The buffer, two halves of 4096 16-bit words: a 32-bit word of the
+     * soft CPU's is hps_io's words 2n, its low half, and 2n + 1, as the
+     * ARM's little-endian buffer holds the file's bytes. While sd_ack is
+     * high the buffer is hps_io's, and otherwise the soft CPU's, which
+     * reads and writes it only while no request is busy. */
+    logic [15:0] sd_lo[4096], sd_hi[4096];
+    logic [11:0] sd_at;
+    logic sd_we_lo, sd_we_hi, sd_rd_en, sd_half;
+    logic [15:0] sd_w_lo, sd_w_hi, sd_q_lo, sd_q_hi;
+    always_comb begin
+        if (sd_ack) begin
+            sd_at = sd_buff_addr[12:1];
+            sd_we_lo = sd_buff_wr && !sd_buff_addr[0];
+            sd_we_hi = sd_buff_wr && sd_buff_addr[0];
+            sd_w_lo = sd_buff_dout;
+            sd_w_hi = sd_buff_dout;
+            sd_rd_en = 1'b1;
+        end else begin
+            sd_at = host_addr[13:2];
+            sd_we_lo = sd_buf_sel && host_we;
+            sd_we_hi = sd_buf_sel && host_we;
+            sd_w_lo = host_wdata[15:0];
+            sd_w_hi = host_wdata[31:16];
+            sd_rd_en = sd_buf_sel && !host_we;
+        end
+    end
+    initial {sd_q_lo, sd_q_hi, sd_half} = '0;
+    always_ff @(posedge clk_sys) begin
+        if (sd_we_lo)
+            sd_lo[sd_at] <= sd_w_lo;
+        if (sd_we_hi)
+            sd_hi[sd_at] <= sd_w_hi;
+        if (sd_rd_en) begin
+            sd_q_lo <= sd_lo[sd_at];
+            sd_q_hi <= sd_hi[sd_at];
+        end
+        if (sd_ack)
+            sd_half <= sd_buff_addr[0];
+    end
+    always_comb mister_core_sd_buff_din = sd_half ? sd_q_hi : sd_q_lo;
+
+    logic host_buf;
+    initial host_buf = 1'b0;
+    always_ff @(posedge clk_sys)
+        if (host_stb)
+            host_buf <= sd_buf_sel && !host_we;
+    always_comb host_word = host_buf ? {sd_q_hi, sd_q_lo} : host_rdata;
 
     initial host_rdata = '0;
     always_ff @(posedge clk_sys)
         if (host_stb)
-            case (host_addr[17:16])
-                2'd0: host_rdata <= host_addr[2]
+            case (host_addr[18:16])
+                3'd0: host_rdata <= host_addr[2]
                     ? {23'd0, uart_rx_valid, uart_rx_data}
                     : {31'd0, uart_tx_room};
-                2'd1:
+                3'd1:
                     if (host_addr[6])
                         case (host_addr[3:2])
                             2'd0: host_rdata <= joy_q[host_addr[5:4]];
@@ -469,7 +601,17 @@ module mister_core
                             4'd6: host_rdata <= {mouse_w, 8'd0, mouse_buttons};
                             default: host_rdata <= '0;
                         endcase
-                2'd2: host_rdata <= slot_size;
+                3'd2: host_rdata <= slot_size;
+                3'd4:
+                    case (host_addr[4:2])
+                        3'd0: host_rdata <= {16'd0, sd_mounts, 6'd0, sd_ro,
+                            sd_mounted};
+                        3'd1: host_rdata <= sd_size[31:0];
+                        3'd2: host_rdata <= sd_size[63:32];
+                        3'd3: host_rdata <= mister_core_sd_lba;
+                        3'd4: host_rdata <= {30'd0, sd_dropped, sd_busy};
+                        default: host_rdata <= '0;
+                    endcase
                 /* The register layout this bitstream shares with its
                  * firmware, at 0x80030000, read before any other. */
                 default: host_rdata <= REG_VERSION;
@@ -517,7 +659,7 @@ module mister_core
         .wiring_host_stb(host_stb),
         .wiring_host_we(host_we),
         .wiring_host_wdata(host_wdata),
-        .host_rdata(host_rdata),
+        .host_rdata(host_word),
         .rom_set(rom_set),
         .rom_len(slot_size),
         .rom_upd(rom_upd),
@@ -561,8 +703,8 @@ module mister_core
     logic unused_mister_core;
     always_comb unused_mister_core = ^{tx_data, tx_valid, rv_tx_data,
         rv_tx_valid, rv_halted, rx_taken, rv_exit_code, scanline,
-        stage_rvalid, dram_cke, dram_dqm, sdram_ready, host_addr[27:18],
-        host_addr[15:7], host_addr[1:0], host_wdata[31:8], ioctl_index[15:8],
+        stage_rvalid, dram_cke, dram_dqm, sdram_ready, host_addr[27:19],
+        host_addr[15], host_addr[1:0], ioctl_index[15:8],
         mouse_q[7:6], mouse_q[3], mouse_ext_q[15:13]};
     /* verilator lint_on UNUSEDSIGNAL */
 

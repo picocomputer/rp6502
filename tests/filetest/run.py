@@ -126,10 +126,9 @@ def judge(machine, run, verbose=False, exit_code=None, out=print):
     if kind is None:
         out(f"filetest {machine} {run.drive}: the machine has no such drive in expect.py")
         return False
-    entries, flat = expect.table(machine, kind)
-    if run.flat != flat:
-        problems.append(f"base={'flat' if run.flat else 'tree'}, expect.py says "
-                        f"{'flat' if flat else 'tree'}")
+    entries = expect.table(machine, kind)
+    if run.flat:
+        problems.append("base=flat, but every drive in expect.py has folders")
     for name in entries:
         if name not in names:
             problems.append(f"expect.py names {name}, which the ROM does not have")
@@ -154,9 +153,7 @@ def judge(machine, run, verbose=False, exit_code=None, out=print):
                 else ("FAIL", detail)
         else:
             needs = reason[len("needs "):] if reason.startswith("needs ") else None
-            if reason == "flat" and flat:
-                v = ("KNOWN", "SKIP flat")
-            elif entry and entry[0] == "SKIP":
+            if entry and entry[0] == "SKIP":
                 v = ("KNOWN", "SKIP " + reason + why)
             elif needs and needs in names and verdict(needs)[0] == "KNOWN":
                 v = ("KNOWN", f"SKIP needs {needs}")

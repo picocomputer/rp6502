@@ -29,15 +29,6 @@ KINDS = {
         "open.readers": ("ok", "opened FILE_SHARE_READ|WRITE|DELETE"),
         "getlabel.ok": ("ENOSYS", "the host's own drive has no label"),
     },
-    # Until the MiSTer's SAVE: fit; deleted with it, and flat mode with it.
-    "mister-fs": {
-        "flat": True,
-        "open.creat": ("ENOENT", "the MiSTer's FS: has no files yet"),
-    },
-    "mister-save": {
-        "flat": True,
-        "open.creat": ("ENODEV", "the MiSTer's SAVE: has no volume yet"),
-    },
 }
 
 # A machine built without RP6502_HAS_EXEC.
@@ -53,13 +44,10 @@ MACHINES = {
     "libretro": {"exec": False, "drives": {"SAVE:": "fat"}},
     "pico": {"exec": True, "drives": {"MSC<n>:": "fat", "SAVE:": "fat"}},
     "pocket": {"exec": False, "drives": {"SAVE:": "fat"}},
-    "mister": {
-        "exec": False,
-        "drives": {"FS:": "mister-fs", "SAVE:": "mister-save"},
-        "checks": {"chdir.save": ("ENODEV", "SAVE: is not a drive yet")},
-    },
+    "mister": {"exec": False, "drives": {"SAVE:": "fat"}},
 }
 MACHINES["pocket-rtl"] = MACHINES["pocket"]
+MACHINES["mister-rtl"] = MACHINES["mister"]
 
 
 def kind_of(machine, drive):
@@ -79,11 +67,10 @@ def kind_of(machine, drive):
 
 
 def table(machine, kind):
-    """The entries of <kind> on <machine>, and whether the drive is flat:
-    the kind's, then NO_EXEC where the machine has no exec, then the
-    machine's own; a later one wins."""
-    out = {k: v for k, v in KINDS[kind].items() if k != "flat"}
+    """The entries of <kind> on <machine>: the kind's, then NO_EXEC where
+    the machine has no exec, then the machine's own; a later one wins."""
+    out = dict(KINDS[kind])
     if not MACHINES[machine]["exec"]:
         out.update(NO_EXEC)
     out.update(MACHINES[machine].get("checks", {}))
-    return out, bool(KINDS[kind].get("flat"))
+    return out

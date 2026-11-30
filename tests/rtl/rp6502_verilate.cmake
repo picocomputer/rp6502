@@ -75,10 +75,11 @@ function(rp6502_add_module_test name)
 endfunction()
 
 # A FIRMWARE test boots HOST's firmware, the Pocket's unless it names
-# another; the C macro SW_BIN is its path.
+# another; the C macro SW_BIN is its path. INCLUDES are the bench's own
+# folders, after the shared ones.
 function(rp6502_add_machine_test name)
     cmake_parse_arguments(M "TRACE;FIRMWARE;SPLIT;SAVABLE"
-        "TOP;PREFIX;TIMEOUT;HOST" "SOURCES;DEFS;RTL;DEPENDS" ${ARGN})
+        "TOP;PREFIX;TIMEOUT;HOST" "SOURCES;DEFS;RTL;DEPENDS;INCLUDES" ${ARGN})
     if(NOT M_SOURCES)
         set(M_SOURCES test_${name}.cpp)
     endif()
@@ -94,7 +95,7 @@ function(rp6502_add_machine_test name)
         list(APPEND _labels firmware)
     endif()
     set(_args SOURCES ${M_SOURCES} LABELS ${_labels}
-        INCLUDES ${RP6502_BENCH} ${RP6502_GEN} ${RP6502_SRC})
+        INCLUDES ${RP6502_BENCH} ${RP6502_GEN} ${RP6502_SRC} ${M_INCLUDES})
     if(M_SPLIT)
         list(APPEND _args SPLIT)
     endif()

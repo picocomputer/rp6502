@@ -76,8 +76,8 @@ to `DONE`, or a run is missing from the capture: `FILETEST` lines
 outside any run (a lost `BEGIN`, or a capture that started late), or on
 the Pocket and the MiSTer, a load or an empty line at `AGAIN?` that did
 not give a run in the working directory and, when that is elsewhere,
-one on `SAVE:`. The Pocket's working directory is `SAVE:/`, so each
-gives one run there.
+one on `SAVE:`. The working directory of the Pocket and of the MiSTer
+is `SAVE:/`, so each gives one run there.
 
 ctest runs it in each build tree:
 
@@ -85,7 +85,9 @@ ctest runs it in each build tree:
 - libretro: `filetest` writes the xram log to `filetest.log` and
   `filetest.libretro` judges it.
 - rtl: `pfile.the_whole_drive_conforms` writes the Pocket model's console
-  to `filetest.log` and `filetest.pocket-rtl` judges it.
+  to `filetest.log` and `filetest.pocket-rtl` judges it, and
+  `mister.the_whole_drive_conforms` the MiSTer model's, from its UART,
+  which `filetest.mister-rtl` judges.
 
 ## Reading the report
 
@@ -102,7 +104,7 @@ them, the time is the load's, on a line of its own after the runs:
 
 - `PASS`: as the reference.
 - `KNOWN`: as `expect.py` says for this machine and drive; a `SKIP
-  needs X` is known when X is, and `SKIP flat` on a flat drive.
+  needs X` is known when X is.
 - `FAIL`: anything else, or a check `expect.py` does not know.
 - `STALE`: the check passed, but `expect.py` has an entry for it, which
   must go.
@@ -117,5 +119,5 @@ runner, a run is missing, or `emu` found names the ROM did not delete.
 A FAIL on a FatFs drive is a bug in the tree: fix it there. Add an entry
 to `expect.py` only for a difference the machine's filesystem cannot
 avoid, with the token the check prints and the reason, under the drive's
-kind in `KINDS` or the machine's own `checks`. The MiSTer's interim
-kinds, and flat mode, go when its `SAVE:` becomes a FatFs volume.
+kind in `KINDS` or the machine's own `checks`. Every drive in it has
+folders, so a run with `base=flat` is a problem.

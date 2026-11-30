@@ -21,11 +21,15 @@
 #include "host/host.h"
 
 #include "tb_asm.h"
+#include "tb_mainsav.h"
 #include "tb_rom.h"
 #include "tb_snap.h"
 #include "tb_stage.h"
 #include "utest.h"
 
+#include "tb_savvol.h"
+
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -33,9 +37,11 @@
 
 static Vtb_mister *dut;
 
-/* fpga_io.cpp's and spi.cpp's bits of gp_out. */
+/* fpga_io.cpp's and spi.cpp's bits of gp_out: the strobe, and the
+ * enables of hps_io's file transfer and of its user io. */
 #define GP_STROBE (1u << 17)
 #define GP_FPGA_EN (1u << 18)
+#define GP_IO_EN (1u << 20)
 
 /* hps_io.sv's commands. */
 #define FIO_FILE_TX 0x53u
@@ -43,10 +49,23 @@ static Vtb_mister *dut;
 #define FIO_FILE_INDEX 0x55u
 #define FIO_FILE_INFO 0x56u
 
-/* An op of the ARM: a word sent with fpga_spi, or EnableFpga and
- * DisableFpga. */
+/* user_io.h's commands of the SD slot. */
+#define UIO_GET_SDSTAT 0x16u
+#define UIO_SECTOR_RD 0x17u
+#define UIO_SECTOR_WR 0x18u
+#define UIO_SET_SDSTAT 0x1Cu
+#define UIO_SET_SDINFO 0x1Du
+
+/* An op of the ARM: a word sent with fpga_spi, EnableFpga, EnableIO, and
+ * DisableFpga or DisableIO. */
 #define OP_EN 0x10000u
 #define OP_DIS 0x20000u
+#define OP_IO 0x40000u
+
+/* The clocks between two of Main's polls of the SD slot. Main polls once a
+ * pass of its loop, far less often; a short gap keeps the tests short and
+ * changes nothing the core can see but the pace. */
+#define SD_GAP 64
 
 /* A bit of 115200 baud is 437.5 clk_sys, so the bench counts the line in
  * half clocks. */
@@ -85,6 +104,18 @@ struct Bench
     bool stb_q = false;
     std::string heard;
 
+    /* Main's service of the SD slot, once a ROM has mounted its save: a
+     * poll of UIO_GET_SDSTAT, then the request it found. got is what
+     * hps_io answered each word of the ARM's ops since the poll began.
+     * sd_hold keeps the service out of a download. */
+    tb_mainsav sav;
+    bool sd_on = false;
+    bool sd_hold = false;
+    int sd_state = 0;
+    long sd_gap = 0;
+    uint32_t sd_lba = 0, sd_blocks = 0;
+    std::vector<uint16_t> got;
+
     template <typename S> void io(S &s)
     {
         tb_snap_io(s, s_next);
@@ -109,14 +140,27 @@ struct Bench
         tb_snap_io(s, tx_at);
         tb_snap_io(s, stb_q);
         tb_snap_io(s, heard);
+        sav.io(s);
+        tb_snap_io(s, sd_on);
+        tb_snap_io(s, sd_hold);
+        tb_snap_io(s, sd_state);
+        tb_snap_io(s, sd_gap);
+        tb_snap_io(s, sd_lba);
+        tb_snap_io(s, sd_blocks);
+        tb_snap_io(s, got);
     }
 };
 static Bench tb;
 
+static void sd_service();
+
 /* The ARM's step before a clk_sys edge. An action it decides on after a
- * read comes lat clocks later, and so does each write after the last. */
+ * read comes lat clocks later, and so does each write after the last.
+ * With nothing else to do it serves the SD slot. */
 static void arm_step()
 {
+    if (tb.pc >= tb.ops.size())
+        sd_service();
     if (tb.pc >= tb.ops.size())
         return;
     if (tb.wait > 0)
@@ -126,9 +170,11 @@ static void arm_step()
     }
     uint32_t op = tb.ops[tb.pc];
     bool ack = dut->tb_mister_ack;
-    if (op & (OP_EN | OP_DIS))
+    if (op & (OP_EN | OP_IO | OP_DIS))
     {
-        tb.gpo = op & OP_EN ? tb.gpo | GP_FPGA_EN : tb.gpo & ~GP_FPGA_EN;
+        tb.gpo = op & OP_EN   ? tb.gpo | GP_FPGA_EN
+                 : op & OP_IO ? tb.gpo | GP_IO_EN
+                              : tb.gpo & ~(GP_FPGA_EN | GP_IO_EN);
         tb.pc++;
         tb.wait = tb.lat;
     }
@@ -160,6 +206,8 @@ static void arm_step()
         default:
             if (!ack)
             {
+                if (tb.sd_state)
+                    tb.got.push_back((uint16_t)dut->tb_mister_io_dout);
                 tb.phase = 0;
                 tb.pc++;
                 tb.wait = tb.lat;
@@ -169,9 +217,94 @@ static void arm_step()
     dut->gp_out = tb.gpo;
 }
 
+/* Main's user_io_poll for the SD slot, a step each time the ARM has run
+ * out of ops: the poll, then a write's blocks taken from the buffer, or a
+ * read's put there, as tb_mainsav.h serves them. */
+static void sd_service()
+{
+    if (!tb.sd_on || tb.sd_hold)
+        return;
+    std::vector<uint32_t> &o = tb.ops;
+    switch (tb.sd_state)
+    {
+    case 0:
+        if (tb.sd_gap > 0)
+        {
+            tb.sd_gap--;
+            return;
+        }
+        tb.got.clear();
+        o.assign({OP_IO, UIO_GET_SDSTAT, 0, 0, 0, OP_DIS});
+        tb.pc = 0;
+        tb.sd_state = 1;
+        return;
+    case 1:
+    {
+        uint16_t c = tb.got[0];
+        uint32_t op = c & 3u;
+        tb.sd_blocks = ((c >> 9) & 0x3Fu) + 1;
+        tb.sd_lba = tb.got[2] | (uint32_t)tb.got[3] << 16;
+        tb.got.clear();
+        tb.pc = 0;
+        if (!(c & 0x8000u) || !op)
+        {
+            o.clear();
+            break;
+        }
+        if (op == 2)
+        {
+            o.assign({OP_IO, UIO_SECTOR_WR});
+            o.insert(o.end(), tb.sd_blocks * 256, 0u);
+            o.push_back(OP_DIS);
+            tb.sd_state = 2;
+            return;
+        }
+        std::vector<uint8_t> data = tb.sav.read(tb.sd_lba, tb.sd_blocks);
+        o.assign({OP_IO, UIO_SECTOR_RD});
+        for (size_t i = 0; i < data.size(); i += 2)
+            o.push_back((uint32_t)data[i] | (uint32_t)data[i + 1] << 8);
+        o.push_back(OP_DIS);
+        tb.sd_state = 3;
+        return;
+    }
+    case 2:
+    {
+        std::vector<uint8_t> data;
+        for (size_t i = 1; i <= tb.sd_blocks * 256u; i++)
+        {
+            data.push_back((uint8_t)tb.got[i]);
+            data.push_back((uint8_t)(tb.got[i] >> 8));
+        }
+        tb.sav.write(tb.sd_lba, data);
+        o.clear();
+        tb.pc = 0;
+        break;
+    }
+    default:
+        o.clear();
+        tb.pc = 0;
+        break;
+    }
+    tb.sd_state = 0;
+    tb.sd_gap = SD_GAP;
+}
+
 static bool arm_idle()
 {
     return tb.pc >= tb.ops.size();
+}
+
+static void cycle();
+
+/* The SD slot's service between two requests, and held there, so a
+ * download has the ARM to itself, as Main's user_io_file_tx has. */
+static void sd_pause()
+{
+    while (tb.sd_on && (tb.sd_state || !arm_idle()))
+        cycle();
+    tb.sd_hold = true;
+    tb.ops.clear();
+    tb.pc = 0;
 }
 
 /* The far end of the UART after a clk_sys edge: it reads the core's TX,
@@ -305,9 +438,12 @@ static bool soft_cpu_held()
 /* Main's user_io_file_tx for a file at an index, from set_index to the
  * end of the download. A start address other than 0 is sent with
  * FIO_FILE_TX as hps_io takes it, which Main does only for a load into
- * the DDR; here it stands for the words of a file before it. */
+ * the DDR; here it stands for the words of a file before it. With mount,
+ * a Load ROM's, the save is mounted on SD slot 0 after the last word and
+ * before the download ends, as user_io_file_mount does it: the size, then
+ * the mount and whether it is read-only. */
 static void arm_send(const std::vector<uint8_t> &file, uint8_t index,
-                     const char *ext, uint32_t start = 0)
+                     const char *ext, uint32_t start = 0, bool mount = false)
 {
     std::vector<uint32_t> &o = tb.ops;
     o.insert(o.end(), {OP_EN, FIO_FILE_INDEX, index, OP_DIS});
@@ -331,6 +467,16 @@ static void arm_send(const std::vector<uint8_t> &file, uint8_t index,
         }
         o.push_back(OP_DIS);
     }
+    if (mount)
+    {
+        uint64_t size = tb.sav.mount();
+        o.insert(o.end(), {OP_IO, UIO_SET_SDINFO, (uint32_t)(size & 0xFFFFu),
+                           (uint32_t)(size >> 16 & 0xFFFFu),
+                           (uint32_t)(size >> 32 & 0xFFFFu),
+                           (uint32_t)(size >> 48 & 0xFFFFu), OP_DIS});
+        o.insert(o.end(), {OP_IO, UIO_SET_SDSTAT,
+                           1u | (tb.sav.readonly ? 0x80u : 0u), OP_DIS});
+    }
     o.insert(o.end(), {OP_EN, FIO_FILE_TX, 0x00, OP_DIS});
 }
 
@@ -341,6 +487,7 @@ static bool arm_run(long limit)
         cycle();
     tb.ops.clear();
     tb.pc = 0;
+    tb.sd_hold = false;
     return limit > 0;
 }
 
@@ -725,7 +872,8 @@ static Load load_rom(const std::vector<uint8_t> &rom, uint32_t start = 0,
                      uint8_t index = LOAD_ROM)
 {
     Load l;
-    arm_send(rom, index, RP6_EXT, start);
+    sd_pause();
+    arm_send(rom, index, RP6_EXT, start, true);
     while (!arm_idle())
     {
         cycle();
@@ -734,6 +882,7 @@ static Load load_rom(const std::vector<uint8_t> &rom, uint32_t start = 0,
         l.waited += dut->rootp->tb_mister__DOT__core__DOT__held;
     }
     arm_run(1);
+    tb.sd_on = true;
     cycles(16);
     l.ended = !dut->rootp->tb_mister__DOT__core__DOT__rom_stop;
     return l;
@@ -1021,6 +1170,208 @@ UTEST(mister, hps_io_input_reaches_xram)
     }));
     ASSERT_EQ(xram_at(AT_PADS), 0x80u | 0x20u);
     ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u | 0x20u);
+}
+
+/* SAVE: in the ROM's .sav on SD slot 0, which Main serves by its own
+ * rules, tb_mainsav.h's, and sw/sav.c keeps to them: it grows the file
+ * by 16 KiB appends from the block that holds its end, confirms each by a
+ * marker read back, and never reads at or past the size it knows. */
+#define SAV_GROW 0x4000u
+#define SAV_BLOCK 512u
+#define MIB (1024u * 1024u)
+
+/* savgrow.py's bytes: B.TMP, written after A.TMP is removed. */
+#define SAVGROW_B 0x3C
+#define SAVGROW_B_BYTES (20u * 1024u)
+
+/* A file of bytes bytes holding a fresh volume. */
+static std::vector<uint8_t> fresh_volume(size_t bytes)
+{
+    std::vector<uint8_t> v(bytes, 0);
+    tb_savvol(v.data(), v.size());
+    return v;
+}
+
+static uint64_t core_sav_size()
+{
+    return dut->rootp->tb_mister__DOT__core__DOT__sd_size;
+}
+
+/* A run of n bytes of b in the .sav. */
+static bool sav_holds(uint8_t b, size_t n)
+{
+    const std::vector<uint8_t> &f = tb.sav.file;
+    return std::search_n(f.begin(), f.end(), n, b) != f.end();
+}
+
+/* What every .sav the backing leaves holds to: a volume at its start;
+ * Main dropped none of its writes, nor kept less of one, and it read
+ * nothing at or past the end of the file; no request was over 16 KiB; and
+ * the core's size is the file's. */
+static void sav_check(int *utest_result)
+{
+    const std::vector<uint8_t> &f = tb.sav.file;
+    ASSERT_TRUE(tb.sav.exists);
+    ASSERT_GE(f.size(), (size_t)SAV_BLOCK);
+    ASSERT_EQ(f[510], 0x55);
+    ASSERT_EQ(f[511], 0xAA);
+    ASSERT_EQ(tb.sav.dropped, 0L);
+    ASSERT_EQ(tb.sav.cut, 0L);
+    ASSERT_EQ(tb.sav.past_end, 0L);
+    ASSERT_LE(tb.sav.max_blocks, 32L);
+    ASSERT_EQ(core_sav_size(), (uint64_t)f.size());
+}
+
+/* Runs a savgrow.py program loaded from the OSD until it says DONE. */
+static bool savgrow_runs(int *utest_result, const char *path, const char *done)
+{
+    std::vector<uint8_t> rom = read_rom(path);
+    if (rom.empty() || !booted(utest_result))
+        return false;
+    size_t from = tb.said.size();
+    if (!load_rom(rom).ended)
+        return false;
+    return said_by(done, from, 1200);
+}
+
+/* With no .sav, Main mounts the slot to make one at its first write, of
+ * block 0: SAVE:'s first write makes it, with the volume in it, and grows
+ * it by appends after that. */
+UTEST(mister, the_first_write_makes_the_save)
+{
+    ASSERT_TRUE(savgrow_runs(utest_result, SAVGROW_ROM, "SAVGROW DONE"));
+    sav_check(utest_result);
+    ASSERT_EQ(tb.sav.first_append, 0L);
+    ASSERT_EQ(tb.sav.file.size() % SAV_GROW, 0u);
+    ASSERT_GT(tb.sav.appends, 1L);
+    ASSERT_TRUE(sav_holds(SAVGROW_B, SAVGROW_B_BYTES));
+}
+
+/* A .sav of any whole number of blocks grows from its last, the first
+ * block Main takes a write of past it, and ends on a 16 KiB boundary. */
+UTEST(mister, a_save_of_any_block_count_grows_from_its_end)
+{
+    ASSERT_TRUE(booted(utest_result));
+    tb.sav.with(fresh_volume(SAV_GROW + SAV_BLOCK));
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(read_rom(SAVGROW_ROM)).ended);
+    ASSERT_TRUE(said_by("SAVGROW DONE", from, 1200));
+    sav_check(utest_result);
+    ASSERT_EQ(tb.sav.first_append, (long)(SAV_GROW / SAV_BLOCK + 1));
+    ASSERT_EQ(tb.sav.file.size() % SAV_GROW, 0u);
+    ASSERT_TRUE(sav_holds(SAVGROW_B, SAVGROW_B_BYTES));
+}
+
+/* A .sav padded to the volume's 64 MiB is written where it is: nothing
+ * grows it. */
+UTEST(mister, a_64_mib_save_is_written_without_growing)
+{
+    ASSERT_TRUE(booted(utest_result));
+    tb.sav.with(fresh_volume(64 * MIB));
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(read_rom(SAVGROW_ROM)).ended);
+    ASSERT_TRUE(said_by("SAVGROW DONE", from, 1200));
+    sav_check(utest_result);
+    ASSERT_EQ(tb.sav.file.size(), (size_t)(64 * MIB));
+    ASSERT_EQ(tb.sav.appends, 0L);
+    ASSERT_TRUE(sav_holds(SAVGROW_B, SAVGROW_B_BYTES));
+}
+
+/* Main tells the core nothing of a write it kept less of, here on a card
+ * that fills at 16 KiB: the create lands whole, and the growth past it
+ * lands not at all, its first request cut to nothing and the rest of the
+ * append, past what landed, dropped. Its marker reads back as zeros, so
+ * the program is told, and the core's size stays at what landed, where
+ * every later try starts again. */
+UTEST(mister, a_growth_the_card_dropped_is_caught_by_its_marker)
+{
+    ASSERT_TRUE(booted(utest_result));
+    tb.sav.none();
+    tb.sav.cap = SAV_GROW;
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(read_rom(SAVFAR_ROM)).ended);
+    ASSERT_TRUE(said_by("SAVFAR FAILED e=", from, 1200));
+    ASSERT_TRUE(tb.sav.exists);
+    ASSERT_EQ(tb.sav.file.size(), (size_t)SAV_GROW);
+    ASSERT_GE(tb.sav.cut, 1L);
+    ASSERT_GE(tb.sav.past_end, 1L);
+    ASSERT_EQ(core_sav_size(), (uint64_t)SAV_GROW);
+    ASSERT_EQ(tb.said.find("SAVFAR DONE", from), std::string::npos);
+}
+
+/* A .sav of 31 blocks grows by appends from block 31, so the last request
+ * of each is one block, the marker's alone, and the card fills partway
+ * into it. The read that confirms it fills Main's buffer with the part
+ * that landed, and the rest of the block is the buffer's from before,
+ * which, read where the request wrote, is the rest of the same marker.
+ * It is read from the block before, so the program is told, and the
+ * core's size never passes the file's. */
+UTEST(mister, a_lone_marker_block_the_card_cut_is_caught)
+{
+    ASSERT_TRUE(booted(utest_result));
+    tb.sav.with(fresh_volume(SAV_GROW - SAV_BLOCK));
+    tb.sav.fill_in_lone = true;
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(read_rom(SAVFAR_ROM)).ended);
+    ASSERT_TRUE(said_by("SAVFAR FAILED e=", from, 1200));
+    ASSERT_FALSE(tb.sav.fill_in_lone);
+    ASSERT_GE(tb.sav.cut, 1L);
+    ASSERT_EQ(tb.sav.file.size() % SAV_BLOCK, (size_t)tb_mainsav::FILL_IN_LONE);
+    ASSERT_EQ(core_sav_size(), (uint64_t)(SAV_GROW - SAV_BLOCK));
+    ASSERT_EQ(tb.said.find("SAVFAR DONE", from), std::string::npos);
+}
+
+/* A .sav Main could open only to read refuses the ROM at its launch, and
+ * nothing is written. */
+UTEST(mister, a_read_only_save_refuses_the_rom)
+{
+    ASSERT_TRUE(booted(utest_result));
+    tb.sav.with(fresh_volume(SAV_GROW), true);
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(read_rom(ARGV_ROM)).ended);
+    ASSERT_TRUE(said_by("?Save file read-only", from));
+    cycles(2 * 840000);
+    ASSERT_EQ(tb.said.find(ARGV_SAYS, from), std::string::npos);
+    ASSERT_TRUE(sixty_five_held());
+    ASSERT_EQ(tb.sav.writes, 0L);
+}
+
+/* A .sav that holds no volume refuses the ROM at its launch, and is left
+ * as it was. */
+UTEST(mister, an_invalid_save_refuses_the_rom)
+{
+    ASSERT_TRUE(booted(utest_result));
+    std::vector<uint8_t> junk(4096, 0xA5);
+    tb.sav.with(junk);
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(read_rom(ARGV_ROM)).ended);
+    ASSERT_TRUE(said_by("?Save file invalid", from));
+    cycles(2 * 840000);
+    ASSERT_EQ(tb.said.find(ARGV_SAYS, from), std::string::npos);
+    ASSERT_TRUE(sixty_five_held());
+    ASSERT_EQ(tb.sav.writes, 0L);
+    ASSERT_TRUE(tb.sav.file == junk);
+}
+
+/* filetest.rp6502 (tests/filetest) on SAVE:, the MiSTer's only drive,
+ * run to its AGAIN prompt. What the console said goes to filetest.log,
+ * which tests/filetest/run.py judges as the test filetest.mister-rtl. It
+ * removes what it made at its end, and the .sav keeps to the rules. */
+UTEST(mister, the_whole_drive_conforms)
+{
+    std::vector<uint8_t> rom = read_rom(FILETEST_ROM);
+    ASSERT_FALSE(rom.empty());
+    ASSERT_TRUE(booted(utest_result));
+    tb.sav.none();
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(rom).ended);
+    bool done = said_by("FILETEST AGAIN?", from, 6000);
+    FILE *log = fopen(TEST_SCRATCH "/filetest.log", "wb");
+    ASSERT_TRUE(log != NULL);
+    fwrite(tb.said.data() + from, 1, tb.said.size() - from, log);
+    fclose(log);
+    ASSERT_TRUE(done);
+    sav_check(utest_result);
 }
 
 UTEST_STATE();

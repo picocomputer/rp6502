@@ -30,9 +30,6 @@
 #include <stdio.h>
 #include <string.h>
 
-/* FS:'s working directory, its root, which no call moves. */
-#define FPGA_FS_CWD "FS:/"
-
 static inline bool fpga_rtc_valid(void)
 {
     return RTC_VALID != 0;

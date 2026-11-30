@@ -4,8 +4,9 @@ These notes are for working on this core. The core is the machine,
 `core/mister_core.sv`, with its firmware, `boot.rom`, which Main loads
 at core start. It boots to the console's terminal, on screen and on the
 UART to the HPS, runs the ROMs the OSD's Load ROM sends, and takes
-Main's keyboard, mouse and joysticks. Its `SAVE:` drive is still to
-come: today `FS:` is an empty drive and `SAVE:` has nothing behind it.
+Main's keyboard, mouse and joysticks. Its one drive is `SAVE:`, the
+FatFs volume of every machine, in the ROM's `.sav`, which Main mounts
+on hps_io's SD slot 0.
 
 ## Video
 
@@ -161,14 +162,14 @@ The gates read these, in `quartus/`:
 `src/host/fpga/sw`, with what the MiSTer decides behind its host seam
 (`src/host/fpga/README.md`):
 
-- `gen/version.py`: the register layout version, 0x4D002002, host id
+- `gen/version.py`: the register layout version, 0x4D002003, host id
   'M'. It makes `mister_version.h` for the firmware and
   `mister_version_pkg.sv` for the RTL.
 - `machine.h`, `drivers.h`: the Pocket's driver list with `hps.c` in
-  place of its APF, and without its filesystem driver and savestate
-  parts. The STD rows still name `SAVE_DRIVER`, the flat folder of
-  `core/api/save.h`, and `FS_DRIVER`, last, so the boot drive is
-  `sw/fs.c`'s empty `FS:`.
+  place of its APF, and without its savestate parts. The one drive is
+  `FAT_SAVE_DRIVER`, `SAVE:` (`src/osal/fat/save.h`), the last STD row,
+  so the boot drive, with `OEM_FS_DRIVER` before it as on the Pocket,
+  and FatFs as `fatfs.cmake` sets it, the Pocket's settings.
   `machine.h` does not define `RP6502_SST`, since the core makes no
   savestates, so the stdio rows leave theirs out.
 - `fpga_host.h`: the RTC, the ROM slot, and the seams of what the core
@@ -189,13 +190,15 @@ The gates read these, in `quartus/`:
   name, so the ROM in the slot is always `:MiSTer.rp6502`, its argv[0]:
   the null drive's one ROM (`core/rom/nodrive.h`), recorded as the file
   `sw/fs.h`'s `FS_ROM_FILE` names. A known gap: a program
-  sees no real name, and its save's name, which Main makes from the
-  file's, is not the one the save name rule makes from argv[0].
+  sees no real name. Its save is its own all the same, since Main names
+  the `.sav` from the file (The save, below).
 - `sw/bridge.h`: mister_core's host window at 0x80000000, decoded by
-  bits 17:16. 0 is the console's UART, 1 what hps_io has from Main: the
+  bits 18:16. 0 is the console's UART, 1 what hps_io has from Main: the
   OSD's status, the RTC, the keyboard, the mouse and the joysticks; 2
-  the ROM slot's size, `ROM_SIZE`, and 3 the version that `ver_check`
-  reads at 0x80030000. The ROM slot is `ROM_IMG`, 0x60200000 in the
+  the ROM slot's size, `ROM_SIZE`; 3 the version that `ver_check`
+  reads at 0x80030000; and 4 hps_io's SD slot 0: the mount, the `.sav`'s
+  size as the core knows it, a block request's registers and its 16 KiB
+  buffer. The ROM slot is `ROM_IMG`, 0x60200000 in the
   staging store, and `ROM_MAX`, 30 MB.
 - `sw/uart.c`: the console's serial line. The UART is attached as the
   console's wire (`core/com/manifold.h`), so it carries what the
@@ -203,15 +206,37 @@ The gates read these, in `quartus/`:
   Pico's serial line: 115200 baud 8N1, with no flow control. The console
   already keeps that pace, so a byte that finds the core's queue full
   waits for room.
-- `sw/fs.c`: an empty `FS:`. Opens fail with ENOENT, and those on
-  `SAVE:` with ENODEV, as on a drive the machine lacks. Its one
-  descriptor is the ROM in the slot, read through the shared
-  `host/fpga/sw/stage.h`, which the start opens, and which
-  `fs_rom_open` opens by its `:name`. The directory calls
-  are the shared `host/fpga/sw/drive.c`'s: the root is the working
-  directory and they fail with ENOSYS, apart from those on a directory
-  descriptor, which core/api/dir.c answers with EBADF since none is
-  ever open.
+- `sw/fs.c`: the ROM in the slot, the one descriptor it has, read
+  through the shared `host/fpga/sw/stage.h`, which the start opens, and
+  which `fs_rom_open` opens by its `:name`. FatFs hands out every other.
+  It names the `.sav` only for `osal/fat/save.c`'s sake: Main picks the
+  file, and `sw/sav.c` never looks at the name.
+- `sw/sav.c`: `SAVE:`'s backing (`src/osal/fat/sav.h`), the `.sav` on
+  the SD slot, by Main's rules (The save, below). It keeps the file's
+  size itself, in the window's `SD_SIZE`, which the mount sets to Main's
+  and only a growth it has seen land moves, so it is never past Main's,
+  and it reads nothing at or past it. A write within the size goes out as
+  it is, whole blocks, a block it covers in part read first, so a `.sav`
+  padded to 64 MiB never grows. A write past it first grows the file to
+  the next 16 KiB boundary at or above its end, by appending from the
+  block that holds the old end, the first block Main takes a write of
+  past the end, in requests of at most 16 KiB. The append carries zeros,
+  the bytes of a partial last block, read first, and the write's own
+  bytes, and its last block a marker, new at each growth, which is read
+  back, since Main reports nothing: a dropped write reads as zeros, or
+  0xFF before the file is made, and a stale tail in Main's buffer is not
+  the new marker. A growth from nothing, the create, also reads block 0
+  back. On a match the marker's block is written again with what belongs
+  there and the size moves; otherwise the write is an error to the
+  program, the size where it was, so the next try grows from there.
+  Nothing truncates or removes a file over the slot, so a `.sav` never
+  shrinks on its own, and a create that came to nothing leaves what
+  landed for the next create to write over. The size lives in
+  mister_core so the OSD's reset, which runs the ROM again on the same
+  mount and boots the firmware afresh, finds the size the file grew to.
+  At a launch, `osal/fat/save.c` refuses a `.sav` Main mounted read-only
+  with `?Save file read-only`, and one with bytes that does not mount
+  with `?Save file invalid`.
 - `sw/hps.c`: Main's input, the window's registers to core/hid, as the
   Pocket's `apf.c` has the dock's (`machine.h`'s `HID_MAX_SLOTS` is 2):
   - The keyboard is a USB keyboard to the HID driver, its connection
@@ -278,8 +303,20 @@ the host window, the console's UART (`core/mister_uart.sv`) and
   an odd file with a 0 byte, which the loader reads as an empty line.
   A refused ROM's size reads all ones.
 - **The host window**, `sw/bridge.h`: the UART, `status[31:0]`, the
-  first RTC Main sends, held, Main's input, the ROM slot's size and the
-  version.
+  first RTC Main sends, held, Main's input, the ROM slot's size, the
+  version and SD slot 0.
+- **SD slot 0.** Each rise of `img_mounted` counts a mount and takes in
+  `img_readonly` and `img_size`, which is the `.sav`'s size the firmware
+  reads, and writes as the file grows; it holds across the OSD's reset.
+  A write of `SD_CTL` raises `sd_rd` or `sd_wr` with `sd_lba` and
+  `sd_blk_cnt` until hps_io's `sd_ack` rises, and the request is done
+  when it falls. One that Main has not taken when the soft CPU is reset
+  or a new mount comes is taken back and marked dropped, so Main never
+  serves a request meant for another run or another `.sav`. The buffer
+  is 16 KiB in two halves of 4096 16-bit words, hps_io's word 2n the low
+  half of the soft CPU's word n, as the ARM's little-endian buffer holds
+  the file's bytes; it is hps_io's while `sd_ack` is high and the soft
+  CPU's otherwise.
 - **Input.** hps_io's `ps2_key`, `ps2_mouse` and `ps2_mouse_ext`, and
   `joystick_0` to `_3` with their left and right sticks and triggers,
   each taken into a register of clk_sys. A key is an event, `ps2_key`'s
@@ -299,11 +336,11 @@ the host window, the console's UART (`core/mister_uart.sv`) and
 `tree/RP6502.sv` is `emu`, in Template.sv's shape: `hps_io` (WIDE=1,
 F12KEYMOD), the PLL, `mister_core` and the board's pins.
 
-- **The OSD.** `CONF_STR` is `RP6502;UART115200;`, then `FS1,RP*,Load
-  ROM;`, Reset (status bit 0), `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`
-  and the build date. `UART115200` tells Main the core has a UART at
-  that speed, so the OSD offers its UART modes and Main connects the
-  HPS's end of the line. Main raises status bit 0 while it loads
+- **The OSD.** `CONF_STR` is `RP6502;;`, then `FS1,RP*,Load ROM;`,
+  Reset (status bit 0), `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;` and
+  the build date. It has no UART field, so the OSD has no UART mode and
+  Main leaves the line to MiSTer's Linux (The UART, below). Main raises
+  status bit 0 while it loads
   `boot.rom`. Load ROM lists every `.rp*` file and sends the one chosen
   at index 1. J names the joysticks' buttons from bit 4, the RIA's
   gamepad less C, Z and Home, by the names Main's default mapping knows
@@ -312,13 +349,31 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   to joystick 0 (`user_io.cpp`, `joy_force`).
 - **The save.** The S of `FS1` has Main mount the ROM's save,
   `saves/RP6502/<file>.sav` (the file's last extension replaced), on
-  hps_io's SD slot 0 inside each Load ROM, before the download ends
-  (user_io.cpp, `user_io_file_tx` and `user_io_file_mount`), so hps_io
-  has `VDNUM` 1. A missing save is mounted as one to make on its first
-  write, and Main makes it only on a write of its block 0. Until the
-  filesystem the core asks for no block, its block ports tied off, so
-  Main reads and writes none and no save is made; the mount is only
-  commands to hps_io, which nothing waits on. Main does make the folder.
+  hps_io's SD slot 0 inside each Load ROM, after the last word and
+  before the download ends (user_io.cpp, `user_io_file_tx` and
+  `user_io_file_mount`), so hps_io has `VDNUM` 1, with 512-byte blocks.
+  Main makes the folder. How Main serves the slot, read from Main_MiSTer
+  master's user_io.cpp and file_io.cpp, 2026-11-29, which `sw/sav.c`
+  keeps to and `tests/host/mister/tb_mainsav.h` models:
+  - The mount is pre-made, so the file may grow. An existing file opens
+    read-write, synchronous, and `img_size` is its exact size in bytes,
+    any value; one Main can only read is `img_readonly`. With no file,
+    `img_size` is 0 and the slot is writable, and the first write of
+    block 0 makes the file, holding exactly that request's bytes. A
+    create that fails makes nothing, and a write of any other block is
+    dropped until one of block 0 makes it.
+  - A write lands only if its block is at or below floor(size / 512) of
+    the file as it is. Past that it is dropped silently: the core still
+    gets its ack. One that starts there and runs past the end grows the
+    file by all of it. A write error, a full card's, is only printed, and
+    the size follows what landed.
+  - A request is at most 16 KiB, 32 blocks, `sd_blk_cnt` plus one.
+  - A read past the end of the file is zeros, or 0xFF while the file is
+    still to be made. A read fills a 16 KiB buffer from its block, and
+    later reads within it are served from there; the tail of a fill past
+    the end of the file holds stale bytes from an earlier read. Every
+    write forgets the buffer.
+  - Nothing over the slot truncates or removes the file.
 - **boot.rom** is `games/RP6502/boot.rom` on the SD card. Main sends
   `boot0.rom` to `boot3.rom` from the same folder first, when there are
   any, `boot0.rom` at the same index 0. `boot.rom` comes after them, and
@@ -326,9 +381,9 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   (user_io.cpp; Main skips it only after an `FC0` option's file, which
   this core has none of).
 - **The UART** is `UART_TXD` and `UART_RXD`. RTS and DTR, active low,
-  are held at 0, ready, and CTS is not read: the HPS sends with RTS/CTS
-  in its console and PPP modes, and the core takes what it sends. On
-  MiSTer's Linux the line is `/dev/ttyS1`, and
+  are held at 0, ready, and CTS is not read, so the core takes whatever
+  the HPS sends. `CONF_STR` has no UART field, so the OSD offers no UART
+  mode and the line is MiSTer's Linux's, `/dev/ttyS1`, where
   `stty -F /dev/ttyS1 115200 raw -echo` sets it up for the console.
 - **SDRAM.** DQ is driven while `fpga_sdram` writes, CKE is 1, nCS 0 and
   DQMH and DQML follow A12 and A11. `SDRAM_CLK` is clk_sys inverted, from
@@ -365,9 +420,11 @@ In tests/rtl, under the label `host.mister`:
   canvas, and the same canvas selected again, which may change only
   the colour.
 - `mister`: `mister_core` with the real `boot.rom`, sent through a
-  model of `sys_top.v`'s handshake and `hps_io.sv`'s download
-  (`tb_hps.sv`) by an ARM at Main's `fpga_spi` pace, into the board's
-  SDRAM geometry. It boots to the terminal, checked by frame CRC, with
+  model of `sys_top.v`'s handshake and `hps_io.sv`'s download and SD
+  slot (`tb_hps.sv`) by an ARM at Main's `fpga_spi` pace, into the
+  board's SDRAM geometry. Each Load ROM mounts the save as Main does, and
+  the ARM serves the slot's requests from `tb_mainsav.h`, Main's rules
+  of The save above. It boots to the terminal, checked by frame CRC, with
   the ARM acting 0 and 20 clocks after what it reads; an OSD reset and a
   second download boot clean; an empty, an oversized and an index 0x40
   file never run; and the UART carries what the firmware prints, every
@@ -383,7 +440,17 @@ In tests/rtl, under the label `host.mister`:
   gamepads' blocks sees keys go down and up, an E0 key as itself, keys
   that came faster than the firmware reads them through the queue, the
   mouse's motion, buttons and wheel, and two joysticks' records, with a
-  third left unplugged.
+  third left unplugged. `SAVE:`: with no `.sav`, the first write makes
+  it, from block 0, and appends grow it to 16 KiB boundaries; one of 33
+  blocks grows from its last; one padded to 64 MiB is written with no
+  growth; on a card that fills at 16 KiB, the growth past it is caught by
+  its marker, the program is told and the size stays; and a read-only
+  `.sav` and one that holds no volume refuse the ROM. In every one Main
+  drops no write and reads nothing at or past the end of the file, but
+  for the full card's, and no request is over 16 KiB.
+  `the_whole_drive_conforms` runs `filetest.rp6502` (tests/filetest) on
+  `SAVE:` and writes what the UART said to `filetest.log`, which
+  `filetest.mister-rtl` judges.
 - `hps`: `sw/hps.c` fed the window's values into the real HID drivers:
   keys in the bitmap and what they type through a layout, F12 and the E0
   keys' sequences, Pause, key repeat, the mouse's motion, buttons and
