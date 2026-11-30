@@ -131,7 +131,9 @@ Template_MiSTer, <https://github.com/MiSTer-devel/Template_MiSTer>, to
 | `rtl/*` | the machine's RTL, the soft CPU's hazard3 modules and the MiSTer glue, in one folder |
 | `rtl/wiring.sdc` | `src/core/sys/wiring.sdc`, the machine's multicycles |
 | `files.qip` | generated: the RTL and includes in `rtl/`, then `rtl/wiring.sdc`, `RP6502.sdc` and `RP6502.sv`; the PLL comes in through `sys.qip` |
-| `releases/RP6502_<date>.rbf`, `releases/boot.rom` | the package step |
+| `releases/RP6502_<date>.rbf`, `releases/boot.rom`, `releases/credits.txt` | the package step |
+| `LICENSE.BSD-3`, `LICENSE.GPL-2.0`, `LICENSE.Apache-2.0` | the package step: the repo's `LICENSE`, Template_MiSTer's, for `sys/`, and Hazard3's, each named by its license, for the branch `mister` (see Releasing) |
+| `README.md`, `clean.bat`, `.gitignore` | the package step, from `release/branch/`, for the branch `mister` |
 
 `RP6502.qsf` is Template.qsf with `TIMEQUEST_MULTICORNER_ANALYSIS ON`,
 and our assignments after it: synchronizer identification, no shift
@@ -157,7 +159,7 @@ are no MiSTer targets, and tests/rtl skips `sys_sdc_names`.
 | `mister_export` | writes the tree; `sdc_gate.py` checks its SDC |
 | `mister_elab` | analysis and elaboration of a copy of the tree, in `build/mister/elab`; seconds, worth running after every RTL edit |
 | `rbf` | the stock flow's steps, as `quartus_sh --flow compile RP6502` runs them, one by one in `build/mister/bitstream`, with the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
-| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf` and `games/RP6502/boot.rom`, both zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/` |
+| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf`, `games/RP6502/boot.rom` and `docs/RP6502/credits.txt`, zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/`, and the licenses and the branch's files into the tree |
 | `mister` (all) | the elaboration, `rbf` and `package` |
 
 The core is built with Quartus 17.0.2 Lite, as MiSTer's maintainers build
@@ -193,6 +195,53 @@ The gates read these, in `quartus/`:
   MiSTer's own builds judge every clock.
 - `sys_filters.txt`: the filters of `sys/`'s SDC that match nothing in
   this core, because they belong to a `sys/` feature it does not use.
+
+## Releasing
+
+The branch `mister`, which has no history in common with the others,
+publishes the core: the exported tree, the latest release, and a MiSTer
+Downloader database that installs it. Users copy its drop-in, `downloader_rp6502.ini`, to their SD card.
+`release/db.py` writes the database; its header says what it holds.
+
+`package` makes the export the branch's tree but for the database: it
+adds the licenses of what the rbf is built from, each in a file named by
+its license, the repo's `LICENSE` as `LICENSE.BSD-3` and Hazard3's as
+`LICENSE.Apache-2.0`, and the files in `release/branch/`: the branch's
+`README.md`, and Template_MiSTer's `LICENSE.GPL-2.0`, `clean.bat` and
+`.gitignore` (as `gitignore`, so it ignores nothing here), copied from
+the commit in `sys.pin`.
+
+`credits.txt` is the core's credits: who made each part of the rbf and
+of `boot.rom`, and under what license. Each host keeps its own, as it
+lists its own drivers; this one is written by hand and changes with
+what the rbf and `boot.rom` are built from.
+`package` puts it in `docs/RP6502/`, where Main's *Help* item lists the
+core's documents, `.txt` ones shown with `less`, and in `releases/`,
+from which the official distribution would install it there too, as it
+installs `boot.rom` into `games/RP6502/`.
+
+A release is two commits: the tree, then the database, whose files are
+fetched from the commit before it, by URLs that never change. After
+`package`, in a worktree of the branch (`git worktree add <dir> mister`
+makes one, once):
+
+    git rm -rq .
+    cp -a <repo>/build/mister/RP6502_MiSTer/. .
+    git add -A
+    git commit
+    python -X utf8 -B <repo>/src/core/build.py \
+        <repo>/src/host/mister/release/db.py .
+    git add -A
+    git commit
+
+The first commit is the export alone; `git rm` takes out whatever an
+older export had that this one does not. `releases/` holds only the
+latest release: its dated rbf, the `boot.rom` it runs with and
+`credits.txt`. An older rbf would not run with that `boot.rom`,
+so the older pairs live in the branch's history, one commit each, and
+`db.py` refuses a `releases/` with more than one dated rbf. `git
+rev-parse HEAD:sys` must then be the tree in `sys.pin`. Push the branch;
+the database's files are fetched from it, so they go up together.
 
 ## The firmware
 
