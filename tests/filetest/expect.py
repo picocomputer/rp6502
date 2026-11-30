@@ -33,7 +33,7 @@ KINDS = {
 
 # A machine built without RP6502_HAS_EXEC.
 NO_EXEC = {name: ("ENOSYS", "built with RP6502_HAS_EXEC 0")
-           for name in ("exec.busy", "exec.save", "exec.relsave")}
+           for name in ("exec.busy", "exec.save", "exec.cwdsave")}
 
 # Each machine's drives and their kinds, and its own entries. A drive
 # named <letter>: is any one letter, as Windows names its drives.

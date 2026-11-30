@@ -39,7 +39,7 @@ ROOT = HERE.parents[1]
 ROM_NAME = "filetest.rp6502"
 
 LINE = re.compile(r"^FILETEST (\S+) (PASS|FAIL got=(\S+) want=(\S+)|SKIP (.*))$")
-BEGIN = re.compile(r"^FILETEST BEGIN (\d+) target=(.*) drive=(\S*) cwd=(.*) base=(tree|flat)$")
+BEGIN = re.compile(r"^FILETEST BEGIN (\d+) target=(.*) drive=(\S*) cwd=(.*)$")
 DONE = re.compile(r"^FILETEST DONE pass=(\d+) fail=(\d+) skip=(\d+)$")
 AGAIN = "FILETEST AGAIN?"
 ESCAPE = re.compile(r"\x1b(\[[0-9;?>]*[A-Za-z]|[78])")
@@ -57,7 +57,6 @@ class Run:
     def __init__(self, match):
         self.version = int(match[1])
         self.target, self.drive, self.cwd = match[2], match[3], match[4]
-        self.flat = match[5] == "flat"
         self.checks = {}   # name: (status, got, want, reason)
         self.order = []
         self.dupes = []
@@ -127,8 +126,6 @@ def judge(machine, run, verbose=False, exit_code=None, out=print):
         out(f"filetest {machine} {run.drive}: the machine has no such drive in expect.py")
         return False
     entries = expect.table(machine, kind)
-    if run.flat:
-        problems.append("base=flat, but every drive in expect.py has folders")
     for name in entries:
         if name not in names:
             problems.append(f"expect.py names {name}, which the ROM does not have")

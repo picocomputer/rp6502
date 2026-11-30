@@ -43,6 +43,10 @@ bool std_exec_refused(void);
 // Whether path is on a row that refuses an exec (std_driver_t), so holds no
 // program to exec. A path routes as an open's does.
 bool std_exec_path_refused(const char *path);
+
+// Whether the current drive refuses an exec (std_driver_t), whatever the
+// path: SAVE:, which the program leaves when it stops.
+bool std_exec_cwd_refused(void);
 bool std_api_read_xstack(void);
 bool std_api_read_xram(void);
 bool std_api_write_xstack(void);

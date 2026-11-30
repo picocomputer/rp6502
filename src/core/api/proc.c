@@ -220,14 +220,14 @@ bool HOST_IN_FLASH_FUNC proc_api_argv(void)
  * path and its row may hold a program, because by the time a load can
  * fail, the program that called EXEC has already stopped; the error is
  * printed on the console. Every refusal leaves the program running with its
- * argv as it was:
- * - a layout that does not parse, or an argv[0] longer than a path: EINVAL;
+ * argv as it was, and they come in this order:
  * - an open descriptor that cannot pass to the next program, ROM: or SAVE::
  *   EBUSY;
+ * - SAVE: as the current drive, whatever the path, since the program
+ *   leaves SAVE: as it stops: EACCES;
+ * - a layout that does not parse, or an argv[0] longer than a path: EINVAL;
  * - an argv[0] on ROM: or SAVE:, which hold no program: EACCES, as an exec
- *   from a filesystem that refuses it gives. It is routed as an open's path
- *   is, so with the working directory on SAVE: a relative name is on SAVE:
- *   too. */
+ *   from a filesystem that refuses it gives. */
 bool HOST_IN_FLASH_FUNC proc_api_exec(void)
 {
 #if !RP6502_HAS_EXEC
@@ -235,6 +235,8 @@ bool HOST_IN_FLASH_FUNC proc_api_exec(void)
 #else
     if (std_exec_refused())
         return api_return_errno(API_EBUSY);
+    if (std_exec_cwd_refused())
+        return api_return_errno(API_EACCES);
     const char *rom = arg_peek_xstack(API_PATH_MAX);
     if (!rom)
         return api_return_errno(API_EINVAL);

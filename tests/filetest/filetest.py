@@ -17,7 +17,7 @@ end of input exits.
 
 Every line it prints starts with FILETEST:
 
-    FILETEST BEGIN 1 target=<t> drive=<d> cwd=<cwd> base=<tree|flat>
+    FILETEST BEGIN 2 target=<t> drive=<d> cwd=<cwd>
     FILETEST <check> PASS
     FILETEST <check> FAIL got=<token> want=<token>
     FILETEST <check> SKIP <reason>
@@ -27,8 +27,6 @@ Every line it prints starts with FILETEST:
 Everything it makes on a drive is named as a deletable temp: a folder
 TEMPTEST holding TEMP1.TMP to TEMP3.TMP and a folder TEMPDIR with TEMP4.TMP
 in it. It deletes any it finds before it starts and all of them at the end.
-A drive without folders (base=flat) gets TEMPTEST1.TMP to TEMPTEST3.TMP
-beside the target instead, and every check of a drive op says SKIP flat.
 
 Each line is also kept in xram from $8000, with a NUL after it, for a
 machine whose console a test cannot read; xram $FF00 is 0 while it runs, 1
@@ -38,7 +36,7 @@ after the DONE of a run with a target, and 2 while it waits at AGAIN.
 import sys
 
 from rp6502_asm import (
-    AM_ARC, AM_DIR, AM_HID, AM_RDO, AM_SYS, API_A, API_ERRNO, API_X, ERR,
+    AM_ARC, AM_DIR, AM_HID, AM_RDO, AM_SYS, API_A, API_X, ERR,
     ERRNO, ERRNO_OPT_LLVM, LLVM_SEEK_CUR, LLVM_SEEK_END, LLVM_SEEK_SET, OK,
     OP_ARGV, OP_CHDIR, OP_CHDRIVE, OP_CHMOD, OP_CLOSE, OP_CLOSEDIR, OP_DROP_XSTACK,
     OP_DUP, OP_DUP2, OP_ERRNO_OPT, OP_EXEC, OP_EXIT, OP_GETCWD, OP_GETFREE,
@@ -52,11 +50,10 @@ from rp6502_asm import (
     STAT_FTIME, SEEK_CUR, SEEK_END, XSTACK, Asm, AsmError, Checks, Payload, lo, hi, payload)
 
 PREFIX = "FILETEST"
-# The version of the line format, the 1 of BEGIN 1.
-FORMAT = 1
+# The version of the line format, the 2 of BEGIN 2.
+FORMAT = 2
 
-# The names it makes, under BASE in a folder, or beside the target as
-# BASE1.TMP to BASE3.TMP on a drive without folders.
+# The names it makes, under BASE in a folder.
 BASE = "TEMPTEST"
 FILES = {"A": "TEMP1.TMP", "B": "TEMP2.TMP", "C": "TEMP3.TMP"}
 SUBDIR = "TEMPDIR"
@@ -72,7 +69,6 @@ ASSET_SIZE = 384
 ZP_CHECKS = 0x00
 ZP_PAYLOAD = 0x20
 PATHN = 0x30
-FLAT = 0x31
 ISSAVE = 0x32
 FAILED = 0x33
 PTR2, PTR3 = 0x34, 0x36
@@ -129,7 +125,7 @@ CHECKS = []
 def build():
     p = Asm()
     c = Checks(p, PREFIX, ZP_CHECKS, CHECK_RAM, fd=STDOUT,
-               log=(LOG, LOG_END, STATUS), skip_flag=FLAT)
+               log=(LOG, LOG_END, STATUS))
     pay = Payload(p, ZP_PAYLOAD, c.BAD)
     p.jmp_abs("main")
     c.install()
@@ -545,23 +541,12 @@ def getcwd(p, dst):
 
 # ---- paths ----------------------------------------------------------------
 
-def path(p, *parts, flat=None):
-    """PATH is the target, then each part with a / before it. With <flat>,
-    a drive without folders gets the target and <flat> instead."""
+def path(p, *parts):
+    """PATH is the target, then each part with a / before it."""
     p.jsr_abs("path_target")
-    tree = p.local("tree")
-    done = p.local("path")
-    if flat:
-        p.lda_zp(FLAT)
-        p.beq(tree)
-        ptr(p, PTR2, p.string(flat))
-        p.jsr_abs("path_add")
-        p.bra(done)
-    p.symbol(tree)
     for part in parts:
         ptr(p, PTR2, p.string(part))
         p.jsr_abs("path_add")
-    p.symbol(done)
 
 
 def path_text(p, text):
@@ -577,8 +562,7 @@ def named(p, name):
     if name == "P":
         path(p, BASE)
     elif name in FILES:
-        n = FILES[name][len("TEMP"):]
-        path(p, BASE, FILES[name], flat=BASE + n)
+        path(p, BASE, FILES[name])
     elif name == "D":
         path(p, BASE, SUBDIR)
     elif name == "D4":
@@ -713,25 +697,6 @@ def run_target(p, c, pay):
     p.jsr_abs("path_len")
     path_op(p, OP_CHDIR)
 
-    # A drive with no folders is flat: its MKDIR is ENODEV or ENOSYS.
-    p.stz_zp(FLAT)
-    named(p, "P")
-    path_op(p, OP_MKDIR)
-    p.cpx_imm(0xFF)
-    with p.branch("beq"):
-        named(p, "P")
-        path_op(p, OP_REMOVE)
-        p.bra("probe.done")
-    p.lda_abs(API_ERRNO)
-    p.cmp_imm(ERRNO["ENODEV"])
-    p.beq("probe.flat")
-    p.cmp_imm(ERRNO["ENOSYS"])
-    p.bne("probe.done")
-    p.symbol("probe.flat")
-    p.inc_zp(FLAT)
-    p.symbol("probe.done")
-    # A folder left by a stopped run makes MKDIR EEXIST, so the drive is
-    # known to have folders before its names are cleaned.
     clean_before(p)
 
     c.line_begin()
@@ -741,13 +706,6 @@ def run_target(p, c, pay):
     c.line_buf(DRIVE)
     c.line_text(" cwd=")
     c.line_buf(CWD0)
-    c.line_text(" base=")
-    p.lda_zp(FLAT)
-    with p.branch("bne"):
-        c.line_text("tree")
-        p.bra("begin.end")
-    c.line_text("flat")
-    p.symbol("begin.end")
     c.line_end()
 
     paths(p, c)
@@ -805,56 +763,55 @@ def paths(p, c):
         k.bad()
         p.symbol("cwd.get.good")
 
-    with c.section(drive=True):
-        with c.check("stat.root") as k:
-            copy(p, DRIVE, PATH)
-            p.jsr_abs("path_len")
-            ptr(p, PTR2, p.string("/"))
-            p.jsr_abs("path_raw")
-            stat(p)
-            k.step()
-            p.jsr_abs("stat_pop")
-            p.lda_abs(STATBUF + STAT_FATTRIB)
-            p.and_imm(AM_DIR)
-            k.fail_if("beq")
+    with c.check("stat.root") as k:
+        copy(p, DRIVE, PATH)
+        p.jsr_abs("path_len")
+        ptr(p, PTR2, p.string("/"))
+        p.jsr_abs("path_raw")
+        stat(p)
+        k.step()
+        p.jsr_abs("stat_pop")
+        p.lda_abs(STATBUF + STAT_FATTRIB)
+        p.and_imm(AM_DIR)
+        k.fail_if("beq")
 
-        with c.check("stat.drivecase") as k:
-            copy(p, DRIVE, PATH)
-            p.jsr_abs("path_len")
-            # Upper case letters to lower case.
-            p.ldx_imm(0)
-            p.symbol("drivecase.top")
-            p.lda_abx(PATH)
-            p.beq("drivecase.end")
-            p.cmp_imm(ord("A"))
-            with p.branch("bcc"):
-                p.cmp_imm(ord("Z") + 1)
-                with p.branch("bcs"):
-                    p.ora_imm(0x20)
-                    p.sta_abx(PATH)
-            p.inx()
-            p.bne("drivecase.top")
-            p.symbol("drivecase.end")
-            ptr(p, PTR2, p.string("/"))
-            p.jsr_abs("path_raw")
-            stat(p)
-            k.res()
-            p.call(OP_DROP_XSTACK)
+    with c.check("stat.drivecase") as k:
+        copy(p, DRIVE, PATH)
+        p.jsr_abs("path_len")
+        # Upper case letters to lower case.
+        p.ldx_imm(0)
+        p.symbol("drivecase.top")
+        p.lda_abx(PATH)
+        p.beq("drivecase.end")
+        p.cmp_imm(ord("A"))
+        with p.branch("bcc"):
+            p.cmp_imm(ord("Z") + 1)
+            with p.branch("bcs"):
+                p.ora_imm(0x20)
+                p.sta_abx(PATH)
+        p.inx()
+        p.bne("drivecase.top")
+        p.symbol("drivecase.end")
+        ptr(p, PTR2, p.string("/"))
+        p.jsr_abs("path_raw")
+        stat(p)
+        k.res()
+        p.call(OP_DROP_XSTACK)
 
-        with c.check("stat.bare", ERR("EINVAL")) as k:
-            copy(p, DRIVE, PATH)
-            p.jsr_abs("path_len")
-            stat(p)
-            k.res()
-            p.call(OP_DROP_XSTACK)
+    with c.check("stat.bare", ERR("EINVAL")) as k:
+        copy(p, DRIVE, PATH)
+        p.jsr_abs("path_len")
+        stat(p)
+        k.res()
+        p.call(OP_DROP_XSTACK)
 
-        with c.check("stat.missing", ERR("ENOENT")) as k:
-            under(p, "NOPE")
-            stat(p)
-            k.res()
-            p.call(OP_DROP_XSTACK)
+    with c.check("stat.missing", ERR("ENOENT")) as k:
+        under(p, "NOPE")
+        stat(p)
+        k.res()
+        p.call(OP_DROP_XSTACK)
 
-    with c.check("stat.badchar", ERR("EINVAL"), drive=True) as k:
+    with c.check("stat.badchar", ERR("EINVAL")) as k:
         under(p, "a?b")
         stat(p)
         k.res()
@@ -898,48 +855,47 @@ def paths(p, c):
         open_path(p, O_RDONLY)
         k.res()
 
-    with c.section(drive=True):
-        with c.check("mkdir.base") as k:
-            named(p, "P")
-            path_op(p, OP_MKDIR)
-            k.res()
+    with c.check("mkdir.base") as k:
+        named(p, "P")
+        path_op(p, OP_MKDIR)
+        k.res()
 
-        with c.check("mkdir.exists", ERR("EEXIST"), needs=["mkdir.base"]) as k:
-            named(p, "P")
-            path_op(p, OP_MKDIR)
-            k.res()
+    with c.check("mkdir.exists", ERR("EEXIST"), needs=["mkdir.base"]) as k:
+        named(p, "P")
+        path_op(p, OP_MKDIR)
+        k.res()
 
-        with c.check("chdir.base", needs=["mkdir.base"]) as k:
-            named(p, "P")
-            path_op(p, OP_CHDIR)
-            k.res()
+    with c.check("chdir.base", needs=["mkdir.base"]) as k:
+        named(p, "P")
+        path_op(p, OP_CHDIR)
+        k.res()
 
-        with c.check("cwd.base", needs=["chdir.base"]) as k:
-            getcwd(p, CWDT)
-            k.step()
-            # It ends in /TEMPTEST.
-            tail = "/" + BASE
-            p.ldx_imm(0xFF)
-            p.symbol("cwd.base.end")
-            p.inx()
+    with c.check("cwd.base", needs=["chdir.base"]) as k:
+        getcwd(p, CWDT)
+        k.step()
+        # It ends in /TEMPTEST.
+        tail = "/" + BASE
+        p.ldx_imm(0xFF)
+        p.symbol("cwd.base.end")
+        p.inx()
+        p.lda_abx(CWDT)
+        p.bne("cwd.base.end")
+        p.cpx_imm(len(tail))
+        k.fail_if("bcc")
+        p.txa()
+        p.sec()
+        p.sbc_imm(len(tail))
+        p.tax()
+        for ch in tail:
             p.lda_abx(CWDT)
-            p.bne("cwd.base.end")
-            p.cpx_imm(len(tail))
-            k.fail_if("bcc")
-            p.txa()
-            p.sec()
-            p.sbc_imm(len(tail))
-            p.tax()
-            for ch in tail:
-                p.lda_abx(CWDT)
-                p.cmp_imm(ord(ch))
-                k.fail_if("bne")
-                p.inx()
+            p.cmp_imm(ord(ch))
+            k.fail_if("bne")
+            p.inx()
 
-        with c.check("chdir.missing", ERR("ENOENT"), needs=["chdir.base"]) as k:
-            path_text(p, "NOPE")
-            path_op(p, OP_CHDIR)
-            k.res()
+    with c.check("chdir.missing", ERR("ENOENT"), needs=["chdir.base"]) as k:
+        path_text(p, "NOPE")
+        path_op(p, OP_CHDIR)
+        k.res()
 
     with c.check("chdir.rom", ERR("ENODEV")) as k:
         path_text(p, "ROM:")
@@ -987,7 +943,7 @@ def files(p, c, pay):
         open_path(p, 0)
         k.res()
 
-    with c.check("open.missing", ERR("ENOENT"), drive=True) as k:
+    with c.check("open.missing", ERR("ENOENT")) as k:
         named(p, "A")
         open_path(p, O_RDONLY)
         k.res()
@@ -995,7 +951,7 @@ def files(p, c, pay):
         with k.cleanup():
             close(p, FD_X)
 
-    with c.check("open.nodir", ERR("ENOENT"), drive=True) as k:
+    with c.check("open.nodir", ERR("ENOENT")) as k:
         under(p, "NOPE", "X.TMP")
         open_path(p, O_WRONLY | O_CREAT)
         k.res()
@@ -1005,13 +961,7 @@ def files(p, c, pay):
 
     with c.check("open.creat", RANGE(3, 15)) as k:
         named(p, "A")
-        # Without folders there is no REMOVE, so the file may be there.
-        p.lda_zp(FLAT)
-        with p.branch("bne"):
-            open_path(p, O_WRONLY | O_CREAT | O_EXCL)
-            p.bra("creat.done")
-        open_path(p, O_WRONLY | O_CREAT | O_TRUNC)
-        p.symbol("creat.done")
+        open_path(p, O_WRONLY | O_CREAT | O_EXCL)
         k.res()
         p.sta_zp(FD_A)
 
@@ -1034,7 +984,7 @@ def files(p, c, pay):
             call_on(p, OP_SYNCFS, FD_A)
             k.res()
 
-        with c.check("stat.synced", OK(A_SIZE), drive=True) as k:
+        with c.check("stat.synced", OK(A_SIZE)) as k:
             named(p, "A")
             stat(p)
             k.step()
@@ -1058,7 +1008,7 @@ def files(p, c, pay):
             with k.cleanup():
                 close(p, FD_X)
 
-        with c.check("open.dir", ERR("EACCES"), drive=True) as k:
+        with c.check("open.dir", ERR("EACCES")) as k:
             named(p, "P")
             open_path(p, O_RDONLY)
             k.res()
@@ -1571,7 +1521,7 @@ def utime(p, name, mdate, mtime, crdate, crtime):
 
 def attributes(p, c):
     p.jsr_abs("close_all")
-    with c.section(needs=["copy.compare"], drive=True):
+    with c.section(needs=["copy.compare"]):
         with c.check("stat.file", OK(COPY)) as k:
             named(p, "A")
             stat(p)
@@ -1669,7 +1619,7 @@ def attributes(p, c):
 
 
 def renames(p, c):
-    with c.section(needs=["copy.compare"], drive=True):
+    with c.section(needs=["copy.compare"]):
         with c.check("mkdir.sub") as k:
             named(p, "D")
             path_op(p, OP_MKDIR)
@@ -1761,7 +1711,7 @@ def write_ten(p, k, name):
 
 def directories(p, c):
     p.jsr_abs("close_all")
-    with c.section(needs=["mkdir.sub"], drive=True):
+    with c.section(needs=["mkdir.sub"]):
         with c.check("dir.fill") as k:
             write_ten(p, k, "A")
             write_ten(p, k, "D4")
@@ -1818,7 +1768,7 @@ def directories(p, c):
     entry_kind_routine()
     p.symbol(over)
 
-    with c.section(needs=["opendir.ok"], drive=True):
+    with c.section(needs=["opendir.ok"]):
         with c.check("readdir.all", OK(2)) as k:
             p.stz_zp(FIRST)
             p.stz_zp(SECOND)
@@ -1888,7 +1838,7 @@ def directories(p, c):
             k.res()
             p.store(DD, 0xFF)
 
-    with c.check("opendir.missing", ERR("ENOENT"), drive=True) as k:
+    with c.check("opendir.missing", ERR("ENOENT")) as k:
         under(p, "NOPE")
         p.jsr_abs("push_path")
         p.call(OP_OPENDIR)
@@ -1906,7 +1856,7 @@ def directories(p, c):
         with k.cleanup():
             closedir(p, DD)
 
-    with c.section(needs=["opendir.ok"], drive=True):
+    with c.section(needs=["opendir.ok"]):
         with c.check("limit.dirs", ERR("EMFILE")) as k:
             p.stz_zp(ROUNDS)
             p.symbol("dirs.open")
@@ -1930,7 +1880,7 @@ def directories(p, c):
             with k.cleanup():
                 p.jsr_abs("close_all")
 
-    with c.section(needs=["dir.fill"], drive=True):
+    with c.section(needs=["dir.fill"]):
         with c.check("rmdir.notempty", ERR("EEXIST")) as k:
             named(p, "D")
             path_op(p, OP_REMOVE)
@@ -1954,7 +1904,7 @@ def drive_path(p, suffix=""):
 
 
 def drive_info(p, c):
-    with c.check("getfree.ok", RANGE(1, 0xFFFFFFFF), drive=True) as k:
+    with c.check("getfree.ok", RANGE(1, 0xFFFFFFFF)) as k:
         drive_path(p)
         p.call(OP_DROP_XSTACK)
         path_op(p, OP_GETFREE)
@@ -1973,7 +1923,7 @@ def drive_info(p, c):
             p.sbc_abs(STATBUF + i)
         k.fail_if("bcc")
 
-    with c.check("getlabel.ok", RANGE(0, 11), drive=True) as k:
+    with c.check("getlabel.ok", RANGE(0, 11)) as k:
         drive_path(p)
         p.call(OP_DROP_XSTACK)
         path_op(p, OP_GETLABEL)
@@ -2005,7 +1955,7 @@ def drive_info(p, c):
     # SAVE: is the ROM's own, so its label changes and comes back. No other
     # drive is written: a user's drive is never renamed, so there the label
     # is only read again, and must not have changed.
-    with c.check("setlabel.ok", needs=["getlabel.ok"], drive=True) as k:
+    with c.check("setlabel.ok", needs=["getlabel.ok"]) as k:
         p.lda_zp(ISSAVE)
         p.far("beq", "setlabel.reread")
         drive_path(p, LABEL)
@@ -2093,6 +2043,25 @@ def devices(p, c, pay):
 def exec_path(p, text):
     """EXEC of <text> with no arguments."""
     path_text(p, text)
+    exec_pushed(p)
+
+
+def exec_argv0(p):
+    """EXEC of the ROM's own argv[0], absolute, with no arguments."""
+    p.stz_zp(PATHN)
+    p.lda_abs(ARGBUF)
+    p.clc()
+    p.adc_imm(ARGBUF & 0xFF)
+    p.sta_zp(PTR2)
+    p.lda_abs(ARGBUF + 1)
+    p.adc_imm(ARGBUF >> 8)
+    p.sta_zp(PTR2 + 1)
+    p.jsr_abs("path_raw")
+    exec_pushed(p)
+
+
+def exec_pushed(p):
+    """EXEC of PATH with no arguments."""
     p.call(OP_DROP_XSTACK)
     p.jsr_abs("push_path")
     p.pushw(0)
@@ -2102,8 +2071,10 @@ def exec_path(p, text):
 
 def execs(p, c):
     # No EXEC here may start anything. exec.busy is refused twice over, by
-    # the open ROM: file and by its path; the others, which run with nothing
-    # open because EBUSY comes before EACCES, by their path alone.
+    # the open ROM: file and by its path; the others run with nothing open,
+    # because EBUSY comes before EACCES. exec.save is refused by its path,
+    # and exec.cwdsave by SAVE: being the current drive, though its path is
+    # the ROM's own.
     with c.check("exec.busy", ERR("EBUSY"), needs=["rom.read"]) as k:
         exec_path(p, "ROM:" + ASSET)
         k.res()
@@ -2121,8 +2092,8 @@ def execs(p, c):
         path_op(p, OP_CHDRIVE)
         k.res()
 
-    with c.check("exec.relsave", ERR("EACCES"), needs=["chdir.save"]) as k:
-        exec_path(p, EXEC_NAME)
+    with c.check("exec.cwdsave", ERR("EACCES"), needs=["chdir.save"]) as k:
+        exec_argv0(p)
         k.res()
         with k.cleanup():
             copy(p, CWD0, PATH)
@@ -2132,37 +2103,36 @@ def execs(p, c):
 
 def clean_after(p, c):
     p.jsr_abs("close_all")
-    with c.section(drive=True):
-        # Every name is tried, so one that will not go leaves no other.
-        with c.check("clean.files") as k:
-            for name in ("A", "B", "C"):
-                chmod(p, name, 0, AM_RDO)
-            p.stz_zp(CLEANERR)
-            for name in ("D4", "D", "A", "B", "C"):
-                named(p, name)
-                path_op(p, OP_REMOVE)
-                k.res()
-                kept = p.local("clean")
-                p.lda_zp(CLEANERR)
-                p.bne(kept)
-                p.lda_zp(c.RESERR)
-                p.cmp_imm(ERRNO["ENOENT"])
-                p.beq(kept)
-                p.sta_zp(CLEANERR)
-                p.symbol(kept)
-            p.lda_zp(CLEANERR)
-            p.sta_zp(c.RESERR)
-
-        with c.check("clean.base") as k:
-            named(p, "P")
+    # Every name is tried, so one that will not go leaves no other.
+    with c.check("clean.files") as k:
+        for name in ("A", "B", "C"):
+            chmod(p, name, 0, AM_RDO)
+        p.stz_zp(CLEANERR)
+        for name in ("D4", "D", "A", "B", "C"):
+            named(p, name)
             path_op(p, OP_REMOVE)
             k.res()
+            kept = p.local("clean")
+            p.lda_zp(CLEANERR)
+            p.bne(kept)
+            p.lda_zp(c.RESERR)
+            p.cmp_imm(ERRNO["ENOENT"])
+            p.beq(kept)
+            p.sta_zp(CLEANERR)
+            p.symbol(kept)
+        p.lda_zp(CLEANERR)
+        p.sta_zp(c.RESERR)
 
-        with c.check("clean.gone", ERR("ENOENT")) as k:
-            named(p, "P")
-            stat(p)
-            k.res()
-            p.call(OP_DROP_XSTACK)
+    with c.check("clean.base") as k:
+        named(p, "P")
+        path_op(p, OP_REMOVE)
+        k.res()
+
+    with c.check("clean.gone", ERR("ENOENT")) as k:
+        named(p, "P")
+        stat(p)
+        k.res()
+        p.call(OP_DROP_XSTACK)
 
     with c.check("clean.cwd") as k:
         getcwd(p, CWDT)

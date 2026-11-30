@@ -603,6 +603,11 @@ bool std_exec_path_refused(const char *path)
     return i >= 0 && std_driver_table[i].refuses_exec;
 }
 
+bool std_exec_cwd_refused(void)
+{
+    return std_driver_table[std_cur].refuses_exec;
+}
+
 /* fildes2 is in A and fildes on the xstack, the last argument in A as for
  * every call. An open fildes2 is closed first, and as POSIX has it, an error
  * of that close is not reported. */

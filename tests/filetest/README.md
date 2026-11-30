@@ -34,7 +34,7 @@ and put back; on any other drive it is only read.
 
 Every line it prints starts with `FILETEST`:
 
-    FILETEST BEGIN 1 target=SAVE: drive=SAVE: cwd=FS:/home/me base=tree
+    FILETEST BEGIN 2 target=SAVE: drive=SAVE: cwd=FS:/home/me
     FILETEST open.creat PASS
     FILETEST open.writers FAIL got=ok want=EBUSY
     FILETEST setlabel.ok SKIP needs getlabel.ok
@@ -43,8 +43,7 @@ Every line it prints starts with `FILETEST`:
 A token after `got=` or `want=` is `ok`, `ok=<value>` (decimal, or hex
 for attribute bits and DOS dates), `ok=<lo>..<hi>`, an errno name, `e<n>`
 for an errno with no name, or `mismatch` when the data read back
-differs. A check skips when one it needs did not pass, or with `SKIP
-flat` when it is a drive op on a drive without folders.
+differs. A check skips when one it needs did not pass.
 
 The lines are also kept in xram from `$8000`, each followed by a NUL,
 for a machine whose console a test cannot read; `$FF00` is 0 while it
@@ -119,5 +118,4 @@ runner, a run is missing, or `emu` found names the ROM did not delete.
 A FAIL on a FatFs drive is a bug in the tree: fix it there. Add an entry
 to `expect.py` only for a difference the machine's filesystem cannot
 avoid, with the token the check prints and the reason, under the drive's
-kind in `KINDS` or the machine's own `checks`. Every drive in it has
-folders, so a run with `base=flat` is a problem.
+kind in `KINDS` or the machine's own `checks`.

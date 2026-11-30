@@ -781,17 +781,13 @@ class Checks:
     bytes of RAM. Each line goes to <fd> with WRITE_XSTACK. With <log>, a
     tuple (start, end, status) of xram addresses, each line is also kept in
     xram from start up to end, with a NUL after it, for a machine whose
-    console is out of reach. With <skip_flag>, a check made with drive=True
-    prints SKIP <skip_reason> when the byte there is not zero."""
+    console is out of reach."""
 
-    def __init__(self, p, prefix, zp, ram, fd=1, log=None,
-                 skip_flag=None, skip_reason="flat"):
+    def __init__(self, p, prefix, zp, ram, fd=1, log=None):
         self.p = p
         self.prefix = prefix
         self.fd = fd
         self.log = log
-        self.skip_flag = skip_flag
-        self.skip_reason = skip_reason
         self.PTR, self.DESC, self.RES = zp, zp + 2, zp + 4
         self.RESERR, self.BAD, self.NUM = zp + 8, zp + 9, zp + 10
         self.LINEN, self.PASSN, self.FAILN = zp + 14, zp + 15, zp + 16
@@ -802,7 +798,6 @@ class Checks:
         self.names = []
         self._descs = []
         self._needs = []
-        self._drive = False
         p.at_end(self._tables)
 
     # -- the routines, emitted once ----------------------------------------
@@ -992,17 +987,6 @@ class Checks:
         p.sty_zp(DESC + 1)
         for a in (self.BAD, self.RESERR, RES, RES + 1, RES + 2, RES + 3):
             p.stz_zp(a)
-        if self.skip_flag is not None:
-            p.ldy_imm(3)
-            p.lda_izy(DESC)
-            p.and_imm(1)
-            p.beq("chk_begin.needs")
-            p.lda_abs(self.skip_flag)
-            p.beq("chk_begin.needs")
-            p.jsr_abs("line_name")
-            self._text("SKIP " + self.skip_reason)
-            p.bra("chk_begin.skipped")
-        p.symbol("chk_begin.needs")
         p.ldy_imm(13)
         p.lda_izy(DESC)
         p.sta_zp(self.T0)
@@ -1028,7 +1012,6 @@ class Checks:
         p.lda_abx("names.hi")
         p.sta_zp(PTR + 1)
         p.jsr_abs("line_str")
-        p.symbol("chk_begin.skipped")
         p.jsr_abs("line_end")
         p.inc_zp(self.SKIPN)
         p.sec()
@@ -1077,8 +1060,6 @@ class Checks:
         p.symbol("chk_end")
         p.ldy_imm(3)
         p.lda_izy(DESC)
-        p.lsr_a()
-        p.and_imm(3)
         p.sta_zp(self.FMT)
         p.ldy_imm(4)
         p.lda_izy(DESC)
@@ -1212,10 +1193,10 @@ class Checks:
             p.symbol(f"names.{half.__name__}")
             for name in self.names:
                 p.byte(half(p.string(name)))
-        for desc, name, index, flags, want, needs in self._descs:
+        for desc, name, index, fmt, want, needs in self._descs:
             p.symbol(desc)
             p.word(p.string(name))
-            p.data([index, flags, want.kind])
+            p.data([index, fmt, want.kind])
             p.data((want.lo & 0xFFFFFFFF).to_bytes(4, "little"))
             p.data((want.hi & 0xFFFFFFFF).to_bytes(4, "little"))
             p.data([len(needs)] + needs)
@@ -1287,17 +1268,15 @@ class Checks:
         self.line_end()
 
     @contextmanager
-    def section(self, needs=(), drive=False):
-        """Checks that each need the checks <needs> to have passed, and with
-        <drive>, that SKIP when the skip flag is set."""
-        saved = self._needs, self._drive
+    def section(self, needs=()):
+        """Checks that each need the checks <needs> to have passed."""
+        saved = self._needs
         self._needs = list(needs)
-        self._drive = drive
         yield
-        self._needs, self._drive = saved
+        self._needs = saved
 
     @contextmanager
-    def check(self, name, want=OK, needs=(), drive=None, fmt="dec"):
+    def check(self, name, want=OK, needs=(), fmt="dec"):
         """Emits the check <name>; the body of the with statement makes its
         calls and takes the result with Check.res() or Check.step()."""
         p = self.p
@@ -1312,10 +1291,8 @@ class Checks:
             if need not in self.names[:-1]:
                 raise AsmError(f"{name} needs {need}, which is not before it")
             wanted.append(self.names.index(need))
-        drive = self._drive if drive is None else drive
-        flags = (1 if drive else 0) | FMT[fmt] << 1
         desc = f"chk.{index}"
-        self._descs.append((desc, name, index, flags, want, wanted))
+        self._descs.append((desc, name, index, FMT[fmt], want, wanted))
         p.ldx_imm(lo(desc))
         p.ldy_imm(hi(desc))
         p.jsr_abs("chk_begin")

@@ -325,9 +325,9 @@ static int16_t api_exec(const char *path)
 }
 
 /* No program runs from SAVE:. An exec with a SAVE: file open is refused
- * with EBUSY, which comes first, and one whose path routes to SAVE: with
- * EACCES, a relative one too while the working directory is there, even
- * when the host's own drive has a ROM by that name. The program that asked
+ * with EBUSY, which comes first, and one whose path is on SAVE: with
+ * EACCES. So is any exec while SAVE: is the current drive, even of the
+ * absolute path of a ROM on the host's own drive. The program that asked
  * keeps running with its arguments. A game player has no exec at all:
  * ENOSYS. */
 UTEST(save, no_program_runs_from_save)
@@ -357,11 +357,19 @@ UTEST(save, no_program_runs_from_save)
 
     char argv0[API_PATH_MAX + 1];
     snprintf(argv0, sizeof argv0, "%s", arg_index(0));
+    ASSERT_EQ(api_exec("SAVE:/next.rp6502"), -1);
+    ASSERT_EQ(ssys_errno(), api_platform_errno(refused));
     ASSERT_EQ(call_path(dir_api_chdir, "SAVE:/"), 0);
     ASSERT_EQ(api_exec("next.rp6502"), -1);
     ASSERT_EQ(ssys_errno(), api_platform_errno(refused));
-    ASSERT_EQ(api_exec("SAVE:/next.rp6502"), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(refused));
+    if (has_own)
+    {
+        char own[API_PATH_MAX + 1];
+        snprintf(own, sizeof own, "%s%s%s", was,
+                 was[strlen(was) - 1] == '/' ? "" : "/", "next.rp6502");
+        ASSERT_EQ(api_exec(own), -1);
+        ASSERT_EQ(ssys_errno(), api_platform_errno(refused));
+    }
     ASSERT_TRUE(sys_running());
     ASSERT_STREQ(arg_index(0), argv0);
     ASSERT_EQ(arg_index(1), NULL);

@@ -22,7 +22,8 @@
  *
  * argc < 0 keeps the argv that the outgoing program wrote before it stopped,
  * which is what an exec needs, and loads rom, which is that argv[0], made
- * absolute; EXEC (core/api/proc.c) has already refused one on SAVE:.
+ * absolute; EXEC (core/api/proc.c) has already refused one on SAVE:, and
+ * any while SAVE: was the current drive.
  * Returns false with the machine stopped, after printing the reason on the
  * console, when the argv does not fit, the load fails, or the program's .sav
  * cannot be mounted: rom_load writes records into RAM as it reads them, so
