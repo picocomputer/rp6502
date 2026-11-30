@@ -94,6 +94,14 @@ SECTIONS
     ASSERT(SIZEOF(.font16) == 8192, "font16 is not on its memory")
     ASSERT(SIZEOF(.font8) == 4096, "font8 is not on its memory")
 
+    /* What a start of the firmware keeps: crt0.S clears .bss and leaves
+     * this, which only a variable placed in a .noinit section is in, such
+     * as the Pocket's debug console, host/pocket/sw/link.c. */
+    .noinit (NOLOAD) : {
+        *(.noinit .noinit.*)
+        . = ALIGN(4);
+    } > RAM
+
     /* The thread-local variables, which are picolibc's errno. A
      * thread-local section takes no room of its own, so .bss leaves room
      * for it at __tls, where crt0.S points tp. */

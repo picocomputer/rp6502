@@ -20,8 +20,8 @@ started it, not for the person at the Pocket, who sees nothing of them:
    nothing on the Pocket shows that the card was written, so the agent's
    message is the only way the person learns it.
 4. The person leaves USB mode and does what NEXT says, and again need not
-   say so. The agent watches the link (pocketlink.py), not the card, to
-   see the firmware come up.
+   say so. The agent watches the link (src/core/dcon.py -d pocket serve),
+   not the card, to see the firmware come up.
 
 pocketcard.py mount and pocketcard.py umount mount the card at MOUNT for
 looking at it, and unmount it again.

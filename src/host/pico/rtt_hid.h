@@ -39,7 +39,7 @@
  * and another report. rtt_hid.c lays the structure out, and RttHid in
  * src/core/build.py is the debugger's side.
  *
- * It needs nothing of rtt.h, the console on a debug probe. Without
+ * It needs nothing of the debug console, core/com/dcon.h. Without
  * RP6502_RTT_HID none of it is built and its row of the driver list is
  * empty. */
 

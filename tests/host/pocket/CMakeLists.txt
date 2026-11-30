@@ -50,8 +50,19 @@ rp6502_add_module_test(psst
 rp6502_add_module_test(plink
     TOP pocket_link
     RTL ${RP6502_POCKET_CORE}/pocket_link.sv
-    SOURCES test_plink.cpp ${RP6502_SRC}/host/pocket/sw/link_frame.c
-    INCLUDES ${RP6502_SRC}/host/pocket/sw
+    SOURCES test_plink.cpp ${RP6502_SRC}/core/com/link_frame.c
+    TIMEOUT 120)
+
+# The debug console's proxy, core/com/dcon_link.c, on the link port, with
+# rings small enough to wrap.
+rp6502_add_module_test(pdcon
+    TOP pocket_link
+    RTL ${RP6502_POCKET_CORE}/pocket_link.sv
+    SOURCES test_pdcon.cpp ${RP6502_SRC}/core/com/dcon.c
+        ${RP6502_SRC}/core/com/dcon_link.c ${RP6502_SRC}/core/com/link_frame.c
+    INCLUDES ${RP6502_SRC}/host/sokol
+    DEFS RP6502_CONSOLE_DEBUG=1 RP6502_CONSOLE_DEBUG_OUT=64
+        RP6502_CONSOLE_DEBUG_IN=16
     TIMEOUT 120)
 
 rp6502_add_module_test(pvideo

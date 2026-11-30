@@ -1,37 +1,43 @@
-# pocketlink
+# The Pocket's debug link
 
-The computer's end of the Pocket's debug link: the console of a firmware
-built with `RP6502_LINK_CONSOLE`, over the Analogue Pocket nanoloop USB
-cable. The Pocket's README, `src/host/pocket/README.md`, says how to build
-that firmware and plug the cable in.
+The computer's end of the Pocket's debug link: the debug console of a
+firmware built with `RP6502_CONSOLE_DEBUG`, over the Analogue Pocket
+nanoloop USB cable, is `src/core/dcon.py -d pocket`, the same tool that
+reaches a Pico's through a probe. This folder has the rest of the bench:
+`apfmon.py`, the APF file monitor's end, and `pocketcard.py`, which writes
+the card. The Pocket's README, `src/host/pocket/README.md`, says how to
+build the firmware and plug the cable in.
 
 It needs Linux, Python 3 and nothing else. It opens the cable's ALSA raw
 MIDI device, `/dev/snd/midiC<n>D0`, which it finds by the card name
-`Analogue Pocket nanoloop USB` in `/proc/asound/cards`; `--device` names
-another. The user needs to be in the `audio` group, and the kernel needs
-`snd-usb-audio`. Under WSL the cable comes through `usbipd attach`.
+`Analogue Pocket nanoloop USB` in `/proc/asound/cards`; `-d pocket:PATH`
+names another. The user needs to be in the `audio` group, and the kernel
+needs `snd-usb-audio`. Under WSL the cable comes through `usbipd attach`.
 
 ## Commands
 
-```
-pocketlink.py probe
-```
-
-Runs 400 exchanges of nothing and reports the rate and what came back.
-With the cable on the computer alone, or on a Pocket that is not running a
-link firmware, only fill bytes come back. With a link firmware running,
-the console's bytes do once it prints something.
+From the top of the tree:
 
 ```
-pocketlink.py            # or: pocketlink.py term
+python3 src/core/dcon.py -d pocket measure
+```
+
+Runs 400 exchanges and reports the rate and what came back on each
+channel. With the cable on the computer alone, or on a Pocket whose
+firmware has no debug console, only fill bytes come back. With one, the
+status lines on channel 3 do at once.
+
+```
+python3 src/core/dcon.py -d pocket            # or: ... term
 ```
 
 An interactive terminal: keystrokes go to the console as the UART's, and
 the console's output is printed as it comes, escape sequences and all.
-Ctrl-] quits.
+Ctrl-] then `q` quits, `p` paces or unpaces, `b` breaks and `r` starts the
+firmware again.
 
 ```
-pocketlink.py run --send 'help' --expect 'ok' --wait 2 --log console.txt
+python3 src/core/dcon.py -d pocket --paced run --reset --expect 'done' --log console.txt
 ```
 
 A script for an agent or a test: the steps run in the order given.
@@ -40,38 +46,48 @@ A script for an agent or a test: the steps run in the order given.
 | --- | --- |
 | `--send LINE` | types LINE and Enter |
 | `--type TEXT` | types TEXT, with Python escapes: `\x03` is Ctrl-C |
+| `--break` | asks for a break, which ends the program |
+| `--reset` | starts the firmware again; with `--paced`, the start is captured whole |
 | `--expect REGEX` | waits for the console to print a match after the last match, up to `--timeout` seconds (10) |
-| `--wait SECONDS` | keeps the link going that long |
+| `--wait SECONDS` | reads the console that long |
 
 The console is echoed to stdout unless `--quiet`, and appended to
 `--log FILE`. It exits 0 when every step is done, 1 when an `--expect`
 timed out, and 2 when the cable could not be used or went away.
 
-The link is clocked only while a `pocketlink.py` runs. The firmware
-drops what the console prints while nothing clocks the link, so on its
-own a `run` sees only what is printed during its steps: a `--send` with
-no `--expect` or `--wait` after it loses the command's output, and so
-does a second `run` for it.
+**Paced or not.** Unpaced, the default, the firmware never waits for the
+link: what the console prints faster than the link takes it, about 2 KB/s,
+is dropped and counted once the output ring is full, 256 bytes unless
+the build says otherwise, and the tool says
+how many bytes it lost. With `--paced` the firmware's output waits for the
+link instead, so a capture has no gaps and the Pocket runs at the link's
+speed while it prints. A paced tool that stops clocking the link for a
+second is let go, as `src/core/com/dcon.h` says, so a tool that dies holds
+the Pocket up once, for a second; a tool that comes back hears it was let
+go and asks again.
+
+**The start.** `--reset`, and `r` in a terminal, start the firmware again
+from its first instruction, and the staged ROM with it. The block is kept
+through the start, so a paced tool captures it from its first byte. The
+fabric is not reset: the firmware's start sets it up again as it does at
+power-on. The Pocket's own reset, from its menu, keeps the block too.
 
 ```
-pocketlink.py serve --log console.txt &
+python3 src/core/dcon.py -d pocket --paced serve --log console.txt &
 ```
 
-Keeps the link clocked until it is stopped (Ctrl-C or SIGINT), appends
-everything the console prints to `--log`, and echoes it to stdout unless
-`--quiet`. While it runs, `run` and `term` go through it instead of the
-cable, at the Unix socket `--socket PATH` (default
-`$XDG_RUNTIME_DIR/pocketlink.sock`): what they type is typed, and they
-see what the console prints while they are connected. Nothing the
-console prints is lost between commands; what came while no `run` was
-connected is in the log. An agent starts one `serve` for a session and
-uses `run` for each step. `--debug FILE` belongs to `serve` then, and
-`probe` needs the cable to itself, so it is run without a `serve`.
-
-Every command takes `--debug FILE`, given before the command, which
-appends channel 1, the developer's own debug output (`LINK_DEBUG` and
-`LINK_DEBUGF` in `src/host/pocket/sw/link.h`). Without it channel 1 is
-dropped.
+Holds the cable until it is stopped (Ctrl-C or SIGINT), keeps the link
+clocked, appends everything the console prints to `--log`, and echoes it
+to stdout unless `--quiet`. While it runs, `run` and `term` go through it
+instead of the cable, at the Unix socket `--socket PATH` (default
+`$XDG_RUNTIME_DIR/dcon-pocket.sock`): what they type is typed, and they
+see what the console prints while they are connected. Their `--break`,
+`--reset` and pacing go through a second socket beside it,
+`dcon-pocket-ctl.sock`, and pacing asked for there stays the serve's after
+the client goes. Nothing the console prints is lost between commands
+while the serve is paced; what came while no `run` was connected is in the
+log. An agent starts one `serve` for a session and uses `run` for each
+step. `measure` needs the cable to itself, so it is run without a `serve`.
 
 ## How it talks to the cable
 
@@ -92,7 +108,7 @@ each way with four bytes a message.
 A data byte goes as its low seven bits, and bit `6 - i` of msb holds bit 7
 of byte i. A reply's n' is 4 for four bytes but 2 for one, so the tool
 takes the bytes between msb and chk. chk has always been the XOR of every
-byte before it, low seven bits; `probe` counts replies where it is not.
+byte before it, low seven bits; `measure` counts replies where it is not.
 The cable's acknowledgement of the binary mode command has the shape of
 a reply with seq 0 and n' 3, and is not taken for one. The bytes of an
 exchange leave the tool's queue when the cable answers it. A reply that
@@ -103,13 +119,17 @@ are real bytes from the Pocket, late or not, and are all decoded. Only
 when the first reply was lost rather than late do the computer's bytes
 reach the Pocket twice.
 
-`--one` exchanges one byte a message, and `--reverse` puts the four bytes
-of a message on the wire last first, for a cable that turns out to send
-them that way.
+`dcon.py --one` exchanges one byte a message, and `--reverse` puts the
+four bytes of a message on the wire last first, for a cable that turns out
+to send them that way.
 
-The bytes are framed as `src/host/pocket/sw/link_frame.h` says: fill
-bytes, an escape, and channels, 0 the console, 1 the debug output and 2
-the APF file monitor.
+The bytes are framed as `src/core/com/link_frame.h` says: fill
+bytes, an escape, and channels, 0 the console, 2 the APF file monitor and
+3 the debug console's control lines, which `src/core/com/dcon_link.h`
+gives. Typed bytes go no faster than the status lines' credit, the room
+in the firmware's input ring, so the firmware takes every byte
+the port brings at once, and a flood of typing never holds the file
+monitor's lines up.
 
 ## The APF file monitor
 
@@ -120,7 +140,7 @@ through the bitstream's `pocket_file`, and says what came back and how
 long it took. The firmware's side is `src/host/pocket/sw/link_apf.c`.
 
 ```
-pocketlink.py serve --log console.txt &     # optional, but keeps the link clocked
+dcon.py -d pocket serve --log console.txt &  # optional, but keeps the link clocked
 apfmon.py                                    # a prompt: apf> open 2 /Saves/rp6502/common/x.sav 3 16384
 apfmon.py --cmd 'getfile 2' --cmd 'table' --json
 ```
@@ -133,9 +153,9 @@ m.write(2, 0, 512, seed=1)
 m.read(2, 0, 512, seed=1)["match"]                  # 1
 ```
 
-With a `serve` running, `apfmon.py` goes through its second socket,
-`pocketlink-apf.sock` beside `pocketlink.sock` (`--socket` names the
-first); without one it takes the cable itself. `Monitor` methods return
+With a `serve` running, `apfmon.py` goes through its APF socket,
+`dcon-pocket-apf.sock` beside `dcon-pocket.sock` (`--socket` names the
+latter); without one it takes the cable itself. `Monitor` methods return
 the answer as a dict: `ok`, `op`, every `key=value` with numbers as ints,
 `name` as bytes, `head` as bytes, `pairs` as a list of (slot, size); an
 `err` answer has `ok` False and `error`. `apfmon.pattern(seed, pos)` is
@@ -184,8 +204,8 @@ The fields:
   status was collected, in microseconds of the bitstream's uptime clock.
   The status is collected by the main loop or by a program's blocking
   file call waiting for the bridge, so `us` is an upper bound, late by
-  at most one pass of the main loop (longer while console output waits
-  on the link). `wait_us` is how long it waited first for a running
+  at most one pass of the main loop (longer while paced console output
+  waits on the link). `wait_us` is how long it waited first for a running
   program's file command to finish, at main-loop resolution.
 - An open answered 7 is followed at once by plain opens, flags 0 and
   size 0, of the same PATH on POLLSLOT (the same slot when left out),
@@ -209,10 +229,10 @@ host is still working, and the poll that follows keeps it busy for up to
 host and fail with EIO. Run open and poll experiments with a
 program that is not using its files.
 
-**What the link needs.** Channel 2 is read when the console reads its
-wire, so a console whose input is full, a program not reading a flood of
-typed keys, holds the monitor's lines too. Its answers wait for the link
-like the console's.
+**What the link needs.** The firmware takes the monitor's lines as they
+come, whatever the console does, and its answers go ahead of the
+console's output. A line is taken only once the last answer has gone, so
+a tool that stops clocking the link holds the monitor's next command.
 
 ## The bench loop
 
@@ -233,8 +253,8 @@ is whoever drives the computer; the person holds the Pocket.
    the Pocket's screen shows that the card was written.
 4. The person leaves USB mode, plugs the cable in after the core is
    running, and starts the ROM. Again they need not say so.
-5. The agent already has `pocketlink.py serve --log FILE` (or a
-   `run --expect` with a long `--timeout`) clocking the link, so the
+5. The agent already has `dcon.py -d pocket --paced serve --log FILE`
+   (or a `run --expect` with a long `--timeout`) clocking the link, so the
    console turns up as soon as the firmware runs. Whether the card is
    still mounted says nothing about whether the Pocket left USB mode, so
    the agent watches the link, not the card.

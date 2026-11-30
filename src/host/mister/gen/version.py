@@ -18,8 +18,18 @@
 # SS_BASE and SS_SLOT are the savestates' four slots in the DDR3, which
 # CONF_STR gives Main as SS<base>:<size> (SS_CONF) and Main mirrors to
 # their files: slot n, of SS_SLOT bytes, at SS_BASE + n * SS_SLOT.
-# mister_core reaches no DDR3 outside them, and the firmware's savestate,
-# with the slot's 8-byte header, must fit in one, which its save checks.
+# The firmware's savestate, with the slot's 8-byte header, must fit in
+# one, which its save checks.
+#
+# DCON_BASE and DCON_MAX are the debug console's place in the DDR3, which
+# the soft CPU reaches through the host window's window 6 (sw/bridge.h),
+# DCON_MAX bytes from DCON_BASE, and src/core/dcon_remote.py maps on
+# MiSTer's Linux: the block of src/core/com/dcon.h, at its start, in a
+# firmware built with RP6502_CONSOLE_DEBUG. It is clear of the savestate
+# slots, which Main zeroes at each Load ROM, and of what Linux and Main
+# use, so it is kept through a reload of the core, and a tool that asks
+# for pacing and reloads the core captures its start. mister_core reaches
+# no DDR3 but the slots and this.
 #
 # TZ_CONF is the OSD's time zone, CONF_STR entries on the Settings page,
 # P1, from core/def/tz.def: a Region, O at TZ_REGION_BITS, whose first
@@ -65,11 +75,18 @@ import build
 fpga = build.load_module(build.ROOT / "src/host/fpga/gen/version.py",
                          "fpga_version")
 
-HOST_VERSION = 6
+HOST_VERSION = 7
 REG_VERSION = fpga.reg_version(fpga.MISTER, HOST_VERSION)
 SS_BASE = 0x3E000000
 SS_SLOT = 0x80000
 SS_CONF = f"SS{SS_BASE:08X}:{SS_SLOT:X}"
+DCON_BASE = 0x3F000000
+DCON_MAX = 0x10000
+if not (DCON_BASE >= SS_BASE + 4 * SS_SLOT and DCON_BASE % DCON_MAX == 0
+        and DCON_BASE + DCON_MAX <= 0x40000000):
+    raise SystemExit("version.py: the debug console's place in the DDR3 "
+                     "must be aligned to its size, past the savestate "
+                     "slots and in the DDR3's 1 GB")
 
 TZ_DEF = "src/core/def/tz.def"
 TZ_PAGE = "P1"
@@ -217,6 +234,8 @@ def emit_h(path):
         f.write(f"#define MISTER_REG_VERSION {REG_VERSION:#x}\n")
         f.write(f"#define MISTER_SS_BASE {SS_BASE:#x}u\n")
         f.write(f"#define MISTER_SS_SLOT {SS_SLOT:#x}u\n")
+        f.write(f"#define MISTER_DCON_BASE {DCON_BASE:#x}u\n")
+        f.write(f"#define MISTER_DCON_MAX {DCON_MAX:#x}u\n")
         for name, bits in (("REGION", TZ_REGION_BITS), ("CITY", TZ_CITY_BITS)):
             f.write(f"#define MISTER_TZ_{name}_SHIFT {bits[1]}\n")
             f.write(f"#define MISTER_TZ_{name}_MASK "
@@ -238,6 +257,8 @@ def emit_sv(path):
         f.write(f"localparam logic [31:0] REG_VERSION = 32'd{REG_VERSION};\n")
         f.write(f"localparam logic [31:0] SS_BASE = 32'h{SS_BASE:08X};\n")
         f.write(f"localparam logic [31:0] SS_SLOT = 32'h{SS_SLOT:08X};\n")
+        f.write(f"localparam logic [31:0] DCON_BASE = 32'h{DCON_BASE:08X};\n")
+        f.write(f"localparam logic [31:0] DCON_MAX = 32'h{DCON_MAX:08X};\n")
         f.write(f"localparam SS_CONF = \"{SS_CONF}\";\n")
         # A literal a value, as CONF_STRs are written, so no one string
         # nears what a Verilog tool need hold.

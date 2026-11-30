@@ -10,6 +10,18 @@ rp6502_add_module_test(mvideo SPLIT
     ARGS ${MISTER_TB}/mvideo.vlt
     TIMEOUT 300)
 
+# mister_ddr, the DDR3's port, against a model of the Avalon slave: window
+# 6's reads and writes with their byte enables and stalls, and window 5's
+# savestate words while window 6 is busy, which the arbiter keeps whole and
+# in order.
+rp6502_add_module_test(mddr
+    TOP mister_ddr
+    RTL ${RP6502_ASSETS}/mister_version_pkg.sv
+        ${RP6502_MISTER_CORE}/mister_ddr.sv
+    INCLUDES ${RP6502_GEN}
+    DEPENDS rp6502_gen_c
+    TIMEOUT 120)
+
 # sw/hps.c into the real HID drivers, as tests/host/pocket's apf test has
 # apf.c, with the MiSTer's machine.h.
 include(${RP6502_ROOT}/tests/host/fpga/hid.cmake)
@@ -61,8 +73,11 @@ endif()
 # it, and its savestate slots in the DDR3 as tb_mainss.h serves them. The
 # bench lays fresh volumes down from SAVE:'s template, so it links
 # sav_template.c with the MiSTer's machine.h and FatFs settings, in
-# tb_savvol.c. How the snapshots work is in tests/bench/tb_snap.h.
+# tb_savvol.c. How the snapshots work is in tests/bench/tb_snap.h. The
+# debug console's cases boot the same firmware built with it,
+# sw_bin_mister_dcon, and play the tool's part on its block in the DDR3.
 if(RP6502_SOFT_CPU)
+    rp6502_mister_sw(mister_dcon CONSOLE_DEBUG)
     include(${RP6502_SRC}/host/mister/fatfs.cmake)
     set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
     rp6502_add_machine_test(mister FIRMWARE HOST mister SPLIT SAVABLE
@@ -72,6 +87,7 @@ if(RP6502_SOFT_CPU)
             ${RP6502_FPGA_RTL}
             ${RP6502_MISTER_CORE}/mister_uart.sv
             ${RP6502_MISTER_CORE}/mister_video.sv
+            ${RP6502_MISTER_CORE}/mister_ddr.sv
             ${RP6502_MISTER_CORE}/mister_core.sv
             ${RP6502_FPGA_TB}/sdram_model.sv
             ${MISTER_TB}/tb_hps.sv ${MISTER_TB}/tb_mister.sv
@@ -80,9 +96,10 @@ if(RP6502_SOFT_CPU)
             SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
             FILETEST_ROM="${FILETEST_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
             SLEEPHELD_ROM="${SLEEPHELD_ROM}"
+            SW_BIN_DCON="${SW_BIN_MISTER_DCON}"
             ${RP6502_MISTER_FATFS_DEFINITIONS}
         DEPENDS argv_roms savgrow_roms filetest_roms sleepfile_roms
-            rp6502_gen_c
+            rp6502_gen_c sw_bin_mister_dcon
         TIMEOUT 1200)
 
     # What filetest.rp6502 printed in mister.the_whole_drive_conforms,

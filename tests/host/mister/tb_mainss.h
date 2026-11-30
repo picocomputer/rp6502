@@ -22,11 +22,14 @@
  *   them, its old contents gone. Main tells the core nothing.
  * The file system the files are on is files, by name. The port is sys_top's
  * DDRAM, an Avalon slave on the HPS's bridge, a 64-bit word at each
- * address of the physical byte address over 8: it holds each request
- * WAIT clocks with waitrequest, and answers a read READ_LAG clocks after
- * it takes it, with readdatavalid. The tests run Main's poll every POLL
- * clocks, far more often than Main does, which changes nothing the core
- * can see but the pace. */
+ * address of the physical byte address over 8, with a byte enable for
+ * each of its bytes: it holds each request WAIT clocks with waitrequest,
+ * and answers a read READ_LAG clocks after it takes it, with
+ * readdatavalid. The tests run Main's poll every POLL clocks, far more
+ * often than Main does, which changes nothing the core can see but the
+ * pace. The DDR3 the core reaches beside the slots is the debug
+ * console's, DCON_MAX bytes at DCON_BASE, which a tool on MiSTer's Linux
+ * reads and writes as the test does dcon. */
 
 #ifndef _TESTS_HOST_MISTER_TB_MAINSS_H_
 #define _TESTS_HOST_MISTER_TB_MAINSS_H_
@@ -49,6 +52,8 @@ struct tb_mainss
     static constexpr int WAIT = 2;
     static constexpr int READ_LAG = 5;
     static constexpr long POLL = 200000;
+    static constexpr uint32_t DCON_BASE = MISTER_DCON_BASE;
+    static constexpr uint32_t DCON_MAX = MISTER_DCON_MAX;
 
     /* The slots, and what Main last saw of each one's counter. The rom is
      * empty until the first Load ROM, before which Main does nothing. */
@@ -56,6 +61,9 @@ struct tb_mainss
     std::vector<uint32_t> seen = std::vector<uint32_t>(SLOTS, 0);
     std::string rom;
     long poll_in = POLL;
+
+    /* The debug console's block, which no Load ROM touches. */
+    std::vector<uint8_t> dcon = std::vector<uint8_t>(DCON_MAX, 0);
 
     /* savestates/RP6502/ on the card. */
     std::vector<std::string> names;
@@ -70,6 +78,8 @@ struct tb_mainss
     long written = 0;    /* files Main wrote */
     long outside = 0;    /* requests at an address outside the slots */
     long reads = 0, writes = 0;
+    long dcon_reads = 0, dcon_writes = 0;
+    long partial = 0;    /* slot writes not of every byte */
 
     template <typename S> void io(S &s)
     {
@@ -77,6 +87,7 @@ struct tb_mainss
         tb_snap_io(s, seen);
         tb_snap_io(s, rom);
         tb_snap_io(s, poll_in);
+        tb_snap_io(s, dcon);
         tb_snap_io(s, names);
         tb_snap_io(s, files);
         tb_snap_io(s, waited);
@@ -86,6 +97,9 @@ struct tb_mainss
         tb_snap_io(s, outside);
         tb_snap_io(s, reads);
         tb_snap_io(s, writes);
+        tb_snap_io(s, dcon_reads);
+        tb_snap_io(s, dcon_writes);
+        tb_snap_io(s, partial);
     }
 
     /* The file of that name, or null. */
@@ -170,9 +184,10 @@ struct tb_mainss
 
     /* The port's inputs for the next clock, from the core's outputs now:
      * a request is held WAIT clocks and taken on the clock waitrequest is
-     * low, and a read's word comes READ_LAG clocks after. */
-    void step(uint32_t addr, uint64_t din, bool rd, bool we, bool &busy,
-              uint64_t &dout, bool &ready)
+     * low, and a read's word comes READ_LAG clocks after. A write writes
+     * the bytes be names. */
+    void step(uint32_t addr, uint64_t din, uint8_t be, bool rd, bool we,
+              bool &busy, uint64_t &dout, bool &ready)
     {
         ready = false;
         if (lag > 0 && --lag == 0)
@@ -192,21 +207,47 @@ struct tb_mainss
         waited = 0;
         uint64_t at = (uint64_t)addr - BASE / 8;
         bool in = at < (uint64_t)SLOTS * WORDS;
-        if (!in)
+        uint64_t dat = (uint64_t)addr - DCON_BASE / 8;
+        bool in_dcon = dat < DCON_MAX / 8;
+        if (!in && !in_dcon)
             outside++;
+        uint8_t *word = in ? (uint8_t *)&mem[at]
+                        : in_dcon ? &dcon[dat * 8]
+                                  : nullptr;
         if (we)
         {
-            writes++;
-            if (in)
-                mem[at] = din;
+            if (in_dcon)
+                dcon_writes++;
+            else
+                writes++;
+            if (in && be != 0xFF)
+                partial++;
+            for (int i = 0; word && i < 8; i++)
+                if (be >> i & 1)
+                    word[i] = (uint8_t)(din >> (8 * i));
         }
         else
         {
-            reads++;
-            answer = in ? mem[at] : 0;
+            if (in_dcon)
+                dcon_reads++;
+            else
+                reads++;
+            answer = 0;
+            for (int i = 0; word && i < 8; i++)
+                answer |= (uint64_t)word[i] << (8 * i);
             lag = READ_LAG;
         }
     }
+
+    /* A word of the debug console's block, as the tool reads and writes
+     * it. */
+    uint32_t dcon_word(uint32_t off) const
+    {
+        uint32_t v;
+        memcpy(&v, &dcon[off], 4);
+        return v;
+    }
+    void dcon_set(uint32_t off, uint32_t v) { memcpy(&dcon[off], &v, 4); }
 };
 
 #endif /* _TESTS_HOST_MISTER_TB_MAINSS_H_ */

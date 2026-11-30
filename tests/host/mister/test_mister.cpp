@@ -129,6 +129,17 @@ struct Bench
     uint8_t info = 0;
     long infos = 0;
 
+    /* The tool on MiSTer's Linux, on the debug console's block in the
+     * DDR3 (src/core/dcon_remote.py): while on, it polls every poll_every
+     * clocks, taking up to take_max bytes of the output ring into out and
+     * putting what waits in typing into the input ring. */
+    bool tool_on = false;
+    long poll_every = 5000, poll_in = 0;
+    uint32_t take_max = UINT32_MAX;
+    std::string out;
+    size_t out_from = 0; /* where in said out starts */
+    std::string typing;
+
     template <typename S> void io(S &s)
     {
         tb_snap_io(s, s_next);
@@ -165,6 +176,13 @@ struct Bench
         tb_snap_io(s, info_q);
         tb_snap_io(s, info);
         tb_snap_io(s, infos);
+        tb_snap_io(s, tool_on);
+        tb_snap_io(s, poll_every);
+        tb_snap_io(s, poll_in);
+        tb_snap_io(s, take_max);
+        tb_snap_io(s, out);
+        tb_snap_io(s, out_from);
+        tb_snap_io(s, typing);
     }
 };
 static Bench tb;
@@ -401,12 +419,89 @@ static void ddr_step()
     bool busy, ready;
     uint64_t dout = dut->ddr_dout;
     tb.ss.step(dut->tb_mister_ddr_addr, dut->tb_mister_ddr_din,
+               dut->tb_mister_ddr_be,
                dut->tb_mister_ddr_rd, dut->tb_mister_ddr_we, busy, dout,
                ready);
     dut->ddr_busy = busy;
     dut->ddr_dout = dout;
     dut->ddr_dout_ready = ready;
     tb.ss.poll();
+}
+
+/* core/com/dcon.h's block: its header's words, the tool's own marked. */
+#define DC_VERSION 16u
+#define DC_BOOT 20u
+#define DC_OUT_OFF 24u
+#define DC_OUT_SIZE 28u
+#define DC_IN_OFF 32u
+#define DC_IN_SIZE 36u
+#define DC_OUT_WR 40u
+#define DC_OUT_RD 44u  /* tool */
+#define DC_IN_WR 48u   /* tool */
+#define DC_IN_RD 52u
+#define DC_DROPPED 56u
+#define DC_PACE 60u    /* tool */
+#define DC_RELEASED 64u
+#define DC_BRK 68u     /* tool */
+#define DC_BRK_SEEN 72u
+
+static uint32_t dc(uint32_t off)
+{
+    return tb.ss.dcon_word(off);
+}
+
+/* The block is whole: its id and version. */
+static bool dc_found()
+{
+    return memcmp(tb.ss.dcon.data(), "RP6502 DCON\0\0\0\0\0", 16) == 0 &&
+           dc(DC_VERSION) == 1;
+}
+
+/* One poll of the tool, as dcon_remote.py makes it. */
+static void tool_poll()
+{
+    if (!dc_found())
+        return;
+    const uint32_t os = dc(DC_OUT_SIZE), wr = dc(DC_OUT_WR);
+    uint32_t rd = dc(DC_OUT_RD);
+    const uint8_t *ring = &tb.ss.dcon[dc(DC_OUT_OFF)];
+    for (uint32_t n = 0; rd != wr && n < tb.take_max; n++)
+    {
+        tb.out.push_back((char)ring[rd]);
+        rd = (rd + 1) % os;
+    }
+    tb.ss.dcon_set(DC_OUT_RD, rd);
+    const uint32_t is = dc(DC_IN_SIZE), ir = dc(DC_IN_RD);
+    uint32_t iw = dc(DC_IN_WR);
+    size_t n = 0;
+    while (n < tb.typing.size() && (iw + 1) % is != ir)
+    {
+        tb.ss.dcon[dc(DC_IN_OFF) + iw] = (uint8_t)tb.typing[n++];
+        iw = (iw + 1) % is;
+    }
+    tb.typing.erase(0, n);
+    tb.ss.dcon_set(DC_IN_WR, iw);
+}
+
+static void tool_step()
+{
+    if (tb.tool_on && --tb.poll_in <= 0)
+    {
+        tb.poll_in = tb.poll_every;
+        tool_poll();
+    }
+}
+
+/* The tool asks for pacing, or gives it up: the count one more, bit 0
+ * on or off. */
+static void tool_pace(bool on)
+{
+    tb.ss.dcon_set(DC_PACE, ((dc(DC_PACE) >> 1) + 1) << 1 | (on ? 1u : 0u));
+}
+
+static bool tool_paced()
+{
+    return (dc(DC_PACE) & 1) && dc(DC_PACE) != dc(DC_RELEASED);
 }
 
 static void info_step()
@@ -449,6 +544,7 @@ static void tick()
         tb.sys++;
         line_step();
         info_step();
+        tool_step();
     }
     if (a2edge)
     {
@@ -538,8 +634,13 @@ static bool arm_run(long limit)
     return limit > 0;
 }
 
-static void power_on(int lat)
+/* The firmware the bench boots: the release's, or with the debug console,
+ * sw_bin_mister_dcon. */
+static const char *sw_bin = SW_BIN;
+
+static void power_on(int lat, const char *fw = SW_BIN)
 {
+    sw_bin = fw;
     tb = Bench{};
     tb.lat = lat;
     if (dut)
@@ -601,10 +702,11 @@ static void send_rtc()
                      | (~dut->timestamp & (1ull << 32));
 }
 
+
 static std::vector<uint8_t> boot_rom()
 {
     std::vector<uint8_t> fw;
-    tb_stage_load(SW_BIN, fw);
+    tb_stage_load(sw_bin, fw);
     return fw;
 }
 
@@ -768,11 +870,12 @@ static void core_start(int *utest_result, const std::vector<uint8_t> &fw,
 }
 
 /* Boots from power on with boot.rom at an ARM latency, to the terminal. */
-static void boot(int *utest_result, int lat)
+static void boot(int *utest_result, int lat, const char *path = SW_BIN)
 {
+    sw_bin = path;
     std::vector<uint8_t> fw = boot_rom();
     ASSERT_GT(fw.size(), (size_t)0x10000);
-    power_on(lat);
+    power_on(lat, path);
     ASSERT_FALSE(sdram_holds(fw));
     /* Main starts at once: the first word waits for the controller. */
     ASSERT_FALSE((bool)dut->rootp->tb_mister__DOT__core__DOT__sdram_ready);
@@ -788,9 +891,11 @@ static void boot(int *utest_result, int lat)
 
 /* The machine booted at latency 0 and settled with Main's clock at
  * clock, or the snapshot of it. */
-static bool booted(int *utest_result, const MainClock &clock = MAIN_CLOCK)
+static bool booted(int *utest_result, const MainClock &clock = MAIN_CLOCK,
+                   const char *fw = SW_BIN)
 {
     main_clock = clock;
+    sw_bin = fw;
     tb_snap_key k;
     tb_snap_io(k, boot_rom());
     tb_snap_io(k, clock);
@@ -807,7 +912,7 @@ static bool booted(int *utest_result, const MainClock &clock = MAIN_CLOCK)
         dut = tb_snap_make<Vtb_mister>(v, tb);
         return true;
     }
-    boot(utest_result, 0);
+    boot(utest_result, 0, fw);
     if (*utest_result)
         return false;
     tb_snap_write(path, tb_snap_take(*dut, tb));
@@ -2202,6 +2307,237 @@ UTEST(mister, plain_f1_reaches_the_program)
     ASSERT_FALSE(key_bit(0x3A));
     ASSERT_EQ(tb.infos, 1L);
     ASSERT_FALSE(sixty_five_held());
+}
+
+/* The debug console (core/com/dcon.h), in sw_bin_mister_dcon: its block
+ * in the DDR3 at DCON_BASE, which the firmware reaches through window 6
+ * and the test reads and writes as the tool on MiSTer's Linux does, as
+ * tool_poll has it. The block is made at the firmware's start, with the
+ * rings the build gives it, and it hears what the UART is sent: the
+ * title screen, byte for byte, read by a tool that polls from power on.
+ * What the tool types the firmware takes. */
+UTEST(mister, the_debug_console_is_in_the_ddr3)
+{
+    std::vector<uint8_t> fw;
+    tb_stage_load(SW_BIN_DCON, fw);
+    power_on(0, SW_BIN_DCON);
+    tb.tool_on = true;
+    core_start(utest_result, fw);
+    check_terminal(utest_result, settle());
+    ASSERT_TRUE(dc_found());
+    ASSERT_EQ(dc(DC_BOOT), 1u);
+    ASSERT_EQ(dc(DC_OUT_OFF), 76u);
+    ASSERT_EQ(dc(DC_OUT_SIZE), 256u);
+    ASSERT_EQ(dc(DC_IN_OFF), 76u + 256u);
+    ASSERT_EQ(dc(DC_IN_SIZE), 64u);
+    ASSERT_EQ(dc(DC_DROPPED), 0u);
+    ASSERT_TRUE(welcome_said(0));
+    ASSERT_TRUE(tb.out == tb.said);
+    ASSERT_EQ(tb.ss.outside, 0L);
+    ASSERT_GT(tb.ss.dcon_writes, (long)tb.out.size());
+
+    /* As many as the console's ring holds, MANIFOLD_RING_SIZE, with no
+     * program to read them, which is more than the input ring holds: the
+     * firmware takes them from the block as the console has room. */
+    for (int i = 0; i < 32; i++)
+        tb.typing.push_back((char)('a' + i % 26));
+    ASSERT_TRUE(until([] {
+        return tb.typing.empty() && dc(DC_IN_RD) == dc(DC_IN_WR);
+    }, 10 * 840000L));
+}
+
+/* The firmware with the debug console boots to the same terminal, and
+ * the snapshot of it starts the cases after. */
+static bool booted_dcon(int *utest_result)
+{
+    if (!booted(utest_result, MAIN_CLOCK, SW_BIN_DCON))
+        return false;
+    return dc_found();
+}
+
+/* sleepfile, counting, with the tool on from here on, or not. */
+static bool counting_dcon(int *utest_result, size_t *counting, bool tool)
+{
+    if (!booted_dcon(utest_result))
+        return false;
+    tb.tool_on = tool;
+    tool_poll();
+    tb.out.clear();
+    tb.out_from = tb.said.size();
+    return sleepfile_runs(counting);
+}
+
+/* What the tool took is what the UART said from where it started, byte
+ * for byte, and no more than the ring behind it. */
+static bool tool_took_all()
+{
+    cycles(20000);
+    if (tb.said.compare(tb.out_from, tb.out.size(), tb.out) != 0)
+        return false;
+    return tb.said.size() - tb.out_from - tb.out.size() < 256;
+}
+
+/* Unpaced, the default, output never waits for the tool: one that reads
+ * nothing leaves the ring full, the firmware drops and counts what it has
+ * no room for, and the program counts on at the UART's pace. */
+UTEST(mister, unpaced_the_console_never_waits_for_the_tool)
+{
+    size_t counting;
+    ASSERT_TRUE(counting_dcon(utest_result, &counting, false));
+    long from = last_count(counting);
+    uint32_t dropped = dc(DC_DROPPED);
+    size_t said = tb.said.size();
+    cycles(10 * 840000L);
+    /* A sixth of a second of the program's pace, some 4600 bytes a
+     * second, far more than the ring holds. */
+    ASSERT_GT(tb.said.size() - said, (size_t)700);
+    ASSERT_GT(last_count(counting), from + 100);
+    ASSERT_GE(dc(DC_DROPPED) - dropped, (uint32_t)(tb.said.size() - said - 256));
+    ASSERT_EQ((dc(DC_OUT_WR) + 1) % 256, dc(DC_OUT_RD));
+    ASSERT_FALSE(tool_paced());
+}
+
+/* Paced, output waits for the tool: one that takes 2 bytes a millisecond,
+ * slower than the program prints, some 4.6, holds the console, the UART
+ * with it, to its pace, and gets every byte the UART is sent, with none
+ * dropped. */
+UTEST(mister, paced_the_console_keeps_the_tools_pace)
+{
+    size_t counting;
+    ASSERT_TRUE(counting_dcon(utest_result, &counting, true));
+    tool_pace(true);
+    tb.poll_every = 50400;
+    tb.take_max = 2;
+    ASSERT_TRUE(until([] { return tb.out.size() >= 512; }, 120 * 840000L));
+    size_t said = tb.said.size(), got = tb.out.size();
+    uint32_t dropped = dc(DC_DROPPED);
+    cycles(30 * 840000L);
+    /* Half a second: 1000 bytes at the tool's pace, give or take a poll,
+     * where the program alone prints some 2300. */
+    size_t sent = tb.said.size() - said, took = tb.out.size() - got;
+    ASSERT_GE(took, (size_t)996);
+    ASSERT_LE(took, (size_t)1004);
+    ASSERT_LE(sent, took + 64);
+    ASSERT_EQ(dc(DC_DROPPED), dropped);
+    ASSERT_TRUE(tool_paced());
+    ASSERT_TRUE(tool_took_all());
+    ASSERT_EQ(tb.said.find("FAILED", counting), std::string::npos);
+}
+
+/* A paced tool that stops reading holds the console, and once the full
+ * ring has gone unread for a second the firmware lets it go: released
+ * takes pace, and output goes on unpaced, dropped and counted. The tool
+ * asks again, the count one more, and is paced again. */
+UTEST(mister, a_paced_tool_that_stops_is_let_go_after_a_second)
+{
+    size_t counting;
+    ASSERT_TRUE(counting_dcon(utest_result, &counting, true));
+    tool_pace(true);
+    ASSERT_TRUE(until([] { return tb.out.size() >= 256; }, 60 * 840000L));
+    /* The tool's last read is at most a poll before it stops, and the
+     * second runs from that read. */
+    tb.tool_on = false;
+    long stopped = tb.sys;
+    ASSERT_TRUE(until([] { return (dc(DC_OUT_WR) + 1) % 256 == dc(DC_OUT_RD); },
+                      60 * 840000L));
+    size_t said = tb.said.size();
+    uint32_t dropped = dc(DC_DROPPED);
+    /* Most of the second: held, the UART quiet but for what was on its
+     * way. */
+    cycles(50 * 840000L);
+    ASSERT_TRUE(tool_paced());
+    ASSERT_LE(tb.said.size() - said, (size_t)8);
+    ASSERT_EQ(dc(DC_DROPPED), dropped);
+    /* Let go at a second, and output goes on, dropped. */
+    ASSERT_TRUE(until([] { return !tool_paced(); }, 20 * 840000L));
+    long waited = tb.sys - stopped;
+    ASSERT_GE(waited, 50400000L - tb.poll_every);
+    ASSERT_LE(waited, 50400000L + 2 * 840000L);
+    ASSERT_EQ(dc(DC_RELEASED), dc(DC_PACE));
+    cycles(10 * 840000L);
+    ASSERT_GT(tb.said.size() - said, (size_t)700);
+    ASSERT_GT(dc(DC_DROPPED), dropped);
+    /* Asked again, and reading: paced again, nothing dropped. */
+    tool_pace(true);
+    tb.tool_on = true;
+    ASSERT_TRUE(until([] { return tb.out.size() >= 1024 + 256; }, 60 * 840000L));
+    dropped = dc(DC_DROPPED);
+    size_t got = tb.out.size();
+    cycles(10 * 840000L);
+    ASSERT_GT(tb.out.size() - got, (size_t)700);
+    ASSERT_TRUE(tool_paced());
+    ASSERT_EQ(dc(DC_DROPPED), dropped);
+}
+
+/* A savestate, saved and loaded while a paced tool reads the console as
+ * it prints, shares the DDR3's port with it: the state round trips, as
+ * a_save_then_load_round_trips_a_running_program has it, and the tool
+ * misses nothing the UART is sent. */
+UTEST(mister, a_savestate_while_the_console_is_busy)
+{
+    size_t counting;
+    ASSERT_TRUE(counting_dcon(utest_result, &counting, true));
+    tool_pace(true);
+    tb.poll_every = 20000;
+    ASSERT_TRUE(until([] { return tb.out.size() >= 256; }, 60 * 840000L));
+    uint32_t dropped = dc(DC_DROPPED);
+    long dcon_writes = tb.ss.dcon_writes;
+    long saved;
+    save_slot(utest_result, counting, 1, &saved);
+    if (*utest_result)
+        return;
+    ASSERT_GT(tb.ss.dcon_writes, dcon_writes);
+    ASSERT_TRUE(count_to(counting, saved + 60));
+    long before = last_count(counting);
+    size_t at = tb.said.size();
+    osd_pick(OSD_LOAD, 1);
+    resumes(utest_result, at, saved, before);
+    if (*utest_result)
+        return;
+    ASSERT_EQ(tb.infos, 0L);
+    ASSERT_TRUE(tool_paced());
+    ASSERT_EQ(dc(DC_DROPPED), dropped);
+    ASSERT_TRUE(tool_took_all());
+    ASSERT_EQ(tb.ss.outside, 0L);
+}
+
+/* A tool that asks for pacing and then starts the machine again, here
+ * with the OSD's reset, and a reload of the core, which sends boot.rom
+ * again, captures the start from its first byte: the DDR3 keeps the
+ * block, the firmware keeps the pace, and boot goes up. */
+UTEST(mister, a_paced_start_is_captured_from_its_first_byte)
+{
+    ASSERT_TRUE(booted_dcon(utest_result));
+    tb.tool_on = true;
+    tool_poll();
+    tool_pace(true);
+    uint32_t pace = dc(DC_PACE);
+    for (int how = 0; how < 2; how++)
+    {
+        tb.tool_on = false;
+        tb.out.clear();
+        size_t from = tb.said.size();
+        uint32_t boot = dc(DC_BOOT);
+        if (how == 0)
+        {
+            osd_reset(true);
+            cycles(100000);
+            osd_reset(false);
+        }
+        else
+            core_start(utest_result, boot_rom());
+        /* Paced from the start, before the tool reads. */
+        ASSERT_TRUE(until([=] { return dc(DC_BOOT) == boot + 1; }, 60 * 840000L));
+        cycles(20 * 840000L);
+        ASSERT_TRUE(tool_paced());
+        ASSERT_EQ(dc(DC_PACE), pace);
+        tb.tool_on = true;
+        check_terminal(utest_result, settle());
+        tool_poll();
+        ASSERT_TRUE(welcome_said(from));
+        ASSERT_TRUE(tb.out == tb.said.substr(from));
+        ASSERT_TRUE(tool_paced());
+    }
 }
 
 UTEST_STATE();

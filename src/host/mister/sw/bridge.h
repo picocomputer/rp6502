@@ -20,9 +20,9 @@
  * The window is decoded by bits 18:16 of the address: 0 is the console's
  * UART, 1 what hps_io has from Main (the OSD, the clock, the keyboard, the
  * mouse and the joysticks), 2 the ROM slot, 3 the register layout version
- * (VER_REG in mmio.h), 4 hps_io's SD slot 0, the running ROM's .sav, and 5
+ * (VER_REG in mmio.h), 4 hps_io's SD slot 0, the running ROM's .sav, 5
  * the savestates: the OSD's requests, their slots in the DDR3 and the
- * OSD's popups. */
+ * OSD's popups, and 6 the debug console's block in the DDR3. */
 
 #ifndef _HOST_MISTER_SW_BRIDGE_H_
 #define _HOST_MISTER_SW_BRIDGE_H_
@@ -204,5 +204,16 @@ _Static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= ROM_BRIDGE,
 #define SS_INFO_LOAD_REFUSED 3u
 #define SS_SLOTS 4u
 #define SS_SLOT_WORDS (MISTER_SS_SLOT / 8u)
+
+/* Window 6, the debug console's block (sw/ddrcon.h): DCON_MAX bytes of the
+ * DDR3 from gen/version.py's DCON_BASE, at their offset from DCON_BLOCK,
+ * which the soft CPU reads and writes as memory, a byte, a half or a word
+ * at a time, never cached, while MiSTer's Linux reads and writes the same
+ * bytes through /dev/mem. A read waits for the DDR3, a few hundred
+ * nanoseconds, and a write waits for the last access to it to be taken.
+ * The DDR3 keeps the block through the OSD's reset and a reload of the
+ * core. */
+#define DCON_BLOCK ((void *)(uintptr_t)0x80060000u)
+#define DCON_MAX MISTER_DCON_MAX
 
 #endif /* _HOST_MISTER_SW_BRIDGE_H_ */

@@ -5,12 +5,12 @@
  */
 
 /* The debug link's APF file monitor, on channel 2 of a firmware built
- * with RP6502_LINK_CONSOLE: text commands that run the host's target file
- * commands, Open File, Read, Write, Get File and the size table, through
- * pocket_file directly and answer with their raw results and timing, so
- * the Pocket's file system can be asked questions from a computer. The
- * protocol is in src/host/pocket/link/README.md, the parser in
- * link_apf_cmd.h, and src/host/pocket/link/apfmon.py is the computer's
+ * with RP6502_CONSOLE_DEBUG (sw/link.h): text commands that run the host's
+ * target file commands, Open File, Read, Write, Get File and the size
+ * table, through pocket_file directly and answer with their raw results
+ * and timing, so the Pocket's file system can be asked questions from a
+ * computer. The protocol is in src/host/pocket/link/README.md, the parser
+ * in link_apf_cmd.h, and src/host/pocket/link/apfmon.py is the computer's
  * end.
  *
  * It shares the bridge with sw/fs.c through fs_ext_start, one command at

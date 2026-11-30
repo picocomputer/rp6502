@@ -1,16 +1,16 @@
 include(${RP6502_SRC}/host/fpga/sw.cmake)
 set(_p ${CMAKE_CURRENT_LIST_DIR}/sw)
 
-# The console on the link port, for the bench; see sw/link.h. The
-# bitstream is the same either way, so turning it on rebuilds only the
-# firmware. A release has none.
-option(RP6502_LINK_CONSOLE "Put the Pocket's console on the link port" OFF)
-set(_link_src "")
-set(_link_defs "")
-if(RP6502_LINK_CONSOLE)
-    set(_link_src ${_p}/link.c ${_p}/link_frame.c ${_p}/link_apf.c
-        ${_p}/link_apf_cmd.c)
-    set(_link_defs RP6502_LINK_CONSOLE=1)
+# The debug console on the link port, with the APF file monitor beside it,
+# for the bench; see sw/link.h and src/core/dcon.cmake. The bitstream is the
+# same either way, so turning it on rebuilds only the firmware. A release
+# has none.
+include(${RP6502_SRC}/core/dcon.cmake)
+rp6502_console_debug_parts(_link_src _link_defs)
+if(_link_src)
+    list(APPEND _link_src ${_p}/link.c ${RP6502_SRC}/core/com/dcon_link.c
+        ${RP6502_SRC}/core/com/link_frame.c
+        ${_p}/link_apf.c ${_p}/link_apf_cmd.c)
 endif()
 
 # SAVE: is the Pocket's only drive, osal/fat's FatFs volume in the ROM's

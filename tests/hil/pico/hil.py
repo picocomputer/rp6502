@@ -46,7 +46,7 @@ class Fail(Exception):
 class Rig:
     def __init__(self, args):
         self.args = args
-        self.board = build.Board(args.device, args.key)
+        self.board = build.Board(args.device, args.key, args.paced)
         self.probe = rig.Probe(args.elf, args.probe, self.board) if args.elf else None
         self.vga = (rig.VgaProbe(args.vga_elf, args.vga_probe, self.board)
                     if args.vga_elf else None)
@@ -640,6 +640,128 @@ def test_wide(r):
         raise Fail("; ".join(bad[:3]) or f"{len(s.text)} rows")
 
 
+def test_dcon(r):
+    """The debug console (src/core/com/dcon.h), with -d probe:SERIAL on the
+    RIA. Unpaced, a tool that stops reading never holds the machine up: a
+    program's output is dropped and counted, and the program ends on time.
+    Paced, a tool that stops reading for half a second at a time holds the
+    program, and the capture is whole; one that stops for longer is let go
+    after a second. A paced reboot is captured from its first byte. With
+    --vga-probe, the VGA's debug console refuses pacing."""
+    b = r.board
+    dev = b.dev
+    if not isinstance(dev, build.dcon.Device):
+        raise Fail("needs -d probe or probe:SERIAL")
+    rom = r.rom("hil-dcon")
+    want = roms.dcon_output().encode("ascii")
+    rp = build.rp6502.ROM()
+    rp.add_rom_file(str(rom))
+
+    def start(paced):
+        """The ROM in RAM, the console as asked, and the 6502 started."""
+        dev.set_paced(paced)
+        b.con.send_rom(rp)
+        end = time.monotonic() + 2
+        while bool(dev.status.paced()) != paced:
+            if time.monotonic() > end:
+                raise Fail("the pace word did not take")
+            time.sleep(0.01)
+        dev.flush_read_bufs()
+        dropped, releases = dev.dropped(), dev.releases
+        dev.write(b"RESET\r")
+        return time.monotonic(), dropped, releases
+
+    def take(until, timeout=20):
+        """The output up to and with `until`, and when it came."""
+        got, end = b"", time.monotonic() + timeout
+        while until not in got:
+            if time.monotonic() > end:
+                raise Fail(f"no {until!r} after {timeout} s; {len(got)} bytes")
+            got += dev.read(4096, timeout=0.05)
+        return got, time.monotonic()
+
+    try:
+        # Unpaced, with the tool away for longer than the program takes and
+        # than a release: the ring keeps the first of the output, and the
+        # rest is dropped as the program runs on, so by the time the tool
+        # comes back all of it was sent.
+        _, dropped, _ = start(False)
+        dev.hold()
+        time.sleep(1.2)
+        lost = dev.dropped() - dropped
+        dev.hold(False)
+        room = dev.status.out_size - 1
+        print(f"unpaced: {lost} of {len(want)} bytes dropped while the tool was away",
+              flush=True)
+        if lost < len(want) - room:
+            raise Fail("unpaced, the program waited for the tool")
+        b.command("STATUS")
+
+        # Paced, with the tool away for 0.5 s at a time.
+        t0, dropped, releases = start(True)
+        got, end = b"", time.monotonic() + 30
+        while b"done\r\n" not in got and time.monotonic() < end:
+            dev.hold()
+            time.sleep(0.5)
+            dev.hold(False)
+            got += dev.read(4096, timeout=0.2)
+        got += take(b"done\r\n", 5)[0] if b"done\r\n" not in got else b""
+        lost, let_go = dev.dropped() - dropped, dev.releases - releases
+        at = got.find(want[:16])
+        print(f"paced: {len(want)} bytes in {time.monotonic() - t0:.2f} s, {lost} "
+              f"dropped, {let_go} releases", flush=True)
+        if lost or let_go:
+            raise Fail(f"paced, {lost} bytes dropped and {let_go} releases")
+        if at < 0 or got[at:at + len(want)] != want:
+            raise Fail("paced, the capture is not the program's output")
+        b.command("STATUS")
+
+        # Paced, with the tool away for 1.5 s: the RIA lets it go after one,
+        # and the tool, which asks again at once, is let go only the once.
+        t0, dropped, releases = start(True)
+        dev.hold()
+        time.sleep(1.5)
+        dev.hold(False)
+        take(b"done\r\n")
+        lost, let_go = dev.dropped() - dropped, dev.releases - releases
+        print(f"paced, away 1.5 s: {lost} bytes dropped, {let_go} releases", flush=True)
+        if let_go != 1:
+            raise Fail(f"a paced tool away for 1.5 s was let go {let_go} times, not once")
+        b.command("STATUS")
+
+        # A paced reboot, with the tool away for 0.5 s as it starts.
+        dev.set_paced(True)
+        boot, dropped = dev.status.boot, dev.dropped()
+        while dev.read(4096, timeout=0.3):
+            pass
+        dev.reset()
+        dev.hold()
+        time.sleep(0.5)
+        dev.hold(False)
+        got, _ = take(b"\n]", 30)
+        lost = dev.dropped() - dropped
+        print(f"paced reboot: {len(got)} bytes, boot {boot} to {dev.status.boot}, "
+              f"{lost} dropped", flush=True)
+        if dev.status.boot != boot + 1:
+            raise Fail("the block was not kept through the reboot")
+        if lost or not got.startswith(b"\x18") or b"Picocomputer 6502" not in got:
+            raise Fail(f"the boot was not captured whole: {got[:40]!r}")
+        b.reopen()
+    finally:
+        dev.hold(False)
+        dev.set_paced(r.args.paced)
+
+    if r.args.vga_probe:
+        vga = build.dcon.open_device(f"probe:{r.args.vga_probe}", paced=True)
+        try:
+            time.sleep(0.5)
+            if not vga.refused:
+                raise Fail("the VGA's debug console took pacing")
+            print("the VGA's debug console refused pacing", flush=True)
+        finally:
+            vga.close()
+
+
 TESTS = {name[5:]: fn for name, fn in globals().items() if name.startswith("test_")}
 
 
@@ -653,7 +775,10 @@ def main():
                     help="the settings file of rp6502.py, for the device and the key")
     ap.add_argument("-d", "--device", metavar="dev",
                     help="the serial port, the address of the telnet console, "
-                         "or rtt or rtt:SERIAL for the console on a debug probe")
+                         "or probe or probe:SERIAL for the debug console on a probe")
+    ap.add_argument("--paced", action="store_true",
+                    help="hold the machine to the debug console's reads, so "
+                         "nothing is dropped")
     ap.add_argument("-k", "--key", metavar="key", help="the telnet passkey")
     ap.add_argument("--elf", metavar="file",
                     help="the ELF of the firmware on the RIA; enables the probe")

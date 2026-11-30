@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "link_frame.h"
+#include "core/com/link_frame.h"
 
 void link_enc_init(link_enc_t *e)
 {
@@ -34,7 +34,7 @@ size_t link_enc_put(link_enc_t *e, uint8_t chan, uint8_t b,
 
 void link_dec_init(link_dec_t *d)
 {
-    d->chan = LINK_CH_CONSOLE;
+    d->chan = LINK_CHANNELS;
     d->esc = false;
 }
 
@@ -51,8 +51,11 @@ bool link_dec_take(link_dec_t *d, uint8_t wire, uint8_t *chan, uint8_t *b)
             d->chan = (uint8_t)(wire - LINK_CHAN);
         return false;
     }
-    *chan = d->chan;
-    *b = d->esc ? (uint8_t)(wire ^ LINK_ESC_XOR) : wire;
+    const bool esc = d->esc;
     d->esc = false;
+    if (d->chan >= LINK_CHANNELS)
+        return false;
+    *chan = d->chan;
+    *b = esc ? (uint8_t)(wire ^ LINK_ESC_XOR) : wire;
     return true;
 }

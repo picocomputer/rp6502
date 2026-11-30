@@ -30,6 +30,7 @@ function(rp6502_mister_rtl out)
         ${RP6502_ASSETS}/mister_version_pkg.sv ${RP6502_FPGA_RTL}
         ${RP6502_MISTER_CORE}/mister_uart.sv
         ${RP6502_MISTER_CORE}/mister_video.sv
+        ${RP6502_MISTER_CORE}/mister_ddr.sv
         ${RP6502_MISTER_CORE}/mister_core.sv)
     file(GLOB_RECURSE tree_rtl ${RP6502_MISTER_TREE}/rtl/*)
     set(seen)

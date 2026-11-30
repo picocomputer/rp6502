@@ -7,9 +7,9 @@ against expect.py. README.md has the details.
 
   run.py judge  --machine M LOG
   run.py emu    [--emu PATH] [--drive SAVE:|host]... [-- <emulator args>]
-  run.py pico   [-c FILE | -d DEV [-k KEY]] [--dir MSC0:/]
+  run.py pico   [-c FILE | -d DEV [-k KEY] [--paced]] [--dir MSC0:/]
   run.py pocket [--socket PATH] [--again TARGET]... [--repeat N]
-  run.py mister --host HOST --rbf PATH [--ssh 'ssh ...']
+  run.py mister [-d mister:HOST] --rbf PATH
 
 Run it through src/core/build.py, which gives it build, rp6502 and the
 assembler to import:
@@ -24,7 +24,6 @@ import argparse
 import os
 import re
 import select
-import shlex
 import socket
 import subprocess
 import sys
@@ -404,7 +403,7 @@ def cmd_pico(args):
     rom = default_rom(args)
     machine = args.machine or "pico"
     try:
-        board = build.Board(device, key)
+        board = build.Board(device, key, args.paced)
     except (OSError, RuntimeError, TimeoutError) as e:
         print(f"filetest: no console on {device or 'the default device'}: {e}")
         return 2
@@ -462,21 +461,16 @@ def unlink(board, name):
 
 # ---- pocket: an Analogue Pocket through its link-port console -------------
 
-def pocketlink():
-    import build
-    return build.load_module(str(ROOT / "src" / "host" / "pocket" / "link" / "pocketlink.py"),
-                             "pocketlink")
-
-
 def cmd_pocket(args):
-    path = args.socket or pocketlink().default_socket()
+    import build
+    path = args.socket or build.dcon.default_socket("pocket")
     machine = args.machine or "pocket"
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         sock.connect(path)
     except OSError as e:
-        print(f"filetest: no pocketlink.py serve at {path} ({e.strerror}).\n"
-              "  Start it: python3 src/host/pocket/link/pocketlink.py serve")
+        print(f"filetest: no dcon.py serve at {path} ({e.strerror}).\n"
+              "  Start it: python3 src/core/dcon.py -d pocket --paced serve")
         return 2
 
     def pump():
@@ -484,7 +478,7 @@ def cmd_pocket(args):
             return b""
         got = sock.recv(4096)
         if not got:
-            raise Unreachable("pocketlink.py serve went away")
+            raise Unreachable("the dcon.py serve went away")
         return got
 
     reader = Reader(pump, echo=args.verbose)
@@ -521,10 +515,11 @@ def cmd_pocket(args):
                      loads=loads)
 
 
-# ---- mister: a MiSTer through ssh and its ttyS1 console -------------------
+# ---- mister: a MiSTer through its debug console, over ssh -----------------
 
 MISTER_GAMES = "/media/fat/games/RP6502"
 MISTER_SAV = "/media/fat/saves/RP6502/filetest.sav"
+MISTER_MGL = f"{MISTER_GAMES}/filetest.mgl"
 
 
 def mgl(rbf):
@@ -541,66 +536,89 @@ def mgl(rbf):
 
 
 def cmd_mister(args):
+    import build
+    dcon = build.dcon
     rom = default_rom(args)
     machine = args.machine or "mister"
-    ssh = shlex.split(args.ssh) + [args.host]
+    kind, _, host = args.device.partition(":")
+    if kind != "mister":
+        print(f"filetest: {args.device} is not a MiSTer")
+        return 2
+    host = host or "MiSTer"
+    ssh = dcon.ssh_command(host)
 
     def remote(command, data=None, timeout=30):
         result = subprocess.run(ssh + [command], input=data, capture_output=True,
                                 timeout=timeout)
         if result.returncode:
-            raise Unreachable(f"ssh {args.host} {command!r}: "
+            raise Unreachable(f"ssh {host} {command!r}: "
                               + result.stderr.decode("utf-8", "replace").strip())
         return result.stdout
 
-    con = reader = None
+    def notice(text):
+        if args.verbose:
+            print(f"filetest: dcon: {text}", flush=True)
+
+    def console():
+        """The debug console, paced, once the core's firmware has made its
+        block: a MiSTer on another core, or with none since its power on,
+        loads the core first."""
+        end = time.monotonic() + 60
+        loaded = False
+        while True:
+            dev = dcon.Device(dcon.MisterTransport(host, MISTER_MGL), True, notice)
+            try:
+                dev.open()
+                return dev
+            except (RuntimeError, dcon.LinkError) as e:
+                if time.monotonic() > end:
+                    raise Unreachable(f"no debug console on {host}: {e}; is "
+                                      "boot.rom built with RP6502_CONSOLE_DEBUG?")
+            if not loaded:
+                remote(f"echo load_core {MISTER_MGL} > /dev/MiSTer_cmd")
+                loaded = True
+
+    dev = reader = None
     runs, strays, lost, loads, text = [], [], [], [], ""
     try:
         remote(f"mkdir -p {MISTER_GAMES} && cat > {MISTER_GAMES}/{ROM_NAME}",
                rom.read_bytes())
-        remote(f"cat > {MISTER_GAMES}/filetest.mgl", mgl(args.rbf).encode("ascii"))
+        remote(f"cat > {MISTER_MGL}", mgl(args.rbf).encode("ascii"))
         remote(f"rm -f {MISTER_SAV}")
-        # The reader on the MiSTer ends with the session's input, so none
-        # outlives it to take the next session's bytes.
-        con = subprocess.Popen(
-            ssh + ["stty -F /dev/ttyS1 115200 raw -echo -crtscts clocal && "
-                   "(cat /dev/ttyS1 & r=$!; cat > /dev/ttyS1; kill $r)"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        os.set_blocking(con.stdout.fileno(), False)
+        dev = console()
 
         def pump():
-            if con.poll() is not None:
-                raise Unreachable("the console's ssh session ended")
-            if not select.select([con.stdout], [], [], 0.05)[0]:
-                return b""
-            return con.stdout.read() or b""
+            got = dev.read(4096, timeout=0.05)
+            if not got and dev.error:
+                raise Unreachable(f"the debug console stopped: {dev.error}")
+            return got
 
         reader = Reader(pump, echo=args.verbose)
-        time.sleep(1)
+        # Paced, so the load from the core's start on is captured whole.
+        end = time.monotonic() + 5
+        while not dev.status.paced():
+            if time.monotonic() > end:
+                raise Unreachable("the debug console was not paced")
+            time.sleep(0.02)
+        dev.flush_read_bufs()
         start = time.monotonic()
-        remote(f"echo load_core {MISTER_GAMES}/filetest.mgl > /dev/MiSTer_cmd")
+        dev.reset()
         reader.until(AGAIN, args.timeout or 36)
         seconds = time.monotonic() - start
-        con.stdin.write(b"q\r")
-        con.stdin.flush()
+        dev.write(b"q\r")
         text = reader.text
         runs, strays = parse(text)
         lost = block_problems(runs)
         loads = [load_line(machine, "the core's load", runs, seconds)]
-    except (OSError, subprocess.TimeoutExpired, Unreachable) as e:
+    except (OSError, RuntimeError, subprocess.TimeoutExpired, Unreachable) as e:
         save_log(args.log, reader.text if reader else text)
         print(f"filetest: {e}")
         return 2
     finally:
-        if con:
-            # Its end of input sends the q, then stops the remote reader.
-            try:
-                con.stdin.close()
-                con.wait(timeout=5)
-            except (OSError, subprocess.TimeoutExpired):
-                con.kill()
+        if dev:
+            dev.close()
         try:
-            remote(f"rm -f {MISTER_GAMES}/{ROM_NAME} {MISTER_GAMES}/filetest.mgl {MISTER_SAV}")
+            remote(f"rm -f {MISTER_GAMES}/{ROM_NAME} {MISTER_MGL} {MISTER_SAV}")
         except (OSError, subprocess.TimeoutExpired, Unreachable):
             pass
     save_log(args.log, text)
@@ -647,15 +665,19 @@ def parser():
     p.add_argument("-c", "--config", metavar="FILE",
                    help="the settings file of rp6502.py, for the device and the key")
     p.add_argument("-d", "--device", metavar="DEV",
-                   help="the serial port, the telnet console's address, or rtt[:SERIAL]")
+                   help="the serial port, the telnet console's address, or "
+                        "probe[:SERIAL] for the debug console on a probe")
+    p.add_argument("--paced", action="store_true",
+                   help="hold the machine to the debug console's reads, so nothing "
+                        "is dropped")
     p.add_argument("-k", "--key", metavar="KEY", help="the telnet passkey")
     p.add_argument("--dir", default="MSC0:/", metavar="DIR",
                    help="the folder for the ROM and the target (default MSC0:/)")
 
-    p = sub.add_parser("pocket", help="an Analogue Pocket through pocketlink.py serve")
+    p = sub.add_parser("pocket", help="an Analogue Pocket through dcon.py -d pocket serve")
     common(p)
     p.add_argument("--socket", metavar="PATH",
-                   help="the serve's socket (default pocketlink.py's)")
+                   help="the serve's socket (default dcon.py's for -d pocket)")
     p.add_argument("--wait", type=float, default=600, metavar="S",
                    help="seconds to wait for the person to start the ROM (default 600)")
     p.add_argument("--again", action="append", default=[], metavar="TARGET",
@@ -663,13 +685,13 @@ def parser():
     p.add_argument("--repeat", type=int, default=0, metavar="N",
                    help="then run the default targets N more times")
 
-    p = sub.add_parser("mister", help="a MiSTer through ssh and /dev/ttyS1")
+    p = sub.add_parser("mister", help="a MiSTer through its debug console, over ssh")
     common(p)
-    p.add_argument("--host", required=True, metavar="HOST", help="user@address of the MiSTer")
+    p.add_argument("-d", "--device", default="mister", metavar="DEV",
+                   help="mister[:HOST], as src/core/dcon.py takes it; SSHPASS "
+                        "set has sshpass give ssh the password")
     p.add_argument("--rbf", required=True, metavar="PATH",
                    help="the core's .rbf on the card, such as _RP6502dev/RP6502.rbf")
-    p.add_argument("--ssh", default="ssh", metavar="CMD",
-                   help="the ssh command, such as 'sshpass -p PASS ssh' (default ssh)")
     return ap
 
 

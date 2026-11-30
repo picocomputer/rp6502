@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # The computer's end of the Pocket's APF file monitor: channel 2 of the
-# debug link, in a firmware built with RP6502_LINK_CONSOLE, which runs the
+# debug link, in a firmware built with RP6502_CONSOLE_DEBUG, which runs the
 # host's target file commands as it is told and answers with their raw
 # results and timing. README.md beside this file gives the protocol.
 #
@@ -21,8 +21,8 @@
 #   m.write(7, 0, 512, seed=1)
 #   m.read(7, 0, 512, seed=1)["match"]
 #
-# It goes through a running "pocketlink.py serve" when there is one, at
-# its APF socket, and else straight on the cable.
+# It goes through a running "src/core/dcon.py -d pocket serve" when there
+# is one, at its APF socket, and else straight on the cable.
 
 import argparse
 import json
@@ -32,8 +32,9 @@ import socket
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pocketlink  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "..", "..", "core"))
+import dcon  # noqa: E402
 
 # open polls a host that is still busy for up to 120 s in the firmware.
 OPEN_TIMEOUT = 150.0
@@ -134,13 +135,6 @@ def parse(line):
     return d
 
 
-class _Args:
-    def __init__(self, device, one, reverse):
-        self.device = device
-        self.one = one
-        self.reverse = reverse
-
-
 def untag(line):
     """A command line without a #TAG of its own: the monitor's answers are
     matched by the tag Monitor.raw puts in front."""
@@ -177,8 +171,8 @@ class Monitor:
         self.tag = f"#{os.getpid() % 10000}"
         self.sock = None
         self.link = None
-        path = pocketlink.apf_socket(socket_path
-                                     or pocketlink.default_socket())
+        serve = socket_path or dcon.default_socket("pocket")
+        path = dcon.side_socket(serve, "apf")
         if os.path.exists(path):
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
@@ -187,29 +181,27 @@ class Monitor:
             except OSError:
                 s.close()
                 if socket_path:
-                    raise pocketlink.LinkError(
-                        f"no pocketlink.py serve at {path}")
-        if not self.sock and _serving(socket_path
-                                      or pocketlink.default_socket()):
-            raise pocketlink.LinkError(
-                f"a pocketlink.py serve holds the cable but has no APF "
-                f"socket at {path}; restart it with this pocketlink.py")
+                    raise dcon.LinkError(f"no dcon.py serve at {path}")
+        if not self.sock and _serving(serve):
+            raise dcon.LinkError(
+                f"a dcon.py serve holds the cable but has no APF socket at "
+                f"{path}; restart it with -d pocket")
         if not self.sock:
-            self.link = pocketlink.open_link(_Args(device, one, reverse))
-            self.link.sinks[pocketlink.CH_APF] = self.buf.extend
+            self.link = dcon.open_link(device, one, reverse)
+            self.link.sinks[dcon.CH_APF] = self.buf.extend
 
     def close(self):
         if self.sock:
             self.sock.close()
         if self.link:
-            self.link.adaptor.close()
+            self.link.close()
 
     def _pump(self):
         if self.sock:
             if select.select([self.sock], [], [], 0.05)[0]:
                 got = self.sock.recv(4096)
                 if not got:
-                    raise pocketlink.LinkError("the serve process went away")
+                    raise dcon.LinkError("the serve process went away")
                 self.buf += got
         else:
             self.link.pump()
@@ -230,7 +222,7 @@ class Monitor:
         if self.sock:
             self.sock.sendall(data)
         else:
-            self.link.write(pocketlink.CH_APF, data)
+            self.link.write(dcon.CH_APF, data)
         end = time.monotonic() + timeout
         while True:
             while self.lines:
@@ -288,7 +280,7 @@ def main():
         description="The Pocket's APF file monitor, on channel 2 of the "
         "debug link.")
     p.add_argument("--socket", metavar="PATH",
-                   help="the pocketlink.py serve socket; its APF socket "
+                   help="the dcon.py -d pocket serve socket; its APF socket "
                    "is beside it")
     p.add_argument("--device", help="the raw MIDI device, without a serve")
     p.add_argument("--one", action="store_true")
@@ -347,7 +339,7 @@ def main():
             for s in m.stray:
                 show(s)
             m.stray.clear()
-    except pocketlink.LinkError as e:
+    except dcon.LinkError as e:
         sys.stderr.write(f"apfmon: {e}\n")
         return 2
     except TimeoutError as e:

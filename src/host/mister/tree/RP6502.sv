@@ -229,11 +229,11 @@ module emu
         .sset(1'b0)
     );
 
-    /* The savestates' DDR3 port runs on clk_sys, one 64-bit word at a
-     * time, every byte of it. */
+    /* The DDR3's port, the savestates' and the debug console's, runs on
+     * clk_sys, one 64-bit word at a time, with mister_core's byte
+     * enables. */
     assign DDRAM_CLK = clk_sys;
     assign DDRAM_BURSTCNT = 8'd1;
-    assign DDRAM_BE = 8'hFF;
 
     /* The console's serial line to the HPS, 115200 8N1 with no flow
      * control. RTS and DTR are active low, so 0 says the core is always
@@ -286,6 +286,7 @@ module emu
         .mister_core_info(info),
         .mister_core_ddr_addr(DDRAM_ADDR),
         .mister_core_ddr_din(DDRAM_DIN),
+        .mister_core_ddr_be(DDRAM_BE),
         .mister_core_ddr_rd(DDRAM_RD),
         .mister_core_ddr_we(DDRAM_WE),
         .ddr_busy(DDRAM_BUSY),

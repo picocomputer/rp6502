@@ -290,6 +290,9 @@ module pocket_core
     logic [27:0] host_addr;
     logic host_stb, host_we;
     logic [31:0] host_wdata, host_rdata, file_rdata, sst_rdata;
+    /* The window's registers are whole words, so it never stalls and
+     * takes no byte enables. */
+    logic [3:0] host_wstrb;
     logic [31:0] set_tz, set_tz_min, set_tz_sign;
     logic [31:0] set_kb;
     logic [31:0] rtc_epoch_sys;
@@ -414,6 +417,8 @@ module pocket_core
         .wiring_host_stb(host_stb),
         .wiring_host_we(host_we),
         .wiring_host_wdata(host_wdata),
+        .wiring_host_wstrb(host_wstrb),
+        .host_stall(1'b0),
         .host_rdata(host_rdata),
         .rom_set(slot_set),
         .rom_len(slot_len),
@@ -527,7 +532,8 @@ module pocket_core
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pocket_core;
-    always_comb unused_pocket_core = ^{rx_taken, rv_exit_code, scanline};
+    always_comb unused_pocket_core = ^{rx_taken, rv_exit_code, scanline,
+        host_wstrb};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

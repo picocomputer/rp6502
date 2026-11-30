@@ -319,8 +319,9 @@ together.
   the ROM slot's size, `ROM_SIZE`; 3 the version that `ver_check`
   reads at 0x80030000; 4 hps_io's SD slot 0: the mount, the `.sav`'s
   size as the core knows it, a block request's registers and its 16 KiB
-  buffer; and 5 the savestates: the OSD's requests, a word of the DDR3's
-  slots at a time, and the OSD's popups. The ROM slot is `ROM_IMG`,
+  buffer; 5 the savestates: the OSD's requests, a word of the DDR3's
+  slots at a time, and the OSD's popups; and 6 the debug console's block
+  in the DDR3, read and written as memory. The ROM slot is `ROM_IMG`,
   0x60200000 in the staging store, and `ROM_MAX`, 30 MB. The savestate
   blob is `SST_BLOB`, 0x60080000, just past the soft CPU's memory, as
   large as a slot less its header.
@@ -329,7 +330,11 @@ together.
   terminal shows and what is typed on it reaches the console as on the
   Pico's serial line: 115200 baud 8N1, with no flow control. The console
   already keeps that pace, so a byte that finds the core's queue full
-  waits for room.
+  waits for room. It stays the console's wire until PPP and the modem
+  take the UART; the bench's console is the debug console.
+- `sw/ddrcon.c`: the debug console (The debug console, below), in a
+  firmware built with `RP6502_CONSOLE_DEBUG`: it gives
+  `core/com/dcon.h` its block, window 6, before any driver prints.
 - `sw/fs.c`: the ROM in the slot, the one descriptor it has, read
   through the shared `host/fpga/sw/stage.h`, which the start opens, and
   which `fs_rom_open` opens by its `:name`. FatFs hands out every other.
@@ -421,8 +426,8 @@ alone is a program's. The core does not drive the keyboard's lights.
 
 `core/mister_core.sv` is the machine as a MiSTer core: wiring,
 `fpga_stage` and `fpga_sdram` from `src/host/fpga/core`, the boot loader,
-the host window, the console's UART (`core/mister_uart.sv`) and
-`mister_video`.
+the host window, the DDR3's port (`core/mister_ddr.sv`), the console's
+UART (`core/mister_uart.sv`) and `mister_video`.
 
 - **SDRAM.** The first chip select of a MiSTer SDRAM board, 32 MB:
   `fpga_sdram` with `COL_W` 9, no extended mode register and no self
@@ -455,20 +460,35 @@ the host window, the console's UART (`core/mister_uart.sv`) and
   A refused ROM's size reads all ones.
 - **The host window**, `sw/bridge.h`: the UART, `status[31:0]`, the
   first RTC and the first TIMESTAMP Main sends, each held, Main's input, the ROM slot's size, the
-  version, SD slot 0 and the savestates.
+  version, SD slot 0, the savestates and the debug console's block.
+  wiring takes an access on the first clock its host stall is low, which
+  only window 6 raises, and a write carries the soft CPU's byte
+  enables.
 - **Savestates.** The OSD's Save state and Load state are R entries,
   status bits 3 and 4, which Main raises and drops again at its next
   command, microseconds later, far too short for the firmware to see, so
   each rise is latched, with the Savestate Slot, status bits 2:1, as it
   was then, until the firmware clears it; a Load ROM drops both. The
   DDR3 is `sys_top.v`'s `DDRAM` port, an Avalon slave on the HPS's
-  bridge, clocked by clk_sys: one 64-bit word a request, every byte,
-  `DDRAM_BUSY` its waitrequest and `DDRAM_DOUT_READY` its
-  readdatavalid. The firmware moves a word at a time through the window,
-  at an index from `SS_BASE` that steps on after each and reaches the
-  four slots, 2 MB, and nothing else. A request the DDR3 holds is seen
-  through whatever resets meanwhile, since an Avalon master may not take
-  one back. `status_menumask` bit 0, a Load ROM has come, greys the
+  bridge, clocked by clk_sys: one 64-bit word a request, with byte
+  enables, `DDRAM_BUSY` its waitrequest and `DDRAM_DOUT_READY` its
+  readdatavalid. `mister_ddr` is its one master. The firmware moves a
+  word at a time through window 5, every byte, at an index from
+  `SS_BASE` that steps on after each and reaches the four slots, 2 MB,
+  and nothing else. A request the DDR3 holds is seen through whatever
+  resets meanwhile, since an Avalon master may not take one back.
+- **The debug console's block**, window 6: `gen/version.py`'s
+  `DCON_MAX` bytes of the DDR3 from `DCON_BASE`, 64 KB at 0x3F000000,
+  clear of the savestate slots, at their offset in the window, a byte, a
+  half or a word at a time with its byte enables, never cached. A read
+  stalls the soft CPU until the DDR3 answers; a write stalls only until
+  the port can take it, and then is posted, and the next access to
+  either window waits for it, so they stay in order. The port takes one
+  request at a time, and window 5's, which waits when it comes while
+  window 6's is with the DDR3, goes first, so a savestate's words go out
+  in their order whatever the console does. A read word is given only
+  to an access of the address it was read for, so one a reset of the
+  soft CPU left behind is never taken for the next. `status_menumask` bit 0, a Load ROM has come, greys the
   OSD's entries until then; bits 15:1 are `OSD_MASK`, which the firmware
   writes and a reset of the soft CPU keeps; and a write of the popup register raises `info_req` for a
   clock with its number.
@@ -611,10 +631,10 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
 - **The UART** is `UART_TXD` and `UART_RXD`. RTS and DTR, active low,
   are held at 0, ready, and CTS is not read, so the core takes whatever
   the HPS sends. `CONF_STR` has no UART field, so the OSD offers no UART
-  mode. The console on this line is temporary, for the bench: the UART
-  is meant for PPP and the modem once the core offers them, and the
-  console is to move to a ring buffer in the DDR3 that a script on
-  MiSTer's Linux reads. Nothing outside the bench should build on it.
+  mode. The UART is meant for PPP and the modem once the core offers
+  them; until then the console's wire is on it, as on the Pico's serial
+  line. The bench reads the console through the debug console
+  (below).
 - **SDRAM.** DQ is driven while `fpga_sdram` writes, CKE is 1, nCS 0 and
   DQMH and DQML follow A12 and A11. `SDRAM_CLK` is clk_sys inverted, from
   a DDR output register (`altddio_out`, as Menu_MiSTer makes it), so the
@@ -626,6 +646,35 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   each maximum for the board on the GPIO header. Reads have a full
   period from launch to capture, so, unlike the Pocket, no multicycle.
 - The LED shows the download.
+
+## The debug console
+
+A firmware built with `RP6502_CONSOLE_DEBUG` (`src/core/dcon.cmake`,
+`-DRP6502_CONSOLE_DEBUG=ON` on the configure line; a release has none)
+puts the console in a block of the DDR3 as well, `src/core/com/dcon.h`'s,
+at window 6, where MiSTer's Linux reaches it through `/dev/mem`. The
+bitstream is the same either way. On the computer,
+`src/core/dcon.py -d mister:HOST` is the tool: it runs
+`src/core/dcon_remote.py` on the MiSTer over ssh, which needs only the
+MiSTer's own Python and nothing on its card, and which plays the tool's
+part of the block there and streams it as the Pocket's link does.
+`SSHPASS` set has `sshpass -e` give ssh the password, as the bench's
+root login needs.
+
+```
+SSHPASS=1 python3 src/core/dcon.py -d mister:192.168.1.80 term
+SSHPASS=1 python3 src/core/dcon.py -d mister:192.168.1.80 --paced \
+    --core /media/fat/_RP6502dev/RP6502.rbf run --reset --expect ']'
+```
+
+Unpaced, the default, the tool only watches, and the firmware drops and
+counts what the ring has no room for. Paced, the console waits for the
+tool, so a capture has no gaps, and a tool that stops reading for a
+second is let go. The DDR3 keeps the block through the OSD's reset and a
+reload of the core, so a reset that loads the core again, the `--core`
+`.rbf` or `.mgl` through `/dev/MiSTer_cmd` (or the one in
+`/tmp/STARTPATH`, which Main writes with `log_file_entry=1`), captures
+the start from its first byte. `tests/hil/mister` tests it on a MiSTer.
 
 ## The PLL
 
@@ -649,6 +698,16 @@ In tests/rtl, under the label `host.mister`:
   the test to measure it as `sys/` does: every canvas, a change of
   canvas, and the same canvas selected again, which may change only
   the colour.
+- `mddr`: `mister_ddr` against a model of the DDR3's Avalon port, as
+  `tb_mainss.h` serves it, with the soft CPU's accesses held as wiring
+  holds them: window 6's writes land where their byte enables say and
+  are posted, with the next access waiting for them; its reads wait for
+  the DDR3 and give the half of the word their address names, to the
+  window's last word; a savestate made as `sw/ss.c` makes it, with a
+  console byte written right before each word and read right after,
+  lands whole and in order, window 5's request waiting for window 6's
+  each time; window 5 still ignores a transfer while its own is busy;
+  and a read word a gone access left behind is never given to the next.
 - `mister`: `mister_core` with the real `boot.rom`, sent through a
   model of `sys_top.v`'s handshake and `hps_io.sv`'s download and SD
   slot (`tb_hps.sv`) by an ARM at Main's `fpga_spi` pace, into the
@@ -716,7 +775,20 @@ In tests/rtl, under the label `host.mister`:
   back there (`win_alt_f3_saves_to_slot_3`); and F1 and Alt+F1 reach a
   program that maps the keyboard into XRAM, while Win+F1's F1 does not and
   is a load of the empty slot 1, refused with a popup
-  (`plain_f1_reaches_the_program`).
+  (`plain_f1_reaches_the_program`). The debug console, with
+  `sw_bin_mister_dcon`, the same firmware built with it, and the test
+  as the tool on its block in the DDR3: the block is made at the start
+  with its rings, and a tool polling from power on reads the title
+  screen byte for byte as the UART says it, and what it types the
+  firmware takes (`the_debug_console_is_in_the_ddr3`); unpaced, a tool
+  that reads nothing never slows `sleepfile`, and what the ring has no
+  room for is dropped and counted; paced, a tool slower than the program
+  holds it and the UART to its pace and takes every byte; a paced tool
+  that stops is let go a second after its last read, output goes on
+  dropped, and asking again paces it again; a savestate saved and loaded
+  while a paced tool reads round trips, and the tool misses nothing; and
+  a paced tool captures the start from its first byte across the OSD's
+  reset and a reload of the core.
 - `hps`: `sw/hps.c` fed the window's values into the real HID drivers:
   keys in the bitmap and what they type through a layout, F12 and the E0
   keys' sequences, Pause, key repeat, the mouse's motion, buttons and

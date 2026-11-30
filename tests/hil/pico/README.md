@@ -15,8 +15,9 @@ pico` runs it on the same console, with the same `-c`, `-d` and `-k`.
   `rp6502.py run`. Its `device` and `key` select the console. `-d` and `-k`
   give them on the command line. With a key, the tests use the telnet
   console of a Pico 2 W. Without one, they use a serial port.
-- `-d rtt`, or `-d rtt:SERIAL` with several probes, uses the console on a
-  debug probe instead; see below.
+- `-d probe`, or `-d probe:SERIAL` with several probes, uses the debug
+  console on a probe instead; see below. `--paced` holds the machine to
+  its reads, so nothing is dropped.
 - `--elf` names the ELF of the firmware on the RIA. With it, the tests read
   the audio load through the probe, and `--flash` programs that ELF before
   the tests. `--vga-elf` names the VGA's, for the reads of `term` and
@@ -46,28 +47,44 @@ pico` runs it on the same console, with the same `-c`, `-d` and `-k`.
 
 ## The console on a debug probe
 
-A firmware built with `-DRP6502_RTT_STDIO=ON` keeps the console in RAM as
-SEGGER RTT channel 0, where a probe on the SWD pins reads and writes it. It
-is one more end of the console's UART: it carries what the UART carries, at
-115200 baud, with nothing between the tests and the machine but the probe.
-The telnet console holds a program's output to the pace of the network,
-about half of that over Wi-Fi, for as long as a session is connected.
+A firmware built with `-DRP6502_CONSOLE_DEBUG=ON` keeps the console in a
+block of RAM, the debug console of `src/core/com/dcon.h`, where a probe on
+the SWD pins reads and writes it. It is one more end of the console's UART:
+it carries what the UART carries, at 115200 baud, with nothing between the
+tests and the machine but the probe. The telnet console holds a program's
+output to the pace of the network, about half of that over Wi-Fi, for as
+long as a session is connected.
 
-    cmake -S . -B build/rtt -DRP6502_RTT_STDIO=ON -DRP6502_RTT_HID=ON
-    python3 tests/hil/pico/hil.py -d rtt:SERIAL --probe SERIAL \
+    cmake -S . -B build/rtt -DRP6502_CONSOLE_DEBUG=ON -DRP6502_RTT_HID=ON
+    python3 tests/hil/pico/hil.py -d probe:SERIAL --probe SERIAL \
         --elf build/rtt/ria-w/rp6502-ria-w.elf term sizes bus audio tput
 
-The option is off in a release. The RIA and the VGA both take it, and a
-probe on either reaches the same console. A break is a word the probe sets
-beside the rings, since RTT has none. `RP6502_RTT_HID` is the option of the
-next section. Each of the two builds without the other.
+The option is off in a release. `RP6502_CONSOLE_DEBUG_OUT` and
+`RP6502_CONSOLE_DEBUG_IN` size the rings, 256 and 64 bytes unless they say
+otherwise; the block's header records them, so the tool needs no telling.
+The RIA and the VGA both take it, and a probe on either reaches the same
+console. `RP6502_RTT_HID` is the option of the next section. Each of the
+two builds without the other.
 
-The rig reads the rings itself (`RttDevice` in `src/core/build.py`),
-through the same OpenOCD and the same memory access ports as its other
-reads. The output ring is 256 bytes, 22 ms of a busy console, and the
-firmware drops and counts what does not fit. OpenOCD's own `rtt server`
-reads every 100 ms unless `rtt polling_interval` says otherwise, and has to
-attach to the cores.
+The tool is `src/core/dcon.py`, which is also the device of `build.Board`
+for `-d probe`. It reads the rings through the same OpenOCD and the same
+memory access ports as the rig's other reads, polling all the time.
+
+- Unpaced, the default, the 256-byte output ring is 22 ms of a busy
+  console, and the firmware drops and counts what does not fit, so a tool
+  that is slow, or stops, never holds the machine up.
+- Paced (`--paced`), the RIA holds its output until the tool has read, as
+  a slow UART would hold it: a capture loses nothing. A tool that leaves a
+  full ring unread for a second is let go, which `dcon.py` reports and asks
+  again. The VGA, whose UART has no flow control, refuses pacing; capture
+  on the RIA.
+- The block survives a reboot, pace and all, so a paced tool that reboots
+  the machine captures the boot from its first byte:
+
+      python3 src/core/dcon.py -d probe:SERIAL --paced run --reset --expect ']'
+
+`python3 src/core/dcon.py -d probe:SERIAL` is a terminal; Ctrl-] then `q`
+quits, `p` paces or unpaces, `b` breaks and `r` reboots.
 
 ## Keyboards, mice and gamepads on a debug probe
 
@@ -363,11 +380,11 @@ character, so the test expects a US layout. Then it times 100 messages that
 do nothing, there and back, with the console's polls running beside them
 when the console is on the same probe.
 
-    python3 tests/hil/pico/hil.py -d rtt hid
+    python3 tests/hil/pico/hil.py -d probe hid
 
 With several probes, name the RIA's in both places:
 
-    python3 tests/hil/pico/hil.py -d rtt:SERIAL --probe SERIAL hid
+    python3 tests/hil/pico/hil.py -d probe:SERIAL --probe SERIAL hid
 
 The probe is `--probe`'s. With the console on the same probe, both name it
 by the same serial number, as above, so that they share one OpenOCD. Any
@@ -375,6 +392,28 @@ other console works too.
 
 The test fails when no keyboard mounts, the echo is not `a`, or a message
 is not acknowledged. The times have no reference yet.
+
+## dcon
+
+The test to run after any change to the debug console, `dcon.c`, the
+manifolds that call it, or `dcon.py`. It needs `-d probe` or
+`-d probe:SERIAL` on the RIA, and a firmware built with
+`RP6502_CONSOLE_DEBUG`. `hil-dcon` prints 128 numbered lines of 64
+characters, then `done`, about 0.75 s at 115200 baud.
+
+    python3 tests/hil/pico/hil.py -d probe:SERIAL --vga-probe VGASERIAL dcon
+
+- Unpaced, the tool stops reading for 1.2 s while the program runs. All
+  but what the ring holds must be dropped by then: the program never
+  waited.
+- Paced, the tool stops reading for 0.5 s at a time. The capture must be
+  the program's output byte for byte, with nothing dropped and no release.
+- Paced, the tool stops reading for 1.5 s. The RIA must let it go once.
+- Paced, the tool reboots the RIA and stops reading for 0.5 s as it
+  starts. The block must survive, its boot count one more, and the capture
+  must start at the boot's first byte with nothing dropped.
+- With `--vga-probe`, a tool that asks the VGA's debug console for pacing
+  must be refused.
 
 ## wide
 
@@ -385,7 +424,7 @@ reads every row off the capture. It needs `--video` and `--elf` or
 `--vga-elf`, and fails on the other display types, whose layout of that
 canvas is not in the reader's `VIEWS` yet.
 
-    python3 tests/hil/pico/hil.py -d rtt --elf build/rtt/ria-w/rp6502-ria-w.elf \
+    python3 tests/hil/pico/hil.py -d probe --elf build/rtt/ria-w/rp6502-ria-w.elf \
         --video /dev/video0 wide
 
 A converter between the VGA and the capture device can take several seconds
@@ -400,7 +439,7 @@ on the RIA's debug probe do what a person would, and `--video` shows what
 that person would see. They need a RIA built with `RP6502_RTT_HID`, a probe
 on it, `--video`, and `--elf` or `--vga-elf` for the size of the display.
 
-    python3 tests/hil/pico/hil.py -d rtt:SERIAL --probe SERIAL \
+    python3 tests/hil/pico/hil.py -d probe:SERIAL --probe SERIAL \
         --elf build/rtt/ria-w/rp6502-ria-w.elf --video /dev/video0 \
         editkeys pasteline pastelines
 

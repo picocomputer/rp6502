@@ -7,13 +7,13 @@
 /* pocket_link against a model of the other end: a clock master that
  * drives SCK idle high, changes its SI on each falling edge and samples
  * SO on each rising edge, most significant bit first, as a Game Boy on its
- * internal clock does. The framing of sw/link_frame.c rides on top. */
+ * internal clock does. The framing of core/com/link_frame.c rides on top. */
 
 #include "Vpocket_link.h"
 
 extern "C"
 {
-#include "link_frame.h"
+#include "core/com/link_frame.h"
 }
 
 #include "utest.h"

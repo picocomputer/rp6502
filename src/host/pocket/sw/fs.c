@@ -89,7 +89,7 @@ bool fs_idle(void)
     return fs_owner == FS_W_NONE;
 }
 
-#if RP6502_LINK_CONSOLE
+#if RP6502_CONSOLE_DEBUG
 bool fs_ext_start(uint32_t op)
 {
     if (fs_owner != FS_W_NONE)

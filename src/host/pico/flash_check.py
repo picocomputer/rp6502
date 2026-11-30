@@ -92,6 +92,7 @@ INDIRECT = {
     '_out_fct': ('the vfctprintf printer', PRINTF),
     'weak_raw_vprintf': ('panic prints through vprintf', STDIO),
     'manifold_term_feed': ('the console\'s terminal; its FLASHING hook clears the pointer', []),
+    'dcon_room': ('the debug console\'s poll hook: the Pico\'s manifolds pass none', []),
     'com_read': ('the console sources, RP6502_COM_SOURCES',
                  ['typed_read', 'manifold_uart_read', 'com_telnet_read']),
     'async_context_acquire_lock_blocking': ('the poll context type', ASYNC),

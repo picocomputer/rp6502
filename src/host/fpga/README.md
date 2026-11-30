@@ -58,7 +58,8 @@ host needs it.
 A host's `sw.cmake` calls `rp6502_fpga_sw()` with its name as `HOST`,
 its folder as `DIR`, its own units as `SOURCES`, its own macros as `DEFS`,
 its own include folders as `INCLUDES` and its generated headers as
-`DEPENDS`; the Pocket's `RP6502_LINK_CONSOLE` is one such macro, and its
+`DEPENDS`; the debug console's, from `rp6502_console_debug_parts()` in
+`src/core/dcon.cmake`, are such macros on the Pocket, and its
 FatFs settings, `fatfs.cmake`, are others. Each host's firmware is built into `assets/<host>/` as
 `sw.elf` and `sw.bin`, by the target `sw_bin_<host>`, and its path is
 `SW_BIN_<HOST>`. The link takes the start loop, `sw/fpga_main.c`, then

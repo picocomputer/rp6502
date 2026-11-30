@@ -549,25 +549,24 @@ go to the machine's debug port, `MMIO_CONSOLE` in
 `src/host/fpga/sw/log.h`, at the level the tree is configured with,
 `RP6502_LOG_LEVEL`: none in a release, ERROR in a Debug build. Only the
 simulation reads that port. On a Pocket the debug link is the
-way to see the firmware: the console, and channel 1 for a developer's
-own output.
+way to see the firmware: its console.
 
 ## The debug link
 
-A firmware built with `RP6502_LINK_CONSOLE` puts the console on the link
-port, the Game Boy link socket, as one more end of the console's UART,
-as `RP6502_RTT_STDIO` does on the Pico. What the console prints goes
-there, and what is typed there arrives as the UART's, a Ctrl-C raising
-the SIGINT. The screen and the docked keyboard work as before. A release
-has none of it.
+A firmware built with `RP6502_CONSOLE_DEBUG` puts the debug console of
+`src/core/com/dcon.h` on the link port, the Game Boy link socket, as the
+same option does on the Pico: one more end of the console's UART. What
+the console prints goes there, and what is typed there arrives as the
+UART's, a Ctrl-C raising the SIGINT. The screen and the docked keyboard
+work as before. A release has none of it.
 
 **The cable.** The Analogue Pocket nanoloop USB cable plugs into the link
 socket and shows up on a computer as a USB-MIDI device. In its binary
 mode it is the link's clock master, and the computer has it exchange four
 bytes at a time with the Pocket, about 2 KB/s each way.
-`src/host/pocket/link/pocketlink.py` is the computer's end, and its
-README says how to run it. With the cable on the computer alone it
-reports only fill bytes, so the computer side can be checked first.
+`src/core/dcon.py -d pocket` is the computer's end, and
+`link/README.md` says how to run it. With the cable on the computer alone
+it reports only fill bytes, so the computer side can be checked first.
 
 **The link port needs cartridge power.** `core.json` sets `link_port`
 and a `cartridge_adapter` of `0x40000000`, cartridge power always on.
@@ -575,29 +574,29 @@ With cartridge power off the Pocket's link socket passes nothing: on the
 bench the cable clocked away and the core saw not one edge, until
 cartridge power came on. Analogue's documents say neither.
 
-**The console runs at the link's speed.** A byte to send waits for room
-while the cable clocks the link, so a busy console slows the machine
-down to the link's 2 KB/s. A byte for a link nobody has clocked in the
-last second is dropped rather than waited for, so the machine runs at
-full speed with no cable or no `pocketlink.py`; what the console prints
-then is lost, so an agent keeps one `pocketlink.py serve` clocking the
-link for a whole session. While the firmware waits on the link it moves
-what the port received into a ring of its own, 1 KB, so typing is not
-lost while the console prints, and the console reads that ring at its
-own pace as it would a UART.
+**A proxy streams the block.** A probe reads a Pico's block in its RAM,
+but nothing reaches the Pocket's memory, so the link's own unit,
+`sw/link.c`, runs a proxy of it, `core/com/dcon_link.c`, which plays the
+tool's part in the firmware and streams the block over the link. The
+console's output goes from the block's ring to the port only while the
+port has room, and nothing waits on the link: unpaced, the default, what
+the console prints faster than the link's 2 KB/s is dropped and counted,
+so the machine runs at full speed with no cable; paced, which the tool
+asks for, the output waits in the console's queue and the Pocket runs at
+the link's speed while it prints, and a tool that stops clocking the link
+for a second is let go. The tool sends typed bytes only up to the room
+the firmware reports in its status lines, so the firmware takes every
+byte the port brings at once. The block is in `.noinit`, which a start of
+the firmware leaves alone, so a tool that asks for pacing and then starts
+the firmware again, or the Pocket's own reset, captures the start whole.
 
 **Channels.** The bytes each way are framed as
-`sw/link_frame.h` says: fill bytes, an escape, and eight channels.
-Each side names its channel again after every 64 data bytes, so a
-switch lost on the way misroutes no more than that. Channel 0 is the
-console. Channel 1 is for a developer's own output
-while chasing one problem: `LINK_DEBUG(buf, len)` and
-`LINK_DEBUGF(fmt, ...)` from `sw/link.h` send there, they compile to
-nothing without the option, and `pocketlink.py --debug FILE` saves what
-arrives. Bytes from the computer on channel 1 are dropped by `sw/link.c`,
-where a patch can take them. Channel 2 is the APF file monitor, below.
-Channels 3 to 7 are reserved, for MIDI to a computer or a debugger one
-day.
+`src/core/com/link_frame.h` says: fill bytes, an escape, and eight
+channels. Each side names its channel again after every 64 data bytes,
+so a switch lost on the way misroutes no more than that. Channel 0 is the
+console, channel 2 the APF file monitor, below, and channel 3 the debug
+console's control and status lines, `core/com/dcon_link.h`. Channels 1
+and 4 to 7 are reserved, for MIDI to a computer or a debugger one day.
 
 **The file monitor.** A link firmware also runs Analogue's target file
 commands as a computer tells it on channel 2, `sw/link_apf.c`, and
@@ -637,11 +636,14 @@ rebuilds only `boot.bin`, and replacing that file on the card is the
 whole change. From this directory:
 
 ```
-cmake --preset release -DRP6502_LINK_CONSOLE=ON
+cmake --preset release -DRP6502_CONSOLE_DEBUG=ON
 cmake --build --preset release
 ```
 
-Turn it off again the same way before building a release. The port came
+Turn it off again the same way before building a release.
+`RP6502_CONSOLE_DEBUG_OUT` and `RP6502_CONSOLE_DEBUG_IN` size the rings,
+256 and 64 bytes unless they say otherwise; the status lines carry them,
+so the tool needs no telling. The port came
 with `HOST_VERSION` 4, so a bitstream older than that refuses either
 firmware, as any other mismatch.
 
@@ -649,13 +651,15 @@ firmware, as any other mismatch.
 into the Pocket's link socket; its other end may already be on the
 computer. nanoloop warns that the cable can power a console through its
 signal lines, so the Pocket should be on and running the core before the
-cable touches it. Then run `pocketlink.py probe`, and `pocketlink.py`
-for a terminal, or `pocketlink.py serve` for an agent's `run` steps.
+cable touches it. Then run `dcon.py -d pocket measure`, and
+`dcon.py -d pocket` for a terminal, or `dcon.py -d pocket serve` for an
+agent's `run` steps. `tests/hil/pocket/README.md` has the hardware tests
+of the link.
 
 **What the bench has to settle.** The cable's link timing was read from
 nanoloop's page and the Game Boy's, not measured: the clock's speed and
 whether it idles high, the edges, and the order of a message's four
-bytes on the wire. `pocketlink.py --reverse` and `--one` are there for
+bytes on the wire. `dcon.py --reverse` and `--one` are there for
 the order. How the cable draws or drives the link's lines while the
 Pocket runs a core that drives SO is not measured either.
 

@@ -65,7 +65,7 @@ const char *fs_rom_record(void);
  * only between them. */
 bool fs_idle(void);
 
-#if RP6502_LINK_CONSOLE
+#if RP6502_CONSOLE_DEBUG
 /* One command for the debug link's monitor, sw/link_apf.c, which sets the
  * command's registers itself while fs_idle. fs_ext_start starts op and is
  * false while another command is in flight. fs_ext_poll is true once the

@@ -61,13 +61,20 @@ module wiring
     input logic line_done,
     input logic [127:0] line_rdata,
 
-    /* wiring_host_stb is a one-clock strobe, and host_rdata must be
-     * valid from the clock after it until the soft CPU reads it, two
-     * clocks after the strobe. */
+    /* The host's window. An access is taken on the first clock with
+     * wiring_host_stb high and host_stall low, so wiring_host_stb is a
+     * one-clock strobe for a host that never stalls, and comes again on
+     * each clock a stall holds it, with the access unchanged. host_rdata
+     * must be valid from the clock after the one that takes a read until
+     * the soft CPU reads it, two clocks after that one. A write puts the
+     * bytes of wiring_host_wdata that wiring_host_wstrb names, laid out as
+     * the staging store's are. */
     output logic [27:0] wiring_host_addr,
     output logic wiring_host_stb,
     output logic wiring_host_we,
     output logic [31:0] wiring_host_wdata,
+    output logic [3:0] wiring_host_wstrb,
+    input logic host_stall,
     input logic [31:0] host_rdata,
 
     /* The ROM landing that soc.sv shows the soft CPU. */
@@ -289,7 +296,8 @@ module wiring
 
     /* An access is taken on the first clock that finds it pending and
      * its target able to finish it: XRAM once its port is free, the
-     * staging store once it stops stalling, everything else at once.
+     * staging store and the host's window once they stop stalling,
+     * everything else at once.
      * soc_stb is the request while it waits. soc_taken is the take a
      * clock late, so the soft CPU ends the access a clock after that and
      * XRAM's byte, two clocks behind the take, is in xram_b_hold. */
@@ -299,7 +307,8 @@ module wiring
     always_comb soc_stb = soc_pend && !soc_taken;
     always_comb soc_take = soc_stb
         && (soc_sel_xram ? xram_go
-            : soc_sel_stage ? !stage_stall : 1'b1);
+            : soc_sel_stage ? !stage_stall
+            : soc_sel_host ? !host_stall : 1'b1);
     always_ff @(posedge clk_sys)
         soc_taken <= soc_take;
     logic [31:0] soc_addr, soc_wdata;
@@ -369,6 +378,7 @@ module wiring
         wiring_host_stb = soc_stb && soc_sel_host;
         wiring_host_we = soc_we;
         wiring_host_wdata = soc_wdata;
+        wiring_host_wstrb = soc_wstrb;
     end
 
     /* wiring_stage_pend is high from the soft CPU's request until the

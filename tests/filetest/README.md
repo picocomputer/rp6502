@@ -63,8 +63,8 @@ imports. `--rom` names the ROM, or it is `$RP6502_ROMS/filetest.rp6502`.
 |---|---|---|
 | `emu` | the desktop emulator | headless and unpaced, once on a fresh `SAVE:` and once on the host's drive in a folder that holds what a stopped run would have left, which must be gone after; `--drive` picks one, `--work` the folder for both (default `filetest/` beside the ROM's folder) |
 | `pico` | RP6502-PICO | its console (`-c .rp6502`, or `-d` and `-k` as `hil.py` takes them); uploads the ROM to `--dir` (default `MSC0:/`), runs it there and on `SAVE:`, and deletes the ROM and its `.sav` however the runs ended |
-| `pocket` | Analogue Pocket | the console of a running `pocketlink.py serve`; a person starts the ROM from the core (the bench loop of `src/host/pocket/link/README.md`), then `--repeat N` and `--again TARGET` run it again without another load |
-| `mister` | MiSTer | ssh (`--ssh 'sshpass -p PASS ssh'` on the bench) and `/dev/ttyS1`; copies the ROM and an `.mgl` for the core `--rbf` to `games/RP6502`, loads them, and deletes them and the `.sav` after |
+| `pocket` | Analogue Pocket | the console of a running `src/core/dcon.py -d pocket --paced serve`; a person starts the ROM from the core (the bench loop of `src/host/pocket/link/README.md`), then `--repeat N` and `--again TARGET` run it again without another load |
+| `mister` | MiSTer | its debug console, paced, through `src/core/dcon.py`'s `-d mister:HOST` over ssh (`SSHPASS=PASS` on the bench), with a `boot.rom` built with `RP6502_CONSOLE_DEBUG`; copies the ROM and an `.mgl` for the core `--rbf` to `games/RP6502`, loads them with a reset of the console, so the capture starts with the core, and deletes them and the `.sav` after |
 | `judge` | any | a capture that a C or Verilator test wrote |
 
 `--log FILE` keeps what the ROM printed, `-v` prints each known

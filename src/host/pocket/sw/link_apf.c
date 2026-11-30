@@ -6,8 +6,8 @@
 
 #include "link_apf.h"
 #include "link_apf_cmd.h"
-#include "link.h"
 #include "bridge.h"
+#include "core/com/dcon_link.h"
 #include "fs.h"
 #include "host/fpga/sw/mmio.h"
 #include "host/fpga/sw/stage.h"
@@ -64,6 +64,13 @@ static uint32_t apf_poll_st;
 static bool apf_inflight; /* a bridge command of the monitor's */
 
 static char apf_out[1400];
+
+/* A line is taken only when nothing of the monitor's waits for the link,
+ * and before the next is taken the monitor sends three lines at most: a
+ * dropped-lines notice, the line's own answer or a busy, and the answer of
+ * the command a busy came during. So every line it sends has room. */
+static_assert(DCON_LINK_QUEUE >= 3 * sizeof apf_out,
+              "the link holds what the monitor sends between lines");
 /* An answer's longest field, a quoted name or the size table, kept off
  * the stack. */
 static char apf_field[LINK_APF_PATH_MAX * 4 + 3];
@@ -145,7 +152,7 @@ static void apf_send(const char *tag, const char *fmt, ...)
     if (n > sizeof apf_out - 2)
         n = sizeof apf_out - 2;
     apf_out[n++] = '\n';
-    link_write(LINK_CH_APF, apf_out, n);
+    dcon_link_send(apf_out, n);
 }
 
 /* A status word's fields: the host's result in bits 3:1, which is all of
@@ -570,7 +577,8 @@ void link_apf_task(void)
 {
     /* A busy is answered while a command runs; the next command waits for
      * the last. */
-    if (apf_q_head != apf_q_tail && (apf_state == APF_IDLE || !apf_head_seen))
+    if (apf_q_head != apf_q_tail && (apf_state == APF_IDLE || !apf_head_seen) &&
+        dcon_link_idle())
     {
         apf_line_t *l = &apf_queue[apf_q_tail % APF_QUEUE];
         /* An overlong line is parsed as far as it was kept, for its tag. */

@@ -187,6 +187,22 @@ rp6502_add_test(ring SOURCES test_ring.c ${RP6502_SRC}/core/sys/ring.c
 
 rp6502_add_test(com LIBS emu_core)
 
+# The debug console's block, with rings small enough to wrap.
+rp6502_add_test(dcon SOURCES test_dcon.c ${RP6502_SRC}/core/com/dcon.c
+    INCLUDES ${RP6502_SRC}/host/sokol
+    DEFS RP6502_CONSOLE_DEBUG=1 RP6502_CONSOLE_DEBUG_OUT=16
+        RP6502_CONSOLE_DEBUG_IN=8)
+
+# The core manifold with a debug console, which the emulators have not, on
+# emu_core: the test's own manifold.c, built with one, keeps emu_core's out
+# of the link by defining what it holds, as tests/cpu/hid's keymap does.
+rp6502_add_test(dcon_manifold
+    SOURCES test_dcon_manifold.c ${RP6502_SRC}/core/com/manifold.c
+        ${RP6502_SRC}/core/com/dcon.c
+    LIBS emu_core
+    DEFS RP6502_CONSOLE_DEBUG=1 RP6502_CONSOLE_DEBUG_OUT=64
+        RP6502_CONSOLE_DEBUG_IN=16)
+
 rp6502_add_test(mouse LIBS emu_core)
 
 rp6502_add_test(rln LIBS emu_core)

@@ -58,7 +58,8 @@
 #include "core/aud/pcm.h"
 
 /* LOG_DRIVER is first, so what log_init connects to the debug port is there
- * before any other init runs.
+ * before any other init runs. LINK_POCKET_DRIVER is next, so the debug
+ * console has its block before any driver prints.
  *
  * VID_DRIVER follows DRAW_DRIVER because vid_init selects the console canvas
  * through vga_canvas_select, and vga_canvas_select then calls mode0_prog,
@@ -96,13 +97,14 @@
  * paste being typed against the buffers CLIP_DRIVER loads.
  */
 #define RP6502_MACH_DRIVERS                             \
-    LOG_DRIVER, CFG_DRIVER, FAB_DRIVER,                 \
+    LOG_DRIVER, LINK_POCKET_DRIVER,                     \
+    CFG_DRIVER, FAB_DRIVER,                             \
     ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER,         \
     NODRIVE_DRIVER, OEM_FS_DRIVER, FAT_SAVE_DRIVER,     \
     ASSET_DRIVER, XREG_DRIVER,                          \
     RANDOM_DRIVER, STR_DRIVER,                          \
     MANIFOLD_DRIVER, MANIFOLD_TX_DRIVER,                \
-    LINK_POCKET_DRIVER, RIA_DRIVER, COM_DRIVER,         \
+    RIA_DRIVER, COM_DRIVER,                             \
     STD_DRIVER, CONSOLE_DRIVER, TTY_DRIVER,             \
     AUD_FABRIC_DRIVER, BEL_DRIVER,                      \
     TIO_DRIVER, RLN_DRIVER, DRAW_DRIVER,                \
@@ -126,10 +128,10 @@
     ASSET_DRIVER, PCM_DRIVER,                        \
     FAT_SAVE_DRIVER
 
-/* No serial line feeds the UART row on this machine but the debug link,
- * sw/link.h, in a firmware built for the bench. The row stays in every
- * build because the terminal's replies to a program's queries arrive
- * through it. */
+/* No serial line feeds the UART row on this machine but the debug
+ * console on the link, sw/link.h, in a firmware built for the bench. The
+ * row stays in every build because the terminal's replies to a program's
+ * queries arrive through it. */
 #define RP6502_COM_SOURCES                     \
     [COM_SOURCE_KEYBOARD] = KEYMAP_COM_SOURCE, \
     [COM_SOURCE_UART] = MANIFOLD_UART_SOURCE
