@@ -43,7 +43,7 @@
 #include "host/fpga/sw/cfg.h"
 #include "host/fpga/sw/fab.h"
 #include "host/fpga/sw/log.h"
-#include "host/fpga/sw/oem.h"
+#include "core/str/oem.h"
 #include "host/fpga/sw/ria.h"
 #include "host/fpga/sw/vid.h"
 #include "host/fpga/sw/vga.h"

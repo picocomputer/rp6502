@@ -77,11 +77,14 @@
  * its image is looked for. FAT_SAVE comes after PROC, because its load
  * mounts the .sav of the program CHAN's load has named, and before STD and
  * DIR, whose loads reopen what is open on it and whose STOPs close what
- * they have before it unmounts. */
+ * they have before it unmounts. OEM_FS comes before FAT_SAVE, so FatFs has
+ * the saved code page before the names of what is open on SAVE: are taken
+ * in it. OEM comes after FONT, because oem_init gives the terminal its
+ * page, which font_init would put back to 437. */
 #define RP6502_MACH_DRIVERS                                    \
     RIA_DRIVER, REGS_DRIVER, SRAM_DRIVER, XRAM_DRIVER,         \
     ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER, NODRIVE_DRIVER,\
-    FAT_SAVE_DRIVER, STR_DRIVER,                               \
+    OEM_FS_DRIVER, FAT_SAVE_DRIVER, STR_DRIVER,                \
     ASSET_DRIVER, MANIFOLD_DRIVER, MANIFOLD_TX_DRIVER,         \
     COM_DRIVER, STD_DRIVER, CONSOLE_DRIVER, TTY_DRIVER,        \
     TIO_DRIVER, RLN_DRIVER, API_DRIVER, XREG_DRIVER,           \

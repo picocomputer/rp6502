@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "oem.h"
 #include "core/str/oem.h"
 #include "core/str/unicode.h"
 #include "core/term/vterm.h"

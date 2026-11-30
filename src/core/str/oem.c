@@ -18,8 +18,9 @@
 static uint16_t oem_code_page_run;
 static uint16_t oem_auto_cp;
 
-/* Only the code page in force is saved. The glyphs follow from that one
- * number, so the load asks for the page again and puts them back. */
+/* Only the code page in force is saved, which is the filesystem's. The
+ * VGA's glyphs are FONT_DRIVER's chunk, so this load, which comes before
+ * the rows that reopen files by name, gives FatFs its page and no more. */
 static void oem_page_put(sst_cursor_t *c, unsigned flags)
 {
     (void)flags;
@@ -38,16 +39,16 @@ static bool oem_page_get(sst_cursor_t *c, unsigned flags)
         return sst_refuse(c, "unknown code page");
     oem_code_page_run = cp;
     oem_fs_code_page(cp);
-    /* The VGA's glyphs are FONT_DRIVER's chunk: a program can set the VGA's
-     * page apart from this one, through xreg 1 $0F. */
+    /* A program can set the VGA's page apart from this one, through xreg 1
+     * $0F. */
     return true;
 }
 
-#define OEM_SST(X)                                          \
+#define OEM_FS_SST(X)                                       \
     X(FN, oem_page_put, oem_page_get, 2, 1)                 \
     X(IN_FN, oem_code_page_run)                             \
     X(SKIP, oem_auto_cp, "the locale's page, which the host announces")
-SST_TABLE(oem, OEM_SST)
+SST_TABLE(oem_fs, OEM_FS_SST)
 
 static uint16_t oem_resolve(void)
 {

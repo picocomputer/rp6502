@@ -7,20 +7,28 @@
 volume is Game.sav beside it, and what one run writes the next reads.
 --save-file puts the volume in the file it names instead. A .sav that holds
 no volume stops the start: the reason on stderr and exit code 1. What SAVE:
-does as a drive is tests/cpu/fs/test_save.c's. ctest gives this test no
---save-file (NO_SAVE_FILE)."""
+does as a drive is tests/cpu/fs/test_save.c's. ctest gives savedrive no
+--save-file (NO_SAVE_FILE). savecp takes a savestate with a file open on
+SAVE: that is named in code page 850."""
 
 import shutil
 import subprocess
 
 import rp6502
-from rp6502_asm import (API_A, API_ERRNO, API_X, OP_CLOSE, OP_EXIT, OP_OPEN,
-                        OP_READ_XSTACK, OP_WRITE_XSTACK, O_CREAT, O_RDONLY,
-                        O_TRUNC, O_WRONLY, XSTACK, Asm, putc, puthex, putnib)
-from rp6502_rom import main, rom, work_dir
+from rp6502_asm import (API_A, API_ERRNO, API_X, OP_ATTR_SET, OP_CLOSE,
+                        OP_EXIT, OP_OPEN, OP_READ_XSTACK, OP_WRITE_XSTACK,
+                        O_CREAT, O_RDONLY, O_TRUNC, O_WRONLY, XSTACK, Asm, putc,
+                        puthex, putnib)
+from rp6502_rom import main, rom, script, work_dir
 
 TMP = 0x0200
 FD = 0x0201
+GO = 0x0202
+
+ATTR_CODE_PAGE = 0x02
+# 0x9B is o-slash in 850 and the cent sign in 437, the page the machine
+# starts in, so the name is another name in either page.
+CP_PATH = b"SAVE:/\x9b.dat"
 
 
 def common(p):
@@ -103,6 +111,59 @@ def reader():
     return p
 
 
+def cp_reader():
+    """In code page 850, writes "hi" to CP_PATH, opens it to read and says
+    ready. GO poked to 1 puts 437 in force, and to 2 reads what it opened."""
+    p = Asm()
+    common(p)
+    p.store(GO, 0)
+    p.pushw(850)
+    p.call_a(OP_ATTR_SET, ATTR_CODE_PAGE)
+    p.push_str(CP_PATH)
+    p.store(API_A, O_WRONLY | O_CREAT | O_TRUNC)
+    p.call(OP_OPEN)
+    p.sta_abs(FD)
+    p.push(ord("i"))
+    p.push(ord("h"))
+    p.lda_abs(FD)
+    p.sta_abs(API_A)
+    p.call(OP_WRITE_XSTACK)
+    p.lda_abs(FD)
+    p.sta_abs(API_A)
+    p.call(OP_CLOSE)
+    p.push_str(CP_PATH)
+    p.store(API_A, O_RDONLY)
+    p.say("open ")
+    p.call(OP_OPEN)
+    p.sta_abs(FD)
+    p.jsr_abs("result")
+    p.say("ready\r\n")
+    p.symbol("spin")
+    p.lda_abs(GO)
+    p.beq("spin")
+    p.cmp_imm(1)
+    with p.branch("bne"):
+        p.store(GO, 0)
+        p.pushw(437)
+        p.call_a(OP_ATTR_SET, ATTR_CODE_PAGE)
+        p.say("in 437\r\n")
+        p.jmp_abs("spin")
+    p.push(0)
+    p.push(8)
+    p.lda_abs(FD)
+    p.sta_abs(API_A)
+    p.say("read ")
+    p.call(OP_READ_XSTACK)
+    p.jsr_abs("result")
+    p.lda_abs(XSTACK)
+    p.jsr_abs("putc")
+    p.lda_abs(XSTACK)
+    p.jsr_abs("putc")
+    p.say("\r\n")
+    exit0(p)
+    return p
+
+
 def wrote(e):
     e.cmd('wait "write 0002 00\\r\\nclose 0000 00\\r\\n"')
     e.cmd('wait exit')
@@ -151,6 +212,28 @@ def test_savedrive():
         raise AssertionError("Bad.sav was written")
 
 
-ROMS = {"savequiet": quiet, "savewrite": writer, "saveread": reader}
-TESTS = {"savedrive": test_savedrive}
+SAVECP_SCRIPT = r"""
+# A savestate taken with a file open on SAVE: whose name is in code page 850
+# reopens it on load, though 437 is in force when it loads: FatFs has the
+# saved page back before the file's name is taken in it.
+
+wait "ready\r\n"
+state save "cp.sst"
+poke $0202 $01
+wait "in 437\r\n"
+state load "cp.sst"
+poke $0202 $02
+wait "read 0002 00\r\nhi\r\n"
+wait exit
+expect exit 0
+"""
+
+
+def test_savecp():
+    script(SAVECP_SCRIPT, rom("savecp"))
+
+
+ROMS = {"savequiet": quiet, "savewrite": writer, "saveread": reader,
+        "savecp": cp_reader}
+TESTS = {"savedrive": test_savedrive, "savecp": test_savecp}
 main(globals())
