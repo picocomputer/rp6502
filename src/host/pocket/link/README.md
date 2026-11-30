@@ -121,16 +121,16 @@ long it took. The firmware's side is `src/host/pocket/sw/link_apf.c`.
 
 ```
 pocketlink.py serve --log console.txt &     # optional, but keeps the link clocked
-apfmon.py                                    # a prompt: apf> open 7 /Saves/rp6502/common/x.sav 3 16384
-apfmon.py --cmd 'getfile 7' --cmd 'table' --json
+apfmon.py                                    # a prompt: apf> open 2 /Saves/rp6502/common/x.sav 3 16384
+apfmon.py --cmd 'getfile 2' --cmd 'table' --json
 ```
 
 ```python
 import apfmon
 m = apfmon.Monitor()
-m.open(7, "/Saves/rp6502/common/x.sav", 3, 16384)   # {'ok': True, 'rc': 0, 'size': 16384, 'us': ...}
-m.write(7, 0, 512, seed=1)
-m.read(7, 0, 512, seed=1)["match"]                  # 1
+m.open(2, "/Saves/rp6502/common/x.sav", 3, 16384)   # {'ok': True, 'rc': 0, 'size': 16384, 'us': ...}
+m.write(2, 0, 512, seed=1)
+m.read(2, 0, 512, seed=1)["match"]                  # 1
 ```
 
 With a `serve` running, `apfmon.py` goes through its second socket,
@@ -150,7 +150,7 @@ given, with no drive, no relative name resolved and no code page.
 
 | command | answer after `ok CMD` |
 | --- | --- |
-| `ping` | `proto=1 slots=1-8 write_max=512 read_max=32768` |
+| `ping` | `proto=1 slots=2-2 write_max=512 read_max=32768` |
 | `open SLOT PATH FLAGS SIZE [POLLSLOT]` | `slot flags size_asked rc tmo st us wait_us size`, where `size` is the slot's size table entry right after, `none` or `failed` as for `dt` |
 | `write SLOT OFFSET LEN SEED` | `slot off len seed rc tmo st us wait_us`; the bytes are the pattern of SEED at the file's offsets |
 | `read SLOT OFFSET LEN [SEED]` | `slot off len rc tmo st us wait_us untouched head`, and with SEED `match=1`, or `match=0 bad_at=N` |
@@ -162,9 +162,8 @@ given, with no drive, no relative name resolved and no code page.
 | `busy` | `running cmd state us polls fs_idle st`, answered while a command runs when it is the next line waiting (see below) |
 
 `err REASON` answers a line that is not a command, a line longer than
-1099 bytes (with the line's tag), an open, read or write on a slot the
-running program has open, and a command whose status a program's stop
-dropped. Lines are taken one command at a time; the firmware holds two,
+1099 bytes (with the line's tag), an open, read or write on a slot other
+than 2, and a command whose status a program's stop dropped. Lines are taken one command at a time; the firmware holds two,
 and a third is dropped and reported by an untagged `err dropped N lines`.
 A `busy` is answered mid-command only when it is the next line waiting,
 so it must come from a second client while the first one's command runs:
@@ -198,19 +197,16 @@ The fields:
   that the host did not write (or wrote as 0xA5). `head` is the first 16
   bytes in hex. `getfile` does the same with its 256-byte struct.
 
-**Which slots.** Slot 0 is the ROM and slot 9 the firmware; the monitor
-refuses them for open, read and write. A program's files take slots 1 to
-8 lowest first (`sw/fs.c`, descriptor d on slot d + 1), and every slot's
-read window is the window of that descriptor. Run a trivial ROM, such as
-one that only waits, and every File slot is free; with a program that
-opens files, experiment on 8 and 7 down; the monitor refuses open, read
-and write on a slot the program has open (POLLSLOT included), and
-getfile, dt and table only look. The monitor shares the bridge with the
-program's files a command at a time, never inside one of theirs. That
+**Which slots.** `data.json` has four: 0 the ROM, 1 the `.sav`, 2 the
+debug slot and 3 the firmware. Open, read and write (POLLSLOT included)
+take only slot 2, which nothing but the monitor uses, so they never
+disturb a running program's files; getfile, dt and table only look, and
+take any slot. The monitor shares the bridge with the program's files a
+command at a time, never inside one of theirs. That
 does not keep the host's own state apart: after an open answered 7 the
 host is still working, and the poll that follows keeps it busy for up to
-120 s, so a running program's SAVE: and FS: calls in that time can reach
-a busy host and fail with EIO. Run open and poll experiments with a
+120 s, so a running program's SAVE: calls in that time can reach a busy
+host and fail with EIO. Run open and poll experiments with a
 program that is not using its files.
 
 **What the link needs.** Channel 2 is read when the console reads its
@@ -226,7 +222,8 @@ is whoever drives the computer; the person holds the Pocket.
 1. The agent builds a folder laid out as the card's root (only the files
    that change) and starts
    `pocketcard.py write FOLDER --then 'start the core and load X'`
-   in the background. It waits for the card.
+   in the background, with `--remove PATH` for each file on the card
+   to delete first. It waits for the card.
 2. The person puts the Pocket in USB mode and says nothing.
 3. `pocketcard.py` attaches the Pocket (under WSL, with `usbipd.exe`),
    mounts the card, copies and checks every file, and unmounts it. Its

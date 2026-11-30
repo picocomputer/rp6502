@@ -37,7 +37,9 @@ endfunction()
 # it is, the desktop emulators, the web build and the libretro core: the
 # drive, SAVE:'s volume above, and save_disk.c, the diskio that makes SAVE
 # volume 0, with FatFs itself. FatFs's code page conversions are
-# core/str/unicode.c's, in place of ffunicode.c, as on the Pico.
+# core/str/unicode.c's, in place of ffunicode.c, as on the Pico. The
+# Pocket's firmware, which one command builds, lists the same units in its
+# sw.cmake.
 function(rp6502_osal_fat_save target)
     rp6502_osal_fat(${target})
     rp6502_osal_fat_save_volume(${target})

@@ -9,10 +9,12 @@ rp6502_add_test(keyboard LIBS emu_core TIMEOUT 60)
 set_source_files_properties(${RP6502_GEN}/layout_db.c PROPERTIES GENERATED TRUE)
 add_library(test_keymap_layout OBJECT
     ${RP6502_SRC}/core/hid/layout.c ${RP6502_GEN}/layout_db.c)
+include(${RP6502_SRC}/host/pocket/fatfs.cmake)
 target_include_directories(test_keymap_layout PRIVATE
-    ${RP6502_SRC}/host/pocket ${RP6502_SRC} ${RP6502_GEN})
+    ${RP6502_SRC}/host/pocket ${RP6502_SRC} ${RP6502_GEN} ${RP6502_VENDOR})
 target_compile_definitions(test_keymap_layout PRIVATE
-    PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN RP6502_EXFAT=0)
+    PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN
+    ${RP6502_POCKET_FATFS_DEFINITIONS})
 if(COMMAND rp6502_msvc_dialect)
     rp6502_msvc_dialect(test_keymap_layout)
 endif()

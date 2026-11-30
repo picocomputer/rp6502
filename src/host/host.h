@@ -23,8 +23,9 @@ extern "C"
 
     /* The .sav of every program the machine runs, which SAVE: is a volume
      * in (osal/fat/save.h), as a host path in UTF-8, when the host names one
-     * itself: the --save-file a test gives, or a game player's file in its
-     * frontend's save folder. NULL puts each program's .sav beside its ROM
+     * itself: the --save-file a test gives, a game player's file in its
+     * frontend's save folder, or the Pocket's in the folder its OS keeps for
+     * the core's saves. NULL puts each program's .sav beside its ROM
      * file. */
     const char *host_save_file(void);
 

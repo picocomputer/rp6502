@@ -29,19 +29,7 @@ KINDS = {
         "open.readers": ("ok", "opened FILE_SHARE_READ|WRITE|DELETE"),
         "getlabel.ok": ("ENOSYS", "the host's own drive has no label"),
     },
-    # Until the Pocket's save move and the MiSTer's SAVE: fit; deleted with
-    # them, and flat mode with them.
-    # Recorded from the pocket-rtl run, to be confirmed on the bench.
-    "pocket-card": {  # host/pocket/sw/fs.c and fpga/sw/drive.c
-        "flat": True,
-        "open.writers": ("ok", "the Pocket's host has no share locks"),
-        "open.readers": ("ok", "the Pocket's host has no share locks"),
-    },
-    "pocket-save": {  # core/api/save.c: no drive
-        "flat": True,
-        "open.writers": ("ok", "the Pocket's host has no share locks"),
-        "open.readers": ("ok", "the Pocket's host has no share locks"),
-    },
+    # Until the MiSTer's SAVE: fit; deleted with it, and flat mode with it.
     "mister-fs": {
         "flat": True,
         "open.creat": ("ENOENT", "the MiSTer's FS: has no files yet"),
@@ -64,11 +52,7 @@ MACHINES = {
     "sokol-windows": {"exec": True, "drives": {"<letter>:": "windows", "SAVE:": "fat"}},
     "libretro": {"exec": False, "drives": {"SAVE:": "fat"}},
     "pico": {"exec": True, "drives": {"MSC<n>:": "fat", "SAVE:": "fat"}},
-    "pocket": {
-        "exec": False,
-        "drives": {"FS:": "pocket-card", "SAVE:": "pocket-save"},
-        "checks": {"chdir.save": ("ENODEV", "SAVE: is not a drive yet")},
-    },
+    "pocket": {"exec": False, "drives": {"SAVE:": "fat"}},
     "mister": {
         "exec": False,
         "drives": {"FS:": "mister-fs", "SAVE:": "mister-save"},

@@ -7,15 +7,13 @@
 #ifndef _CORE_API_SAVE_H_
 #define _CORE_API_SAVE_H_
 
-/* SAVE: as one flat folder of saves, which the Pocket has. The MiSTer
- * names this row too, but its fs_save_open fails every open with ENODEV,
- * as on a drive the machine lacks, so it has no working SAVE: yet. The
- * Pico, the desktop emulators, the web build and the libretro core have
- * SAVE: as a FatFs volume instead (osal/fat/save.h). The name rules are
- * the same on every machine that has this folder, so a name that opens on
- * one opens on all of them. fs_save_open in each host opens the file for
- * a name, and the filesystem row's functions (SAVE_DRIVER below) handle
- * every call after the open. */
+/* SAVE: as one flat folder of saves, the MiSTer's row until its SAVE:
+ * becomes a volume. Its fs_save_open fails every open with ENODEV, as on
+ * a drive the machine lacks, so it has no working SAVE: yet. Every other
+ * machine has SAVE: as a FatFs volume (osal/fat/save.h). fs_save_open in
+ * the host opens the file for a name, and the filesystem row's functions
+ * (SAVE_DRIVER below) handle every call after the open. This goes with
+ * the MiSTer's move. */
 
 #include "core/api/api.h"
 #include "osal/fs.h"

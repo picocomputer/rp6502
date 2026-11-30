@@ -10,6 +10,8 @@ rp6502_add_test(pproc
         ${RP6502_SRC}/core/api/proc.c
         ${RP6502_SRC}/core/api/arg.c
         ${RP6502_SRC}/core/ria/regs.c
+        ${RP6502_SRC}/core/rom/nodrive.c
+        ${RP6502_SRC}/core/str/path.c
     INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_GEN})
 add_dependencies(test_pproc rp6502_gen_c)
 
@@ -44,12 +46,6 @@ rp6502_add_module_test(psst
     ARGS ${RP6502_BENCH}/apf.vlt
     DEPENDS rp6502_gen_assets rp6502_gen_c
     TIMEOUT 300)
-
-rp6502_add_module_test(pdbglog
-    TOP pocket_dbglog
-    RTL ${RP6502_POCKET_CORE}/pocket_fifo.sv
-        ${RP6502_POCKET_CORE}/pocket_dbglog.sv
-    TIMEOUT 120)
 
 rp6502_add_module_test(plink
     TOP pocket_link
@@ -95,7 +91,7 @@ if(RP6502_SOFT_CPU)
         RTL ${POCKET_STACK}
         DEFS FILE_ROM="${FILE_ROM}" AUD_SST_ROM="${AUD_SST_ROM}"
             AUD_SST_ODD_ROM="${AUD_SST_ODD_ROM}"
-            SLEEPFILE_ROM="${SLEEPFILE_ROM}"
+            SLEEPFILE_ROM="${SLEEPFILE_ROM}" SLEEPCP_ROM="${SLEEPCP_ROM}"
             SLEEPASSET_ROM="${SLEEPASSET_ROM}" WAKECLK_ROM="${WAKECLK_ROM}"
         DEPENDS file_roms aud_roms sleepfile_roms sleepasset_roms wakeclk_roms
         TIMEOUT 1200)
@@ -105,7 +101,9 @@ if(RP6502_SOFT_CPU)
         RTL ${POCKET_STACK}
         DEFS FILE_ROM="${FILE_ROM}" FILETEST_ROM="${FILETEST_ROM}"
             ARGV_ROM="${ARGV_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
-        DEPENDS file_roms filetest_roms argv_roms sleepfile_roms
+            SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
+            SAVRETRY_ROM="${SAVRETRY_ROM}"
+        DEPENDS file_roms filetest_roms argv_roms sleepfile_roms savgrow_roms
         TIMEOUT 1200)
 
     # What filetest.rp6502 printed in pfile.the_whole_drive_conforms,

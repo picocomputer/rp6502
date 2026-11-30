@@ -43,6 +43,7 @@
 #include "sw/hps.h"
 #include "sw/uart.h"
 #include "host/fpga/sw/log.h"
+#include "host/fpga/sw/oem.h"
 #include "host/fpga/sw/ria.h"
 #include "host/fpga/sw/vid.h"
 #include "host/fpga/sw/vga.h"
@@ -76,7 +77,10 @@
  * mtime it saves is the one the other rows' times were kept by. ARG_DRIVER
  * comes before PROC_DRIVER, whose load checks the argv ARG_DRIVER loads.
  * NODRIVE_DRIVER comes before ASSET_DRIVER, so a state of another ROM is
- * refused for that before its image is looked for. ASSET_DRIVER follows
+ * refused for that before its image is looked for. OEM_FS_DRIVER comes
+ * before STD_DRIVER and DIR_DRIVER, as on the Pocket, so a filesystem that
+ * takes the code page has the saved one before what is open on it is
+ * reopened by name. ASSET_DRIVER follows
  * PROC_CHAIN_DRIVER, because its load reopens the
  * running program's image by the name PROC_CHAIN_DRIVER loads, and
  * AUD_FABRIC_DRIVER follows STD_DRIVER, because its load puts back the PCM:
@@ -91,7 +95,8 @@
 #define RP6502_MACH_DRIVERS                             \
     LOG_DRIVER, CFG_DRIVER, FAB_DRIVER,                 \
     ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER,         \
-    NODRIVE_DRIVER, ASSET_DRIVER, XREG_DRIVER,          \
+    NODRIVE_DRIVER, OEM_FS_DRIVER,                      \
+    ASSET_DRIVER, XREG_DRIVER,                          \
     RANDOM_DRIVER, STR_DRIVER,                          \
     MANIFOLD_DRIVER, MANIFOLD_TX_DRIVER,                \
     UART_MISTER_DRIVER, RIA_DRIVER, COM_DRIVER,         \

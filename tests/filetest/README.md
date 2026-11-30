@@ -76,7 +76,8 @@ to `DONE`, or a run is missing from the capture: `FILETEST` lines
 outside any run (a lost `BEGIN`, or a capture that started late), or on
 the Pocket and the MiSTer, a load or an empty line at `AGAIN?` that did
 not give a run in the working directory and, when that is elsewhere,
-one on `SAVE:`.
+one on `SAVE:`. The Pocket's working directory is `SAVE:/`, so each
+gives one run there.
 
 ctest runs it in each build tree:
 
@@ -116,6 +117,5 @@ runner, a run is missing, or `emu` found names the ROM did not delete.
 A FAIL on a FatFs drive is a bug in the tree: fix it there. Add an entry
 to `expect.py` only for a difference the machine's filesystem cannot
 avoid, with the token the check prints and the reason, under the drive's
-kind in `KINDS` or the machine's own `checks`. The interim kinds of the
-Pocket and the MiSTer, and flat mode, go when their `SAVE:` becomes a
-FatFs volume.
+kind in `KINDS` or the machine's own `checks`. The MiSTer's interim
+kinds, and flat mode, go when its `SAVE:` becomes a FatFs volume.

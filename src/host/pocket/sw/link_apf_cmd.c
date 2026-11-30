@@ -180,7 +180,7 @@ bool link_apf_parse(const char *line, link_apf_cmd_t *c, const char **why)
     case LINK_APF_OPEN:
         if (!link_apf_slot(&s, &c->slot, true))
         {
-            *why = "open: SLOT is 1 to 8";
+            *why = "open: SLOT is 2, the debug slot";
             return false;
         }
         if (!link_apf_path(&s, c))
@@ -196,7 +196,7 @@ bool link_apf_parse(const char *line, link_apf_cmd_t *c, const char **why)
         c->slot2 = c->slot;
         if (*link_apf_skip(s) && !link_apf_slot(&s, &c->slot2, true))
         {
-            *why = "open: POLLSLOT is 1 to 8";
+            *why = "open: POLLSLOT is 2, the debug slot";
             return false;
         }
         break;
@@ -207,7 +207,7 @@ bool link_apf_parse(const char *line, link_apf_cmd_t *c, const char **why)
         uint32_t max = rd ? LINK_APF_READ_MAX : LINK_APF_WRITE_MAX;
         if (!link_apf_slot(&s, &c->slot, true))
         {
-            *why = "SLOT is 1 to 8";
+            *why = "SLOT is 2, the debug slot";
             return false;
         }
         if (!link_apf_num(&s, &c->off) || !link_apf_num(&s, &c->len))

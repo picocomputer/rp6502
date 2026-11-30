@@ -114,7 +114,9 @@ module mister_core
     output logic mister_core_fw_ok
 );
 
-    /* The ROM block's bytes, the most a boot.rom may hold. */
+    /* The ROM block's bytes, the most a boot.rom may hold, and the
+     * address bits that reach it. */
+    localparam logic [26:0] ROM_BYTES = 27'(ROM_WORDS * 4);
     localparam int ROM_AB = $clog2(ROM_WORDS * 4);
     /* The ROM slot, sw/bridge.h's ROM_IMG in the SDRAM and its ROM_MAX:
      * from the end of the soft CPU's 2 MB to the end of the 32 MB. */
@@ -169,7 +171,7 @@ module mister_core
         if (x_take)
             held <= 1'b0;
         if (dl && ioctl_wr) begin
-            if (ioctl_addr[26:ROM_AB] != '0)
+            if (ioctl_addr >= ROM_BYTES)
                 bad <= 1'b1;
             else begin
                 held <= 1'b1;

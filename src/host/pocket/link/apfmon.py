@@ -11,7 +11,7 @@
 # As a program it is a prompt, or runs the --cmd lines given:
 #
 #   apfmon.py
-#   apfmon.py --cmd 'open 7 /Saves/rp6502/common/x.sav 3 16384' --json
+#   apfmon.py --cmd 'open 2 /Saves/rp6502/common/x.sav 3 16384' --json
 #
 # As a module it answers with dicts:
 #

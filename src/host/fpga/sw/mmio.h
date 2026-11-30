@@ -63,8 +63,8 @@
  * hardware. A host's sw/bridge.h places its own windows at STAGE plus
  * their bridge addresses. */
 #define MEM_MAX 0x00080000u
-#define MEM_ROM_MAX 0x00040000u
-#define MEM_RAM 0x00040000u
+#define MEM_ROM_MAX 0x00060000u
+#define MEM_RAM 0x00060000u
 #define MEM_RAM_MAX 0x00010000u
 
 /* mode0.sv's registers from 0x50010000 are core/vga/mode/mode0.h's

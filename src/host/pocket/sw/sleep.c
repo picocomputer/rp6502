@@ -93,6 +93,11 @@ void sleep_load(void)
     if (!why)
     {
         sleep_hold();
+        /* The ROM slot holds the ROM of the state, which the host loaded
+         * with it, and a wake's firmware has recorded none yet: the
+         * NODRIVE row refuses a state of another ROM, and the SAVE row
+         * mounts the .sav fs_rom_record names. */
+        fs_rom_record();
         why = sst_load_checked(SST_BLOB, 0);
     }
     if (why)

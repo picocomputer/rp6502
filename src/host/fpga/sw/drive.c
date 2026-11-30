@@ -5,7 +5,7 @@
  */
 
 /* FS:'s directory calls, osal/dir.h, on an FPGA host whose filesystem has
- * none: the working directory is fixed at the host's FPGA_FS_CWD, and every
+ * none, the MiSTer until its SAVE: is a volume: the working directory is fixed at the host's FPGA_FS_CWD, and every
  * other call is ENOSYS. A chdir to where it already is succeeds, which a
  * savestate's load of the working directory makes. */
 

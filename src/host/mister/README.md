@@ -259,7 +259,7 @@ the host window, the console's UART (`core/mister_uart.sv`) and
   its byte address in the ROM block, held with `ioctl_wait` high until
   the SDRAM takes it, so the first words wait out the controller's
   power-up. The firmware runs once the download ends if a word came and
-  none was past the 256 KB ROM block; hps_io's final address is not the
+  none was past the 384 KB ROM block; hps_io's final address is not the
   file's length, since it adds 2 at the end even for an empty file.
   Other indexes, such as boot1.rom's 0x40, are not the loader's. What
   was loaded stays across the OSD's reset.

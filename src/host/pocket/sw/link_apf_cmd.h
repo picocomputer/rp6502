@@ -35,10 +35,11 @@
 #define LINK_APF_PATH_MAX 256u
 #define LINK_APF_TAG_MAX 16u
 
-/* The File slots of data.json an open, read or write may name; 0 is the
- * ROM and 9 the firmware, which the monitor leaves alone. */
-#define LINK_APF_SLOT_LO 1u
-#define LINK_APF_SLOT_HI 8u
+/* The File slots of data.json an open, read or write may name: only the
+ * debug slot, sw/bridge.h's SLOT_DEBUG, which nothing else touches. The
+ * ROM, the firmware and the .sav's slot are left alone. */
+#define LINK_APF_SLOT_LO 2u
+#define LINK_APF_SLOT_HI 2u
 /* A write goes through the 512-byte parameter window and a read into the
  * slot's 32 KB window in the staging store. */
 #define LINK_APF_WRITE_MAX 512u

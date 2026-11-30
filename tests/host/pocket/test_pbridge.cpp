@@ -396,10 +396,10 @@ UTEST(pbridge, a_write_to_the_firmware_is_dropped_while_the_machine_runs)
 {
     static const uint32_t at[] = {
         0x00000000u, /* the ROM block's first */
-        0x0003FFFCu, /* the ROM block's last */
-        0x00040000u, /* the RAM block's first */
-        0x0004FFFCu, /* the RAM block's last */
-        0x00050000u, /* the free space's first */
+        0x0005FFFCu, /* the ROM block's last */
+        0x00060000u, /* the RAM block's first */
+        0x0006FFFCu, /* the RAM block's last */
+        0x00070000u, /* the free space's first */
         0x00080000u, /* the first file window's first */
         0x00200000u, /* the ROM slot's first */
     };
@@ -606,7 +606,7 @@ UTEST(pbridge, a_flood_of_writes_loses_nothing_to_reads_and_lines)
          * order. The soft CPU's ROM and RAM blocks, which the bridge
          * drops while the machine runs, are left out. */
         uint32_t at = ((i * 0x9E3779B1u) & 0xFFFFFFu) << 2;
-        if (at < 0x00050000u)
+        if (at < 0x00070000u)
             continue;
         uint32_t word = flood_rnd();
         host_word(at, word, 87);

@@ -13,10 +13,17 @@
 #include "host/fpga/sw/stage.h"
 #include "core/sys/sst.h"
 
+#include <assert.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+
+/* The monitor's open, read and write name only the debug slot, which no
+ * program's file is on, so they never move a program's slot to another
+ * file or refill its window under its cache. */
+static_assert(LINK_APF_SLOT_LO == SLOT_DEBUG && LINK_APF_SLOT_HI == SLOT_DEBUG,
+              "the monitor's File slot is the debug slot");
 
 /* Lines received and not yet taken, in order. A line that finds the queue
  * full is dropped and counted, and the next answer says so. */
@@ -213,10 +220,10 @@ static bool apf_issue(void)
         return fs_ext_start(FILE_OP_WRITE);
     }
     case LINK_APF_READ:
-        apf_fill(SLOT_WIN(c->slot - 1), c->len);
+        apf_fill(SLOT_WIN(c->slot), c->len);
         FILE_ID = c->slot;
         FILE_OFFSET = c->off;
-        FILE_BRIDGE = SLOT_WIN_BRIDGE(c->slot - 1);
+        FILE_BRIDGE = SLOT_WIN_BRIDGE(c->slot);
         FILE_LENGTH = c->len;
         return fs_ext_start(FILE_OP_READ);
     case LINK_APF_GETFILE:
@@ -325,7 +332,7 @@ static void apf_answer_open(void)
 static void apf_answer_read(void)
 {
     const link_apf_cmd_t *c = &apf_cmd;
-    volatile const uint8_t *win = SLOT_WIN(c->slot - 1);
+    volatile const uint8_t *win = SLOT_WIN(c->slot);
     uint8_t head[16];
     uint32_t hn = c->len < sizeof head ? c->len : sizeof head;
     stage_copy((char *)head, win, hn);
@@ -481,19 +488,6 @@ static void apf_local(void)
     apf_state = APF_IDLE;
 }
 
-/* The File slots a command changes, which must not be a program's: a
- * read refills the slot's window under the program's cache, and an open
- * moves the slot to another file. */
-static bool apf_slot_free(uint32_t slot)
-{
-    if (!fs_slot_used(slot))
-        return true;
-    apf_send(apf_cmd.tag, "err %s: slot %lu is open by the program",
-             link_apf_op_name(apf_cmd.op), (unsigned long)slot);
-    apf_state = APF_IDLE;
-    return false;
-}
-
 static void apf_step(void)
 {
     uint32_t st;
@@ -515,10 +509,6 @@ static void apf_step(void)
             apf_local();
             return;
         }
-        if (apf_cmd.op != LINK_APF_GETFILE && !apf_slot_free(apf_cmd.slot))
-            return;
-        if (apf_cmd.op == LINK_APF_OPEN && !apf_slot_free(apf_cmd.slot2))
-            return;
         apf_t_issue = apf_t_start;
         if (apf_issue())
         {
@@ -537,8 +527,6 @@ static void apf_step(void)
         /* The next plain open of a poll, once nothing else waits for the
          * bridge. */
         if (!fs_idle())
-            return;
-        if (!apf_slot_free(apf_cmd.slot2))
             return;
         if (apf_issue_open(apf_cmd.slot2, 0, 0))
         {

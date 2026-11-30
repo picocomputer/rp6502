@@ -202,8 +202,7 @@ assign sram_we_n  = 1;
 assign sram_ub_n  = 1;
 assign sram_lb_n  = 1;
 
-wire dbg_tx_w;
-assign dbg_tx = dbg_tx_w;
+assign dbg_tx = 1'bZ;
 assign user1 = 1'bZ;
 assign aux_scl = 1'bZ;
 assign vpll_feed = 1'bZ;
@@ -267,9 +266,9 @@ end
     // the core. stage_map_gate.py checks the address and the load size
     // against sw/bridge.h, and that the size fits in the window.
     wire            savestate_supported = 1'b1;
-    wire    [31:0]  savestate_addr = 32'h000C_1000;
+    wire    [31:0]  savestate_addr = 32'h0009_1000;
     wire    [31:0]  savestate_size = pocket_version_pkg::SST_BYTES;
-    wire    [31:0]  savestate_maxloadsize = 32'd1306624;
+    wire    [31:0]  savestate_maxloadsize = 32'd1503232;
 
     wire            savestate_start;
     wire            savestate_start_ack;
@@ -362,10 +361,6 @@ core_bridge_cmd icb (
 
     .osnotify_inmenu        ( osnotify_inmenu ),
     
-    .target_debug_event         ( dbglog_event ),
-    .target_debug_id            ( dbglog_id ),
-    .target_debug_done          ( dbglog_done ),
-
     .target_dataslot_read       ( target_dataslot_read ),
     .target_dataslot_write      ( target_dataslot_write ),
     .target_dataslot_getfile    ( target_dataslot_getfile ),
@@ -513,44 +508,13 @@ pocket_core core (
     .pocket_core_ready     ( ),
     .pocket_core_tx_data   ( ),
     .pocket_core_tx_valid  ( ),
-    .pocket_core_rv_tx_data  ( con_rv_data ),
-    .pocket_core_rv_tx_valid ( con_rv_valid ),
+    .pocket_core_rv_tx_data  ( ),
+    .pocket_core_rv_tx_valid ( ),
     .pocket_core_rv_halted   ( ),
 
     .link_sck            ( port_tran_sck ),
     .link_si             ( port_tran_si ),
     .pocket_core_link_so ( link_so )
-);
-
-wire [7:0] con_rv_data;
-wire con_rv_valid;
-
-wire dbglog_event, dbglog_done;
-wire [31:0] dbglog_id;
-
-pocket_dbglog dbglog (
-    .clk_sys     ( clk_sys ),
-    .rv_tx_data  ( con_rv_data ),
-    .rv_tx_valid ( con_rv_valid ),
-    .clk_74a     ( clk_74a ),
-    .arst_n      ( core_rst_n_74 ),
-    .bridge_wr            ( bridge_wr ),
-    .bridge_endian_little ( bridge_endian_little ),
-    .bridge_addr          ( bridge_addr ),
-    .bridge_wr_data       ( bridge_wr_data ),
-    .target_debug_done   ( dbglog_done ),
-    .pocket_dbglog_event ( dbglog_event ),
-    .pocket_dbglog_id    ( dbglog_id )
-);
-
-pocket_dbg dbg (
-    .clk_sys     ( clk_sys ),
-    .rst_n       ( core_rst_n_sys ),
-    .rv_tx_data  ( con_rv_data ),
-    .rv_tx_valid ( con_rv_valid ),
-    .clk_74a     ( clk_74a ),
-    .arst_n      ( core_rst_n_74 ),
-    .pocket_dbg_tx ( dbg_tx_w )
 );
 
 wire [23:0] m_rgb;

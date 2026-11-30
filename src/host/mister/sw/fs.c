@@ -21,6 +21,7 @@
 #include "core/api/save.h"
 #include "core/rom/nodrive.h"
 #include "core/str/path.h"
+#include "osal/dir.h"
 
 #include <string.h>
 #include <strings.h>
@@ -86,6 +87,13 @@ int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
         return nodrive_open(path, err);
     fs_enoent(err);
     return -1;
+}
+
+/* FatFs is the only one that takes the code page, and the MiSTer has none
+ * of it yet. */
+void oem_fs_code_page(uint16_t cp)
+{
+    (void)cp;
 }
 
 /* The slot is the one file the MiSTer has, whatever it is named. */

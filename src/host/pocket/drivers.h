@@ -42,8 +42,8 @@
 #include "host/fpga/sw/proc.h"
 #include "host/fpga/sw/cfg.h"
 #include "host/fpga/sw/fab.h"
-#include "sw/fs.h"
 #include "host/fpga/sw/log.h"
+#include "host/fpga/sw/oem.h"
 #include "host/fpga/sw/ria.h"
 #include "host/fpga/sw/vid.h"
 #include "host/fpga/sw/vga.h"
@@ -52,9 +52,9 @@
 #include "core/term/font.h"
 #include "core/vga/canvas.h"
 #include "core/vga/mode/mode0.h"
-#include "osal/fs.h"
-#include "core/api/save.h"
+#include "osal/fat/save.h"
 #include "core/rom/rom.h"
+#include "core/rom/nodrive.h"
 #include "core/aud/pcm.h"
 
 /* LOG_DRIVER is first, so what log_init connects to the debug port is there
@@ -75,8 +75,17 @@
  * A savestate walks the list in order. FAB_DRIVER comes first, so the
  * mtime it saves is the one the other rows' times were kept by. ARG_DRIVER
  * comes before PROC_DRIVER, whose load checks the argv ARG_DRIVER loads.
- * ASSET_DRIVER follows PROC_CHAIN_DRIVER, because its load reopens the
- * running program's image by the name PROC_CHAIN_DRIVER loads, and
+ * NODRIVE_DRIVER comes after PROC_DRIVER and before FAT_SAVE_DRIVER and
+ * ASSET_DRIVER, so a state of another ROM is refused for that before its
+ * .sav or its image is looked for. FAT_SAVE_DRIVER comes after
+ * PROC_DRIVER, because its load mounts the .sav of the program
+ * PROC_CHAIN_DRIVER's load has named, and before STD_DRIVER and
+ * DIR_DRIVER, whose loads reopen what is open on it and whose STOPs close
+ * what they have before it unmounts. OEM_FS_DRIVER comes before
+ * FAT_SAVE_DRIVER, so FatFs has the saved code page before the names of
+ * what is open on SAVE: are taken in it. ASSET_DRIVER follows
+ * PROC_CHAIN_DRIVER, because its load reopens the running program's image
+ * by the name PROC_CHAIN_DRIVER loads, and
  * AUD_FABRIC_DRIVER follows STD_DRIVER, because its load puts back the PCM:
  * buffer that the STD row's reopen of PCM: empties. CANVAS_DRIVER follows
  * DRAW_DRIVER and MODE0_DRIVER, because its load publishes the canvas to
@@ -89,12 +98,12 @@
 #define RP6502_MACH_DRIVERS                             \
     LOG_DRIVER, CFG_DRIVER, FAB_DRIVER,                 \
     ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER,         \
+    NODRIVE_DRIVER, OEM_FS_DRIVER, FAT_SAVE_DRIVER,     \
     ASSET_DRIVER, XREG_DRIVER,                          \
     RANDOM_DRIVER, STR_DRIVER,                          \
     MANIFOLD_DRIVER, MANIFOLD_TX_DRIVER,                \
     LINK_POCKET_DRIVER, RIA_DRIVER, COM_DRIVER,         \
     STD_DRIVER, CONSOLE_DRIVER, TTY_DRIVER,             \
-    FS_POCKET_DRIVER,                                   \
     AUD_FABRIC_DRIVER, BEL_DRIVER,                      \
     TIO_DRIVER, RLN_DRIVER, DRAW_DRIVER,                \
     MODE0_DRIVER, FONT_DRIVER, CANVAS_DRIVER,           \
@@ -109,11 +118,13 @@
     CLK_DRIVER, PHI2_DRIVER
 
 /* open() tries these drivers' STD rows in order for a path with a drive
- * name. The filesystem is last, which makes it the boot drive. */
+ * name, and the last row is the boot drive. SAVE: is the only drive, so
+ * it is the boot drive, and the launch of a ROM with no .sav asks the
+ * backing whether one could be made (std_only_portable). */
 #define RP6502_STD_DRIVERS                           \
     CONSOLE_DRIVER, TTY_DRIVER,                      \
     ASSET_DRIVER, PCM_DRIVER,                        \
-    SAVE_DRIVER, FS_DRIVER
+    FAT_SAVE_DRIVER
 
 /* No serial line feeds the UART row on this machine but the debug link,
  * sw/link.h, in a firmware built for the bench. The row stays in every

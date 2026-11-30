@@ -14,15 +14,13 @@ from pathlib import Path
 # host/fpga/gen/mem_map_gate.py's. The firmware reaches each region at
 # mmio.h's STAGE plus its bridge address, as sw/bridge.h defines them.
 
-FILE_SLOT_FIRST = 1
-FILE_SLOT_COUNT = 8
-
 FIRMWARE_FILE = "firmware.bin"
 
 # The Pocket's SDRAM is 64 MB. Its bottom 2 MB holds, in this order: the
 # soft CPU's memory at 0, which is the cache's window and holds its ROM and
-# RAM blocks with room for them to grow, then the file windows, the Get
-# File scratch and last the savestate window. A load writes the savestate
+# RAM blocks with room for them to grow, then the windows of the two File
+# slots, sw/bridge.h's SLOT_SAV and SLOT_DEBUG, the Get File scratch and
+# last the savestate window. A load writes the savestate
 # at the window's start with nothing around it (measured on a Pocket). The
 # ROM slot is everything above, 62 MB, a limit of the system: a whole ROM
 # has to load into it, so nothing takes from it. A hot reload writes
@@ -35,7 +33,7 @@ ROM_SLOT_BYTES = SDRAM_BYTES - LOW_BYTES
 def defines(path: Path) -> dict:
     out = {}
     pat = re.compile(r"^#define\s+(\w+)\b(.*)$")
-    num = re.compile(r"0[xX][0-9a-fA-F]+|\b\d+\b")
+    num = re.compile(r"0[xX][0-9a-fA-F]+|\b\d+(?=[uU]?\b)")
     for line in path.read_text(encoding="utf-8").splitlines():
         m = pat.match(line)
         if not m:
@@ -104,25 +102,39 @@ def main() -> int:
         if not s.get("required") or s.get("deferload"):
             bad.append("the firmware slot is not loaded before the core "
                        "leaves reset")
-    want("first file window", addr(FILE_SLOT_FIRST),
+    # The two File slots, plain deferload slots, the .sav's first and
+    # the debug link's after it, each with its window.
+    file_slots = [mm["SLOT_SAV"], mm["SLOT_DEBUG"]]
+    if file_slots != [file_slots[0], file_slots[0] + 1]:
+        bad.append("SLOT_DEBUG does not follow SLOT_SAV")
+    for slot_id in file_slots:
+        if slot_id not in ds:
+            bad.append(f"data.json has no slot {slot_id}")
+            continue
+        s = ds[slot_id]
+        if s.get("required") or not s.get("deferload") or "filename" in s:
+            bad.append(f"slot {slot_id} ({s['name']}) is not a plain "
+                       "deferload slot")
+    if any(slot_id not in ds for slot_id in file_slots):
+        raise SystemExit("stage_map_gate: the staging map disagrees\n"
+                         + "\n".join(f"  {line}" for line in bad))
+    want("first file window", addr(file_slots[0]),
          mm["MEM_BRIDGE"] + mm["MEM_MAX"])
     want("first file window's bridge address",
-         mm["SLOT_WIN_BRIDGE"], addr(FILE_SLOT_FIRST))
-    files_end = addr(FILE_SLOT_FIRST) + FILE_SLOT_COUNT * mm["SLOT_WIN_SIZE"]
+         mm["SLOT_WIN_BRIDGE"], addr(file_slots[0]))
+    files_end = addr(file_slots[0]) + len(file_slots) * mm["SLOT_WIN_SIZE"]
     want("Get File scratch", mm["GETFILE_BRIDGE"], files_end)
     want("savestate window", mm["SST_BLOB_BRIDGE"],
          mm["GETFILE_BRIDGE"] + mm["GETFILE_MAX"])
     want("savestate window's end",
          mm["SST_BLOB_BRIDGE"] + mm["SST_BLOB_MAX"], mm["ROM_BRIDGE"])
 
-    for d in range(FILE_SLOT_COUNT):
-        base = addr(FILE_SLOT_FIRST) + d * mm["SLOT_WIN_SIZE"]
-        want(f"file slot {FILE_SLOT_FIRST + d} address",
-             addr(FILE_SLOT_FIRST + d), base)
+    for d, slot_id in enumerate(file_slots):
+        base = addr(file_slots[0]) + d * mm["SLOT_WIN_SIZE"]
+        want(f"file slot {slot_id} address", addr(slot_id), base)
 
-    # The ROM, the file slots and the firmware are every slot there is.
-    known = {0, *range(FILE_SLOT_FIRST, FILE_SLOT_FIRST + FILE_SLOT_COUNT),
-             *fw}
+    # The ROM, the two File slots and the firmware are every slot there is.
+    known = {0, *file_slots, *fw}
     for slot_id in sorted(set(ds) - known):
         bad.append(f"slot {slot_id} ({ds[slot_id]['name']}) is not the ROM, "
                    "a file slot or the firmware")
@@ -143,7 +155,7 @@ def main() -> int:
             span = int(s["size_exact"], 0)
         elif "size_maximum" in s:
             span = int(s["size_maximum"], 0)
-        elif FILE_SLOT_FIRST <= slot_id < FILE_SLOT_FIRST + FILE_SLOT_COUNT:
+        elif slot_id in file_slots:
             span = mm["SLOT_WIN_SIZE"]
         else:
             bad.append(f"slot {slot_id} states no size")
@@ -168,7 +180,7 @@ def main() -> int:
         want("bench RAM block size",
              tb["TB_STAGE_MEM_RAM_SIZE"], mm["MEM_RAM_MAX"])
         want("bench window base",
-             tb["TB_STAGE_WIN_BASE"], addr(FILE_SLOT_FIRST))
+             tb["TB_STAGE_WIN_BASE"], addr(file_slots[0]))
         want("bench window size",
              tb["TB_STAGE_WIN_SIZE"], mm["SLOT_WIN_SIZE"])
 

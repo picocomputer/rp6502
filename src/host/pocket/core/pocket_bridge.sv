@@ -27,7 +27,7 @@
 module pocket_bridge #(
     /* The soft CPU's ROM block and RAM block, which its cache holds:
      * the first MEM_BYTES of the SDRAM. pocket_core sets it. */
-    parameter logic [31:0] MEM_BYTES = 32'h0005_0000
+    parameter logic [31:0] MEM_BYTES = 32'h0007_0000
 ) (
     input logic clk_74a,
     input logic arst_n,

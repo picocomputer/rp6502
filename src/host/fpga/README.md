@@ -56,9 +56,10 @@ host needs it.
 ## The host seam
 
 A host's `sw.cmake` calls `rp6502_fpga_sw()` with its name as `HOST`,
-its folder as `DIR`, its own units as `SOURCES`, its own macros as `DEFS`
-and its generated headers as `DEPENDS`; the Pocket's `RP6502_LINK_CONSOLE`
-is one such macro. Each host's firmware is built into `assets/<host>/` as
+its folder as `DIR`, its own units as `SOURCES`, its own macros as `DEFS`,
+its own include folders as `INCLUDES` and its generated headers as
+`DEPENDS`; the Pocket's `RP6502_LINK_CONSOLE` is one such macro, and its
+FatFs settings, `fatfs.cmake`, are others. Each host's firmware is built into `assets/<host>/` as
 `sw.elf` and `sw.bin`, by the target `sw_bin_<host>`, and its path is
 `SW_BIN_<HOST>`. The link takes the start loop, `sw/fpga_main.c`, then
 the host's units, then `sw/proc.c` and the rest of the shared ones: the
@@ -71,9 +72,9 @@ is the first `-I`, so three headers are found there by bare name:
 - `fpga_host.h`, what the shared firmware asks of the host.
 
 `crt0.S` takes one thing from `fpga_host.h`: `FPGA_REG_VERSION`, the
-register layout version it carries. For C the header gives
-`FPGA_FS_CWD`, the working directory of `FS:`, and `static inline`
-functions, so the seam costs nothing:
+register layout version it carries. For C the header gives `static
+inline` functions, so the seam costs nothing, and a host that builds
+`sw/drive.c` gives `FPGA_FS_CWD`, the working directory of its `FS:`:
 
 | function | gives |
 | --- | --- |
@@ -99,9 +100,12 @@ launcher to come back to. The ROM slot, the image at the host's
 `ROM_IMG` in the staging store, is read as a file through `sw/stage.h`,
 which owns its descriptor, `STAGE_DESC_ROM`, and the rule for what was
 staged; the host gives the length, and its filesystem passes that
-descriptor's calls on. Until a host has a filesystem with directories,
-`sw/drive.c` is `FS:`'s directory calls: its working directory is
-`FPGA_FS_CWD` and the rest are ENOSYS. A host with no
+descriptor's calls on. The Pocket's only drive is `SAVE:`, the FatFs
+volume of `src/osal/fat` in the ROM's `.sav`, whose backing is its own
+`sw/sav.c`, and its staged ROM is on the null drive,
+`core/rom/nodrive.c`. Until the MiSTer has its `SAVE:` volume, it builds
+`sw/drive.c`, `FS:`'s directory calls, whose working directory is
+`FPGA_FS_CWD` and the rest ENOSYS, and the flat `core/api/save.c`. A host with no
 savestates gives `false` for `fpga_waking` and `fpga_wake_task`, and a
 host with no staged ROM -1 and `false`. A host that leaves one out fails
 to compile. The host's own units implement the rest of what core asks of

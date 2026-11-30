@@ -13,8 +13,19 @@ if(RP6502_LINK_CONSOLE)
     set(_link_defs RP6502_LINK_CONSOLE=1)
 endif()
 
+# SAVE: is the Pocket's only drive, osal/fat's FatFs volume in the ROM's
+# .sav, which sw/sav.c keeps on the card, with FatFs as fatfs.cmake sets
+# it.
+include(${CMAKE_CURRENT_LIST_DIR}/fatfs.cmake)
+set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
 rp6502_fpga_sw(HOST pocket DIR ${CMAKE_CURRENT_LIST_DIR}
-    SOURCES ${_p}/apf.c ${_p}/sleep.c ${_p}/hid.c ${_p}/fs.c
+    SOURCES ${_p}/apf.c ${_p}/sleep.c ${_p}/hid.c ${_p}/fs.c ${_p}/sav.c
+        ${RP6502_SRC}/core/rom/nodrive.c
+        ${RP6502_OSAL_FAT}/dir.c ${RP6502_OSAL_FAT}/errmap.c
+        ${RP6502_OSAL_FAT}/fs.c ${RP6502_OSAL_FAT}/sav.c
+        ${RP6502_OSAL_FAT}/save.c ${RP6502_OSAL_FAT}/save_disk.c
+        ${RP6502_GEN}/sav_template.c ${RP6502_VENDOR}/fatfs/ff.c
         ${_link_src}
-    DEFS ${_link_defs}
-    DEPENDS ${RP6502_GEN}/pocket_version.h)
+    DEFS ${_link_defs} ${RP6502_POCKET_FATFS_DEFINITIONS}
+    INCLUDES ${RP6502_VENDOR}
+    DEPENDS ${RP6502_GEN}/pocket_version.h ${RP6502_GEN}/sav_template.c)

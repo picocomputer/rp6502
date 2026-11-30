@@ -13,7 +13,8 @@
 
 /* The null drive of every machine but the Pico: the one ROM the host started
  * with from outside the drives its program sees, a game player's content,
- * the page's ROM, or a desktop file that no drive path names. A program
+ * the page's ROM, an FPGA host's staged ROM, or a desktop file that no
+ * drive path names. A program
  * knows it only by its ":name", in argv[0], and the machine reopens it by
  * that name to load it, to EXEC it again, and to read its assets after a
  * savestate, and puts its .sav beside the host's file.

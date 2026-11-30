@@ -15,8 +15,8 @@
  *
  * It shares the bridge with sw/fs.c through fs_ext_start, one command at
  * a time from the main loop, so a running program's files and the
- * monitor's commands take turns, and it uses the File slots a program has
- * not opened. */
+ * monitor's commands take turns, and it opens, reads and writes only the
+ * debug slot, sw/bridge.h's SLOT_DEBUG, which no program's file uses. */
 
 #ifndef _HOST_POCKET_SW_LINK_APF_H_
 #define _HOST_POCKET_SW_LINK_APF_H_

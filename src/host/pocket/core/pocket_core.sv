@@ -100,9 +100,9 @@ module pocket_core
      * ROM slot starts. The soft CPU reaches all three through the staging
      * store. stage_map_gate.py checks these against data.json,
      * src/host/fpga/sw/mmio.h and sw/bridge.h. */
-    localparam logic [31:0] MEM_BYTES = 32'h0005_0000;
-    localparam logic [31:0] SST_BASE = 32'h000C_1000;
-    localparam logic [31:0] SST_WINDOW = 32'h0013_F000;
+    localparam logic [31:0] MEM_BYTES = 32'h0007_0000;
+    localparam logic [31:0] SST_BASE = 32'h0009_1000;
+    localparam logic [31:0] SST_WINDOW = 32'h0016_F000;
 
     logic run;
 

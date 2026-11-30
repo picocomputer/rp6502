@@ -9,7 +9,7 @@ for the bench loop that README.md describes.
 
 pocketcard.py write PACKAGE waits for the card, mounts it, copies every
 file under PACKAGE to the same path on the card, checks each one, and
-unmounts it. Under WSL it attaches the Pocket with usbipd.exe when Windows
+unmounts it. --remove PATH deletes a file on the card first. Under WSL it attaches the Pocket with usbipd.exe when Windows
 has it. Its last two lines, CARD WRITTEN and NEXT, are for the agent that
 started it, not for the person at the Pocket, who sees nothing of them:
 
@@ -120,7 +120,7 @@ def umount(point):
         fail(f"cannot unmount {point}: {r.stderr.strip()}")
 
 
-def write(package, point, then):
+def write(package, point, then, remove=()):
     if not os.path.isdir(package):
         fail(f"{package} is not a folder")
     files = []
@@ -130,7 +130,13 @@ def write(package, point, then):
     if not files:
         fail(f"{package} holds no files")
     mount(point)
+    removed = 0
     try:
+        for rel in remove:
+            dest = os.path.join(point, rel.lstrip("/"))
+            if os.path.isfile(dest):
+                os.remove(dest)
+                removed += 1
         for rel in sorted(files):
             dest = os.path.join(point, rel)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -143,7 +149,8 @@ def write(package, point, then):
             fail("these did not read back the same: " + ", ".join(bad))
     finally:
         umount(point)
-    say(f"CARD WRITTEN: {len(files)} files, checked, card unmounted.")
+    gone = f", {removed} removed" if remove else ""
+    say(f"CARD WRITTEN: {len(files)} files, checked{gone}, card unmounted.")
     say("NEXT: leave USB mode on the Pocket" + (f", then {then}" if then else "") + ".")
 
 
@@ -159,6 +166,9 @@ def main():
     w.add_argument("--then", default="",
                    help="what the person does after leaving USB mode, for the NEXT "
                         "line, which the agent passes on to the person")
+    w.add_argument("--remove", action="append", default=[], metavar="PATH",
+                   help="a file on the card to delete first, as a path from the "
+                        "card's root; may be given more than once")
     sub.add_parser("mount", help="mount the card to look at it")
     sub.add_parser("umount", help="unmount the card")
     a = p.parse_args()
@@ -171,7 +181,7 @@ def main():
         mount(a.mount)
         say(f"card mounted at {a.mount}")
         return
-    write(a.package, a.mount, a.then)
+    write(a.package, a.mount, a.then, a.remove)
 
 
 if __name__ == "__main__":

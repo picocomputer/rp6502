@@ -14,7 +14,7 @@
         "address": "0x00200000"
       },
       {
-        "name": "File 1",
+        "name": "Save",
         "id": 1,
         "required": false,
         "parameters": "0x0",
@@ -22,7 +22,7 @@
         "address": "0x00080000"
       },
       {
-        "name": "File 2",
+        "name": "Debug",
         "id": 2,
         "required": false,
         "parameters": "0x0",
@@ -30,60 +30,12 @@
         "address": "0x00088000"
       },
       {
-        "name": "File 3",
-        "id": 3,
-        "required": false,
-        "parameters": "0x0",
-        "deferload": true,
-        "address": "0x00090000"
-      },
-      {
-        "name": "File 4",
-        "id": 4,
-        "required": false,
-        "parameters": "0x0",
-        "deferload": true,
-        "address": "0x00098000"
-      },
-      {
-        "name": "File 5",
-        "id": 5,
-        "required": false,
-        "parameters": "0x0",
-        "deferload": true,
-        "address": "0x000A0000"
-      },
-      {
-        "name": "File 6",
-        "id": 6,
-        "required": false,
-        "parameters": "0x0",
-        "deferload": true,
-        "address": "0x000A8000"
-      },
-      {
-        "name": "File 7",
-        "id": 7,
-        "required": false,
-        "parameters": "0x0",
-        "deferload": true,
-        "address": "0x000B0000"
-      },
-      {
-        "name": "File 8",
-        "id": 8,
-        "required": false,
-        "parameters": "0x0",
-        "deferload": true,
-        "address": "0x000B8000"
-      },
-      {
         "name": "Firmware",
-        "id": 9,
+        "id": 3,
         "required": true,
         "parameters": "0x0",
         "filename": "firmware.bin",
-        "size_maximum": "0x00040000",
+        "size_maximum": "0x00060000",
         "address": "0x00000000"
       }
     ]

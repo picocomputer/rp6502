@@ -88,10 +88,13 @@ set_source_files_properties(${RP6502_VENDOR}/fatfs/ffunicode.c
     "ff_oem2uni=ref_oem2uni;ff_uni2oem=ref_uni2oem;ff_wtoupper=ref_wtoupper")
 
 set_source_files_properties(${RP6502_GEN}/layout_db.c PROPERTIES GENERATED TRUE)
-set(LAYOUT_TEST_DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN RP6502_EXFAT=0)
+# layout.c as the Pocket builds it, whose drivers.h names FatFs.
+include(${RP6502_SRC}/host/pocket/fatfs.cmake)
+set(LAYOUT_TEST_DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN
+    ${RP6502_POCKET_FATFS_DEFINITIONS})
 rp6502_add_test(layout
     SOURCES test_layout.c ${RP6502_SRC}/core/hid/layout.c ${RP6502_GEN}/layout_db.c
-    INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_SRC} ${RP6502_GEN}
+    INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_SRC} ${RP6502_GEN} ${RP6502_VENDOR}
     DEFS ${LAYOUT_TEST_DEFS})
 add_dependencies(test_layout rp6502_gen_c)
 

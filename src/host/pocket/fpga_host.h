@@ -27,10 +27,6 @@
 #include <stdint.h>
 #include <string.h>
 
-/* FS:'s working directory, which no call moves: the folder for the user's
- * data. */
-#define FPGA_FS_CWD FS_DRIVE FS_SAVES_PATH
-
 /* The RTC reading is the local time in seconds since 1970, from APF
  * command 0x0090, which the host sends once at core boot and which sets
  * RTC_VALID. The command has no time zone field. */
@@ -82,13 +78,16 @@ static inline int fpga_rom_adopt(api_errno *err)
     return fs_rom_adopt(err);
 }
 
-/* argv[0] for a start of the staged ROM: its card path, which Get File
- * gives. False when there is none. */
+/* argv[0] for a start of the staged ROM: the ":name" of its card file,
+ * which Get File gives, on the null drive, as fs_rom_record records it.
+ * False when there is none. */
 static inline bool fpga_argv0(char *out, size_t cap)
 {
-    memcpy(out, FS_DRIVE, sizeof FS_DRIVE - 1);
-    return fs_getfile(FS_SLOT_ROM, out + sizeof FS_DRIVE - 1,
-                      cap - (sizeof FS_DRIVE - 1));
+    const char *rom = fs_rom_record();
+    if (!rom || strlen(rom) >= cap)
+        return false;
+    strcpy(out, rom);
+    return true;
 }
 
 #endif /* __ASSEMBLER__ */

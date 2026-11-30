@@ -4,16 +4,16 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * The diskio of a machine whose only FatFs volume is SAVE: the desktop
- * emulators, the web build and the libretro core. Volume 0 is SAVE, reached
- * by its name alone, and its block device is sav.h's. A machine with other
- * FatFs volumes, as the Pico has, routes its SAVE volume to sav.h in its own
- * diskio instead.
+ * emulators, the web build, the libretro core and the Pocket. Volume 0 is
+ * SAVE, reached by its name alone, and its block device is sav.h's. A
+ * machine with other FatFs volumes, as the Pico has, routes its SAVE volume
+ * to sav.h in its own diskio instead.
  */
 
 #include "osal/fat/sav.h"
 #include "core/sys/sst.h"
+#include "core/tim/tim.h"
 #include <assert.h>
-#include <time.h>
 
 static_assert(FF_VOLUMES == 1);
 const char *VolumeStr[FF_VOLUMES] = {"SAVE"};
@@ -47,17 +47,18 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
     return pdrv == 0 ? sav_disk_ioctl(cmd, buff) : RES_PARERR;
 }
 
-/* Local time, which is what a FAT stamp holds. A clock outside the years a
- * stamp can hold gives the nearest end. */
+/* Local time, which is what a FAT stamp holds, by the machine's clock and
+ * zone (core/tim/tim.h). A clock outside the years a stamp can hold gives
+ * the nearest end, and none at all the first day. */
 DWORD get_fattime(void)
 {
-    time_t now = time(NULL);
-    struct tm *tm = localtime(&now);
-    if (!tm || tm->tm_year < 80)
+    tim_spec_t now;
+    tim_tm_t tm;
+    if (!tim_get_time(&now) || !tim_localtime(now.sec, &tm) || tm.tm_year < 80)
         return (DWORD)(1 << 21 | 1 << 16); /* 1980-01-01 */
-    if (tm->tm_year > 207)
+    if (tm.tm_year > 207)
         return (DWORD)(127u << 25 | 12 << 21 | 31 << 16 | 23 << 11 | 59 << 5 | 29);
-    return (DWORD)((tm->tm_year - 80) << 25 | (tm->tm_mon + 1) << 21 |
-                   tm->tm_mday << 16 | tm->tm_hour << 11 | tm->tm_min << 5 |
-                   tm->tm_sec / 2);
+    return (DWORD)((DWORD)(tm.tm_year - 80) << 25 | (DWORD)(tm.tm_mon + 1) << 21 |
+                   (DWORD)tm.tm_mday << 16 | (DWORD)tm.tm_hour << 11 |
+                   (DWORD)tm.tm_min << 5 | (DWORD)tm.tm_sec / 2);
 }

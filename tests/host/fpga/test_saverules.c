@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-/* core/api/save.c, the flat SAVE: folder of the FPGA hosts: one rule for a
+/* core/api/save.c, the MiSTer's flat SAVE: folder: one rule for a
  * name everywhere, and one separator after the colon dropped, before the
  * machine's fs_save_open sees the name. */
 

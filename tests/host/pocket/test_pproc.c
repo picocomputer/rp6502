@@ -5,8 +5,9 @@
  *
  * The FPGA hosts' process glue, host/fpga/sw/proc.c, through the Pocket's
  * seam in its fpga_host.h, with the core's process rules,
- * core/api/proc.c, on a machine with no exec, and stand-ins for the card,
- * the machine and the console. A chain's end is counted by the console's
+ * core/api/proc.c, on a machine with no exec, and the null drive,
+ * core/rom/nodrive.c, that names the staged ROM, with stand-ins for the
+ * card, the machine and the console. A chain's end is counted by the console's
  * clear of its type-ahead, which proc_chain_end makes once.
  */
 
@@ -16,6 +17,7 @@
 #include "core/api/arg.h"
 #include "core/com/com.h"
 #include "core/com/manifold.h"
+#include "core/rom/nodrive.h"
 #include "core/str/oem.h"
 #include "core/sys/sst.h"
 #include "core/sys/sys.h"
@@ -45,15 +47,29 @@ uint16_t api_platform_errno(api_errno num) { return (uint16_t)num; }
 char *os_dir_path_hold(const char *path) { return strdup(path); }
 void os_dir_path_drop(char *path) { free(path); }
 
-/* What Get File says the ROM slot holds, or NULL for nothing bound. */
+/* The code page is ASCII here, so a UTF-8 name is its own. */
+size_t oem_from_utf8(const char *u8, char *dst, size_t dstsz)
+{
+    size_t len = strlen(u8);
+    if (len < dstsz)
+        memcpy(dst, u8, len + 1);
+    return len;
+}
+
+int fs_rom_open_host(const char *host, api_errno *err)
+{
+    (void)host;
+    *err = API_ENOENT;
+    return -1;
+}
+
+/* What Get File says the ROM slot holds, or NULL for nothing bound, which
+ * sw/fs.c records on the null drive. */
 static const char *pproc_bound;
 
-bool fs_getfile(uint32_t slot, char *out, size_t cap)
+const char *fs_rom_record(void)
 {
-    if (slot != FS_SLOT_ROM || !pproc_bound || strlen(pproc_bound) >= cap)
-        return false;
-    strcpy(out, pproc_bound);
-    return true;
+    return pproc_bound ? nodrive_set(pproc_bound, pproc_bound) : NULL;
 }
 
 /* The staged ROM starts: restaged, then running. */
@@ -73,11 +89,12 @@ static void pproc_menu_load(const char *bound)
     pproc_start(bound);
 }
 
-UTEST(pproc, a_restage_names_the_staged_rom_on_fs)
+UTEST(pproc, a_restage_names_the_staged_rom_on_the_null_drive)
 {
     pproc_start("/Assets/rp6502/common/hello.rp6502");
-    ASSERT_STREQ("FS:/Assets/rp6502/common/hello.rp6502", arg_index(0));
-    ASSERT_STREQ("FS:/Assets/rp6502/common/hello.rp6502", proc_running());
+    ASSERT_STREQ(":hello.rp6502", arg_index(0));
+    ASSERT_STREQ(":hello.rp6502", proc_running());
+    ASSERT_STREQ("/Assets/rp6502/common/hello.rp6502", nodrive_file(":hello.rp6502"));
     ASSERT_EQ(NULL, arg_index(1));
 }
 
@@ -111,7 +128,7 @@ UTEST(pproc, a_menu_load_ends_the_chain_once)
     pproc_menu_load("/Assets/rp6502/common/next.rp6502");
     ASSERT_EQ(1, pproc_chain_ends);
     ASSERT_FALSE(proc_has_launcher());
-    ASSERT_STREQ("FS:/Assets/rp6502/common/next.rp6502", arg_index(0));
+    ASSERT_STREQ(":next.rp6502", arg_index(0));
 }
 
 UTEST_MAIN();

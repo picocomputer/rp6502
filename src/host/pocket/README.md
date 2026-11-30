@@ -31,8 +31,10 @@ Measured on the owner's Pocket:
 - Flush, `0x0188`, gets no reply and ends at the bridge's deadline with
   result 7. Open File, Slot Write, Slot Read and Get File all reply.
 - With the ROM slot at 0x00200000 and the savestate window at
-  0x000C1000, a hot reload of the ROM and a Memories save and load both
-  work.
+  0x00091000, a Memories save and load works, and the restored program's
+  `SAVE:` runs the whole of filetest. A hot reload of the ROM was
+  measured working with the window at 0x000C1000, where it was before
+  the File slots went from eight to two.
 
 ## The board's memory
 
@@ -54,7 +56,7 @@ other machines. It answers a clock after its address, well inside the
 requested.
 
 **The SDRAM holds the soft CPU's memory**, in two blocks as on a
-microcontroller. The ROM block is 256 KB of code and constants, which
+microcontroller. The ROM block is 384 KB of code and constants, which
 the Pocket loads from `firmware.bin` and nothing writes afterwards: a
 store to it is dropped. The RAM block is 64 KB of data, heap and stack.
 The startup code copies the data's first values from the ROM block and
@@ -101,12 +103,13 @@ has to load into it.
 
 | Address | Size | Use |
 |---|---|---|
-| 0x00000000 | 256 KB | The soft CPU's ROM block, `firmware.bin` |
-| 0x00040000 | 64 KB | The soft CPU's RAM block |
-| 0x00050000 | 192 KB | Free, for the two blocks to grow |
-| 0x00080000 | 256 KB | Eight file windows of 32 KB |
-| 0x000C0000 | 4 KB | Get File scratch |
-| 0x000C1000 | 1276 KB | The savestate window, to 0x00200000 |
+| 0x00000000 | 384 KB | The soft CPU's ROM block, `firmware.bin` |
+| 0x00060000 | 64 KB | The soft CPU's RAM block |
+| 0x00070000 | 64 KB | Free, for the two blocks to grow |
+| 0x00080000 | 32 KB | File slot 1's window, the `.sav` |
+| 0x00088000 | 32 KB | File slot 2's window, the debug link's |
+| 0x00090000 | 4 KB | Get File scratch |
+| 0x00091000 | 1468 KB | The savestate window, to 0x00200000 |
 | 0x00200000 | 62 MB | The ROM slot, to 0x04000000 |
 
 The two blocks are the soft CPU's addresses 0 to 0x4FFFF, which are
@@ -117,6 +120,13 @@ runs. `stage_map_gate.py` checks every place that states this map
 against the others, checks the order, and fails unless the ROM slot is
 the first `data.json` record and runs from 0x00200000 to the end of the
 SDRAM.
+
+**The data slots.** `data.json` has four: 0 the ROM, 1 `Save`, 2 `Debug`
+and 3 `Firmware`, `firmware.bin`. Slots 1 and 2 are plain deferload
+slots, bound to no file until the firmware opens one with Open File;
+`sw/bridge.h` names them `SLOT_SAV`, which holds the running ROM's
+`.sav`, and `SLOT_DEBUG`, which only the debug link's file monitor
+uses. A Slot Read fills the slot's window, `SLOT_WIN(slot)`.
 
 The controller, `src/host/fpga/core/fpga_sdram.sv`, which the MiSTer
 shares, decodes the SDRAM as 4 banks × 8192 rows × 1024 columns
@@ -234,10 +244,13 @@ again, because the load put back what was held at the save.
   absolute mtime reading. The time of day is the RTC reading plus
   `UPTIME`, a microsecond count that nothing stops or writes, so it
   follows real time through the hold and the load.
-- `CHAN` and `ASET` bring back the running program's name and its image.
-  On a wake the host has loaded slot 0 again, so `fs_rom_open` takes the
-  image there when Get File says the slot holds that file.
-- `STD_` reopens the program's files by name, through `fs_std_reopen`.
+- Before the rows run, `fs_rom_record` names the ROM in slot 0 again
+  with Get File, since a wake's firmware has recorded none. `NODR`
+  refuses a state of another ROM, `CHAN` and `ASET` bring back the
+  running program's name and its image, which the host has loaded into
+  slot 0 again, and `SAVE` mounts the ROM's `.sav`.
+- `STD_` reopens the program's files by name on `SAVE:`, through
+  `fat_std_reopen`.
 - `AUD_` loads after `STD_`, because the reopen of PCM: empties the FIFO
   it then puts back.
 - `VID_` writes the canvas and the vsync line again, builds the font
@@ -265,8 +278,8 @@ answered ok.
   a save or a load is made. The time of day does not, so the two drift
   apart by the hold. In simulation a save holds the machine for about
   0.44 s, and a load for about 0.11 s after it puts mtime back.
-- The blob does not contain the staging store, so a reopened file starts
-  with nothing in its window.
+- The blob does not contain the `.sav`, which is on the card, as on
+  every machine: a wake finds it as the card has it then.
 
 ## The Core Settings menu
 
@@ -344,128 +357,115 @@ on for it too.
 
 ## The host's filesystem
 
-`FS:` is the microSD card, and the drive is writable. The working
-directory is `/Saves/rp6502/common`, the folder for the user's data, and
-no call moves it. getcwd returns `FS:/Saves/rp6502/common`, and a
-relative name resolves in that folder, so `foo.txt`, `FS:foo.txt`,
-`SAVE:foo.txt` and `FS:/Saves/rp6502/common/foo.txt` name the same file.
-The ROMs a user picks in the Pocket's menu are in `/Assets/rp6502/common`.
-The Pocket plays the one ROM its menu loaded, so EXEC fails with ENOSYS:
-`host/fpga/sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0. A name that
-starts with a separator is absolute, and `/` and `\` both separate.
+**`SAVE:` is the only drive.** It is a FatFs volume in the running ROM's
+`.sav`, as on every machine (`src/osal/fat/save.h`): folders, chdir,
+stat, rename, unlink, labels and getfree all work on it. It is the boot
+drive and the working directory, `SAVE:/`. The `.sav` is a flat file in
+`/Saves/rp6502/common`, the folder the Pocket's OS keeps for this core,
+named after the ROM's card file by the rule every machine uses: a name
+ending `.rp6502` gets that replaced by `.sav`, any other gets `.sav`
+added. `sw/fs.c`'s `host_save_file` names it, as a game player's
+frontend does, since it is not beside the ROM. `osal/fat/sav.c` is the
+volume's block device, and `sw/sav.c` its backing on the card, through
+the File slot `SLOT_SAV`. The ROMs a user picks in the Pocket's menu
+are in `/Assets/rp6502/common`, which no drive shows.
 
-`SAVE:` names a file in `/Saves/rp6502/common/`. `fs_save_open` joins
-the name to that folder and opens it through the same code as a name on
-`FS:`. The folder is the same for every ROM, so nothing sets it when a
-ROM starts.
-
-**The host resolves no relative name and no `.` or `..`.** A name sent
-without a leading slash fails to open, so `fs_card_path` makes every
-name absolute before the firmware sends it and removes each `.` and `..`
-on the way. A `..` at the card root stays at the root. `fs_pool[].name`
-holds that absolute path, so the reopen after a wake and the resize
-before a write past the end send the same path as the open. The bench's
-host model in `tests/host/pocket/test_pfile.cpp` returns 4, malformed
-path, for a relative name, so a firmware change that sends one fails a
-test.
-
-A name follows the FAT rules before it is resolved, through
-`path_fat_ok` in `src/core/str/path.c`, as on every other machine. A `:`
-anywhere after `FS:`, or any of `"*<>?|`, a control character or DEL,
-gives EINVAL. A `:` in the first part of a name without `FS:`, as in
-`VCP0:x`, ends the name of a drive this machine does not have and gives
-ENODEV.
-
-**argv[0] is `FS:` and the path from Get File.** The host stages the ROM
-image without its name, so the firmware reads the name with Get File
-(`0x0190`) on the ROM slot and puts `FS:` in front of it, as in
-`FS:/Assets/rp6502/common/name.rp6502`. The host writes the filename
-into memory at an address given in the command. That memory is in the
-SDRAM staging store, at `GETFILE_BRIDGE`, because the host cannot write
-to the window that Open File reads its parameters from. The firmware
-issues Get File on the ROM slot in two places: once per staged image,
-in `proc_restage()` through `fpga_argv0` in `fpga_host.h`, and on every
-ROM load by name, in `fs_rom_open`, which takes the image already in
-the slot when the slot holds that file, as after a wake, where the
-ASSET row's reopen loads it again.
-
-As measured on hardware, the response holds a NUL-terminated name at
+**The ROM is on the null drive.** The host stages the ROM image without
+its name, so the firmware reads the name with Get File (`0x0190`) on the
+ROM slot, once per staged image, in `fs_rom_record`, through
+`fpga_argv0` in `fpga_host.h`, and records the card path as
+`core/rom/nodrive.c`'s one ROM. argv[0] is its `:name`, as in
+`:hopper.rp6502`, and a load by that name, the ASSET row's after a wake
+included, takes the image already in the ROM slot. The host writes the
+filename into memory at an address given in the command. That memory is
+in the SDRAM staging store, at `GETFILE_BRIDGE`, because the host cannot
+write to the window that Open File reads its parameters from. As
+measured on hardware, the response holds a NUL-terminated name at
 offset 0, which is where Open File's parameter struct holds its name.
+The Pocket plays the one ROM its menu loaded, so EXEC fails with ENOSYS:
+`host/fpga/sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0.
 
-The list of target commands, the commands the core sends to the host,
-ends at Open File, so there is no delete, rename or mkdir. stat, unlink,
-rename, mkdir, opendir, chmod, utime, getlabel, setlabel and getfree all
-return ENOSYS. So does chdir, unless its path is the one getcwd returns,
-which the load of a savestate passes. No directory is ever open, so readdir
-and the other calls on a directory descriptor return EBADF, which
-core/api/dir.c gives for a descriptor it has not opened. The directory
-calls are the shared `host/fpga/sw/drive.c`'s. The Pocket's `SAVE:` is
-still the interim flat drive, so a directory call on a `SAVE:` path is
-ENODEV here, unlike the FatFs `SAVE:` of the Pico and the emulators. The
-saves that exist are found by opening names in turn, such as
-`SAVE:hopper.slot0` upward. An `O_RDONLY` open fails on a missing name
-without creating anything.
+**Nothing is made until the first write.** A launch opens the ROM's
+`.sav` if it is there, and refuses the ROM, as on every machine, with
+`?Save file invalid` when it holds no volume, a file of no bytes
+included, or `?Save file unreadable` when the host fails to open it.
+With no `.sav` the ROM starts, `SAVE:` reads as an empty volume, and
+the first write makes the file. Nothing is written to find out at launch
+whether it can be made (`sav_back_creatable`): a create that fails is an
+error to the program, as every failure after the launch is, through the
+usual errno mapping, and nothing is printed. A program that wants to
+know its save landed checks its error codes, at least on its last write
+and on close. The host has no delete, so a first write cut short, which
+on every machine leaves no file, here leaves the file cut to no bytes,
+which the next launch refuses until the user deletes it.
 
-Because the host has no stat, an open gives EACCES for a directory only
-when the path is `/Assets/rp6502/common`, `/Saves/rp6502/common` or a
-folder above them, the card root included. An open of any other folder
-goes to the host, and what the host returns for one is not recorded.
+**What the host's file commands do**, measured over the link monitor on
+the owner's Pocket (OS 2.6, 2026-11-29). The bench's model,
+`tests/host/pocket/tb_apfcard.h`, takes in every one of these.
 
-**The package ships both folders.** The host creates no directories, so
-`src/host/pocket/dist/` has `Saves/rp6502/common/` with a `.keep` file
-in it, which keeps the folder in the zip, and the build puts
-`firmware.bin` in `Assets/rp6502/common/`. The card has both folders
-once the core is installed.
+- The host resolves no relative name and no `.` or `..`. Open File of a
+  path without a leading `/` is 4, malformed path.
+- Open File with no flags of a missing file is 3, not found, in about
+  9 ms.
+- Create and resize together (flags 3) make a missing file in a folder
+  that is there, as long as the size asked, and answer 1, created and
+  opened, in about 27 ms, the first one about 127 ms. With bit 0,
+  create, on its own, Open File returns 1 and makes no file. Flags 3 on
+  a file that is there resize it; flags 1 on one is 0.
+- **A create into a missing folder fails without an error.** No data
+  slot command creates a directory, and the host does not create the
+  folders in a path. It answers 1 and makes nothing: the size table says
+  0, which is the tell, a reopen is 3, and a Slot Write or Slot Read on
+  the slot is 2. The package ships the folder for that reason.
+- The resize bit alone (flags 2) on a missing file is 3.
+- A resize is fast and takes about the same time at any size, so it
+  writes nothing into the bytes it adds: +16 KiB in 15 to 20 ms, 1 MiB
+  in 27 ms, 4 MiB in 57 ms, 16 MiB in 50 ms, 64 MiB in 132 ms, and a
+  shrink from 64 MiB to 64 KiB in 77 ms. A file shrunk and grown back
+  holds what it held before, and a new file made over freed space holds
+  the card's old bytes, neither zeros nor the pattern written.
+- The size table follows every open and resize exactly. A Slot Write
+  does not change it; the next open does.
+- **A Slot Write past the end of the file does not land at its offset**:
+  the host puts it at the current end, answering 0. 512 bytes written at
+  8192 into a 1024-byte file make it 1536, with the bytes at 1024.
+- A Slot Read wholly past the end of the file is 2; one that straddles
+  the end is 0.
+- A Slot Write of 512 bytes takes 8 to 20 ms, a Slot Read of 512 bytes
+  4 to 16 ms, and one of 16 KiB 23 ms. A read after a write, on the same
+  slot or another, gives what was written.
+- No command answered 7. Firmware treats a 7 as EIO.
+- Get File after an Open File gives the path opened.
+- Open File's parameter struct holds its integers as words and its path
+  as bytes. With `bridge_endian_little` clear, byte zero of the path is
+  in bits 31:24 of its word, but the host reads the flags at 0x100 and
+  the size at 0x104 as whole bridge words. Flags of 3 packed like the
+  path, low byte first, arrive as `0x03000000`, which clears both
+  documented bits and sets two reserved ones.
+- Flush, `0x0188`, gets no reply, so the core never sends it, and the
+  bitstream has no command for it. A Slot Write returns once the host
+  has taken the bytes. No other Pocket core uses Flush; the PlayStation
+  core keeps its memory cards with plain Slot Write.
 
-**Much of the host behaviour in this section was measured on
-hardware.** A Pocket firmware update can change it without notice. When
-this section and `filetest.rp6502` disagree, the ROM is right.
-
-**Seeking needs no host command.** Slot Read and Slot Write both include
-a 32-bit offset into the file, so random access needs no cursor
-protocol. A seek past the end of a file open for writing is the
-exception: `fs_extend` resizes the file with Open File and then writes
-zeros over the gap with Slot Write, because what a resize puts in the
-bytes it adds has not been measured. The main loop stops until those
-writes finish, because a driver's lseek has no pending result. A seek
-past the end of a file open only for reading stops at the end.
-
-**Creating a file takes both flag bits.** With bit 0, create, on its
-own, Open File returns 1, created and opened, and makes no file. The
-file is made only when bit 1, resize, is set as well. Both bits on an
-existing file resize it to the size given, and a create gives a size of
-zero, so the firmware first opens the name with no flags to find out
-whether the file exists. Open File has no flag for exclusive creation,
-so the same open serves `O_EXCL`.
-
-**Open File's parameter struct holds its integers as words and its path
-as bytes.** With `bridge_endian_little` clear, byte zero of the path is
-in bits 31:24 of its word, but the host reads the flags at 0x100 and the
-size at 0x104 as whole bridge words. Flags of 3 packed like the path,
-low byte first, arrive as `0x03000000`, which clears both documented
-bits and sets two reserved ones. The host then opens the file without
-creating or resizing it, so the open succeeds on an existing file and
-returns 3, not found, on a missing one.
-
-**Only a shrink shows that a resize happened**, because a Slot Write
-past the end of a file produces the same length whether or not the
-resize took effect.
-
-**Open File has two success codes**, 0 for opened and 1 for created and
-opened, while the other commands succeed only with 0. Among the
-failures, 3 is not found and 4 is malformed path.
-
-**A completed Slot Write does not mean the card has the data.** Slot
-Write returns once the host has taken the bytes, which on a handheld
-that sleeps is not the same as the card having them. Analogue documents
-Flush, `0x0188`, to commit them, but the Pocket does not reply to it,
-so the core never sends it. Sync and close finish at once. No other
-Pocket core uses Flush; the PlayStation core keeps its memory cards with
-plain Slot Write.
-
-**A sleep never lands in a command.** A save waits until no file
-command is in flight, and is refused while a file is open for writing.
-A wake opens each file again by name, at the position it had.
+**How the `.sav` grows.** `sw/sav.c` keeps the file's size itself, which
+is never below the end the volume has written: the size table's at the
+open, any size at all, and after that what a confirmed resize set. A
+write within it goes out as it is, so a `.sav` padded to 64 MiB is never
+resized. A write past it first resizes the file once, with the resize
+bit alone, straight to the next 16 KiB boundary at or above the end of
+the write, counted from the start of the file, so a file of any size is
+on a boundary after its first growth, and 64 MiB, the volume, is one.
+The size table must then say that size, or the write fails and the size
+stays as it was. The bytes the resize added are written with zeros
+before the write, but for the write's own sectors, since a resize
+leaves the card's old bytes there and the volume grows into FAT sectors
+that must read as free. A create is a growth from nothing to 16 KiB,
+confirmed the same way, and the first write zeros it. A trim, when files
+at the end of the volume are deleted, resizes the file down to the
+cluster sav.c cuts it at. Reads are only of the bytes below the size.
+Every Slot Write goes through the 512-byte write window, `FILE_WIN`, and
+every Slot Read through the `.sav`'s window in the staging store,
+`SLOT_WIN(SLOT_SAV)`, 32 KB at a time.
 
 **The bridge's deadline is the shorter of the two.** The bridge and
 `pocket_file` both time out a data slot command, the bridge after 2^26
@@ -480,12 +480,20 @@ with nothing waiting for its result. With the bridge's deadline the
 shorter, a command the host ignores comes back as result 7 and not as a
 `pocket_file` timeout.
 
-**A create into a missing folder fails without an error.** No data slot
-command creates a directory, and the host does not create the folders
-in a path. An Open File with both flag bits for a file in a folder that
-does not exist returns 1, created and opened, and makes no file, so
-`fs_open_card` follows a create with a plain open to check that the file
-exists.
+**A sleep never lands in a command.** Every file command the firmware
+makes is waited out before its call returns, so a save is made between
+them, and is refused while a file is open for writing. A wake mounts the
+`.sav` again and opens each file again by name, at the position it had.
+
+**The package ships both folders.** The host creates no directories, so
+`src/host/pocket/dist/` has `Saves/rp6502/common/` with a `.keep` file
+in it, which keeps the folder in the zip, and the build puts
+`firmware.bin` in `Assets/rp6502/common/`. The card has both folders
+once the core is installed.
+
+**Much of the host behaviour in this section was measured on
+hardware.** A Pocket firmware update can change it without notice. When
+this section and `filetest.rp6502` disagree, the ROM is right.
 
 ## The host interface
 
@@ -496,18 +504,17 @@ within that packing, so each field arrives with its low byte in its high
 half, and `apf.c` reads them that way.
 
 `filetest.rp6502` (tests/filetest) calls every file and directory op on
-FS: and on SAVE: in one boot and prints a line for each check, in the
-simulator as well as on the card; `tests/filetest/run.py pocket` reads
-it through the link port and judges it.
+`SAVE:` and prints a line for each check, in the simulator as well as on
+the card; `tests/filetest/run.py pocket` reads it through the link port
+and judges it against the FatFs reference.
 
 ### Get File on an unbound slot
 
 Get File returns 0 for a bound slot and also for a slot that is defined
-and bound to nothing, which is every one of the eight file slots until a
-program opens one. The host writes the whole 256-byte response struct on
-every Get File, and the struct holds the path for a bound slot and starts
-with a NUL for an unbound one, so `fs_getfile` treats an empty name as
-an unbound slot.
+and bound to nothing, which is each File slot until it is opened. The
+host writes the whole 256-byte response struct on every Get File, and
+the struct holds the path for a bound slot and starts with a NUL for an
+unbound one, so `fs_getfile` treats an empty name as an unbound slot.
 
 `pocket_file` sets the status bit `FILE_ST_WROTE` when the host writes
 into the staging store while a Get File is outstanding. Since the host
@@ -517,15 +524,13 @@ in both cases and does not distinguish them.
 ### One file command at a time
 
 `pocket_file` runs one file command at a time and reports its status in
-one register. `fs.c` issues each command under a worker id, one per
-descriptor and one for the firmware's own commands. While one worker's
-command is in flight, other work in the same main loop can use the
-drive, such as another descriptor's write,
-and a read that took another worker's status would copy a window that
-was not filled for it. `fs.c` records the worker whose command is in
-flight and keeps a finished command's status for that worker rather than
-dropping it, so a blocking command can wait for another worker's command
-to finish instead of deadlocking against it.
+one register. `fs.c` waits out each of its commands before the call
+returns, but the debug link's file monitor leaves its own in flight
+across passes of the main loop. So `fs.c` issues each command under a
+worker id, its own or the monitor's, records the worker whose command is
+in flight, and keeps a finished command's status for that worker rather
+than dropping it, so a command of its own waits for the monitor's to
+finish and the monitor still gets its status.
 
 ## Reading the console
 
@@ -538,8 +543,7 @@ The firmware's own log lines, `RP6502_LOG` in `core/sys/debug_log.h`,
 go to the machine's debug port, `MMIO_CONSOLE` in
 `src/host/fpga/sw/log.h`, at the level the tree is configured with,
 `RP6502_LOG_LEVEL`: none in a release, ERROR in a Debug build. Only the
-simulation reads that port; the bitstream's old routing of it to the
-host and a pin goes at the next fit. On a Pocket the debug link is the
+simulation reads that port. On a Pocket the debug link is the
 way to see the firmware: the console, and channel 1 for a developer's
 own output.
 
@@ -598,9 +602,9 @@ the size table, and, when an open answers 7, how long the host stays
 busy. It answers the questions about the Pocket's file system that the
 host models in `tests/host/pocket` rest on, without a probe ROM per
 question. It takes its turn at the bridge between a program's file
-commands, through `fs_ext_start` in `sw/fs.c`, and refuses to open, read
-or write a File slot a program has open, so experiments run beside a
-trivial ROM. An open the host answers late leaves the host busy, so a
+commands, through `fs_ext_start` in `sw/fs.c`, and opens, reads and
+writes only the debug slot, File slot 2, which nothing else uses, so
+experiments run beside a running program. An open the host answers late leaves the host busy, so a
 running program's own file calls can fail meanwhile.
 `link/apfmon.py` is the computer's end, a prompt or a Python module, and
 `link/README.md` gives the protocol.
@@ -664,7 +668,7 @@ that the build makes:
   image of the ROM block: the code, the constants and the data's first
   values.
   The host loads it at 0x00000000, which the soft CPU sees as address
-  zero too, and it may be as large as the 256 KB there. It is the only file
+  zero too, and it may be as large as the 384 KB there. It is the only file
   the build puts in `Assets/rp6502/common/`. The fonts, the code page
   tables and the keyboard layouts are constants in it. The bitstream
   holds no glyphs, so the firmware builds the fonts on the video device
