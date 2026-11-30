@@ -544,16 +544,14 @@
             root.append(foot);
         }
 
-        // With ?credits, the emulator prints the license notice of every
-        // bundled component, and runs nothing else.
+        // With ?credits, the page shows the license notices of what
+        // rp6502.js and rp6502.wasm contain (credits.js), and runs nothing.
         if (new URLSearchParams(location.search).has('credits')) {
+            Module.noInitialRun = true;
             const pre = document.createElement('pre');
-            Module.arguments = ['--credits'];
-            Module.print = (text) => {
-                pre.textContent += text + '\n';
-                msg.replaceChildren(pre);
-                msg.style.display = 'grid';
-            };
+            pre.textContent = credits;
+            msg.replaceChildren(pre);
+            msg.style.display = 'grid';
             return;
         }
 

@@ -36,7 +36,7 @@
 #include "host/sokol/cli/script.h"
 #include "host/sokol/cli/console.h"
 #include "host/sokol/cli/streams.h"
-#include "host/sokol/cli/credits.h"
+#include "host/sokol/credits.h"
 #include "core/sys/version.h"
 #include <stdio.h>
 #include <stdlib.h>

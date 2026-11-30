@@ -89,11 +89,13 @@ target_link_options(rp6502-emu PRIVATE
     "-sABORT_ON_WASM_EXCEPTIONS=1"
     "-sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency"
     "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/sav.js"
+    "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/credits.js"
     "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/page.js"
     "SHELL:--extern-pre-js ${CMAKE_CURRENT_LIST_DIR}/player-pre.js"
     "SHELL:--extern-post-js ${CMAKE_CURRENT_LIST_DIR}/player.js")
 set_property(TARGET rp6502-emu APPEND PROPERTY LINK_DEPENDS
     ${CMAKE_CURRENT_LIST_DIR}/sav.js
+    ${CMAKE_CURRENT_LIST_DIR}/credits.js
     ${CMAKE_CURRENT_LIST_DIR}/page.js
     ${CMAKE_CURRENT_LIST_DIR}/player-pre.js
     ${CMAKE_CURRENT_LIST_DIR}/player.js)

@@ -355,9 +355,9 @@ jobs:
           if [ -s unexpected.txt ]; then cat unexpected.txt; exit 1; fi
 
       # A folder per platform, because every core is named the same and only
-      # its directory says which machine it is for. The info file and the
-      # readme are identical everywhere, so they sit at the top of the bundle
-      # and whichever job lands last writes them.
+      # its directory says which machine it is for. The info file, the
+      # readme and the credits are identical everywhere, so they sit at the
+      # top of the bundle and whichever job lands last writes them.
       - name: Stage ${{ matrix.target }}
         run: |
           set -euxo pipefail
@@ -365,6 +365,7 @@ jobs:
           cp build/libretro/release/rp6502_libretro.so stage/${{ matrix.target }}/
           cp build/libretro/release/rp6502_libretro.info stage/
           cp src/host/libretro/dist/README.txt stage/
+          cp src/host/libretro/credits.txt stage/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -437,6 +438,7 @@ jobs:
           Copy-Item build/libretro/release/rp6502_libretro.dll stage/${{ matrix.target }}/
           Copy-Item build/libretro/release/rp6502_libretro.info stage/
           Copy-Item src/host/libretro/dist/README.txt stage/
+          Copy-Item src/host/libretro/credits.txt stage/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -509,6 +511,7 @@ jobs:
           cp build/libretro/release/rp6502_libretro.dylib stage/${{ matrix.target }}/
           cp build/libretro/release/rp6502_libretro.info stage/
           cp src/host/libretro/dist/README.txt stage/
+          cp src/host/libretro/credits.txt stage/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -549,6 +552,7 @@ jobs:
             [ -d "stage/$d" ] || { echo "missing platform: $d" >&2; exit 1; }
           done
           test -f stage/README.txt
+          test -f stage/credits.txt
           test -f stage/rp6502_libretro.info
           (cd stage && zip -qr "$GITHUB_WORKSPACE/$ARCHIVE" .)
           unzip -l "$ARCHIVE"
@@ -614,6 +618,7 @@ jobs:
           cp build/libretro/android/rp6502_libretro.so stage/${{ matrix.target }}/
           cp build/libretro/android/rp6502_libretro.info stage/
           cp src/host/libretro/dist/README.txt stage/
+          cp src/host/libretro/credits.txt stage/
 
       - uses: actions/upload-artifact@v7
         with:
