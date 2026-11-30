@@ -14,7 +14,7 @@ from pathlib import Path
 # host/fpga/gen/mem_map_gate.py's. The firmware reaches each region at
 # mmio.h's STAGE plus its bridge address, as sw/bridge.h defines them.
 
-FIRMWARE_FILE = "firmware.bin"
+FIRMWARE_FILE = "boot.bin"
 
 # The Pocket's SDRAM is 64 MB. Its bottom 2 MB holds, in this order: the
 # soft CPU's memory at 0, which is the cache's window and holds its ROM and

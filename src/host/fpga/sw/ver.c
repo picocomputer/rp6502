@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * A firmware.bin runs only under the bitstream it was built for. The
+ * A firmware image (boot.bin, boot.rom) runs only under the bitstream it was built for. The
  * bitstream shows its register layout version in a register, this image
  * carries its own after its reset jump, and crt0.S calls ver_check before
  * anything else uses a register.

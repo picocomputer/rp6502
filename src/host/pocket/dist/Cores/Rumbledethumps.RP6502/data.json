@@ -34,7 +34,7 @@
         "id": 3,
         "required": true,
         "parameters": "0x0",
-        "filename": "firmware.bin",
+        "filename": "boot.bin",
         "size_maximum": "0x00060000",
         "address": "0x00000000"
       }

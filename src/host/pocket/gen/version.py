@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# The numbers a bitstream and a firmware.bin must agree on. Each is
+# The numbers a bitstream and a boot.bin must agree on. Each is
 # written here, except the machine's half of REG_VERSION, which
 # src/host/fpga/gen/version.py holds.
 #

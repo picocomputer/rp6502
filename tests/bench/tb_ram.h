@@ -46,7 +46,7 @@ static void tb_ram_put(uint32_t w, uint32_t v)
     memcpy(tb_ram().mem + w * 4, &v, 4);
 }
 
-/* Loads an image of the ROM block, which is what firmware.bin is. */
+/* Loads an image of the ROM block, which is what the firmware image is (boot.bin on the Pocket, boot.rom on the MiSTer). */
 static bool tb_ram_load(const char *path)
 {
     FILE *f = fopen(path, "rb");

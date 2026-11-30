@@ -56,7 +56,7 @@
 /* The soft CPU's memory, which it sees at address 0 and every host keeps
  * at the start of its staging store, so STAGE + n is the soft CPU's n:
  * the first MEM_ROM_MAX bytes are the ROM block,
- * which the host loads as firmware.bin, and the MEM_RAM_MAX bytes at
+ * which the host loads as its firmware image, and the MEM_RAM_MAX bytes at
  * MEM_RAM are the RAM block. MEM_MAX is the cache's window, a power of
  * two, and the soft CPU's alone: the two blocks can grow in it.
  * host/fpga/gen/mem_map_gate.py checks these against link.ld and the

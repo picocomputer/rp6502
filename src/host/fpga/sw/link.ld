@@ -6,8 +6,9 @@
  * The .text.init section is placed first because the Hazard3 reset
  * vector is address zero.
  *
- * ROM is the ROM block, which the host loads from firmware.bin and
- * nothing writes. RAM is the RAM block. firmware.bin is everything
+ * ROM is the ROM block, which the host loads from the firmware image and
+ * nothing writes. RAM is the RAM block. The firmware image (the Pocket's
+ * boot.bin, the MiSTer's boot.rom) is everything
  * placed in ROM: the code, the constants and the first values of .data,
  * which crt0.S copies to RAM. The Pocket's stage_map_gate.py checks both
  * regions against mmio.h.

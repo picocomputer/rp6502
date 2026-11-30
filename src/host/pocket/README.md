@@ -57,7 +57,7 @@ requested.
 
 **The SDRAM holds the soft CPU's memory**, in two blocks as on a
 microcontroller. The ROM block is 384 KB of code and constants, which
-the Pocket loads from `firmware.bin` and nothing writes afterwards: a
+the Pocket loads from `boot.bin` and nothing writes afterwards: a
 store to it is dropped. The RAM block is 64 KB of data, heap and stack.
 The startup code copies the data's first values from the ROM block and
 clears the rest. In front of both is one 8 KB cache in block memory,
@@ -103,7 +103,7 @@ has to load into it.
 
 | Address | Size | Use |
 |---|---|---|
-| 0x00000000 | 384 KB | The soft CPU's ROM block, `firmware.bin` |
+| 0x00000000 | 384 KB | The soft CPU's ROM block, `boot.bin` |
 | 0x00060000 | 64 KB | The soft CPU's RAM block |
 | 0x00070000 | 64 KB | Free, for the two blocks to grow |
 | 0x00080000 | 32 KB | File slot 1's window, the `.sav` |
@@ -122,7 +122,7 @@ the first `data.json` record and runs from 0x00200000 to the end of the
 SDRAM.
 
 **The data slots.** `data.json` has four: 0 the ROM, 1 `Save`, 2 `Debug`
-and 3 `Firmware`, `firmware.bin`. Slots 1 and 2 are plain deferload
+and 3 `Firmware`, `boot.bin`. Slots 1 and 2 are plain deferload
 slots, bound to no file until the firmware opens one with Open File;
 `sw/bridge.h` names them `SLOT_SAV`, which holds the running ROM's
 `.sav`, and `SLOT_DEBUG`, which only the debug link's file monitor
@@ -493,7 +493,7 @@ them, and is refused while a file is open for writing. A wake mounts the
 **The package ships both folders.** The host creates no directories, so
 `src/host/pocket/dist/` has `Saves/rp6502/common/` with a `.keep` file
 in it, which keeps the folder in the zip, and the build puts
-`firmware.bin` in `Assets/rp6502/common/`. The card has both folders
+`boot.bin` in `Assets/rp6502/common/`. The card has both folders
 once the core is installed.
 
 **Much of the host behaviour in this section was measured on
@@ -633,7 +633,7 @@ model of the clock master, and the framing through it both ways.
 | 0x80010020 | `LINK_RX`: a read gives the oldest byte received in bits 7:0, with bit 8 set, and takes it; bit 8 clear when there is none |
 
 **Building it.** The bitstream is the same either way, so the option
-rebuilds only `firmware.bin`, and replacing that file on the card is the
+rebuilds only `boot.bin`, and replacing that file on the card is the
 whole change. From this directory:
 
 ```
@@ -668,7 +668,7 @@ that the build makes:
   through `src/host/pocket/gen/rbf_r_gen.py` (byte-wise bit reversal).
   `core.json` names it; the conventional name is `bitstream.rbf_r` and
   the loader reads whichever file the manifest names.
-- `Assets/rp6502/common/firmware.bin` is the soft CPU's firmware,
+- `Assets/rp6502/common/boot.bin` is the soft CPU's firmware,
   `sw.bin` from the build tree's `assets/pocket` directory. It is the
   image of the ROM block: the code, the constants and the data's first
   values.
@@ -690,7 +690,7 @@ that the build makes:
 
 ## First bring-up
 
-The bitstream holds no firmware. The host writes `firmware.bin` into
+The bitstream holds no firmware. The host writes `boot.bin` into
 the SDRAM while the core is in reset, and the core leaves reset when
 the host says so and the last of those writes has left the bridge's
 queue. The soft CPU's first fetch then misses the
@@ -727,10 +727,10 @@ the RTL, the constraints and the fitter assignments. Compiling the
 firmware takes seconds and depends on the firmware's sources. Copying
 the card tree is instant.
 
-The firmware is a file on the card, `firmware.bin`, and no part of the
+The firmware is a file on the card, `boot.bin`, and no part of the
 bitstream. A firmware change compiles, is copied into the package, and
 runs no Quartus tool. On a card that already has the core, replacing
-`Assets/rp6502/common/firmware.bin` is the whole update.
+`Assets/rp6502/common/boot.bin` is the whole update.
 
 The timing analyzer and the Design Assistant run with the fitter. The
 gates count what the machine's SDC collections match in the synthesis

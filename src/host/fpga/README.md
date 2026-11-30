@@ -156,7 +156,7 @@ a bitstream and its firmware share. It has three fields, which
 
 The host's `gen/version.py` composes the value and makes a package for
 the RTL and a header for the firmware. The bitstream shows it at
-0x80030000, and `firmware.bin` carries its own in the word after its
+0x80030000, and the firmware image carries its own in the word after its
 reset jump. `ver_check` compares them before the firmware uses any other
 register, so that address never moves. When they differ the firmware
 stops there and touches nothing more. The 6502 stays in reset and the
