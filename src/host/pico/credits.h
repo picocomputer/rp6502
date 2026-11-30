@@ -37,8 +37,7 @@ static const char HOST_IN_FLASH PICO_CREDITS[] =
     "         libgcc - \aGNU Project, "
     "GPL-3.0-or-later WITH GCC-exception-3.1\n"
     "\n"
-    "With thanks to nukeykt (YM3812-LLE), Klaus Dormann (6502 functional "
-    "tests) and Tom Harte (SingleStepTests).\n"
+    "With thanks to nukeykt (YM3812-LLE).\n"
     "\n"
     "License texts: https://spdx.org/licenses/\n";
 

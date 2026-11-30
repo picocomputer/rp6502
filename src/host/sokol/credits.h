@@ -31,8 +31,6 @@ static const char EMU_CREDITS[] =
     "JSON for Modern C++ Niels Lohmann     MIT\n"
 #if defined(_WIN32)
     "wingetopt           Todd C. Miller    ISC AND BSD-2-Clause\n"
-#elif !defined(__APPLE__)
-    "PipeWire            Wim Taymans       MIT\n"
 #endif
 #if defined(__GNUC__) && !defined(__clang__)
     "libgcc              GNU Project       GPL-3.0-or-later\n"

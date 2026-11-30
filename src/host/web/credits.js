@@ -15,7 +15,6 @@ RP6502              Rumbledethumps    BSD-3-Clause
 floooh sokol, chips Andre Weissflog   Zlib
 FatFs               ChaN              LicenseRef-FatFs
 Emscripten          its authors       MIT OR NCSA
-musl                Rich Felker       MIT
 compiler-rt         LLVM Project      Apache-2.0 WITH LLVM-exception
 
 With thanks to nukeykt (YM3812-LLE), Klaus Dormann (6502 functional
