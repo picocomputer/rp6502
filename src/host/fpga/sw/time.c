@@ -11,8 +11,11 @@
  *
  * Wall time is the RTC reading plus UPTIME since boot, so it follows real
  * time through a save's hold and a load. The host gives the RTC reading
- * as local time, in seconds since 1970, and the UTC offset its settings
- * hold converts that to the UTC the API returns (fpga_host.h).
+ * as local time, in seconds since 1970, and the zone its settings hold,
+ * a POSIX TZ string, converts that to the UTC the API returns with
+ * tim_tz_utc's rules (fpga_host.h). A host that has the time in UTC as
+ * well gives it with fpga_rtc_utc, and then the zone only names the local
+ * time.
  */
 
 #include "core/sys/div64.h"
@@ -22,6 +25,7 @@
 #include "tim.h"
 
 #include "core/tim/tim.h"
+#include "core/tim/tz.h"
 #include "core/sys/sst.h"
 
 #include "host/host.h"
@@ -52,44 +56,37 @@ static uint64_t tim_uptime_us(void)
 
 #define TIM_DEFAULT_EPOCH 43200
 
-static int32_t tim_tz_min;
+static tim_tz_t tim_tz;
 static int64_t tim_local_boot;
+static bool tim_utc_known;
 static int64_t tim_base_sec;
 static uint64_t tim_base_us;
 
-/* Only an offset is set for the zone, so the zone's name is the offset,
- * east positive: "-0700" for UTC-7. */
-static char tim_zone_name[6];
-
-static void tim_apply_tz(void)
+/* A program cannot set the time, so recomputing tim_base_sec from
+ * tim_local_boot when the zone changes discards nothing. */
+static void tim_rebase(void)
 {
-    const int32_t min = tim_tz_min < 0 ? -tim_tz_min : tim_tz_min;
-    tim_zone_name[0] = tim_tz_min < 0 ? '-' : '+';
-    tim_zone_name[1] = (char)('0' + min / 600 % 10);
-    tim_zone_name[2] = (char)('0' + min / 60 % 10);
-    tim_zone_name[3] = (char)('0' + min % 60 / 10);
-    tim_zone_name[4] = (char)('0' + min % 10);
-    tim_zone_name[5] = 0;
+    if (!tim_utc_known)
+        tim_base_sec = tim_tz_utc(&tim_tz, tim_local_boot);
 }
 
 void tim_init(void)
 {
+    uint32_t utc = 0;
     tim_local_boot = fpga_rtc_valid() ? (int64_t)fpga_rtc_epoch() : TIM_DEFAULT_EPOCH;
-    tim_tz_min = fpga_tz_minutes();
-    tim_base_sec = tim_local_boot - (int64_t)tim_tz_min * 60;
+    tim_utc_known = fpga_rtc_utc(&utc);
+    tim_base_sec = utc;
+    char tz[CFG_TZ_MAX];
+    fpga_tz(fpga_tz_setting(), tz);
+    tim_tz_parse(tz, &tim_tz);
+    tim_rebase();
     tim_base_us = tim_uptime_us();
-    tim_apply_tz();
 }
 
-/* A program cannot set the time, so recomputing tim_base_sec from
- * tim_local_boot when the offset changes discards nothing. */
-void tim_set_tz_minutes(int32_t min)
+void tim_set_tz(const char *tz)
 {
-    if (min == tim_tz_min)
-        return;
-    tim_tz_min = min;
-    tim_base_sec = tim_local_boot - (int64_t)min * 60;
-    tim_apply_tz();
+    tim_tz_parse(tz, &tim_tz);
+    tim_rebase();
 }
 
 bool tim_get_time(tim_spec_t *ts)
@@ -107,13 +104,9 @@ bool tim_set_time(const tim_spec_t *ts)
     return false;
 }
 
-/* The zone is one offset, the year round. */
 void tim_zone(int64_t utc, tim_zone_t *zone)
 {
-    (void)utc;
-    zone->offset = tim_tz_min * 60;
-    zone->dst = false;
-    zone->name = tim_zone_name;
+    tim_tz_zone(&tim_tz, utc, zone);
 }
 
 /* The words of the C locale. The firmware has no setting for its
@@ -155,11 +148,11 @@ static uint32_t seed;
 static bool seed_taken;
 
 #define TIM_FPGA_SST(X)                                                 \
-    X(SKIP, tim_tz_min, "wall time, which is this session's")           \
+    X(SKIP, tim_tz, "wall time, which is this session's")               \
     X(SKIP, tim_local_boot)                                             \
+    X(SKIP, tim_utc_known)                                              \
     X(SKIP, tim_base_sec)                                               \
     X(SKIP, tim_base_us)                                                \
-    X(SKIP, tim_zone_name)                                              \
     X(SKIP, seed, "taken once from the RTC for this session")           \
     X(SKIP, seed_taken)
 SST_TABLE(tim_fpga, TIM_FPGA_SST)

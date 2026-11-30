@@ -57,13 +57,10 @@ _Static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= ROM_BRIDGE,
 #define OSD_STATUS (*(volatile const uint32_t *)(uintptr_t)0x80010000u)
 /* The OSD's Core Settings in OSD_STATUS, CONF_STR's O entries, each 0 by
  * default: OSD_KB is the Keyboard, a place in the list RP6502.sv gives
- * it, US first; OSD_TZ_WEST is the UTC offset's side, 1 for west;
- * OSD_TZ_HOURS its hours, 0 to 14; and OSD_TZ_QUARTERS its minutes in
- * quarter hours. */
+ * it, US first; OSD_TZ is the Time zone, a place in core/def/tz.def, as
+ * gen/version.py lists them for the OSD, Etc/UTC first. */
 #define OSD_KB(s) ((s) >> 5 & 0x7u)
-#define OSD_TZ_WEST(s) ((s) >> 8 & 0x1u)
-#define OSD_TZ_HOURS(s) ((s) >> 9 & 0xFu)
-#define OSD_TZ_QUARTERS(s) ((s) >> 13 & 0x3u)
+#define OSD_TZ(s) ((s) >> MISTER_TZ_SHIFT & MISTER_TZ_MASK)
 
 /* The first RTC that Main sends after the core loads, held: the local
  * time in BCD, MSM6242B's layout as hps_io's RTC output has it.
@@ -74,6 +71,14 @@ _Static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= ROM_BRIDGE,
 #define RTC_TIME (*(volatile const uint32_t *)(uintptr_t)0x80010004u)
 #define RTC_DATE (*(volatile const uint32_t *)(uintptr_t)0x80010008u)
 #define RTC_VALID (*(volatile const uint32_t *)(uintptr_t)0x8001000Cu)
+
+/* The first TIMESTAMP that Main sends after the core loads, held as the
+ * RTC is: seconds since 1970, which Main sends with the RTC. A stock Main
+ * sends the MiSTer's local standard time there, and fpga_host.h tells it
+ * from UTC by how far it is from the RTC. TIMESTAMP_VALID reads 1 once it
+ * has arrived. */
+#define TIMESTAMP (*(volatile const uint32_t *)(uintptr_t)0x8001001Cu)
+#define TIMESTAMP_VALID (*(volatile const uint32_t *)(uintptr_t)0x80010020u)
 
 /* The keyboard, hps_io's ps2_key: a key in PS/2 scan code set 2 each time
  * one goes down or up, with no repeats (core/hid/ps2.h has the codes). A

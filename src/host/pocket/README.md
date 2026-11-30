@@ -302,9 +302,14 @@ time with no time zone, so the offset has to be set by hand, and it
 cannot be one entry. A list holds at most sixteen options and the
 offset spans twenty-seven whole hours, so it is a side (east or west),
 an hour (0 to 14) and a quarter hour. Each entry writes a separate
-register, and `fpga_tz_minutes` in `fpga_host.h` combines the three
-into minutes east of UTC with the shared `cfg_utc_offset`
-(`host/fpga/sw/cfg.h`), as the MiSTer does from its OSD.
+register, and `fpga_tz_setting` in `fpga_host.h` combines the three
+into minutes east of UTC with the shared `cfg_utc_offset`, of which
+`fpga_tz` makes a zone of that offset alone with `cfg_offset_tz`
+(`host/fpga/sw/cfg.h`), a POSIX
+TZ string such as `<-0700>7:00`, which names the local time `-0700`.
+The shared firmware follows it as it does the MiSTer's Time zone, which
+the OSD picks from `core/def/tz.def`'s list, summer time and all; the
+Pocket's menu cannot hold that list.
 
 **`input.json` lists no controllers.** The core passes every controller
 slot to the firmware as its registers, buttons and axes, so there is no

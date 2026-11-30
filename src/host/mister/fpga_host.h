@@ -25,6 +25,7 @@
 #include "core/rom/nodrive.h"
 #include "core/api/api.h"
 #include "core/tim/tim.h"
+#include "core/tim/tz.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -55,14 +56,45 @@ static inline uint32_t fpga_rtc_epoch(void)
            mister_bcd(t, 0);
 }
 
-/* The UTC offset in minutes, east positive, from the OSD's three
- * settings. Main sends its own local time on the RTC, so the offset is the
- * MiSTer's time zone. */
-static inline int32_t fpga_tz_minutes(void)
+/* The TIMESTAMP when it is UTC. A stock Main sends both it and the RTC
+ * from one reading of its clock, the RTC in local time and the TIMESTAMP
+ * in local standard time (user_io_send_rtc), so the two are the same, or
+ * an hour apart in summer time, the hour every zone of core/def/tz.def
+ * moves by. A TIMESTAMP that is neither, by more than a few seconds, is
+ * taken as a Main that sends UTC. Such a Main on a MiSTer that is at UTC
+ * or UTC+1 just then looks like a stock one, and its RTC is used through
+ * the zone, which is the same time when the OSD's zone is the MiSTer's. */
+#define MISTER_TS_SLACK 2
+static inline bool fpga_rtc_utc(uint32_t *utc)
 {
-    uint32_t s = OSD_STATUS;
-    return cfg_utc_offset(OSD_TZ_WEST(s), OSD_TZ_HOURS(s),
-                          OSD_TZ_QUARTERS(s) * 15u);
+    if (!TIMESTAMP_VALID || !RTC_VALID)
+        return false;
+    uint32_t ts = TIMESTAMP;
+    int32_t d = (int32_t)(ts - fpga_rtc_epoch());
+    if ((d >= -MISTER_TS_SLACK && d <= MISTER_TS_SLACK) ||
+        (d >= -3600 - MISTER_TS_SLACK && d <= -3600 + MISTER_TS_SLACK))
+        return false;
+    *utc = ts;
+    return true;
+}
+
+/* The zone's setting, the OSD's Time zone, a place in core/def/tz.def,
+ * and its TZ string; one past the list's end, which Main would show as
+ * the first, is Etc/UTC as well. Main sends its own local time on the
+ * RTC, so the zone should be the MiSTer's. */
+static inline uint32_t fpga_tz_setting(void)
+{
+    return OSD_TZ(OSD_STATUS);
+}
+
+static inline void fpga_tz(uint32_t setting, char tz[CFG_TZ_MAX])
+{
+    const char *s = tim_tz_string(setting < tim_tz_count() ? setting : 0);
+    size_t n = strlen(s);
+    if (n >= CFG_TZ_MAX)
+        n = 0;
+    memcpy(tz, s, n);
+    tz[n] = 0;
 }
 
 /* The keyboard's layout by its name in def/keyboard.def, from the OSD's

@@ -17,12 +17,20 @@ list as more come up.
 
 - **UTC.** `user_io.cpp`'s `rtc_is_utc()` names the cores (NeXT, HP
   9000, XL1200) whose timestamp, hps_io's `TIMESTAMP`, is UTC; every
-  other core gets the MiSTer's local time on both the timestamp and the
-  RTC. Adding RP6502 there, a core-name check like the others, turns on
-  that existing feature for us. With UTC on the timestamp and local time
-  on the RTC, the core knows both, and its time zone follows the
-  MiSTer's own (`/media/fat/linux/timezone`), daylight saving included,
-  so the OSD's UTC offset is needed only on an older Main.
+  other core gets the MiSTer's local time on the RTC and its local
+  standard time on the timestamp (`mktime` of a `gmtime`, which has
+  `tm_isdst` 0, so in summer time it is an hour behind the RTC). Adding
+  RP6502 there, a core-name check like the others, turns on that
+  existing feature for us. The core already takes the timestamp
+  (`TIMESTAMP` in `sw/bridge.h`) and uses it as UTC when it is neither
+  the RTC's local time nor an hour behind it, by more than two seconds
+  (`fpga_rtc_utc` in `fpga_host.h`), so with such a Main the clock is
+  right whatever the OSD's Time zone, which then only names the local
+  time and gives its rules. A MiSTer at UTC or UTC+1 just then sends a
+  timestamp that looks like a stock Main's, and the core uses the RTC
+  through the OSD's zone, the same time when that zone is the MiSTer's.
+  On a stock Main the OSD's Time zone must be the MiSTer's own
+  (`/media/fat/linux/timezone`).
 - **The ROM's name.** Main tells the core a loaded file's extension and
   never its name, so argv[0] is always `:MiSTer.rp6502` and the core
   tells ROMs apart by their length. Sending the name would give programs
@@ -202,12 +210,18 @@ The gates read these, in `quartus/`:
   behind the wake seam, and the seams of what the core does not have
   yet. The clock is the local time Main sends as BCD
   before it lets the core out of reset, which `fpga_rtc_epoch` turns
-  into seconds, and the time zone is the OSD's UTC offset, which should
-  match the MiSTer's own, since Main's RTC is its Linux's local time.
-  `fpga_tz_minutes` and `fpga_kb_layout` read the OSD's Core Settings
-  from its status, `sw/bridge.h`'s `OSD_KB` and `OSD_TZ_*`, and the
-  shared `host/fpga/sw/cfg.c` follows them as on the Pocket, a change at
-  once. The start runs the ROM in the slot. A start
+  into seconds, and the time zone is the OSD's Time zone, one of
+  `core/def/tz.def`'s, which should be the MiSTer's own, since Main's
+  RTC is its Linux's local time. The shared `host/fpga/sw/time.c` takes
+  the local time to UTC by the zone's rules with core's `tim_tz_utc`,
+  as the Pico's SET TZ zones are read: an hour that comes twice as
+  summer time ends is taken as the second, in standard time, and an
+  hour summer time skips, which Main never sends, as standard time.
+  `fpga_rtc_utc` gives the timestamp instead when it is UTC (Changes to
+  propose to Main). `fpga_tz_setting` and `fpga_kb_layout` read the OSD's Core
+  Settings from its status, `sw/bridge.h`'s `OSD_KB` and `OSD_TZ`, and
+  the shared `host/fpga/sw/cfg.c` follows them as on the Pocket, a
+  change at once. The start runs the ROM in the slot. A start
   that is refused says why in one line on the console, as the shared
   start loop, `host/fpga/sw/fpga_main.c`, words it from
   `core/def/str_en.def`: `?No ROM loaded` with none, `?ROM too large`
@@ -224,7 +238,8 @@ The gates read these, in `quartus/`:
   the `.sav` from the file (The save, below).
 - `sw/bridge.h`: mister_core's host window at 0x80000000, decoded by
   bits 18:16. 0 is the console's UART, 1 what hps_io has from Main: the
-  OSD's status, the RTC, the keyboard, the mouse and the joysticks; 2
+  OSD's status, the RTC, the keyboard, the mouse, the timestamp and the
+  joysticks; 2
   the ROM slot's size, `ROM_SIZE`; 3 the version that `ver_check`
   reads at 0x80030000; 4 hps_io's SD slot 0: the mount, the `.sav`'s
   size as the core knows it, a block request's registers and its 16 KiB
@@ -358,7 +373,7 @@ the host window, the console's UART (`core/mister_uart.sv`) and
   an odd file with a 0 byte, which the loader reads as an empty line.
   A refused ROM's size reads all ones.
 - **The host window**, `sw/bridge.h`: the UART, `status[31:0]`, the
-  first RTC Main sends, held, Main's input, the ROM slot's size, the
+  first RTC and the first TIMESTAMP Main sends, each held, Main's input, the ROM slot's size, the
   version, SD slot 0 and the savestates.
 - **Savestates.** The OSD's Save state and Load state are R entries,
   status bits 3 and 4, which Main raises and drops again at its next
@@ -409,10 +424,16 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
 - **The OSD.** `CONF_STR` is `RP6502;SS3E000000:80000;`, then
   `FS1,RP*,Load ROM;`, the Savestate Slot (`O[2:1]`, 1 to 4), Save state
   and Load state (`d0R[3]` and `d0R[4]`, greyed by `status_menumask` bit
-  0 until a Load ROM), the Core Settings of the Pocket's `interact.json`
-  (`O[7:5]` Keyboard, `O[8]` UTC offset side, `O[12:9]` its hours and
-  `O[14:13]` its minutes, each list with its default first, so a status
-  of 0 is US and +0:00, which Main keeps with the core's settings), Reset
+  0 until a Load ROM), the Core Settings (`O[7:5]` Keyboard, the
+  Pocket's list, and `O[14:8]` Time zone, `gen/version.py`'s `TZ_CONF`,
+  every zone of `core/def/tz.def` by its whole name in its order, made
+  from it at build time, each list with its default first, so a status
+  of 0 is US and Etc/UTC, which Main keeps with the core's settings;
+  Main shows an O entry's value whole on the OSD's 28-column line and
+  cuts the label to fit, so the longest name, America/Buenos_Aires, shows
+  as `Time z:America/Buenos_Aires`, and `version.py` fails the build for
+  a name past 26 columns, a list past `O[14:8]`'s 128 values or an entry
+  past Main's 2047 bytes), Reset
   (status bit 0),
   `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`, the popups `I,Save state
   refused,Savestate slot empty,Load state refused;` and the build date.
@@ -549,8 +570,13 @@ In tests/rtl, under the label `host.mister`:
   third left unplugged. The OSD's Core Settings, changed while a ROM
   runs: the Keyboard set to DE has the key in US's Y place type z, and
   back to US, y (`the_osd_keyboard_setting_picks_the_layout`); and the
-  UTC offset moves the API's time from Main's local time by the offset,
-  forward for west and back for east (`the_osd_utc_offset_moves_the_clock`).
+  Time zone takes the API's time from Main's local time to UTC by the
+  zone's rules: America/Los_Angeles is 8 hours on in November and 7 in
+  July, when a stock Main's timestamp is an hour behind its RTC,
+  Asia/Kathmandu 5:45 back, and Etc/UTC none
+  (`the_osd_time_zone_sets_the_clock`); and a timestamp that is UTC, 7
+  hours on from a July RTC, is the time whatever the zone
+  (`a_utc_timestamp_is_used_over_the_rtc`).
   `SAVE:`: with no `.sav`, the first write makes
   it, from block 0, and appends grow it to 16 KiB boundaries; one of 33
   blocks grows from its last; one padded to 64 MiB is written with no

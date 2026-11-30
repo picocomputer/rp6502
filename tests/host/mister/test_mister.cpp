@@ -556,6 +556,7 @@ static void power_on(int lat)
     dut->ddr_dout_ready = 0;
     for (int i = 0; i < 3; i++)
         dut->rtc[i] = 0;
+    dut->timestamp = 0;
     dut->ps2_key = 0;
     dut->ps2_mouse = 0;
     dut->ps2_mouse_ext = 0;
@@ -576,13 +577,27 @@ static void osd_reset(bool on)
     dut->reset = on;
 }
 
-/* Main's user_io_send_rtc after the boot ROMs: 2026-11-28 12:34:56, a
- * Saturday, MSM6242B's layout as in sw/bridge.h, and the toggle. */
+/* The clock Main sends at a core start, user_io_send_rtc's: the RTC, the
+ * local time in MSM6242B's layout as in sw/bridge.h, and the TIMESTAMP,
+ * seconds since 1970. A stock Main sends the local standard time there.
+ * The bench's is 2026-11-28 12:34:56, a Saturday, out of summer time, so
+ * the two are the same. */
+struct MainClock
+{
+    uint32_t rtc_time, rtc_date, timestamp;
+};
+#define RTC_LOCAL 1795869296u
+static const MainClock MAIN_CLOCK = {0x28123456u, 0x40062611u, RTC_LOCAL};
+static MainClock main_clock = MAIN_CLOCK;
+
+/* Main's user_io_send_rtc after the boot ROMs, each with its toggle. */
 static void send_rtc()
 {
-    dut->rtc[0] = 0x28123456u;
-    dut->rtc[1] = 0x40062611u;
+    dut->rtc[0] = main_clock.rtc_time;
+    dut->rtc[1] = main_clock.rtc_date;
     dut->rtc[2] = dut->rtc[2] ^ 1u;
+    dut->timestamp = (uint64_t)main_clock.timestamp
+                     | (~dut->timestamp & (1ull << 32));
 }
 
 static std::vector<uint8_t> boot_rom()
@@ -724,11 +739,14 @@ static void boot(int *utest_result, int lat)
     ASSERT_FALSE(tb.line_bad);
 }
 
-/* The machine booted at latency 0 and settled, or the snapshot of it. */
-static bool booted(int *utest_result)
+/* The machine booted at latency 0 and settled with Main's clock at
+ * clock, or the snapshot of it. */
+static bool booted(int *utest_result, const MainClock &clock = MAIN_CLOCK)
 {
+    main_clock = clock;
     tb_snap_key k;
     tb_snap_io(k, boot_rom());
+    tb_snap_io(k, clock);
     k.flush();
     std::string path = tb_snap_path(tb_snap_dir(TEST_SCRATCH, "mister"), k.h);
     std::vector<uint8_t> v;
@@ -1224,15 +1242,27 @@ UTEST(mister, hps_io_input_reaches_xram)
 
 /* The OSD's Core Settings, status bits 14:5 as RP6502.sv's CONF_STR has
  * them, each 0 by default: the Keyboard's place in its list, US first,
- * then the UTC offset's side, west 1, its hours and its minutes in
- * quarter hours. A change takes effect at once, with no reset, as the
- * Pocket's interact menu's does. */
+ * then the Time zone's place in core/def/tz.def, Etc/UTC first. A change
+ * takes effect at once, with no reset, as the Pocket's interact menu's
+ * does. */
 #define OSD_SETTINGS (0x3FFu << 5)
 #define OSD_KB(n) ((uint32_t)(n) << 5)
 #define OSD_KB_DE OSD_KB(2)
-#define OSD_WEST (1u << 8)
-#define OSD_HOURS(n) ((uint32_t)(n) << 9)
-#define OSD_QUARTERS(n) ((uint32_t)(n) << 13)
+#define OSD_TZ(n) ((uint32_t)(n) << 8)
+
+/* The Time zone the OSD lists by name. */
+static uint32_t osd_tz(const char *name)
+{
+    static const char *const zones[] = {
+#define X(zone, tz) zone,
+#include "core/def/tz.def"
+#undef X
+    };
+    for (uint32_t i = 0; i < sizeof zones / sizeof zones[0]; i++)
+        if (!strcmp(zones[i], name))
+            return OSD_TZ(i);
+    return ~0u;
+}
 
 /* The OSD's settings changed to bits, and a frame for the firmware to
  * follow them. */
@@ -1276,8 +1306,6 @@ UTEST(mister, the_osd_keyboard_setting_picks_the_layout)
     ASSERT_TRUE(y_place_types('y'));
 }
 
-/* Main's RTC, 2026-11-28 12:34:56, as seconds since 1970. */
-#define RTC_LOCAL 1795869296u
 #define AT_TIME 0xFE80u
 
 /* A program that writes the low word of the API's time, UTC seconds since
@@ -1313,22 +1341,60 @@ static bool time_near(uint32_t want)
     return until([want] { return xram_time() - want <= 5u; }, 20 * 840000L);
 }
 
-/* Main sends the MiSTer's local time, so UTC is that less the offset: the
- * clock moves back for an offset east and forward for one west, at once. */
-UTEST(mister, the_osd_utc_offset_moves_the_clock)
+/* 2026-07-04 12:34:56, a Saturday in summer time, by the RTC, and the
+ * TIMESTAMP a stock Main on a MiSTer in Los Angeles sends with it: its
+ * local standard time, an hour behind. */
+#define SUMMER_LOCAL 1783168496u
+static const MainClock SUMMER_CLOCK = {0x04123456u, 0x40062607u,
+                                       SUMMER_LOCAL - 3600u};
+
+/* Main sends the MiSTer's local time, and the OSD's Time zone takes it to
+ * UTC by that zone's rules, its summer time with them, at once. */
+UTEST(mister, the_osd_time_zone_sets_the_clock)
 {
+    uint32_t la = osd_tz("America/Los_Angeles");
+    ASSERT_NE(la, ~0u);
     ASSERT_TRUE(booted(utest_result));
     ASSERT_TRUE(load_rom(time_teller()).ended);
     ASSERT_TRUE(until([] { return xram_time() - RTC_LOCAL <= 600u; },
                       20 * 840000L));
     uint32_t t0 = xram_time();
-    osd_settings(OSD_WEST | OSD_HOURS(5));
-    ASSERT_TRUE(time_near(t0 + 5u * 3600u));
-    osd_settings(OSD_HOURS(5) | OSD_QUARTERS(3));
+    osd_settings(la);
+    ASSERT_TRUE(time_near(t0 + 8u * 3600u));
+    osd_settings(osd_tz("Asia/Kathmandu"));
     ASSERT_TRUE(time_near(t0 - (5u * 3600u + 45u * 60u)));
-    osd_settings(OSD_WEST | OSD_HOURS(14) | OSD_QUARTERS(2));
-    ASSERT_TRUE(time_near(t0 + 14u * 3600u + 30u * 60u));
     osd_settings(0);
+    ASSERT_TRUE(time_near(t0));
+
+    ASSERT_TRUE(booted(utest_result, SUMMER_CLOCK));
+    ASSERT_TRUE(load_rom(time_teller()).ended);
+    ASSERT_TRUE(until([] { return xram_time() - SUMMER_LOCAL <= 600u; },
+                      20 * 840000L));
+    t0 = xram_time();
+    osd_settings(la);
+    ASSERT_TRUE(time_near(t0 + 7u * 3600u));
+    osd_settings(0);
+    ASSERT_TRUE(time_near(t0));
+}
+
+/* A Main that sends UTC on the TIMESTAMP, which is then neither the RTC's
+ * local time nor an hour behind it: the clock is the TIMESTAMP, whatever
+ * the OSD's zone, which only names the local time. */
+#define SUMMER_UTC (SUMMER_LOCAL + 7u * 3600u)
+static const MainClock UTC_CLOCK = {0x04123456u, 0x40062607u, SUMMER_UTC};
+
+UTEST(mister, a_utc_timestamp_is_used_over_the_rtc)
+{
+    ASSERT_TRUE(booted(utest_result, UTC_CLOCK));
+    ASSERT_TRUE(load_rom(time_teller()).ended);
+    ASSERT_TRUE(until([] { return xram_time() - SUMMER_UTC <= 600u; },
+                      20 * 840000L));
+    uint32_t t0 = xram_time();
+    osd_settings(osd_tz("America/Los_Angeles"));
+    cycles(4 * 840000L);
+    ASSERT_TRUE(time_near(t0));
+    osd_settings(osd_tz("Asia/Tokyo"));
+    cycles(4 * 840000L);
     ASSERT_TRUE(time_near(t0));
 }
 

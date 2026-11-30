@@ -64,6 +64,9 @@ module mister_core
     /* hps_io's RTC: MSM6242B's layout in bits 63:0, and bit 64 toggles
      * when Main has sent it. */
     input logic [64:0] rtc,
+    /* hps_io's TIMESTAMP: seconds since 1970 in bits 31:0, and bit 32
+     * toggles when Main has sent it. Main sends it with the RTC. */
+    input logic [32:0] timestamp,
 
     input logic ioctl_download,
     input logic [15:0] ioctl_index,
@@ -379,6 +382,16 @@ module mister_core
         if (!rtc_valid && rtc[64]) begin
             rtc_q <= rtc[63:0];
             rtc_valid <= 1'b1;
+        end
+
+    /* The first TIMESTAMP Main sends, held as the RTC is. */
+    logic ts_valid;
+    logic [31:0] ts_q;
+    initial ts_valid = 1'b0;
+    always_ff @(posedge clk_sys)
+        if (!ts_valid && timestamp[32]) begin
+            ts_q <= timestamp[31:0];
+            ts_valid <= 1'b1;
         end
 
     /* Main's input, taken into clk_sys's registers. */
@@ -719,6 +732,8 @@ module mister_core
                                 key_mem[key_rp[KEY_AW-1:0]]};
                             4'd5: host_rdata <= {mouse_y, mouse_x};
                             4'd6: host_rdata <= {mouse_w, 8'd0, mouse_buttons};
+                            4'd7: host_rdata <= ts_q;
+                            4'd8: host_rdata <= {31'd0, ts_valid};
                             default: host_rdata <= '0;
                         endcase
                 3'd2: host_rdata <= slot_size;

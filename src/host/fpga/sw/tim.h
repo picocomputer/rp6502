@@ -8,13 +8,15 @@
 #define _HOST_FPGA_SW_TIM_H_
 
 /* What core/tim/tim.h asks of a machine, for an FPGA host: the clock the
- * host gave at boot, and the one offset its settings hold for the zone. */
+ * host gave at boot, and the zone its settings hold. */
 
 #include <stdint.h>
 
 void tim_init(void);
 
-void tim_set_tz_minutes(int32_t min);
+/* The zone, a POSIX TZ string, which a string that is not one leaves
+ * UTC. */
+void tim_set_tz(const char *tz);
 
 /* Sets mtime to us, and moves the wall time's base with it. */
 void tim_clock_set(uint64_t us);

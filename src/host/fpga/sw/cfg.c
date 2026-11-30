@@ -15,7 +15,8 @@
 
 #include <string.h>
 
-static int32_t cfg_tz;
+/* The zone's setting as last applied. None is UINT32_MAX. */
+static uint32_t cfg_tz = UINT32_MAX;
 static const char *cfg_kb;
 
 #define CFG_SST(X)                                                      \
@@ -25,11 +26,14 @@ SST_TABLE(cfg, CFG_SST)
 
 void cfg_task(void)
 {
-    int32_t tz = fpga_tz_minutes();
+    /* The TZ string is made only when the setting changes. */
+    uint32_t tz = fpga_tz_setting();
     if (tz != cfg_tz)
     {
         cfg_tz = tz;
-        tim_set_tz_minutes(tz);
+        char s[CFG_TZ_MAX];
+        fpga_tz(tz, s);
+        tim_set_tz(s);
     }
 
     /* Each host names its layouts from strings that never move, so a

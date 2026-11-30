@@ -42,12 +42,25 @@ static inline uint32_t fpga_rtc_epoch(void)
     return RTC_EPOCH;
 }
 
-/* The UTC offset in minutes, east positive, from the interact menu's
- * three entries. */
-static inline int32_t fpga_tz_minutes(void)
+/* The host's clock in UTC: the Pocket has none. */
+static inline bool fpga_rtc_utc(uint32_t *utc)
 {
-    return cfg_utc_offset(SET_TZ_WEST & 1u, SET_TZ_HOUR & 0xFFu,
-                          SET_TZ_MIN & 0xFFu);
+    (void)utc;
+    return false;
+}
+
+/* The zone's setting, the UTC offset in minutes, east positive, from the
+ * interact menu's three entries, which a list of sixteen options cannot
+ * hold whole, and its TZ string, a zone of that offset alone. */
+static inline uint32_t fpga_tz_setting(void)
+{
+    return (uint32_t)cfg_utc_offset(SET_TZ_WEST & 1u, SET_TZ_HOUR & 0xFFu,
+                                    SET_TZ_MIN & 0xFFu);
+}
+
+static inline void fpga_tz(uint32_t setting, char tz[CFG_TZ_MAX])
+{
+    cfg_offset_tz((int32_t)setting, tz);
 }
 
 /* The keyboard's layout by its name in def/keyboard.def, NULL until the

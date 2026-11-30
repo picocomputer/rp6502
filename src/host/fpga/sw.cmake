@@ -81,6 +81,7 @@ function(rp6502_fpga_sw)
         ${RP6502_SRC}/core/api/proc.c
         ${RP6502_SRC}/core/tim/clk.c
         ${RP6502_SRC}/core/tim/tim.c
+        ${RP6502_SRC}/core/tim/tz.c
         ${RP6502_SRC}/core/api/std.c
         ${RP6502_SRC}/core/com/console.c
         ${RP6502_SRC}/core/com/tty.c

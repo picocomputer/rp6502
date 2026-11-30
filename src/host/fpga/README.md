@@ -79,7 +79,9 @@ inline` functions, so the seam costs nothing:
 | --- | --- |
 | `bool fpga_rtc_valid(void)` | whether the host has given a time |
 | `uint32_t fpga_rtc_epoch(void)` | that time: local, in seconds since 1970 |
-| `int32_t fpga_tz_minutes(void)` | the UTC offset in minutes, east positive |
+| `bool fpga_rtc_utc(uint32_t *utc)` | that time in UTC, when the host has it too; false otherwise |
+| `uint32_t fpga_tz_setting(void)` | the zone's setting, a number that changes when it does |
+| `void fpga_tz(uint32_t setting, char tz[CFG_TZ_MAX])` | the zone of a setting, a POSIX TZ string |
 | `const char *fpga_kb_layout(void)` | the keyboard's layout by its name in `def/keyboard.def`, from a string that never moves; NULL for none yet |
 | `bool fpga_waking(void)` | a savestate's load is on its way or under way, so nothing else may start the machine |
 | `bool fpga_wake_task(void)` | answers the host's save and load requests, after `sys_commit`; true when a load is ready |
@@ -87,10 +89,14 @@ inline` functions, so the seam costs nothing:
 | `int fpga_rom_adopt(api_errno *err)` | the staged ROM, open for `rom_load_fd`, or -1: ENOENT for none, ENOMEM for one past `ROM_MAX` |
 | `bool fpga_argv0(char *out, size_t cap)` | argv[0] for a start of the staged ROM; false for none |
 
-`sw/time.c` makes the wall time from the first three, and `sw/cfg.c`
-follows the zone and the layout as the host's settings change. Every
-host's menu gives the offset as a side, hours and minutes, which
-`cfg_utc_offset` in `sw/cfg.h` turns into minutes.
+`sw/time.c` makes the wall time from the first five, converting the
+local time to UTC by the zone with core's `tim_tz_utc` when the host has
+no UTC, and `sw/cfg.c` follows the zone and the layout as the host's
+settings change. The zone gives the local time its rules and names, as
+SET TZ does on the Pico: the MiSTer's OSD picks one of
+`core/def/tz.def`'s zones, and the Pocket's menu gives an offset alone,
+a side, hours and minutes, which `cfg_utc_offset` and `cfg_offset_tz`
+in `sw/cfg.h` make a TZ string of.
 `sw/fpga_main.c` starts the staged ROM when the host has landed one,
 loading it with core's `core/rom/rom.c`, whose records `sw/rom.c` lands,
 and runs the wakes, whose steps around `core/sys/sst.c`, the hold, the

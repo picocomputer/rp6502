@@ -25,6 +25,7 @@ module tb_mister (
     input logic reset,
     input logic [31:0] status,
     input logic [64:0] rtc,
+    input logic [32:0] timestamp,
 
     input logic [10:0] ps2_key,
     input logic [24:0] ps2_mouse,
@@ -116,6 +117,7 @@ module tb_mister (
         .reset(reset),
         .status(status),
         .rtc(rtc),
+        .timestamp(timestamp),
         .ioctl_download(download),
         .ioctl_index(index),
         .ioctl_wr(wr),

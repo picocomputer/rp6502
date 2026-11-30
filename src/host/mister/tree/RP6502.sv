@@ -58,11 +58,12 @@ module emu
      * latches; d0 greys both until status_menumask bit 0, a Load ROM has
      * come. I is the popups the firmware raises through info. Status bit
      * 0 is the OSD's reset, and Main raises it while it loads a core's
-     * boot ROMs. Bits 14:5 are the Core Settings the Pocket's
-     * interact.json has, which the firmware follows as they change: the
-     * Keyboard, then the UTC offset's side, hours and minutes, each list
-     * with its default first, so a status of 0 is US and +0:00. Main
-     * keeps them with the core's settings. J names
+     * boot ROMs. Bits 14:5 are the Core Settings, which the firmware
+     * follows as they change: the Keyboard at 7:5, the Pocket's list, and
+     * the Time zone at 14:8, TZ_CONF from mister_version_pkg, every zone
+     * of core/def/tz.def by name in its order. Each list has its default
+     * first, so a status of 0 is US and Etc/UTC. Main keeps them with the
+     * core's settings. J names
      * the joysticks' buttons from bit 4, the RIA's gamepad less C, Z and
      * Home, by the names Main maps a controller's by, the SNES's positions
      * (joymapping.cpp, map_joystick). It is J and not J1, which would
@@ -77,9 +78,7 @@ module emu
         "d0R[4],Load state;",
         "-;",
         "O[7:5],Keyboard,US,DK,DE,FR,PL-PROG,SE,US-INTL;",
-        "O[8],UTC offset side,East +,West -;",
-        "O[12:9],UTC offset hours,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14;",
-        "O[14:13],UTC offset minutes,:00,:15,:30,:45;",
+        mister_version_pkg::TZ_CONF, ";",
         "-;",
         "R[0],Reset;",
         "J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;",
@@ -92,6 +91,7 @@ module emu
     wire [1:0] buttons;
     wire [127:0] status;
     wire [64:0] rtc;
+    wire [32:0] timestamp;
     wire forced_scandoubler, direct_video;
     wire ioctl_download, ioctl_wr, ioctl_wait;
     wire [15:0] ioctl_index, ioctl_dout;
@@ -138,6 +138,7 @@ module emu
         .info_req(info_req),
         .info(info),
         .RTC(rtc),
+        .TIMESTAMP(timestamp),
         .ioctl_download(ioctl_download),
         .ioctl_index(ioctl_index),
         .ioctl_wr(ioctl_wr),
@@ -242,6 +243,7 @@ module emu
         .reset(reset),
         .status(status[31:0]),
         .rtc(rtc),
+        .timestamp(timestamp),
         .ioctl_download(ioctl_download),
         .ioctl_index(ioctl_index),
         .ioctl_wr(ioctl_wr),
