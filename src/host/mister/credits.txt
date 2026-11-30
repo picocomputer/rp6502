@@ -1,4 +1,5 @@
 [Credits]
+
 Picocomputer 6502
 picocomputer.github.io
 
@@ -13,6 +14,8 @@ Thanks: nukeykt
 Klaus Dormann and Tom Harte
 
 [Licenses]
+
+
 RP6502         BSD-3-Clause
 Hazard3          Apache-2.0
 MiSTer sys GPL-3.0-or-later
