@@ -228,9 +228,14 @@ a comma, semicolon, quote or backslash, or a page past the 15 lines above
 its Back.
 
 A release is two commits: the tree, then the database, whose files are
-fetched from the commit before it, by URLs that never change. After
-`package`, in a worktree of the branch (`git worktree add <dir> mister`
-makes one, once):
+fetched from the commit before it, by URLs that never change. CI makes
+them on a release tag: its job `mister-branch`, after `release`, takes
+the tree the `mister` job exported and runs the steps below as the
+github-actions bot, with `MiSTer: release <version>` and `MiSTer: the
+Downloader database of release <version>` for messages, checks `sys/`,
+and pushes. The first release starts the branch, as an orphan. By hand,
+after `package`, in a worktree of the branch (`git worktree add <dir>
+mister` makes one, once):
 
     git rm -rq .
     cp -a <repo>/build/mister/RP6502_MiSTer/. .
@@ -247,8 +252,9 @@ latest release: its dated rbf and the `boot.rom` it runs with. An
 older rbf would not run with that `boot.rom`,
 so the older pairs live in the branch's history, one commit each, and
 `db.py` refuses a `releases/` with more than one dated rbf. `git
-rev-parse HEAD:sys` must then be the tree in `sys.pin`. Push the branch;
-the database's files are fetched from it, so they go up together.
+rev-parse HEAD:sys` must then be the tree in `sys.pin`. Push the branch,
+never forced; the database's files are fetched from it, so they go up
+together.
 
 ## The firmware
 

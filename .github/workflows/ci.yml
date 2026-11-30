@@ -919,12 +919,11 @@ jobs:
   #
   # sys/ is upstream's, never ours, and CMake takes it from a Template_MiSTer
   # clone at the commit sys.pin names, checked against the pin's tree id.
-  # One commit is all it reads, so one commit is all this fetches.
+  # One commit is all it reads, so one commit is all this fetches, and the
+  # build never needs the branch mister, which a first release creates.
   #
-  # The branch mister, which a MiSTer-devel maintainer would check out and
-  # build, is not published from here yet. When it is, its job goes beside
-  # libretro-branch, after release, and pushes the exported tree,
-  # build/mister/RP6502_MiSTer with its releases/, to that branch.
+  # The exported tree, build/mister/RP6502_MiSTer with its releases/, is
+  # what mister-branch publishes to the branch mister on a tag.
   mister:
     needs: [version]
     runs-on: ubuntu-24.04
@@ -993,6 +992,18 @@ jobs:
           name: ${{ env.ARCHIVE }}
           path: ${{ env.ARCHIVE }}
           archive: false
+          if-no-files-found: error
+
+      # The tree for mister-branch, in a tar so that it arrives as cp -a
+      # would copy it, modes and all. Only the next job of this run reads it.
+      - name: Keep the exported tree
+        run: tar -C build/mister -cf mister-tree.tar RP6502_MiSTer
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mister-tree
+          path: mister-tree.tar
+          retention-days: 1
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
@@ -1102,3 +1113,73 @@ jobs:
 
       - name: Fast-forward libretro to the tag
         run: git push origin "${GITHUB_SHA}:refs/heads/libretro"
+
+  # ---------------------------------------------------------------------------
+  # mister-branch: the branch mister, which has no history in common with the
+  # others, publishes the core and the MiSTer Downloader database that
+  # installs it. A release that published adds two commits to it, as
+  # src/host/mister/README.md's Releasing does them by hand: the exported
+  # tree, then the database, whose URLs pin the commit before it. The first
+  # release starts the branch. The push is not forced, so a branch that moved
+  # meanwhile fails here instead of losing what it holds.
+  # ---------------------------------------------------------------------------
+  mister-branch:
+    needs: [version, mister, release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: mister-tree
+          path: ${{ runner.temp }}
+
+      - name: Commit the release and its database
+        env:
+          W: ${{ runner.temp }}/mister-branch
+        run: |
+          set -euxo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # git rm takes out whatever the last release had that this one
+          # does not. The first release starts the branch, empty.
+          if git rev-parse --verify --quiet refs/remotes/origin/mister; then
+            git worktree add -B mister "$W" origin/mister
+            git -C "$W" rm -rq .
+          else
+            git worktree add --orphan -b mister "$W"
+          fi
+
+          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/mister-tree.tar"
+          cp -a "$RUNNER_TEMP/RP6502_MiSTer/." "$W"
+          git -C "$W" add -A
+          git -C "$W" commit -q -m "MiSTer: release $V"
+
+          python3 -X utf8 -B src/core/build.py \
+            src/host/mister/release/db.py "$W"
+          git -C "$W" add -A
+          git -C "$W" commit -q \
+            -m "MiSTer: the Downloader database of release $V"
+
+          # sys/ is upstream's, unedited: the tree sys.pin names.
+          tree=$(awk '$1 == "tree" {print $2}' src/host/mister/sys.pin)
+          sys=$(git -C "$W" rev-parse HEAD:sys)
+          if [ "$sys" != "$tree" ]; then
+            echo "mister: HEAD:sys is $sys, sys.pin says $tree" >&2
+            exit 1
+          fi
+          git -C "$W" log --stat -2
+
+      - name: Push the branch mister
+        env:
+          W: ${{ runner.temp }}/mister-branch
+        run: git -C "$W" push origin mister:refs/heads/mister
