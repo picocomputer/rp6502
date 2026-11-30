@@ -58,7 +58,7 @@ function(rp6502_fpga_sw)
         ${RP6502_SRC}/core/com/com.c ${RP6502_SRC}/core/com/manifold.c ${RP6502_SRC}/core/com/manifold_tx.c ${RP6502_SRC}/core/com/tio.c ${RP6502_SRC}/core/com/rln.c ${_sw}/ria.c ${_sw}/phi2.c ${_sw}/resb.c
         ${_sw}/mem.c ${RP6502_SRC}/core/sys/timer.c
         ${RP6502_SRC}/core/sys/crc32.c
-        ${RP6502_SRC}/core/sys/sst.c
+        ${RP6502_SRC}/core/sys/sst.c ${_sw}/state.c
         ${_sw}/rom.c ${_sw}/stage.c ${_sw}/time.c ${_sw}/clip.c
         ${_sw}/trap.c ${_log} ${_sw}/vga.c ${_sw}/vid.c
         ${RP6502_SRC}/osal/hold.c

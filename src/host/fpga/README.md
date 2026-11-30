@@ -91,7 +91,9 @@ inline` functions, so the seam costs nothing:
 follows the zone and the layout as the host's settings change.
 `sw/fpga_main.c` starts the staged ROM when the host has landed one,
 loading it with core's `core/rom/rom.c`, whose records `sw/rom.c` lands,
-and runs the wakes. A start that is refused says why in one `?` line on
+and runs the wakes, whose steps around `core/sys/sst.c`, the hold, the
+save and the end of a load, are `sw/state.h`'s, and the blob's journey
+the host's own. A start that is refused says why in one `?` line on
 the console, as on every machine. `sw/proc.c` names the ROM it starts.
 An FPGA host plays the one ROM its host staged, so there is no exec
 (`sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0) and nothing for a
@@ -103,14 +105,14 @@ descriptor's calls on. Each host's only drive is `SAVE:`, the FatFs
 volume of `src/osal/fat` in the ROM's `.sav`, whose backing is the
 host's own `sw/sav.c`, over its host's file commands on the Pocket and
 over hps_io's SD slot on the MiSTer, and its staged ROM is on the null
-drive, `core/rom/nodrive.c`. A host with no
-savestates gives `false` for `fpga_waking` and `fpga_wake_task`, and a
-host with no staged ROM -1 and `false`. A host that leaves one out fails
-to compile. The host's own units implement the rest of what core asks of
-a host that `sw/` does not: its files and its input driver's
-`hid_set_leds`, `hid_boot_enumerating` and `hid_remapped`.
-`src/host/pocket` is the example, and `src/host/mister`, with no
-savestates yet, the smallest.
+drive, `core/rom/nodrive.c`. Every FPGA host makes savestates, so
+`sw/fpga_machine.h` defines `RP6502_SST`; a host with none would give
+`false` for `fpga_waking` and `fpga_wake_task`, and a host with no
+staged ROM -1 and `false`. A host that leaves one out fails to compile.
+The host's own units implement the rest of what core asks of a host that
+`sw/` does not: its files and its input driver's `hid_set_leds`,
+`hid_boot_enumerating` and `hid_remapped`. `src/host/pocket` is the
+example, and `src/host/mister` the smallest.
 
 ## The clocks
 

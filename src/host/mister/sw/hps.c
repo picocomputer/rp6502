@@ -9,10 +9,12 @@
  * and the mouse are USB devices to the HID drivers, each with a connection
  * written here as a descriptor would give it, so the layouts, dead keys and
  * key repeat are core/hid's. A joystick is no USB device: each of hps_io's
- * four is its player, as the Pocket's ports are. */
+ * four is its player, as the Pocket's ports are. The savestate hotkeys
+ * are taken here, before the HID drivers see them (hps_hotkey). */
 
 #include "hps.h"
 #include "bridge.h"
+#include "ss.h"
 
 #include "core/hid/hid.h"
 #include "core/hid/keyboard.h"
@@ -76,12 +78,29 @@ static void hps_key(uint8_t usage, bool down)
     hid_report(hps_keyboard_slot, hps_keys, sizeof hps_keys);
 }
 
+/* The savestate hotkeys (README.md's The OSD): F1 to F4 going down
+ * with either Win key held loads slot 1 to 4, and with either Alt held as
+ * well saves to it, through sw/ss.h's ss_key. Such an F key is taken: its
+ * bit never sets, so its key up, whenever it comes, changes nothing and
+ * the program sees neither. Win and Alt reach the program as any key
+ * does, and F1 to F4 without Win, Alt or not, are always the program's. */
+static bool hps_hotkey(uint8_t usage, bool down)
+{
+    uint8_t mods = hps_keys[HID_KEY_CONTROL_LEFT >> 3];
+    if (!down || usage < HID_KEY_F1 || usage > HID_KEY_F4 ||
+        !(mods & (KEYBOARD_MODIFIER_LEFTGUI | KEYBOARD_MODIFIER_RIGHTGUI)))
+        return false;
+    ss_key((uint32_t)(usage - HID_KEY_F1),
+           mods & (KEYBOARD_MODIFIER_LEFTALT | KEYBOARD_MODIFIER_RIGHTALT));
+    return true;
+}
+
 /* A read of PS2_KEY. hps_io gives Pause a key down and never a key up, so
  * the key goes up as it comes. */
 static void hps_key_event(uint32_t event)
 {
     uint8_t usage = ps2_set2_usage((uint16_t)(event & 0x1FFu));
-    if (!usage)
+    if (!usage || hps_hotkey(usage, event & PS2_KEY_DOWN))
         return;
     hps_key(usage, event & PS2_KEY_DOWN);
     if (usage == HID_KEY_PAUSE)

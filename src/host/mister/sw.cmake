@@ -7,7 +7,7 @@ set(_m ${CMAKE_CURRENT_LIST_DIR}/sw)
 include(${CMAKE_CURRENT_LIST_DIR}/fatfs.cmake)
 set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
 rp6502_fpga_sw(HOST mister DIR ${CMAKE_CURRENT_LIST_DIR}
-    SOURCES ${_m}/uart.c ${_m}/hid.c ${_m}/hps.c ${_m}/fs.c ${_m}/sav.c
+    SOURCES ${_m}/uart.c ${_m}/hid.c ${_m}/hps.c ${_m}/fs.c ${_m}/sav.c ${_m}/ss.c
         ${RP6502_SRC}/core/hid/ps2.c ${RP6502_SRC}/core/rom/nodrive.c
         ${RP6502_OSAL_FAT}/dir.c ${RP6502_OSAL_FAT}/errmap.c
         ${RP6502_OSAL_FAT}/fs.c ${RP6502_OSAL_FAT}/sav.c

@@ -12,6 +12,9 @@
 # sleepcp does the same in code page 850, which it sets first, with a file
 # whose name has a byte that names another character in 437, the page the
 # machine starts in: a wake must take the name in 850 again to reopen it.
+#
+# sleepheld does the same as sleepfile, but first opens held.dat for writing
+# and keeps it open, so every save it is asked for is refused.
 
 from rp6502_asm import (API_A, API_ERRNO, OP_ATTR_SET, OP_CLOSE, OP_LSEEK,
                         OP_OPEN,
@@ -40,9 +43,11 @@ LO = 0x0201
 HI = 0x0202
 HEAD = 0x0203
 LEFT = 0x0204
+HELD = 0x0205
+HELD_NAME = "held.dat"
 
 
-def prog(name=NAME, cp=None):
+def prog(name=NAME, cp=None, held=False):
     p = Asm()
     p.jmp_abs("main")
     p.use(putc, putnib, puthex)
@@ -70,6 +75,15 @@ def prog(name=NAME, cp=None):
     if cp:
         p.pushw(cp)
         p.call_a(OP_ATTR_SET, ATTR_CODE_PAGE)
+    if held:
+        p.push_str(HELD_NAME)
+        p.store(API_A, O_WRONLY | O_CREAT | O_TRUNC)
+        p.call(OP_OPEN)
+        p.sta_abs(HELD)
+        p.cmp_imm(0xFF)
+        with p.branch("bne"):
+            p.jsr_abs("say_openfail")
+            p.stp()
     p.push_str(name)
     p.store(API_A, O_WRONLY | O_CREAT | O_TRUNC)
     p.call(OP_OPEN)
@@ -170,5 +184,6 @@ def prog(name=NAME, cp=None):
     return p
 
 
-ROMS = {"sleepfile": prog, "sleepcp": lambda: prog(CP_NAME, CP)}
+ROMS = {"sleepfile": prog, "sleepcp": lambda: prog(CP_NAME, CP),
+        "sleepheld": lambda: prog(held=True)}
 main(globals())

@@ -107,7 +107,8 @@ rp6502_test_roms(bigfile_roms host/pocket/bigfile.py bigfile)
 rp6502_test_roms(probe_roms host/pocket/probe.py probe)
 rp6502_test_roms(wakeclk_roms host/pocket/wakeclk.py wakeclk)
 rp6502_test_roms(sleepasset_roms host/pocket/sleepasset.py sleepasset)
-rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp)
+rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp
+    sleepheld)
 rp6502_test_roms(savgrow_roms host/pocket/savgrow.py savgrow savfar savretry)
 
 # rp6502_add_script_test(NAME <name> COMMAND <file> [<arg>...]

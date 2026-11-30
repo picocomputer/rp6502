@@ -8,8 +8,9 @@
  * sdram_model.sv: COL_W 9, no extended mode register, eight refreshes
  * before the mode register, CKE tied high and DQMH and DQML on A12 and
  * A11. The test is the ARM, Main's .sav on SD slot 0 behind it, the
- * OSD's status, hps_io's keyboard, mouse and joysticks, and the far end
- * of the UART.
+ * OSD's status, hps_io's keyboard, mouse and joysticks, the far end of
+ * the UART, and the DDR3's port with Main's savestate slots in it
+ * (tb_mainss.h), and it sees the popups the core asks hps_io for.
  */
 
 module tb_mister (
@@ -40,6 +41,17 @@ module tb_mister (
 
     input logic uart_rxd,
     output logic tb_mister_uart_txd,
+
+    output logic tb_mister_ss_allow,
+    output logic tb_mister_info_req,
+    output logic [7:0] tb_mister_info,
+    output logic [28:0] tb_mister_ddr_addr,
+    output logic [63:0] tb_mister_ddr_din,
+    output logic tb_mister_ddr_rd,
+    output logic tb_mister_ddr_we,
+    input logic ddr_busy,
+    input logic [63:0] ddr_dout,
+    input logic ddr_dout_ready,
 
     output logic tb_mister_ce,
     output logic [7:0] tb_mister_r,
@@ -129,6 +141,16 @@ module tb_mister (
         .sd_buff_dout(sd_buff_dout),
         .mister_core_sd_buff_din(sd_buff_din),
         .sd_buff_wr(sd_buff_wr),
+        .mister_core_ss_allow(tb_mister_ss_allow),
+        .mister_core_info_req(tb_mister_info_req),
+        .mister_core_info(tb_mister_info),
+        .mister_core_ddr_addr(tb_mister_ddr_addr),
+        .mister_core_ddr_din(tb_mister_ddr_din),
+        .mister_core_ddr_rd(tb_mister_ddr_rd),
+        .mister_core_ddr_we(tb_mister_ddr_we),
+        .ddr_busy(ddr_busy),
+        .ddr_dout(ddr_dout),
+        .ddr_dout_ready(ddr_dout_ready),
         .uart_rxd(uart_rxd),
         .mister_core_uart_txd(tb_mister_uart_txd),
         .dram_a(a),

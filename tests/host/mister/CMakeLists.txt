@@ -45,8 +45,8 @@ endif()
 
 # Every static and global of the MiSTer firmware's units is in a row of its
 # unit's savestate table, and every table that saves state is in the
-# MiSTer's driver list, as on the Pocket, so the savestates to come find
-# nothing left out. src/host/fpga/sw.cmake writes sw_units_mister.json.
+# MiSTer's driver list, as on the Pocket, so a savestate leaves nothing
+# out. src/host/fpga/sw.cmake writes sw_units_mister.json.
 if(RP6502_SOFT_CPU)
     add_test(NAME sst_inventory_mister
         COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tests/sst_inventory.py
@@ -58,10 +58,10 @@ endif()
 # mister_core with the MiSTer firmware, boot.rom, sent through a model of
 # sys_top's handshake and hps_io's download and SD slot, into the SDRAM
 # board's geometry, with Main's save on the slot as tb_mainsav.h serves
-# it. The bench lays fresh volumes down from SAVE:'s template, so it links
+# it, and its savestate slots in the DDR3 as tb_mainss.h serves them. The
+# bench lays fresh volumes down from SAVE:'s template, so it links
 # sav_template.c with the MiSTer's machine.h and FatFs settings, in
-# tb_savvol.c. How the snapshots work
-# is in tests/bench/tb_snap.h.
+# tb_savvol.c. How the snapshots work is in tests/bench/tb_snap.h.
 if(RP6502_SOFT_CPU)
     include(${RP6502_SRC}/host/mister/fatfs.cmake)
     set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
@@ -78,9 +78,11 @@ if(RP6502_SOFT_CPU)
         INCLUDES ${RP6502_SRC}/host/mister ${RP6502_VENDOR}
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}" ARGV_ROM="${ARGV_ROM}"
             SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
-            FILETEST_ROM="${FILETEST_ROM}"
+            FILETEST_ROM="${FILETEST_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
+            SLEEPHELD_ROM="${SLEEPHELD_ROM}"
             ${RP6502_MISTER_FATFS_DEFINITIONS}
-        DEPENDS argv_roms savgrow_roms filetest_roms rp6502_gen_c
+        DEPENDS argv_roms savgrow_roms filetest_roms sleepfile_roms
+            rp6502_gen_c
         TIMEOUT 1200)
 
     # What filetest.rp6502 printed in mister.the_whole_drive_conforms,

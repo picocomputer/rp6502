@@ -22,8 +22,6 @@ module emu
     assign ADC_BUS = 'Z;
     assign USER_OUT = '1;
     assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
-    assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE,
-            DDRAM_RD, DDRAM_WE} = '0;
 
     assign VGA_SL = '0;
     assign VGA_F1 = 1'b0;
@@ -49,22 +47,34 @@ module emu
         .locked(pll_locked)
     );
 
-    /* CONF_STR has no UART field, so the OSD has no UART mode and Main
+    /* CONF_STR's second field is the savestates' slots in the DDR3,
+     * SS<base>:<size> from mister_version_pkg, which Main fills from the
+     * ROM's savestate files at each Load ROM and writes back as they
+     * change. It has no UART field, so the OSD has no UART mode and Main
      * leaves the console's serial line to MiSTer's Linux, which has it as
      * /dev/ttyS1. FS1 is Load ROM, a file at ioctl index 1 with its save,
-     * S, mounted on SD slot 0. Status bit 0 is the OSD's reset, and Main
-     * raises it while it loads a core's boot ROMs. J names
+     * S, mounted on SD slot 0. Status bits 2:1 are the Savestate Slot, and
+     * 3 and 4 Save state and Load state, which Main pulses and mister_core
+     * latches; d0 greys both until status_menumask bit 0, a Load ROM has
+     * come. I is the popups the firmware raises through info. Status bit
+     * 0 is the OSD's reset, and Main raises it while it loads a core's
+     * boot ROMs. J names
      * the joysticks' buttons from bit 4, the RIA's gamepad less C, Z and
      * Home, by the names Main maps a controller's by, the SNES's positions
      * (joymapping.cpp, map_joystick). It is J and not J1, which would
      * give the keyboard to joystick 0 (user_io.cpp, joy_force). */
     `include "build_id.v"
     localparam CONF_STR = {
-        "RP6502;;",
+        "RP6502;", mister_version_pkg::SS_CONF, ";",
         "FS1,RP*,Load ROM;",
+        "-;",
+        "O[2:1],Savestate Slot,1,2,3,4;",
+        "d0R[3],Save state;",
+        "d0R[4],Load state;",
         "-;",
         "R[0],Reset;",
         "J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;",
+        "I,Save state refused,Savestate slot empty,Load state refused;",
         "V,v", `BUILD_DATE
     };
 
@@ -101,6 +111,8 @@ module emu
     wire [5:0] sd_blk_cnt;
     wire [12:0] sd_buff_addr;
     wire [15:0] sd_buff_dout, sd_buff_din;
+    wire ss_allow, info_req;
+    wire [7:0] info;
     hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1), .F12KEYMOD(1)) hps_io (
         .clk_sys(clk_sys),
         .HPS_BUS(HPS_BUS),
@@ -111,6 +123,11 @@ module emu
         .new_vmode(1'b0),
         .buttons(buttons),
         .status(status),
+        .status_in('0),
+        .status_set(1'b0),
+        .status_menumask({15'd0, ss_allow}),
+        .info_req(info_req),
+        .info(info),
         .RTC(rtc),
         .ioctl_download(ioctl_download),
         .ioctl_index(ioctl_index),
@@ -195,6 +212,12 @@ module emu
         .sset(1'b0)
     );
 
+    /* The savestates' DDR3 port runs on clk_sys, one 64-bit word at a
+     * time, every byte of it. */
+    assign DDRAM_CLK = clk_sys;
+    assign DDRAM_BURSTCNT = 8'd1;
+    assign DDRAM_BE = 8'hFF;
+
     /* The console's serial line to the HPS, 115200 8N1 with no flow
      * control. RTS and DTR are active low, so 0 says the core is always
      * ready for the HPS, which sends with RTS/CTS in its console and PPP
@@ -240,6 +263,16 @@ module emu
         .sd_buff_dout(sd_buff_dout),
         .mister_core_sd_buff_din(sd_buff_din),
         .sd_buff_wr(sd_buff_wr),
+        .mister_core_ss_allow(ss_allow),
+        .mister_core_info_req(info_req),
+        .mister_core_info(info),
+        .mister_core_ddr_addr(DDRAM_ADDR),
+        .mister_core_ddr_din(DDRAM_DIN),
+        .mister_core_ddr_rd(DDRAM_RD),
+        .mister_core_ddr_we(DDRAM_WE),
+        .ddr_busy(DDRAM_BUSY),
+        .ddr_dout(DDRAM_DOUT),
+        .ddr_dout_ready(DDRAM_DOUT_READY),
         .uart_rxd(UART_RXD),
         .mister_core_uart_txd(UART_TXD),
         .dram_a(SDRAM_A),

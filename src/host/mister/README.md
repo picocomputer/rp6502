@@ -6,7 +6,8 @@ at core start. It boots to the console's terminal, on screen and on the
 UART to the HPS, runs the ROMs the OSD's Load ROM sends, and takes
 Main's keyboard, mouse and joysticks. Its one drive is `SAVE:`, the
 FatFs volume of every machine, in the ROM's `.sav`, which Main mounts
-on hps_io's SD slot 0.
+on hps_io's SD slot 0. Its savestates are the Pocket's Memories, in four
+slots picked from the OSD, which Main keeps as files.
 
 ## Video
 
@@ -162,18 +163,21 @@ The gates read these, in `quartus/`:
 `src/host/fpga/sw`, with what the MiSTer decides behind its host seam
 (`src/host/fpga/README.md`):
 
-- `gen/version.py`: the register layout version, 0x4D002003, host id
-  'M'. It makes `mister_version.h` for the firmware and
-  `mister_version_pkg.sv` for the RTL.
+- `gen/version.py`: the register layout version, 0x4D002004, host id
+  'M', and the savestates' slots in the DDR3, `SS_BASE` and `SS_SLOT`.
+  It makes `mister_version.h` for the firmware and
+  `mister_version_pkg.sv` for the RTL, whose `SS_CONF` is CONF_STR's
+  `SS3E000000:80000`.
 - `machine.h`, `drivers.h`: the Pocket's driver list with `hps.c` in
-  place of its APF, and without its savestate parts. The one drive is
+  place of its APF. The one drive is
   `FAT_SAVE_DRIVER`, `SAVE:` (`src/osal/fat/save.h`), the last STD row,
   so the boot drive, with `OEM_FS_DRIVER` before it as on the Pocket,
   and FatFs as `fatfs.cmake` sets it, the Pocket's settings.
-  `machine.h` does not define `RP6502_SST`, since the core makes no
-  savestates, so the stdio rows leave theirs out.
-- `fpga_host.h`: the RTC, the ROM slot, and the seams of what the core
-  does not have yet. The clock is the local time Main sends as BCD
+  `host/fpga/sw/fpga_machine.h` defines `RP6502_SST` for every FPGA
+  host, so the stdio rows keep their savestate parts.
+- `fpga_host.h`: the RTC, the ROM slot, the savestates of `sw/ss.c`
+  behind the wake seam, and the seams of what the core does not have
+  yet. The clock is the local time Main sends as BCD
   before it lets the core out of reset, which `fpga_rtc_epoch` turns
   into seconds, and the time zone is UTC: the RTC is taken as UTC until
   the OSD has a setting. The start runs the ROM in the slot. A start
@@ -183,8 +187,7 @@ The gates read these, in `quartus/`:
   for one past the slot's 30 MB, the loader's own reason for one that
   does not load, such as `?ROM data invalid` or `?ROM has no reset
   vector`, and the errno's line, such as `?Disk error`, for one the slot
-  could not give. Nothing wakes, and
-  EXEC fails with ENOSYS, as on every game player:
+  could not give. EXEC fails with ENOSYS, as on every game player:
   `host/fpga/sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0.
 - The ROM's name. Main tells the core a file's extension and never its
   name, so the ROM in the slot is always `:MiSTer.rp6502`, its argv[0]:
@@ -196,10 +199,13 @@ The gates read these, in `quartus/`:
   bits 18:16. 0 is the console's UART, 1 what hps_io has from Main: the
   OSD's status, the RTC, the keyboard, the mouse and the joysticks; 2
   the ROM slot's size, `ROM_SIZE`; 3 the version that `ver_check`
-  reads at 0x80030000; and 4 hps_io's SD slot 0: the mount, the `.sav`'s
+  reads at 0x80030000; 4 hps_io's SD slot 0: the mount, the `.sav`'s
   size as the core knows it, a block request's registers and its 16 KiB
-  buffer. The ROM slot is `ROM_IMG`, 0x60200000 in the
-  staging store, and `ROM_MAX`, 30 MB.
+  buffer; and 5 the savestates: the OSD's requests, a word of the DDR3's
+  slots at a time, and the OSD's popups. The ROM slot is `ROM_IMG`,
+  0x60200000 in the staging store, and `ROM_MAX`, 30 MB. The savestate
+  blob is `SST_BLOB`, 0x60080000, just past the soft CPU's memory, as
+  large as a slot less its header.
 - `sw/uart.c`: the console's serial line. The UART is attached as the
   console's wire (`core/com/manifold.h`), so it carries what the
   terminal shows and what is typed on it reaches the console as on the
@@ -237,6 +243,28 @@ The gates read these, in `quartus/`:
   At a launch, `osal/fat/save.c` refuses a `.sav` Main mounted read-only
   with `?Save file read-only`, and one with bytes that does not mount
   with `?Save file invalid`.
+- `sw/ss.c`: the savestates (Savestates, below), the OSD's picks and
+  the savestate keys `sw/hps.c` takes (The OSD, below), with the steps every
+  FPGA host shares, `host/fpga/sw/state.h`: the hold, the save and the
+  end of a load. A save is made as the Pocket makes one, with the machine
+  held, into the blob, then written to its slot a word at a time, its
+  header last: word 1 the blob's 32-bit words, and word 0 one past what
+  the slot held, skipping all ones, so Main always sees a change and
+  writes the file. A load reads the slot into the blob and checks it
+  there while the program runs on: an empty slot, one whose state this
+  build cannot load, or one read before a Load ROM, is refused with a
+  popup and changes nothing. One that checks out stops the program, as
+  the Pocket's load into a running machine does, so its files close the
+  usual way, and is loaded with the machine held. The `.sav` is the one
+  already on SD slot 0, so the `SAVE` row mounts it again and the rows
+  after it reopen what was open on it. A load its rows refuse has reset
+  the machine: the console says why, as on the Pocket, the popup says it
+  was refused, and the machine stays stopped until the OSD's reset or a
+  Load ROM. A save or a load that a Load ROM overtakes is dropped, and a
+  save writes no header then, so Main writes no file of the old program
+  under the new ROM's name. The Pocket's and the desktop's checks refuse
+  a state of another ROM by its name, which here is every ROM's, so it is
+  the `ASET` row, the ROM image's length, that refuses one.
 - `sw/hps.c`: Main's input, the window's registers to core/hid, as the
   Pocket's `apf.c` has the dock's (`machine.h`'s `HID_MAX_SLOTS` is 2):
   - The keyboard is a USB keyboard to the HID driver, its connection
@@ -304,7 +332,22 @@ the host window, the console's UART (`core/mister_uart.sv`) and
   A refused ROM's size reads all ones.
 - **The host window**, `sw/bridge.h`: the UART, `status[31:0]`, the
   first RTC Main sends, held, Main's input, the ROM slot's size, the
-  version and SD slot 0.
+  version, SD slot 0 and the savestates.
+- **Savestates.** The OSD's Save state and Load state are R entries,
+  status bits 3 and 4, which Main raises and drops again at its next
+  command, microseconds later, far too short for the firmware to see, so
+  each rise is latched, with the Savestate Slot, status bits 2:1, as it
+  was then, until the firmware clears it; a Load ROM drops both. The
+  DDR3 is `sys_top.v`'s `DDRAM` port, an Avalon slave on the HPS's
+  bridge, clocked by clk_sys: one 64-bit word a request, every byte,
+  `DDRAM_BUSY` its waitrequest and `DDRAM_DOUT_READY` its
+  readdatavalid. The firmware moves a word at a time through the window,
+  at an index from `SS_BASE` that steps on after each and reaches the
+  four slots, 2 MB, and nothing else. A request the DDR3 holds is seen
+  through whatever resets meanwhile, since an Avalon master may not take
+  one back. `ss_allow`, a Load ROM has come, greys the OSD's entries
+  until then, and a write of the popup register raises `info_req` for a
+  clock with its number.
 - **SD slot 0.** Each rise of `img_mounted` counts a mount and takes in
   `img_readonly` and `img_size`, which is the `.sav`'s size the firmware
   reads, and writes as the file grows; it holds across the OSD's reset.
@@ -336,12 +379,21 @@ the host window, the console's UART (`core/mister_uart.sv`) and
 `tree/RP6502.sv` is `emu`, in Template.sv's shape: `hps_io` (WIDE=1,
 F12KEYMOD), the PLL, `mister_core` and the board's pins.
 
-- **The OSD.** `CONF_STR` is `RP6502;;`, then `FS1,RP*,Load ROM;`,
-  Reset (status bit 0), `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;` and
-  the build date. It has no UART field, so the OSD has no UART mode and
-  Main leaves the line to MiSTer's Linux (The UART, below). Main raises
-  status bit 0 while it loads
-  `boot.rom`. Load ROM lists every `.rp*` file and sends the one chosen
+- **The OSD.** `CONF_STR` is `RP6502;SS3E000000:80000;`, then
+  `FS1,RP*,Load ROM;`, the Savestate Slot (`O[2:1]`, 1 to 4), Save state
+  and Load state (`d0R[3]` and `d0R[4]`, greyed by `status_menumask` bit
+  0 until a Load ROM), Reset (status bit 0),
+  `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`, the popups `I,Save state
+  refused,Savestate slot empty,Load state refused;` and the build date.
+  The savestate keys are the firmware's, not Main's (`sw/hps.c`):
+  Win+F1 to F4, either Win key, loads slot 1 to 4 and Win+Alt+F1 to F4
+  saves to it, each naming its slot whatever the Savestate Slot says,
+  which it leaves alone. The F key is taken, down and up, so the program
+  never sees it; F1 to F4 and Alt+F1 to F4 without Win are always the
+  program's, as the stock cores' savestate keys are not. It has no UART
+  field, so the OSD has no UART mode and Main leaves the line to
+  MiSTer's Linux (The UART, below). Main raises status bit 0 while it
+  loads `boot.rom`. Load ROM lists every `.rp*` file and sends the one chosen
   at index 1. J names the joysticks' buttons from bit 4, the RIA's
   gamepad less C, Z and Home, by the names Main's default mapping knows
   (`joymapping.cpp`, `map_joystick`), so a known controller maps itself.
@@ -374,6 +426,29 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
     the end of the file holds stale bytes from an earlier read. Every
     write forgets the buffer.
   - Nothing over the slot truncates or removes the file.
+- **Savestates.** `SS3E000000:80000`, the field after the core's name,
+  gives Main four slots of 512 KB in the DDR3, back to back from
+  0x3E000000. How Main treats them, read from Main_MiSTer master's
+  user_io.cpp (`parse_config`, `process_ss`), 2026-11-29, which
+  `sw/ss.c` keeps to and `tests/host/mister/tb_mainss.h` models:
+  - Main takes part only from a Load ROM, the `S` of `FS1` that also
+    mounts the save. Before the file's data it zeroes every slot, fills
+    each from `savestates/RP6502/<file>_<n>.ss` (the file's last
+    extension cut, n 1 to 4; slot 1 from `<file>.ss` when there is no
+    `_1`), and sets each one's word 0 to all ones, which is also what it
+    takes as last seen. What a slot held before is gone. boot.rom arms
+    nothing, so the OSD's entries are greyed until a Load ROM.
+  - About once a second it reads each slot's word 0, a counter, and word
+    1, a size in 32-bit words. A counter that differs from what it last
+    saw is seen, and when the size is not 0 and the 8-byte header and
+    that many words fit the slot, it writes the file with them, hides
+    the OSD and says "Saving the state". It tells the core nothing.
+  - It has no part in a save or a load, and no keys for them: those are
+    the core's.
+  - Two ROMs whose names differ only in their last extension share their
+    files, as they share their `.sav`. A name with no dot at all, which
+    an MGL could give, crashes Main as it names the files; the OSD's
+    Load ROM, `RP*`, always has one.
 - **boot.rom** is `games/RP6502/boot.rom` on the SD card. Main sends
   `boot0.rom` to `boot3.rom` from the same folder first, when there are
   any, `boot0.rom` at the same index 0. `boot.rom` comes after them, and
@@ -450,7 +525,30 @@ In tests/rtl, under the label `host.mister`:
   for the full card's, and no request is over 16 KiB.
   `the_whole_drive_conforms` runs `filetest.rp6502` (tests/filetest) on
   `SAVE:` and writes what the UART said to `filetest.log`, which
-  `filetest.mister-rtl` judges.
+  `filetest.mister-rtl` judges. Savestates, with the DDR3's port and
+  Main's slots and files as `tb_mainss.h` serves them, and the OSD's
+  picks as Main's short pulses: `sleepfile.rp6502` (tests/host/pocket),
+  reading a file it wrote on `SAVE:` and counting, is saved to a slot,
+  which Main writes to its file, header and all, and a load takes the
+  count back to the save with the file reopened, both from the slot
+  and, after a Load ROM of the same ROM has Main fill it from the file,
+  from there; a state of another ROM in the slot, as two names that
+  differ only in their extension would give, is refused by its rows,
+  said on the console and in a popup, and the machine stays stopped
+  until the OSD's reset; and the four slots are each their own: an
+  empty one's load is refused with a popup while the program runs on,
+  loads of two others take it back to each one's save, and a second save
+  steps only its own slot's counter; and a save while `sleepheld.rp6502`
+  keeps a file open for writing is refused with a popup, the slot and its
+  header left as they were, so Main writes no file, and the program runs
+  on. The savestate keys: Win+F2, with the right Win key, loads slot 2
+  while the Savestate Slot names the empty slot 4 (`win_f2_loads_slot_2`);
+  Win+Alt+F3, with the left keys, saves to slot 3 alone while the
+  Savestate Slot names slot 4, and the OSD's load of it takes the program
+  back there (`win_alt_f3_saves_to_slot_3`); and F1 and Alt+F1 reach a
+  program that maps the keyboard into XRAM, while Win+F1's F1 does not and
+  is a load of the empty slot 1, refused with a popup
+  (`plain_f1_reaches_the_program`).
 - `hps`: `sw/hps.c` fed the window's values into the real HID drivers:
   keys in the bitmap and what they type through a layout, F12 and the E0
   keys' sequences, Pause, key repeat, the mouse's motion, buttons and
@@ -465,5 +563,4 @@ In tests/rtl, under the label `host.mister`:
   and `sys.pin` is whole (`gen/tree_gate.py`).
 - `sst_inventory_mister`: every static and global of the firmware is in
   its unit's savestate table, and every table that saves state is in
-  `drivers.h`, as on the Pocket, so the savestates to come find nothing
-  left out.
+  `drivers.h`, as on the Pocket, so a savestate leaves nothing out.

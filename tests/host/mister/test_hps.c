@@ -46,6 +46,13 @@
 
 extern uint64_t hid_host_ns;
 
+/* sw/ss.c's, which the savestate hotkeys call; test_mister has them. */
+void ss_key(uint32_t slot, bool save)
+{
+    (void)slot;
+    (void)save;
+}
+
 static const uint8_t *gamepad_rec(int player)
 {
     return (uint8_t *)&xram[AT_PAD + player * 10];

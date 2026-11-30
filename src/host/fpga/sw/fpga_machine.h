@@ -39,5 +39,8 @@
 /* The C library's stdout is the console, so com_printf formats straight to
  * it. */
 #define COM_LIBC_STDOUT 1
+/* Every FPGA host makes savestates, so its stdio rows keep their STD_SST
+ * parts. */
+#define RP6502_SST
 
 #endif /* _HOST_FPGA_SW_FPGA_MACHINE_H_ */

@@ -20,6 +20,7 @@
 
 #include "sw/bridge.h"
 #include "sw/fs.h"
+#include "sw/ss.h"
 #include "core/rom/nodrive.h"
 #include "core/api/api.h"
 #include "core/tim/tim.h"
@@ -67,19 +68,24 @@ static inline int32_t fpga_kb_layout(void)
     return 0;
 }
 
-/* The MiSTer makes no savestates, so nothing wakes. */
+/* A wake is a load from one of the OSD's savestate slots into the running
+ * firmware. The start loop asks fpga_waking whether one is on its way,
+ * calls fpga_wake_task right after sys_commit, which also answers the
+ * OSD's saves, and fpga_wake_load when that returned true. sw/ss.h says
+ * what each does. */
 static inline bool fpga_waking(void)
 {
-    return false;
+    return ss_waking();
 }
 
 static inline bool fpga_wake_task(void)
 {
-    return false;
+    return ss_task();
 }
 
 static inline void fpga_wake_load(void)
 {
+    ss_load();
 }
 
 /* The ROM in the slot, from the OSD's Load ROM: ENOENT with none, and

@@ -22,6 +22,7 @@
 
 #include "tb_asm.h"
 #include "tb_mainsav.h"
+#include "tb_mainss.h"
 #include "tb_rom.h"
 #include "tb_snap.h"
 #include "tb_stage.h"
@@ -30,8 +31,11 @@
 #include "tb_savvol.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -116,6 +120,13 @@ struct Bench
     uint32_t sd_lba = 0, sd_blocks = 0;
     std::vector<uint16_t> got;
 
+    /* Main's savestate slots in the DDR3, and the popups the core asked
+     * hps_io for: the last, and how many. */
+    tb_mainss ss;
+    bool info_q = false;
+    uint8_t info = 0;
+    long infos = 0;
+
     template <typename S> void io(S &s)
     {
         tb_snap_io(s, s_next);
@@ -148,6 +159,10 @@ struct Bench
         tb_snap_io(s, sd_lba);
         tb_snap_io(s, sd_blocks);
         tb_snap_io(s, got);
+        ss.io(s);
+        tb_snap_io(s, info_q);
+        tb_snap_io(s, info);
+        tb_snap_io(s, infos);
     }
 };
 static Bench tb;
@@ -377,6 +392,32 @@ static void line_step()
     tb.stb_q = dut->rootp->tb_mister__DOT__core__DOT__host_stb;
 }
 
+/* The DDR3's port and Main's poll of the slots before a clk_sys edge,
+ * and the popups after it. */
+static void ddr_step()
+{
+    bool busy, ready;
+    uint64_t dout = dut->ddr_dout;
+    tb.ss.step(dut->tb_mister_ddr_addr, dut->tb_mister_ddr_din,
+               dut->tb_mister_ddr_rd, dut->tb_mister_ddr_we, busy, dout,
+               ready);
+    dut->ddr_busy = busy;
+    dut->ddr_dout = dout;
+    dut->ddr_dout_ready = ready;
+    tb.ss.poll();
+}
+
+static void info_step()
+{
+    bool req = dut->tb_mister_info_req;
+    if (req && !tb.info_q)
+    {
+        tb.info = dut->tb_mister_info;
+        tb.infos++;
+    }
+    tb.info_q = req;
+}
+
 /* clk_sys has the period 330, and clk_a2 twice its rate, rising 124 and
  * 289 units after each clk_sys edge with clk_ph low across the first and
  * high across the second, as test_pocket.cpp has them. */
@@ -387,7 +428,10 @@ static void tick()
     bool sedge = next == tb.s_next;
     bool a2edge = next == tb.a2_next;
     if (sedge)
+    {
         arm_step();
+        ddr_step();
+    }
     if (a2edge)
     {
         dut->clk_ph = tb.a2_ph;
@@ -402,6 +446,7 @@ static void tick()
         tb.s_next += 330;
         tb.sys++;
         line_step();
+        info_step();
     }
     if (a2edge)
     {
@@ -506,6 +551,9 @@ static void power_on(int lat)
     dut->status = 0;
     dut->gp_out = 0;
     dut->uart_rxd = 1;
+    dut->ddr_busy = 0;
+    dut->ddr_dout = 0;
+    dut->ddr_dout_ready = 0;
     for (int i = 0; i < 3; i++)
         dut->rtc[i] = 0;
     dut->ps2_key = 0;
@@ -524,7 +572,7 @@ static void power_on(int lat)
 /* What RP6502.sv makes of status[0]. */
 static void osd_reset(bool on)
 {
-    dut->status = on ? 1u : 0u;
+    dut->status = (dut->status & ~1u) | (on ? 1u : 0u);
     dut->reset = on;
 }
 
@@ -867,12 +915,14 @@ struct Load
 
 /* A Load ROM, as Main sends one, run to its end and a little past it,
  * where the ROM's size is posted. index's high 2 bits are where the file's
- * extension is in the F entry's list. */
+ * extension is in the F entry's list, and name is the file's, which names
+ * its savestates, whose slots Main fills before it sends the file. */
 static Load load_rom(const std::vector<uint8_t> &rom, uint32_t start = 0,
-                     uint8_t index = LOAD_ROM)
+                     uint8_t index = LOAD_ROM, const char *name = "rom.rp6502")
 {
     Load l;
     sd_pause();
+    tb.ss.load_rom(name);
     arm_send(rom, index, RP6_EXT, start, true);
     while (!arm_idle())
     {
@@ -1372,6 +1422,466 @@ UTEST(mister, the_whole_drive_conforms)
     fclose(log);
     ASSERT_TRUE(done);
     sav_check(utest_result);
+}
+
+/* The savestates in the OSD's four slots, in the DDR3 Main mirrors to the
+ * ROM's savestate files, as tb_mainss.h has Main serve them. CONF_STR's
+ * Savestate Slot is status bits 2:1, and its Save state and Load state
+ * are R entries, status bits 3 and 4, which Main raises and drops again at
+ * its next command, a few microseconds on. */
+#define OSD_SLOT(n) ((uint32_t)(n) << 1)
+#define OSD_SAVE (1u << 3)
+#define OSD_LOAD (1u << 4)
+#define OSD_PULSE 200
+
+/* sw/bridge.h's popups. */
+#define INFO_SAVE_REFUSED 1u
+#define INFO_SLOT_EMPTY 2u
+#define INFO_LOAD_REFUSED 3u
+
+#define SLEEPFILE "sleepfile.rp6502"
+#define SLEEPHELD "sleepheld.rp6502"
+
+/* A pick of entry in the OSD with the Savestate Slot at slot, 0 to 3. */
+static void osd_pick(uint32_t entry, uint32_t slot)
+{
+    dut->status = (dut->status & ~(OSD_SLOT(3) | OSD_SAVE | OSD_LOAD))
+                  | OSD_SLOT(slot);
+    cycles(OSD_PULSE);
+    dut->status |= entry;
+    cycles(OSD_PULSE);
+    dut->status &= ~entry;
+}
+
+/* The OSD's Savestate Slot set to slot, 0 to 3, with nothing picked. */
+static void osd_slot(uint32_t slot)
+{
+    dut->status = (dut->status & ~OSD_SLOT(3)) | OSD_SLOT(slot);
+    cycles(OSD_PULSE);
+}
+
+/* The savestate hotkeys in set 2: F1 to F4, and the Win and Alt keys
+ * they are held with. */
+static const uint16_t F_KEYS[4] = {0x05, 0x06, 0x04, 0x0C};
+#define PS2_LEFT_WIN (0x100 | 0x1F)
+#define PS2_RIGHT_WIN (0x100 | 0x27)
+#define PS2_LEFT_ALT 0x11
+
+/* F1 to F4, for slot 0 to 3, pressed and let go with held held. */
+static void hotkey(uint32_t slot, std::initializer_list<uint16_t> held)
+{
+    for (uint16_t k : held)
+        ps2_key(k, true);
+    ps2_key(F_KEYS[slot], true);
+    ps2_key(F_KEYS[slot], false);
+    for (uint16_t k : held)
+        ps2_key(k, false);
+}
+
+/* sleepfile.rp6502 (tests/host/pocket) writes probe.dat on SAVE:, then
+ * reads it 16 bytes a call, over and over, and prints a count after each,
+ * four hex digits and a space. These are the counts the UART said from
+ * from on. */
+static std::vector<long> counts_from(size_t from)
+{
+    std::vector<long> out;
+    const std::string &s = tb.said;
+    for (size_t i = from; i + 5 <= s.size(); i++)
+    {
+        bool lead = i == from || s[i - 1] == ' ' || s[i - 1] == '\n';
+        if (!lead || s[i + 4] != ' ')
+            continue;
+        bool hex = true;
+        for (size_t k = 0; k < 4; k++)
+            hex &= isdigit((unsigned char)s[i + k]) || (s[i + k] >= 'A' && s[i + k] <= 'F');
+        if (!hex)
+            continue;
+        out.push_back(strtol(s.substr(i, 4).c_str(), nullptr, 16));
+        i += 4;
+    }
+    return out;
+}
+
+static long last_count(size_t from)
+{
+    std::vector<long> c = counts_from(from);
+    return c.empty() ? -1 : c.back();
+}
+
+/* Runs until sleepfile's last count from from on is at least n. */
+static bool count_to(size_t from, long n, int frames = 60)
+{
+    return until([&] { return last_count(from) >= n; }, frames * 840000L);
+}
+
+/* Runs until Main has written another savestate file. */
+static bool main_wrote(long before)
+{
+    return until([&] { return tb.ss.written > before; }, 60 * 840000L);
+}
+
+/* sleepfile, or another of its ROMs at path, loaded from the OSD as name
+ * into the booted machine, counting. Gives where its counts start. */
+static bool sleepfile_runs(size_t *counting, const char *path = SLEEPFILE_ROM,
+                           const char *name = SLEEPFILE)
+{
+    std::vector<uint8_t> rom = read_rom(path);
+    if (rom.empty())
+        return false;
+    size_t from = tb.said.size();
+    if (!load_rom(rom, 0, LOAD_ROM, name).ended || !said_by("counting", from))
+        return false;
+    *counting = tb.said.find("counting", from);
+    return count_to(*counting, 20);
+}
+
+/* A save of slot, picked from the OSD, or keyed with Win+Alt and its F
+ * key while the OSD's Savestate Slot names another, which Main writes to
+ * its file: the blob in the slot past its 8-byte header, word 1 its
+ * 32-bit words, and word 0 one past what it held. saved is the count
+ * sleepfile last printed before it. */
+static void save_slot(int *utest_result, size_t counting, uint32_t slot,
+                      long *saved, bool keyed = false)
+{
+    *saved = last_count(counting);
+    long written = tb.ss.written;
+    uint32_t count = tb.ss.word0(slot);
+    if (keyed)
+    {
+        osd_slot((slot + 1) & 3);
+        hotkey(slot, {PS2_LEFT_WIN, PS2_LEFT_ALT});
+    }
+    else
+        osd_pick(OSD_SAVE, slot);
+    ASSERT_TRUE(main_wrote(written));
+    const std::vector<uint8_t> *f =
+        tb.ss.file(tb_mainss::name_of(SLEEPFILE, slot));
+    ASSERT_TRUE(f != nullptr);
+    uint32_t words = tb.ss.word1(slot);
+    ASSERT_EQ(tb.ss.word0(slot), count == UINT32_MAX - 1 ? 0u : count + 1);
+    ASSERT_GT(words, 0u);
+    ASSERT_EQ(f->size(), ((size_t)words + 2) * 4);
+    ASSERT_TRUE(*f == tb.ss.bytes(slot, 0, f->size()));
+    ASSERT_EQ(memcmp(f->data() + 8, "RP65", 4), 0);
+    ASSERT_EQ(tb.ss.outside, 0L);
+}
+
+/* After a load picked at at, sleepfile counts on from the count saved
+ * was printed at, give or take what the console held, and not from where
+ * it had got to, before, and reads its file, reopened on SAVE:, with no
+ * failure. The program runs on while the slot is read and checked, so it
+ * may print a count or two of its own first. */
+static void resumes(int *utest_result, size_t at, long saved, long before)
+{
+    ASSERT_TRUE(until([&] { return counts_from(at).size() >= 24; },
+                      60 * 840000L));
+    std::vector<long> c = counts_from(at);
+    size_t k = 0;
+    while (k < c.size() && (c[k] < saved - 4 || c[k] > saved + 16))
+        k++;
+    ASSERT_LE(k, (size_t)3);
+    if (before >= 0)
+        ASSERT_GT(before, saved + 16);
+    for (size_t i = k + 2; i < c.size(); i++)
+        ASSERT_EQ(c[i], c[i - 1] + 1);
+    ASSERT_EQ(tb.said.find("FAILED", at), std::string::npos);
+    ASSERT_EQ(tb.said.find("CROOKED", at), std::string::npos);
+    ASSERT_EQ(tb.said.find("?Savestate", at), std::string::npos);
+    ASSERT_FALSE(sixty_five_held());
+}
+
+/* A save of the running program goes to its slot, which Main writes to
+ * sleepfile_1.ss, and a load of the slot takes the program back to it, the
+ * file it reads reopened on SAVE: where it was. A Load ROM of the same ROM
+ * starts it over and has Main fill the slot from the file, and a load of
+ * it takes the program back there again. The OSD greys both until a Load
+ * ROM has come. */
+UTEST(mister, a_save_then_load_round_trips_a_running_program)
+{
+    ASSERT_TRUE(booted(utest_result));
+    ASSERT_FALSE(dut->tb_mister_ss_allow);
+    size_t counting;
+    ASSERT_TRUE(sleepfile_runs(&counting));
+    ASSERT_TRUE(dut->tb_mister_ss_allow);
+    long saved;
+    save_slot(utest_result, counting, 0, &saved);
+    if (*utest_result)
+        return;
+    ASSERT_GE(saved, 20L);
+    uint32_t words = tb.ss.word1(0);
+    for (uint32_t n = 1; n < 4; n++)
+    {
+        ASSERT_EQ(tb.ss.word1(n), 0u);
+        ASSERT_TRUE(tb.ss.file(tb_mainss::name_of(SLEEPFILE, n)) == nullptr);
+    }
+    ASSERT_EQ(tb.infos, 0L);
+
+    ASSERT_TRUE(count_to(counting, saved + 60));
+    long before = last_count(counting);
+    size_t at = tb.said.size();
+    osd_pick(OSD_LOAD, 0);
+    resumes(utest_result, at, saved, before);
+    if (*utest_result)
+        return;
+    ASSERT_EQ(tb.infos, 0L);
+
+    std::vector<uint8_t> rom = read_rom(SLEEPFILE_ROM);
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(rom, 0, LOAD_ROM, SLEEPFILE).ended);
+    ASSERT_EQ(tb.ss.word0(0), 0xFFFFFFFFu);
+    ASSERT_EQ(tb.ss.word1(0), words);
+    ASSERT_TRUE(said_by("counting", from));
+    counting = tb.said.find("counting", from);
+    ASSERT_TRUE(count_to(counting, 4));
+    ASSERT_LT(last_count(counting), saved);
+    at = tb.said.size();
+    osd_pick(OSD_LOAD, 0);
+    resumes(utest_result, at, saved, -1);
+    ASSERT_EQ(tb.infos, 0L);
+    ASSERT_EQ(tb.ss.outside, 0L);
+    sav_check(utest_result);
+}
+
+/* A slot holding another ROM's state, as when two ROMs' names differ only
+ * in their extension, which Main's file names leave off, checks out, so
+ * the program stops, and its rows refuse it: the console says why, the
+ * popup says so, and the machine stays stopped until the OSD's reset runs
+ * the ROM again. */
+UTEST(mister, a_state_of_another_rom_is_refused)
+{
+    ASSERT_TRUE(booted(utest_result));
+    size_t counting;
+    ASSERT_TRUE(sleepfile_runs(&counting));
+    long saved;
+    save_slot(utest_result, counting, 0, &saved);
+    if (*utest_result)
+        return;
+    ASSERT_GE(saved, 20L);
+    const std::vector<uint8_t> state =
+        *tb.ss.file(tb_mainss::name_of(SLEEPFILE, 0));
+    tb.ss.put("other_1.ss", state);
+
+    std::vector<uint8_t> other = input_mapper();
+    ASSERT_NE(other.size(), read_rom(SLEEPFILE_ROM).size());
+    ASSERT_TRUE(load_rom(other, 0, LOAD_ROM, "other.rp6502").ended);
+    ASSERT_TRUE(tb.ss.bytes(0, 0, state.size()) != state);
+    ASSERT_TRUE(tb.ss.bytes(0, 8, state.size() - 8)
+                == std::vector<uint8_t>(state.begin() + 8, state.end()));
+    ASSERT_TRUE(until([] { return !sixty_five_held(); }, 20 * 840000L));
+    cycles(840000);
+    ASSERT_FALSE(sixty_five_held());
+
+    size_t at = tb.said.size();
+    long infos = tb.infos;
+    osd_pick(OSD_LOAD, 0);
+    ASSERT_TRUE(said_by("?Savestate refused", at));
+    ASSERT_TRUE(said_by("image has changed", at));
+    ASSERT_TRUE(until([&] { return tb.infos > infos; }));
+    ASSERT_EQ((uint32_t)tb.info, INFO_LOAD_REFUSED);
+    cycles(2 * 840000);
+    ASSERT_TRUE(sixty_five_held());
+
+    osd_reset(true);
+    cycles(100000);
+    osd_reset(false);
+    ASSERT_TRUE(until([] { return !sixty_five_held(); }, 20 * 840000L));
+}
+
+/* Each of the four slots is its own: saves to slots 1 and 3 make their own
+ * files and leave 2 and 4 empty; a load of an empty one is refused with a
+ * popup and the program runs on; a load of 3 and then of 1 takes the
+ * program back to each one's save; and a second save to 1 steps its
+ * counter, writes its file again and leaves 3 as it was. */
+UTEST(mister, the_four_slots_are_independent)
+{
+    ASSERT_TRUE(booted(utest_result));
+    size_t counting;
+    ASSERT_TRUE(sleepfile_runs(&counting));
+    long first, third, again;
+    save_slot(utest_result, counting, 0, &first);
+    if (*utest_result)
+        return;
+    ASSERT_GE(first, 20L);
+    ASSERT_TRUE(count_to(counting, first + 60));
+    save_slot(utest_result, counting, 2, &third);
+    if (*utest_result)
+        return;
+    ASSERT_GE(third, first + 60);
+    for (uint32_t n : {1u, 3u})
+    {
+        ASSERT_EQ(tb.ss.word1(n), 0u);
+        ASSERT_TRUE(tb.ss.file(tb_mainss::name_of(SLEEPFILE, n)) == nullptr);
+    }
+    ASSERT_EQ(tb.infos, 0L);
+
+    ASSERT_TRUE(count_to(counting, third + 60));
+    long before = last_count(counting);
+    size_t at = tb.said.size();
+    osd_pick(OSD_LOAD, 1);
+    ASSERT_TRUE(until([] { return tb.infos > 0; }, 20 * 840000L));
+    ASSERT_EQ((uint32_t)tb.info, INFO_SLOT_EMPTY);
+    ASSERT_TRUE(count_to(counting, before + 30));
+    ASSERT_EQ(tb.said.find("?Savestate", at), std::string::npos);
+    ASSERT_FALSE(sixty_five_held());
+
+    before = last_count(counting);
+    at = tb.said.size();
+    osd_pick(OSD_LOAD, 2);
+    resumes(utest_result, at, third, before);
+    if (*utest_result)
+        return;
+
+    ASSERT_TRUE(count_to(counting, third + 60));
+    before = last_count(counting);
+    at = tb.said.size();
+    osd_pick(OSD_LOAD, 0);
+    resumes(utest_result, at, first, before);
+    if (*utest_result)
+        return;
+    ASSERT_EQ(tb.infos, 1L);
+
+    std::vector<uint8_t> slot3 = *tb.ss.file(tb_mainss::name_of(SLEEPFILE, 2));
+    ASSERT_TRUE(count_to(counting, first + 60));
+    save_slot(utest_result, counting, 0, &again);
+    if (*utest_result)
+        return;
+    ASSERT_GE(again, first + 60);
+    ASSERT_EQ(tb.ss.word0(0), 1u);
+    ASSERT_EQ(tb.ss.word0(2), 0u);
+    ASSERT_TRUE(tb.ss.bytes(2, 0, slot3.size()) == slot3);
+    ASSERT_TRUE(*tb.ss.file(tb_mainss::name_of(SLEEPFILE, 2)) == slot3);
+}
+
+/* A save picked while the program has a file open for writing, as
+ * sleepheld keeps held.dat, is refused before the machine is held: the
+ * popup says so, the slot's header is left as it was, so Main writes no
+ * file, and the program counts on. */
+UTEST(mister, a_save_with_a_file_open_for_writing_is_refused)
+{
+    ASSERT_TRUE(booted(utest_result));
+    size_t counting;
+    ASSERT_TRUE(sleepfile_runs(&counting, SLEEPHELD_ROM, SLEEPHELD));
+    ASSERT_TRUE(dut->tb_mister_ss_allow);
+    uint32_t count = tb.ss.word0(1);
+    uint32_t words = tb.ss.word1(1);
+    std::vector<uint8_t> slot = tb.ss.bytes(1, 0, tb_mainss::SLOT);
+    long written = tb.ss.written;
+    long infos = tb.infos;
+    long before = last_count(counting);
+    size_t at = tb.said.size();
+    osd_pick(OSD_SAVE, 1);
+    ASSERT_TRUE(until([&] { return tb.infos > infos; }, 20 * 840000L));
+    ASSERT_EQ(tb.infos, infos + 1);
+    ASSERT_EQ((uint32_t)tb.info, INFO_SAVE_REFUSED);
+    /* Long enough for Main to have looked at the slots several times. */
+    ASSERT_TRUE(count_to(counting, before + 60));
+    ASSERT_EQ(tb.ss.written, written);
+    ASSERT_EQ(tb.ss.word0(1), count);
+    ASSERT_EQ(tb.ss.word1(1), words);
+    ASSERT_TRUE(tb.ss.bytes(1, 0, tb_mainss::SLOT) == slot);
+    for (uint32_t n = 0; n < 4; n++)
+        ASSERT_TRUE(tb.ss.file(tb_mainss::name_of(SLEEPHELD, n)) == nullptr);
+    std::vector<long> c = counts_from(at);
+    for (size_t i = 1; i < c.size(); i++)
+        ASSERT_EQ(c[i], c[i - 1] + 1);
+    ASSERT_EQ(tb.said.find("FAILED", at), std::string::npos);
+    ASSERT_EQ(tb.said.find("?Savestate", at), std::string::npos);
+    ASSERT_FALSE(sixty_five_held());
+    ASSERT_EQ(tb.ss.outside, 0L);
+}
+
+/* The savestate hotkeys, sw/hps.c's: Win+F2 loads slot 2 as the OSD's
+ * Load state of it does, while the OSD's Savestate Slot names the empty
+ * slot 4, which the key leaves alone. Either Win key will do. */
+UTEST(mister, win_f2_loads_slot_2)
+{
+    ASSERT_TRUE(booted(utest_result));
+    size_t counting;
+    ASSERT_TRUE(sleepfile_runs(&counting));
+    long saved;
+    save_slot(utest_result, counting, 1, &saved);
+    if (*utest_result)
+        return;
+    ASSERT_GE(saved, 20L);
+    ASSERT_EQ(tb.ss.word1(3), 0u);
+
+    ASSERT_TRUE(count_to(counting, saved + 60));
+    osd_slot(3);
+    long before = last_count(counting);
+    size_t at = tb.said.size();
+    hotkey(1, {PS2_RIGHT_WIN});
+    resumes(utest_result, at, saved, before);
+    if (*utest_result)
+        return;
+    ASSERT_EQ(tb.infos, 0L);
+    ASSERT_EQ(dut->status & OSD_SLOT(3), OSD_SLOT(3));
+}
+
+/* Win+Alt+F3 saves to slot 3 as the OSD's Save state of it does, while the
+ * OSD's Savestate Slot names slot 4, and no other slot gets a file; the
+ * OSD's load of slot 3 then takes the program back to it. */
+UTEST(mister, win_alt_f3_saves_to_slot_3)
+{
+    ASSERT_TRUE(booted(utest_result));
+    size_t counting;
+    ASSERT_TRUE(sleepfile_runs(&counting));
+    long saved;
+    save_slot(utest_result, counting, 2, &saved, true);
+    if (*utest_result)
+        return;
+    ASSERT_GE(saved, 20L);
+    for (uint32_t n : {0u, 1u, 3u})
+    {
+        ASSERT_EQ(tb.ss.word1(n), 0u);
+        ASSERT_TRUE(tb.ss.file(tb_mainss::name_of(SLEEPFILE, n)) == nullptr);
+    }
+    ASSERT_EQ(tb.infos, 0L);
+
+    ASSERT_TRUE(count_to(counting, saved + 60));
+    long before = last_count(counting);
+    size_t at = tb.said.size();
+    osd_pick(OSD_LOAD, 2);
+    resumes(utest_result, at, saved, before);
+    ASSERT_EQ(tb.infos, 0L);
+}
+
+/* F1 alone and Alt+F1 reach a program that maps the keyboard into XRAM,
+ * as any key does. Win+F1 does not: the F1 is taken for a load of slot 1,
+ * empty for this ROM, so the popup says so, and the Win key alone reaches
+ * the program. */
+UTEST(mister, plain_f1_reaches_the_program)
+{
+    ASSERT_TRUE(booted(utest_result));
+    ASSERT_TRUE(load_rom(input_mapper()).ended);
+    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }, 20 * 840000L));
+
+    ps2_key(F_KEYS[0], true);
+    ASSERT_TRUE(until([] { return key_bit(0x3A); }));
+    ps2_key(F_KEYS[0], false);
+    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }));
+
+    ps2_key(PS2_LEFT_ALT, true);
+    ps2_key(F_KEYS[0], true);
+    ASSERT_TRUE(until([] { return key_bit(0x3A) && key_bit(0xE2); }));
+    ps2_key(F_KEYS[0], false);
+    ps2_key(PS2_LEFT_ALT, false);
+    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }));
+    ASSERT_EQ(tb.infos, 0L);
+
+    ps2_key(PS2_LEFT_WIN, true);
+    ASSERT_TRUE(until([] { return key_bit(0xE3); }));
+    ps2_key(F_KEYS[0], true);
+    ASSERT_TRUE(until([] { return tb.infos > 0; }, 20 * 840000L));
+    ASSERT_EQ((uint32_t)tb.info, INFO_SLOT_EMPTY);
+    ASSERT_FALSE(key_bit(0x3A));
+    ps2_key(PS2_LEFT_WIN, false);
+    ASSERT_TRUE(until([] { return !key_bit(0xE3); }));
+    ps2_key(F_KEYS[0], false);
+    cycles(840000);
+    ASSERT_TRUE(xram_at(AT_KEYS) & 1);
+    ASSERT_FALSE(key_bit(0x3A));
+    ASSERT_EQ(tb.infos, 1L);
+    ASSERT_FALSE(sixty_five_held());
 }
 
 UTEST_STATE();

@@ -6,8 +6,9 @@
  * The machine as a MiSTer core: wiring, its memory front end and SDRAM
  * controller, the loaders that take boot.rom and the OSD's ROMs from
  * hps_io, the host window of sw/bridge.h with hps_io's SD slot 0, where
- * Main mounts the ROM's .sav, the console's UART and mister_video. RP6502.sv gives it hps_io's ports, the PLL's clocks and
- * the board's pins.
+ * Main mounts the ROM's .sav, and the savestates' four slots in the DDR3,
+ * the console's UART and mister_video. RP6502.sv gives it hps_io's ports,
+ * the DDR3's port, the PLL's clocks and the board's pins.
  *
  * The SDRAM is the first chip select of a MiSTer SDRAM board, 32 MB: a
  * standard part with CKE tied high and DQMH and DQML on A12 and A11,
@@ -100,6 +101,24 @@ module mister_core
     input logic [15:0] sd_buff_dout,
     output logic [15:0] mister_core_sd_buff_din,
     input logic sd_buff_wr,
+
+    /* The savestates. ss_allow is hps_io's status_menumask bit 0, which
+     * greys the OSD's Save state and Load state until a Load ROM has had
+     * Main fill the slots; info_req's rise has Main show CONF_STR's I
+     * entry info. The DDR3 is sys_top's DDRAM port, an Avalon slave in
+     * clk_sys, a 64-bit word at each address, whose BE and BURSTCNT
+     * RP6502.sv ties: ddr_busy is its waitrequest and ddr_dout_ready its
+     * readdatavalid. */
+    output logic mister_core_ss_allow,
+    output logic mister_core_info_req,
+    output logic [7:0] mister_core_info,
+    output logic [28:0] mister_core_ddr_addr,
+    output logic [63:0] mister_core_ddr_din,
+    output logic mister_core_ddr_rd,
+    output logic mister_core_ddr_we,
+    input logic ddr_busy,
+    input logic [63:0] ddr_dout,
+    input logic ddr_dout_ready,
 
     input logic uart_rxd,
     output logic mister_core_uart_txd,
@@ -566,6 +585,107 @@ module mister_core
     end
     always_comb mister_core_sd_buff_din = sd_half ? sd_q_hi : sd_q_lo;
 
+    /* Window 5 is the savestates (README.md's Savestates): the OSD's
+     * requests, the DDR3's four slots and the OSD's popups.
+     *
+     * The OSD's Save state and Load state are R entries, status[3] and
+     * status[4], which Main raises and drops again at its next command, a
+     * pulse far shorter than the firmware's loop, so each rise is latched
+     * with the slot the OSD's Savestate Slot, status[2:1], picks then,
+     * until the firmware clears it. A Load ROM, whose start has Main fill
+     * the slots afresh, drops what is latched.
+     *
+     * The slots. Main mirrors SS_SLOT bytes at SS_BASE + n * SS_SLOT to the
+     * ROM's savestate file n (mister_version_pkg), and the firmware moves
+     * a 64-bit word at a time: ss_idx counts the words from SS_BASE, in
+     * the four slots and nowhere else, and steps on after each. A write of
+     * SS_HI writes {it, SS_LO} at ss_idx, and one of SS_CTL reads the word
+     * there into ss_rdata. One that comes while ss_act is high, the last
+     * still with the DDR3, is ignored. A request the DDR3 has is seen
+     * through, whatever resets meanwhile, since an Avalon master may not
+     * take one back. */
+    localparam int SS_AW = $clog2(SS_SLOT / 2);
+    localparam logic [28:0] SS_WORD = 29'(SS_BASE >> 3);
+    logic ss_sel;
+    always_comb ss_sel = host_stb && host_addr[18:16] == 3'd5;
+
+    logic [1:0] ss_osd_q, ss_save_slot, ss_load_slot;
+    logic ss_save, ss_load, ss_act, ss_rd_wait;
+    logic [SS_AW-1:0] ss_idx;
+    logic [31:0] ss_wlo;
+    logic [63:0] ss_rdata;
+    initial begin
+        {ss_osd_q, ss_save_slot, ss_load_slot} = '0;
+        {ss_save, ss_load, ss_act, ss_rd_wait} = '0;
+        ss_idx = '0;
+        ss_wlo = '0;
+        ss_rdata = '0;
+        {mister_core_ddr_rd, mister_core_ddr_we} = '0;
+        mister_core_ddr_addr = '0;
+        mister_core_ddr_din = '0;
+        mister_core_info_req = 1'b0;
+        mister_core_info = '0;
+    end
+    always_comb mister_core_ss_allow = slot_size != '0;
+
+    always_ff @(posedge clk_sys) begin
+        ss_osd_q <= status[4:3];
+        mister_core_info_req <= 1'b0;
+        if (ss_sel && host_we && host_addr[4:2] == 3'd0) begin
+            if (host_wdata[0])
+                ss_save <= 1'b0;
+            if (host_wdata[1])
+                ss_load <= 1'b0;
+        end
+        if (status[3] && !ss_osd_q[0]) begin
+            ss_save <= 1'b1;
+            ss_save_slot <= status[2:1];
+        end
+        if (status[4] && !ss_osd_q[1]) begin
+            ss_load <= 1'b1;
+            ss_load_slot <= status[2:1];
+        end
+        if (sl && !sl_q)
+            {ss_save, ss_load} <= '0;
+
+        if ((mister_core_ddr_rd || mister_core_ddr_we) && !ddr_busy) begin
+            {mister_core_ddr_rd, mister_core_ddr_we} <= '0;
+            if (mister_core_ddr_we)
+                ss_act <= 1'b0;
+        end
+        if (ss_rd_wait && ddr_dout_ready) begin
+            ss_rdata <= ddr_dout;
+            ss_rd_wait <= 1'b0;
+            ss_act <= 1'b0;
+        end
+        if (ss_sel && host_we)
+            case (host_addr[4:2])
+                3'd1: ss_idx <= host_wdata[SS_AW-1:0];
+                3'd2: ss_wlo <= host_wdata;
+                3'd3:
+                    if (!ss_act) begin
+                        mister_core_ddr_addr <= SS_WORD + 29'(ss_idx);
+                        mister_core_ddr_din <= {host_wdata, ss_wlo};
+                        mister_core_ddr_we <= 1'b1;
+                        ss_act <= 1'b1;
+                        ss_idx <= ss_idx + 1'd1;
+                    end
+                3'd4:
+                    if (!ss_act) begin
+                        mister_core_ddr_addr <= SS_WORD + 29'(ss_idx);
+                        mister_core_ddr_rd <= 1'b1;
+                        ss_rd_wait <= 1'b1;
+                        ss_act <= 1'b1;
+                        ss_idx <= ss_idx + 1'd1;
+                    end
+                3'd5: begin
+                    mister_core_info <= host_wdata[7:0];
+                    mister_core_info_req <= 1'b1;
+                end
+                default: ;
+            endcase
+    end
+
     logic host_buf;
     initial host_buf = 1'b0;
     always_ff @(posedge clk_sys)
@@ -610,6 +730,16 @@ module mister_core
                         3'd2: host_rdata <= sd_size[63:32];
                         3'd3: host_rdata <= mister_core_sd_lba;
                         3'd4: host_rdata <= {30'd0, sd_dropped, sd_busy};
+                        default: host_rdata <= '0;
+                    endcase
+                3'd5:
+                    case (host_addr[4:2])
+                        3'd0: host_rdata <= {24'd0, ss_load_slot, ss_save_slot,
+                            2'd0, ss_load, ss_save};
+                        3'd1: host_rdata <= 32'(ss_idx);
+                        3'd2: host_rdata <= ss_rdata[31:0];
+                        3'd3: host_rdata <= ss_rdata[63:32];
+                        3'd4: host_rdata <= {31'd0, ss_act};
                         default: host_rdata <= '0;
                     endcase
                 /* The register layout this bitstream shares with its

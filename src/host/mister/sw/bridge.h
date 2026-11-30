@@ -12,23 +12,35 @@
  * soft CPU's address is the SDRAM's; and the ROM slot, ROM_MAX bytes from
  * 0x00200000 to the end of the 32 MB, where the OSD's Load ROM (ioctl
  * index 1) lands. ROM_IMG is the slot in the staging store, mmio.h's STAGE,
- * at its bridge address. mister_core has the same two numbers.
+ * at its bridge address. mister_core has the same two numbers. In the 2 MB,
+ * past the soft CPU's memory, mmio.h's MEM_MAX, is the savestate blob,
+ * SST_BLOB_MAX bytes at SST_BLOB_BRIDGE, where sw/ss.c makes a save and
+ * checks a load, as the Pocket's sw/sleep.c does in its own window.
  *
  * The window is decoded by bits 18:16 of the address: 0 is the console's
  * UART, 1 what hps_io has from Main (the OSD, the clock, the keyboard, the
  * mouse and the joysticks), 2 the ROM slot, 3 the register layout version
- * (VER_REG in mmio.h), and 4 hps_io's SD slot 0, the running ROM's .sav. */
+ * (VER_REG in mmio.h), 4 hps_io's SD slot 0, the running ROM's .sav, and 5
+ * the savestates: the OSD's requests, their slots in the DDR3 and the
+ * OSD's popups. */
 
 #ifndef _HOST_MISTER_SW_BRIDGE_H_
 #define _HOST_MISTER_SW_BRIDGE_H_
 
 #include "host/fpga/sw/mmio.h"
+#include "mister_version.h"
 
 #include <stdint.h>
 
 #define ROM_BRIDGE 0x00200000u
 #define ROM_IMG (STAGE + ROM_BRIDGE)
 #define ROM_MAX 0x01E00000u
+/* The blob holds what a slot holds past its 8-byte header. */
+#define SST_BLOB_BRIDGE MEM_MAX
+#define SST_BLOB ((uint8_t *)(uintptr_t)(STAGE + SST_BLOB_BRIDGE))
+#define SST_BLOB_MAX (MISTER_SS_SLOT - 8u)
+_Static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= ROM_BRIDGE,
+               "the savestate blob ends before the ROM slot");
 
 /* The console's UART, 115200 baud 8N1 on the core's UART pins, with no
  * flow control. A write of UART_TX queues its low byte to send, and
@@ -134,5 +146,41 @@
 #define SD_BUF ((volatile uint32_t *)(uintptr_t)0x80044000u)
 #define SD_BLOCK 512u
 #define SD_BUF_SIZE 0x4000u
+
+/* The savestates (README.md's Savestates), sw/ss.c's alone.
+ *
+ * SS_REQ is what the OSD asked for: SS_REQ_SAVE from a pick of Save state
+ * and SS_REQ_LOAD from one of Load state, each held until the firmware
+ * writes it back to SS_REQ, and SS_REQ_SAVE_SLOT and SS_REQ_LOAD_SLOT the
+ * Savestate Slot, 0 to 3, at that pick. A Load ROM clears both, since
+ * Main fills the slots afresh at its start.
+ *
+ * The slots are SS_SLOT_WORDS 64-bit words each, back to back in the
+ * DDR3, which Main mirrors to the ROM's savestate files. SS_ADDR is a
+ * word's index from the first slot's start, and steps on after each word.
+ * A write of SS_HI writes {SS_HI, SS_LO} there, and one of SS_CTL,
+ * SS_CTL_READ, reads the word there into SS_LO and SS_HI, which read it
+ * back. SS_CTL reads SS_CTL_BUSY until the DDR3 has the write or has
+ * answered the read, and a write of SS_HI or SS_CTL meanwhile is ignored.
+ * A word is little-endian, its first byte the low byte of SS_LO.
+ *
+ * A write of SS_INFO has the OSD show CONF_STR's popup of that number. */
+#define SS_REQ (*(volatile uint32_t *)(uintptr_t)0x80050000u)
+#define SS_REQ_SAVE 0x1u
+#define SS_REQ_LOAD 0x2u
+#define SS_REQ_SAVE_SLOT(req) ((req) >> 4 & 3u)
+#define SS_REQ_LOAD_SLOT(req) ((req) >> 6 & 3u)
+#define SS_ADDR (*(volatile uint32_t *)(uintptr_t)0x80050004u)
+#define SS_LO (*(volatile uint32_t *)(uintptr_t)0x80050008u)
+#define SS_HI (*(volatile uint32_t *)(uintptr_t)0x8005000Cu)
+#define SS_CTL (*(volatile uint32_t *)(uintptr_t)0x80050010u)
+#define SS_CTL_READ 0x1u
+#define SS_CTL_BUSY 0x1u
+#define SS_INFO (*(volatile uint32_t *)(uintptr_t)0x80050014u)
+#define SS_INFO_SAVE_REFUSED 1u
+#define SS_INFO_SLOT_EMPTY 2u
+#define SS_INFO_LOAD_REFUSED 3u
+#define SS_SLOTS 4u
+#define SS_SLOT_WORDS (MISTER_SS_SLOT / 8u)
 
 #endif /* _HOST_MISTER_SW_BRIDGE_H_ */

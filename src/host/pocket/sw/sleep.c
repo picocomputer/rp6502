@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * The host's savestates are core/sys/sst.c's, made and loaded in the
- * blob window, SST_BLOB, with the machine held. The window is in the
+ * blob window, SST_BLOB, with the machine held, by the steps every FPGA
+ * host shares, host/fpga/sw/state.h. The window is in the
  * staging store, past the cache, so the host and the firmware see the
  * same bytes. The host reads a save once it is told ok. A load is the
  * host's blob at the start of the window, and its request. A wake is a
@@ -32,16 +33,10 @@
  */
 
 #include "sleep.h"
-#include "apf.h"
 #include "fs.h"
 #include "bridge.h"
-#include "host/fpga/sw/mmio.h"
+#include "host/fpga/sw/state.h"
 
-#include "core/api/std.h"
-#include "core/com/com.h"
-#include "core/str/str.h"
-#include "core/sys/debug_log.h"
-#include "core/sys/event.h"
 #include "core/sys/sst.h"
 #include "core/sys/sys.h"
 #include "pocket_version.h"
@@ -52,35 +47,17 @@ bool sleep_waking(void)
     return SST_CTL & (SST_BLOB_SEEN | SST_LOAD_REQ);
 }
 
-/* The machine stops on a clock its audio is quiet, and stays stopped
- * until it is let go. */
-static void sleep_hold(void)
-{
-    MACH_HOLD = MACH_HOLD_ON;
-    while (!(MACH_HOLD & MACH_HELD))
-        ;
-}
-
 static void sleep_save(void)
 {
-    if (std_sst_refused())
-    {
-        SST_CTL = SST_SAVE_ERR;
-        return;
-    }
-    sleep_hold();
-    const char *why = sst_save(SST_BLOB, POCKET_SST_BYTES, 0);
-    MACH_HOLD = 0;
-    if (why)
-        RP6502_LOG(sst, ERROR, "save: %s", why);
-    SST_CTL = why ? SST_SAVE_ERR : SST_SAVE_OK;
+    SST_CTL = state_save(SST_BLOB, POCKET_SST_BYTES) ? SST_SAVE_ERR
+                                                     : SST_SAVE_OK;
 }
 
 /* The live input is taken again after a load, because the KEYB and GPAD
  * rows put back what was held at the save, or their resets release it, and
- * apf.c sends only what changes. A load that fails partway has already
- * reset the machine, which leaves it stopped until the host sends the next
- * ROM. */
+ * apf.c sends only what changes (state_loaded). A load that fails partway
+ * has already reset the machine, which leaves it stopped until the host
+ * sends the next ROM. */
 void sleep_load(void)
 {
     /* The host serves no file command while its load request is
@@ -92,7 +69,7 @@ void sleep_load(void)
     SST_CTL = why ? SST_LOAD_ERR : SST_LOAD_OK;
     if (!why)
     {
-        sleep_hold();
+        state_hold();
         /* The ROM slot holds the ROM of the state, which the host loaded
          * with it, and a wake's firmware has recorded none yet: the
          * NODRIVE row refuses a state of another ROM, and the SAVE row
@@ -100,18 +77,9 @@ void sleep_load(void)
         fs_rom_record();
         why = sst_load_checked(SST_BLOB, 0);
     }
-    if (why)
-    {
-        /* A refused load is a refused start, so it says why in one '?'
-         * line on the console, as a refused start does. */
-        com_clean_line();
-        com_printf(S(STR_ERR_SAVESTATE_REFUSED), why);
-    }
-    /* The loaded machine has the players it saved, so the controllers are
-     * told again, each port its player or none. */
-    event_state_loaded();
-    apf_refresh();
-    MACH_HOLD = 0;
+    /* A refused load is a refused start, so it says why in one '?' line
+     * on the console, as a refused start does. */
+    state_loaded(why);
 }
 
 bool sleep_task(void)
