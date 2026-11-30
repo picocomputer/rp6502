@@ -65,10 +65,12 @@ module emu
      * core/def/tz.def but Etc/UTC, which Main shows by status_menumask
      * bit n for region n, as the firmware sets it from the Region. Each
      * list has its default first, so a status of 0 is US and Etc/UTC.
-     * Main keeps them with the core's settings. J names the joysticks'
-     * buttons from bit 4, the RIA's gamepad less C, Z and Home, by the
-     * names Main maps a controller's by, the SNES's positions
-     * (joymapping.cpp, map_joystick). It is J and not J1, which would
+     * Main keeps them with the core's settings. P2 and on are the
+     * credits, CREDITS_CONF from mister_version_pkg, pages of text lines
+     * made from credits.txt. J names the joysticks' buttons from bit 4,
+     * the RIA's gamepad less C, Z and Home, by the names Main maps a
+     * controller's by, the SNES's positions (joymapping.cpp,
+     * map_joystick). It is J and not J1, which would
      * give the keyboard to joystick 0 (user_io.cpp, joy_force). */
     `include "build_id.v"
     localparam CONF_STR = {
@@ -82,6 +84,7 @@ module emu
         "P1,Settings;",
         "P1O[7:5],Keyboard,US,DK,DE,FR,PL-PROG,SE,US-INTL;",
         mister_version_pkg::TZ_CONF,
+        mister_version_pkg::CREDITS_CONF,
         "-;",
         "R[0],Reset;",
         "J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;",

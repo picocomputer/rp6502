@@ -131,8 +131,9 @@ Template_MiSTer, <https://github.com/MiSTer-devel/Template_MiSTer>, to
 | `rtl/*` | the machine's RTL, the soft CPU's hazard3 modules and the MiSTer glue, in one folder |
 | `rtl/wiring.sdc` | `src/core/sys/wiring.sdc`, the machine's multicycles |
 | `files.qip` | generated: the RTL and includes in `rtl/`, then `rtl/wiring.sdc`, `RP6502.sdc` and `RP6502.sv`; the PLL comes in through `sys.qip` |
-| `releases/RP6502_<date>.rbf`, `releases/boot.rom`, `releases/credits.txt` | the package step |
-| `README.md`, `clean.bat`, `.gitignore` | the package step, from `release/branch/`, for the branch `mister` |
+| `releases/RP6502_<date>.rbf`, `releases/boot.rom` | the package step |
+| `README.md`, `clean.bat`, `.gitignore`, `LICENSE.GPL-3.0-or-later`, `LICENSE.GCC-exception-3.1`, `COPYING.picolibc` | the package step, from `release/branch/`, for the branch `mister` |
+| `LICENSE.BSD-3-Clause`, `LICENSE.Apache-2.0`, `LICENSE.LicenseRef-FatFs` | the package step, from the vendored sources `release/licenses.cmake` names |
 
 `RP6502.qsf` is Template.qsf with `TIMEQUEST_MULTICORNER_ANALYSIS ON`,
 and our assignments after it: synchronizer identification, no shift
@@ -158,7 +159,7 @@ are no MiSTer targets, and tests/rtl skips `sys_sdc_names`.
 | `mister_export` | writes the tree; `sdc_gate.py` checks its SDC |
 | `mister_elab` | analysis and elaboration of a copy of the tree, in `build/mister/elab`; seconds, worth running after every RTL edit |
 | `rbf` | the stock flow's steps, as `quartus_sh --flow compile RP6502` runs them, one by one in `build/mister/bitstream`, with the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
-| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf`, `games/RP6502/boot.rom` and `docs/RP6502/credits.txt`, zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/`, and the branch's files into the tree |
+| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf` and `games/RP6502/boot.rom`, zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/`, and the branch's files and license files into the tree |
 | `mister` (all) | the elaboration, `rbf` and `package` |
 
 The core is built with Quartus 17.0.2 Lite, as MiSTer's maintainers build
@@ -199,24 +200,32 @@ The gates read these, in `quartus/`:
 
 The branch `mister`, which has no history in common with the others,
 publishes the core: the exported tree, the latest release, and a MiSTer
-Downloader database that installs it. Users copy its drop-in, `downloader_rp6502.ini`, to their SD card.
+Downloader database that installs it, `picocomputer/rp6502`. Users copy
+its drop-in, `downloader_rp6502.ini`, to their SD card.
 `release/db.py` writes the database; its header says what it holds.
 
 `package` makes the export the branch's tree but for the database: it
-adds the files in `release/branch/`, the branch's `README.md`, and
+adds the files in `release/branch/`, the branch's `README.md`,
 Template_MiSTer's `clean.bat` and `.gitignore` (as `gitignore`, so it
-ignores nothing here), copied from the commit in `sys.pin`. The branch
-has no license files: `releases/credits.txt` holds the license of every
-part of the rbf and of `boot.rom`, and the branch's README links to it.
+ignores nothing here), copied from the commit in `sys.pin`, GCC
+13.2.0's `COPYING3` and `COPYING.RUNTIME` (as `LICENSE.GPL-3.0-or-later`,
+which is also the license of `sys/` as a whole, and
+`LICENSE.GCC-exception-3.1`), and picolibc 1.8.6's `COPYING.picolibc`,
+the toolchain's; and, from the vendored sources, the license files
+`release/licenses.cmake` names. The branch root has one
+`LICENSE.<SPDX id>` for each license of the rbf and of `boot.rom`, and
+picolibc's notices, and the branch's README lists each part with its
+SPDX id and its file.
 
 `credits.txt` is the core's credits: who made each part of the rbf and
-of `boot.rom`, and under what license. Each host keeps its own, as it
-lists its own drivers; this one is written by hand and changes with
-what the rbf and `boot.rom` are built from.
-`package` puts it in `docs/RP6502/`, where Main's *Help* item lists the
-core's documents, `.txt` ones shown with `less`, and in `releases/`,
-from which the official distribution would install it there too, as it
-installs `boot.rom` into `games/RP6502/`.
+of `boot.rom`, and the SPDX id of its license. Each host keeps its own,
+as it lists its own drivers; this one is written by hand and changes with
+what the rbf and `boot.rom` are built from. It is the OSD's text, a line
+for each line: `[Credits]` and `[Licenses]` start the pages, which
+`gen/version.py` makes `CREDITS_CONF` (The core, below), and the build
+fails for a line past the 27 columns Main shows after its leading space,
+a comma, semicolon, quote or backslash, or a page past the 15 lines above
+its Back.
 
 A release is two commits: the tree, then the database, whose files are
 fetched from the commit before it, by URLs that never change. After
@@ -234,8 +243,8 @@ makes one, once):
 
 The first commit is the export alone; `git rm` takes out whatever an
 older export had that this one does not. `releases/` holds only the
-latest release: its dated rbf, the `boot.rom` it runs with and
-`credits.txt`. An older rbf would not run with that `boot.rom`,
+latest release: its dated rbf and the `boot.rom` it runs with. An
+older rbf would not run with that `boot.rom`,
 so the older pairs live in the branch's history, one commit each, and
 `db.py` refuses a `releases/` with more than one dated rbf. `git
 rev-parse HEAD:sys` must then be the tree in `sys.pin`. Push the branch;
@@ -252,7 +261,8 @@ the database's files are fetched from it, so they go up together.
   'M', and the savestates' slots in the DDR3, `SS_BASE` and `SS_SLOT`.
   It makes `mister_version.h` for the firmware and
   `mister_version_pkg.sv` for the RTL, whose `SS_CONF` is CONF_STR's
-  `SS3E000000:80000`.
+  `SS3E000000:80000`, and whose `TZ_CONF` and `CREDITS_CONF` are its
+  time zone entries and its credits' pages (The core, below).
 - `machine.h`, `drivers.h`: the Pocket's driver list with `hps.c` in
   place of its APF. The one drive is
   `FAT_SAVE_DRIVER`, `SAVE:` (`src/osal/fat/save.h`), the last STD row,
@@ -509,8 +519,14 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   than `O[15:11]`'s 32, more regions than `O[10:8]`'s 8 or
   `status_menumask`'s 15 bits, a region whose zones are not together in
   `tz.def`, an entry past Main's 2047 bytes, or entries past its 10239
-  for the whole string. Reset (status bit 0),
-  `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`, the popups `I,Save state
+  for the whole string. Then `P2,Credits;` and `P3,Licenses;`, pages of
+  text lines (`P2-,<text>;`, which Main draws after a space and never
+  selects), `gen/version.py`'s `CREDITS_CONF` from `credits.txt`
+  (Releasing, above). Main scrolls a page only as its selection moves,
+  and these have none but Back, so each must fit the menu's 16 rows:
+  `menu.cpp` sets `OsdSetSize(16)` as the menu opens, writes a page's
+  lines in rows 0 to `OsdGetSize() - 2` and Back in the last. Reset
+  (status bit 0), `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`, the popups `I,Save state
   refused,Savestate slot empty,Load state refused;` and the build date.
   The savestate keys are the firmware's, not Main's (`sw/hps.c`):
   Win+F1 to F4, either Win key, loads slot 1 to 4 and Win+Alt+F1 to F4

@@ -2,12 +2,10 @@ Rumbledethumps' Picocomputer 6502
 https://picocomputer.github.io/
 
 Made with
-* Hazard3 RISC-V CPU by Luke Wren, Apache-2.0
-* W65C02S table from floooh/chips by Andre Weissflog, zlib
-* Analogue Pocket Framework by Analogue
-* Quartus IP by Altera
-* Pico scanvideo code by Raspberry Pi, BSD-3
+* Hazard3 by Luke Wren
+* Pocket framework by Analogue
 * FatFs by ChaN
-* picolibc and libgcc
+* picolibc by Keith Packard
+* libgcc by the GNU Project
 
-Licenses and notices are in credits.txt beside this file.
+Credits and licenses are in credits.txt beside this file.

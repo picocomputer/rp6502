@@ -151,11 +151,11 @@ rp6502_quartus_gates(NAME "MiSTer" DIR ${FIT_DIR}
     DEPENDS ${EXPORT_STAMP} ${ELAB_DIR}.stamp)
 add_custom_target(rbf DEPENDS ${FIT_DIR}/signoff.stamp)
 
-# The release: _Computer/RP6502_<date>.rbf, games/RP6502/boot.rom, the
-# firmware Main loads at core start, and docs/RP6502/credits.txt, the
-# core's Help, as a MiSTer's SD card holds them, zipped, and the same
-# three files in the tree's releases/, with the files the branch mister
-# publishes beside the project.
+# The release: _Computer/RP6502_<date>.rbf and games/RP6502/boot.rom, the
+# firmware Main loads at core start, as a MiSTer's SD card holds them,
+# zipped, and the same two files in the tree's releases/, with the files
+# the branch mister publishes beside the project, its license files among
+# them.
 # It runs after every export, which empties the tree.
 if(NOT SW_BIN_MISTER)
     message(STATUS "No RISC-V toolchain - no boot.rom, so no package or "
@@ -164,17 +164,23 @@ else()
     set(PACKAGE_STAMP ${CMAKE_BINARY_DIR}/package.stamp)
     set(MISTER_BRANCH ${CMAKE_CURRENT_LIST_DIR}/release/branch)
     file(GLOB BRANCH_FILES CONFIGURE_DEPENDS ${MISTER_BRANCH}/*)
+    include(${CMAKE_CURRENT_LIST_DIR}/release/licenses.cmake)
+    set(license_files)
+    set(pairs ${MISTER_LICENSES})
+    while(pairs)
+        list(POP_FRONT pairs name src)
+        list(APPEND license_files ${RP6502_ROOT}/${src})
+    endwhile()
     add_custom_command(OUTPUT ${PACKAGE_STAMP}
         COMMAND ${CMAKE_COMMAND} -DBUILD=${FIT_DIR} -DTREE=${E}
             -DROM=${SW_BIN_MISTER} -DPKG=${CMAKE_BINARY_DIR}/package
             -DZIP=${CMAKE_BINARY_DIR}/RP6502_MiSTer.zip
             -DBRANCH=${MISTER_BRANCH}
-            -DCREDITS=${CMAKE_CURRENT_LIST_DIR}/credits.txt
             -P ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMAND ${CMAKE_COMMAND} -E touch ${PACKAGE_STAMP}
         DEPENDS ${FIT_DIR}/signoff.stamp ${EXPORT_STAMP}
-            ${SW_BIN_MISTER} ${BRANCH_FILES}
-            ${CMAKE_CURRENT_LIST_DIR}/credits.txt
+            ${SW_BIN_MISTER} ${BRANCH_FILES} ${license_files}
+            ${CMAKE_CURRENT_LIST_DIR}/release/licenses.cmake
             ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMENT "Assembling the MiSTer release"
         VERBATIM)

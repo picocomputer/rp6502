@@ -55,7 +55,7 @@ C104 3
 #       global clock network.
 C105 1
 #
-# D101  sys/ 555, ours 33. Every finding but ours is a setting that the
+# D101  sys/ 554, ours 33. Every finding but ours is a setting that the
 #       HPS writes into sys_top over the clk_sys bus, read in another
 #       clock domain without a synchronizer, or one of ascal's own
 #       crossings:
@@ -86,11 +86,9 @@ C105 1
 #       (the timing, FB_BASE, FB_WIDTH, FB_HEIGHT, LFB_*, acx*, acy*,
 #       aflt_*, vol_att, scaler_flt, cfg, the OSD's, ascal|o_*).
 #
-#       The fit with the OSD's Settings page (f4470ebd) lists one more
-#       sys/ setting crossing than the fits before it; ours stayed at 33,
-#       as listed below. sys/'s count drifts by a few between fits.
+#       sys/'s count drifts by one or two between fits; ours stays at 33.
 #
-#       One of the 555, reset_req's, also lists run, ours, among its
+#       One of the 554, reset_req's, also lists run, ours, among its
 #       destinations, below.
 #
 #       Ours are 33:
@@ -115,7 +113,7 @@ C105 1
 #       asynchronously, and the machine takes its reset from mrst_n,
 #       which leaves reset on a clk_sys edge two clocks after run rises.
 #       A run that goes metastable can only move the reset by a clock.
-D101 588
+D101 587
 #
 # D102  sys/ 9, ours 2. Multi-bit crossings that are synchronized
 #       but may land misaligned:
