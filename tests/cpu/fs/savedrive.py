@@ -9,7 +9,8 @@ volume is Game.sav beside it, and what one run writes the next reads.
 no volume stops the start: the reason on stderr and exit code 1. What SAVE:
 does as a drive is tests/cpu/fs/test_save.c's. ctest gives savedrive no
 --save-file (NO_SAVE_FILE). savecp takes a savestate with a file open on
-SAVE: that is named in code page 850."""
+SAVE: that is named in code page 850. savetwo runs two emulators at once,
+each with a SAVE: of its own."""
 
 import shutil
 import subprocess
@@ -68,6 +69,28 @@ def quiet():
 def writer():
     p = Asm()
     common(p)
+    write_x(p)
+    exit0(p)
+    return p
+
+
+def fresh():
+    """Opens SAVE:/x to read, which an empty SAVE: refuses, then writes
+    it."""
+    p = Asm()
+    common(p)
+    p.push_str("SAVE:/x")
+    p.store(API_A, O_RDONLY)
+    p.say("open ")
+    p.call(OP_OPEN)
+    p.jsr_abs("result")
+    write_x(p)
+    exit0(p)
+    return p
+
+
+def write_x(p):
+    """Writes "hi" to SAVE:/x."""
     p.push_str("SAVE:/x")
     p.store(API_A, O_WRONLY | O_CREAT | O_TRUNC)
     p.call(OP_OPEN)
@@ -84,8 +107,6 @@ def writer():
     p.say("close ")
     p.call(OP_CLOSE)
     p.jsr_abs("result")
-    exit0(p)
-    return p
 
 
 def reader():
@@ -212,6 +233,33 @@ def test_savedrive():
         raise AssertionError("Bad.sav was written")
 
 
+def fresh_wrote(e):
+    """savefresh found no SAVE:/x, then wrote it. errno keeps the open's
+    error."""
+    e.cmd('wait "open FFFF "')
+    e.cmd('wait "write 0002 "')
+    e.cmd('wait "close 0000 "')
+    e.cmd('wait exit')
+    e.cmd('expect exit 0')
+
+
+def test_savetwo():
+    """A Python test's first emulator keeps SAVE: in the test's save.sav.
+    A second one started while the first runs gets save1.sav beside it,
+    deleted first: a .sav left there that is no volume would stop its
+    start. Each SAVE: starts empty."""
+    save = work_dir() / "save.sav"
+    save1 = work_dir() / "save1.sav"
+    save1.write_bytes(b"high score 1000\n")
+    with rp6502.Emu(rom("savefresh")) as first:
+        fresh_wrote(first)
+        with rp6502.Emu(rom("savefresh")) as second:
+            fresh_wrote(second)
+    for sav in (save, save1):
+        if b"hi" not in sav.read_bytes():
+            raise AssertionError(f"{sav.name} holds no save")
+
+
 SAVECP_SCRIPT = r"""
 # A savestate taken with a file open on SAVE: whose name is in code page 850
 # reopens it on load, though 437 is in force when it loads: FatFs has the
@@ -234,6 +282,7 @@ def test_savecp():
 
 
 ROMS = {"savequiet": quiet, "savewrite": writer, "saveread": reader,
-        "savecp": cp_reader}
-TESTS = {"savedrive": test_savedrive, "savecp": test_savecp}
+        "savecp": cp_reader, "savefresh": fresh}
+TESTS = {"savedrive": test_savedrive, "savecp": test_savecp,
+         "savetwo": test_savetwo}
 main(globals())

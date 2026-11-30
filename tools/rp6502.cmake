@@ -709,14 +709,11 @@ endfunction()
   ``RP6502_EMU``. A Python test may take options of its own; read them
   with ``rp6502.parse_args()`` from ``tools/rp6502.py``.
 
-  ``SAVE:`` starts empty on every run: ``save.sav`` is deleted before the
-  test starts, and every ROM the test runs shares it. It is made when a
-  ROM first writes to ``SAVE:`` and stays in the test's folder after the run, a
-  FAT disk image of what the test saved. While a ROM runs, its emulator
-  holds ``save.sav``, and a ROM that starts in another emulator then is
-  refused, so a Python test runs its emulators one at a time, or gives a
-  second one that runs at the same time a ``--save-file`` of its own in
-  ``Emu()``, which replaces the test's.
+  Every ROM the test runs keeps ``SAVE:`` in ``save.sav`` in the test's
+  folder. It starts empty on every run and stays after the run. When a
+  Python test starts an emulator while another is running, the new one
+  gets ``save1.sav``, the next ``save2.sav``, and so on, each starting
+  empty too.
 
   Two runs of the same test never overlap; the second waits for the first.
   Tests do not touch each other's folders. The test's output and exit code

@@ -1722,12 +1722,22 @@ class Emu:
     Every word of sys.argv[1:] is the emulator's until the test reads its
     own words with parse_args(). From then on, the emulator's
     words are the options that it lists, with their values, the words that
-    are not options, and the words after --."""
+    are not options, and the words after --.
 
-    # The option that rp6502_test() gives every test, which an Emu() of its
-    # own replaces: a second emulator running at the same time as the first
-    # needs a .sav of its own.
+    The emulator keeps SAVE: in the test's --save-file, save.sav. An
+    emulator started while another holds it gets its own file beside it,
+    save1.sav, then save2.sav, and so on, each deleted before the emulator
+    starts, so SAVE: starts empty. A --save-file in <args> replaces
+    either."""
+
+    # The option that rp6502_test() gives every test, which a --save-file
+    # given to Emu() replaces.
     _REPLACEABLE = {"save-file"}
+    # The .sav files that running emulators hold, from their Emu().
+    _held = set()
+    # How many emulators took a .sav beside the test's. Each one takes the
+    # next number, so no number goes to two emulators.
+    _beside = 0
 
     @staticmethod
     def _actions(parser):
@@ -1746,6 +1756,19 @@ class Emu:
     _roms = None
 
     def __init__(self, *args):
+        self._save = Emu._save_file(args)
+        if self._save in Emu._held:
+            # The test's .sav is held, so this emulator takes a new one
+            # beside it: save1.sav, then save2.sav, and so on, deleted first
+            # so SAVE: starts empty.
+            Emu._beside += 1
+            root, ext = os.path.splitext(self._save)
+            self._save = f"{root}{Emu._beside}{ext}"
+            try:
+                os.remove(self._save)
+            except FileNotFoundError:
+                pass
+            args = ("--save-file", self._save) + args
         cmd = Emu.command("--script", "-", *args)
         self.sym = Symbols(os.path.splitext(Emu._boots(cmd[1:]))[0] + ".sym")
         self._proc = subprocess.Popen(
@@ -1755,7 +1778,29 @@ class Emu:
             encoding="utf-8",
             errors="replace",
         )
-        self.cmd("reply")
+        if self._save:
+            Emu._held.add(self._save)
+        try:
+            self.cmd("reply")
+        except BaseException:
+            self._kill()
+            raise
+
+    @staticmethod
+    def _save_file(args):
+        """The .sav of the test, the value of the --save-file of
+        sys.argv[1:], when <args> has no --save-file of its own. None
+        otherwise."""
+        options = Emu._options()
+        if "save-file" in Emu._names(Emu._split(list(args))[0], options)[0]:
+            return None
+        words = Emu._split(sys.argv[1:])[0]
+        for i, word in enumerate(words):
+            if Emu._option(word, options) == "save-file":
+                if "=" in word:
+                    return word.split("=", 1)[1]
+                return words[i + 1] if i + 1 < len(words) else None
+        return None
 
     @staticmethod
     def command(*args) -> list:
@@ -1938,8 +1983,15 @@ class Emu:
         """Ends the script and waits for the emulator to exit. An exit code
         other than 0 raises ScriptError."""
         self._proc.communicate()
+        Emu._held.discard(self._save)
         if self._proc.returncode:
             raise ScriptError(f"the emulator exited with code {self._proc.returncode}")
+
+    def _kill(self):
+        """Kills the emulator and waits for it to exit."""
+        self._proc.kill()
+        self._proc.communicate()
+        Emu._held.discard(self._save)
 
     def __enter__(self):
         return self
@@ -1948,8 +2000,7 @@ class Emu:
         if kind is None:
             self.close()
         else:
-            self._proc.kill()
-            self._proc.communicate()
+            self._kill()
 
 
 def parse_args(parser) -> argparse.Namespace:

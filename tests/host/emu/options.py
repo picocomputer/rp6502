@@ -105,7 +105,7 @@ def test_options():
          "--frames is in Emu() and in the arguments of the test", "a repeat")
 
     # A --save-file in Emu() replaces the test's, in either form and
-    # shortened, for a second emulator running at the same time.
+    # shortened.
     for words in (("--save-file", "s"), ("--save-file=s",), ("--save", "s")):
         argv(*words, "--fr", "10", "a.rp6502")
         want(rp6502.Emu.command("--save-file", "t"),
