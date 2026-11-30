@@ -7,12 +7,12 @@
 #ifndef _HOST_MISTER_SW_WELCOME_H_
 #define _HOST_MISTER_SW_WELCOME_H_
 
-/* The title screen: drawn once when the firmware starts, with the cursor
- * hidden, and the cursor given back when the first program runs, since a
- * start does not reset the terminal. */
-void welcome_init(void);
+/* The title screen: drawn on the first pass of the main loop when no
+ * program has run and the slot holds no ROM, and cleared with a terminal
+ * reset when the first program runs. */
+void welcome_task(void);
 void welcome_run(void);
 
-#define WELCOME_DRIVER DRIVER(INIT(welcome_init) RUN(welcome_run))
+#define WELCOME_DRIVER DRIVER(TASK_PUMPED(welcome_task) RUN(welcome_run))
 
 #endif /* _HOST_MISTER_SW_WELCOME_H_ */

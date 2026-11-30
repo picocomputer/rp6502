@@ -727,7 +727,7 @@ static bool welcome_shown()
 /* The console's terminal as the firmware leaves it after its boot: the
  * title screen, its cursor hidden, so the frame that settles is the one
  * frame there is. */
-#define TERMINAL_CRC 0x63AA8CBDu
+#define TERMINAL_CRC 0xFDCCD972u
 
 static void check_terminal(int *utest_result, uint32_t crc)
 {
@@ -1029,9 +1029,9 @@ static bool said_by(const std::string &what, size_t from, int limit = 60)
  * replaced leaves nothing of its own there, but its session's end shows
  * the cursor, which blinks, 15 frames shown and 15 not, so that frame is
  * either; after the title screen alone the cursor is hidden. */
-#define ARGV_TERMINAL_CRC 0x59520487u
+#define ARGV_TERMINAL_CRC 0x8A88C556u
 #define ARGV_TERMINAL_BLINK_CRC 0x3108DC33u
-#define BIG_TERMINAL_CRC 0x4B526E4Au
+#define BIG_TERMINAL_CRC 0xD5343B85u
 
 static void check_crc(int *utest_result, const char *name, uint32_t crc,
                       uint32_t want, uint32_t blink)
@@ -1071,11 +1071,7 @@ UTEST(mister, a_rom_from_the_osd_runs)
     cycles(100000);
     osd_reset(false);
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
-    /* The reset starts the firmware again, so the title screen comes
-     * first, as at every start, and the ROM runs after it. */
-    size_t title = tb.said.find("Picocomputer 6502", from);
-    ASSERT_NE(title, std::string::npos);
-    ASSERT_LT(title, tb.said.find(ARGV_SAYS, from));
+    ASSERT_EQ(tb.said.find("Picocomputer 6502", from), std::string::npos);
 }
 
 /* A Load ROM while a program runs stops it at the download's start, as

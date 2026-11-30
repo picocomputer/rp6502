@@ -294,10 +294,11 @@ together.
   for a City past its list and Etc/UTC for a Region past the list, and
   the shared `host/fpga/sw/cfg.c` follows them as on the Pocket, a
   change at once. The start runs the ROM in the slot. `sw/welcome.c`,
-  a driver, draws the title screen when the firmware starts: the
-  machine's name in double size, its version, the docs' address and the
-  keys for the OSD and the savestates in a box, centered, the cursor
-  hidden, and gives the cursor back when the first program runs. A start
+  a driver, draws the title screen on a first boot, when the main loop's
+  first pass finds no program run and no ROM in the slot: the machine's
+  name in double size, its version, the docs' address and the keys for
+  the OSD and the savestates in a box, centered, the cursor hidden. The
+  first program then starts on a terminal reset with RIS. A start
   that is refused says why in one line on the console, as the shared
   start loop, `host/fpga/sw/fpga_main.c`, words it from
   `core/def/str_en.def`: `?ROM too large` for one past the slot's 30 MB, the loader's own reason for one that
