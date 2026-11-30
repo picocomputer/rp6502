@@ -274,7 +274,8 @@ static void pads(uint32_t joy, uint32_t sticks, uint32_t trig)
 }
 
 /* A player is no controller until Main has sent something for it, and is
- * one from then on, labelled as the SNES's positions are. */
+ * one from then on, of no type the core can know: Main has its buttons at
+ * the SNES's positions, whatever the controller's labels say. */
 UTEST(hps, a_joystick_is_a_player_once_it_is_heard)
 {
     start("US");
@@ -284,9 +285,9 @@ UTEST(hps, a_joystick_is_a_player_once_it_is_heard)
 
     pads(1u << 3, 0, 0); /* up */
     ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD],
-              0x80 | (GAMEPAD_TYPE_EASTERN << 4) | 0x01);
+              0x80 | (GAMEPAD_TYPE_UNKNOWN << 4) | 0x01);
     pads(0, 0, 0);
-    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD], 0x80 | (GAMEPAD_TYPE_EASTERN << 4));
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD], 0x80 | (GAMEPAD_TYPE_UNKNOWN << 4));
     for (int player = 1; player < 4; player++)
         ASSERT_EQ(gamepad_rec(player)[GAMEPAD_DPAD], 0);
 }

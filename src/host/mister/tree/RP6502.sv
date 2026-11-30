@@ -58,14 +58,16 @@ module emu
      * latches; d0 greys both until status_menumask bit 0, a Load ROM has
      * come. I is the popups the firmware raises through info. Status bit
      * 0 is the OSD's reset, and Main raises it while it loads a core's
-     * boot ROMs. Bits 14:5 are the Core Settings, which the firmware
-     * follows as they change: the Keyboard at 7:5, the Pocket's list, and
-     * the Time zone at 14:8, TZ_CONF from mister_version_pkg, every zone
-     * of core/def/tz.def by name in its order. Each list has its default
-     * first, so a status of 0 is US and Etc/UTC. Main keeps them with the
-     * core's settings. J names
-     * the joysticks' buttons from bit 4, the RIA's gamepad less C, Z and
-     * Home, by the names Main maps a controller's by, the SNES's positions
+     * boot ROMs. P1 is the Settings page, whose entries, at status bits
+     * 15:5, the firmware follows as they change: the Keyboard at 7:5, the
+     * Pocket's list, and the time zone, TZ_CONF from mister_version_pkg,
+     * a Region at 10:8 and a City at 15:11 for each region of
+     * core/def/tz.def but Etc/UTC, which Main shows by status_menumask
+     * bit n for region n, as the firmware sets it from the Region. Each
+     * list has its default first, so a status of 0 is US and Etc/UTC.
+     * Main keeps them with the core's settings. J names the joysticks'
+     * buttons from bit 4, the RIA's gamepad less C, Z and Home, by the
+     * names Main maps a controller's by, the SNES's positions
      * (joymapping.cpp, map_joystick). It is J and not J1, which would
      * give the keyboard to joystick 0 (user_io.cpp, joy_force). */
     `include "build_id.v"
@@ -77,8 +79,9 @@ module emu
         "d0R[3],Save state;",
         "d0R[4],Load state;",
         "-;",
-        "O[7:5],Keyboard,US,DK,DE,FR,PL-PROG,SE,US-INTL;",
-        mister_version_pkg::TZ_CONF, ";",
+        "P1,Settings;",
+        "P1O[7:5],Keyboard,US,DK,DE,FR,PL-PROG,SE,US-INTL;",
+        mister_version_pkg::TZ_CONF,
         "-;",
         "R[0],Reset;",
         "J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;",
@@ -120,7 +123,8 @@ module emu
     wire [5:0] sd_blk_cnt;
     wire [12:0] sd_buff_addr;
     wire [15:0] sd_buff_dout, sd_buff_din;
-    wire ss_allow, info_req;
+    wire [15:0] menumask;
+    wire info_req;
     wire [7:0] info;
     hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1), .F12KEYMOD(1)) hps_io (
         .clk_sys(clk_sys),
@@ -134,7 +138,7 @@ module emu
         .status(status),
         .status_in('0),
         .status_set(1'b0),
-        .status_menumask({15'd0, ss_allow}),
+        .status_menumask(menumask),
         .info_req(info_req),
         .info(info),
         .RTC(rtc),
@@ -274,7 +278,7 @@ module emu
         .sd_buff_dout(sd_buff_dout),
         .mister_core_sd_buff_din(sd_buff_din),
         .sd_buff_wr(sd_buff_wr),
-        .mister_core_ss_allow(ss_allow),
+        .mister_core_menumask(menumask),
         .mister_core_info_req(info_req),
         .mister_core_info(info),
         .mister_core_ddr_addr(DDRAM_ADDR),

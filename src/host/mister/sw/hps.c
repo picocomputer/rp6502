@@ -5,7 +5,8 @@
  */
 
 /* Main's keyboard, mouse and joysticks, as hps_io gives them to the core
- * and mister_core keeps them in the host window, sw/bridge.h. The keyboard
+ * and mister_core keeps them in the host window, sw/bridge.h, and what the
+ * core tells Main of its OSD, hps_io's status_menumask. The keyboard
  * and the mouse are USB devices to the HID drivers, each with a connection
  * written here as a descriptor would give it, so the layouts, dead keys and
  * key repeat are core/hid's. A joystick is no USB device: each of hps_io's
@@ -129,7 +130,9 @@ static void hps_mouse(uint32_t xy, uint32_t wb)
 
 /* A player from its registers, or no controller (an id of 0) until it has
  * sent something. Main maps every controller to the SNES's positions,
- * which CONF_STR's J names, so A is east and B south. */
+ * which CONF_STR's J names, so A is east and B south whatever the
+ * controller is; what its buttons say is Main's to know and not the
+ * core's, so its type is GAMEPAD_TYPE_UNKNOWN. */
 static void hps_pad(int player, const uint32_t *regs, gamepad_host_t *pad)
 {
     uint32_t j = regs[0], s = regs[1];
@@ -141,7 +144,7 @@ static void hps_pad(int player, const uint32_t *regs, gamepad_host_t *pad)
     if (!(hps_seen >> player & 1))
         return;
     pad->id = (uint64_t)player + 1;
-    pad->type = GAMEPAD_TYPE_EASTERN;
+    pad->type = GAMEPAD_TYPE_UNKNOWN;
     pad->sticks = hps_seen >> (4 + player) & 1;
     pad->dpad = (uint8_t)((j >> 3 & 0x01) | (j >> 1 & 0x02) |
                           (j << 1 & 0x04) | (j << 3 & 0x08));
@@ -166,6 +169,17 @@ static void hps_pads_tell(const uint32_t regs[JOY_PLAYERS][HPS_PAD_REGS])
     for (int player = 0; player < JOY_PLAYERS; player++)
         hps_pad(player, regs[player], &pads.pad[player]);
     event_gamepads(&pads);
+}
+
+/* The OSD shows the City of the Region picked: status_menumask bit n for
+ * region n, which its City's h<n> prefix names (gen/version.py), and none
+ * for Etc/UTC, region 0, which has no City, or for a Region past the
+ * list. Main reads the mask again while the OSD is open, so a change of
+ * Region changes the City shown at once. */
+static void hps_osd(void)
+{
+    uint32_t region = OSD_REGION(OSD_STATUS);
+    OSD_MASK = region && region < MISTER_TZ_REGIONS ? 1u << region : 0;
 }
 
 void hps_refresh(void)
@@ -196,4 +210,5 @@ void hps_task(void)
         regs[player][2] = JOY_TRIG(player);
     }
     hps_pads_tell(regs);
+    hps_osd();
 }

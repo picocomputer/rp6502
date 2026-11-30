@@ -55,12 +55,20 @@ _Static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= ROM_BRIDGE,
  * now. Bit 0 is the OSD's reset, which holds the soft CPU in reset, so
  * the firmware never sees it set. */
 #define OSD_STATUS (*(volatile const uint32_t *)(uintptr_t)0x80010000u)
-/* The OSD's Core Settings in OSD_STATUS, CONF_STR's O entries, each 0 by
- * default: OSD_KB is the Keyboard, a place in the list RP6502.sv gives
- * it, US first; OSD_TZ is the Time zone, a place in core/def/tz.def, as
- * gen/version.py lists them for the OSD, Etc/UTC first. */
+/* The OSD's Settings in OSD_STATUS, CONF_STR's O entries on its P1 page,
+ * each 0 by default: OSD_KB is the Keyboard, a place in the list
+ * RP6502.sv gives it, US first; OSD_REGION and OSD_CITY are the time
+ * zone, a region of core/def/tz.def, Etc/UTC first, and a place among
+ * its zones, as gen/version.py lists them for the OSD. */
 #define OSD_KB(s) ((s) >> 5 & 0x7u)
-#define OSD_TZ(s) ((s) >> MISTER_TZ_SHIFT & MISTER_TZ_MASK)
+#define OSD_REGION(s) ((s) >> MISTER_TZ_REGION_SHIFT & MISTER_TZ_REGION_MASK)
+#define OSD_CITY(s) ((s) >> MISTER_TZ_CITY_SHIFT & MISTER_TZ_CITY_MASK)
+
+/* OSD_MASK is bits 15:1 of hps_io's status_menumask, which Main reads
+ * again while the OSD is open, and whose bit n shows CONF_STR's entries
+ * with an h<n> prefix and hides those with H<n>. A write sets them from
+ * bits 15:1 of the word; bit 0 is the core's own, a Load ROM has come. */
+#define OSD_MASK (*(volatile uint32_t *)(uintptr_t)0x80010024u)
 
 /* The first RTC that Main sends after the core loads, held: the local
  * time in BCD, MSM6242B's layout as hps_io's RTC output has it.

@@ -21,17 +21,25 @@
 # mister_core reaches no DDR3 outside them, and the firmware's savestate,
 # with the slot's 8-byte header, must fit in one, which its save checks.
 #
-# TZ_CONF is the OSD's Time zone, a CONF_STR O entry at status bits
-# TZ_BITS listing core/def/tz.def's zones by name in its order, so the
-# value Main keeps is the zone's place there, the number the firmware
-# gives tim_tz_string. Etc/UTC is first, so a status of 0 is UTC. Main
+# TZ_CONF is the OSD's time zone, CONF_STR entries on the Settings page,
+# P1, from core/def/tz.def: a Region, O at TZ_REGION_BITS, whose first
+# value is Etc/UTC, the list's first zone, on its own, and then each
+# region the rest of the zones name before their first slash, in the order
+# they first come; and a City for each of those regions, O at the shared
+# TZ_CITY_BITS, listing its zones by what follows that slash (the whole
+# name when there is none) in their order. Region n's City is h<n>: Main
+# shows it only while status_menumask bit n is set, which sw/hps.c sets
+# from the Region, so the OSD shows the one City of the region picked. A
+# status of 0 is Etc/UTC. The firmware takes the zone from the two, a
+# region's zones in a run in tz.def, its first when the City is past its
+# list, as Main shows such a value, and Etc/UTC when the Region is. Main
 # holds an entry to 2048 bytes (user_io_get_confstr's buffer) and the
-# whole string to 10240 (cfgstr), and an O entry to 9 bits
-# (user_io_status_bits); a value past its list Main shows as the first.
-# The OSD's line is 28 columns, and menu.cpp shows a value whole and cuts
-# the entry's label to make room, so a name of TZ_NAME_MAX, which leaves
-# the label its first column and a colon, shows whole.
-
+# whole string to 10240 (cfgstr), an O entry to 9 bits
+# (user_io_status_bits), and status_menumask to 16 bits (hps_io's
+# UIO_GET_OSDMASK). Bit 0 of it is the savestates', so the regions' bits
+# are 1 to 15. The OSD's line is 28 columns, and menu.cpp shows a value
+# whole and cuts the entry's label to make room, so a name of TZ_NAME_MAX,
+# which leaves the label its first column and a colon, shows whole.
 
 import re
 
@@ -40,40 +48,92 @@ import build
 fpga = build.load_module(build.ROOT / "src/host/fpga/gen/version.py",
                          "fpga_version")
 
-HOST_VERSION = 5
+HOST_VERSION = 6
 REG_VERSION = fpga.reg_version(fpga.MISTER, HOST_VERSION)
 SS_BASE = 0x3E000000
 SS_SLOT = 0x80000
 SS_CONF = f"SS{SS_BASE:08X}:{SS_SLOT:X}"
 
 TZ_DEF = "src/core/def/tz.def"
-TZ_BITS = (14, 8)
+TZ_PAGE = "P1"
+TZ_REGION_BITS = (10, 8)
+TZ_CITY_BITS = (15, 11)
 TZ_ENTRY_MAX = 2048
+TZ_CONF_MAX = 10240
+TZ_MASK_BITS = 16
 TZ_NAME_MAX = 26
 
 
-def tz_names():
+def bits_fit(bits, n, what):
+    hi, lo = bits
+    if hi - lo > 8:
+        raise SystemExit(f"version.py: status[{hi}:{lo}] is wider than "
+                         f"Main's 9 bits for an O entry")
+    if n > 1 << (hi - lo + 1):
+        raise SystemExit(f"version.py: {n} {what} do not fit "
+                         f"status[{hi}:{lo}]")
+
+
+def conf_name(n):
+    if re.search(r'[,;"]', n):
+        raise SystemExit(f"version.py: {n!r} cannot be a CONF_STR value")
+    if len(n) > TZ_NAME_MAX:
+        raise SystemExit(f"version.py: {n!r} is longer than the OSD "
+                         f"shows whole, {TZ_NAME_MAX}")
+    return n
+
+
+def tz_regions():
+    """[(region's name, its first zone's place in tz.def, its cities)],
+    Etc/UTC first with no cities."""
     text = (build.ROOT / TZ_DEF).read_text(encoding="utf-8")
     names = re.findall(r'^X\("([^"]+)",\s*"[^"]*"\)', text, re.M)
     if not names or names[0] != "Etc/UTC":
         raise SystemExit(f"version.py: {TZ_DEF} must list Etc/UTC first")
-    for n in names:
-        if re.search(r'[,;"]', n):
-            raise SystemExit(f"version.py: {n!r} cannot be a CONF_STR value")
-        if len(n) > TZ_NAME_MAX:
-            raise SystemExit(f"version.py: {n!r} is longer than the OSD "
-                             f"shows whole, {TZ_NAME_MAX}")
-    hi, lo = TZ_BITS
-    if len(names) > 1 << (hi - lo + 1):
-        raise SystemExit(f"version.py: {len(names)} zones do not fit "
-                         f"status[{hi}:{lo}]")
-    return names
+    regions = [(conf_name(names[0]), 0, [])]
+    for i, n in enumerate(names[1:], 1):
+        region, _, city = n.partition("/")
+        if not city:
+            city = n
+        if regions[-1][0] != region:
+            if any(r[0] == region for r in regions):
+                raise SystemExit(f"version.py: {TZ_DEF} must list "
+                                 f"{region}'s zones together")
+            regions.append((conf_name(region), i, []))
+        regions[-1][2].append(conf_name(city))
+    bits_fit(TZ_REGION_BITS, len(regions), "regions")
+    for _, _, cities in regions:
+        bits_fit(TZ_CITY_BITS, len(cities), "cities")
+    if len(regions) > TZ_MASK_BITS:
+        raise SystemExit(f"version.py: {len(regions) - 1} regions do not "
+                         f"fit status_menumask bits 1 to "
+                         f"{TZ_MASK_BITS - 1}")
+    return regions
 
 
-TZ_CONF = f"O[{TZ_BITS[0]}:{TZ_BITS[1]}],Time zone," + ",".join(tz_names())
-if len(TZ_CONF) >= TZ_ENTRY_MAX:
-    raise SystemExit(f"version.py: the Time zone entry is {len(TZ_CONF)} "
-                     f"bytes, and Main holds {TZ_ENTRY_MAX - 1}")
+def o_bits(bits):
+    return f"O[{bits[0]}:{bits[1]}]"
+
+
+def hd_bit(n):
+    """Main's name of status_menumask bit n in an H or h prefix."""
+    return "0123456789ABCDEFGHIJKLMNOPQRSTUV"[n]
+
+
+TZ_REGIONS = tz_regions()
+TZ_ENTRIES = [f"{TZ_PAGE}{o_bits(TZ_REGION_BITS)},Region,"
+              + ",".join(r[0] for r in TZ_REGIONS)]
+TZ_ENTRIES += [f"h{hd_bit(n)}{TZ_PAGE}{o_bits(TZ_CITY_BITS)},City,"
+               + ",".join(r[2]) for n, r in enumerate(TZ_REGIONS) if r[2]]
+for e in TZ_ENTRIES:
+    if len(e) >= TZ_ENTRY_MAX:
+        raise SystemExit(f"version.py: {e[:40]}... is {len(e)} bytes, and "
+                         f"Main holds {TZ_ENTRY_MAX - 1} an entry")
+TZ_CONF = "".join(e + ";" for e in TZ_ENTRIES)
+if len(TZ_CONF) >= TZ_CONF_MAX:
+    raise SystemExit(f"version.py: the time zone's entries are "
+                     f"{len(TZ_CONF)} bytes, and Main holds "
+                     f"{TZ_CONF_MAX - 1} the whole CONF_STR")
 
 NOTE = "Generated by src/host/mister/gen/version.py -- do not edit.\n"
 
@@ -84,10 +144,16 @@ def emit_h(path):
         f.write(f"#define MISTER_REG_VERSION {REG_VERSION:#x}\n")
         f.write(f"#define MISTER_SS_BASE {SS_BASE:#x}u\n")
         f.write(f"#define MISTER_SS_SLOT {SS_SLOT:#x}u\n")
-        f.write(f"#define MISTER_TZ_SHIFT {TZ_BITS[1]}\n")
-        f.write(f"#define MISTER_TZ_MASK "
-                f"{(1 << (TZ_BITS[0] - TZ_BITS[1] + 1)) - 1:#x}u\n")
-
+        for name, bits in (("REGION", TZ_REGION_BITS), ("CITY", TZ_CITY_BITS)):
+            f.write(f"#define MISTER_TZ_{name}_SHIFT {bits[1]}\n")
+            f.write(f"#define MISTER_TZ_{name}_MASK "
+                    f"{(1 << (bits[0] - bits[1] + 1)) - 1:#x}u\n")
+        f.write(f"#define MISTER_TZ_REGIONS {len(TZ_REGIONS)}\n")
+        f.write("#define MISTER_TZ_FIRSTS {"
+                + ", ".join(str(r[1]) for r in TZ_REGIONS) + "}\n")
+        f.write("#define MISTER_TZ_CITIES {"
+                + ", ".join(str(max(len(r[2]), 1)) for r in TZ_REGIONS)
+                + "}\n")
 
 def emit_sv(path):
     with build.open_text(path) as f:
@@ -100,11 +166,13 @@ def emit_sv(path):
         f.write(f"localparam logic [31:0] SS_BASE = 32'h{SS_BASE:08X};\n")
         f.write(f"localparam logic [31:0] SS_SLOT = 32'h{SS_SLOT:08X};\n")
         f.write(f"localparam SS_CONF = \"{SS_CONF}\";\n")
-        # A literal a zone, as CONF_STRs are written, so no one string
+        # A literal a value, as CONF_STRs are written, so no one string
         # nears what a Verilog tool need hold.
-        fields = TZ_CONF.split(",")
-        head = ",".join(fields[:2]) + ","
-        parts = [head] + [z + "," for z in fields[2:-1]] + [fields[-1]]
+        parts = []
+        for e in TZ_ENTRIES:
+            fields = e.split(",")
+            parts += [",".join(fields[:2]) + ","]
+            parts += [v + "," for v in fields[2:-1]] + [fields[-1] + ";"]
         f.write("localparam TZ_CONF = {\n")
         f.write(",\n".join(f"    \"{x}\"" for x in parts))
         f.write("\n};\n")

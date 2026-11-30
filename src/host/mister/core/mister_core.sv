@@ -105,14 +105,16 @@ module mister_core
     output logic [15:0] mister_core_sd_buff_din,
     input logic sd_buff_wr,
 
-    /* The savestates. ss_allow is hps_io's status_menumask bit 0, which
-     * greys the OSD's Save state and Load state until a Load ROM has had
-     * Main fill the slots; info_req's rise has Main show CONF_STR's I
+    /* hps_io's status_menumask, which Main reads again while the OSD is
+     * open: bit 0, which greys the OSD's Save state and Load state until
+     * a Load ROM has had Main fill the slots, and bits 15:1, OSD_MASK as
+     * the firmware wrote it, which shows a region's City (sw/hps.c). */
+    output logic [15:0] mister_core_menumask,
+    /* The savestates. info_req's rise has Main show CONF_STR's I
      * entry info. The DDR3 is sys_top's DDRAM port, an Avalon slave in
      * clk_sys, a 64-bit word at each address, whose BE and BURSTCNT
      * RP6502.sv ties: ddr_busy is its waitrequest and ddr_dout_ready its
      * readdatavalid. */
-    output logic mister_core_ss_allow,
     output logic mister_core_info_req,
     output logic [7:0] mister_core_info,
     output logic [28:0] mister_core_ddr_addr,
@@ -487,9 +489,20 @@ module mister_core
 
     /* Window 1 is what hps_io has from Main: below 0x40 the OSD, the
      * clock, the keyboard and the mouse, and from 0x40 a player's three
-     * registers in each 16 bytes. */
+     * registers in each 16 bytes; and OSD_MASK, what the core tells
+     * Main of its OSD. */
     always_comb key_take = host_stb && !host_we && host_addr[18:16] == 3'd1
         && host_addr[6:2] == 5'd4;
+
+    /* OSD_MASK, at 0x24 in window 1, the firmware's bits 15:1 of
+     * status_menumask, kept across a reset of the soft CPU, which writes
+     * them again as it runs. */
+    logic [15:1] osd_mask;
+    initial osd_mask = '0;
+    always_ff @(posedge clk_sys)
+        if (host_stb && host_we && host_addr[18:16] == 3'd1
+                && host_addr[6:2] == 5'd9)
+            osd_mask <= host_wdata[15:1];
 
     /* Window 4 is SAVE:'s .sav, hps_io's SD slot 0: below 0x4000 its
      * registers, and from 0x4000 the 16 KiB buffer of a request.
@@ -639,7 +652,7 @@ module mister_core
         mister_core_info_req = 1'b0;
         mister_core_info = '0;
     end
-    always_comb mister_core_ss_allow = slot_size != '0;
+    always_comb mister_core_menumask = {osd_mask, slot_size != '0};
 
     always_ff @(posedge clk_sys) begin
         ss_osd_q <= status[4:3];

@@ -43,7 +43,7 @@ module tb_mister (
     input logic uart_rxd,
     output logic tb_mister_uart_txd,
 
-    output logic tb_mister_ss_allow,
+    output logic [15:0] tb_mister_menumask,
     output logic tb_mister_info_req,
     output logic [7:0] tb_mister_info,
     output logic [28:0] tb_mister_ddr_addr,
@@ -143,7 +143,7 @@ module tb_mister (
         .sd_buff_dout(sd_buff_dout),
         .mister_core_sd_buff_din(sd_buff_din),
         .sd_buff_wr(sd_buff_wr),
-        .mister_core_ss_allow(tb_mister_ss_allow),
+        .mister_core_menumask(tb_mister_menumask),
         .mister_core_info_req(tb_mister_info_req),
         .mister_core_info(tb_mister_info),
         .mister_core_ddr_addr(tb_mister_ddr_addr),

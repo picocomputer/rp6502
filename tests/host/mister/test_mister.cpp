@@ -1219,12 +1219,12 @@ UTEST(mister, hps_io_input_reaches_xram)
     ASSERT_TRUE(until([] {
         return xram_at(AT_PADS + 2) == 0x01 && xram_at(AT_PADS + 12) == 0x02;
     }));
-    ASSERT_EQ(xram_at(AT_PADS), 0x80u | 0x20u | 0x02u); /* eastern, down */
+    ASSERT_EQ(xram_at(AT_PADS), 0x80u | 0x02u); /* of no type, down */
     ASSERT_EQ((int8_t)xram_at(AT_PADS + 4), 127);
     ASSERT_EQ((int8_t)xram_at(AT_PADS + 5), -127);
     ASSERT_EQ(xram_at(AT_PADS + 8), 0xC0);
     ASSERT_EQ(xram_at(AT_PADS + 9), 0x40);
-    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u | 0x20u);
+    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
     ASSERT_EQ(xram_at(AT_PADS + 12), 0x02);
     for (int i = 0; i < 10; i++)
         ASSERT_EQ(xram_at((uint16_t)(AT_PADS + 20 + i)), 0);
@@ -1236,21 +1236,24 @@ UTEST(mister, hps_io_input_reaches_xram)
     ASSERT_TRUE(until([] {
         return xram_at(AT_PADS + 2) == 0 && xram_at(AT_PADS + 12) == 0;
     }));
-    ASSERT_EQ(xram_at(AT_PADS), 0x80u | 0x20u);
-    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u | 0x20u);
+    ASSERT_EQ(xram_at(AT_PADS), 0x80u);
+    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
 }
 
-/* The OSD's Core Settings, status bits 14:5 as RP6502.sv's CONF_STR has
- * them, each 0 by default: the Keyboard's place in its list, US first,
- * then the Time zone's place in core/def/tz.def, Etc/UTC first. A change
- * takes effect at once, with no reset, as the Pocket's interact menu's
- * does. */
-#define OSD_SETTINGS (0x3FFu << 5)
+/* The OSD's Settings, status bits 15:5 as RP6502.sv's CONF_STR has them,
+ * each 0 by default: the Keyboard's place in its list, US first, then the
+ * time zone, a Region of core/def/tz.def, Etc/UTC first and then each
+ * name before a slash in the order it first comes, and a City, the
+ * zone's place among its region's. A change takes effect at once, with
+ * no reset, as the Pocket's interact menu's does. */
+#define OSD_SETTINGS (0x7FFu << 5)
 #define OSD_KB(n) ((uint32_t)(n) << 5)
 #define OSD_KB_DE OSD_KB(2)
-#define OSD_TZ(n) ((uint32_t)(n) << 8)
+#define OSD_REGION(n) ((uint32_t)(n) << 8)
+#define OSD_CITY(n) ((uint32_t)(n) << 11)
+#define OSD_REGIONS 7
 
-/* The Time zone the OSD lists by name. */
+/* The Region and City the OSD lists a zone by. */
 static uint32_t osd_tz(const char *name)
 {
     static const char *const zones[] = {
@@ -1258,9 +1261,21 @@ static uint32_t osd_tz(const char *name)
 #include "core/def/tz.def"
 #undef X
     };
-    for (uint32_t i = 0; i < sizeof zones / sizeof zones[0]; i++)
-        if (!strcmp(zones[i], name))
-            return OSD_TZ(i);
+    std::vector<std::string> regions = {zones[0]};
+    uint32_t city = 0;
+    for (size_t i = 1; i < sizeof zones / sizeof zones[0]; i++)
+    {
+        std::string z = zones[i];
+        std::string region = z.substr(0, z.find('/'));
+        if (region != regions.back())
+        {
+            regions.push_back(region);
+            city = 0;
+        }
+        if (z == name)
+            return OSD_REGION(regions.size() - 1) | OSD_CITY(city);
+        city++;
+    }
     return ~0u;
 }
 
@@ -1353,7 +1368,8 @@ static const MainClock SUMMER_CLOCK = {0x04123456u, 0x40062607u,
 UTEST(mister, the_osd_time_zone_sets_the_clock)
 {
     uint32_t la = osd_tz("America/Los_Angeles");
-    ASSERT_NE(la, ~0u);
+    ASSERT_EQ(la, OSD_REGION(2) | OSD_CITY(9));
+    ASSERT_EQ(osd_tz("Asia/Bangkok"), OSD_REGION(3));
     ASSERT_TRUE(booted(utest_result));
     ASSERT_TRUE(load_rom(time_teller()).ended);
     ASSERT_TRUE(until([] { return xram_time() - RTC_LOCAL <= 600u; },
@@ -1363,7 +1379,16 @@ UTEST(mister, the_osd_time_zone_sets_the_clock)
     ASSERT_TRUE(time_near(t0 + 8u * 3600u));
     osd_settings(osd_tz("Asia/Kathmandu"));
     ASSERT_TRUE(time_near(t0 - (5u * 3600u + 45u * 60u)));
-    osd_settings(0);
+    /* A City past its region's list, which Main shows as the region's
+     * first, is that first, Asia/Bangkok; a Region past the list is
+     * Etc/UTC, as is Etc/UTC's whatever the City. */
+    osd_settings(OSD_REGION(3) | OSD_CITY(31));
+    ASSERT_TRUE(time_near(t0 - 7u * 3600u));
+    osd_settings(OSD_REGION(OSD_REGIONS) | OSD_CITY(9));
+    ASSERT_TRUE(time_near(t0));
+    osd_settings(la);
+    ASSERT_TRUE(time_near(t0 + 8u * 3600u));
+    osd_settings(OSD_CITY(9));
     ASSERT_TRUE(time_near(t0));
 
     ASSERT_TRUE(booted(utest_result, SUMMER_CLOCK));
@@ -1375,6 +1400,31 @@ UTEST(mister, the_osd_time_zone_sets_the_clock)
     ASSERT_TRUE(time_near(t0 + 7u * 3600u));
     osd_settings(0);
     ASSERT_TRUE(time_near(t0));
+}
+
+/* The OSD shows the one City of the Region picked: the firmware sets
+ * status_menumask bit n for region n, which Main reads again while the
+ * OSD is open, and none for Etc/UTC or a Region past the list. Bit 0 is
+ * the savestates', which the firmware leaves be. */
+UTEST(mister, the_osd_shows_the_cities_of_the_region)
+{
+    ASSERT_TRUE(booted(utest_result));
+    ASSERT_TRUE(until([] { return (dut->tb_mister_menumask & ~1u) == 0; }));
+    for (uint32_t region = 1; region <= OSD_REGIONS; region++)
+    {
+        uint32_t want = region < OSD_REGIONS ? 1u << region : 0;
+        osd_settings(OSD_REGION(region) | OSD_CITY(region));
+        ASSERT_TRUE(until([want] {
+            return (dut->tb_mister_menumask & ~1u) == want;
+        }));
+    }
+    osd_settings(OSD_REGION(2));
+    ASSERT_TRUE(until([] { return (dut->tb_mister_menumask & ~1u) == 4u; }));
+    ASSERT_FALSE(dut->tb_mister_menumask & 1);
+    ASSERT_TRUE(load_rom(time_teller()).ended);
+    ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 5u; }));
+    osd_settings(0);
+    ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 1u; }));
 }
 
 /* A Main that sends UTC on the TIMESTAMP, which is then neither the RTC's
@@ -1775,10 +1825,10 @@ static void resumes(int *utest_result, size_t at, long saved, long before)
 UTEST(mister, a_save_then_load_round_trips_a_running_program)
 {
     ASSERT_TRUE(booted(utest_result));
-    ASSERT_FALSE(dut->tb_mister_ss_allow);
+    ASSERT_FALSE(dut->tb_mister_menumask & 1);
     size_t counting;
     ASSERT_TRUE(sleepfile_runs(&counting));
-    ASSERT_TRUE(dut->tb_mister_ss_allow);
+    ASSERT_TRUE(dut->tb_mister_menumask & 1);
     long saved;
     save_slot(utest_result, counting, 0, &saved);
     if (*utest_result)
@@ -1937,7 +1987,7 @@ UTEST(mister, a_save_with_a_file_open_for_writing_is_refused)
     ASSERT_TRUE(booted(utest_result));
     size_t counting;
     ASSERT_TRUE(sleepfile_runs(&counting, SLEEPHELD_ROM, SLEEPHELD));
-    ASSERT_TRUE(dut->tb_mister_ss_allow);
+    ASSERT_TRUE(dut->tb_mister_menumask & 1);
     uint32_t count = tb.ss.word0(1);
     uint32_t words = tb.ss.word1(1);
     std::vector<uint8_t> slot = tb.ss.bytes(1, 0, tb_mainss::SLOT);

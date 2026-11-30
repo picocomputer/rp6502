@@ -78,13 +78,21 @@ static inline bool fpga_rtc_utc(uint32_t *utc)
     return true;
 }
 
-/* The zone's setting, the OSD's Time zone, a place in core/def/tz.def,
- * and its TZ string; one past the list's end, which Main would show as
- * the first, is Etc/UTC as well. Main sends its own local time on the
- * RTC, so the zone should be the MiSTer's. */
+/* The zone's setting, a place in core/def/tz.def, from the OSD's Region
+ * and City, each region's zones a run there that gen/version.py lists
+ * for the OSD. A City past its region's list, which Main shows as the
+ * first, is that first, and a Region past the list, which Main shows as
+ * Etc/UTC, is Etc/UTC. Main sends its own local time on the RTC, so the
+ * zone should be the MiSTer's. */
 static inline uint32_t fpga_tz_setting(void)
 {
-    return OSD_TZ(OSD_STATUS);
+    static const uint16_t firsts[] = MISTER_TZ_FIRSTS;
+    static const uint8_t cities[] = MISTER_TZ_CITIES;
+    uint32_t s = OSD_STATUS;
+    uint32_t region = OSD_REGION(s), city = OSD_CITY(s);
+    if (region >= MISTER_TZ_REGIONS)
+        return 0;
+    return firsts[region] + (city < cities[region] ? city : 0);
 }
 
 static inline void fpga_tz(uint32_t setting, char tz[CFG_TZ_MAX])

@@ -25,11 +25,11 @@ list as more come up.
   (`TIMESTAMP` in `sw/bridge.h`) and uses it as UTC when it is neither
   the RTC's local time nor an hour behind it, by more than two seconds
   (`fpga_rtc_utc` in `fpga_host.h`), so with such a Main the clock is
-  right whatever the OSD's Time zone, which then only names the local
+  right whatever the OSD's time zone, which then only names the local
   time and gives its rules. A MiSTer at UTC or UTC+1 just then sends a
   timestamp that looks like a stock Main's, and the core uses the RTC
   through the OSD's zone, the same time when that zone is the MiSTer's.
-  On a stock Main the OSD's Time zone must be the MiSTer's own
+  On a stock Main the OSD's time zone must be the MiSTer's own
   (`/media/fat/linux/timezone`).
 - **The ROM's name.** Main tells the core a loaded file's extension and
   never its name, so argv[0] is always `:MiSTer.rp6502` and the core
@@ -210,16 +210,18 @@ The gates read these, in `quartus/`:
   behind the wake seam, and the seams of what the core does not have
   yet. The clock is the local time Main sends as BCD
   before it lets the core out of reset, which `fpga_rtc_epoch` turns
-  into seconds, and the time zone is the OSD's Time zone, one of
-  `core/def/tz.def`'s, which should be the MiSTer's own, since Main's
+  into seconds, and the time zone is the OSD's Region and City, one
+  of `core/def/tz.def`'s zones, which should be the MiSTer's own, since Main's
   RTC is its Linux's local time. The shared `host/fpga/sw/time.c` takes
   the local time to UTC by the zone's rules with core's `tim_tz_utc`,
   as the Pico's SET TZ zones are read: an hour that comes twice as
   summer time ends is taken as the second, in standard time, and an
   hour summer time skips, which Main never sends, as standard time.
   `fpga_rtc_utc` gives the timestamp instead when it is UTC (Changes to
-  propose to Main). `fpga_tz_setting` and `fpga_kb_layout` read the OSD's Core
-  Settings from its status, `sw/bridge.h`'s `OSD_KB` and `OSD_TZ`, and
+  propose to Main). `fpga_tz_setting` and `fpga_kb_layout` read the OSD's
+  Settings from its status, `sw/bridge.h`'s `OSD_KB`, `OSD_REGION` and
+  `OSD_CITY`, the zone the region's first zone plus the City, its first
+  for a City past its list and Etc/UTC for a Region past the list, and
   the shared `host/fpga/sw/cfg.c` follows them as on the Pocket, a
   change at once. The start runs the ROM in the slot. A start
   that is refused says why in one line on the console, as the shared
@@ -239,7 +241,7 @@ The gates read these, in `quartus/`:
 - `sw/bridge.h`: mister_core's host window at 0x80000000, decoded by
   bits 18:16. 0 is the console's UART, 1 what hps_io has from Main: the
   OSD's status, the RTC, the keyboard, the mouse, the timestamp and the
-  joysticks; 2
+  joysticks, and `OSD_MASK`, status_menumask's bits 15:1; 2
   the ROM slot's size, `ROM_SIZE`; 3 the version that `ver_check`
   reads at 0x80030000; 4 hps_io's SD slot 0: the mount, the `.sav`'s
   size as the core knows it, a block request's registers and its 16 KiB
@@ -324,9 +326,14 @@ The gates read these, in `quartus/`:
   - Each of hps_io's four joysticks is its player, as the Pocket's ports
     are, and a player once Main has sent anything for it, since Main does
     not say which are plugged in. The d-pad is the d-pad, the sticks and
-    the triggers pass straight through, and the type is Eastern: Main
-    maps every controller to the SNES's positions, A east and B south.
+    the triggers pass straight through, and the type is unknown
+    (`GAMEPAD_TYPE_UNKNOWN`): Main maps every controller to the SNES's
+    positions, A east and B south, so the core cannot know what its
+    buttons say.
     The sticks bit is set once the right stick has moved.
+  - `hps_osd` sets `OSD_MASK` from the OSD's Region, bit n for region n
+    and none for Etc/UTC, so Main shows that region's City (The OSD,
+    below).
 - `sw/hid.c`: core's input seams; `hid_remapped` has `hps.c` tell the
   players again.
 
@@ -387,8 +394,9 @@ the host window, the console's UART (`core/mister_uart.sv`) and
   at an index from `SS_BASE` that steps on after each and reaches the
   four slots, 2 MB, and nothing else. A request the DDR3 holds is seen
   through whatever resets meanwhile, since an Avalon master may not take
-  one back. `ss_allow`, a Load ROM has come, greys the OSD's entries
-  until then, and a write of the popup register raises `info_req` for a
+  one back. `status_menumask` bit 0, a Load ROM has come, greys the
+  OSD's entries until then; bits 15:1 are `OSD_MASK`, which the firmware
+  writes and a reset of the soft CPU keeps; and a write of the popup register raises `info_req` for a
   clock with its number.
 - **SD slot 0.** Each rise of `img_mounted` counts a mount and takes in
   `img_readonly` and `img_size`, which is the `.sav`'s size the firmware
@@ -424,17 +432,30 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
 - **The OSD.** `CONF_STR` is `RP6502;SS3E000000:80000;`, then
   `FS1,RP*,Load ROM;`, the Savestate Slot (`O[2:1]`, 1 to 4), Save state
   and Load state (`d0R[3]` and `d0R[4]`, greyed by `status_menumask` bit
-  0 until a Load ROM), the Core Settings (`O[7:5]` Keyboard, the
-  Pocket's list, and `O[14:8]` Time zone, `gen/version.py`'s `TZ_CONF`,
-  every zone of `core/def/tz.def` by its whole name in its order, made
-  from it at build time, each list with its default first, so a status
-  of 0 is US and Etc/UTC, which Main keeps with the core's settings;
-  Main shows an O entry's value whole on the OSD's 28-column line and
-  cuts the label to fit, so the longest name, America/Buenos_Aires, shows
-  as `Time z:America/Buenos_Aires`, and `version.py` fails the build for
-  a name past 26 columns, a list past `O[14:8]`'s 128 values or an entry
-  past Main's 2047 bytes), Reset
-  (status bit 0),
+  0 until a Load ROM), `P1,Settings;`, a page (Main's `P1` prefix) that
+  holds the Keyboard (`P1O[7:5]`, the Pocket's list) and the time zone,
+  `gen/version.py`'s `TZ_CONF`, made from `core/def/tz.def` at build
+  time: a Region (`P1O[10:8]`): Etc/UTC, then the name before the first
+  slash of each zone, in the order each first comes, Africa, America,
+  Asia, Australia, Europe and Pacific; and a City for each region but
+  Etc/UTC, its zones by what follows that slash (`h<n>P1O[15:11]`, all
+  sharing status bits 15:11). Main shows an entry with an `h<n>` prefix
+  only while `status_menumask` bit n is set, and reads the mask again
+  while the OSD is open, redrawing it when it changes (`menu.cpp`,
+  `UIO_GET_OSDMASK`); the firmware sets bit n while the Region is n, so
+  the page shows the City of the Region picked, at once. Each list has
+  its default first, so a status of 0 is US and Etc/UTC, which Main
+  keeps with the core's settings. A hidden City is skipped whole by
+  Main: it neither shows nor changes its bits. A change of Region keeps
+  the bits, so the new region's City is the same place in its own list,
+  or, past its end, shows as its first, which the firmware uses too, and
+  steps to the first with + or to the last with -. Main shows an O entry's value whole on
+  the OSD's 28-column line and cuts the label to fit, and `version.py`
+  fails the build for a name past 26 columns, a region of more cities
+  than `O[15:11]`'s 32, more regions than `O[10:8]`'s 8 or
+  `status_menumask`'s 15 bits, a region whose zones are not together in
+  `tz.def`, an entry past Main's 2047 bytes, or entries past its 10239
+  for the whole string. Reset (status bit 0),
   `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`, the popups `I,Save state
   refused,Savestate slot empty,Load state refused;` and the build date.
   The savestate keys are the firmware's, not Main's (`sw/hps.c`):
@@ -567,14 +588,17 @@ In tests/rtl, under the label `host.mister`:
   gamepads' blocks sees keys go down and up, an E0 key as itself, keys
   that came faster than the firmware reads them through the queue, the
   mouse's motion, buttons and wheel, and two joysticks' records, with a
-  third left unplugged. The OSD's Core Settings, changed while a ROM
+  third left unplugged, each of no type. The OSD's Settings, changed while a ROM
   runs: the Keyboard set to DE has the key in US's Y place type z, and
   back to US, y (`the_osd_keyboard_setting_picks_the_layout`); and the
-  Time zone takes the API's time from Main's local time to UTC by the
-  zone's rules: America/Los_Angeles is 8 hours on in November and 7 in
-  July, when a stock Main's timestamp is an hour behind its RTC,
-  Asia/Kathmandu 5:45 back, and Etc/UTC none
-  (`the_osd_time_zone_sets_the_clock`); and a timestamp that is UTC, 7
+  Region and City take the API's time from Main's local time to UTC by
+  the zone's rules: America/Los_Angeles is 8 hours on in November and 7
+  in July, when a stock Main's timestamp is an hour behind its RTC,
+  Asia/Kathmandu 5:45 back, a City past Asia's list Asia/Bangkok, 7
+  back, and Etc/UTC, or a Region past the list, none
+  (`the_osd_time_zone_sets_the_clock`); `status_menumask` bit n follows
+  Region n, none for Etc/UTC or past the list, and bit 0 still a Load
+  ROM (`the_osd_shows_the_cities_of_the_region`); and a timestamp that is UTC, 7
   hours on from a July RTC, is the time whatever the zone
   (`a_utc_timestamp_is_used_over_the_rtc`).
   `SAVE:`: with no `.sav`, the first write makes
