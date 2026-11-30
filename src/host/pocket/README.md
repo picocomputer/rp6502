@@ -419,7 +419,7 @@ once the core is installed.
 
 **Much of the host behaviour in this section was measured on
 hardware.** A Pocket firmware update can change it without notice. When
-this section and `fstest.rp6502` disagree, the ROM is right.
+this section and `filetest.rp6502` disagree, the ROM is right.
 
 **Seeking needs no host command.** Slot Read and Slot Write both include
 a 32-bit offset into the file, so random access needs no cursor
@@ -495,9 +495,10 @@ modifier field and the mouse's sixteen-bit fields are little endian
 within that packing, so each field arrives with its low byte in its high
 half, and `apf.c` reads them that way.
 
-`fstest.rp6502` exercises the whole drive in one boot and prints its own
-result, a pass count and the number of each check that failed, in the
-simulator as well as on the card.
+`filetest.rp6502` (tests/filetest) calls every file and directory op on
+FS: and on SAVE: in one boot and prints a line for each check, in the
+simulator as well as on the card; `tests/filetest/run.py pocket` reads
+it through the link port and judges it.
 
 ### Get File on an unbound slot
 
@@ -733,7 +734,7 @@ text back, so a fit that depended on the `.qsf` would rerun after every
 configure that follows a compile. The fit depends instead on the CMake
 code that generates the `.qsf`.
 
-The bring-up ROMs — `fstest`, `file`, `bigfile`, `psg`, `opl`, `probe` —
+The bring-up ROMs — `filetest`, `file`, `bigfile`, `psg`, `opl`, `probe` —
 are built into `build/rtl/roms/` and are deliberately not in the
 package. Copy the ones you want into `Assets/rp6502/common/` on a card
 when testing.

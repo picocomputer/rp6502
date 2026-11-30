@@ -8,6 +8,9 @@ on, so a developer runs them on a workstation with the rig attached.
 
 `hil.py --help` lists the options and the tests.
 
+The file API's conformance ROM is not a test here: `tests/filetest/run.py
+pico` runs it on the same console, with the same `-c`, `-d` and `-k`.
+
 - `-c` is the settings file of `rp6502.py`, the one a project passes to
   `rp6502.py run`. Its `device` and `key` select the console. `-d` and `-k`
   give them on the command line. With a key, the tests use the telnet

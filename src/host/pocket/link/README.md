@@ -249,3 +249,11 @@ UUID=XXXX-XXXX /mnt/pocket vfat user,noauto,uid=1000,gid=1000,utf8 0 0
 ```
 
 `pocketcard.py mount` and `pocketcard.py umount` mount it to look at it.
+
+The file API conformance ROM runs the same way. Put `filetest.rp6502`
+from `build/rtl/roms/` in `Assets/rp6502/common/` of the folder, start
+`tests/filetest/run.py pocket` (through `src/core/build.py`) beside the
+serve before step 4, and the person starts `filetest` from the core.
+The runner waits for the ROM, reads its lines through the serve's
+socket, and with `--repeat N` or `--again TARGET` runs it again without
+another load. `tests/filetest/README.md` tells how to read the report.

@@ -6,7 +6,7 @@
 
 /* The filesystem's files, osal/fs.h, which the MiSTer has none of yet: FS:
  * is an empty drive, whose directory calls are host/fpga/sw/drive.c's, and
- * every open on it fails with ENOENT. SAVE: has no volume behind it yet,
+ * every open on it of a name FAT could hold fails with ENOENT. SAVE: has no volume behind it yet,
  * so every open there fails with ENODEV, as on a drive the machine lacks.
  * The one descriptor is the ROM in the slot, host/fpga/sw/stage.h's, which
  * the start opens through fs_rom_adopt. fs_rom_open opens it by
@@ -18,6 +18,7 @@
 #include "host/fpga/sw/stage.h"
 #include "osal/fs.h"
 #include "core/api/save.h"
+#include "core/str/path.h"
 
 #include <string.h>
 #include <strings.h>
@@ -40,10 +41,22 @@ bool fs_std_handles(const char *path)
     return true;
 }
 
+/* The name after an FS: drive, or path when it has none. */
+static const char *fs_strip_drive(const char *path)
+{
+    if (!strncasecmp(path, "FS:", 3))
+        return path + 3;
+    return path;
+}
+
+/* A name with another drive is ENODEV and one FAT cannot hold EINVAL, as
+ * on every drive; any other is not there. */
 int fs_std_open(const char *path, uint8_t flags, api_errno *err)
 {
-    (void)path, (void)flags;
-    fs_enoent(err);
+    (void)flags;
+    const char *rest = fs_strip_drive(path);
+    if (path_fat_ok(rest, rest != path, err))
+        fs_enoent(err);
     return -1;
 }
 

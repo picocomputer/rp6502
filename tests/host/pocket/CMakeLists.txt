@@ -103,10 +103,22 @@ if(RP6502_SOFT_CPU)
     rp6502_add_machine_test(pfile FIRMWARE SPLIT SAVABLE
         TOP tb_pocket
         RTL ${POCKET_STACK}
-        DEFS FILE_ROM="${FILE_ROM}" FSTEST_ROM="${FSTEST_ROM}"
+        DEFS FILE_ROM="${FILE_ROM}" FILETEST_ROM="${FILETEST_ROM}"
             ARGV_ROM="${ARGV_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
-        DEPENDS file_roms fstest_roms argv_roms sleepfile_roms
+        DEPENDS file_roms filetest_roms argv_roms sleepfile_roms
         TIMEOUT 1200)
+
+    # What filetest.rp6502 printed in pfile.the_whole_drive_conforms,
+    # judged by tests/filetest/expect.py.
+    add_test(NAME filetest.pocket-rtl
+        COMMAND ${RP6502_PYTHON} ${RP6502_TESTS_DIR}/filetest/run.py
+            judge --machine pocket-rtl ${CMAKE_CURRENT_BINARY_DIR}/filetest.log)
+    set_tests_properties(pfile.the_whole_drive_conforms PROPERTIES
+        FIXTURES_SETUP filetest_pocket_log)
+    set_tests_properties(filetest.pocket-rtl PROPERTIES
+        FIXTURES_REQUIRED filetest_pocket_log
+        TIMEOUT 60
+        LABELS "script;host.pocket")
 endif()
 
 # Every static and global of the firmware's units is in a row of its unit's

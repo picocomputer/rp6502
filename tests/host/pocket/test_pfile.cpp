@@ -399,11 +399,6 @@ static void boot(const std::vector<uint8_t> &rom, bool homeless)
     dt_set(0, (uint32_t)rom.size());
     dut->rtc_epoch = 1000000000u;
     dut->rtc_valid = 1;
-    /* The UTC offset is not zero because one of fstest's checks fails
-     * when local time and UTC agree. */
-    host_write(0x1000000Cu, 5);   /* hours */
-    host_write(0x10000010u, 30);  /* minutes */
-    host_write(0x10000014u, 0);   /* east */
     dut->datatable_q = g_dt[1];
     dut->dataslot_allcomplete = 1;
     dut->reset_n = 1;
@@ -461,62 +456,45 @@ UTEST(pfile, a_program_writes_a_file_and_reads_it_back)
     teardown();
 }
 
-static void run_fstest(int *utest_result)
+/* Steps until filetest.rp6502 (tests/filetest) has run its default
+ * targets and waits at AGAIN, which a card without the Saves folder must
+ * reach as promptly as one with it. The ROM prints to its console, which
+ * leaves the core as the soft CPU's stream, g_rv, the one the link port
+ * carries. */
+static bool run_filetest()
 {
-    /* The ROM prints BAD on every run and lists the indices of any
-     * failed checks after it on the same line, so the loop runs to the
-     * end of that line. */
-    size_t at = std::string::npos;
-    for (long i = 0; i < 60000000L; i++)
-    {
+    const std::string again = "FILETEST AGAIN?";
+    for (long i = 0; i < 600000000L && g_rv.find(again) == std::string::npos; i++)
         step();
-        if (at == std::string::npos)
-            at = g_console.find("BAD");
-        else if (g_console.find('\n', at) != std::string::npos)
-            break;
-    }
-
-    if (at == std::string::npos)
-        fprintf(stderr, "console: [%s] opens=%d reads=%d writes=%d\n",
-                g_console.c_str(), g_opens, g_reads, g_writes);
-    ASSERT_TRUE(at != std::string::npos);
-
-    /* The ROM prints the checks that passed and the checks it ran, and the
-     * run passes when the two counts match. */
-    unsigned passed = 0, ran = 0;
-    size_t line = g_console.find("PASS ");
-    bool read = line != std::string::npos
-                && sscanf(g_console.c_str() + line, "PASS %x/%x", &passed,
-                          &ran) == 2;
-    if (!read || !ran || passed != ran)
-        fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(read);
-    ASSERT_GT(ran, 0u);
-    ASSERT_EQ(passed, ran);
+    if (g_rv.find(again) != std::string::npos)
+        return true;
+    fprintf(stderr, "console: [%s] opens=%d reads=%d writes=%d\n",
+            g_rv.c_str(), g_opens, g_reads, g_writes);
+    return false;
 }
 
+/* The console goes to filetest.log, which tests/filetest/run.py judges as
+ * the test filetest.pocket-rtl. */
 UTEST(pfile, the_whole_drive_conforms)
 {
-    std::vector<uint8_t> rom = read_file(FSTEST_ROM);
+    std::vector<uint8_t> rom = read_file(FILETEST_ROM);
     ASSERT_GT(rom.size(), 0u);
     boot(rom, false);
-    run_fstest(utest_result);
+    bool done = run_filetest();
+    FILE *log = fopen(TEST_SCRATCH "/filetest.log", "wb");
+    ASSERT_TRUE(log != NULL);
+    fwrite(g_rv.data(), 1, g_rv.size(), log);
+    fclose(log);
+    ASSERT_TRUE(done);
     teardown();
 }
 
 UTEST(pfile, a_card_without_the_saves_folder_fails_promptly)
 {
-    std::vector<uint8_t> rom = read_file(FSTEST_ROM);
+    std::vector<uint8_t> rom = read_file(FILETEST_ROM);
     ASSERT_GT(rom.size(), 0u);
     boot(rom, true);
-
-    for (long i = 0; i < 60000000L && g_console.find("PASS") == std::string::npos;
-         i++)
-        step();
-
-    if (g_console.find("PASS") == std::string::npos)
-        fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(g_console.find("PASS") != std::string::npos);
+    ASSERT_TRUE(run_filetest());
     size_t made = 0;
     for (std::map<std::string, std::vector<uint8_t>>::const_iterator it
              = g_files.begin();

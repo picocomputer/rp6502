@@ -1156,9 +1156,10 @@ class Board:
         with open(path, "rb") as f:
             self.con.upload(f, name)
 
-    def load(self, name):
-        """Loads a ROM from the current directory. The 6502 starts."""
-        self.con.load(name)
+    def load(self, name, args=()):
+        """Loads a ROM from the current directory, with args as its
+        argv[1] on. The 6502 starts."""
+        self.con.load(name, args)
 
     def run_in_ram(self, path):
         """Writes a ROM straight into memory with BINARY and starts the 6502.
