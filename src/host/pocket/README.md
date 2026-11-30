@@ -302,9 +302,9 @@ time with no time zone, so the offset has to be set by hand, and it
 cannot be one entry. A list holds at most sixteen options and the
 offset spans twenty-seven whole hours, so it is a side (east or west),
 an hour (0 to 14) and a quarter hour. Each entry writes a separate
-register, and `set_tz_minutes` in `sw/bridge.h` combines the three into
-minutes east of UTC, which the shared firmware reads through
-`fpga_host.h`.
+register, and `fpga_tz_minutes` in `fpga_host.h` combines the three
+into minutes east of UTC with the shared `cfg_utc_offset`
+(`host/fpga/sw/cfg.h`), as the MiSTer does from its OSD.
 
 **`input.json` lists no controllers.** The core passes every controller
 slot to the firmware as its registers, buttons and axes, so there is no

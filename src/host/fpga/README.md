@@ -80,7 +80,7 @@ inline` functions, so the seam costs nothing:
 | `bool fpga_rtc_valid(void)` | whether the host has given a time |
 | `uint32_t fpga_rtc_epoch(void)` | that time: local, in seconds since 1970 |
 | `int32_t fpga_tz_minutes(void)` | the UTC offset in minutes, east positive |
-| `int32_t fpga_kb_layout(void)` | a position in `def/keyboard.def` plus one, 0 for none yet |
+| `const char *fpga_kb_layout(void)` | the keyboard's layout by its name in `def/keyboard.def`, from a string that never moves; NULL for none yet |
 | `bool fpga_waking(void)` | a savestate's load is on its way or under way, so nothing else may start the machine |
 | `bool fpga_wake_task(void)` | answers the host's save and load requests, after `sys_commit`; true when a load is ready |
 | `void fpga_wake_load(void)` | makes or refuses the load `fpga_wake_task` found ready |
@@ -88,7 +88,9 @@ inline` functions, so the seam costs nothing:
 | `bool fpga_argv0(char *out, size_t cap)` | argv[0] for a start of the staged ROM; false for none |
 
 `sw/time.c` makes the wall time from the first three, and `sw/cfg.c`
-follows the zone and the layout as the host's settings change.
+follows the zone and the layout as the host's settings change. Every
+host's menu gives the offset as a side, hours and minutes, which
+`cfg_utc_offset` in `sw/cfg.h` turns into minutes.
 `sw/fpga_main.c` starts the staged ROM when the host has landed one,
 loading it with core's `core/rom/rom.c`, whose records `sw/rom.c` lands,
 and runs the wakes, whose steps around `core/sys/sst.c`, the hold, the

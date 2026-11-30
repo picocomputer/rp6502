@@ -58,7 +58,11 @@ module emu
      * latches; d0 greys both until status_menumask bit 0, a Load ROM has
      * come. I is the popups the firmware raises through info. Status bit
      * 0 is the OSD's reset, and Main raises it while it loads a core's
-     * boot ROMs. J names
+     * boot ROMs. Bits 14:5 are the Core Settings the Pocket's
+     * interact.json has, which the firmware follows as they change: the
+     * Keyboard, then the UTC offset's side, hours and minutes, each list
+     * with its default first, so a status of 0 is US and +0:00. Main
+     * keeps them with the core's settings. J names
      * the joysticks' buttons from bit 4, the RIA's gamepad less C, Z and
      * Home, by the names Main maps a controller's by, the SNES's positions
      * (joymapping.cpp, map_joystick). It is J and not J1, which would
@@ -71,6 +75,11 @@ module emu
         "O[2:1],Savestate Slot,1,2,3,4;",
         "d0R[3],Save state;",
         "d0R[4],Load state;",
+        "-;",
+        "O[7:5],Keyboard,US,DK,DE,FR,PL-PROG,SE,US-INTL;",
+        "O[8],UTC offset side,East +,West -;",
+        "O[12:9],UTC offset hours,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14;",
+        "O[14:13],UTC offset minutes,:00,:15,:30,:45;",
         "-;",
         "R[0],Reset;",
         "J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;",

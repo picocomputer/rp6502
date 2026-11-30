@@ -114,11 +114,6 @@
 #define MMIO_CONT_TRIG(s) (*(volatile const uint32_t *)(uintptr_t)(0x80010048u + (s) * 12u))
 #define MMIO_CONT_SLOTS 4
 
-static inline int32_t set_tz_minutes(void)
-{
-    int32_t m = (int32_t)((SET_TZ_HOUR & 0xFFu) * 60u + (SET_TZ_MIN & 0xFFu));
-    return (SET_TZ_WEST & 1u) ? -m : m;
-}
 #define FILE_WIN_BASE 0x20000000u
 #define FILE_WIN_SIZE 512u
 

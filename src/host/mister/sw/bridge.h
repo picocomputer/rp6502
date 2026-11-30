@@ -55,6 +55,15 @@ _Static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= ROM_BRIDGE,
  * now. Bit 0 is the OSD's reset, which holds the soft CPU in reset, so
  * the firmware never sees it set. */
 #define OSD_STATUS (*(volatile const uint32_t *)(uintptr_t)0x80010000u)
+/* The OSD's Core Settings in OSD_STATUS, CONF_STR's O entries, each 0 by
+ * default: OSD_KB is the Keyboard, a place in the list RP6502.sv gives
+ * it, US first; OSD_TZ_WEST is the UTC offset's side, 1 for west;
+ * OSD_TZ_HOURS its hours, 0 to 14; and OSD_TZ_QUARTERS its minutes in
+ * quarter hours. */
+#define OSD_KB(s) ((s) >> 5 & 0x7u)
+#define OSD_TZ_WEST(s) ((s) >> 8 & 0x1u)
+#define OSD_TZ_HOURS(s) ((s) >> 9 & 0xFu)
+#define OSD_TZ_QUARTERS(s) ((s) >> 13 & 0x3u)
 
 /* The first RTC that Main sends after the core loads, held: the local
  * time in BCD, MSM6242B's layout as hps_io's RTC output has it.

@@ -21,6 +21,7 @@
 #include "sw/bridge.h"
 #include "sw/fs.h"
 #include "sw/ss.h"
+#include "host/fpga/sw/cfg.h"
 #include "core/rom/nodrive.h"
 #include "core/api/api.h"
 #include "core/tim/tim.h"
@@ -54,18 +55,25 @@ static inline uint32_t fpga_rtc_epoch(void)
            mister_bcd(t, 0);
 }
 
-/* The UTC offset in minutes, east positive. The OSD has no setting for it
- * yet, so the RTC's local time is taken as UTC. */
+/* The UTC offset in minutes, east positive, from the OSD's three
+ * settings. Main sends its own local time on the RTC, so the offset is the
+ * MiSTer's time zone. */
 static inline int32_t fpga_tz_minutes(void)
 {
-    return 0;
+    uint32_t s = OSD_STATUS;
+    return cfg_utc_offset(OSD_TZ_WEST(s), OSD_TZ_HOURS(s),
+                          OSD_TZ_QUARTERS(s) * 15u);
 }
 
-/* A position in def/keyboard.def plus one. The OSD has no setting for it
- * yet, so it is 0, none. */
-static inline int32_t fpga_kb_layout(void)
+/* The keyboard's layout by its name in def/keyboard.def, from the OSD's
+ * Keyboard, in the order of its list in RP6502.sv's CONF_STR. */
+static inline const char *fpga_kb_layout(void)
 {
-    return 0;
+    static const char *const names[] = {
+        "US", "DK", "DE", "FR", "PL-PROG", "SE", "US-INTL",
+    };
+    uint32_t kb = OSD_KB(OSD_STATUS);
+    return kb < sizeof names / sizeof names[0] ? names[kb] : NULL;
 }
 
 /* A wake is a load from one of the OSD's savestate slots into the running

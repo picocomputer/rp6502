@@ -16,18 +16,12 @@
 #include <string.h>
 
 static int32_t cfg_tz;
-static int32_t cfg_kb = -1;
+static const char *cfg_kb;
 
 #define CFG_SST(X)                                                      \
     X(SKIP, cfg_tz, "the host's settings, which cfg_task reads again")    \
     X(SKIP, cfg_kb)
 SST_TABLE(cfg, CFG_SST)
-
-static void cfg_apply_layout(int32_t kb)
-{
-    if (kb > 0 && kb <= layout_count())
-        layout_set_list(layout_name((int)kb - 1));
-}
 
 void cfg_task(void)
 {
@@ -38,10 +32,13 @@ void cfg_task(void)
         tim_set_tz_minutes(tz);
     }
 
-    int32_t kb = fpga_kb_layout();
+    /* Each host names its layouts from strings that never move, so a
+     * change of setting is a change of pointer. */
+    const char *kb = fpga_kb_layout();
     if (kb != cfg_kb)
     {
         cfg_kb = kb;
-        cfg_apply_layout(kb);
+        if (kb)
+            layout_set_list(kb);
     }
 }

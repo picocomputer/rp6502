@@ -21,6 +21,8 @@
 #include "sw/bridge.h"
 #include "sw/fs.h"
 #include "sw/sleep.h"
+#include "host/fpga/sw/cfg.h"
+#include "core/hid/layout.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -40,16 +42,20 @@ static inline uint32_t fpga_rtc_epoch(void)
     return RTC_EPOCH;
 }
 
-/* The UTC offset in minutes, east positive, from the interact menu. */
+/* The UTC offset in minutes, east positive, from the interact menu's
+ * three entries. */
 static inline int32_t fpga_tz_minutes(void)
 {
-    return set_tz_minutes();
+    return cfg_utc_offset(SET_TZ_WEST & 1u, SET_TZ_HOUR & 0xFFu,
+                          SET_TZ_MIN & 0xFFu);
 }
 
-/* A position in def/keyboard.def plus one, 0 for none yet. */
-static inline int32_t fpga_kb_layout(void)
+/* The keyboard's layout by its name in def/keyboard.def, NULL until the
+ * host has written SET_KB. */
+static inline const char *fpga_kb_layout(void)
 {
-    return (int32_t)SET_KB;
+    uint32_t kb = SET_KB;
+    return kb && kb <= (uint32_t)layout_count() ? layout_name((int)kb - 1) : NULL;
 }
 
 /* A wake is a savestate's load into a firmware that has just booted. The

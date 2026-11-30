@@ -9,6 +9,29 @@ FatFs volume of every machine, in the ROM's `.sav`, which Main mounts
 on hps_io's SD slot 0. Its savestates are the Pocket's Memories, in four
 slots picked from the OSD, which Main keeps as files.
 
+## Changes to propose to Main
+
+The core runs on stock Main. These small changes to Main_MiSTer would
+make it better, and are small enough to be likely accepted. Add to this
+list as more come up.
+
+- **UTC.** `user_io.cpp`'s `rtc_is_utc()` names the cores (NeXT, HP
+  9000, XL1200) whose timestamp, hps_io's `TIMESTAMP`, is UTC; every
+  other core gets the MiSTer's local time on both the timestamp and the
+  RTC. Adding RP6502 there, a core-name check like the others, turns on
+  that existing feature for us. With UTC on the timestamp and local time
+  on the RTC, the core knows both, and its time zone follows the
+  MiSTer's own (`/media/fat/linux/timezone`), daylight saving included,
+  so the OSD's UTC offset is needed only on an older Main.
+- **The ROM's name.** Main tells the core a loaded file's extension and
+  never its name, so argv[0] is always `:MiSTer.rp6502` and the core
+  tells ROMs apart by their length. Sending the name would give programs
+  their real argv[0].
+- **The F12 modifier at run time.** Main reads `F12KEYMOD`
+  (`UIO_GET_F12_MOD`) once at core start (`user_io.cpp:1689`). Reading
+  it again would let a core switch between F12 and Win+F12. Low
+  priority: the core keeps Win+F12 for the OSD.
+
 ## Video
 
 `core/mister_video.sv` hands `sys/` each canvas as it is, and MiSTer's
@@ -179,8 +202,12 @@ The gates read these, in `quartus/`:
   behind the wake seam, and the seams of what the core does not have
   yet. The clock is the local time Main sends as BCD
   before it lets the core out of reset, which `fpga_rtc_epoch` turns
-  into seconds, and the time zone is UTC: the RTC is taken as UTC until
-  the OSD has a setting. The start runs the ROM in the slot. A start
+  into seconds, and the time zone is the OSD's UTC offset, which should
+  match the MiSTer's own, since Main's RTC is its Linux's local time.
+  `fpga_tz_minutes` and `fpga_kb_layout` read the OSD's Core Settings
+  from its status, `sw/bridge.h`'s `OSD_KB` and `OSD_TZ_*`, and the
+  shared `host/fpga/sw/cfg.c` follows them as on the Pocket, a change at
+  once. The start runs the ROM in the slot. A start
   that is refused says why in one line on the console, as the shared
   start loop, `host/fpga/sw/fpga_main.c`, words it from
   `core/def/str_en.def`: `?No ROM loaded` with none, `?ROM too large`
@@ -382,7 +409,11 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
 - **The OSD.** `CONF_STR` is `RP6502;SS3E000000:80000;`, then
   `FS1,RP*,Load ROM;`, the Savestate Slot (`O[2:1]`, 1 to 4), Save state
   and Load state (`d0R[3]` and `d0R[4]`, greyed by `status_menumask` bit
-  0 until a Load ROM), Reset (status bit 0),
+  0 until a Load ROM), the Core Settings of the Pocket's `interact.json`
+  (`O[7:5]` Keyboard, `O[8]` UTC offset side, `O[12:9]` its hours and
+  `O[14:13]` its minutes, each list with its default first, so a status
+  of 0 is US and +0:00, which Main keeps with the core's settings), Reset
+  (status bit 0),
   `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`, the popups `I,Save state
   refused,Savestate slot empty,Load state refused;` and the build date.
   The savestate keys are the firmware's, not Main's (`sw/hps.c`):
@@ -515,7 +546,12 @@ In tests/rtl, under the label `host.mister`:
   gamepads' blocks sees keys go down and up, an E0 key as itself, keys
   that came faster than the firmware reads them through the queue, the
   mouse's motion, buttons and wheel, and two joysticks' records, with a
-  third left unplugged. `SAVE:`: with no `.sav`, the first write makes
+  third left unplugged. The OSD's Core Settings, changed while a ROM
+  runs: the Keyboard set to DE has the key in US's Y place type z, and
+  back to US, y (`the_osd_keyboard_setting_picks_the_layout`); and the
+  UTC offset moves the API's time from Main's local time by the offset,
+  forward for west and back for east (`the_osd_utc_offset_moves_the_clock`).
+  `SAVE:`: with no `.sav`, the first write makes
   it, from block 0, and appends grow it to 16 KiB boundaries; one of 33
   blocks grows from its last; one padded to 64 MiB is written with no
   growth; on a card that fills at 16 KiB, the growth past it is caught by

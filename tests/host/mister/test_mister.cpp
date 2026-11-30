@@ -1222,6 +1222,116 @@ UTEST(mister, hps_io_input_reaches_xram)
     ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u | 0x20u);
 }
 
+/* The OSD's Core Settings, status bits 14:5 as RP6502.sv's CONF_STR has
+ * them, each 0 by default: the Keyboard's place in its list, US first,
+ * then the UTC offset's side, west 1, its hours and its minutes in
+ * quarter hours. A change takes effect at once, with no reset, as the
+ * Pocket's interact menu's does. */
+#define OSD_SETTINGS (0x3FFu << 5)
+#define OSD_KB(n) ((uint32_t)(n) << 5)
+#define OSD_KB_DE OSD_KB(2)
+#define OSD_WEST (1u << 8)
+#define OSD_HOURS(n) ((uint32_t)(n) << 9)
+#define OSD_QUARTERS(n) ((uint32_t)(n) << 13)
+
+/* The OSD's settings changed to bits, and a frame for the firmware to
+ * follow them. */
+static void osd_settings(uint32_t bits)
+{
+    dut->status = (dut->status & ~OSD_SETTINGS) | bits;
+    cycles(840000);
+}
+
+/* A program that echoes what the console has typed back to it. */
+static std::vector<uint8_t> echoer()
+{
+    tb_asm p;
+    uint16_t top = p.here();
+    p.bit(TB_RIA_READY);
+    p.raw({0x50, 0xFB}); /* bvc -5, until a byte is ready */
+    p.lda_abs(TB_RIA_RX);
+    p.put_a();
+    p.jmp(top);
+    return tb_rom_image(TB_ORG, p.b);
+}
+
+/* What the key in US's Y place, PS/2 0x35, types as the program sees it. */
+static bool y_place_types(char want)
+{
+    size_t from = tb.said.size();
+    ps2_key(0x35, true);
+    ps2_key(0x35, false);
+    return said_by(std::string(1, want), from, 10);
+}
+
+UTEST(mister, the_osd_keyboard_setting_picks_the_layout)
+{
+    ASSERT_TRUE(booted(utest_result));
+    ASSERT_TRUE(load_rom(echoer()).ended);
+    cycles(20 * 840000L);
+    ASSERT_TRUE(y_place_types('y'));
+    osd_settings(OSD_KB_DE);
+    ASSERT_TRUE(y_place_types('z'));
+    osd_settings(0);
+    ASSERT_TRUE(y_place_types('y'));
+}
+
+/* Main's RTC, 2026-11-28 12:34:56, as seconds since 1970. */
+#define RTC_LOCAL 1795869296u
+#define AT_TIME 0xFE80u
+
+/* A program that writes the low word of the API's time, UTC seconds since
+ * 1970, to XRAM at AT_TIME, again and again. */
+static std::vector<uint8_t> time_teller()
+{
+    tb_asm p;
+    p.store(TB_RW0_DATA + 1, 1); /* STEP0 */
+    uint16_t top = p.here();
+    p.store(TB_RW0_ADDR, (uint8_t)AT_TIME);
+    p.store(TB_RW0_ADDR + 1, (uint8_t)(AT_TIME >> 8));
+    p.call(0x3F);
+    for (int i = 0; i < 8; i++)
+    {
+        p.lda_abs(TB_XSTACK);
+        if (i < 4)
+            p.sta(TB_RW0_DATA);
+    }
+    p.jmp(top);
+    return tb_rom_image(TB_ORG, p.b);
+}
+
+static uint32_t xram_time()
+{
+    return (uint32_t)xram_at(AT_TIME) | (uint32_t)xram_at(AT_TIME + 1) << 8
+           | (uint32_t)xram_at(AT_TIME + 2) << 16
+           | (uint32_t)xram_at(AT_TIME + 3) << 24;
+}
+
+/* Runs until the program's time is within a few seconds past want. */
+static bool time_near(uint32_t want)
+{
+    return until([want] { return xram_time() - want <= 5u; }, 20 * 840000L);
+}
+
+/* Main sends the MiSTer's local time, so UTC is that less the offset: the
+ * clock moves back for an offset east and forward for one west, at once. */
+UTEST(mister, the_osd_utc_offset_moves_the_clock)
+{
+    ASSERT_TRUE(booted(utest_result));
+    ASSERT_TRUE(load_rom(time_teller()).ended);
+    ASSERT_TRUE(until([] { return xram_time() - RTC_LOCAL <= 600u; },
+                      20 * 840000L));
+    uint32_t t0 = xram_time();
+    osd_settings(OSD_WEST | OSD_HOURS(5));
+    ASSERT_TRUE(time_near(t0 + 5u * 3600u));
+    osd_settings(OSD_HOURS(5) | OSD_QUARTERS(3));
+    ASSERT_TRUE(time_near(t0 - (5u * 3600u + 45u * 60u)));
+    osd_settings(OSD_WEST | OSD_HOURS(14) | OSD_QUARTERS(2));
+    ASSERT_TRUE(time_near(t0 + 14u * 3600u + 30u * 60u));
+    osd_settings(0);
+    ASSERT_TRUE(time_near(t0));
+}
+
 /* SAVE: in the ROM's .sav on SD slot 0, which Main serves by its own
  * rules, tb_mainsav.h's, and sw/sav.c keeps to them: it grows the file
  * by 16 KiB appends from the block that holds its end, confirms each by a
