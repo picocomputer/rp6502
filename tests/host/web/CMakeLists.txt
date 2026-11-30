@@ -2,6 +2,10 @@
 # osal/emscripten/sav.c and the sectors the page keeps (src/host/web/sav.js)
 # under the SAVE: row, with and without the page's db setting.
 
+include(${RP6502_ROOT}/submodules.cmake)
+rp6502_submodule(vendor/utest SENTINEL utest.h
+    WANTS "the web player's tests")
+
 add_executable(test_websav test_websav.c)
 target_include_directories(test_websav PRIVATE ${RP6502_VENDOR}/utest)
 target_link_libraries(test_websav PRIVATE emu_core)
