@@ -1,10 +1,10 @@
 Picocomputer 6502 libretro core - credits and third-party notices
 =================================================================
 
-The core is rp6502_libretro, one shared library per platform
-(.so, .dll or .dylib). These made it:
+https://picocomputer.github.io/
+https://github.com/picocomputer/rp6502
 
-The core
+The core (rp6502_libretro)
   RP6502 machine           BSD-3     (c) 2026 Rumbledethumps
     the keyboard layouts also under the Unlicense; the Polish
     keyboard layout and localization by WojciechGw
@@ -24,15 +24,14 @@ Compiler runtime, the parts the toolchain links in
   compiler-rt (Clang       Apache-2 with LLVM Exception
   builds)                            (c) The LLVM Project contributors
 
-With thanks
-  The OPL2 follows nukeykt's YM3812-LLE, a gate-level model of the die;
-  it is written from that model's behaviour and reproduces none of its
-  code. The fonts are based on the IBM VGA typeface.
-
-https://github.com/picocomputer/rp6502 is the complete source of the
-core. src/host/libretro builds it.
-
-https://picocomputer.github.io/
+With thanks to
+  nukeykt, for YM3812-LLE, which the OPL2 follows
+    https://github.com/nukeykt/YM3812-LLE
+  Klaus Dormann, for 6502_65C02_functional_tests
+    https://github.com/Klaus2m5/6502_65C02_functional_tests
+  Tom Harte and the SingleStepTests contributors, for 65x02
+    https://github.com/SingleStepTests/65x02
+  IBM, for the VGA typeface the fonts are based on
 
 ------------------------------------------------------------
 BSD 3-Clause License  (applies to the BSD-3 components above)

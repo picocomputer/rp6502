@@ -11,9 +11,10 @@
 var credits = `Picocomputer 6502 web player - credits and third-party notices
 ==============================================================
 
-The web player is rp6502.js, the page's half and Emscripten's runtime,
-and rp6502.wasm, the emulator. These made them:
+https://picocomputer.github.io/
+https://github.com/picocomputer/rp6502
 
+The web player (rp6502.js and rp6502.wasm)
   RP6502 web player        BSD-3     (c) 2026 Rumbledethumps
   Pico scanvideo code      BSD-3     (c) 2020 Raspberry Pi (Trading) Ltd.
     in mode 4 and the pixel formats
@@ -33,15 +34,14 @@ and rp6502.wasm, the emulator. These made them:
   compiler-rt              Apache-2 with LLVM Exceptions
                                      (c) the LLVM Project
 
-With thanks
-  The OPL2 follows nukeykt's YM3812-LLE, a gate-level model of the die;
-  it is written from that model's behaviour and reproduces none of its
-  code. The fonts are based on the IBM VGA typeface.
-
-https://github.com/picocomputer/rp6502 is the complete source of the
-web player, with the full text of its license in LICENSE.
-
-https://picocomputer.github.io/
+With thanks to
+  nukeykt, for YM3812-LLE, which the OPL2 follows
+    https://github.com/nukeykt/YM3812-LLE
+  Klaus Dormann, for 6502_65C02_functional_tests
+    https://github.com/Klaus2m5/6502_65C02_functional_tests
+  Tom Harte and the SingleStepTests contributors, for 65x02
+    https://github.com/SingleStepTests/65x02
+  IBM, for the VGA typeface the fonts are based on
 
 ------------------------------------------------------------
 BSD 3-Clause License  (applies to the BSD-3 components above)

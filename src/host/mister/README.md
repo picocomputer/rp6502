@@ -132,7 +132,6 @@ Template_MiSTer, <https://github.com/MiSTer-devel/Template_MiSTer>, to
 | `rtl/wiring.sdc` | `src/core/sys/wiring.sdc`, the machine's multicycles |
 | `files.qip` | generated: the RTL and includes in `rtl/`, then `rtl/wiring.sdc`, `RP6502.sdc` and `RP6502.sv`; the PLL comes in through `sys.qip` |
 | `releases/RP6502_<date>.rbf`, `releases/boot.rom`, `releases/credits.txt` | the package step |
-| `LICENSE.BSD-3`, `LICENSE.GPL-2.0`, `LICENSE.Apache-2.0` | the package step: the repo's `LICENSE`, Template_MiSTer's, for `sys/`, and Hazard3's, each named by its license, for the branch `mister` (see Releasing) |
 | `README.md`, `clean.bat`, `.gitignore` | the package step, from `release/branch/`, for the branch `mister` |
 
 `RP6502.qsf` is Template.qsf with `TIMEQUEST_MULTICORNER_ANALYSIS ON`,
@@ -159,7 +158,7 @@ are no MiSTer targets, and tests/rtl skips `sys_sdc_names`.
 | `mister_export` | writes the tree; `sdc_gate.py` checks its SDC |
 | `mister_elab` | analysis and elaboration of a copy of the tree, in `build/mister/elab`; seconds, worth running after every RTL edit |
 | `rbf` | the stock flow's steps, as `quartus_sh --flow compile RP6502` runs them, one by one in `build/mister/bitstream`, with the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
-| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf`, `games/RP6502/boot.rom` and `docs/RP6502/credits.txt`, zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/`, and the licenses and the branch's files into the tree |
+| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf`, `games/RP6502/boot.rom` and `docs/RP6502/credits.txt`, zipped in `RP6502_MiSTer.zip` and copied into the tree's `releases/`, and the branch's files into the tree |
 | `mister` (all) | the elaboration, `rbf` and `package` |
 
 The core is built with Quartus 17.0.2 Lite, as MiSTer's maintainers build
@@ -204,12 +203,11 @@ Downloader database that installs it. Users copy its drop-in, `downloader_rp6502
 `release/db.py` writes the database; its header says what it holds.
 
 `package` makes the export the branch's tree but for the database: it
-adds the licenses of what the rbf is built from, each in a file named by
-its license, the repo's `LICENSE` as `LICENSE.BSD-3` and Hazard3's as
-`LICENSE.Apache-2.0`, and the files in `release/branch/`: the branch's
-`README.md`, and Template_MiSTer's `LICENSE.GPL-2.0`, `clean.bat` and
-`.gitignore` (as `gitignore`, so it ignores nothing here), copied from
-the commit in `sys.pin`.
+adds the files in `release/branch/`, the branch's `README.md`, and
+Template_MiSTer's `clean.bat` and `.gitignore` (as `gitignore`, so it
+ignores nothing here), copied from the commit in `sys.pin`. The branch
+has no license files: `releases/credits.txt` holds the license of every
+part of the rbf and of `boot.rom`, and the branch's README links to it.
 
 `credits.txt` is the core's credits: who made each part of the rbf and
 of `boot.rom`, and under what license. Each host keeps its own, as it

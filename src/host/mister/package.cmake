@@ -4,9 +4,7 @@
 #
 # cmake -DBUILD=<the fit> -DTREE=<exported tree> -DROM=<sw.bin>
 #       -DPKG=<folder> -DZIP=<file> -DBRANCH=<release/branch>
-#       -DCREDITS=<credits.txt> -DLICENSE=<the repo's LICENSE>
-#       -DHAZARD3=<hazard3's LICENSE>
-#       -P package.cmake
+#       -DCREDITS=<credits.txt> -P package.cmake
 #
 # Lays out the release the way a MiSTer's SD card holds it, under PKG, and
 # zips it: the rbf in _Computer/, the firmware as games/RP6502/boot.rom,
@@ -20,12 +18,10 @@
 #
 # The tree is then what the branch mister publishes, but for the
 # Downloader database that release/db.py writes there: beside the project
-# go the licenses of what the rbf is built from, each named by its
-# license, the repo's as LICENSE.BSD-3 and Hazard3's as
-# LICENSE.Apache-2.0, and BRANCH's files, the branch's README.md and
-# Template_MiSTer's LICENSE.GPL-2.0, clean.bat and .gitignore, kept as
-# gitignore so that it ignores nothing in this repo. None of them is read
-# by Quartus, so the fit does not wait on them.
+# go BRANCH's files, the branch's README.md and Template_MiSTer's
+# clean.bat and .gitignore, kept as gitignore so that it ignores nothing
+# in this repo. The licenses are in releases/credits.txt. None of them is
+# read by Quartus, so the fit does not wait on them.
 
 file(READ ${BUILD}/build_id.v id)
 if(NOT id MATCHES "BUILD_DATE \"([0-9][0-9][0-9][0-9][0-9][0-9])\"")
@@ -42,8 +38,6 @@ file(COPY_FILE ${CREDITS} ${PKG}/docs/RP6502/credits.txt)
 file(COPY_FILE ${BUILD}/output_files/RP6502.rbf ${TREE}/releases/${rbf})
 file(COPY_FILE ${ROM} ${TREE}/releases/boot.rom)
 file(COPY_FILE ${CREDITS} ${TREE}/releases/credits.txt)
-file(COPY_FILE ${LICENSE} ${TREE}/LICENSE.BSD-3)
-file(COPY_FILE ${HAZARD3} ${TREE}/LICENSE.Apache-2.0)
 file(GLOB branch_files LIST_DIRECTORIES false RELATIVE ${BRANCH} ${BRANCH}/*)
 foreach(name ${branch_files})
     if(name STREQUAL "gitignore")

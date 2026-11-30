@@ -154,8 +154,8 @@ add_custom_target(rbf DEPENDS ${FIT_DIR}/signoff.stamp)
 # The release: _Computer/RP6502_<date>.rbf, games/RP6502/boot.rom, the
 # firmware Main loads at core start, and docs/RP6502/credits.txt, the
 # core's Help, as a MiSTer's SD card holds them, zipped, and the same
-# three files in the tree's releases/, with the licenses and the files
-# the branch mister publishes beside the project.
+# three files in the tree's releases/, with the files the branch mister
+# publishes beside the project.
 # It runs after every export, which empties the tree.
 if(NOT SW_BIN_MISTER)
     message(STATUS "No RISC-V toolchain - no boot.rom, so no package or "
@@ -170,14 +170,11 @@ else()
             -DZIP=${CMAKE_BINARY_DIR}/RP6502_MiSTer.zip
             -DBRANCH=${MISTER_BRANCH}
             -DCREDITS=${CMAKE_CURRENT_LIST_DIR}/credits.txt
-            -DLICENSE=${RP6502_ROOT}/LICENSE
-            -DHAZARD3=${RP6502_VENDOR}/hazard3/LICENSE
             -P ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMAND ${CMAKE_COMMAND} -E touch ${PACKAGE_STAMP}
         DEPENDS ${FIT_DIR}/signoff.stamp ${EXPORT_STAMP}
             ${SW_BIN_MISTER} ${BRANCH_FILES}
-            ${CMAKE_CURRENT_LIST_DIR}/credits.txt ${RP6502_ROOT}/LICENSE
-            ${RP6502_VENDOR}/hazard3/LICENSE
+            ${CMAKE_CURRENT_LIST_DIR}/credits.txt
             ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMENT "Assembling the MiSTer release"
         VERBATIM)

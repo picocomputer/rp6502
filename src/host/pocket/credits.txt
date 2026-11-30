@@ -1,8 +1,8 @@
 Picocomputer 6502 for Analogue Pocket - credits and third-party notices
 ======================================================================
 
-The core is core.bin, the FPGA, and boot.bin, the firmware of its soft
-CPU, which the Pocket loads from Assets/rp6502/common. These made them:
+https://picocomputer.github.io/
+https://github.com/picocomputer/rp6502
 
 The core (core.bin)
   RP6502 machine           BSD-3     (c) 2026 Rumbledethumps
@@ -30,16 +30,14 @@ The firmware (boot.bin)
   libgcc                   GPL-3 + GCC Runtime Library Exception
                                      (c) Free Software Foundation, Inc.
 
-With thanks
-  The OPL2 follows nukeykt's YM3812-LLE, a gate-level model of the die;
-  it is written from that model's behaviour and reproduces none of its
-  code. The fonts are based on the IBM VGA typeface.
-
-https://github.com/picocomputer/rp6502 is the complete source of
-core.bin and boot.bin, with its license in LICENSE and Hazard3's in
-vendor/hazard3/LICENSE. The Pocket's own part is in src/host/pocket.
-
-https://picocomputer.github.io/
+With thanks to
+  nukeykt, for YM3812-LLE, which the OPL2 follows
+    https://github.com/nukeykt/YM3812-LLE
+  Klaus Dormann, for 6502_65C02_functional_tests
+    https://github.com/Klaus2m5/6502_65C02_functional_tests
+  Tom Harte and the SingleStepTests contributors, for 65x02
+    https://github.com/SingleStepTests/65x02
+  IBM, for the VGA typeface the fonts are based on
 
 ------------------------------------------------------------
 BSD 3-Clause License  (applies to the BSD-3 components above)
@@ -63,8 +61,8 @@ SOFTWARE.
 ------------------------------------------------------------
 Apache License 2.0  (applies to Hazard3)
 ------------------------------------------------------------
-Licensed under the Apache License, Version 2.0; full text in
-vendor/hazard3/LICENSE and at https://www.apache.org/licenses/LICENSE-2.0
+Licensed under the Apache License, Version 2.0; full text at
+https://www.apache.org/licenses/LICENSE-2.0
 Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
 KIND.
 

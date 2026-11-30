@@ -1,8 +1,8 @@
 Picocomputer 6502 for MiSTer - credits and third-party notices
 ==============================================================
 
-The core is RP6502_<date>.rbf, the FPGA, and boot.rom, the firmware of
-its soft CPU. These made them:
+https://picocomputer.github.io/
+https://github.com/picocomputer/rp6502
 
 The core (rbf)
   RP6502 machine           BSD-3     (c) 2026 Rumbledethumps
@@ -27,17 +27,14 @@ The firmware (boot.rom)
   libgcc                   GPL-3 + GCC Runtime Library Exception
                                      (c) Free Software Foundation, Inc.
 
-With thanks
-  The OPL2 follows nukeykt's YM3812-LLE, a gate-level model of the die;
-  it is written from that model's behaviour and reproduces none of its
-  code. The fonts are based on the IBM VGA typeface.
-
-The branch mister of https://github.com/picocomputer/rp6502 is the
-complete source of the rbf, with the full texts of its licenses:
-LICENSE.BSD-3, LICENSE.GPL-2.0 and LICENSE.Apache-2.0. boot.rom is built
-from the same repository's main branch.
-
-https://picocomputer.github.io/
+With thanks to
+  nukeykt, for YM3812-LLE, which the OPL2 follows
+    https://github.com/nukeykt/YM3812-LLE
+  Klaus Dormann, for 6502_65C02_functional_tests
+    https://github.com/Klaus2m5/6502_65C02_functional_tests
+  Tom Harte and the SingleStepTests contributors, for 65x02
+    https://github.com/SingleStepTests/65x02
+  IBM, for the VGA typeface the fonts are based on
 
 ------------------------------------------------------------
 BSD 3-Clause License  (applies to the BSD-3 components above)
@@ -61,8 +58,8 @@ SOFTWARE.
 ------------------------------------------------------------
 Apache License 2.0  (applies to Hazard3)
 ------------------------------------------------------------
-Licensed under the Apache License, Version 2.0; full text in
-LICENSE.Apache-2.0 and at https://www.apache.org/licenses/LICENSE-2.0
+Licensed under the Apache License, Version 2.0; full text at
+https://www.apache.org/licenses/LICENSE-2.0
 Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
 KIND.
 
@@ -71,9 +68,9 @@ GNU GPL version 2  (applies to the MiSTer framework)
 ------------------------------------------------------------
 The MiSTer framework is free software under the GNU General Public
 License version 2, some of its files version 2 or any later version; full
-text in LICENSE.GPL-2.0 and at
-https://www.gnu.org/licenses/old-licenses/gpl-2.0.html. Its source, as
-built into the rbf, is in sys/ of the branch mister.
+text at https://www.gnu.org/licenses/old-licenses/gpl-2.0.html. Its
+source, as built into the rbf, is in sys/ of the branch mister of
+https://github.com/picocomputer/rp6502.
 
 ------------------------------------------------------------
 FatFs License

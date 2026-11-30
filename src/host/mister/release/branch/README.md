@@ -45,7 +45,6 @@ To install by hand, copy `releases/RP6502_<date>.rbf` to `_Computer/`,
 | `RP6502.qpf`, `.qsf`, `.sdc`, `.sv`, `files.qip` | the Quartus project |
 | `clean.bat`, `.gitignore` | Template_MiSTer's, for a build in Quartus |
 | `releases/` | the latest release: its dated rbf, the `boot.rom` it runs with and `credits.txt`; older releases are in the branch's history |
-| `LICENSE.BSD-3`, `LICENSE.GPL-2.0`, `LICENSE.Apache-2.0` | the licenses, each named by its license |
 | `db.json.zip` | the Downloader database |
 | `downloader_rp6502.ini`, `.zip` | the drop-in for the database |
 
@@ -54,19 +53,5 @@ The project builds with Quartus 17.0.2 Lite, as other MiSTer cores do.
 
 ## Licenses
 
-Each license is in a file named by it:
-
-- `LICENSE.BSD-3`, the BSD 3-Clause License: the RP6502's own files,
-  everything outside `sys/` but Hazard3 and the PLLs.
-- `LICENSE.GPL-2.0`, the GNU GPL version 2: `sys/`, Template_MiSTer's
-  framework; some of its files say version 2 or any later version.
-- `LICENSE.Apache-2.0`, the Apache License 2.0: the `hazard3_*` files in
-  `rtl/`, Hazard3, the soft CPU, by Luke Wren.
-
-`rtl/pll.v` and `rtl/pll/` are written by Quartus's PLL wizard.
-`releases/credits.txt` names who made each part of the rbf and of
-`boot.rom`, with the license of each, the libraries `boot.rom` is built
-with among them.
-
-The rbf is built from all of these, and this branch is its complete
-source.
+[`releases/credits.txt`](releases/credits.txt) names who made each part
+of the rbf and of `boot.rom` and holds the license of each.
