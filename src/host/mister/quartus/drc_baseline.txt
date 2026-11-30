@@ -133,7 +133,7 @@ D101 587
 #       constant, as in D101.
 D102 11
 #
-# D103  sys/ 114, ours 0. Bits taken through a synchronizer that the
+# D103  sys/ 113, ours 0. Bits taken through a synchronizer that the
 #       rule does not accept:
 #          40  acx into the IIR filter
 #          33  cfg_custom_p2 and cfg_done into the HDMI PLL's adjuster
@@ -151,7 +151,7 @@ D102 11
 #       rest are settings, as in D101. With the savestates' DDRAM port
 #       in use, FB_FMT's three into ddr_svc's ack and pal_req are listed
 #       too (sys/ 114), as D102 says: a constant setting.
-D103 114
+D103 113
 #
 # R101  sys/ 2, ours 0. Combinational resets: ~mcp_en & ~av_dis on
 #       the aclr of vgaclk_ddr, the VGA clock's DDIO, and audio_out's
