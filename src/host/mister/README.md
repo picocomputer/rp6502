@@ -35,6 +35,13 @@ list as more come up.
   never its name, so argv[0] is always `:MiSTer.rp6502` and the core
   tells ROMs apart by their length. Sending the name would give programs
   their real argv[0].
+- **Settings that save themselves.** The core's options, Keyboard,
+  Region, City and the savestate slot, are kept only when the user picks
+  Save settings, which trips people up on every core. Main could save
+  the status for RP6502 as the OSD closes (`user_io_status_save`, which
+  Save settings calls in `menu.cpp`), a core-name check like the
+  others, and then leave out Save settings for it, as it already leaves
+  them out for Minimig and ST (`if (!is_minimig() && !is_st())`).
 - **The F12 modifier at run time.** Main reads `F12KEYMOD`
   (`UIO_GET_F12_MOD`) once at core start (`user_io.cpp:1689`). Reading
   it again would let a core switch between F12 and Win+F12. Low
