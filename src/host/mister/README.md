@@ -293,11 +293,14 @@ together.
   `OSD_CITY`, the zone the region's first zone plus the City, its first
   for a City past its list and Etc/UTC for a Region past the list, and
   the shared `host/fpga/sw/cfg.c` follows them as on the Pocket, a
-  change at once. The start runs the ROM in the slot. A start
+  change at once. The start runs the ROM in the slot. With none, as
+  the core starts and after an OSD reset, `fpga_no_rom` draws
+  `sw/welcome.c`'s title screen on the console: the machine's name in
+  double size, its version, the docs' address and the keys for the OSD
+  and the savestates in a box, centered, the cursor hidden. A start
   that is refused says why in one line on the console, as the shared
   start loop, `host/fpga/sw/fpga_main.c`, words it from
-  `core/def/str_en.def`: `?No ROM loaded` with none, `?ROM too large`
-  for one past the slot's 30 MB, the loader's own reason for one that
+  `core/def/str_en.def`: `?ROM too large` for one past the slot's 30 MB, the loader's own reason for one that
   does not load, such as `?ROM data invalid` or `?ROM has no reset
   vector`, and the errno's line, such as `?Disk error`, for one the slot
   could not give. EXEC fails with ENOSYS, as on every game player:
@@ -607,8 +610,10 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
 - **The UART** is `UART_TXD` and `UART_RXD`. RTS and DTR, active low,
   are held at 0, ready, and CTS is not read, so the core takes whatever
   the HPS sends. `CONF_STR` has no UART field, so the OSD offers no UART
-  mode and the line is MiSTer's Linux's, `/dev/ttyS1`, where
-  `stty -F /dev/ttyS1 115200 raw -echo` sets it up for the console.
+  mode. The console on this line is temporary, for the bench: the UART
+  is meant for PPP and the modem once the core offers them, and the
+  console is to move to a ring buffer in the DDR3 that a script on
+  MiSTer's Linux reads. Nothing outside the bench should build on it.
 - **SDRAM.** DQ is driven while `fpga_sdram` writes, CKE is 1, nCS 0 and
   DQMH and DQML follow A12 and A11. `SDRAM_CLK` is clk_sys inverted, from
   a DDR output register (`altddio_out`, as Menu_MiSTer makes it), so the
