@@ -28,10 +28,15 @@
 # stays (a boot.rom that fails keeps its old copy), and the next update
 # finishes. The credits are not tangled: either rbf runs beside either
 # copy. The files in games/ and docs/ may be on a USB drive, where Main
-# looks first, so they and their folders are pext. Every file and folder has
-# the tags the official distribution gives a computer core, so that a
-# user's download filter, which applies to every database, takes or
-# leaves the core, its firmware and its credits together. The format is
+# looks first, so they and their folders are pext. The rbf, boot.rom and
+# their folders have the tags the official distribution gives a computer
+# core's rbf, its BIOS in games/ and their folders, so that a user's
+# download filter, which applies to every database, treats them as it
+# treats any computer core's. The credits and their folders have the
+# rbf's tags, not docs or readme: they are small and go wherever the core
+# goes, even for a filter that leaves out documentation. The database has
+# no tag_dictionary, so its tags are plain strings, and computer, the
+# distribution's alias of computercores, is written out. The format is
 # Downloader_MiSTer's docs/custom-databases.md, version 1. db_id never
 # changes once users have the database.
 #
@@ -55,7 +60,7 @@ DB_ID = "rp6502"
 RAW_URL = "https://raw.githubusercontent.com/picocomputer/rp6502/"
 BRANCH_URL = f"{RAW_URL}mister/"
 DB = "db.json.zip"
-DESCRIPTION = "The RP6502 Picocomputer core"
+DESCRIPTION = "RP6502"
 INI = f"downloader_{DB_ID}.ini"
 RBF = re.compile(r"RP6502_(\d{8})\.rbf")
 ROM = "boot.rom"
@@ -65,10 +70,10 @@ GAMES_DIR = "games/RP6502"
 DOCS_DIR = "docs/RP6502"
 PEXT = {"path": "pext"}
 TANGLE = [DB_ID]
-# As the distribution tags a computer core: its name, both names of its
-# kind, and cores. The firmware has the core's tags, not those of a BIOS
-# or of games/, because the core does not start without it.
-TAGS = [DB_ID, "computer", "computercores", "cores"]
+# As the distribution tags a computer core's files and folders.
+KIND = ["computer", "computercores"]
+CORE_TAGS = [DB_ID, *KIND, "cores"]
+BIOS_TAGS = [DB_ID, *KIND, "games", "bios"]
 
 
 def git(branch: Path, *args: str) -> str:
@@ -78,7 +83,8 @@ def git(branch: Path, *args: str) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def file_entry(branch: Path, commit: str, src: Path, extra: dict) -> dict:
+def file_entry(branch: Path, commit: str, src: Path, tags: list,
+               extra: dict) -> dict:
     rel = src.relative_to(branch).as_posix()
     blob = git(branch, "rev-parse", "--verify", "--quiet",
                f"{commit}:{rel}")
@@ -90,7 +96,7 @@ def file_entry(branch: Path, commit: str, src: Path, extra: dict) -> dict:
         "hash": hashlib.md5(data).hexdigest(),
         "size": len(data),
         "url": f"{RAW_URL}{commit}/{rel}",
-        "tags": TAGS,
+        "tags": tags,
         **extra,
     }
 
@@ -177,18 +183,20 @@ def main() -> int:
         "timestamp": 0,
         "files": {
             f"{CORE_DIR}/{rbf.name}":
-                file_entry(branch, commit, rbf, {"tangle": TANGLE}),
+                file_entry(branch, commit, rbf, CORE_TAGS,
+                           {"tangle": TANGLE}),
             f"{GAMES_DIR}/{ROM}":
-                file_entry(branch, commit, rom, {"tangle": TANGLE, **PEXT}),
+                file_entry(branch, commit, rom, BIOS_TAGS,
+                           {"tangle": TANGLE, **PEXT}),
             f"{DOCS_DIR}/{CREDITS}":
-                file_entry(branch, commit, credits, PEXT),
+                file_entry(branch, commit, credits, CORE_TAGS, PEXT),
         },
         "folders": {
-            CORE_DIR: {"tags": TAGS},
-            "games": {"tags": TAGS, **PEXT},
-            GAMES_DIR: {"tags": TAGS, **PEXT},
-            "docs": {"tags": TAGS, **PEXT},
-            DOCS_DIR: {"tags": TAGS, **PEXT},
+            CORE_DIR: {"tags": [*KIND, "cores"]},
+            "games": {"tags": ["games"], **PEXT},
+            GAMES_DIR: {"tags": [DB_ID, *KIND, "games"], **PEXT},
+            "docs": {"tags": CORE_TAGS, **PEXT},
+            DOCS_DIR: {"tags": CORE_TAGS, **PEXT},
         },
     }
     old = read_db(branch / DB)

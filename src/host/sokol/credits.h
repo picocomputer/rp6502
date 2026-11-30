@@ -24,7 +24,6 @@ static const char EMU_CREDITS_TITLE[] =
 static const char EMU_CREDITS[] =
     "\n"
     "https://picocomputer.github.io/\n"
-    "https://github.com/picocomputer/rp6502\n"
     "\n"
     "The emulator and its debugger (rp6502-emu)\n"
     "  RP6502 emulator          BSD-3     (c) 2026 Rumbledethumps\n"
@@ -65,7 +64,6 @@ static const char EMU_CREDITS[] =
     "    https://github.com/Klaus2m5/6502_65C02_functional_tests\n"
     "  Tom Harte and the SingleStepTests contributors, for 65x02\n"
     "    https://github.com/SingleStepTests/65x02\n"
-    "  IBM, for the VGA typeface the fonts are based on\n"
     "\n"
     "------------------------------------------------------------\n"
     "BSD 3-Clause License  (applies to the BSD-3 components above)\n"

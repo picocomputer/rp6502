@@ -20,7 +20,6 @@
 static const char HOST_IN_FLASH PICO_CREDITS[] =
     "Picocomputer 6502 - credits and third-party notices\n"
     "https://picocomputer.github.io/\n"
-    "https://github.com/picocomputer/rp6502\n"
     "\n"
     "The RP6502-RIA"
 #ifdef RP6502_RIA_W
@@ -77,7 +76,6 @@ static const char HOST_IN_FLASH PICO_CREDITS[] =
     "https://github.com/Klaus2m5/6502_65C02_functional_tests\n"
     "- \aTom Harte and the SingleStepTests contributors, for 65x02, "
     "https://github.com/SingleStepTests/65x02\n"
-    "- \aIBM, for the VGA typeface the fonts are based on\n"
     "\n"
     "BSD 3-Clause License (Picocomputer 6502, Pi Pico SDK, Pico scanvideo, "
     "littlefs"

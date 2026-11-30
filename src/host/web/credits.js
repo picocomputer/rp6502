@@ -12,7 +12,6 @@ var credits = `Picocomputer 6502 web player - credits and third-party notices
 ==============================================================
 
 https://picocomputer.github.io/
-https://github.com/picocomputer/rp6502
 
 The web player (rp6502.js and rp6502.wasm)
   RP6502 web player        BSD-3     (c) 2026 Rumbledethumps
@@ -41,7 +40,6 @@ With thanks to
     https://github.com/Klaus2m5/6502_65C02_functional_tests
   Tom Harte and the SingleStepTests contributors, for 65x02
     https://github.com/SingleStepTests/65x02
-  IBM, for the VGA typeface the fonts are based on
 
 ------------------------------------------------------------
 BSD 3-Clause License  (applies to the BSD-3 components above)

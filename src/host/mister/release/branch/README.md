@@ -5,10 +5,8 @@ This branch publishes the MiSTer core of the
 core's Quartus project in the layout of
 [Template_MiSTer](https://github.com/MiSTer-devel/Template_MiSTer), its
 releases, and a database for the MiSTer Downloader. The core is developed
-on this repository's
-[main branch](https://github.com/picocomputer/rp6502), in
-`src/host/mister/`, which exports everything here; changes go there, not
-to this branch.
+on this repository's main branch, in `src/host/mister/`, which exports
+everything here; changes go there, not to this branch.
 
 ## Installing
 
