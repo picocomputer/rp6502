@@ -59,6 +59,7 @@ static Vtb_mister *dut;
 #define UIO_SECTOR_WR 0x18u
 #define UIO_SET_SDSTAT 0x1Cu
 #define UIO_SET_SDINFO 0x1Du
+#define UIO_ATRIG 0x46u
 
 /* An op of the ARM: a word sent with fpga_spi, EnableFpga, EnableIO, and
  * DisableFpga or DisableIO. */
@@ -564,7 +565,6 @@ static void power_on(int lat)
         dut->joystick[i] = 0;
     dut->joystick_l_analog = 0;
     dut->joystick_r_analog = 0;
-    dut->joystick_trig = 0;
     for (int i = 0; i < 32; i++)
         tick();
     dut->pll_locked = 1;
@@ -1209,12 +1209,10 @@ UTEST(mister, hps_io_input_reaches_xram)
     ASSERT_TRUE(until([&] { return xram_at(AT_MOUSE + 3) == (uint8_t)(w0 + 1); }));
     ASSERT_EQ(xram_at(AT_MOUSE), 0x08);
 
-    /* Player 1 holds down with A, its left stick up and right and its
-     * left trigger most of the way; player 2 holds B. Player 3 has sent
-     * nothing, so is no controller. */
+    /* Player 1 holds down with A and its left stick up and right; player
+     * 2 holds B. Player 3 has sent nothing, so is no controller. */
     dut->joystick[0] = (1u << 2) | (1u << 4);
     dut->joystick_l_analog = 0x817Fu;
-    dut->joystick_trig = 0x40C0u;
     dut->joystick[1] = 1u << 5;
     ASSERT_TRUE(until([] {
         return xram_at(AT_PADS + 2) == 0x01 && xram_at(AT_PADS + 12) == 0x02;
@@ -1222,8 +1220,6 @@ UTEST(mister, hps_io_input_reaches_xram)
     ASSERT_EQ(xram_at(AT_PADS), 0x80u | 0x02u); /* of no type, down */
     ASSERT_EQ((int8_t)xram_at(AT_PADS + 4), 127);
     ASSERT_EQ((int8_t)xram_at(AT_PADS + 5), -127);
-    ASSERT_EQ(xram_at(AT_PADS + 8), 0xC0);
-    ASSERT_EQ(xram_at(AT_PADS + 9), 0x40);
     ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
     ASSERT_EQ(xram_at(AT_PADS + 12), 0x02);
     for (int i = 0; i < 10; i++)
@@ -1232,10 +1228,55 @@ UTEST(mister, hps_io_input_reaches_xram)
     dut->joystick[0] = 0;
     dut->joystick[1] = 0;
     dut->joystick_l_analog = 0;
-    dut->joystick_trig = 0;
     ASSERT_TRUE(until([] {
         return xram_at(AT_PADS + 2) == 0 && xram_at(AT_PADS + 12) == 0;
     }));
+    ASSERT_EQ(xram_at(AT_PADS), 0x80u);
+    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
+}
+
+/* Main's UIO_ATRIG for a player: {RT, LT}, as its analog triggers stand,
+ * sent between two of its polls of the SD slot. */
+static bool arm_atrig(uint8_t player, uint8_t lt, uint8_t rt)
+{
+    sd_pause();
+    tb.ops.assign({OP_IO, UIO_ATRIG, player, (uint32_t)(rt << 8 | lt),
+                   OP_DIS});
+    return arm_run(100000);
+}
+
+/* The analog triggers Main sends with UIO_ATRIG reach the gamepads' block:
+ * through hps_io's joystick_lt_analog and _rt_analog, mister_core's
+ * JOY_TRIG and sw/hps.c, LT at +8 and RT at +9 of each player's ten
+ * bytes. A trigger alone makes a player a controller, and a player Main
+ * never named stays none. Released, the triggers read 0 and the player
+ * stays a controller. */
+UTEST(mister, analog_triggers_reach_the_gamepad)
+{
+    ASSERT_TRUE(booted(utest_result));
+    ASSERT_TRUE(load_rom(input_mapper()).ended);
+    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }, 20 * 840000L));
+    ASSERT_EQ(xram_at(AT_PADS + 10), 0x00u);
+
+    ASSERT_TRUE(arm_atrig(0, 0xC0, 0x40));
+    ASSERT_TRUE(arm_atrig(1, 0x01, 0xFF));
+    ASSERT_TRUE(until([] {
+        return xram_at(AT_PADS + 8) == 0xC0 && xram_at(AT_PADS + 19) == 0xFF;
+    }));
+    ASSERT_EQ(xram_at(AT_PADS), 0x80u);
+    ASSERT_EQ(xram_at(AT_PADS + 9), 0x40);
+    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
+    ASSERT_EQ(xram_at(AT_PADS + 18), 0x01);
+    for (int i = 20; i < 40; i++)
+        ASSERT_EQ(xram_at((uint16_t)(AT_PADS + i)), 0);
+
+    ASSERT_TRUE(arm_atrig(0, 0, 0));
+    ASSERT_TRUE(arm_atrig(1, 0, 0));
+    ASSERT_TRUE(until([] {
+        return xram_at(AT_PADS + 8) == 0 && xram_at(AT_PADS + 19) == 0;
+    }));
+    ASSERT_EQ(xram_at(AT_PADS + 9), 0);
+    ASSERT_EQ(xram_at(AT_PADS + 18), 0);
     ASSERT_EQ(xram_at(AT_PADS), 0x80u);
     ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
 }

@@ -3,13 +3,13 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * mister_core as RP6502.sv wires it, with hps_io's download and sys_top's
- * handshake as tb_hps.sv, and the first 32 MB of a MiSTer SDRAM board as
- * sdram_model.sv: COL_W 9, no extended mode register, eight refreshes
- * before the mode register, CKE tied high and DQMH and DQML on A12 and
- * A11. The test is the ARM, Main's .sav on SD slot 0 behind it, the
- * OSD's status, hps_io's keyboard, mouse and joysticks, the far end of
- * the UART, and the DDR3's port with Main's savestate slots in it
+ * mister_core as RP6502.sv wires it, with hps_io's download, SD slot and
+ * analog triggers and sys_top's handshake as tb_hps.sv, and the first
+ * 32 MB of a MiSTer SDRAM board as sdram_model.sv: COL_W 9, no extended
+ * mode register, eight refreshes before the mode register, CKE tied high
+ * and DQMH and DQML on A12 and A11. The test is the ARM, Main's .sav on SD slot 0 behind it, the
+ * OSD's status, hps_io's keyboard, mouse, joysticks and sticks, the far
+ * end of the UART, and the DDR3's port with Main's savestate slots in it
  * (tb_mainss.h), and it sees the popups the core asks hps_io for.
  */
 
@@ -33,7 +33,6 @@ module tb_mister (
     input logic [3:0][31:0] joystick,
     input logic [3:0][15:0] joystick_l_analog,
     input logic [3:0][15:0] joystick_r_analog,
-    input logic [3:0][15:0] joystick_trig,
 
     input logic [31:0] gp_out,
     output logic tb_mister_ack,
@@ -74,6 +73,7 @@ module tb_mister (
     logic [5:0] sd_blk_cnt;
     logic [12:0] sd_buff_addr;
     logic [15:0] sd_buff_dout, sd_buff_din;
+    logic [3:0][15:0] joystick_trig;
 
     tb_hps hps (
         .clk_sys(clk_sys),
@@ -97,7 +97,8 @@ module tb_mister (
         .tb_hps_sd_buff_addr(sd_buff_addr),
         .tb_hps_sd_buff_dout(sd_buff_dout),
         .sd_buff_din(sd_buff_din),
-        .tb_hps_sd_buff_wr(sd_buff_wr)
+        .tb_hps_sd_buff_wr(sd_buff_wr),
+        .tb_hps_joystick_trig(joystick_trig)
     );
 
     logic [12:0] a;

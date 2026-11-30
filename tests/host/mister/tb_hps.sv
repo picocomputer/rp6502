@@ -40,6 +40,11 @@
  * word raises img_mounted with img_readonly its bit 7. The io enable's
  * fall ends a command, dropping sd_ack and img_mounted. The answer to a
  * word is tb_hps_io_dout, which the ARM reads in gp_in.
+ *
+ * hps_io.sv uio_block, the analog triggers: UIO_ATRIG, 0x46, takes a
+ * player in its second word and {RT, LT} for that player in its third,
+ * which hold until the next. hps_io has six players; RP6502.sv wires the
+ * first four, as tb_hps_joystick_trig has them, player 0 the lowest.
  */
 
 module tb_hps (
@@ -66,7 +71,9 @@ module tb_hps (
     output logic [12:0] tb_hps_sd_buff_addr,
     output logic [15:0] tb_hps_sd_buff_dout,
     input logic [15:0] sd_buff_din,
-    output logic tb_hps_sd_buff_wr
+    output logic tb_hps_sd_buff_wr,
+
+    output logic [3:0][15:0] tb_hps_joystick_trig
 );
 
     localparam logic [15:0] FIO_FILE_TX = 16'h53;
@@ -174,12 +181,15 @@ module tb_hps (
     localparam logic [7:0] UIO_SECTOR_WR = 8'h18;
     localparam logic [15:0] UIO_SET_SDSTAT = 16'h1c;
     localparam logic [15:0] UIO_SET_SDINFO = 16'h1d;
+    localparam logic [15:0] UIO_ATRIG = 16'h46;
 
     logic [15:0] ucmd, io_dout;
     logic [3:0] byte_cnt;
     logic [2:0] b_wr;
+    logic [7:0] atrig_idx;
     initial begin
-        {ucmd, io_dout, byte_cnt, b_wr} = '0;
+        {ucmd, io_dout, byte_cnt, b_wr, atrig_idx} = '0;
+        tb_hps_joystick_trig = '0;
         {tb_hps_img_mounted, tb_hps_img_readonly, tb_hps_sd_ack} = '0;
         tb_hps_img_size = '0;
         tb_hps_sd_buff_addr = '0;
@@ -228,6 +238,12 @@ module tb_hps (
                 tb_hps_img_readonly <= io_din[7];
             end else if (ucmd == UIO_SET_SDINFO && byte_cnt < 4'd5)
                 tb_hps_img_size[(byte_cnt - 4'd1) * 16 +: 16] <= io_din;
+            else if (ucmd == UIO_ATRIG) begin
+                if (byte_cnt == 4'd1)
+                    atrig_idx <= io_din[7:0];
+                if (byte_cnt == 4'd2 && atrig_idx < 8'd4)
+                    tb_hps_joystick_trig[atrig_idx[1:0]] <= io_din;
+            end
         end
     end
 
