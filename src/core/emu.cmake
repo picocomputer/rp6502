@@ -41,7 +41,7 @@ add_library(emu_core STATIC
     ${RP6502_SRC}/core/hid/hostkey.c
     ${RP6502_SRC}/core/hid/paste_host.c
     ${RP6502_SRC}/core/hid/typed.c
-    ${RP6502_SRC}/core/rom/alias.c
+    ${RP6502_SRC}/core/rom/nodrive.c
     ${RP6502_SRC}/core/rom/rom.c
     ${RP6502_SRC}/core/rom/deposit.c
     ${RP6502_SRC}/core/rom/asset.c
@@ -128,7 +128,6 @@ target_include_directories(emu_core PUBLIC
     ${RP6502_VENDOR}
 )
 target_compile_definitions(emu_core PUBLIC
-    ROM_ALIAS_MAX=16 # --install is documented as repeatable to sixteen.
     _GNU_SOURCE
     RP6502_EXFAT=0
     # FatFs's one volume, SAVE:, and a lock for each of its eight files, its

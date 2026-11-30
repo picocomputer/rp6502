@@ -20,6 +20,7 @@
 
 #include "sw/bridge.h"
 #include "sw/fs.h"
+#include "core/rom/nodrive.h"
 #include "core/api/api.h"
 #include "core/tim/tim.h"
 
@@ -91,14 +92,16 @@ static inline int fpga_rom_adopt(api_errno *err)
     return fs_rom_adopt(err);
 }
 
-/* argv[0] for a start of the ROM in the slot: FS_ROM_NAME, since Main
- * never tells the core the file's name. False when there is none. */
+/* argv[0] for a start of the ROM in the slot: the ":name" of FS_ROM_FILE
+ * on the null drive, since Main never tells the core the file's name.
+ * False when there is none. */
 static inline bool fpga_argv0(char *out, size_t cap)
 {
     uint32_t len = ROM_SIZE;
-    if (!len || len > ROM_MAX || cap < sizeof FS_ROM_NAME)
+    const char *rom = len && len <= ROM_MAX ? nodrive_set(FS_ROM_FILE, FS_ROM_FILE) : NULL;
+    if (!rom || strlen(rom) >= cap)
         return false;
-    memcpy(out, FS_ROM_NAME, sizeof FS_ROM_NAME);
+    strcpy(out, rom);
     return true;
 }
 

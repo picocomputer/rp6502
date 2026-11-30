@@ -64,7 +64,6 @@ function(rp6502_fpga_sw)
         ${RP6502_SRC}/core/aud/bel.c
         ${RP6502_SRC}/core/sys/pix.c
         ${RP6502_SRC}/core/rom/rom.c
-        ${RP6502_SRC}/core/rom/alias.c
         ${RP6502_SRC}/core/rom/asset.c
         ${RP6502_SRC}/core/rom/pump.c
         ${RP6502_SRC}/core/sys/buf1k.c

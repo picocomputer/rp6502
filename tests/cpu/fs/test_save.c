@@ -18,10 +18,12 @@
 #include "core/api/dir.h"
 #include "core/api/proc.h"
 #include "core/api/std.h"
+#include "core/rom/nodrive.h"
 #include "core/str/str.h"
 #include "core/sys/sst.h"
 #include "osal/dir.h"
 #include "osal/fat/save.h"
+#include "osal/fs.h"
 #include "emu_boot.h"
 #include "dirsys.h"
 #include "stdsys.h"
@@ -382,9 +384,21 @@ UTEST(save, no_program_runs_from_save)
 #endif
 }
 
-/* A ROM installed as a ":name" has its .sav beside the file it was
- * installed from, named after that file and not after the ":name". */
-UTEST(save, an_installed_rom_saves_beside_its_file)
+/* The host's ROM on no drive (core/rom/nodrive.h), from the file name in
+ * g_dir, a copy of the fixture, booted by its ":name". */
+static bool boot_nodrive(const char *name)
+{
+    char rom[TEST_PATH_MAX];
+    host_join(rom, sizeof rom, name);
+    char *abs = host_copy(TEST_FIXTURE, rom) ? fs_host_realpath(rom) : NULL;
+    const char *argv0 = abs ? nodrive_set(rom, abs) : NULL;
+    free(abs);
+    return argv0 && emu_restart(argv0);
+}
+
+/* The host's ROM on no drive has its .sav beside its host file, named after
+ * that file, whose name the code page may not hold. */
+UTEST(save, the_hosts_rom_on_no_drive_saves_beside_its_file)
 {
     tb_set_save_file(NULL);
     ASSERT_TRUE(host_make_tmpdir(g_dir, sizeof g_dir));
@@ -394,20 +408,16 @@ UTEST(save, an_installed_rom_saves_beside_its_file)
     static const char file[] = "Spiel \xC3\xBC \xE6\xB8\xB8.rp6502",
                       sav[] = "Spiel \xC3\xBC \xE6\xB8\xB8.sav";
 #endif
-    char rom[TEST_PATH_MAX];
-    host_join(rom, sizeof rom, file);
-    ASSERT_TRUE(host_copy(TEST_FIXTURE, rom));
-    ASSERT_TRUE(rom_alias_insert_as(rom, "other.rp6502") != NULL);
     api_set_errno_opt(2);
-    ASSERT_TRUE(emu_restart(":other.rp6502"));
+    ASSERT_TRUE(boot_nodrive(file));
+    ASSERT_EQ(arg_index(0)[0], ':');
     int f = ssys_open("SAVE:/s.txt", O_WR | O_CREAT_);
     ASSERT_TRUE(f >= 0);
     ASSERT_EQ(ssys_write(f, "one", 3), 3);
     ASSERT_EQ(ssys_close(f), 0);
     stop();
-    rom_alias_remove(":other.rp6502");
+    nodrive_clear();
     ASSERT_TRUE(host_size(sav) > 0);
-    ASSERT_EQ(host_size("other.sav"), -1);
 }
 
 /* Game.sav with a file on it, then the program stopped. */
@@ -799,6 +809,68 @@ UTEST(save, a_savestate_load_makes_no_sav)
     ASSERT_TRUE(sst_load(g_state, sst_size(), 0) == NULL);
     ASSERT_TRUE(sst_load(g_state, sst_size(), SST_SHARED) == NULL);
     ASSERT_EQ(host_size("Game.sav"), -1);
+    free(g_state);
+    g_state = NULL;
+}
+
+/* A savestate names the host's ROM on no drive, and loads only where the
+ * host has that one: here first after another ROM on no drive took its
+ * place, then once it is back, in another case. */
+UTEST(save, a_savestate_of_another_rom_on_no_drive_is_refused)
+{
+    tb_set_save_file(NULL);
+    ASSERT_TRUE(host_make_tmpdir(g_dir, sizeof g_dir));
+    api_set_errno_opt(2);
+    ASSERT_TRUE(boot_nodrive("First.rp6502"));
+    ASSERT_TRUE(take_state(0));
+    ASSERT_TRUE(boot_nodrive("Second.rp6502"));
+    const char *why = sst_load(g_state, sst_size(), 0);
+    ASSERT_TRUE(why != NULL);
+    ASSERT_STREQ(why, "NODR: a program from another ROM on no drive");
+    ASSERT_TRUE(boot_nodrive("FIRST.RP6502"));
+    ASSERT_TRUE(sst_load(g_state, sst_size(), 0) == NULL);
+    ASSERT_STREQ(arg_index(0), ":First.rp6502");
+    stop();
+    nodrive_clear();
+    free(g_state);
+    g_state = NULL;
+}
+
+/* A savestate that names a ROM on no drive is refused where the host holds
+ * none, since its program's argv[0] names a file this machine lacks. */
+UTEST(save, a_savestate_of_a_rom_on_no_drive_is_refused_with_none)
+{
+    tb_set_save_file(NULL);
+    ASSERT_TRUE(host_make_tmpdir(g_dir, sizeof g_dir));
+    api_set_errno_opt(2);
+    ASSERT_TRUE(boot_nodrive("Only.rp6502"));
+    ASSERT_TRUE(take_state(0));
+    stop();
+    nodrive_clear();
+    ASSERT_TRUE(fresh());
+    const char *why = sst_load(g_state, sst_size(), 0);
+    ASSERT_TRUE(why != NULL);
+    ASSERT_STREQ(why, "NODR: a program from another ROM on no drive");
+    free(g_state);
+    g_state = NULL;
+}
+
+/* A savestate made with no ROM on no drive names none, and loads whatever
+ * ROM on no drive the host holds, or none. */
+UTEST(save, a_savestate_with_no_rom_on_no_drive_loads_with_any)
+{
+    ASSERT_TRUE(fresh());
+    ASSERT_TRUE(take_state(0));
+    ASSERT_TRUE(sst_load(g_state, sst_size(), 0) == NULL);
+    char rom[TEST_PATH_MAX];
+    host_join(rom, sizeof rom, "Other.rp6502");
+    char *abs = host_copy(TEST_FIXTURE, rom) ? fs_host_realpath(rom) : NULL;
+    ASSERT_TRUE(abs != NULL);
+    ASSERT_TRUE(nodrive_set(rom, abs) != NULL);
+    free(abs);
+    ASSERT_TRUE(sst_load(g_state, sst_size(), 0) == NULL);
+    stop();
+    nodrive_clear();
     free(g_state);
     g_state = NULL;
 }

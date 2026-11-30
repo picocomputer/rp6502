@@ -186,9 +186,9 @@ The gates read these, in `quartus/`:
   EXEC fails with ENOSYS, as on every game player:
   `host/fpga/sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0.
 - The ROM's name. Main tells the core a file's extension and never its
-  name, so the ROM in the slot is always `:MiSTer.rp6502` (`sw/fs.h`'s
-  `FS_ROM_NAME`), in the `:name` form of a ROM with no folder: its
-  argv[0]. A known gap: a program
+  name, so the ROM in the slot is always `:MiSTer.rp6502`, its argv[0]:
+  the null drive's one ROM (`core/rom/nodrive.h`), recorded as the file
+  `sw/fs.h`'s `FS_ROM_FILE` names. A known gap: a program
   sees no real name, and its save's name, which Main makes from the
   file's, is not the one the save name rule makes from argv[0].
 - `sw/bridge.h`: mister_core's host window at 0x80000000, decoded by
@@ -206,7 +206,8 @@ The gates read these, in `quartus/`:
 - `sw/fs.c`: an empty `FS:`. Opens fail with ENOENT, and those on
   `SAVE:` with ENODEV, as on a drive the machine lacks. Its one
   descriptor is the ROM in the slot, read through the shared
-  `host/fpga/sw/stage.h`, which the start opens. The directory calls
+  `host/fpga/sw/stage.h`, which the start opens, and which
+  `fs_rom_open` opens by its `:name`. The directory calls
   are the shared `host/fpga/sw/drive.c`'s: the root is the working
   directory and they fail with ENOSYS, apart from those on a directory
   descriptor, which core/api/dir.c answers with EBADF since none is

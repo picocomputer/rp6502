@@ -22,7 +22,7 @@
  */
 
 #include "osal/fs.h"
-#include "core/rom/rom.h"
+#include "core/rom/nodrive.h"
 #include "core/str/oem.h"
 #include "osal/os.h"
 #include "osal/dir.h"
@@ -95,10 +95,10 @@ static bool g_immediate;
     FS_XFER_SST(X)
 SST_TABLE(osal_fs, OSAL_FS_SST)
 
-/* A drive letter, and the null drive, whose ":name" is an installed file. */
+/* A drive letter. */
 bool fs_std_handles(const char *path)
 {
-    return path[0] == ':' || win_has_drive(path);
+    return win_has_drive(path);
 }
 
 /* A directory fails here as ERROR_ACCESS_DENIED, because opening one needs
@@ -172,18 +172,13 @@ static int win_adopt(HANDLE h, uint8_t flags, const char *keep, api_errno *err)
 
 int fs_std_open(const char *path, uint8_t flags, api_errno *err)
 {
-    /* An installed file opens for reading only, and a savestate records it by
-     * its ":name". */
-    const char *host = flags == FS_RD ? rom_alias_resolve(path) : NULL;
-    wchar_t *w = host ? win_utf8_to_wide(host, err) : path_to_wide(path, err);
+    wchar_t *w = path_to_wide(path, err);
     if (!w)
         return -1;
     HANDLE h = win_create(w, flags, err);
     free(w);
     if (h == INVALID_HANDLE_VALUE)
         return -1;
-    if (host)
-        return win_adopt(h, flags, path, err);
     /* A relative name would open again against whatever folder is current
      * at the load, so no name is recorded for a file with no absolute name,
      * and an ident of it fails rather than recording another file's name. */
@@ -238,9 +233,11 @@ int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
 {
     if (flags != FS_RD)
     {
-        *err = (flags == (FS_WR | FS_CREAT | FS_EXCL)) ? API_EACCES : API_EINVAL;
+        *err = API_EINVAL;
         return -1;
     }
+    if (path[0] == ':')
+        return nodrive_open(path, err);
     return win_rom_open(path_to_wide(path, err), err);
 }
 
@@ -249,7 +246,7 @@ int fs_rom_open_host(const char *host, api_errno *err)
     return win_rom_open(win_utf8_to_wide(host, err), err);
 }
 
-/* No symlink is followed, so an install keeps the path it was given, made
+/* No symlink is followed, so a file keeps the name it was given, made
  * absolute. */
 char *fs_host_realpath(const char *host)
 {
@@ -265,27 +262,30 @@ char *fs_host_realpath(const char *host)
 }
 
 /* GetFullPathNameW puts a relative path in the working directory, which the
- * drive's chdir moves. */
+ * drive's chdir moves. A ":name" is the host's file of the ROM on no
+ * drive. */
 bool fs_host_path(const char *path, char *buf, size_t size)
 {
-    api_errno ignored;
-    wchar_t *w = path_to_wide(path, &ignored);
-    wchar_t *full = w ? win_full_path(w, &ignored) : NULL;
-    free(w);
-    char *out = full ? win_wide_to_utf8(full) : NULL;
-    free(full);
+    char *out = NULL;
+    if (path[0] == ':')
+    {
+        const char *host = nodrive_file(path);
+        out = host ? strdup(host) : NULL;
+    }
+    else
+    {
+        api_errno ignored;
+        wchar_t *w = path_to_wide(path, &ignored);
+        wchar_t *full = w ? win_full_path(w, &ignored) : NULL;
+        free(w);
+        out = full ? win_wide_to_utf8(full) : NULL;
+        free(full);
+    }
     size_t len = out ? strlen(out) : size;
     if (len < size)
         memcpy(buf, out, len + 1);
     free(out);
     return len < size;
-}
-
-bool fs_rom_remove(const char *name, api_errno *err)
-{
-    (void)name;
-    *err = API_EACCES;
-    return false;
 }
 
 void fs_std_immediate(bool on)

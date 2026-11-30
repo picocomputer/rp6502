@@ -6,6 +6,7 @@
 
 #include "core/api/dir.h"
 #include "core/api/std.h"
+#include "core/rom/nodrive.h"
 #include "core/rom/rom.h"
 #include "osal/fs.h"
 #include "core/sys/xram.h"
@@ -13,6 +14,7 @@
 #include "stdsys.h"
 #include "tb_hostos.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define O_RD 0x01
@@ -38,36 +40,88 @@ static bool fresh(void)
     return true;
 }
 
-UTEST(drive, fs_rom_open_is_the_one_way_in)
+/* The first bytes of the ROM image open at fd, which is then closed. */
+static bool rom_magic(int fd)
 {
-    ASSERT_TRUE(fresh());
-    ASSERT_TRUE(rom_alias_insert(TEST_FIXTURE) != NULL);
-
-    api_errno err;
-    int fd = fs_rom_open(TEST_FIXTURE, FS_RD, &err);
-    ASSERT_TRUE(fd >= 0);
     char magic[8] = {0};
     uint32_t got = 0;
+    api_errno err;
     std_rw_result r;
     do
         r = fs_std_read(fd, magic, 8, &got, &err);
     while (r == STD_PENDING);
-    ASSERT_EQ(r, STD_OK);
-    ASSERT_EQ(memcmp(magic, "#!RP6502", 8), 0);
-
-    ASSERT_TRUE(ssys_read(fd, magic, 1) < 0);
-    ASSERT_TRUE(ssys_close(fd) < 0);
-
     fs_std_close(fd, &err);
+    return r == STD_OK && got == 8 && memcmp(magic, "#!RP6502", 8) == 0;
+}
 
+UTEST(drive, fs_rom_open_is_the_one_way_in)
+{
+    ASSERT_TRUE(fresh());
+
+    api_errno err;
+    int fd = fs_rom_open(TEST_FIXTURE, FS_RD, &err);
+    ASSERT_TRUE(fd >= 0);
+    /* The image's descriptor is not one a program holds. */
+    char byte;
+    ASSERT_TRUE(ssys_read(fd, &byte, 1) < 0);
+    ASSERT_TRUE(ssys_close(fd) < 0);
+    ASSERT_TRUE(rom_magic(fd));
+
+    /* With no ROM on no drive, the null drive holds nothing. */
     ASSERT_TRUE(fs_rom_open(":adventure.rp6502", FS_RD, &err) < 0);
-
-    ASSERT_TRUE(fs_rom_open(":new.rp6502", FS_WR | FS_CREAT | FS_EXCL, &err) < 0);
-    ASSERT_EQ(err, API_EACCES);
+    ASSERT_EQ(err, API_ENODEV);
     ASSERT_TRUE(fs_rom_open(TEST_FIXTURE, FS_WR, &err) < 0);
     ASSERT_EQ(err, API_EINVAL);
-    ASSERT_FALSE(fs_rom_remove(":adventure.rp6502", &err));
-    ASSERT_EQ(err, API_EACCES);
+    ASSERT_TRUE(fs_rom_open(":new.rp6502", FS_WR | FS_CREAT | FS_EXCL, &err) < 0);
+    ASSERT_EQ(err, API_EINVAL);
+}
+
+/* The host's one ROM on no drive opens by its ":name", in any case, and by
+ * no other. A program's own open of it is ENODEV, a drive the machine
+ * lacks, since no row claims the null drive. */
+UTEST(drive, the_null_drive_holds_the_hosts_one_rom)
+{
+    ASSERT_TRUE(fresh());
+    char *abs = fs_host_realpath(TEST_FIXTURE);
+    ASSERT_TRUE(abs != NULL);
+    const char *rom = nodrive_set(abs, abs);
+    ASSERT_TRUE(rom != NULL);
+    ASSERT_STREQ(rom, ":adventure.rp6502");
+
+    api_errno err;
+    int fd = fs_rom_open(":ADVENTURE.RP6502", FS_RD, &err);
+    ASSERT_TRUE(fd >= 0);
+    ASSERT_TRUE(rom_magic(fd));
+    ASSERT_TRUE(fs_rom_open(":other.rp6502", FS_RD, &err) < 0);
+    ASSERT_EQ(err, API_ENODEV);
+    ASSERT_TRUE(fs_rom_open(":adventure.rp6502", FS_WR, &err) < 0);
+    ASSERT_EQ(err, API_EINVAL);
+
+    ASSERT_TRUE(ssys_open(":adventure.rp6502", O_RD) < 0);
+    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENODEV));
+
+    /* Its host path is the host's file, which names its .sav. */
+    char host[TEST_PATH_MAX];
+    ASSERT_TRUE(fs_host_path(":Adventure.rp6502", host, sizeof host));
+    ASSERT_STREQ(host, abs);
+    ASSERT_FALSE(fs_host_path(":other.rp6502", host, sizeof host));
+
+    /* A name that would be empty records nothing, and the ROM stays. */
+    ASSERT_TRUE(nodrive_set("", "") == NULL);
+    ASSERT_TRUE(nodrive_file(":adventure.rp6502") != NULL);
+
+    /* A ROM recorded after it takes its place, named after the path it was
+     * given by, as a symlink's is, and a clear leaves none. */
+    ASSERT_STREQ(nodrive_set("link/Other.rp6502", "elsewhere/Target.rp6502"),
+                 ":Other.rp6502");
+    ASSERT_TRUE(nodrive_file(":target.rp6502") == NULL);
+    ASSERT_TRUE(nodrive_file(":adventure.rp6502") == NULL);
+    ASSERT_STREQ(nodrive_file(":other.RP6502"), "elsewhere/Target.rp6502");
+    nodrive_clear();
+    ASSERT_TRUE(nodrive_file(":other.rp6502") == NULL);
+    ASSERT_TRUE(fs_rom_open(":other.rp6502", FS_RD, &err) < 0);
+    ASSERT_EQ(err, API_ENODEV);
+    free(abs);
 }
 
 

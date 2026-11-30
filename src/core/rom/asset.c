@@ -79,7 +79,7 @@ static bool asset_open_get(sst_cursor_t *c, unsigned flags)
         return true;
     const char *running = proc_running();
     api_errno err;
-    int fd = running[0] ? rom_alias_open(running, &err) : -1;
+    int fd = running[0] ? fs_rom_open(running, FS_RD, &err) : -1;
     if (fd < 0)
         return sst_refuse(c, "the running program's image did not reopen");
     rom_fd = fd;

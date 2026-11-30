@@ -16,6 +16,7 @@
 #include "osal/fs.h"
 #include "osal/fat/save.h"
 #include "core/sys/proc.h"
+#include "core/rom/nodrive.h"
 #include "core/rom/rom.h"
 #include "core/sys/sst.h"
 #include "core/sys/sys.h"
@@ -55,7 +56,6 @@ static int16_t audio_buf[RETRO_AUD_MAX * 2];
 
 /* Each of these is allocated here and freed here. */
 static char *loaded_host; /* the content's absolute host path */
-static char *loaded_rom;  /* the ":name" the last boot loaded */
 static char *save_file;   /* the .sav in the frontend's save folder, or NULL */
 static bool machine_inited;
 static int geom_w, geom_h;
@@ -68,26 +68,6 @@ static bool hint_shown;
  * show that, because both are set before proc_boot can fail, and a frontend
  * requests a savestate as soon as the core loads content. */
 static bool booted;
-
-/* The content as the ":name" of an install on the null drive, in the code
- * page in force. A program here has SAVE: for its only drive and sees no
- * folder of the host's, so its argv[0] names none. Allocated for the caller
- * to free. */
-static char *rom_path(const char *host)
-{
-    const char *name = rom_alias_insert(host);
-    char *rom = name ? malloc(strlen(name) + 2) : NULL;
-    if (rom)
-        sprintf(rom, ":%s", name);
-    return rom;
-}
-
-static void forget_rom(void)
-{
-    if (loaded_rom)
-        rom_alias_remove(loaded_rom);
-    free(loaded_rom), loaded_rom = NULL;
-}
 
 /* Taken once per session, so the random stream and the memory fill agree with
  * each other. */
@@ -354,7 +334,7 @@ void retro_deinit(void)
     if (machine_inited)
         proc_shutdown();
     machine_inited = false;
-    forget_rom();
+    nodrive_clear();
     free(loaded_host), loaded_host = NULL;
     free(save_file), save_file = NULL;
     exit_frames = 0;
@@ -486,11 +466,14 @@ static bool boot(void)
         machine_inited = true;
     }
     booted = false;
-    forget_rom();
-    loaded_rom = rom_path(loaded_host);
-    if (!loaded_rom)
+    /* The content is the null drive's one ROM, named in the code page in
+     * force. A program here has SAVE: for its only drive and sees no folder
+     * of the host's, so its argv[0], ":name", names none, and is the same
+     * on every netplay peer that plays a file of that name. */
+    const char *rom = nodrive_set(loaded_host, loaded_host);
+    if (!rom)
         return false;
-    if (!proc_boot(loaded_rom, 0, NULL, flags))
+    if (!proc_boot(rom, 0, NULL, flags))
     {
         const char *why = proc_boot_error();
         RP6502_LOG(retro, ERROR, "%.*s", (int)strcspn(why, "\n"), why);
@@ -521,7 +504,7 @@ bool retro_load_game(const struct retro_game_info *game)
 
     /* Made absolute now, so retro_reset and the .sav's name find the same
      * file whatever the frontend's working directory is by then. */
-    forget_rom();
+    nodrive_clear();
     free(loaded_host);
     loaded_host = fs_host_realpath(game->path);
     if (!loaded_host)
@@ -549,7 +532,7 @@ bool retro_load_game(const struct retro_game_info *game)
 
     if (!boot())
     {
-        forget_rom();
+        nodrive_clear();
         return false;
     }
 
@@ -586,7 +569,7 @@ void retro_unload_game(void)
 {
     if (machine_inited)
         proc_shutdown();
-    forget_rom();
+    nodrive_clear();
     free(loaded_host), loaded_host = NULL;
     free(save_file), save_file = NULL;
 }

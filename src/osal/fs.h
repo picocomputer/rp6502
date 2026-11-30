@@ -52,22 +52,26 @@ void fs_std_immediate(bool on);
 bool fs_std_ident(int desc, sst_cursor_t *c);
 int fs_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err);
 
+/* A ROM image opened for reading, FS_RD, by a drive path or a ":name" on
+ * the null drive, in the descriptor space of fs_std_. Other flags are
+ * EINVAL, but for the Pico's install (osal/pico/fs.h). On the Pico a
+ * ":name" is an installed ROM; on a machine that builds core/rom/nodrive.c
+ * it is the one ROM the host started with from no drive. */
 int fs_rom_open(const char *path, uint8_t flags, api_errno *err);
-bool fs_rom_remove(const char *name, api_errno *err);
 
 /* A host path, as opposed to a drive path, is in the host's syntax and in
  * UTF-8 whatever the code page, and the FAT name rules do not apply to it,
- * because a program never passes one. An installed ROM is one of these
- * (core/rom/alias.c). fs_host_realpath returns the absolute form of a file or
- * folder that exists, allocated for the caller to free, or NULL.
- * fs_rom_open_host opens a ROM image for reading as fs_rom_open does, in the
- * same descriptor space. */
+ * because a program never passes one. fs_host_realpath returns the absolute
+ * form of a file or folder that exists, allocated for the caller to free,
+ * or NULL. fs_rom_open_host opens the host's file of the ROM on no drive,
+ * as nodrive_open asks, for reading as fs_rom_open does. */
 char *fs_host_realpath(const char *host);
 int fs_rom_open_host(const char *host, api_errno *err);
 
-/* The absolute host path of path, a drive path on the host's own drive,
- * absolute or relative to its working directory, into buf of size bytes.
- * False when the host cannot name it or it does not fit. */
+/* The absolute host path of path into buf of size bytes: a drive path on
+ * the host's own drive, absolute or relative to its working directory, or
+ * the ":name" of a ROM on no drive whose file the host has. False when the
+ * host cannot name it or it does not fit. */
 bool fs_host_path(const char *path, char *buf, size_t size);
 
 #define FS_DRIVER DRIVER(            \

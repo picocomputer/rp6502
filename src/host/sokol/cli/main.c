@@ -27,7 +27,6 @@
 #include "host/sokol/cli/png.h"
 #include "core/sys/random.h"
 #include "host/host.h"
-#include "core/rom/rom.h"
 #include "osal/fs.h"
 #include "core/wdc/sram.h"
 #include "core/sys/xram.h"
@@ -260,23 +259,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    /* Install ROMs before the boot load, or an exec, can resolve them. An
-     * install keeps its host path in UTF-8, as given, and an argument passed
-     * to the program is converted to OEM. The first install's name is copied
-     * at once, because a later install of the same name replaces it. */
-    char first_install[API_PATH_MAX + 1] = "";
-    for (int i = 0; i < o.n_installs; i++)
-    {
-        const char *name = rom_alias_insert(o.installs[i]);
-        if (!name)
-        {
-            fprintf(stderr, "rp6502-emu: cannot install '%s'\n", o.installs[i]);
-            return 1;
-        }
-        if (i == 0)
-            snprintf(first_install, sizeof first_install, ":%s", name);
-    }
-
+    /* An argument passed to the program is converted to OEM. */
     static char args_store[2048];
     static char *args_oem[64];
     if (o.rom_args)
@@ -333,12 +316,9 @@ int main(int argc, char **argv)
     char *rom = NULL; /* owned; NULL means none was named */
     if (o.rom)
         rom = machine_rom_path(o.rom);
-    else if (o.n_installs > 0)
-        rom = strdup(first_install);
-    if ((o.rom || o.n_installs > 0) && !rom)
+    if (o.rom && !rom)
     {
-        fprintf(stderr, "rp6502-emu: cannot load ROM '%s'\n",
-                o.rom ? o.rom : o.installs[0]);
+        fprintf(stderr, "rp6502-emu: cannot load ROM '%s'\n", o.rom);
         return 1;
     }
 
@@ -396,10 +376,8 @@ int main(int argc, char **argv)
 
     /* Armed before the machine starts so the script's first check sees the
      * program's first output. The script's names come from the .sym file
-     * beside the booted ROM, which for an install is the last file given
-     * that name. */
-    if (o.script &&
-        !script_load(o.script, o.rom ? o.rom : rom_alias_resolve(first_install)))
+     * beside the booted ROM. */
+    if (o.script && !script_load(o.script, o.rom))
         return 1;
 
     /* A host terminal becomes the machine's console and carries its screen,

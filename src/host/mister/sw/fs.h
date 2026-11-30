@@ -9,11 +9,12 @@
 
 #include "core/api/api.h"
 
-/* The name of the ROM in the slot, argv[0] of its start. Main tells the
- * core a file's extension and never its name, so every ROM has this
- * one, in the ':name' form of a ROM with no directory. EXEC is ENOSYS
- * here (host/fpga/sw/fpga_machine.h), so nothing execs it. */
-#define FS_ROM_NAME ":MiSTer.rp6502"
+/* The file of the ROM in the slot, as the null drive records it
+ * (core/rom/nodrive.h), which makes argv[0] of its start ":MiSTer.rp6502".
+ * Main tells the core a file's extension and never its name, so every ROM
+ * has this one. EXEC is ENOSYS here (host/fpga/sw/fpga_machine.h), so
+ * nothing execs it. */
+#define FS_ROM_FILE "MiSTer.rp6502"
 
 /* Opens the ROM in the slot. ENOENT when there is none, and ENOMEM when
  * the slot refused one too large. */

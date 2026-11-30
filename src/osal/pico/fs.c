@@ -6,7 +6,7 @@
 
 #include "osal/fat/fat.h"
 #include "osal/pico/errmap.h"
-#include "osal/fs.h"
+#include "osal/pico/fs.h"
 #include "core/str/path.h"
 #include "fatfs/ff.h"
 #include "osal/pico/lfs.h"
@@ -103,9 +103,12 @@ static bool rom_lfs_file(int desc, lfs_file_t **file)
 /* A path with a drive and a separator after it is absolute already. Any
  * other is in the working directory of its drive, or of the current one: a
  * separator after the drive, or at the start, puts it at that drive's
- * root. */
+ * root. A ":NAME" is an installed ROM, in littlefs, which no path of a
+ * drive names. */
 bool HOST_IN_FLASH_FUNC fs_host_path(const char *path, char *buf, size_t size)
 {
+    if (path[0] == ':')
+        return false;
     const char *colon = strchr(path, ':');
     const char *rest = colon ? colon + 1 : path;
     size_t len = colon ? (size_t)(rest - path) : 0;

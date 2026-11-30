@@ -698,10 +698,10 @@
             args.push('--filter', settings.filter);
         if (settings.aspect)
             args.push('--aspect', settings.aspect);
-        // The ROM is installed, which boots it from the null drive, so its
-        // argv[0] is ':name', as in a game player: the page gives its
-        // program no drive but SAVE:, so no path of a drive could name it.
-        args.push('--install', '/roms/' + fileName(settings.rom));
+        // The page gives its program no drive but SAVE:, so no path of a
+        // drive could name the ROM: it boots from the null drive, and its
+        // argv[0] is ':name', as in a game player.
+        args.push('/roms/' + fileName(settings.rom));
         if (settings.args)
             args.push('--', ...settings.args);
         Module.arguments = args;

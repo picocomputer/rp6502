@@ -1724,8 +1724,6 @@ class Emu:
     words are the options that it lists, with their values, the words that
     are not options, and the words after --."""
 
-    # The one option of the emulator that can repeat.
-    _REPEATABLE = {"install"}
     # The option that rp6502_test() gives every test, which an Emu() of its
     # own replaces: a second emulator running at the same time as the first
     # needs a .sav of its own.
@@ -1764,8 +1762,8 @@ class Emu:
         """The command line $RP6502_EMU <args> <the emulator's words of
         sys.argv[1:]>, with the ROM arguments after -- from one of the two.
         A --save-file in <args> replaces the one of sys.argv[1:]. Any other
-        option but --install in both, a ROM in both, or ROM arguments in
-        both, raise ScriptError."""
+        option in both, a ROM in both, or ROM arguments in both, raise
+        ScriptError."""
         options = Emu._options()
         given, given_rom = Emu._split(list(args))
         argv, argv_rom = Emu._split(sys.argv[1:])
@@ -1775,7 +1773,7 @@ class Emu:
         argv = Emu._drop(argv, Emu._REPLACEABLE & set(given_names), options)
         argv_names, argv_roms = Emu._names(argv, options)
         for name in given_names:
-            if name in argv_names and name not in Emu._REPEATABLE:
+            if name in argv_names:
                 raise ScriptError(f"--{name} is in Emu() and in the arguments of the test")
         if given_roms and argv_roms:
             raise ScriptError("a ROM is in Emu() and in the arguments of the test")
@@ -1888,17 +1886,14 @@ class Emu:
 
     @staticmethod
     def _boots(words) -> str:
-        """The ROM that the emulator boots: the first .rp6502 before -- that is
-        not the value of --install, else the first --install value, else ''."""
-        installs = []
-        for before, word in zip([""] + words, words):
+        """The ROM that the emulator boots: the first .rp6502 before --, else
+        ''."""
+        for word in words:
             if word == "--":
                 break
-            if before == "--install":
-                installs.append(word)
-            elif word.endswith(".rp6502"):
+            if word.endswith(".rp6502"):
                 return word
-        return installs[0] if installs else ""
+        return ""
 
     def cmd(self, line):
         """Sends one script command and returns the text after ok. A fail

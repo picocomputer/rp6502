@@ -45,8 +45,8 @@ void proc_start_by_name(void);
 const char *proc_boot_error(void);
 
 /* Seed a program's argv without starting it: its own path, made absolute
- * unless it is a ':name' installed ROM, then the args. False when they do not
- * fit. */
+ * unless it is a ':name' on the null drive, then the args. False when they
+ * do not fit. */
 bool proc_set_argv(const char *rom, int argc, char *const *args);
 
 /* Whether proc_set_argv would accept these. It only measures, so it may be

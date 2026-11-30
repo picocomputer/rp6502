@@ -18,8 +18,6 @@ typedef struct
 {
     const char *rom, *screenshot, *script;
     bool help;
-    const char *installs[16];
-    int n_installs;
     const char *save_file;
     int bg_r, bg_g, bg_b;
     bool have_bg;

@@ -2106,18 +2106,6 @@ UTEST(cli, rom_args_after_separator)
     ASSERT_STREQ(o.rom_args[1], "b");
 }
 
-UTEST(cli, rom_args_with_install_form)
-{
-    cli_options o;
-    cli_options_init(&o);
-    char *argv[] = {"emu", "--install", "x.rp6502", "--", "a"};
-    ASSERT_EQ(cli_parse_args(5, argv, &o), 0);
-    ASSERT_EQ(o.n_installs, 1);
-    ASSERT_TRUE(o.rom == NULL);
-    ASSERT_EQ(o.n_rom_args, 1);
-    ASSERT_STREQ(o.rom_args[0], "a");
-}
-
 UTEST(cli, rom_args_bare_separator_and_passes)
 {
     cli_options o;

@@ -93,6 +93,12 @@ Each check gets a line, then a summary for each run:
     open.writers KNOWN got=ok want=EBUSY
     filetest sokol-linux FS: 116 pass, 6 known, 0 fail in 0.1 s
 
+The time is the run's where one process ran it, as `emu`'s do. On a
+console, where one load of the ROM holds the runs, the ROM loading with
+them, the time is the load's, on a line of its own after the runs:
+
+    filetest mister: the core's load, 2 runs, in 14.2 s
+
 - `PASS`: as the reference.
 - `KNOWN`: as `expect.py` says for this machine and drive; a `SKIP
   needs X` is known when X is, and `SKIP flat` on a flat drive.

@@ -9,15 +9,17 @@
  * every open on it of a name FAT could hold fails with ENOENT. SAVE: has no volume behind it yet,
  * so every open there fails with ENODEV, as on a drive the machine lacks.
  * The one descriptor is the ROM in the slot, host/fpga/sw/stage.h's, which
- * the start opens through fs_rom_adopt. fs_rom_open opens it by
- * FS_ROM_NAME for core/rom/asset.c, whose savestate load reopens the
- * running ROM by name. */
+ * the start opens through fs_rom_adopt. It is the null drive's one ROM
+ * (core/rom/nodrive.h), whose ":name" fs_rom_open opens it by for
+ * core/rom/asset.c, whose savestate load reopens the running ROM by
+ * name. */
 
 #include "fs.h"
 #include "bridge.h"
 #include "host/fpga/sw/stage.h"
 #include "osal/fs.h"
 #include "core/api/save.h"
+#include "core/rom/nodrive.h"
 #include "core/str/path.h"
 
 #include <string.h>
@@ -72,7 +74,7 @@ int fs_rom_adopt(api_errno *err)
     return stage_rom_adopt(ROM_SIZE, err);
 }
 
-/* The ROM in the slot by its name, for reading only. */
+/* The ROM in the slot by its ":name", for reading only. FS: holds none. */
 int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
 {
     if (flags != FS_RD)
@@ -80,11 +82,16 @@ int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
         *err = API_EINVAL;
         return -1;
     }
-    if (strcasecmp(path, FS_ROM_NAME))
-    {
-        fs_enoent(err);
-        return -1;
-    }
+    if (path[0] == ':')
+        return nodrive_open(path, err);
+    fs_enoent(err);
+    return -1;
+}
+
+/* The slot is the one file the MiSTer has, whatever it is named. */
+int fs_rom_open_host(const char *host, api_errno *err)
+{
+    (void)host;
     return fs_rom_adopt(err);
 }
 

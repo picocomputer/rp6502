@@ -72,7 +72,7 @@ static bool cli_bad(const char *opt, const char *value)
 enum
 {
     OPT_HELP = 256, OPT_SCREENSHOT, OPT_FRAMES, OPT_SCALE, OPT_FILTER, OPT_SCRIPT,
-    OPT_INSTALL, OPT_SAVE_FILE, OPT_BGCOLOR, OPT_PHI2, OPT_CP, OPT_MEMSEED, OPT_MEMFILL,
+    OPT_SAVE_FILE, OPT_BGCOLOR, OPT_PHI2, OPT_CP, OPT_MEMSEED, OPT_MEMFILL,
     OPT_MUTE, OPT_DEBUG, OPT_DAP, OPT_CREDITS, OPT_VERSION, OPT_INI,
     OPT_CRC, OPT_HEADLESS, OPT_STDIN, OPT_ASPECT, OPT_LIST_OPTIONS,
 };
@@ -87,7 +87,6 @@ static const struct option longopts[] = {
     {"script",       required_argument, NULL, OPT_SCRIPT},
     {"headless",     no_argument,       NULL, OPT_HEADLESS},
     {"stdin",        no_argument,       NULL, OPT_STDIN},
-    {"install",      required_argument, NULL, OPT_INSTALL},
     {"save-file",    required_argument, NULL, OPT_SAVE_FILE},
     {"bgcolor",      required_argument, NULL, OPT_BGCOLOR},
     {"phi2",         required_argument, NULL, OPT_PHI2},
@@ -126,15 +125,9 @@ void cli_usage(FILE *out, const char *argv0)
             "  --stdin                   host stdin is the machine's console, and a terminal\n"
             "                            there is the console: keys raw, screen drawn on it,\n"
             "                            Ctrl-\\ the way out. Implied by --headless\n"
-            "  --install <file>          install a file on the null drive, reached as\n"
-            "                            :basename, which a program runs or reads;\n"
-            "                            repeatable, and the first one boots when no\n"
-            "                            ROM is named\n"
             "  --save-file <file>        the .sav that holds SAVE: for every ROM the run\n"
             "                            starts, made at the first write to SAVE:\n"
-            "                            (default: each ROM's own, beside its file, or\n"
-            "                            for an installed ROM, beside the file it was\n"
-            "                            installed from)\n"
+            "                            (default: each ROM's own, beside its file)\n"
             "  --bgcolor RRGGBB          letterbox/pillarbox fill color, # optional\n"
             "                            (default 000000)\n"
             "  --phi2 <khz>              6502 clock in kHz (100-8000, default 8000);\n"
@@ -258,17 +251,6 @@ int cli_parse_args(int argc, char **argv, cli_options *o)
             o->fixed_aspect = true;
             break;
         case OPT_SCRIPT: o->script = optarg; break;
-        case OPT_INSTALL:
-        {
-            int max = (int)(sizeof(o->installs) / sizeof(o->installs[0]));
-            if (o->n_installs == max)
-            {
-                fprintf(stderr, "rp6502-emu: too many --install (max %d)\n", max);
-                return 2;
-            }
-            o->installs[o->n_installs++] = optarg;
-            break;
-        }
         case OPT_SAVE_FILE: o->save_file = optarg; break;
         case OPT_BGCOLOR:
             if (!parse_hex_color(optarg, &o->bg_r, &o->bg_g, &o->bg_b))

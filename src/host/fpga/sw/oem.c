@@ -14,6 +14,11 @@ uint16_t oem_get_code_page_run(void)
     return vterm_get_code_page();
 }
 
+size_t oem_from_utf8(const char *u8, char *dst, size_t dstsz)
+{
+    return unicode_from_utf8(u8, oem_get_code_page_run(), dst, dstsz);
+}
+
 bool oem_set_code_page_run(uint16_t cp)
 {
     if (!unicode_has_page(cp))

@@ -201,15 +201,18 @@ def judge(machine, run, verbose=False, exit_code=None, out=print):
 
 
 def judge_all(machine, runs, verbose, exit_codes=None, strays=(), lost=(),
-              faults=()):
+              faults=(), loads=()):
     """Judges each run. <strays> are the capture's lines outside any run,
     and <lost> what else says that a run is missing from it; either makes
     the capture incomplete, which is 2, as a run with no DONE is. <faults>
-    are failures the runner found itself, which are 1."""
+    are failures the runner found itself, which are 1. <loads> are the
+    load_line()s of a machine whose one load holds several runs."""
     ok = not faults
     for i, run in enumerate(runs):
         code = exit_codes[i] if exit_codes else None
         ok = judge(machine, run, verbose, code) and ok
+    for line in loads:
+        print(line)
     problems = list(lost)
     if strays:
         problems.append(f"{len(strays)} FILETEST lines outside any run, the first "
@@ -239,6 +242,15 @@ def block_problems(runs, target=None):
     if got != want:
         return [f"missing run: runs on {' '.join(got)}, not {' '.join(want)}"]
     return []
+
+
+def load_line(machine, what, runs, seconds):
+    """The time of one load, <what>, which ran <runs>. The ROM's lines carry
+    no time, so a load that holds several runs, or that loads the ROM first,
+    has its time once, not on each run."""
+    n = len(runs)
+    return (f"filetest {machine}: {what}, {n} run{'' if n == 1 else 's'}, "
+            f"in {seconds:.1f} s")
 
 
 def save_log(path, text):
@@ -387,14 +399,6 @@ class Reader:
                     sys.stdout.flush()
 
 
-def timed_runs(text, seconds):
-    """The runs of <text>, the nth taking seconds[n], and its strays."""
-    runs, strays = parse(text)
-    for run, took in zip(runs, seconds):
-        run.seconds = took
-    return runs, strays
-
-
 # ---- pico: an RP6502-PICO through its console -----------------------------
 
 def cmd_pico(args):
@@ -412,7 +416,7 @@ def cmd_pico(args):
         return 2
     drive = args.dir.split(":")[0].upper()
     drive = "MSC" + drive if drive.isdigit() else drive
-    text, seconds, uploaded = "", [], False
+    text, loads, uploaded = "", [], False
     try:
         board.wait_for_drive(drive)
         board.command(f"CD {args.dir}")
@@ -430,7 +434,9 @@ def cmd_pico(args):
                 if DONE.match(line):
                     break
             text += "\n".join(lines) + "\n"
-            seconds.append(time.monotonic() - start)
+            loads.append(load_line(machine, f"the load on {target}",
+                                   parse("\n".join(lines))[0],
+                                   time.monotonic() - start))
             if not lines or not DONE.match(lines[-1]):
                 board.stop()
                 raise Unreachable(f"no DONE on {target}")
@@ -447,8 +453,8 @@ def cmd_pico(args):
             unlink(board, "filetest.sav")
         board.close()
     save_log(args.log, text)
-    runs, strays = timed_runs(text, seconds)
-    return judge_all(machine, runs, args.verbose, strays=strays)
+    runs, strays = parse(text)
+    return judge_all(machine, runs, args.verbose, strays=strays, loads=loads)
 
 
 def unlink(board, name):
@@ -488,12 +494,12 @@ def cmd_pocket(args):
         return got
 
     reader = Reader(pump, echo=args.verbose)
-    runs, strays, lost = [], [], []
+    runs, strays, lost, loads = [], [], [], []
 
     def block(text, target=None, seconds=None):
         got, stray = parse(text)
-        for run in got:
-            run.seconds = seconds
+        if seconds is not None:
+            loads.append(load_line(machine, f"the line {target or ''!r}", got, seconds))
         runs.extend(got)
         strays.extend(stray)
         lost.extend(block_problems(got, target))
@@ -517,7 +523,8 @@ def cmd_pocket(args):
     finally:
         sock.close()
     save_log(args.log, reader.text)
-    return judge_all(machine, runs, args.verbose, strays=strays, lost=lost)
+    return judge_all(machine, runs, args.verbose, strays=strays, lost=lost,
+                     loads=loads)
 
 
 # ---- mister: a MiSTer through ssh and its ttyS1 console -------------------
@@ -553,7 +560,7 @@ def cmd_mister(args):
         return result.stdout
 
     con = reader = None
-    runs, strays, lost, text = [], [], [], ""
+    runs, strays, lost, loads, text = [], [], [], [], ""
     try:
         remote(f"mkdir -p {MISTER_GAMES} && cat > {MISTER_GAMES}/{ROM_NAME}",
                rom.read_bytes())
@@ -585,8 +592,7 @@ def cmd_mister(args):
         text = reader.text
         runs, strays = parse(text)
         lost = block_problems(runs)
-        for run in runs:
-            run.seconds = seconds
+        loads = [load_line(machine, "the core's load", runs, seconds)]
     except (OSError, subprocess.TimeoutExpired, Unreachable) as e:
         save_log(args.log, reader.text if reader else text)
         print(f"filetest: {e}")
@@ -604,7 +610,8 @@ def cmd_mister(args):
         except (OSError, subprocess.TimeoutExpired, Unreachable):
             pass
     save_log(args.log, text)
-    return judge_all(machine, runs, args.verbose, strays=strays, lost=lost)
+    return judge_all(machine, runs, args.verbose, strays=strays, lost=lost,
+                     loads=loads)
 
 
 # ---- the command line -----------------------------------------------------

@@ -50,14 +50,13 @@ set_tests_properties(script.stuck PROPERTIES PASS_REGULAR_EXPRESSION
 
 # The symbols tests use copies of adventure, each with a hand-written .sym
 # file, so a script can load another copy and check that the symbols change.
-# old.sym has the name and value lines of older tools.
+# old.sym has the name and value lines of older tools. A script loads them
+# by their paths from its own folder, script.<name> beside symbols.
 foreach(_rom adventure other old)
     configure_file(${ADVENTURE_ROM} ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom}.rp6502 COPYONLY)
     configure_file(symbols/${_rom}.sym ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom}.sym COPYONLY)
 endforeach()
-set(_symbols --install ${CMAKE_CURRENT_BINARY_DIR}/symbols/other.rp6502
-    --install ${CMAKE_CURRENT_BINARY_DIR}/symbols/old.rp6502
-    ${CMAKE_CURRENT_BINARY_DIR}/symbols/adventure.rp6502)
+set(_symbols ${CMAKE_CURRENT_BINARY_DIR}/symbols/adventure.rp6502)
 rp6502_add_script_test(NAME symbols COMMAND symbols.txt ${_symbols})
 rp6502_add_script_test(NAME symbols_fail COMMAND symbols_fail.py ${_symbols})
 rp6502_add_script_test(NAME symbols_python COMMAND symbols_fail.py ${_symbols})

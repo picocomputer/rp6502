@@ -49,6 +49,7 @@
 #include "core/vga/mode/mode6.h"
 #include "core/vga/prog.h"
 #include "core/rom/rom.h"
+#include "core/rom/nodrive.h"
 #include "core/aud/pcm.h"
 #include "core/str/oem.h"
 #include "core/com/rln.h"
@@ -71,14 +72,16 @@
  * order, and the mouse's load checks its points against the screens' rows
  * DRAW's load lays out. CLIP comes before TYPED because the keyboard
  * queue's load checks the paste being typed against the buffers CLIP's
- * load fills. FAT_SAVE comes after PROC, because its load mounts the .sav
- * of the program CHAN's load has named, and before STD and DIR, whose loads
- * reopen what is open on it and whose STOPs close what they have before it
- * unmounts. */
+ * load fills. NODRIVE comes after PROC and before FAT_SAVE and ASSET, so a
+ * state of another ROM on no drive is refused for that before its .sav or
+ * its image is looked for. FAT_SAVE comes after PROC, because its load
+ * mounts the .sav of the program CHAN's load has named, and before STD and
+ * DIR, whose loads reopen what is open on it and whose STOPs close what
+ * they have before it unmounts. */
 #define RP6502_MACH_DRIVERS                                    \
     RIA_DRIVER, REGS_DRIVER, SRAM_DRIVER, XRAM_DRIVER,         \
-    ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER, FAT_SAVE_DRIVER, \
-    STR_DRIVER,                                                \
+    ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER, NODRIVE_DRIVER,\
+    FAT_SAVE_DRIVER, STR_DRIVER,                               \
     ASSET_DRIVER, MANIFOLD_DRIVER, MANIFOLD_TX_DRIVER,         \
     COM_DRIVER, STD_DRIVER, CONSOLE_DRIVER, TTY_DRIVER,        \
     TIO_DRIVER, RLN_DRIVER, API_DRIVER, XREG_DRIVER,           \

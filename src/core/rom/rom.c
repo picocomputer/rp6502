@@ -32,9 +32,7 @@ bool rom_load(const char *path)
 {
     rom_assets_reset();
     api_errno err;
-    /* An installed ":name" is opened as its host file here, because
-     * fs_rom_open on these hosts has no list of installed ROMs. */
-    int fd = rom_alias_open(path, &err);
+    int fd = fs_rom_open(path, FS_RD, &err);
     if (fd < 0)
     {
         rom_error = api_errno_str(err);

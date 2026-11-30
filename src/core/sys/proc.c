@@ -84,7 +84,8 @@ static bool argv_fits(const char *argv0, int argc, char *const *args)
     return size <= XSTACK_SIZE;
 }
 
-/* A ':name' is an installed ROM that rom_load resolves, not a path. */
+/* A ':name' is a ROM on the null drive, which fs_rom_open opens by that
+ * name, not a path. */
 static char *argv0_path(const char *rom)
 {
     return (rom[0] == ':') ? NULL : os_dir_realpath(rom);

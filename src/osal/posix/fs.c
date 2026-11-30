@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Paths arrive in the 6502's OEM code page and may carry this drive's name;
- * path_to_utf8 in osal/posix/dir.h takes both off before every libc call. The
- * host path of an installed file is not a drive path and does not go through
- * it. SAVE: is a drive of its own, osal/fat's.
+ * path_to_utf8 in osal/posix/dir.h takes both off before every libc call.
+ * The host's file of the ROM on no drive (core/rom/nodrive.h) is not a
+ * drive path and does not go through it. SAVE: is a drive of its own,
+ * osal/fat's.
  */
 
 #include "osal/fs.h"
@@ -14,7 +15,7 @@
 #include "osal/posix/dir.h"
 #include "osal/posix/errmap.h"
 #include "osal/posix/fs.h"
-#include "core/rom/rom.h"
+#include "core/rom/nodrive.h"
 #include <errno.h>
 #include <unistd.h>
 #include <sys/resource.h>
@@ -108,10 +109,9 @@ int fs_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err)
     return fd;
 }
 
-/* FS: and the null drive, whose ":name" is an installed file. */
 bool fs_std_handles(const char *path)
 {
-    return path[0] == ':' || strncasecmp(path, "FS:", 3) == 0;
+    return strncasecmp(path, "FS:", 3) == 0;
 }
 
 static int fs_open_native(const char *host, uint8_t flags, api_errno *err)
@@ -143,11 +143,10 @@ static int fs_open_native(const char *host, uint8_t flags, api_errno *err)
     return fd;
 }
 
-/* The open used by fs_std_open. name is what a savestate
- * records for the descriptor, or NULL to record the drive path of the file at
- * host. That path is found after the open, so realpath resolves a file just
- * created, and a later chdir cannot change it. */
-static int fs_open_kept(const char *host, uint8_t flags, const char *name, api_errno *err)
+/* The open used by fs_std_open. A savestate records the descriptor by the
+ * drive path of the file at host, found after the open, so realpath
+ * resolves a file just created, and a later chdir cannot change it. */
+static int fs_open_kept(const char *host, uint8_t flags, api_errno *err)
 {
     int fd = fs_open_native(host, flags, err);
     if (fd < 0)
@@ -160,25 +159,16 @@ static int fs_open_kept(const char *host, uint8_t flags, const char *name, api_e
         close(fd);
         return -1;
     }
-    char *abs = NULL;
-    if (!name)
-    {
-        char *r = realpath(host, NULL);
-        abs = r ? path_from_host(r) : NULL;
-        free(r);
-    }
-    fs_keep(fd, name ? name : abs);
+    char *r = realpath(host, NULL);
+    char *abs = r ? path_from_host(r) : NULL;
+    free(r);
+    fs_keep(fd, abs);
     free(abs);
     return fd;
 }
 
 int fs_std_open(const char *path, uint8_t flags, api_errno *err)
 {
-    /* An installed file opens for reading only, and a savestate records it by
-     * its ":name". */
-    const char *host = flags == FS_RD ? rom_alias_resolve(path) : NULL;
-    if (host)
-        return fs_open_kept(host, flags, path, err);
     char *u8 = path_to_utf8(path, err);
     if (!u8)
         return -1;
@@ -188,7 +178,7 @@ int fs_std_open(const char *path, uint8_t flags, api_errno *err)
         *err = API_EACCES;
         return -1;
     }
-    int fd = fs_open_kept(u8, flags, NULL, err);
+    int fd = fs_open_kept(u8, flags, err);
     free(u8);
     return fd;
 }
@@ -200,9 +190,17 @@ char *fs_host_realpath(const char *host)
 
 /* An absolute drive path is an absolute host path, in UTF-8, and a relative
  * one is relative to the process's working directory, which the drive's
- * chdir moves. */
+ * chdir moves. A ":name" is the host's file of the ROM on no drive. */
 bool fs_host_path(const char *path, char *buf, size_t size)
 {
+    if (path[0] == ':')
+    {
+        const char *host = nodrive_file(path);
+        size_t len = host ? strlen(host) : size;
+        if (len < size)
+            memcpy(buf, host, len + 1);
+        return len < size;
+    }
     api_errno ignored;
     char *u8 = path_to_utf8(path, &ignored);
     if (!u8)
@@ -239,29 +237,21 @@ int fs_rom_open_host(const char *host, api_errno *err)
     return fd;
 }
 
-/* The loader has already resolved ":name" through its alias map, and this
- * host has no list of installed ROMs to add one to, so the write combination
- * is refused. */
 int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
 {
     if (flags != FS_RD)
     {
-        *err = (flags == (FS_WR | FS_CREAT | FS_EXCL)) ? API_EACCES : API_EINVAL;
+        *err = API_EINVAL;
         return -1;
     }
+    if (path[0] == ':')
+        return nodrive_open(path, err);
     char *u8 = path_to_utf8(path, err);
     if (!u8)
         return -1;
     int fd = fs_rom_open_host(u8, err);
     free(u8);
     return fd;
-}
-
-bool fs_rom_remove(const char *name, api_errno *err)
-{
-    (void)name;
-    *err = API_EACCES; /* an install here is a reference, so there is nothing to delete */
-    return false;
 }
 
 static int64_t fs_size_of(int fd)

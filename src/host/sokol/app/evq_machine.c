@@ -7,19 +7,21 @@
 #include "host/sokol/app/evq_machine.h"
 #include "core/com/com.h"
 #include "core/sys/event.h"
+#include "core/rom/nodrive.h"
 #include "core/rom/rom.h"
 #include "core/str/oem.h"
 #include "core/sys/proc.h"
 #include "core/sys/sys.h"
 #include "osal/dir.h"
+#include "osal/fs.h"
 #include "osal/os.h"
+#include "machine.h"
 #ifdef EMU_WITH_DEBUGGER
 #include "core/dap/dap.h"
 #endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 static struct
 {
@@ -48,7 +50,7 @@ bool machine_has_window(void)
 
 char *machine_rom_path(const char *host)
 {
-    if (oem_maps_utf8(host))
+    if (RP6502_HOST_DRIVE && oem_maps_utf8(host))
     {
         /* oem_from_utf8 writes one byte per UTF-8 sequence, so the UTF-8
          * length holds the result. A name FAT refuses has no drive path
@@ -62,19 +64,21 @@ char *machine_rom_path(const char *host)
         bool named = abs && strlen(abs) <= API_PATH_MAX;
         free(abs);
         if (named)
+        {
+            /* The program runs from a drive, so nothing names the ROM on
+             * no drive from before, and its savestates name none. */
+            nodrive_clear();
             return oem;
+        }
         free(oem);
     }
-    const char *name = rom_alias_insert(host);
-    char *rom = name ? malloc(strlen(name) + 2) : NULL;
-    if (rom)
-        sprintf(rom, ":%s", name);
-    return rom;
+    /* Made absolute, because a program may move the working directory
+     * before the file is opened again, and named after the path as given. */
+    char *abs = fs_host_realpath(host);
+    const char *name = abs ? nodrive_set(host, abs) : NULL;
+    free(abs);
+    return name ? strdup(name) : NULL;
 }
-
-/* The ":name" installed on the null drive for the last dropped file that
- * booted, or NULL. */
-static char *machine_dropped;
 
 bool machine_boot_rom(const char *path)
 {
@@ -108,17 +112,7 @@ bool machine_boot_rom(const char *path)
         return false;
     }
     bool ok = proc_boot(rom, 0, NULL, 0);
-    /* The install from the previous drop is removed once proc_boot has
-     * stopped the machine, whether or not this boot succeeded, unless this
-     * drop installed a ROM of the same name, which replaced it. */
-    if (machine_dropped && strcasecmp(machine_dropped, rom) != 0)
-        rom_alias_remove(machine_dropped);
-    if (!ok && rom[0] == ':')
-        rom_alias_remove(rom);
-    free(machine_dropped);
-    machine_dropped = ok && rom[0] == ':' ? rom : NULL;
-    if (rom != machine_dropped)
-        free(rom);
+    free(rom);
     if (!ok)
         return false;
     /* proc_boot only requests the machine, and a caller outside a driver pass

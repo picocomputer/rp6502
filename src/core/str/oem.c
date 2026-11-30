@@ -186,18 +186,7 @@ size_t oem_to_utf8(const char *s, char *dst, size_t dstsz)
 
 size_t oem_from_utf8(const char *u8, char *dst, size_t dstsz)
 {
-    size_t need = 0;
-    const char *p = u8;
-    unsigned char b;
-    while ((b = oem_from_utf8_next(&p)))
-    {
-        if (dstsz && need + 1 < dstsz)
-            dst[need] = (char)b;
-        need++;
-    }
-    if (dstsz)
-        dst[need < dstsz ? need : dstsz - 1] = 0;
-    return need;
+    return unicode_from_utf8(u8, oem_code_page_run, dst, dstsz);
 }
 
 int oem_to_wide(const char *s, uint16_t *w, int wcount)

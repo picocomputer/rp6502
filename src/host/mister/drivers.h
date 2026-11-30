@@ -54,6 +54,7 @@
 #include "osal/fs.h"
 #include "core/api/save.h"
 #include "core/rom/rom.h"
+#include "core/rom/nodrive.h"
 #include "core/aud/pcm.h"
 
 /* LOG_DRIVER is first, so what log_init connects to the debug port is there
@@ -74,7 +75,9 @@
  * A savestate walks the list in order. FAB_DRIVER comes first, so the
  * mtime it saves is the one the other rows' times were kept by. ARG_DRIVER
  * comes before PROC_DRIVER, whose load checks the argv ARG_DRIVER loads.
- * ASSET_DRIVER follows PROC_CHAIN_DRIVER, because its load reopens the
+ * NODRIVE_DRIVER comes before ASSET_DRIVER, so a state of another ROM is
+ * refused for that before its image is looked for. ASSET_DRIVER follows
+ * PROC_CHAIN_DRIVER, because its load reopens the
  * running program's image by the name PROC_CHAIN_DRIVER loads, and
  * AUD_FABRIC_DRIVER follows STD_DRIVER, because its load puts back the PCM:
  * buffer that the STD row's reopen of PCM: empties. CANVAS_DRIVER follows
@@ -88,7 +91,7 @@
 #define RP6502_MACH_DRIVERS                             \
     LOG_DRIVER, CFG_DRIVER, FAB_DRIVER,                 \
     ARG_DRIVER, PROC_CHAIN_DRIVER, PROC_DRIVER,         \
-    ASSET_DRIVER, XREG_DRIVER,                          \
+    NODRIVE_DRIVER, ASSET_DRIVER, XREG_DRIVER,          \
     RANDOM_DRIVER, STR_DRIVER,                          \
     MANIFOLD_DRIVER, MANIFOLD_TX_DRIVER,                \
     UART_MISTER_DRIVER, RIA_DRIVER, COM_DRIVER,         \

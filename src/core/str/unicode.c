@@ -193,6 +193,22 @@ unsigned char unicode_from_utf8_next(const char **p, uint16_t page)
     return cp == UNICODE_MALFORMED ? 0x7F : unicode_from_codepoint(cp, page);
 }
 
+size_t unicode_from_utf8(const char *u8, uint16_t page, char *dst, size_t dstsz)
+{
+    size_t need = 0;
+    const char *p = u8;
+    unsigned char b;
+    while ((b = unicode_from_utf8_next(&p, page)))
+    {
+        if (dstsz && need + 1 < dstsz)
+            dst[need] = (char)b;
+        need++;
+    }
+    if (dstsz)
+        dst[need < dstsz ? need : dstsz - 1] = 0;
+    return need;
+}
+
 int unicode_utf8_put(uint32_t cp, char *dst)
 {
     if (cp < 0x80)

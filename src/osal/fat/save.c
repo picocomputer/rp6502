@@ -8,7 +8,6 @@
 
 #include "osal/fat/save.h"
 #include "core/api/proc.h"
-#include "core/rom/rom.h"
 #include "core/str/str.h"
 #include "host/host.h"
 #include "osal/dir.h"
@@ -141,21 +140,21 @@ static bool save_copy(char *buf, size_t size, const char *path)
 /* The .sav of rom, into buf: the host's own when it names one, otherwise
  * beside the ROM file. rom is absolute, made so when the program started,
  * so the .sav is found where it is even after the program has moved the
- * working directory. A ":name" is the host file installed under it, whose
- * own name, not the ":name", names the .sav. An installed ROM that is no
- * host file, as the Pico keeps them in its flash, has its .sav in the
- * working directory, and with no working directory, as on a Pico with no
- * USB drive, its .sav has nowhere to go: buf is empty. */
+ * working directory. The ":name" of a ROM on no drive whose file the host
+ * has is that file, whose own name, not the ":name", names the .sav
+ * (osal/fs.h). An installed ROM, which the Pico keeps in its flash and
+ * is no host file, has its .sav in the working directory, and with no
+ * working directory, on a Pico with no USB drive, its .sav has nowhere to
+ * go: buf is empty. */
 static bool save_file_of(const char *rom, char *buf, size_t size)
 {
     const char *named = host_save_file();
     if (named)
         return save_copy(buf, size, named);
-    const char *host = rom_alias_resolve(rom);
-    if (host)
-        return save_copy(buf, size, host) && save_as_sav(buf, size);
+    if (fs_host_path(rom, buf, size))
+        return save_as_sav(buf, size);
     if (rom[0] != ':')
-        return fs_host_path(rom, buf, size) && save_as_sav(buf, size);
+        return false;
     if (!fs_host_path(rom + 1, buf, size))
         buf[0] = 0;
     return !buf[0] || save_as_sav(buf, size);

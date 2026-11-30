@@ -237,8 +237,9 @@ static std::string file_text(const std::filesystem::path &p)
 }
 
 /* A program here has SAVE: for its only drive, so argv[0] names no folder
- * of the host's: the content is an install on the null drive. */
-UTEST(load, argv0_is_the_content_as_an_install)
+ * of the host's: the content is the null drive's one ROM, a ROM on no
+ * drive. */
+UTEST(load, argv0_is_the_content_on_no_drive)
 {
     const char *path = write_rom("argv0.rp6502", argv_rom());
     ASSERT_TRUE(path != NULL);
@@ -250,7 +251,7 @@ UTEST(load, argv0_is_the_content_as_an_install)
 }
 
 /* The folder is named U+65E5 U+672C, which no single-byte code page holds,
- * so a program in it can only run as an install. */
+ * so a program in it can only run from no drive. */
 static std::filesystem::path unnamed_dir()
 {
     std::filesystem::path dir =
@@ -266,7 +267,7 @@ static bool write_host(const std::filesystem::path &p, const std::vector<uint8_t
     return (bool)out;
 }
 
-UTEST(load, a_path_the_code_page_cannot_hold_boots_as_an_install)
+UTEST(load, a_path_the_code_page_cannot_hold_boots_on_no_drive)
 {
     std::filesystem::path rom = unnamed_dir() / "argv1.rp6502";
     ASSERT_TRUE(write_host(rom, argv_rom()));
@@ -281,7 +282,7 @@ UTEST(load, a_path_the_code_page_cannot_hold_boots_as_an_install)
  * a path this long only with long paths turned on, so the test is not built
  * there. */
 #ifndef _WIN32
-UTEST(load, a_path_too_long_to_name_boots_as_an_install)
+UTEST(load, a_path_too_long_to_name_boots_on_no_drive)
 {
     std::filesystem::path dir = std::filesystem::canonical(TEST_SCRATCH);
     while (dir.string().size() < 256)
