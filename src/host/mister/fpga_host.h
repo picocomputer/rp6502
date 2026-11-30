@@ -143,6 +143,7 @@ static inline int fpga_rom_adopt(api_errno *err)
     return fs_rom_adopt(err);
 }
 
+
 /* argv[0] for a start of the ROM in the slot: the ":name" of FS_ROM_FILE
  * on the null drive, since Main never tells the core the file's name.
  * False when there is none. */

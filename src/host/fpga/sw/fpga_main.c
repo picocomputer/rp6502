@@ -59,8 +59,6 @@ static const char *main_refusal(int fd, api_errno err)
         return rom_load_error();
     switch (err)
     {
-    case API_ENOENT:
-        return S(STR_ERR_NO_ROM_LOADED);
     case API_ENOMEM:
         return S(STR_ERR_ROM_TOO_LARGE);
     default:
@@ -70,7 +68,8 @@ static const char *main_refusal(int fd, api_errno err)
 
 /* A start of the staged ROM, which the LAUNCH walk may refuse as on every
  * machine. One that is refused says why in one '?' line on the console, as
- * a refused start does on every machine. */
+ * a refused start does on every machine. With no ROM staged there is
+ * nothing to refuse, and the host shows what it shows then. */
 static void main_stage(void)
 {
     rom_assets_reset();
@@ -82,6 +81,8 @@ static void main_stage(void)
      * because tb_quiet in tests/bench/tb_quiet.h does not count a run with
      * an image as quiet until MMIO_ROM_LEN reads zero. */
     MMIO_ROM_LEN = 0;
+    if (fd < 0 && err == API_ENOENT)
+        return;
     const char *argv0 = arg_index(0);
     const char *why = ok ? sys_launch(argv0 ? argv0 : "") : main_refusal(fd, err);
     if (!why)

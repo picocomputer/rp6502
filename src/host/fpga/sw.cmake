@@ -19,7 +19,8 @@ rp6502_gen_assets()
 #  - DEFS are the host's own macros, each a -D on every unit, and INCLUDES
 #    its own folders, each a -I after the shared ones.
 #  - The image is linked by src/host/fpga/sw/link.ld.
-#  - RP6502_SW_LOG, when set, replaces sw/log.c.
+#  - RP6502_SW_LOG, when set, replaces sw/log.c, and RP6502_SW_VERSION
+#    core/sys/version.c.
 #  - It sets SW_BIN_<HOST> and RP6502_SOFT_CPU in the caller's scope, makes
 #    the target sw_bin_<host>, which the default build builds, and writes
 #    ${CMAKE_BINARY_DIR}/sw_units_<host>.json.
@@ -39,6 +40,10 @@ function(rp6502_fpga_sw)
     set(_log ${RP6502_SW_LOG})
     if(NOT _log)
         set(_log ${_sw}/log.c)
+    endif()
+    set(_version ${RP6502_SW_VERSION})
+    if(NOT _version)
+        set(_version ${RP6502_SRC}/core/sys/version.c)
     endif()
     set(_out ${RP6502_ASSETS}/${F_HOST})
     set(SW_BIN ${_out}/sw.bin)
@@ -128,7 +133,7 @@ function(rp6502_fpga_sw)
         ${RP6502_SRC}/core/term/vterm.c
         ${RP6502_SRC}/core/term/vterm_mouse.c
         ${RP6502_SRC}/core/term/draw.c
-        ${RP6502_SRC}/core/sys/version.c
+        ${_version}
         ${_sw}/oem.c)
     # The start loop, then the host's units, then the process glue and the
     # rest of the shared ones. The order steers LTO's inlining, and this one

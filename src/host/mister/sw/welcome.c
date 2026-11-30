@@ -1,0 +1,73 @@
+/*
+ * Copyright (c) 2026 Rumbledethumps
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+/* The title screen the console shows when the firmware starts: the
+ * machine's name in double size, its version, the docs' address and the
+ * keys of the MiSTer's manual in a box, centered on the terminal's 80
+ * columns by 30 rows, 640 by 480 in 8 by 16 cells. */
+
+#include "welcome.h"
+#include "core/com/com.h"
+#include "core/sys/sst.h"
+#include "core/sys/version.h"
+
+#include <stdbool.h>
+#include <string.h>
+
+/* The colours, the coat and the horns of the docs' Highland cow. Make
+ * both "" for black and white. */
+#define WELCOME_TITLE "\33[38;2;203;133;70m"
+#define WELCOME_BOX "\33[38;2;208;167;121m"
+
+/* A run of the box's border in DEC Special Graphics, G1, shifted in with
+ * SO and out with SI, in its colour. */
+#define WELCOME_LINE(s) WELCOME_BOX "\16" s "\17\33[m"
+#define WELCOME_EDGE WELCOME_LINE("x")
+
+/* The box is 45 columns, from column 18: two spaces each side of the
+ * widest key row, 39 columns. */
+#define WELCOME_HORIZ "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+
+/* Eleven rows, from row 10: the title's two, a blank, the version, the
+ * address, a blank and the box's five. The title's double-width line
+ * has 40 columns, so 11 spaces center its 17. The version's column is
+ * the one thing worked out as it prints. The cursor is hidden, and left
+ * at row 22, below the box. */
+static const char welcome[] =
+    "\33[H\33[2J\33[?25l\33)0"
+    "\33[10;1H\33#3           " WELCOME_TITLE RP6502_NAME "\33[m"
+    "\33[11;1H\33#4           " WELCOME_TITLE RP6502_NAME "\33[m"
+    "\33[13;%uH%s"
+    "\33[14;25Hhttps://picocomputer.github.io/"
+    "\33[16;18H" WELCOME_LINE("l" WELCOME_HORIZ "k")
+    "\33[17;18H" WELCOME_EDGE "  Win+F12              Menu and Load ROM   " WELCOME_EDGE
+    "\33[18;18H" WELCOME_EDGE "  Win+F1 to F4         Load savestate 1-4  " WELCOME_EDGE
+    "\33[19;18H" WELCOME_EDGE "  Win+Alt+F1 to F4     Save savestate 1-4  " WELCOME_EDGE
+    "\33[20;18H" WELCOME_LINE("m" WELCOME_HORIZ "j")
+    "\33)B\33[22;1H";
+
+/* The title screen is up, with the cursor hidden. */
+static bool welcome_shown;
+
+#define WELCOME_SST(X) \
+    X(SKIP, welcome_shown, "the title screen, before any program ran")
+SST_TABLE(welcome, WELCOME_SST)
+
+void welcome_init(void)
+{
+    const char *version = version_string();
+    size_t len = strlen(version);
+    com_printf(welcome, len < 80 ? (unsigned)(80 - len) / 2 + 1 : 1u, version);
+    welcome_shown = true;
+}
+
+void welcome_run(void)
+{
+    if (!welcome_shown)
+        return;
+    welcome_shown = false;
+    com_printf("\33[?25h");
+}

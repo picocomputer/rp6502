@@ -38,6 +38,9 @@ include(${RP6502_SRC}/host/mister/machine.cmake)
 include(${RP6502_SRC}/osal/fat/fat.cmake)
 include(${RP6502_SRC}/core/rtl.cmake)
 set(RP6502_SW_LOG ${RP6502_ROOT}/tests/bench/sw_log.c)
+# The firmware's version is a test's, not the build's time, so a screen
+# that shows it is the same every build.
+set(RP6502_SW_VERSION ${RP6502_ROOT}/tests/bench/tb_version.c)
 include(${RP6502_SRC}/host/pocket/sw.cmake)
 include(${RP6502_SRC}/host/mister/sw.cmake)
 

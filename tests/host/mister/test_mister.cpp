@@ -18,6 +18,7 @@
 #include "Vtb_mister.h"
 #include "Vtb_mister___024root.h"
 
+#include "core/sys/version.h"
 #include "host/host.h"
 
 #include "tb_asm.h"
@@ -676,18 +677,64 @@ static uint32_t settle(int limit = 60)
     return 0;
 }
 
-/* The console's terminal as the firmware leaves it after its boot: its
- * line and the cursor, which blinks, 15 frames shown and 15 not, so the
- * frame that settles is either. */
-#define TERMINAL_CRC 0xCDFE531Du
-#define TERMINAL_BLINK_CRC 0xF15C12A7u
+/* The title screen's text, sw/welcome.c's, each row as it shows, the
+ * version's what the bench's firmware is stamped with. */
+static std::vector<std::string> welcome_rows()
+{
+    return {"Picocomputer 6502", version_string(),
+            "https://picocomputer.github.io/",
+            "  Win+F12              Menu and Load ROM   ",
+            "  Win+F1 to F4         Load savestate 1-4  ",
+            "  Win+Alt+F1 to F4     Save savestate 1-4  "};
+}
+
+/* The firmware sent the title screen on the UART since from. */
+static bool welcome_said(size_t from)
+{
+    for (const std::string &row : welcome_rows())
+        if (tb.said.find(row, from) == std::string::npos)
+        {
+            fprintf(stderr, "said: [%s]\n", tb.said.substr(from).c_str());
+            return false;
+        }
+    return true;
+}
+
+/* The characters of the terminal's cell memory: a cell is a word, and a
+ * character of the code page is its low byte. */
+static std::string screen_text()
+{
+    auto &cells = dut->rootp->tb_mister__DOT__core__DOT__machine__DOT__mode0__DOT__cell0;
+    std::string s;
+    for (size_t i = 0; i < 7440; i++)
+        s += (char)cells[i];
+    return s;
+}
+
+/* The terminal shows the title screen's text. */
+static bool welcome_shown()
+{
+    std::string s = screen_text();
+    for (const std::string &row : welcome_rows())
+        if (s.find(row) == std::string::npos)
+        {
+            fprintf(stderr, "not shown: [%s]\n", row.c_str());
+            return false;
+        }
+    return true;
+}
+
+/* The console's terminal as the firmware leaves it after its boot: the
+ * title screen, its cursor hidden, so the frame that settles is the one
+ * frame there is. */
+#define TERMINAL_CRC 0x63AA8CBDu
 
 static void check_terminal(int *utest_result, uint32_t crc)
 {
     ASSERT_NE(crc, 0u);
     if (getenv("RP6502_BLESS_CRC"))
         fprintf(stderr, "    %-12s 0x%08X\n", "terminal", crc);
-    else if (crc != TERMINAL_BLINK_CRC)
+    else
         ASSERT_EQ(crc, TERMINAL_CRC);
 }
 
@@ -781,12 +828,14 @@ UTEST(mister, boot_rom_boots_to_the_terminal_arm_latency_20)
 UTEST(mister, an_osd_reset_boots_clean)
 {
     ASSERT_TRUE(booted(utest_result));
+    size_t from = tb.said.size();
     osd_reset(true);
     cycles(100000);
     ASSERT_TRUE(soft_cpu_held());
     ASSERT_TRUE(dut->tb_mister_fw_ok);
     osd_reset(false);
     check_terminal(utest_result, settle());
+    ASSERT_TRUE(welcome_said(from));
 }
 
 /* Main loading the core again: the reset, boot.rom over the old one, the
@@ -863,14 +912,15 @@ UTEST(mister, boot1_rom_at_index_0x40_is_ignored)
 }
 
 /* What the firmware prints goes out on the UART at 115200 8N1, every edge
- * where 115200 puts it: the line it prints with no ROM. Bytes into the
+ * where 115200 puts it: the welcome it prints with no ROM. Bytes into the
  * UART at 115200 reach the console, which takes each of them from the
  * core's queue in order. */
 UTEST(mister, the_uart_carries_the_console)
 {
     ASSERT_TRUE(booted(utest_result));
     ASSERT_FALSE(tb.line_bad);
-    ASSERT_NE(tb.said.find("?No ROM loaded"), std::string::npos);
+    ASSERT_TRUE(welcome_said(0));
+    ASSERT_TRUE(welcome_shown());
 
     /* As many as the console's ring holds, MANIFOLD_RING_SIZE, with no
      * program to read them; it takes them as the line brings them. */
@@ -974,13 +1024,14 @@ static bool said_by(const std::string &what, size_t from, int limit = 60)
 /* argv.rp6502 prints its argv, a | for each NUL: argv[0] ends it. */
 #define ARGV_SAYS ":MiSTer.rp6502|]"
 
-/* The terminal after the boot's line and argv.rp6502's, and after the
- * boot's line and the refusal's, each with the cursor shown and not. A
- * program the next ROM replaced leaves nothing of its own there. */
-#define ARGV_TERMINAL_CRC 0xF194C7CDu
-#define ARGV_TERMINAL_BLINK_CRC 0x1A4FB92Au
-#define BIG_TERMINAL_CRC 0x43839F4Cu
-#define BIG_TERMINAL_BLINK_CRC 0xA858E1ABu
+/* The terminal after the title screen and argv.rp6502's line, and
+ * after the title screen and the refusal's. A program the next ROM
+ * replaced leaves nothing of its own there, but its session's end shows
+ * the cursor, which blinks, 15 frames shown and 15 not, so that frame is
+ * either; after the title screen alone the cursor is hidden. */
+#define ARGV_TERMINAL_CRC 0x59520487u
+#define ARGV_TERMINAL_BLINK_CRC 0x3108DC33u
+#define BIG_TERMINAL_CRC 0x4B526E4Au
 
 static void check_crc(int *utest_result, const char *name, uint32_t crc,
                       uint32_t want, uint32_t blink)
@@ -996,7 +1047,8 @@ static void check_crc(int *utest_result, const char *name, uint32_t crc,
  * ARM held by ioctl_wait while the SDRAM takes each, and runs: argv[0] is
  * the slot's one name, and what it prints is on the terminal and the
  * UART. Its size is the file's, odd here, plus the 0 hps_io's last word
- * carries. The OSD's reset runs it again. */
+ * carries. The OSD's reset runs it again. The welcome is for no ROM, so
+ * neither start prints it. */
 UTEST(mister, a_rom_from_the_osd_runs)
 {
     std::vector<uint8_t> rom = read_rom(ARGV_ROM);
@@ -1012,12 +1064,18 @@ UTEST(mister, a_rom_from_the_osd_runs)
     check_crc(utest_result, "argv", settle(), ARGV_TERMINAL_CRC,
               ARGV_TERMINAL_BLINK_CRC);
     ASSERT_FALSE(tb.line_bad);
+    ASSERT_EQ(tb.said.find("Picocomputer 6502", from), std::string::npos);
 
     from = tb.said.size();
     osd_reset(true);
     cycles(100000);
     osd_reset(false);
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
+    /* The reset starts the firmware again, so the title screen comes
+     * first, as at every start, and the ROM runs after it. */
+    size_t title = tb.said.find("Picocomputer 6502", from);
+    ASSERT_NE(title, std::string::npos);
+    ASSERT_LT(title, tb.said.find(ARGV_SAYS, from));
 }
 
 /* A Load ROM while a program runs stops it at the download's start, as
@@ -1037,7 +1095,6 @@ UTEST(mister, a_second_rom_replaces_the_first)
     size_t n = capture_frame(fb);
     uint32_t crc = host_crc32(0, fb.data(), n * sizeof(uint32_t));
     ASSERT_NE(crc, TERMINAL_CRC);
-    ASSERT_NE(crc, TERMINAL_BLINK_CRC);
 
     size_t from = tb.said.size();
     l = load_rom(second);
@@ -1067,7 +1124,7 @@ UTEST(mister, a_rom_too_large_is_refused)
     ASSERT_EQ(rom_size(), 0xFFFFFFFFu);
     ASSERT_TRUE(said_by("?ROM too large", from));
     check_crc(utest_result, "big", settle(), BIG_TERMINAL_CRC,
-              BIG_TERMINAL_BLINK_CRC);
+              BIG_TERMINAL_CRC);
     ASSERT_TRUE(sixty_five_held());
 
     std::vector<uint8_t> rom = read_rom(ARGV_ROM);

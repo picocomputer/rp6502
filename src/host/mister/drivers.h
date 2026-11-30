@@ -27,6 +27,7 @@
 #include "core/hid/clip.h"
 #include "core/hid/keymap.h"
 #include "core/hid/layout.h"
+#include "sw/welcome.h"
 #include "core/hid/mouse.h"
 #include "core/hid/tablet.h"
 #include "core/term/vterm_mouse.h"
@@ -115,7 +116,7 @@
     VTERM_MOUSE_DRIVER,                                 \
     VID_DRIVER, TIM_DRIVER,                             \
     DIR_DRIVER, API_DRIVER,                             \
-    CLK_DRIVER, PHI2_DRIVER
+    CLK_DRIVER, PHI2_DRIVER, WELCOME_DRIVER
 
 /* open() tries these drivers' STD rows in order for a path with a drive
  * name, and the last row is the boot drive. SAVE: is the only drive, so
