@@ -23,7 +23,6 @@ static const char HOST_IN_FLASH PICO_CREDITS[] =
     "\n"
     "         RP6502 - \aRumbledethumps, BSD-3-Clause\n"
     "    Pi Pico SDK - \aRaspberry Pi, BSD-3-Clause\n"
-    " Pico scanvideo - \aRaspberry Pi, BSD-3-Clause\n"
     "    Tiny printf - \aMarco Paland, MIT\n"
     "        TinyUSB - \aHa Thach, MIT\n"
     "          FatFs - \aChaN, LicenseRef-FatFs\n"
