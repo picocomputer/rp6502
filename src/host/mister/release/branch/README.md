@@ -1,7 +1,6 @@
-# Picocomputer 6502 for MiSTer
+# RP6502 for MiSTer
 
-The released MiSTer core of the
-[Picocomputer 6502](https://picocomputer.github.io/).
+The [Picocomputer 6502](https://picocomputer.github.io/) for MiSTer.
 
 ## Installing
 
