@@ -6,7 +6,6 @@
 
 #include "core/api/api.h"
 #include "core/api/arg.h"
-#include "core/api/dir.h"
 #include "core/api/std.h"
 #include "core/ria/regs.h"
 #include "ria/api/proc.h"
@@ -193,23 +192,6 @@ void proc_nfc(const uint8_t *tag_data, size_t len)
     rln_stop();
     mon_stop();
     com_clean_line();
-
-    // Change to the directory containing the ROM before loading
-    char *slash = NULL;
-    for (char *p = path; *p; p++)
-        if (path_is_sep(*p))
-            slash = p;
-    if (slash && slash > path)
-    {
-        // For a ROM in the drive root, chdir target is "DRV:/" (keep the slash);
-        // for a subdir it is "DRV:/dir" (strip the last slash).
-        char *term = (*(slash - 1) == ':') ? slash + 1 : slash;
-        char saved = *term;
-        *term = '\0';
-        api_errno ignored;
-        dir_chdir(path, &ignored);
-        *term = saved;
-    }
 
     printf("NFC ");
     putchar('"');
