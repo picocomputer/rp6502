@@ -1,5 +1,4 @@
-rp6502_add_machine_test(raster TRACE
-    SOURCES test_raster.cpp ${RP6502_BENCH}/tb_core.cpp)
+rp6502_add_machine_test(raster)
 
 rp6502_add_machine_test(vsync_rtl SOURCES test_vsync_rtl.cpp TIMEOUT 120)
 

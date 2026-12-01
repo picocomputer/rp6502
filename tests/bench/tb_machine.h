@@ -8,6 +8,7 @@
 #define _TESTS_BENCH_TB_MACHINE_H_
 
 #include "tb_ram.h"
+#include "tb_trace.h"
 
 #include <cstdint>
 #include <string>
@@ -19,17 +20,21 @@ template <typename Dut> static void tb_clock(Dut *dut)
     dut->clk_sys = 1;
     dut->clk_a2 = 0;
     dut->eval();
+    tb_trace(dut);
     /* XRAM's port clock rises twice in each machine clock, clear of both
      * of its edges, and clk_ph tells the port which rise is which. */
     dut->clk_sys = 0;
     dut->clk_ph = 0;
     dut->clk_a2 = 1;
     dut->eval();
+    tb_trace(dut);
     dut->clk_a2 = 0;
     dut->eval();
+    tb_trace(dut);
     dut->clk_ph = 1;
     dut->clk_a2 = 1;
     dut->eval();
+    tb_trace(dut);
 }
 
 /* The firmware is the soft CPU's ROM block. */
