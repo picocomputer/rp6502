@@ -751,8 +751,14 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
     Modem, one at a time, so the network and MIDI are not on at once.
     PPP and Console share one baud, MIDI and Modem have one each, from
     the speeds `CONF_STR` lists. Main sends the core the mode and baud
-    at every change (`UIO_SET_UART`), and the firmware follows: the
-    console's wire with None, the network with PPP, MIDI with MIDI.
+    at every change (`UIO_SET_UART`), and the firmware follows, setting
+    its end of the line to that baud: the network with PPP, MIDI with
+    MIDI.
+  - **None** means nothing on Main's end: Linux leaves `/dev/ttyS1`
+    alone. The OSD shows no Baud for it, and the baud Main sends with it
+    is the PPP and Console one, so the firmware ignores it and puts the
+    console's wire on the line at a fixed 115200 8N1. Anyone who wants
+    the console from Linux opens `/dev/ttyS1` at that speed.
 - **`RP6502.sdc`** has no constraints of its own: `sys/sys_top.sdc`
   derives every clock, the PLL's among them, `rtl/wiring.sdc` holds
   the machine's multicycles, and `rtl/sync.sdc` cuts the path into the
