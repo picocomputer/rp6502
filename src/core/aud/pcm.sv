@@ -128,7 +128,7 @@ module pcm
     logic rst_pend;
 
     typedef enum logic [2:0] {
-        S_IDLE, S_PUSH, S_MAC, S_DRAIN, S_SCALE, S_SUM
+        S_IDLE, S_PUSH, S_MAC, S_DRAIN, S_LOAD, S_SCALE, S_SUM
     } state_t;
     state_t state /*verilator public_flat_rd*/;
 
@@ -317,13 +317,17 @@ module pcm
     logic signed [RSMP_DOT_W-1:0] acc, acc_a, prod;
     always_comb prod = RSMP_DOT_W'(coef_q) * RSMP_DOT_W'(hist_q);
 
+    /* The dot product, held for the blend's two multipliers, so that acc
+     * feeds only its own adder and acc_a, and the register the multipliers
+     * read has nothing else reading it, in a DSP block or out of one. */
+    logic [RSMP_DIFF_W-1:0] d_q;
     logic signed [RSMP_DIFF_W-1:0] s_q;
     logic signed [DH_W-1:0] dh;
     logic [15:0] dl;
     logic signed [RSMP_DIFF_W-1:0] s_hi;
     logic [15:0] s_lo;
     always_comb begin
-        {dh, dl} = acc[RSMP_DIFF_W-1:0];
+        {dh, dl} = d_q;
         s_hi = RSMP_DIFF_W'(dh) * RSMP_DIFF_W'($signed({1'b0, f}));
         s_lo = 16'((32'(dl) * 32'(f)) >> 16);
     end
@@ -377,6 +381,7 @@ module pcm
         mac_first = 1'b0;
         acc = '0;
         acc_a = '0;
+        d_q = '0;
         coef_q = '0;
         s_q = '0;
         pcm_l = '0;
@@ -502,7 +507,12 @@ module pcm
                 end
             end
 
-            S_DRAIN: state <= S_SCALE;
+            S_DRAIN: state <= S_LOAD;
+
+            S_LOAD: begin
+                d_q <= acc[RSMP_DIFF_W-1:0];
+                state <= S_SCALE;
+            end
 
             S_SCALE: begin
                 s_q <= s_hi + RSMP_DIFF_W'({1'b1, s_lo});

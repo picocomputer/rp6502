@@ -36,7 +36,7 @@ UTEST_MAIN();
 #define BUF 4096
 /* pcm.sv's state_t. */
 #define S_IDLE 0
-#define S_SUM 5
+#define S_SUM 6
 
 static Vtb_aud *dut;
 
@@ -409,8 +409,8 @@ static void queue_bytes(sim_t &s, long at, uint32_t n, int byte_pct, int gap_lo,
 }
 
 /* The clocks where the player changes state, with a push and without. */
-static const int edge_c[] = {0, 1, 2, 3, 4, 5, 49, 50, 51, 52, 53, 54, 55,
-                             99, 100, 101, 102, 103, 104, 105, 106, 107, F - 1};
+static const int edge_c[] = {0,   1,   96,  97,  98,  99,  100, 101, 196, 197, 198,
+                             199, 200, 201, 296, 297, 298, 299, 300, 301, F - 1};
 
 /* A clock in frame n, often one the player is working on or the tick's,
  * and with edges half the time one of edge_c. */
