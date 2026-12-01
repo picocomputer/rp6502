@@ -93,7 +93,7 @@ module pocket_core
 
     /* The soft CPU's memory is the bottom of the SDRAM, so its address
      * is the SDRAM's byte address: the ROM block, where the host loads
-     * firmware.bin as a data slot, and the RAM block after it, MEM_BYTES
+     * boot.bin as a data slot, and the RAM block after it, MEM_BYTES
      * in all. They are the only SDRAM its cache holds. The file windows
      * and the Get File scratch follow them, and the savestate window,
      * SST_WINDOW bytes at SST_BASE, is last in the bottom 2 MB, where the
