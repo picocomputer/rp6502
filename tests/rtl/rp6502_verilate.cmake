@@ -123,11 +123,34 @@ function(rp6502_add_module_test name)
     rp6502_model_bench(test_${name})
 endfunction()
 
+# mut_rtl: the machine under test, tests/bench/mut.h, as the verilated
+# machine running the Pocket's firmware. Made with the first test that
+# links it.
+function(rp6502_mut_rtl)
+    if(TARGET mut_rtl)
+        return()
+    endif()
+    rp6502_model(_model
+        TOP wiring
+        RTL ${RP6502_MACHINE_SOURCES}
+        ARGS ${RP6502_RTL_VERILATOR_ARGS}
+        INCLUDE_DIRS ${RP6502_VENDOR}/hazard3/hdl
+        DEPENDS rp6502_gen_assets)
+    add_library(mut_rtl STATIC ${RP6502_BENCH}/mut_rtl.cpp)
+    target_include_directories(mut_rtl PUBLIC ${RP6502_BENCH}
+        PRIVATE ${RP6502_UTEST_DIR} ${RP6502_GEN} ${RP6502_SRC})
+    target_compile_definitions(mut_rtl PRIVATE SW_BIN="${SW_BIN_POCKET}")
+    target_link_libraries(mut_rtl PUBLIC ${_model})
+    add_dependencies(mut_rtl sw_bin_pocket)
+    rp6502_model_bench(mut_rtl)
+endfunction()
+
 # A FIRMWARE test boots HOST's firmware, the Pocket's unless it names
-# another; the C macro SW_BIN is its path. INCLUDES are the bench's own
-# folders, after the shared ones.
+# another; the C macro SW_BIN is its path. A MUT test is written to
+# tests/bench/mut.h and links mut_rtl, the Pocket's firmware on wiring.
+# INCLUDES are the bench's own folders, after the shared ones.
 function(rp6502_add_machine_test name)
-    cmake_parse_arguments(M "FIRMWARE;SPLIT;SAVABLE"
+    cmake_parse_arguments(M "FIRMWARE;SPLIT;SAVABLE;MUT"
         "TOP;PREFIX;TIMEOUT;HOST" "SOURCES;DEFS;RTL;DEPENDS;INCLUDES" ${ARGN})
     if(NOT M_SOURCES)
         set(M_SOURCES test_${name}.cpp)
@@ -179,4 +202,13 @@ function(rp6502_add_machine_test name)
         DEPENDS rp6502_gen_assets)
     target_link_libraries(test_${name} PRIVATE ${_model})
     rp6502_model_bench(test_${name})
+    if(M_MUT)
+        if(NOT M_TOP STREQUAL "wiring" OR NOT M_FIRMWARE
+            OR NOT M_HOST STREQUAL "pocket")
+            message(FATAL_ERROR "test_${name}: MUT is the Pocket's "
+                "firmware on wiring")
+        endif()
+        rp6502_mut_rtl()
+        target_link_libraries(test_${name} PRIVATE mut_rtl)
+    endif()
 endfunction()

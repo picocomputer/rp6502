@@ -118,6 +118,50 @@ rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp
     sleepheld)
 rp6502_test_roms(savgrow_roms host/pocket/savgrow.py savgrow savfar savretry)
 
+# What every test executable links, compiled once for the tree: tb_seed.c,
+# the host's answers a test's machine asks for, tb_version.c, the version
+# it shows, and the CRC. rp6502_bench_log sends the machine's log to stderr,
+# for every test but one that takes the log itself (SINK). Their objects go
+# into each test whole, wherever on the link line what calls them is.
+add_library(rp6502_bench OBJECT ${RP6502_BENCH}/tb_seed.c
+    ${RP6502_BENCH}/tb_version.c ${RP6502_SRC}/core/sys/crc32.c)
+add_library(rp6502_bench_log OBJECT ${RP6502_BENCH}/tb_log.c)
+foreach(_lib rp6502_bench rp6502_bench_log)
+    set_property(TARGET ${_lib} PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
+    if(COMMAND rp6502_msvc_dialect)
+        rp6502_msvc_dialect(${_lib})
+    endif()
+    target_include_directories(${_lib} PRIVATE ${RP6502_BENCH} ${RP6502_SRC})
+    rp6502_log_definitions(${_lib} PRIVATE)
+endforeach()
+
+# The machine under test, tests/bench/mut.h, as this tree builds it: the
+# emulator's machine in the sokol tree, the core through a frontend in the
+# libretro tree. The rtl tree's, the verilated machine, is mut_rtl
+# (rp6502_add_machine_test's MUT).
+if(RP6502_TEST_TREE STREQUAL "sokol")
+    add_library(mut_emu STATIC ${RP6502_BENCH}/mut_emu.c)
+    target_include_directories(mut_emu PUBLIC ${RP6502_BENCH}
+        PRIVATE ${RP6502_UTEST_DIR})
+    target_link_libraries(mut_emu PUBLIC emu_core)
+elseif(RP6502_TEST_TREE STREQUAL "libretro")
+    add_library(mut_libretro STATIC ${RP6502_BENCH}/mut_libretro.c)
+    target_include_directories(mut_libretro PUBLIC ${RP6502_BENCH}
+        PRIVATE ${RP6502_UTEST_DIR} ${RP6502_SRC} ${RP6502_LIBRETRO_INCLUDE})
+    target_compile_definitions(mut_libretro PRIVATE
+        RETRO_SO="$<TARGET_FILE:rp6502_libretro>")
+    target_link_libraries(mut_libretro PUBLIC ${CMAKE_DL_LIBS})
+    add_dependencies(mut_libretro rp6502_libretro)
+endif()
+foreach(_lib mut_emu mut_libretro)
+    if(TARGET ${_lib})
+        set_property(TARGET ${_lib} PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
+        if(COMMAND rp6502_msvc_dialect)
+            rp6502_msvc_dialect(${_lib})
+        endif()
+    endif()
+endforeach()
+
 # rp6502_add_script_test(NAME <name> COMMAND <file> [<arg>...]
 #                        [TIMEOUT <seconds>] [NO_SAVE_FILE])
 # Adds the test script.<name>. A .py <file> runs its test <name>, and any
@@ -192,13 +236,11 @@ function(rp6502_add_test name)
         set(T_SOURCES test_${name}.c)
     endif()
 
-    list(APPEND T_SOURCES ${RP6502_BENCH}/tb_seed.c ${RP6502_BENCH}/tb_version.c
-        ${RP6502_SRC}/core/sys/crc32.c)
-    if(NOT T_SINK)
-        list(APPEND T_SOURCES ${RP6502_BENCH}/tb_log.c)
-    endif()
-
     add_executable(test_${name} ${T_SOURCES})
+    target_link_libraries(test_${name} PRIVATE rp6502_bench)
+    if(NOT T_SINK)
+        target_link_libraries(test_${name} PRIVATE rp6502_bench_log)
+    endif()
     # A test links in seconds without LTO, which buys a test nothing.
     set_property(TARGET test_${name} PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
     if(COMMAND rp6502_msvc_dialect)

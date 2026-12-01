@@ -25,24 +25,21 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(exec FIRMWARE
-            SOURCES test_exec.cpp ${RP6502_BENCH}/mut_rtl.cpp
+        rp6502_add_machine_test(exec FIRMWARE MUT
+            SOURCES test_exec.cpp
             DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
             DEPENDS exec_roms
             TIMEOUT 900)
     endif()
 elseif(RP6502_TEST_TREE STREQUAL "libretro")
-    rp6502_add_test(exec LIBS ${CMAKE_DL_LIBS}
-        SOURCES test_exec.cpp ${RP6502_BENCH}/mut_libretro.c
-        INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
+    rp6502_add_test(exec LIBS mut_libretro
+        SOURCES test_exec.cpp
         DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
-            RETRO_SO="$<TARGET_FILE:rp6502_libretro>"
-        DEPENDS exec_roms rp6502_libretro
+        DEPENDS exec_roms
         TIMEOUT 120)
 elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(exec LIBS emu_core
-        SOURCES test_exec.cpp ${RP6502_BENCH}/mut_emu.c
-        INCLUDES ${RP6502_BENCH}
+    rp6502_add_test(exec LIBS mut_emu
+        SOURCES test_exec.cpp
         DEFS EXEC_ROM="${EXEC_ROM}"
         DEPENDS exec_roms
         TIMEOUT 60)
@@ -54,24 +51,21 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(time FIRMWARE
-            SOURCES test_time.cpp ${RP6502_BENCH}/mut_rtl.cpp
+        rp6502_add_machine_test(time FIRMWARE MUT
+            SOURCES test_time.cpp
             DEFS TIME_ROM="${STRFTIME_ROM}"
             DEPENDS strftime_roms
             TIMEOUT 900)
     endif()
 elseif(RP6502_TEST_TREE STREQUAL "libretro")
-    rp6502_add_test(time LIBS ${CMAKE_DL_LIBS}
-        SOURCES test_time.cpp ${RP6502_BENCH}/mut_libretro.c
-        INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
+    rp6502_add_test(time LIBS mut_libretro
+        SOURCES test_time.cpp
         DEFS TIME_ROM="${STRFTIME_ROM}"
-            RETRO_SO="$<TARGET_FILE:rp6502_libretro>"
-        DEPENDS strftime_roms rp6502_libretro
+        DEPENDS strftime_roms
         TIMEOUT 120)
 elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(time LIBS emu_core
-        SOURCES test_time.cpp ${RP6502_BENCH}/mut_emu.c
-        INCLUDES ${RP6502_BENCH}
+    rp6502_add_test(time LIBS mut_emu
+        SOURCES test_time.cpp
         DEFS TIME_ROM="${STRFTIME_ROM}"
         DEPENDS strftime_roms
         TIMEOUT 60)
@@ -113,27 +107,25 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(xreg FIRMWARE
-            SOURCES test_xreg.cpp ${RP6502_BENCH}/mut_rtl.cpp
+        rp6502_add_machine_test(xreg FIRMWARE MUT
+            SOURCES test_xreg.cpp
             TIMEOUT 900)
     endif()
 elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(xreg LIBS emu_core
-        SOURCES test_xreg.cpp ${RP6502_BENCH}/mut_emu.c
-        INCLUDES ${RP6502_BENCH}
+    rp6502_add_test(xreg LIBS mut_emu
+        SOURCES test_xreg.cpp
         TIMEOUT 60)
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(exitop FIRMWARE
-            SOURCES test_exitop.cpp ${RP6502_BENCH}/mut_rtl.cpp
+        rp6502_add_machine_test(exitop FIRMWARE MUT
+            SOURCES test_exitop.cpp
             TIMEOUT 900)
     endif()
 elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(exitop LIBS emu_core
-        SOURCES test_exitop.cpp ${RP6502_BENCH}/mut_emu.c
-        INCLUDES ${RP6502_BENCH}
+    rp6502_add_test(exitop LIBS mut_emu
+        SOURCES test_exitop.cpp
         TIMEOUT 60)
 endif()
 
