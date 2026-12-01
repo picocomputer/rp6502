@@ -19,14 +19,30 @@ module emu
     `include "sys/emu_ports.vh"
 );
 
+    /* The DE10-Nano's ADC, which a core with a tape input reads its
+     * audio from. This core has no tape, so the bus is not driven. */
     assign ADC_BUS = 'Z;
+    /* The user port, open-drain lines that controllers and other gadgets
+     * use. A 1 releases a line, which then reads on USER_IN, and this
+     * core uses none, so every line is released. */
     assign USER_OUT = '1;
+    /* The I/O board's second SD card as SPI, which a core may read
+     * itself. This core's .sav is on the HPS's own card, which Main
+     * serves over hps_io's SD slot 0, so these lines are not driven. */
     assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
     /* Everything of the core's is in the DDR3, so an SDRAM board, when
-     * there is one, is left alone. */
+     * there is one, is left alone: none of its pins is driven. */
     assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML,
         SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
 
+    /* The video's controls that this core does not use. VGA_SL is the
+     * scanline effect a core may offer in its OSD, 0 for none. VGA_F1 is
+     * the field of an interlaced picture, and the core's is progressive,
+     * so HDMI_BOB_DEINT, the scaler's bob deinterlacer, is off as well.
+     * VGA_DISABLE 0 keeps the analog output on. HDMI_FREEZE would hold
+     * the scaler's last frame, for a core that pauses its picture, and
+     * HDMI_BLACKOUT would give black frames at each change of
+     * resolution; the core asks for neither. */
     assign VGA_SL = '0;
     assign VGA_F1 = 1'b0;
     assign VGA_DISABLE = 1'b0;
@@ -34,9 +50,13 @@ module emu
     assign HDMI_BLACKOUT = 1'b0;
     assign HDMI_BOB_DEINT = 1'b0;
 
+    /* mister_core's samples are signed, and its stereo goes out as it
+     * is, with none of either channel mixed into the other. */
     assign AUDIO_S = 1'b1;
     assign AUDIO_MIX = '0;
 
+    /* The disk and power LEDs are the system's own, which 0 leaves them
+     * as, and no button press is made on the I/O board's behalf. */
     assign LED_DISK = '0;
     assign LED_POWER = '0;
     assign BUTTONS = '0;

@@ -33,16 +33,17 @@
  * hps_io's download at index 1 is high, with no ioctl_wr: hps_io's
  * ioctl_addr holds the file's size meanwhile, 27 bits, so 128 MB less a
  * byte at most. A file that would run past the DDR3's end Main sends
- * through hps_io instead, a word at each ioctl_wr; any word refuses the
- * ROM, and so does a size of 0, which an empty file and one of exactly
- * 128 MB both give. soc is told of it as the Pocket's bridge tells it of
- * a ROM: rom_stop from the download's start, which holds the 6502 and
- * stops the program, and at its end rom_set with rom_len, the size, one
- * more rom_upd, and rom_stop low. The size stays in the host window, so
- * the firmware runs the ROM again after a reset. It is the file's size,
- * odd or even, and all ones for a ROM refused. Main writes the DDR3 only
- * between the download's two edges, the slot and, before the file, the
- * savestates' slots, so mister_mem drops its look-ahead at each.
+ * through hps_io instead, a word at each ioctl_wr, and any word refuses
+ * the ROM. A size of 0 is an empty file, which goes to the loader as
+ * one, and the loader refuses it as on every machine. soc is told of it
+ * as the Pocket's bridge tells it of a ROM: rom_stop from the download's
+ * start, which holds the 6502 and stops the program, and at its end
+ * rom_set with rom_len, the size, one more rom_upd, and rom_stop low. The
+ * size stays in the host window, with whether a Load ROM has come at all,
+ * so the firmware runs the ROM again after a reset. It is the file's
+ * size, odd or even, and all ones for a ROM refused. Main writes the DDR3
+ * only between the download's two edges, the slot and, before the file,
+ * the savestates' slots, so mister_mem drops its look-ahead at each.
  *
  * Main's input, from hps_io, each taken into a register of clk_sys. A key
  * is an event, ps2_key's toggle, so the keys queue, 16 deep, for the
@@ -178,13 +179,14 @@ module mister_core
      * the download's end the ROM is posted to soc as the Pocket's bridge
      * posts a slot: rom_set with rom_len for a clock, rom_upd one more,
      * and rom_stop, high from the download's start, falling the clock soc
-     * takes it. */
-    logic sl, sl_q, slot_big, rom_set, rom_stop;
+     * takes it. slot_loaded says a Load ROM has ended since the core
+     * loaded, so the slot holds a ROM, though it may be empty. */
+    logic sl, sl_q, slot_big, slot_loaded, rom_set, rom_stop;
     logic [26:0] slot_len;
     logic [31:0] slot_size;
     logic [7:0] rom_upd;
     initial begin
-        {sl_q, slot_big, rom_set, rom_stop} = '0;
+        {sl_q, slot_big, slot_loaded, rom_set, rom_stop} = '0;
         slot_len = '0;
         slot_size = '0;
         rom_upd = '0;
@@ -227,7 +229,8 @@ module mister_core
                 slot_big <= 1'b1;
         end
         if (!sl && sl_q) begin
-            slot_size <= slot_big || slot_len == '0 ? '1 : 32'(slot_len);
+            slot_size <= slot_big ? '1 : 32'(slot_len);
+            slot_loaded <= 1'b1;
             rom_set <= 1'b1;
             rom_upd <= rom_upd + 8'd1;
         end
@@ -578,7 +581,7 @@ module mister_core
         mister_core_info_req = 1'b0;
         mister_core_info = '0;
     end
-    always_comb mister_core_menumask = {osd_mask, slot_size != '0};
+    always_comb mister_core_menumask = {osd_mask, slot_loaded};
 
     always_ff @(posedge clk_sys) begin
         ss_osd_q <= status[4:3];
@@ -682,7 +685,9 @@ module mister_core
                             4'd8: host_rdata <= {31'd0, ts_valid};
                             default: host_rdata <= '0;
                         endcase
-                3'd2: host_rdata <= slot_size;
+                3'd2: host_rdata <= host_addr[2]
+                    ? {31'd0, slot_loaded}
+                    : slot_size;
                 3'd4:
                     case (host_addr[4:2])
                         3'd0: host_rdata <= {16'd0, sd_mounts, 6'd0, sd_ro,

@@ -74,7 +74,7 @@ SST_TABLE(ss_mister, SS_MISTER_SST)
  * since the core loaded, and none is landing now. */
 static bool ss_armed(void)
 {
-    return ROM_SIZE != 0 && !MMIO_ROM_STOP;
+    return ROM_LOADED && !MMIO_ROM_STOP;
 }
 
 static bool ss_overtaken(uint8_t upd)

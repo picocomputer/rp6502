@@ -87,7 +87,7 @@ inline` functions, so the seam costs nothing:
 | `bool fpga_waking(void)` | a savestate's load is on its way or under way, so nothing else may start the machine |
 | `bool fpga_wake_task(void)` | answers the host's save and load requests, after `sys_commit`; true when a load is ready |
 | `void fpga_wake_load(void)` | makes or refuses the load `fpga_wake_task` found ready |
-| `int fpga_rom_adopt(api_errno *err)` | the staged ROM, open for `rom_load_fd`, or -1: ENOENT for none, ENOMEM for one past `ROM_MAX` |
+| `int fpga_rom_adopt(api_errno *err)` | the staged ROM, open for `rom_load_fd` even when empty, or -1: ENOENT for none, ENOMEM for one past `ROM_MAX` |
 | `bool fpga_argv0(char *out, size_t cap)` | argv[0] for a start of the staged ROM; false for none |
 
 `sw/time.c` makes the wall time from the first five, converting the
@@ -108,8 +108,9 @@ An FPGA host plays the one ROM its host staged, so there is no exec
 (`sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0) and nothing for a
 launcher to come back to. The ROM slot, the image at the host's
 `ROM_IMG` in the staging store, is read as a file through `sw/stage.h`,
-which owns its descriptor, `STAGE_DESC_ROM`, and the rule for what was
-staged; the host gives the length, and its filesystem passes that
+which owns its descriptor, `STAGE_DESC_ROM`, and the rule for a length
+past `ROM_MAX`; the host says whether a ROM is staged at all and gives
+its length, 0 for an empty file, and its filesystem passes that
 descriptor's calls on. Each host's only drive is `SAVE:`, the FatFs
 volume of `src/osal/fat` in the ROM's `.sav`, whose backing is the
 host's own `sw/sav.c`, over its host's file commands on the Pocket and

@@ -887,7 +887,7 @@ static bool welcome_shown()
 /* The console's terminal as the firmware leaves it after its boot: the
  * title screen, its cursor hidden, so the frame that settles is the one
  * frame there is. */
-#define TERMINAL_CRC 0xFDCCD972u
+#define TERMINAL_CRC 0x231C7E28u
 
 static void check_terminal(int *utest_result, uint32_t crc)
 {
@@ -1297,7 +1297,7 @@ static bool said_by(const std::string &what, size_t from, int limit = 60)
  * either; after the title screen alone the cursor is hidden. */
 #define ARGV_TERMINAL_CRC 0x8A88C556u
 #define ARGV_TERMINAL_BLINK_CRC 0x3108DC33u
-#define BIG_TERMINAL_CRC 0xD5343B85u
+#define BIG_TERMINAL_CRC 0x0BE49CDFu
 
 static void check_crc(int *utest_result, const char *name, uint32_t crc,
                       uint32_t want, uint32_t blink)
@@ -1523,21 +1523,26 @@ UTEST_F(mister, a_rom_too_large_writes_nothing_in_ddr3)
     ASSERT_EQ(tb.slot_writes, 0L);
 }
 
-/* An empty file gives hps_io no size, and a file of exactly the slot's
- * 128 MB a size that wraps to 0: neither is a ROM, so each is refused,
- * as one too large is. */
+/* An empty file gives hps_io a size of 0, which goes to the loader as an
+ * empty ROM, and the loader refuses it as it refuses an empty .rp6502 on
+ * every machine. It is a ROM all the same, so the OSD's savestates are no
+ * longer greyed. */
 UTEST_F(mister, an_empty_rom_is_refused)
 {
     ASSERT_TRUE(booted(utest_result));
+    ASSERT_FALSE(dut->tb_mister_menumask & 1);
     size_t from = tb.said.size();
     Load l = load_rom({});
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_EQ(l.words, 0L);
-    ASSERT_EQ(rom_size(), 0xFFFFFFFFu);
-    ASSERT_TRUE(said_by("?ROM too large", from));
+    ASSERT_EQ(rom_size(), 0u);
+    ASSERT_TRUE(dut->tb_mister_menumask & 1);
+    ASSERT_TRUE(said_by("?ROM data invalid", from));
     ASSERT_TRUE(sixty_five_held());
 }
 
+/* A file of exactly the slot's 128 MB gives a size that wraps to 0, so it
+ * is taken for an empty file and refused as one. */
 UTEST_F(mister, a_rom_of_exactly_128_mb_is_refused)
 {
     std::vector<uint8_t> rom = read_rom(ARGV_ROM);
@@ -1547,8 +1552,8 @@ UTEST_F(mister, a_rom_of_exactly_128_mb_is_refused)
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_EQ(l.words, 0L);
     ASSERT_TRUE(ddr_holds(rom, ROM_AT));
-    ASSERT_EQ(rom_size(), 0xFFFFFFFFu);
-    ASSERT_TRUE(said_by("?ROM too large", from));
+    ASSERT_EQ(rom_size(), 0u);
+    ASSERT_TRUE(said_by("?ROM data invalid", from));
     ASSERT_TRUE(sixty_five_held());
 }
 

@@ -301,10 +301,11 @@ together.
   first program then starts on a terminal reset with RIS. A start
   that is refused says why in one line on the console, as the shared
   start loop, `host/fpga/sw/fpga_main.c`, words it from
-  `core/def/str_en.def`: `?ROM too large` for one past the slot's 30 MB, the loader's own reason for one that
-  does not load, such as `?ROM data invalid` or `?ROM has no reset
-  vector`, and the errno's line, such as `?Disk error`, for one the slot
-  could not give. EXEC fails with ENOSYS, as on every game player:
+  `core/def/str_en.def`: `?ROM too large` for one too large for the
+  slot, the loader's own reason for one that does not load, such as
+  `?ROM data invalid` for an empty file or `?ROM has no reset vector`,
+  and the errno's line, such as `?Disk error`, for one the slot could
+  not give. EXEC fails with ENOSYS, as on every game player:
   `host/fpga/sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0.
 - The ROM's name. Main tells the core a file's extension and never its
   name, so the ROM in the slot is always `:MiSTer.rp6502`, its argv[0]:
@@ -316,7 +317,8 @@ together.
   bits 18:16. 0 is the console's UART, 1 what hps_io has from Main: the
   OSD's status, the RTC, the keyboard, the mouse, the timestamp and the
   joysticks, and `OSD_MASK`, status_menumask's bits 15:1; 2
-  the ROM slot's size, `ROM_SIZE`; 3 the version that `ver_check`
+  the ROM slot, its size, `ROM_SIZE`, and `ROM_LOADED`, set once a Load
+  ROM has come; 3 the version that `ver_check`
   reads at 0x80030000; 4 hps_io's SD slot 0: the mount, the `.sav`'s
   size as the core knows it, a block request's registers and its 16 KiB
   buffer; 5 the savestates: the OSD's requests, a word of the DDR3's
@@ -446,18 +448,21 @@ UART (`core/mister_uart.sv`) and `mister_video`.
   was loaded stays across the OSD's reset.
 - **Load ROM.** The OSD's file, index 1 in the low six bits of
   `ioctl_index`, the high two being the extension's place in the F
-  entry, lands in the ROM slot from 0x00200000, each word held as
-  boot.rom's are. A word past the slot's 30 MB is written nowhere, and
-  the ROM is refused. soc hears of a ROM as the Pocket's bridge tells it
-  of one: `rom_stop` from the download's start, which holds the 6502,
-  so the program stops before a word lands; then, once the last word is
-  in the SDRAM, `rom_set` with `rom_len`, one more `rom_upd`, and
-  `rom_stop` low on the clock soc takes the size. The shared start loop
-  then loads and runs it. The size stays in the host window, so the
-  firmware runs the ROM again after the OSD's reset.
-  It is the download's end, a whole number of 16-bit words: Main pads
-  an odd file with a 0 byte, which the loader reads as an empty line.
-  A refused ROM's size reads all ones.
+  entry, is copied by Main itself into the ROM slot in the DDR3 while
+  hps_io's download is high, with no `ioctl_wr`, and `ioctl_addr` holds
+  the file's size meanwhile. A file that would run past the DDR3's end
+  Main sends through hps_io instead, a word at each `ioctl_wr`; such a
+  word is written nowhere, and the ROM is refused as too large. soc
+  hears of a ROM as the Pocket's bridge tells it of one: `rom_stop` from
+  the download's start, which holds the 6502, so the program stops
+  before a byte lands; then, at the download's end, `rom_set` with
+  `rom_len`, one more `rom_upd`, and `rom_stop` low on the clock soc
+  takes the size. The shared start loop then loads and runs it. The
+  size stays in the host window, `ROM_SIZE`, with `ROM_LOADED`, which
+  says a Load ROM has come at all, so the firmware runs the ROM again
+  after the OSD's reset. The size is the file's, odd or even: an empty
+  file's is 0, and the loader refuses it as on every machine, and a ROM
+  refused as too large reads all ones.
 - **The host window**, `sw/bridge.h`: the UART, `status[31:0]`, the
   first RTC and the first TIMESTAMP Main sends, each held, Main's input, the ROM slot's size, the
   version, SD slot 0, the savestates and the debug console's block.
@@ -722,10 +727,11 @@ In tests/rtl, under the label `host.mister`:
   ARM held by `ioctl_wait`, runs with `:MiSTer.rp6502` as argv[0], on
   the terminal (frame CRC) and the UART, and runs again after the OSD's
   reset; a ROM loaded while `mode3_8bpp` runs stops it before its first
-  word lands and runs in its place; and a ROM past 30 MB, modelled as a
-  download that starts 2 bytes short of the end, writes nothing past the
-  slot, is refused on the console, and the next ROM, at index 0x41,
-  runs. Input: a program that maps the keyboard's, mouse's and
+  word lands and runs in its place; a ROM too large for the slot,
+  modelled as a download that starts 2 bytes short of the end, writes
+  nothing past the slot, is refused on the console, and the next ROM, at
+  index 0x41, runs; and an empty file is refused by the loader, as on
+  every machine. Input: a program that maps the keyboard's, mouse's and
   gamepads' blocks sees keys go down and up, an E0 key as itself, keys
   that came faster than the firmware reads them through the queue, the
   mouse's motion, buttons and wheel, and two joysticks' records, with a

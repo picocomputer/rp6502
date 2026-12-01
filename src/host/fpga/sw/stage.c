@@ -41,9 +41,9 @@ SST_TABLE(stage, STAGE_SST)
 
 int stage_rom_adopt(uint32_t len, api_errno *err)
 {
-    if (!len || len > ROM_MAX)
+    if (len > ROM_MAX)
     {
-        *err = len ? API_ENOMEM : API_ENOENT;
+        *err = API_ENOMEM;
         return -1;
     }
     assert(!stage_rom.used);

@@ -51,7 +51,9 @@
 #define FS_RC_FAIL 7u
 
 /* Opens the image in the ROM slot, host/fpga/sw/stage.h's STAGE_DESC_ROM,
- * which is clear of the FatFs descriptors. */
+ * which is clear of the FatFs descriptors. data.json makes the slot
+ * required, so the host always has a file in it, and a size of 0 is an
+ * empty file, opened as one for the loader to refuse. */
 int fs_rom_adopt(api_errno *err);
 
 /* The file in the ROM slot, by Get File, recorded as the null drive's one

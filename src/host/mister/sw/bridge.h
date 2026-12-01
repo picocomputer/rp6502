@@ -124,12 +124,14 @@ _Static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= SST_SLOT_BRIDGE,
 #define JOY_STICKS(n) (*(volatile const uint32_t *)(uintptr_t)(0x80010044u + (n) * 16u))
 #define JOY_TRIG(n) (*(volatile const uint32_t *)(uintptr_t)(0x80010048u + (n) * 16u))
 
-/* ROM_SIZE is the size of the ROM in the slot, from the end of the last
- * Load ROM: 0 for none, its file's size in bytes, odd or even, and past
- * ROM_MAX for one the slot refused, too large or empty. Each new ROM also
- * ticks MMIO_ROM_UPD, and MMIO_ROM_STOP holds from the start of its
- * download until ROM_SIZE has it. */
+/* ROM_LOADED is 1 once a Load ROM has ended, so the slot holds a ROM,
+ * and 0 before. ROM_SIZE is the size of the ROM in the slot, from the end
+ * of the last Load ROM: its file's size in bytes, odd or even, 0 for an
+ * empty file, and past ROM_MAX for one too large for the slot. Each new
+ * ROM also ticks MMIO_ROM_UPD, and MMIO_ROM_STOP holds from the start of
+ * its download until ROM_SIZE has it. */
 #define ROM_SIZE (*(volatile const uint32_t *)(uintptr_t)0x80020000u)
+#define ROM_LOADED (*(volatile const uint32_t *)(uintptr_t)0x80020004u)
 
 /* hps_io's SD slot 0, where Main mounts the ROM's save,
  * saves/RP6502/<file>.sav, inside each Load ROM, before its download ends

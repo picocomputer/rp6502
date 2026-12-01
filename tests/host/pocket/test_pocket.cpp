@@ -653,6 +653,45 @@ UTEST(pocket, a_reset_and_a_reload_boot_clean)
     ASSERT_TRUE(rom_holds(fw, FW_CODE));
 }
 
+/* The glyphs of the console's cells, row after row, as mode0 holds
+ * them. */
+static std::string console_glyphs()
+{
+    auto &cell = dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__mode0__DOT__cell0;
+    std::string glyphs;
+    for (size_t i = 0; i < sizeof cell.m_storage; i++)
+        glyphs += (char)cell[i];
+    return glyphs;
+}
+
+/* An empty card file in the ROM slot is a ROM of 0 bytes, which the
+ * loader refuses on the console as it refuses an empty .rp6502 on every
+ * machine, and the 6502 never runs. */
+UTEST(pocket, an_empty_rom_is_refused)
+{
+    static const char refusal[] = "?ROM data invalid";
+    power_on(utest_result);
+    host_load({});
+    dut->reset_n = 1;
+
+    bool ran = false, said = false;
+    for (int frame = 0; frame < 60 && !said; frame++)
+    {
+        for (long n = 0; n < 840000L;)
+        {
+            long sys_before = tb.sys;
+            tick();
+            if (tb.sys == sys_before)
+                continue;
+            n++;
+            ran |= (bool)dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__resb;
+        }
+        said = console_glyphs().find(refusal) != std::string::npos;
+    }
+    ASSERT_TRUE(said);
+    ASSERT_FALSE(ran);
+}
+
 /* The image's register layout version, the word after its reset jump. */
 #define FW_REG_VERSION 4u
 

@@ -136,7 +136,7 @@ static inline void fpga_wake_load(void)
     ss_load();
 }
 
-/* The ROM in the slot, from the OSD's Load ROM: ENOENT with none, and
+/* The ROM in the slot, from the OSD's Load ROM: ENOENT before any, and
  * ENOMEM for one the slot refused. */
 static inline int fpga_rom_adopt(api_errno *err)
 {
@@ -149,8 +149,9 @@ static inline int fpga_rom_adopt(api_errno *err)
  * False when there is none. */
 static inline bool fpga_argv0(char *out, size_t cap)
 {
-    uint32_t len = ROM_SIZE;
-    const char *rom = len && len <= ROM_MAX ? nodrive_set(FS_ROM_FILE, FS_ROM_FILE) : NULL;
+    const char *rom = ROM_LOADED && ROM_SIZE <= ROM_MAX
+                          ? nodrive_set(FS_ROM_FILE, FS_ROM_FILE)
+                          : NULL;
     if (!rom || strlen(rom) >= cap)
         return false;
     strcpy(out, rom);

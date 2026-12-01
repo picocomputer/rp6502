@@ -15,10 +15,8 @@
  * 64 MB. COL_W is its column width, which sets its size, 10 for the
  * Pocket's. A word address is {bank, row, column}, AW = 15 + COL_W bits.
  *
- * DQM goes out on dram_dqm and on A12:A11 as well. A column command
- * carries its mask there, which the chip ignores with columns of ten
- * bits or fewer. DQM is high through the power-up pause, and the
- * PRECHARGE ALL that ends it clears it.
+ * DQM is high through the power-up pause, and the PRECHARGE ALL that
+ * ends it clears it.
  *
  * There are three clients. The write client moves one 16-bit word, or
  * the bytes of it w_mask names, bit 0 the low byte; DQM masks the rest.
@@ -214,7 +212,7 @@ module fpga_sdram #(
         fpga_sdram_line_rdata = '0;
         fpga_sdram_line_done = 1'b0;
         fpga_sdram_ready = 1'b0;
-        dram_a = 13'h1800; /* DQM high */
+        dram_a = '0;
         dram_ba = '0;
         dram_ras_n = 1'b1;
         dram_cas_n = 1'b1;
@@ -256,7 +254,6 @@ module fpga_sdram #(
         case (state)
             S_BOOT: begin
                 dram_dqm <= 2'b11;
-                dram_a <= 13'h1800; /* A12:A11, DQM */
                 if (wait_cnt == '0)
                     state <= S_PALL;
                 else
@@ -437,7 +434,7 @@ module fpga_sdram #(
             S_READ: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b101;
                 dram_ba <= op_addr[AW-1:AW-2];
-                dram_a <= {2'b00, 11'(op_addr[COL_W-1:0])};
+                dram_a <= 13'(op_addr[COL_W-1:0]);
                 rd_pipe[0] <= 1'b1;
                 if (op_addr[2:0] != 3'd7) begin
                     op_addr[2:0] <= op_addr[2:0] + 3'd1;
@@ -450,8 +447,7 @@ module fpga_sdram #(
             S_WRITE: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b100;
                 dram_ba <= op_addr[AW-1:AW-2];
-                dram_a <= {op_is_line ? 2'b00 : ~op_wmask,
-                           11'(op_addr[COL_W-1:0])};
+                dram_a <= 13'(op_addr[COL_W-1:0]);
                 dram_dq_out <= op_is_line ? fpga_sdram_line_rdata[15:0]
                                           : op_wdata;
                 dram_dq_oe <= 1'b1;
@@ -485,7 +481,6 @@ module fpga_sdram #(
 
         if (!pll_locked) begin
             dram_dqm <= 2'b11;
-            dram_a <= 13'h1800;
             state <= S_BOOT;
             wait_cnt <= WAIT_W'(INIT_WAIT);
             fpga_sdram_ready <= 1'b0;

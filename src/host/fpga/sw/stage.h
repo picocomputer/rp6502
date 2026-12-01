@@ -31,9 +31,10 @@ void stage_copy(char *dst, volatile const uint8_t *src, uint32_t n);
 #define STAGE_DESC_ROM 8
 
 /* Opens the ROM slot as a file of len bytes, the host's length of what it
- * staged, at its start: STAGE_DESC_ROM, or -1 with ENOENT when len is 0,
- * nothing staged, and ENOMEM when it is past the host's ROM_MAX. It is
- * open until it is closed. */
+ * staged, at its start: STAGE_DESC_ROM, or -1 with ENOMEM when len is past
+ * the host's ROM_MAX. A len of 0 is an empty file, which the loader
+ * refuses as on every machine; a host with nothing staged does not call
+ * this. It is open until it is closed. */
 int stage_rom_adopt(uint32_t len, api_errno *err);
 
 /* Whether desc is the ROM slot, open. A host's fs.c passes such a

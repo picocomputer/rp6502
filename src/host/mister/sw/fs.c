@@ -24,6 +24,11 @@
 
 int fs_rom_adopt(api_errno *err)
 {
+    if (!ROM_LOADED)
+    {
+        *err = API_ENOENT;
+        return -1;
+    }
     return stage_rom_adopt(ROM_SIZE, err);
 }
 

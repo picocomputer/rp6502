@@ -90,7 +90,7 @@ import build
 fpga = build.load_module(build.ROOT / "src/host/fpga/gen/version.py",
                          "fpga_version")
 
-HOST_VERSION = 8
+HOST_VERSION = 9
 REG_VERSION = fpga.reg_version(fpga.MISTER, HOST_VERSION)
 DDR_BASE = 0x30000000
 DDR_END = 0x40000000
