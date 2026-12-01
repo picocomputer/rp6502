@@ -59,7 +59,7 @@ wait (stdout) $42
 
 # Loading the other ROM replaces the names with those from other.sym. The
 # script variables do not change.
-load ":other.rp6502"
+load "../symbols/other.rp6502"
 poke xram:SPOT $77
 peek xram:$2000 $77
 poke xram:base $33
@@ -69,7 +69,7 @@ wait "Would you like instructions?"
 # old.sym is from older tools, with a name and a value on each line. Its
 # names work by themselves.
 sys stop
-load ":old.rp6502"
+load "../symbols/old.rp6502"
 poke xram:SPOT $66 (NEG + 21)
 peek xram:$3000 $66 1
 wait "Would you like instructions?"

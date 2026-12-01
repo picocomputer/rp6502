@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-/* The soft CPU's memory is lines of four words that live behind the line
- * port. This cache keeps SETS * WAYS of them in block memory and answers
- * a hit in the data phase with no wait.
+/* The soft CPU's memory is lines of LINE_WORDS words, a power of two of
+ * at least four, that live behind the line port, word 0 in its low bits.
+ * This cache keeps SETS * WAYS of them in block memory and answers a hit
+ * in the data phase with no wait. The host chooses the shape: the
+ * defaults are the Pocket's.
  *
  * Memories. Four byte lanes hold the data, one byte for every way at
  * address {set, word of the line}. The tags hold {valid, tag} for every
@@ -44,11 +46,12 @@
  *            by now.
  *   S_VIC    the victim is the oldest way. A valid and dirty victim
  *            goes to S_RD with its word 0 taken, any other to S_FILL.
- *   S_RD     three clocks take words 1 to 3 into line_wdata.
+ *   S_RD     LINE_WORDS - 1 clocks take words 1 on into line_wdata.
  *   S_WO     writes the victim's line through the line port.
  *   S_FILL   reads the wanted line through the line port.
- *   S_CP     four clocks copy line_rdata into the victim's way. The last
- *            writes the tag, valid, and clears the way's dirty bit.
+ *   S_CP     LINE_WORDS clocks copy line_rdata into the victim's way.
+ *            The last writes the tag, valid, and clears the way's dirty
+ *            bit.
  *   S_REPLAY reads the memories at dph_word.
  *   S_RUN    the access hits, which makes the filled way the youngest,
  *            and the next address phase is this clock.
@@ -138,6 +141,7 @@ endmodule
 module cache #(
     parameter int SETS = 64,
     parameter int WAYS = 8,
+    parameter int LINE_WORDS = 4,
     parameter int MEM_WORDS = 131072
 ) (
     input logic clk,
@@ -154,16 +158,17 @@ module cache #(
 
     output logic cache_line_pend,
     output logic cache_line_we,
-    output logic [$clog2(MEM_WORDS)-3:0] cache_line_addr,
-    output logic [127:0] cache_line_wdata,
+    output logic [$clog2(MEM_WORDS)-$clog2(LINE_WORDS)-1:0] cache_line_addr,
+    output logic [32*LINE_WORDS-1:0] cache_line_wdata,
     input logic line_done,
-    input logic [127:0] line_rdata
+    input logic [32*LINE_WORDS-1:0] line_rdata
 );
 
     localparam int WORD_AW = $clog2(MEM_WORDS);
     localparam int SET_AW = $clog2(SETS);
     localparam int WAY_AW = $clog2(WAYS);
-    localparam int TAG_W = WORD_AW - 2 - SET_AW;
+    localparam int OFF_W = $clog2(LINE_WORDS);
+    localparam int TAG_W = WORD_AW - OFF_W - SET_AW;
 
     typedef struct packed {
         logic valid;
@@ -193,11 +198,11 @@ module cache #(
     logic [SET_AW-1:0] walk_set;
     logic [WAY_AW-1:0] way;
     logic [TAG_W-1:0] vic_tag;
-    logic [1:0] n;
+    logic [OFF_W-1:0] n;
 
     logic [TAG_W-1:0] dph_tag;
     logic [SET_AW-1:0] dph_set;
-    logic [1:0] dph_off;
+    logic [OFF_W-1:0] dph_off;
     always_comb {dph_tag, dph_set, dph_off} = dph_word;
 
     logic [SET_AW-1:0] set;
@@ -206,23 +211,23 @@ module cache #(
     /* The tag of the next access is not looked at until its data phase. */
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_bits;
-    always_comb unused_bits = ^req_word[WORD_AW-1:SET_AW+2];
+    always_comb unused_bits = ^req_word[WORD_AW-1:SET_AW+OFF_W];
     /* verilator lint_on UNUSEDSIGNAL */
 
     logic [SET_AW-1:0] rd_set;
-    logic [1:0] rd_off;
+    logic [OFF_W-1:0] rd_off;
     always_comb begin
         case (state)
-            S_RUN: {rd_set, rd_off} = req_word[SET_AW+1:0];
+            S_RUN: {rd_set, rd_off} = req_word[SET_AW+OFF_W-1:0];
             S_REPLAY: {rd_set, rd_off} = {dph_set, dph_off};
-            S_TAG: {rd_set, rd_off} = {set, 2'd0};
+            S_TAG: {rd_set, rd_off} = {set, OFF_W'(1'b0)};
             default: {rd_set, rd_off} = {set, n};
         endcase
     end
 
     logic [3:0][WAYS-1:0] lane_we;
     logic [3:0][7:0] lane_wdata;
-    logic [SET_AW+1:0] lane_waddr;
+    logic [SET_AW+OFF_W-1:0] lane_waddr;
     logic [3:0][WAYS-1:0][7:0] lane_q;
     logic [3:0][WAYS-1:0] lane_fwd;
     logic [3:0][7:0] lane_fwd_data;
@@ -245,7 +250,7 @@ module cache #(
     genvar g;
     generate
     for (g = 0; g < 4; g++) begin : lane
-        cache_mem #(.WAYS(WAYS), .AW(SET_AW + 2), .W(8)) lane_mem (
+        cache_mem #(.WAYS(WAYS), .AW(SET_AW + OFF_W), .W(8)) lane_mem (
             .clk(clk),
             .raddr({rd_set, rd_off}),
             .waddr(lane_waddr),
@@ -363,8 +368,8 @@ module cache #(
                     row_wdata.age[w] = WAY_AW'(WAYS - 1 - w);
             end
             S_CP: begin
-                tag_we[way] = n == 2'd3;
-                row_we = n == 2'd3;
+                tag_we[way] = n == '1;
+                row_we = n == '1;
                 row_wdata.dirty[way] = 1'b0;
             end
             default: ;
@@ -414,23 +419,25 @@ module cache #(
                 end
             end
             S_TAG: begin
-                n <= 2'd1;
+                n <= OFF_W'(1'b1);
                 state <= S_VIC;
             end
             S_VIC: begin
                 way <= oldest;
                 vic_tag <= tag_v[oldest].tag;
-                cache_line_wdata <= {lane_v[oldest], cache_line_wdata[127:32]};
-                n <= 2'd2;
+                cache_line_wdata <= {lane_v[oldest],
+                    cache_line_wdata[32*LINE_WORDS-1:32]};
+                n <= OFF_W'(2'd2);
                 if (tag_v[oldest].valid && row_v.dirty[oldest])
                     state <= S_RD;
                 else
                     state <= S_FILL;
             end
             S_RD: begin
-                cache_line_wdata <= {lane_v[way], cache_line_wdata[127:32]};
-                n <= n + 2'd1;
-                if (n == 2'd0)
+                cache_line_wdata <= {lane_v[way],
+                    cache_line_wdata[32*LINE_WORDS-1:32]};
+                n <= n + OFF_W'(1'b1);
+                if (n == '0)
                     state <= S_WO;
             end
             S_WO, S_FILL: begin
@@ -438,13 +445,13 @@ module cache #(
                     cache_line_pend <= !line_done;
                 else if (line_done) begin
                     cache_line_pend <= 1'b0;
-                    n <= 2'd0;
+                    n <= '0;
                     state <= state == S_FILL ? S_CP : S_FILL;
                 end
             end
             S_CP: begin
-                n <= n + 2'd1;
-                if (n == 2'd3)
+                n <= n + OFF_W'(1'b1);
+                if (n == '1)
                     state <= S_REPLAY;
             end
             default: ;

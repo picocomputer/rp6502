@@ -46,7 +46,7 @@ static int16_t tablet_y;
  * pixel a mouse's motion leaves over, so that slow motion is not lost. */
 static int16_t tablet_ref_x;
 static int16_t tablet_ref_y;
-static int32_t tablet_sub_x; /* Q16.16, as mouse_host_move takes */
+static int32_t tablet_sub_x; /* Q16.16, as mouse_host_event takes */
 static int32_t tablet_sub_y;
 
 static tablet_connection_t tablet_connections[TABLET_MAX_MICE];
@@ -498,11 +498,12 @@ void tablet_task(void)
     vga_canvas_size(&cw, &ch);
     if (cw != tablet_cw || ch != tablet_ch)
     {
-        /* The first canvas, at boot, has the pointer at its middle. */
+        /* The first canvas, at boot, has the pointer across its middle and
+         * three quarters of the way down, below where text starts. */
         if (!tablet_cw)
         {
             tablet_ref_x = TABLET_REF_WIDTH / 2;
-            tablet_ref_y = (int16_t)(ch * TABLET_REF_WIDTH / cw / 2);
+            tablet_ref_y = (int16_t)(ch * TABLET_REF_WIDTH * 3 / cw / 4);
         }
         /* The place in the reference space is kept as it is, so a pointer
          * low on a 512-line console is held at the bottom of a shorter canvas

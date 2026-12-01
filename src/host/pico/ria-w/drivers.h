@@ -13,6 +13,8 @@
 #include "core/tim/clk.h"
 #include "core/api/dir.h"
 #include "osal/fs.h"
+#include "osal/fat/fat.h"
+#include "osal/fat/save.h"
 #include "ria/api/proc.h"
 #include "core/api/std.h"
 #include "core/com/console.h"
@@ -62,7 +64,7 @@
 #include "ria/usb/nfc.h"
 #include "ria/usb/vcp.h"
 #include "ria/mon/uf2.h"
-#include "rtt_hid.h"
+#include "probe_hid.h"
 
 /* RP2350_DRIVER is first because later inits, such as vga_init, compute clock
  * dividers from the system clock. COM_DRIVER follows MANIFOLD_UART_DRIVER
@@ -75,6 +77,9 @@
  * USB_DRIVER comes near the end because every init after usb_init runs before
  * usb_task can enumerate a device, so each one uses up part of the boot
  * enumeration window that usb_init starts and keymap.c checks.
+ * FAT_SAVE_DRIVER comes before STD_DRIVER and DIR_DRIVER, since the stop
+ * walk runs backward: they close what the program has open on SAVE: before
+ * it unmounts.
  *
  * sys_task runs the tasks in this same order. ROM_DRIVER comes before
  * NFC_DRIVER and API_DRIVER because nfc_task and api_task can call
@@ -88,7 +93,7 @@
     COM_TELNET_DRIVER, MON_DRIVER,                   \
     RIA_DRIVER, PIX_DRIVER, VGA_DRIVER,              \
     LFS_DRIVER, CFG_DRIVER,                          \
-    PROC_DRIVER, STR_DRIVER,                         \
+    PROC_DRIVER, FAT_SAVE_DRIVER, STR_DRIVER,        \
     STD_DRIVER, CONSOLE_DRIVER, TTY_DRIVER,          \
     CYW_DRIVER, NET_DRIVER, WIFI_DRIVER,             \
     NTP_DRIVER, BLE_DRIVER,                          \
@@ -103,11 +108,12 @@
     MODEM_DRIVER, DIR_DRIVER, CLK_DRIVER,            \
     DRIVE_DRIVER, RAM_DRIVER,                        \
     VCP_DRIVER, NFC_DRIVER, API_DRIVER,              \
-    USB_DRIVER, RTT_HID_DRIVER,                      \
+    USB_DRIVER, PROBE_HID_DRIVER,                    \
     PHI2_DRIVER, RESB_DRIVER
 
-/* open() tries these drivers' STD rows in order, and the filesystem's
- * accepts every path, so it is last. ASSET_DRIVER is here for ROM:'s row
+/* open() tries these drivers' STD rows in order. SAVE:'s row claims its
+ * name ahead of FatFs's, which claims every drive name the rows before it
+ * decline, so it is last, which makes it the boot drive. ASSET_DRIVER is here for ROM:'s row
  * alone: the monitor resets the assets itself, so its hooks are not in the
  * list above. */
 #define RP6502_STD_DRIVERS                           \
@@ -115,7 +121,7 @@
     MODEM_DRIVER, VCP_DRIVER,                        \
     MID_DRIVER, ASSET_DRIVER,                        \
     NFC_DRIVER, PCM_DRIVER,                          \
-    SAVE_DRIVER, FS_DRIVER
+    FAT_SAVE_DRIVER, FAT_DRIVER
 
 #define RP6502_COM_SOURCES                     \
     [COM_SOURCE_KEYBOARD] = KEYMAP_COM_SOURCE, \

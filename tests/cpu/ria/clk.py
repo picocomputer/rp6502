@@ -12,7 +12,8 @@ import time
 
 import rp6502
 from rp6502_asm import (API_A, API_ERRNO, API_X, OP_ATTR_GET, OP_ATTR_SET,
-                        OP_EXIT, OP_STRFTIME, OP_TIME_GET, OP_TIME_SET,
+                        OP_DROP_XSTACK, OP_EXIT, OP_GMTIME, OP_LOCALTIME,
+                        OP_STRFTIME, OP_TIME_GET, OP_TIME_SET,
                         OP_WRITE_XSTACK, XSTACK, Asm, putc, putnib,
                         puthex)
 from rp6502_rom import main, rom
@@ -97,6 +98,23 @@ def prog():
     p.jsr_abs("putax")
     p.say("\n")
 
+    # The hour of SET_TIME in UTC, then in the host's time zone. The time
+    # is pushed as a 64-bit count of seconds, high byte first; the struct
+    # tm comes back as nine words, tm_sec first.
+    for op, label in ((OP_GMTIME, "gm "), (OP_LOCALTIME, "lt ")):
+        p.pushl(0)
+        p.pushl(SET_TIME)
+        p.call(op)
+        for _ in range(4):
+            p.lda_abs(XSTACK)
+        p.lda_abs(XSTACK)
+        p.sta_abs(GOT + 8)
+        p.call(OP_DROP_XSTACK)
+        p.say(label)
+        p.lda_abs(GOT + 8)
+        p.jsr_abs("puthex")
+        p.say("\n")
+
     p.pushl(850)
     p.call_a(OP_ATTR_SET, ATTR_CODE_PAGE)
     p.call_a(OP_ATTR_GET, ATTR_CODE_PAGE)
@@ -130,6 +148,9 @@ def test_clk():
         got = struct.unpack("<q", bytes.fromhex(e.cmd("dump GOT 8")))[0]
         assert before <= got <= after, \
             f"time_get read {got}, not between {before} and {after}"
+        # 12:00 UTC is 04:00 in PST8.
+        e.cmd('wait "gm 0C\\n"')
+        e.cmd('wait "lt 04\\n"')
         # The code page the program set is gone when it runs again.
         e.cmd('wait "cp 0352\\n"')
         e.cmd("wait exit")

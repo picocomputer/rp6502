@@ -1,0 +1,20 @@
+# assignment_gate.py in src/host/fpga/gen fails the build on an assignment
+# Quartus ignored or that matches nothing, but for those listed here, one
+# "<name> ; <target>" a line. These are sys/'s own (sys.tcl, pll_hdmi),
+# and stock Template_MiSTer at sys/ 890cc311 leaves the same ones
+# unapplied on 17.0.2.
+#
+# sys.tcl asks for registers in the SDRAM pins' I/O cells and that no
+# register named *|SDRAM_* use a synchronous control signal. The core
+# ties the SDRAM pins off, as Template does, so there are no such
+# registers.
+Fast Input Register ; SDRAM_DQ[*]
+Fast Output Register ; SDRAM_*
+Fast Output Enable Register ; SDRAM_DQ[*]
+ALLOW_SYNCH_CTRL_USAGE ; *|SDRAM_*
+# sys.tcl asks for a Fast Output Register on HDMI_TX_CLK, which sys_top.v
+# drives from a DDIO output (altddio_out), not from a register.
+Fast Output Register ; HDMI_TX_CLK
+# pll_hdmi/pll_hdmi_0002.qip, as its wizard wrote it; the fitter lists it
+# as ignored.
+Unforce Merging of PLL Output Counter ; *pll_hdmi_0002*|altera_pll:altera_pll_i*|*

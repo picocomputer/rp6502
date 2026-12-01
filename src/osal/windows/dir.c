@@ -30,7 +30,7 @@
 #include <wctype.h>
 #include <windows.h>
 
-static bool win_has_drive(const char *path)
+bool win_has_drive(const char *path)
 {
     unsigned char c = (unsigned char)path[0] | 0x20;
     return c >= 'a' && c <= 'z' && path[1] == ':';
@@ -300,9 +300,9 @@ static void info_from_find(f_stat_t *info, const WIN32_FIND_DATAW *fd)
     fat_pack_time(&fd->ftCreationTime, &info->crdate, &info->crtime);
 }
 
+/* Indexed by core/api/dir.c's descriptor. */
 struct win_dir
 {
-    bool used;
     HANDLE h; /* INVALID_HANDLE_VALUE for a directory with no entries */
     WIN32_FIND_DATAW fd;
     bool first; /* FindFirstFileW already yielded the first entry */
@@ -312,21 +312,12 @@ struct win_dir
 };
 static struct win_dir dirs[DIR_MAX_OPEN];
 
-#define OSAL_DIR_SST(X) \
-    X(SKIP, dirs, "the DIR row reopens each by the path kept here")
+#define OSAL_DIR_SST(X)                                            \
+    X(SKIP, dirs, "the DIR row reopens each by the path kept here") \
+    X(SKIP, fs_drive, "fixed at build")
 SST_TABLE(osal_dir, OSAL_DIR_SST)
 
-bool drive_validate(int des, api_errno *err)
-{
-    if (des < 0 || des >= DIR_MAX_OPEN || !dirs[des].used)
-    {
-        *err = API_EBADF;
-        return false;
-    }
-    return true;
-}
-
-bool drive_stat(const char *path, f_stat_t *info, api_errno *err)
+static bool drive_stat(const char *path, f_stat_t *info, api_errno *err)
 {
     if (win_has_drive(path) && !path[2])
     {
@@ -382,9 +373,9 @@ static bool dir_find_first(struct win_dir *d, const wchar_t *pattern, api_errno 
     return win_ok(d->h != INVALID_HANDLE_VALUE || GetLastError() == ERROR_FILE_NOT_FOUND, err);
 }
 
-static bool dir_open_into(int i, const char *path, api_errno *err)
+static bool drive_opendir(int des, const char *path, api_errno *err)
 {
-    struct win_dir *d = &dirs[i];
+    struct win_dir *d = &dirs[des];
     wchar_t *rel = path_to_wide(path[0] ? path : ".", err);
     if (!rel)
         return false;
@@ -417,7 +408,6 @@ static bool dir_open_into(int i, const char *path, api_errno *err)
         return false;
     }
     d->pattern = pattern;
-    d->used = true;
     d->alive = true;
     d->path[0] = 0;
     char *abs = os_dir_realpath(path[0] ? path : ".");
@@ -430,40 +420,15 @@ static bool dir_open_into(int i, const char *path, api_errno *err)
     return true;
 }
 
-bool drive_opendir(const char *path, int *des, api_errno *err)
+static bool drive_dir_path(int des, char *buf, size_t size)
 {
-    int i = 0;
-    for (; i < DIR_MAX_OPEN; i++)
-        if (!dirs[i].used)
-            break;
-    if (i == DIR_MAX_OPEN)
-    {
-        *err = API_EMFILE;
-        return false;
-    }
-    if (!dir_open_into(i, path, err))
-        return false;
-    *des = i;
-    return true;
-}
-
-bool drive_dir_path(int des, char *buf, size_t size)
-{
-    if (des < 0 || des >= DIR_MAX_OPEN || !dirs[des].used ||
-        !dirs[des].path[0] || strlen(dirs[des].path) >= size)
+    if (!dirs[des].path[0] || strlen(dirs[des].path) >= size)
         return false;
     strcpy(buf, dirs[des].path);
     return true;
 }
 
-bool drive_reopendir(int des, const char *path, api_errno *err)
-{
-    if (dirs[des].used)
-        drive_closedir(des, err);
-    return dir_open_into(des, path, err);
-}
-
-bool drive_readdir(int des, f_stat_t *info, api_errno *err)
+static bool drive_readdir(int des, f_stat_t *info, api_errno *err)
 {
     struct win_dir *d = &dirs[des];
     if (!d->alive)
@@ -491,7 +456,7 @@ bool drive_readdir(int des, f_stat_t *info, api_errno *err)
     return true;
 }
 
-bool drive_closedir(int des, api_errno *err)
+static bool drive_closedir(int des, api_errno *err)
 {
     (void)err;
     struct win_dir *d = &dirs[des];
@@ -499,13 +464,12 @@ bool drive_closedir(int des, api_errno *err)
         FindClose(d->h);
     free(d->pattern);
     d->pattern = NULL;
-    d->used = false;
     d->alive = false;
     d->h = INVALID_HANDLE_VALUE;
     return true;
 }
 
-bool drive_rewinddir(int des, api_errno *err)
+static bool drive_rewinddir(int des, api_errno *err)
 {
     struct win_dir *d = &dirs[des];
     if (d->h != INVALID_HANDLE_VALUE)
@@ -514,7 +478,7 @@ bool drive_rewinddir(int des, api_errno *err)
     return d->alive;
 }
 
-bool drive_unlink(const char *path, api_errno *err)
+static bool drive_unlink(const char *path, api_errno *err)
 {
     wchar_t *w = path_to_wide(path, err);
     if (!w)
@@ -548,7 +512,7 @@ static bool win_dir_holds(const wchar_t *wo, const wchar_t *wn)
 
 /* RENAME follows rename(2). MoveFileEx cannot replace a directory, so an
  * empty directory at the new name is removed first, which is not atomic. */
-bool drive_rename(const char *oldname, const char *newname, api_errno *err)
+static bool drive_rename(const char *oldname, const char *newname, api_errno *err)
 {
     wchar_t *wo = path_to_wide(oldname, err);
     if (!wo)
@@ -594,7 +558,7 @@ bool drive_rename(const char *oldname, const char *newname, api_errno *err)
     return ok;
 }
 
-bool drive_mkdir(const char *path, api_errno *err)
+static bool drive_mkdir(const char *path, api_errno *err)
 {
     wchar_t *w = path_to_wide(path, err);
     if (!w)
@@ -630,7 +594,7 @@ static void win_note_cwd(void)
 /* A path on another drive moves the process there, so a chdir switches drives
  * as it does on every machine. A bare "X:" returns to the folder in "=X:", or
  * to the root of the drive when there is none. */
-bool drive_chdir(const char *path, api_errno *err)
+static bool drive_chdir(const char *path, api_errno *err)
 {
     if (!path[0])
         return true;
@@ -645,7 +609,7 @@ bool drive_chdir(const char *path, api_errno *err)
 
 /* The API's attribute bits are Win32's own bits, so the ones the mask does not
  * name are left as Windows has them. */
-bool drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err)
+static bool drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err)
 {
     wchar_t *w = path_to_wide(path, err);
     if (!w)
@@ -675,7 +639,7 @@ static bool fat_to_filetime(uint16_t date, uint16_t time, FILETIME *ft, api_errn
 
 /* A date of 0 is not a date, and the API leaves that stamp unchanged, which is
  * also what f_utime does. SetFileTime asks for the same thing with NULL. */
-bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
+static bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
 {
     wchar_t *w = path_to_wide(path, err);
     if (!w)
@@ -708,7 +672,7 @@ bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
 
 /* A working directory on a UNC share has no drive letter, so no path a
  * program could write refers to it. */
-bool drive_getcwd(char *buf, size_t size, api_errno *err)
+static bool drive_getcwd(char *buf, size_t size, api_errno *err)
 {
     wchar_t *w = win_full_path(L".", err);
     if (!w)
@@ -727,24 +691,25 @@ bool drive_getcwd(char *buf, size_t size, api_errno *err)
     return ok;
 }
 
-/* Only the Pico has volume labels, so the emulator never reads or renames a
- * host volume. */
-bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
+/* The host's own drive has no labels: the emulator neither reads nor renames
+ * the host's, so both calls refuse with ENOSYS. FatFs volumes, SAVE: among
+ * them, have labels (osal/fat/dir.c). */
+static bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
 {
     (void)path, (void)label, (void)size;
     *err = API_ENOSYS;
     return false;
 }
 
-bool drive_setlabel(const char *path, api_errno *err)
+static bool drive_setlabel(const char *path, api_errno *err)
 {
     (void)path;
     *err = API_ENOSYS;
     return false;
 }
 
-std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect,
-                            api_errno *err)
+static std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect,
+                                   api_errno *err)
 {
     /* win_full_path settles a bare "C:" as that drive's own directory rather
      * than its root, the way every other call here reads one. */
@@ -776,10 +741,22 @@ std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_
     return STD_OK;
 }
 
-/* A Windows filesystem takes filenames as UTF-16, so there is no code page to
- * set. */
-void oem_fs_code_page(uint16_t cp)
-{
-    (void)cp;
-}
+const drive_ops_t fs_drive = {
+    .stat = drive_stat,
+    .unlink = drive_unlink,
+    .rename = drive_rename,
+    .mkdir = drive_mkdir,
+    .chdir = drive_chdir,
+    .chmod = drive_chmod,
+    .utime = drive_utime,
+    .getfree = drive_getfree,
+    .getcwd = drive_getcwd,
+    .getlabel = drive_getlabel,
+    .setlabel = drive_setlabel,
+    .opendir = drive_opendir,
+    .readdir = drive_readdir,
+    .closedir = drive_closedir,
+    .rewinddir = drive_rewinddir,
+    .dir_path = drive_dir_path,
+};
 

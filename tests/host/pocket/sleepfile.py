@@ -3,16 +3,30 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# The program prints a count so that console output lost across a sleep shows
-# as a gap in the count after a wake. Each number is five console bytes, so
+# The program writes probe.dat on SAVE:, its working directory, then reads
+# it over and over, and prints a count so that console output lost across a
+# sleep shows as a gap in the count after a wake. Each number is five console bytes, so
 # the sixteen bytes that the RIA's TX queue in core/ria/regs.sv holds span at
 # most four numbers.
+#
+# sleepcp does the same in code page 850, which it sets first, with a file
+# whose name has a byte that names another character in 437, the page the
+# machine starts in: a wake must take the name in 850 again to reopen it.
+#
+# sleepheld does the same as sleepfile, but first opens held.dat for writing
+# and keeps it open, so every save it is asked for is refused.
 
-from rp6502_asm import (API_A, API_ERRNO, OP_LSEEK, OP_OPEN, OP_READ_XSTACK,
-                        O_RDONLY, XSTACK, Asm, putc, putnib, puthex)
+from rp6502_asm import (API_A, API_ERRNO, OP_ATTR_SET, OP_CLOSE, OP_LSEEK,
+                        OP_OPEN,
+                        OP_READ_XSTACK, OP_WRITE_XSTACK, O_CREAT, O_RDONLY,
+                        O_TRUNC, O_WRONLY, XSTACK, Asm, putc, putnib, puthex)
 from rp6502_rom import main
 
 NAME = "probe.dat"
+# 0x9B is o-slash in 850 and the cent sign in 437.
+CP_NAME = b"\x9b.dat"
+CP = 850
+ATTR_CODE_PAGE = 0x02
 CHUNK = 16
 
 # UNIT is CHUNK bytes long, so each correct read begins with UNIT's first
@@ -28,13 +42,12 @@ FD = 0x0200
 LO = 0x0201
 HI = 0x0202
 HEAD = 0x0203
+LEFT = 0x0204
+HELD = 0x0205
+HELD_NAME = "held.dat"
 
 
-def payload():
-    return UNIT * UNITS
-
-
-def prog():
+def prog(name=NAME, cp=None, held=False):
     p = Asm()
     p.jmp_abs("main")
     p.use(putc, putnib, puthex)
@@ -54,8 +67,49 @@ def prog():
         p.say("\r\nCHUNK CROOKED head="),
         p.lda_abs(HEAD), p.jsr_abs("puthex"), p.say("\r\n")))
 
+    message("say_writefail", lambda: (
+        p.say("\r\nFILE WRITE FAILED e="),
+        p.lda_abs(API_ERRNO), p.jsr_abs("puthex"), p.say("\r\n")))
+
     p.symbol("main")
-    p.push_str(NAME)
+    if cp:
+        p.pushw(cp)
+        p.call_a(OP_ATTR_SET, ATTR_CODE_PAGE)
+    if held:
+        p.push_str(HELD_NAME)
+        p.store(API_A, O_WRONLY | O_CREAT | O_TRUNC)
+        p.call(OP_OPEN)
+        p.sta_abs(HELD)
+        p.cmp_imm(0xFF)
+        with p.branch("bne"):
+            p.jsr_abs("say_openfail")
+            p.stp()
+    p.push_str(name)
+    p.store(API_A, O_WRONLY | O_CREAT | O_TRUNC)
+    p.call(OP_OPEN)
+    p.sta_abs(FD)
+    p.cmp_imm(0xFF)
+    with p.branch("bne"):
+        p.jsr_abs("say_openfail")
+        p.stp()
+    p.store(LEFT, UNITS)
+    p.symbol("unit")
+    for c in reversed(UNIT):
+        p.push(c)
+    p.lda_abs(FD)
+    p.sta_abs(API_A)
+    p.call(OP_WRITE_XSTACK)
+    p.cpx_imm(0xFF)
+    with p.branch("bne"):
+        p.jsr_abs("say_writefail")
+        p.stp()
+    p.dec_abs(LEFT)
+    p.bne("unit")
+    p.lda_abs(FD)
+    p.sta_abs(API_A)
+    p.call(OP_CLOSE)
+
+    p.push_str(name)
     p.store(API_A, O_RDONLY)
     p.call(OP_OPEN)
     p.sta_abs(FD)
@@ -67,7 +121,7 @@ def prog():
     p.symbol("opened")
     p.store(LO, 0)
     p.store(HI, 0)
-    p.say("counting, reading " + NAME + "\r\n")
+    p.say("counting, reading " + (f"in {cp}" if cp else name) + "\r\n")
 
     p.symbol("loop")
     p.push(0)
@@ -130,5 +184,6 @@ def prog():
     return p
 
 
-ROMS = {"sleepfile": prog}
+ROMS = {"sleepfile": prog, "sleepcp": lambda: prog(CP_NAME, CP),
+        "sleepheld": lambda: prog(held=True)}
 main(globals())

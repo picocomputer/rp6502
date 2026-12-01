@@ -9,7 +9,7 @@ writes a PNG the size of the canvas, so the PNG's header says which is up."""
 import struct
 
 import rp6502
-from rp6502_rom import main, rom, save_dir
+from rp6502_rom import main, rom, work_dir
 
 
 def size(png):
@@ -18,7 +18,7 @@ def size(png):
 
 
 def test_canvas():
-    here = save_dir()
+    here = work_dir()
     with rp6502.Emu(rom("mode3_1bpp")) as e:
         e.cmd("run 20")
         e.cmd(f'shot "{(here / "drawn.png").as_posix()}"')

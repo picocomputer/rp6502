@@ -6,12 +6,14 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../core/build.cmake)
 
 include(${RP6502_ROOT}/version.cmake)
 
-set(RP6502_LOG_LEVEL ERROR CACHE STRING
-    "What every log category says: NONE, ERROR, WARN, INFO, DEBUG")
-
 include(${CMAKE_CURRENT_LIST_DIR}/machine.cmake)
+include(${RP6502_SRC}/core/rtl.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/sw.cmake)
-include(${CMAKE_CURRENT_LIST_DIR}/quartus.cmake)
+include(${RP6502_SRC}/host/fpga/quartus.cmake)
+# The core is built with Quartus 17.0.2 Lite, as the MiSTer's is, locally
+# and in CI. Another Quartus is left out rather than fit with.
+rp6502_quartus_tools(QUARTUS HINTS $ENV{HOME}/intelFPGA_lite/17.0/quartus/bin
+    VERSION "Version 17\\.0\\.2 ")
 
 if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     set(POCKET_DIR ${CMAKE_BINARY_DIR}/bitstream)
@@ -20,7 +22,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     rp6502_submodule(vendor/openfpga SENTINEL src/fpga/ap_core.qsf
         WANTS "the Pocket bitstream" OPTIONAL RESULT RP6502_HAVE_APF)
 
-    if(RP6502_HAVE_APF AND SW_BIN AND QUARTUS_ASM)
+    if(RP6502_HAVE_APF AND SW_BIN_POCKET AND QUARTUS_ASM)
     file(MAKE_DIRECTORY ${POCKET_DIR})
     # apf_constraints.sdc reads core/core_constraints.sdc by a path relative to
     # the project directory, so this core's copy is staged at that path.
@@ -28,8 +30,12 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         DESTINATION ${POCKET_DIR}/core)
     file(STRINGS ${APF}/ap_core.qsf BS_TEMPLATE)
     set(BS_LINES "")
+    # The template was saved by 18.1.1, which names the timing analyzer's
+    # settings TIMING_ANALYZER_. 17.0.2 knows them only as TIMEQUEST_.
     foreach(line ${BS_TEMPLATE})
         if(NOT line MATCHES "_FILE|SEARCH_PATH|SIGNALTAP")
+            string(REPLACE "-name TIMING_ANALYZER_" "-name TIMEQUEST_"
+                line "${line}")
             list(APPEND BS_LINES "${line}")
         endif()
     endforeach()
@@ -61,12 +67,15 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         "set_global_assignment -name SDC_FILE ${APF}/apf/apf_constraints.sdc"
         "set_global_assignment -name SYSTEMVERILOG_FILE ${RP6502_SRC}/host/pocket/core/core_top.sv"
         "set_global_assignment -name VERILOG_FILE ${RP6502_SRC}/host/pocket/core/pocket_pll.v"
-        "set_global_assignment -name SDC_FILE ${RP6502_SDC}"
+        "set_global_assignment -name SDC_FILE ${RP6502_RTL_SDC}"
         "set_global_assignment -name SDC_FILE ${RP6502_SRC}/host/pocket/quartus/pocket.sdc"
+        # Quartus finds an `include only by a search path, never in the
+        # project's files, and hazard3's sources and their overrides
+        # include its headers by name. The modules are all listed.
         "set_global_assignment -name SEARCH_PATH ${RP6502_VENDOR}/hazard3/hdl"
-        "set_global_assignment -name SEARCH_PATH ${RP6502_VENDOR}/hazard3/hdl/arith"
         "set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF")
-    foreach(src ${RP6502_MACHINE_SOURCES})
+    foreach(src ${RP6502_RTL_SOURCES} ${RP6502_RTL_HAZARD3}
+            ${RP6502_ASSETS}/pocket_version_pkg.sv)
         if(src MATCHES "\\.sv$")
             list(APPEND BS_LINES
                 "set_global_assignment -name SYSTEMVERILOG_FILE ${src}")
@@ -78,10 +87,9 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         endif()
         list(APPEND BS_MACHINE_SOURCES ${src})
     endforeach()
-    foreach(src pocket_fifo pocket_video pocket_i2s pocket_sdram
-            pocket_bridge pocket_file pocket_sst pocket_bars pocket_dbg
-            pocket_dbglog
-            pocket_core)
+    foreach(src pocket_sdram pocket_stage pocket_fifo pocket_video
+            pocket_i2s pocket_bridge pocket_file pocket_sst pocket_bars
+            pocket_link pocket_core)
         list(APPEND BS_LINES
             "set_global_assignment -name SYSTEMVERILOG_FILE ${RP6502_POCKET_CORE}/${src}.sv")
         list(APPEND BS_POCKET_SOURCES ${RP6502_POCKET_CORE}/${src}.sv)
@@ -101,48 +109,27 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         ${APF}/core/pin_ddio_clk.v
         ${APF}/apf/apf_constraints.sdc
         ${APF}/ap_core.qsf
-        ${RP6502_SDC}
+        ${RP6502_RTL_SDC}
         ${RP6502_SRC}/host/pocket/quartus/pocket.sdc
         ${RP6502_SRC}/host/pocket/quartus/core_constraints.sdc
         ${CMAKE_CURRENT_LIST_FILE}
         ${RP6502_SRC}/core/rtl.cmake
         ${RP6502_SRC}/core/gen.cmake
-        ${CMAKE_CURRENT_LIST_DIR}/quartus.cmake)
+        ${RP6502_SRC}/host/fpga/quartus.cmake)
 
     # The firmware is not in the bitstream. The host loads it into the SDRAM
     # as a data slot, so nothing here depends on it and a firmware change
     # reaches the package without a Quartus tool running.
-    add_custom_command(OUTPUT ${POCKET_DIR}/fit.stamp
-        COMMAND ${QUARTUS_MAP} rp6502
-        COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/pocket/gen/map_gate.py
-            ${POCKET_DIR}/output_files/rp6502.map.rpt
-        COMMAND ${QUARTUS_FIT} rp6502
-        COMMAND ${QUARTUS_STA} rp6502
-        COMMAND ${QUARTUS_STA} -t
-            ${RP6502_SRC}/host/pocket/quartus/sta_paths.tcl
-        COMMAND ${CMAKE_COMMAND} -E touch ${POCKET_DIR}/fit.stamp
-        WORKING_DIRECTORY ${POCKET_DIR}
-        DEPENDS ${BS_SOURCES}
-            ${RP6502_SRC}/host/pocket/gen/map_gate.py
-            ${RP6502_SRC}/host/pocket/quartus/sta_paths.tcl
-        COMMENT "Fitting the Pocket core"
-        VERBATIM)
-
-    add_custom_command(OUTPUT ${POCKET_DIR}/signoff.stamp
-        COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/pocket/gen/sta_gate.py
-            ${POCKET_DIR}/output_files/rp6502.sta.rpt
-            ${POCKET_DIR}/output_files/rp6502.paths.rpt
-        COMMAND ${QUARTUS_DRC} rp6502
-        COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/pocket/gen/drc_gate.py
-            ${POCKET_DIR}/output_files/rp6502.drc.rpt
-            ${RP6502_SRC}/host/pocket/quartus/drc_baseline.txt
-        COMMAND ${CMAKE_COMMAND} -E touch ${POCKET_DIR}/signoff.stamp
-        WORKING_DIRECTORY ${POCKET_DIR}
-        DEPENDS ${POCKET_DIR}/fit.stamp
-            ${RP6502_SRC}/host/pocket/gen/sta_gate.py ${RP6502_SRC}/host/pocket/gen/drc_gate.py
-            ${RP6502_SRC}/host/pocket/quartus/drc_baseline.txt
-        COMMENT "Signing off the Pocket fit"
-        VERBATIM)
+    rp6502_quartus_gates(NAME Pocket DIR ${POCKET_DIR} PROJECT rp6502
+        TOOLS QUARTUS
+        # the 5CEBA4F23C8 has 308 M10K blocks
+        MAX_M10K 308
+        DRC_BASELINE ${RP6502_SRC}/host/pocket/quartus/drc_baseline.txt
+        COUNTS ${RP6502_SRC}/host/pocket/quartus/wiring_sdc_counts.txt
+        MAP COMMAND ${QUARTUS_MAP} rp6502
+        FIT COMMAND ${QUARTUS_FIT} rp6502
+            COMMAND ${QUARTUS_STA} rp6502
+        DEPENDS ${BS_SOURCES})
 
     add_custom_command(OUTPUT ${POCKET_DIR}/core.bin
         COMMAND ${QUARTUS_ASM} rp6502
@@ -153,6 +140,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         DEPENDS ${POCKET_DIR}/signoff.stamp
             ${RP6502_SRC}/host/pocket/gen/rbf_r_gen.py
         COMMENT "Assembling the Pocket bitstream"
+        JOB_POOL quartus
         VERBATIM)
 
     set(PKG_DIR ${CMAKE_BINARY_DIR}/package)
@@ -170,25 +158,25 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
             -P ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake
         COMMAND ${CMAKE_COMMAND} -E make_directory
             ${PKG_DIR}/Assets/rp6502/common
-        COMMAND ${CMAKE_COMMAND} -E copy ${SW_BIN}
-            ${PKG_DIR}/Assets/rp6502/common/firmware.bin
+        COMMAND ${CMAKE_COMMAND} -E copy ${SW_BIN_POCKET}
+            ${PKG_DIR}/Assets/rp6502/common/boot.bin
         COMMAND ${CMAKE_COMMAND} -E copy ${POCKET_DIR}/core.bin
             ${PKG_DIR}/Cores/Rumbledethumps.RP6502/core.bin
         COMMAND ${CMAKE_COMMAND} -E touch ${POCKET_DIR}/package.stamp
-        DEPENDS ${POCKET_DIR}/core.bin ${SW_BIN} ${PKG_DIST_FILES}
+        DEPENDS ${POCKET_DIR}/core.bin ${SW_BIN_POCKET} ${PKG_DIST_FILES}
             ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake ${RP6502_STAMP_SCRIPT}
         COMMENT "Assembling the Pocket core package"
         VERBATIM)
     # The one Pocket target, which always ends with the package. There is no
     # target that stops after the fit or the bitstream: the fit takes about
-    # ten minutes (608 s on 2026-11-27), and the sign-off, the bitstream and
-    # the package after it about fifteen seconds together, so stopping early
-    # saves nothing and leaves no package to load on a Pocket.
+    # seven minutes (395 s with 17.0.2 on 2026-11-28), and the sign-off, the
+    # bitstream and the package after it about fifteen seconds together, so
+    # stopping early saves nothing and leaves no package to load on a Pocket.
     add_custom_target(pocket ALL DEPENDS ${POCKET_DIR}/package.stamp)
 
     elseif(NOT RP6502_HAVE_APF)
         message(STATUS "vendor/openfpga absent - no pocket target.")
-    elseif(NOT SW_BIN)
+    elseif(NOT SW_BIN_POCKET)
         message(STATUS
             "no RISC-V toolchain - no pocket target. "
             "apt install gcc-riscv64-unknown-elf")

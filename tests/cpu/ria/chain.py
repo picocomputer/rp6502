@@ -3,16 +3,27 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import os
+import shutil
+from pathlib import Path
+
 from rp6502_asm import (API_A, API_X, OP_ARGV, OP_ATTR_GET, OP_ATTR_SET,
                         OP_DROP_XSTACK, OP_EXEC, OP_EXIT, XSTACK, Asm, putc,
                         putnib, puthex)
-from rp6502_rom import main, rom, script
+from rp6502_rom import main, rom, script, work_dir
 
 ATTR_LAUNCHER = 0x06
 ATTR_EXIT_CODE = 0x07
-CHILD = ":child.rp6502"
+# The ROMs EXEC each other by drive paths relative to their own folder,
+# which each test makes the working directory.
+CHILD = "child.rp6502"
 CHILD_EXIT = 7
-WAITER = ":waiter.rp6502"
+WAITER = "waiter.rp6502"
+
+
+def in_roms():
+    """Moves to the folder of the ROMs, where CHILD and WAITER are."""
+    os.chdir(Path(rom("launcher")).parent)
 
 
 def exit_with(p, code):
@@ -123,19 +134,57 @@ expect exit 0
 run 10
 expect-not "launcher"
 
-# Started by its installed name, it keeps that name when it comes back.
-load ":launcher.rp6502"
+# Loaded by a relative path, it has its absolute one when it comes back.
+load "launcher.rp6502"
+wait "launcher "
+wait "/launcher.rp6502\nchild exec\nchild\nlauncher "
+wait "/launcher.rp6502\nback 0007\n"
+wait exit
+expect exit 0
+"""
+
+NODRIVE_SCRIPT = r"""
+# Started from a folder no drive path can name, the code page holding none
+# of its characters, the launcher is the null drive's ROM, and it comes back
+# by its ":name".
+
 wait "launcher :launcher.rp6502\nchild exec\nchild\nlauncher :launcher.rp6502\nback 0007\n"
 wait exit
 expect exit 0
+
+# A ROM loaded from a drive leaves the machine with no ROM on no drive, so
+# its savestate names none.
+load "waiter.rp6502"
+wait "waiting\n"
+state save "nodrive.state"
+"""
+
+DRIVE_STATE_SCRIPT = r"""
+# That savestate loads where the ROM started from its drive and no ROM on
+# no drive ever was.
+
+wait "waiting\n"
+state load "nodrive.state"
 run 10
-expect-not "launcher"
 """
 
 
 def test_chain():
-    script(CHAIN_SCRIPT, "--install", rom("launcher"),
-           "--install", rom("child"), rom("launcher"))
+    here = work_dir()
+    unnamed = here / "日本"
+    in_roms()
+    script(CHAIN_SCRIPT, rom("launcher"))
+    # The folder is POSIX only, as in the libretro core's test. The test's
+    # own folder holds the ROMs the launcher EXECs and loads, so the
+    # savestate is written there and not among the shared ROMs.
+    if os.name != "nt":
+        unnamed.mkdir(exist_ok=True)
+        shutil.copy(rom("launcher"), unnamed / "launcher.rp6502")
+        for name in (CHILD, WAITER):
+            shutil.copy(Path(rom("launcher")).parent / name, here / name)
+        os.chdir(here)
+        script(NODRIVE_SCRIPT, str(unnamed / "launcher.rp6502"))
+        script(DRIVE_STATE_SCRIPT, WAITER)
 
 
 QUIT_SCRIPT = r"""
@@ -145,7 +194,7 @@ QUIT_SCRIPT = r"""
 
 wait exit
 expect exit 7
-load ":waitlaunch.rp6502"
+load "waitlaunch.rp6502"
 wait "waiting\n"
 key f4+alt
 wait "back FFFF\n"
@@ -155,8 +204,8 @@ expect exit 0
 
 
 def test_quit():
-    script(QUIT_SCRIPT, "--install", rom("waiter"), "--install",
-           rom("waitlaunch"), rom("child"))
+    in_roms()
+    script(QUIT_SCRIPT, rom("child"))
 
 
 BREAK_SCRIPT = r"""
@@ -170,7 +219,8 @@ expect-not "back"
 
 
 def test_break():
-    script(BREAK_SCRIPT, "--install", rom("waiter"), rom("waitlaunch"))
+    in_roms()
+    script(BREAK_SCRIPT, rom("waitlaunch"))
 
 
 ROMS = {"launcher": launcher_prog, "child": child_prog, "waiter": waiter_prog,

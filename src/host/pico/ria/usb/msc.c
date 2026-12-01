@@ -16,6 +16,7 @@
 #include "ria/usb/usb.h"
 #include "fatfs/ff.h"
 #include "fatfs/diskio.h"
+#include "osal/fat/sav.h"
 #include "core/sys/debug_log.h"
 #include "core/tim/tim.h"
 #include <stdio.h>
@@ -65,6 +66,11 @@ static_assert((int)MSC_STATUS_PHASE_ERROR == (int)MSC_CSW_STATUS_PHASE_ERROR);
 // during active I/O.
 #define MSC_DISK_STATUS_TIMEOUT_MS 250
 
+// USB drives are volumes 0 to 9 of FatFs, MSC0: to MSC9:. Volume 10 is SAVE:,
+// the running program's .sav (osal/fat/sav.h), which only its name reaches.
+#define MSC_VOLUMES 10
+#define MSC_SAVE_PDRV MSC_VOLUMES
+
 // Validate essential settings from ffconf.h
 static_assert(sizeof(TCHAR) == sizeof(char));
 static_assert(FF_CODE_PAGE == 0);
@@ -79,10 +85,9 @@ static_assert(FF_SFN_BUF == 12);
 static_assert(FF_FS_RPATH == 2);
 static_assert(FF_MULTI_PARTITION == 0);
 static_assert(FF_USE_MKFS == 1);
-static_assert(FF_FS_LOCK == 8 + 1 + 8 + 1);
 static_assert(FF_FS_NORTC == 0);
 static_assert(FF_USE_TRIM == 1);
-static_assert(FF_VOLUMES == 10);
+static_assert(FF_VOLUMES == MSC_VOLUMES + 1);
 static_assert(FF_STR_VOLUME_ID == 1);
 #ifdef FF_VOLUME_STRS
 #error FF_VOLUME_STRS must not be defined
@@ -99,15 +104,16 @@ const char VolumeStrMSC6[] = "MSC6";
 const char VolumeStrMSC7[] = "MSC7";
 const char VolumeStrMSC8[] = "MSC8";
 const char VolumeStrMSC9[] = "MSC9";
+const char VolumeStrSAVE[] = "SAVE";
 const char *VolumeStr[FF_VOLUMES] = {
     VolumeStrMSC0, VolumeStrMSC1, VolumeStrMSC2, VolumeStrMSC3,
     VolumeStrMSC4, VolumeStrMSC5, VolumeStrMSC6, VolumeStrMSC7,
-    VolumeStrMSC8, VolumeStrMSC9};
+    VolumeStrMSC8, VolumeStrMSC9, VolumeStrSAVE};
 
 // Build a FatFS volume path like "MSC0:" for volume.
 static void msc_vol_path(TCHAR buf[6], uint8_t vol)
 {
-    static_assert(FF_VOLUMES <= 10);
+    static_assert(MSC_VOLUMES <= 10);
     memcpy(buf, "MSC0:", 6);
     buf[3] += vol;
 }
@@ -140,16 +146,16 @@ typedef struct
     absolute_time_t last_seen; // last PASSED command, or eject by sense
 } msc_pdrv_t;
 
-static msc_pdrv_t msc_pdrv[FF_VOLUMES];
+static msc_pdrv_t msc_pdrv[MSC_VOLUMES];
 
 // FatFs objects, apart from msc_pdrv so msc_umount_cb's memset leaves them.
-static FATFS msc_fatfs[FF_VOLUMES];
+static FATFS msc_fatfs[MSC_VOLUMES];
 
 // The mount generation of a slot is incremented each time msc_mount_cb registers
 // a volume in it and each time msc_umount_cb frees it, so mon/drive.c can detect
 // a slot that a different device reused during a confirmation prompt. It is kept
 // out of msc_pdrv because msc_umount_cb clears the slot with memset.
-static uint8_t msc_mount_gen[FF_VOLUMES];
+static uint8_t msc_mount_gen[MSC_VOLUMES];
 
 enum
 {
@@ -1427,10 +1433,10 @@ static bool msc_probe_unmap(uint8_t vol)
 
 static uint8_t msc_pdrv_alloc(void)
 {
-    for (uint8_t p = 0; p < FF_VOLUMES; p++)
+    for (uint8_t p = 0; p < MSC_VOLUMES; p++)
         if (msc_pdrv[p].status == msc_volume_free)
             return p;
-    return FF_VOLUMES;
+    return MSC_VOLUMES;
 }
 
 static void HOST_IN_FLASH_FUNC msc_mount_cb(uint8_t dev_addr)
@@ -1439,7 +1445,7 @@ static void HOST_IN_FLASH_FUNC msc_mount_cb(uint8_t dev_addr)
     for (uint8_t lun = 0; lun <= max_lun; lun++)
     {
         uint8_t pdrv = msc_pdrv_alloc();
-        if (pdrv == FF_VOLUMES)
+        if (pdrv == MSC_VOLUMES)
         {
             RP6502_LOG(msc, WARN, "no free pdrv for dev %d LUN %d", dev_addr, lun);
             break;
@@ -1459,7 +1465,7 @@ static void HOST_IN_FLASH_FUNC msc_mount_cb(uint8_t dev_addr)
 
 static void msc_umount_cb(uint8_t dev_addr)
 {
-    for (uint8_t pdrv = 0; pdrv < FF_VOLUMES; pdrv++)
+    for (uint8_t pdrv = 0; pdrv < MSC_VOLUMES; pdrv++)
     {
         if (msc_pdrv[pdrv].status == msc_volume_free ||
             msc_pdrv[pdrv].dev_addr != dev_addr)
@@ -1594,6 +1600,8 @@ static void msc_check_medium(uint8_t vol)
 
 DSTATUS disk_status(BYTE pdrv)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_status();
     // We only support partition 0. One vol per physical drive.
     uint8_t vol = pdrv;
     if (msc_pdrv[vol].status == msc_volume_mounted)
@@ -1608,6 +1616,8 @@ DSTATUS disk_status(BYTE pdrv)
 
 DSTATUS HOST_IN_FLASH_FUNC disk_initialize(BYTE pdrv)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_initialize();
     uint8_t vol = pdrv;
     MSC_LOG_VOL(vol, DEBUG, "disk_initialize, status=%d", msc_pdrv[vol].status);
 
@@ -1702,6 +1712,8 @@ static DRESULT msc_status_to_dresult(uint8_t vol, msc_status_t status)
 
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_read(buff, sector, count);
     uint8_t vol = pdrv;
     uint32_t const block_size = msc_pdrv[vol].block_size;
     uint8_t const dev_addr = msc_pdrv[vol].dev_addr;
@@ -1733,6 +1745,8 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_write(buff, sector, count);
     uint8_t vol = pdrv;
     if (msc_pdrv[vol].write_prot)
         return RES_WRPRT;
@@ -1769,6 +1783,8 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
 
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
 {
+    if (pdrv == MSC_SAVE_PDRV)
+        return sav_disk_ioctl(cmd, buff);
     uint8_t vol = pdrv;
     switch (cmd)
     {
@@ -1806,6 +1822,12 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
         // alignment.
         *((DWORD *)buff) = 1;
         return RES_OK;
+    case GET_ALLOC_LOWEST:
+        // A floppy, on CBI, fills from its lowest free cluster, as DOS
+        // does. A drive on BOT allocates round-robin, as FatFs does.
+        *(BYTE *)buff = msc_pdrv[vol].dev_addr &&
+                        msc_protocol(msc_pdrv[vol].dev_addr) != MSC_PROTOCOL_BOT;
+        return RES_OK;
     case CTRL_TRIM:
     {
         if (!msc_pdrv[vol].unmap_supported)
@@ -1827,7 +1849,7 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
 
 void HOST_IN_FLASH_FUNC msc_drive_reenumerate(uint8_t pdrv)
 {
-    if (pdrv >= FF_VOLUMES || msc_pdrv[pdrv].status == msc_volume_free)
+    if (pdrv >= MSC_VOLUMES || msc_pdrv[pdrv].status == msc_volume_free)
         return;
     TCHAR volstr[6];
     msc_vol_path(volstr, pdrv);
@@ -1851,7 +1873,7 @@ static void HOST_IN_FLASH_FUNC msc_inquiry_rtrim(uint8_t *s, size_t l)
 int HOST_IN_FLASH_FUNC msc_status_response(char *buf, size_t buf_size,
                                                                   int state, unsigned)
 {
-    if (state < 0 || state >= FF_VOLUMES)
+    if (state < 0 || state >= MSC_VOLUMES)
         return -1;
     uint8_t vol = state;
     if (msc_pdrv[vol].status != msc_volume_free)
@@ -1902,10 +1924,10 @@ int HOST_IN_FLASH_FUNC msc_drive_vol_from_name(const char *name)
         n++;
     }
     buf[n] = '\0';
-    for (uint8_t v = 0; v < FF_VOLUMES; v++)
+    for (uint8_t v = 0; v < MSC_VOLUMES; v++)
         if (strcasecmp(buf, VolumeStr[v]) == 0)
             return v;
-    if (n == 1 && buf[0] >= '0' && buf[0] <= '9' && (buf[0] - '0') < FF_VOLUMES)
+    if (n == 1 && buf[0] >= '0' && buf[0] <= '9' && (buf[0] - '0') < MSC_VOLUMES)
         return buf[0] - '0';
     return -1;
 }
@@ -1913,7 +1935,7 @@ int HOST_IN_FLASH_FUNC msc_drive_vol_from_name(const char *name)
 static bool HOST_IN_FLASH_FUNC msc_drive_pdrv_of_vol(uint8_t vol,
                                                                               uint8_t *pdrv)
 {
-    if (vol >= FF_VOLUMES || msc_pdrv[vol].status == msc_volume_free)
+    if (vol >= MSC_VOLUMES || msc_pdrv[vol].status == msc_volume_free)
         return false;
     *pdrv = vol;
     return true;

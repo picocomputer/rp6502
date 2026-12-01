@@ -91,10 +91,20 @@ settings.
 | `src/host/web` | the web bundle | `build/web` |
 | `src/host/libretro` | the libretro core, and its test suite | `build/libretro/{debug,release}` |
 | `src/host/pocket` | the Analogue Pocket card package | `build/pocket` |
+| `src/host/mister` | the MiSTer core, as a Template-shaped Quartus tree and its release | `build/mister` |
 | `tests/rtl` | the verilated machine and its suite | `build/rtl` |
 
-Adding MiSTer is a directory beside `src/host/pocket` and one more line in that
-list; nothing else changes.
+`src/host/fpga` is not a root of its own. It holds what every FPGA host
+shares: the soft CPU's firmware, the Quartus tools and the gates every
+fit passes, and the host seam each one provides
+(`src/host/fpga/README.md`). `src/host/pocket` and `src/host/mister` each
+put a board around the machine on top of it. A part moves there from a
+host when a second host needs it.
+
+Each host folder keeps its own credits, `credits.h`, `credits.txt` or
+`credits.js` in whatever form that host shows them, listing by hand what
+its machine contains and under what licence, as `drivers.h` lists its
+drivers. A change to what a host builds in updates that host's credits.
 
 To build firmware, select Folder:rp6502. Select either the Debug or Release
 variant, and `-DPICO_BOARD=pico2` for a RIA without the radio (the Pico
@@ -115,7 +125,7 @@ section totals drifted by:
         /tmp/before.elf build/ria-w/rp6502-ria-w.elf
 
 It exits non-zero when anything moved, so it also works as a gate in a
-script. The soft CPU's image is `build/rtl/assets/sw.elf` with
+script. The soft CPU's image is `build/rtl/assets/<host>/sw.elf` with
 `--nm riscv64-unknown-elf-nm`.
 
 To build the emulator, select Folder:sokol and Configure:Debug or
@@ -145,8 +155,12 @@ to fetch a ROM or stream the wasm. `python3 -m http.server 8000` in
 `build/web/bundle` is enough to try it.
 
 To build the Pocket core, select Folder:pocket. F7 assembles the SD card tree
-into `build/pocket/package`. It needs Quartus and `gcc-riscv64-unknown-elf`
-and nothing else.
+into `build/pocket/package`. It needs Quartus 17.0.2 Lite and
+`gcc-riscv64-unknown-elf` and nothing else.
+
+To build the MiSTer core, select Folder:mister. Both cores are built with
+Quartus 17.0.2 Lite. The MiSTer also needs `gcc-riscv64-unknown-elf` and a
+Template_MiSTer clone for `sys/` (`src/host/mister/README.md`).
 
 ## Testing
 
@@ -183,10 +197,27 @@ that failed, so the expectation and the claim move in one diff. Setting
 `RP6502_BLESS_CRC` makes a run print every case's observed value in the form
 it is pasted back as.
 
-`tests/host/emu` and `tests/host/pocket` are claims about a program or a
-board rather than about the RP6502: the command line, the script channel and
-the debugger for one; the bridge, the SDRAM staging and the dock's HID
-mapping for the other.
+`tests/host` holds claims about a program or a board rather than about the
+RP6502, a folder for each:
+
+- `emu`: the desktop emulator's command line, script channel and debugger.
+- `web`: the web player's half of `SAVE:`, built by Emscripten and run
+  under Node.
+- `libretro`: the libretro core's ABI, options, input, savestates and
+  loading.
+- `pico`: the Pico's own units built for the host, among them its USB
+  drives, the RIA's terminal, the VGA's replies and the debug probe's
+  input devices.
+- `fat`: osal/fat, the FatFs drive every machine with FatFs volumes
+  shares, and `SAVE:`'s volume.
+- `fpga`: what every FPGA host shares, the soft CPU's memory map and the
+  input glue each host feeds the HID drivers.
+- `pocket`: the Pocket's SDRAM, its bridge and staging, the whole core
+  running its firmware, and the dock's HID mapping.
+- `mister`: the MiSTer's DDR3 port, its video, hps_io, the whole core
+  running its firmware, and the gates on the tree it publishes.
+- `vttest` and `xcheck`: the console's terminal, against vttest and
+  against itself as the RIA and the VGA each keep it.
 
 `tests/rtl` is what only a simulator can answer — the beam, the modules below
 any mode, pin-scripted lockstep, the soft CPU — and it is also the project
@@ -203,11 +234,12 @@ runs its host tests, the machine's, and the RTL's:
     cd tests/rtl                     # needs Verilator, and
     cmake --preset release           # gcc-riscv64-unknown-elf for the soft CPU
     cmake --build --preset release
-    ctest --preset release           # host/pocket + cpu + rtl
+    ctest --preset release           # host/pocket, host/mister + cpu + rtl
 
-`ctest -L cpu`, `-L rtl`, `-L host.emu` and `-L host.pocket` pick out a slice
-by what is claimed. `-L sim` cuts the other way — everything the simulator
-runs, wherever it lives, which is the slow half of the fpga build.
+`ctest -L cpu`, `-L rtl`, `-L host.emu`, `-L host.pocket` and `-L host.mister`
+pick out a slice by what is claimed. `-L sim` cuts the other way —
+everything the simulator runs, wherever it lives, which is the slow half of
+the fpga build.
 
 ## General Linux and WSL notes
 

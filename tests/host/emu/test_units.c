@@ -2106,18 +2106,6 @@ UTEST(cli, rom_args_after_separator)
     ASSERT_STREQ(o.rom_args[1], "b");
 }
 
-UTEST(cli, rom_args_with_install_form)
-{
-    cli_options o;
-    cli_options_init(&o);
-    char *argv[] = {"emu", "--install", "x.rp6502", "--", "a"};
-    ASSERT_EQ(cli_parse_args(5, argv, &o), 0);
-    ASSERT_EQ(o.n_installs, 1);
-    ASSERT_TRUE(o.rom == NULL);
-    ASSERT_EQ(o.n_rom_args, 1);
-    ASSERT_STREQ(o.rom_args[0], "a");
-}
-
 UTEST(cli, rom_args_bare_separator_and_passes)
 {
     cli_options o;
@@ -2150,18 +2138,18 @@ UTEST(cli, no_separator_no_rom_args)
     ASSERT_STREQ(o.rom, "rom.rp6502");
 }
 
-UTEST(cli, save_dir_names_the_folder_behind_save)
+UTEST(cli, save_file_names_the_sav_behind_save)
 {
     cli_options o;
     cli_options_init(&o);
     char *plain[] = {"emu", "rom.rp6502"};
     ASSERT_EQ(cli_parse_args(2, plain, &o), 0);
-    ASSERT_TRUE(o.save_dir == NULL);
+    ASSERT_TRUE(o.save_file == NULL);
 
     cli_options_init(&o);
-    char *argv[] = {"emu", "--save-dir", "saves", "rom.rp6502"};
+    char *argv[] = {"emu", "--save-file", "t.sav", "rom.rp6502"};
     ASSERT_EQ(cli_parse_args(4, argv, &o), 0);
-    ASSERT_STREQ(o.save_dir, "saves");
+    ASSERT_STREQ(o.save_file, "t.sav");
     ASSERT_STREQ(o.rom, "rom.rp6502");
 }
 

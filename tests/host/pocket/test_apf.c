@@ -431,8 +431,8 @@ UTEST(apf, a_slot_holds_what_its_type_says)
     ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON0], 1u << 0);
 }
 
-extern uint64_t apf_host_ns;
-extern int apf_host_chords;
+extern uint64_t hid_host_ns;
+extern int hid_host_chords;
 
 #define LCTRL KEYBOARD_MODIFIER_LEFTCTRL
 #define LSHIFT KEYBOARD_MODIFIER_LEFTSHIFT
@@ -449,8 +449,8 @@ static void keys(uint8_t mod, uint8_t usage)
 static void keyboard_start(const char *layouts)
 {
     reset_all();
-    apf_host_ns = 0;
-    apf_host_chords = 0;
+    hid_host_ns = 0;
+    hid_host_chords = 0;
     layout_set_list(layouts);
     apf_mount(2, APF_TYPE_KEYBOARD);
 }
@@ -593,10 +593,10 @@ UTEST(apf, the_keypad_delete_breaks_too)
 {
     keyboard_start("US");
     ASSERT_TYPES(LCTRL | LALT, HID_KEY_KEYPAD_DECIMAL, "");
-    ASSERT_EQ(apf_host_chords, 1);
+    ASSERT_EQ(hid_host_chords, 1);
     ASSERT_TYPES(0, HID_KEY_NUM_LOCK, "");
     ASSERT_TYPES(LCTRL | LALT, HID_KEY_KEYPAD_DECIMAL, "");
-    ASSERT_EQ(apf_host_chords, 2);
+    ASSERT_EQ(hid_host_chords, 2);
 }
 
 UTEST(apf, alt_over_the_keypad_types_a_character_code)
@@ -659,33 +659,33 @@ UTEST(apf, a_held_key_repeats_until_it_is_let_go)
     char buf[8];
     keys(0, 0x04); /* a */
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)1);
-    apf_host_ns += 499 * 1000000ull;
+    hid_host_ns += 499 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)0);
-    apf_host_ns += 1000000ull;
+    hid_host_ns += 1000000ull;
     keymap_task();
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)1);
     ASSERT_EQ(buf[0], 'a');
-    apf_host_ns += 30 * 1000000ull;
+    hid_host_ns += 30 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)1);
 
     /* Shift going down ends the repeat, because the key that was repeating
      * is no longer the key held. */
     keys(LSHIFT, 0x04);
-    apf_host_ns += 1000 * 1000000ull;
+    hid_host_ns += 1000 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)0);
 
     keys(0, HID_KEY_ARROW_UP);
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)3);
-    apf_host_ns += 500 * 1000000ull;
+    hid_host_ns += 500 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)3);
     ASSERT_EQ(memcmp(buf, "\x1B[A", 3), 0);
     keys(0, 0);
-    apf_host_ns += 1000 * 1000000ull;
+    hid_host_ns += 1000 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)0);
 }
@@ -699,11 +699,11 @@ UTEST(apf, nothing_repeats_with_autorepeat_off)
     vterm.autorepeat = false;
     keys(0, 0x04); /* a */
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)1);
-    apf_host_ns += 1000 * 1000000ull;
+    hid_host_ns += 1000 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)0);
     vterm.autorepeat = true;
-    apf_host_ns += 1000 * 1000000ull;
+    hid_host_ns += 1000 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)0);
 
@@ -711,11 +711,11 @@ UTEST(apf, nothing_repeats_with_autorepeat_off)
     keys(0, 0);
     keys(0, HID_KEY_ARROW_UP);
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)3);
-    apf_host_ns += 500 * 1000000ull;
+    hid_host_ns += 500 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)3);
     vterm.autorepeat = false;
-    apf_host_ns += 30 * 1000000ull;
+    hid_host_ns += 30 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)0);
     vterm.autorepeat = true;
@@ -728,7 +728,7 @@ UTEST(apf, lock_keys_and_chords_act_once)
     char buf[8];
 
     keys(0, HID_KEY_CAPS_LOCK);
-    apf_host_ns += 1000 * 1000000ull;
+    hid_host_ns += 1000 * 1000000ull;
     keymap_task();
     ASSERT_EQ(xram[AT_KEYBOARD] & 4, 4);
     ASSERT_TYPES(0, 0x04, "A");
@@ -737,7 +737,7 @@ UTEST(apf, lock_keys_and_chords_act_once)
      * types z. */
     keys(LGUI, 0);
     keys(LGUI, HID_KEY_SPACE);
-    apf_host_ns += 1000 * 1000000ull;
+    hid_host_ns += 1000 * 1000000ull;
     keymap_task();
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)0);
     ASSERT_TYPES(0, 0x1C, "Z");
@@ -746,9 +746,9 @@ UTEST(apf, lock_keys_and_chords_act_once)
 
     keys(LCTRL | LALT, 0);
     keys(LCTRL | LALT, HID_KEY_DELETE);
-    apf_host_ns += 1000 * 1000000ull;
+    hid_host_ns += 1000 * 1000000ull;
     keymap_task();
-    ASSERT_EQ(apf_host_chords, 1);
+    ASSERT_EQ(hid_host_chords, 1);
     ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)0);
 }
 

@@ -45,6 +45,14 @@ bool sys_active(void);
  * next stop is requested. */
 bool sys_running(void);
 
+/* The LAUNCH walk (core/sys/driver.h), for a program whose ROM is loaded and
+ * whose argv[0] is argv0, before sys_run: NULL when every row lets it
+ * start, or the console's line of the first that does not. Each machine's
+ * start of a program calls it (core/sys/proc.c, the Pico's mon/rom.c,
+ * host/fpga/sw/fpga_main.c), and on a refusal prints the line and does not
+ * start the program. */
+const char *sys_launch(const char *argv0);
+
 void sys_run(void);
 void sys_stop(void);
 

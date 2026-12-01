@@ -236,30 +236,22 @@ static std::string file_text(const std::filesystem::path &p)
                        std::istreambuf_iterator<char>());
 }
 
-/* The argv[0] a boot or an EXEC records for a ROM at this path. */
-static std::string absolute_argv0(const char *path)
-{
-#ifdef _WIN32
-    return std::filesystem::absolute(path).generic_string();
-#else
-    return "FS:" + std::filesystem::canonical(path).string();
-#endif
-}
-
-UTEST(load, argv0_is_the_absolute_path_with_its_drive)
+/* A program here has SAVE: for its only drive, so argv[0] names no folder
+ * of the host's: the content is the null drive's one ROM, a ROM on no
+ * drive. */
+UTEST(load, argv0_is_the_content_on_no_drive)
 {
     const char *path = write_rom("argv0.rp6502", argv_rom());
     ASSERT_TRUE(path != NULL);
     ASSERT_TRUE(fe_load(path));
     fe_run(10);
     std::string got = argv0_in_xram();
-    std::string want = absolute_argv0(path);
-    ASSERT_STREQ(got.c_str(), want.c_str());
+    ASSERT_STREQ(got.c_str(), ":argv0.rp6502");
     fe.unload_game();
 }
 
 /* The folder is named U+65E5 U+672C, which no single-byte code page holds,
- * so a program in it can only run as an install. */
+ * so a program in it can only run from no drive. */
 static std::filesystem::path unnamed_dir()
 {
     std::filesystem::path dir =
@@ -275,7 +267,7 @@ static bool write_host(const std::filesystem::path &p, const std::vector<uint8_t
     return (bool)out;
 }
 
-UTEST(load, a_path_the_code_page_cannot_hold_boots_as_an_install)
+UTEST(load, a_path_the_code_page_cannot_hold_boots_on_no_drive)
 {
     std::filesystem::path rom = unnamed_dir() / "argv1.rp6502";
     ASSERT_TRUE(write_host(rom, argv_rom()));
@@ -290,7 +282,7 @@ UTEST(load, a_path_the_code_page_cannot_hold_boots_as_an_install)
  * a path this long only with long paths turned on, so the test is not built
  * there. */
 #ifndef _WIN32
-UTEST(load, a_path_too_long_to_name_boots_as_an_install)
+UTEST(load, a_path_too_long_to_name_boots_on_no_drive)
 {
     std::filesystem::path dir = std::filesystem::canonical(TEST_SCRATCH);
     while (dir.string().size() < 256)
@@ -306,8 +298,8 @@ UTEST(load, a_path_too_long_to_name_boots_as_an_install)
 }
 #endif
 
-/* Writes 0xEE to XRAM $0100, then EXECs argv0. An EXEC whose ROM does not
- * load leaves the machine stopped with the 0xEE in place. */
+/* Writes 0xEE to XRAM $0100, then EXECs argv0, then writes 0x77 to $0101,
+ * which only a refused EXEC returns to. */
 static std::vector<uint8_t> exec_rom(const char *argv0)
 {
     tb_asm a;
@@ -316,6 +308,7 @@ static std::vector<uint8_t> exec_rom(const char *argv0)
     a.pushw(0); /* the zero pair that ends the offset table */
     a.pushw(4); /* the offset of argv[0] */
     a.call(0x09); /* EXEC */
+    a.poke(0x0101, 0x77);
     a.stp();
     return tb_rom_image(TB_ORG, a.b);
 }
@@ -326,10 +319,10 @@ static uint8_t xram_at(uint16_t addr)
     return xram ? xram[addr] : 0;
 }
 
-/* The refused file is then made a program, so an EXEC of its ":name" loads
- * only if the install was kept after the failed load. The EXEC of a path first
- * shows that the launcher's EXEC works. */
-UTEST(load, a_failed_load_leaves_no_install)
+/* A game player plays the one program it loaded, so EXEC fails and the
+ * program goes on, whatever it names. A file that is not a program does not
+ * load. */
+UTEST(load, exec_is_refused)
 {
     const char *path = write_rom("exec_target.rp6502", argv_rom());
     ASSERT_TRUE(path != NULL);
@@ -338,55 +331,68 @@ UTEST(load, a_failed_load_leaves_no_install)
     ASSERT_TRUE(launcher != NULL);
     ASSERT_TRUE(fe_load(launcher));
     fe_run(30);
-    std::string got = argv0_in_xram();
-    std::string want = absolute_argv0(target.c_str());
-    ASSERT_STREQ(got.c_str(), want.c_str());
+    ASSERT_EQ(xram_at(0x0100), (uint8_t)0xEE);
+    ASSERT_EQ(xram_at(0x0101), (uint8_t)0x77);
     fe.unload_game();
 
     std::filesystem::path gone = unnamed_dir() / "gone.rp6502";
     const char junk[] = "this is not a program\n";
     ASSERT_TRUE(write_host(gone, std::vector<uint8_t>(junk, junk + strlen(junk))));
     ASSERT_FALSE(fe_load(gone.u8string().c_str()));
-    ASSERT_TRUE(write_host(gone, argv_rom()));
-
-    launcher = write_rom("exec_gone.rp6502", exec_rom(":gone.rp6502"));
-    ASSERT_TRUE(launcher != NULL);
-    ASSERT_TRUE(fe_load(launcher));
-    fe_run(30);
-    ASSERT_EQ(xram_at(0x0100), (uint8_t)0xEE);
-    fe.unload_game();
 }
 
-UTEST(load, the_core_leaves_the_working_directory_alone)
+/* Makes the folder SAVE:sub and moves into it, with each result at XRAM
+ * $0100 and $0101: 0 for a call that worked. */
+static std::vector<uint8_t> chdir_rom()
+{
+    tb_asm a;
+    a.store(TB_RW0_ADDR, 0x00);
+    a.store(TB_RW0_ADDR + 1, 0x01);
+    a.push_str("SAVE:sub");
+    a.call(0x28); /* MKDIR */
+    a.sta(TB_RW0_DATA);
+    a.push_str("SAVE:sub");
+    a.call(0x29); /* CHDIR */
+    a.sta(TB_RW0_DATA);
+    a.stp();
+    return tb_rom_image(TB_ORG, a.b);
+}
+
+/* A program's CHDIR moves SAVE:'s folder, which is the volume's own, and
+ * leaves the frontend's working directory where it was, through a reset
+ * too. */
+UTEST(load, a_chdir_leaves_the_frontends_working_directory_alone)
 {
     std::filesystem::path before = std::filesystem::current_path();
     std::filesystem::path saves = std::filesystem::path(TEST_SCRATCH) / "cwd_saves";
     std::filesystem::path away = std::filesystem::path(TEST_SCRATCH) / "away";
-    std::filesystem::create_directories(saves);
+    std::filesystem::remove_all(saves);
     std::filesystem::create_directories(away);
-    const char *path = write_rom("cwd.rp6502", rom_shell());
+    const char *path = write_rom("cwd.rp6502", chdir_rom());
     ASSERT_TRUE(path != NULL);
     std::filesystem::current_path(away);
     std::filesystem::path here = std::filesystem::current_path();
 
-    for (int with_saves = 0; with_saves < 2; with_saves++)
-    {
-        fe_save_dir(with_saves ? saves.string().c_str() : NULL);
-        ASSERT_TRUE(fe_load(path));
-        fe_run(4);
-        ASSERT_TRUE(std::filesystem::current_path() == here);
-        fe.reset();
-        fe_run(4);
-        ASSERT_TRUE(std::filesystem::current_path() == here);
-        fe.unload_game();
-    }
+    fe_save_dir(saves.string().c_str());
+    ASSERT_TRUE(fe_load(path));
+    fe_run(10);
+    ASSERT_EQ(xram_at(0x0100), (uint8_t)0);
+    ASSERT_EQ(xram_at(0x0101), (uint8_t)0);
+    ASSERT_TRUE(std::filesystem::current_path() == here);
+    fe.reset();
+    fe_run(10);
+    ASSERT_TRUE(std::filesystem::current_path() == here);
+    fe.unload_game();
     fe_save_dir(NULL);
     std::filesystem::current_path(before);
+    ASSERT_TRUE(std::filesystem::exists(saves / "cwd.sav"));
 }
 
-/* The folder is made by the first save, so a program that never saves
- * creates no folder. */
-UTEST(load, a_save_goes_to_rp6502_in_the_frontend_save_folder)
+/* SAVE: is a volume in <content>.sav in the frontend's save folder, made by
+ * the program's first write to it, so a program that never writes leaves no
+ * file, nor the folder. The file holds the volume's sectors: the directory
+ * entry of what the program wrote, and its data. */
+UTEST(load, a_save_goes_to_the_frontend_save_folder_named_for_the_content)
 {
     std::filesystem::path saves = std::filesystem::path(TEST_SCRATCH) / "fe_saves";
     std::filesystem::remove_all(saves);
@@ -405,24 +411,54 @@ UTEST(load, a_save_goes_to_rp6502_in_the_frontend_save_folder)
     fe_run(10);
     fe.unload_game();
     fe_save_dir(NULL);
-    std::string got = file_text(saves / "rp6502" / "fe.sav");
-    ASSERT_STREQ(got.c_str(), "ok");
+    std::string got = file_text(saves / "saver.sav");
+    ASSERT_EQ(got.size() % 512, (size_t)0);
+    ASSERT_NE(got.find("FE      SAV"), std::string::npos);
+    ASSERT_NE(got.find("ok"), std::string::npos);
+    ASSERT_FALSE(std::filesystem::exists(saves / "quiet.sav"));
 }
 
-UTEST(load, with_no_frontend_save_folder_a_save_goes_to_the_working_directory)
+/* A .sav in the save folder that holds no volume refuses the load, and is
+ * left as it was. */
+UTEST(load, a_sav_without_a_volume_refuses_the_load)
+{
+    std::filesystem::path saves = std::filesystem::path(TEST_SCRATCH) / "bad_saves";
+    std::filesystem::remove_all(saves);
+    std::filesystem::create_directories(saves);
+    {
+        std::ofstream bad(saves / "badsav.sav", std::ios::binary);
+        bad << "high score 1000\n";
+    }
+    fe_save_dir(saves.string().c_str());
+    const char *quiet = write_rom("badsav.rp6502", rom_shell());
+    ASSERT_TRUE(quiet != NULL);
+    bool loaded = fe_load(quiet);
+    if (loaded)
+        fe.unload_game();
+    fe_save_dir(NULL);
+    ASSERT_FALSE(loaded);
+    ASSERT_EQ(file_text(saves / "badsav.sav"), std::string("high score 1000\n"));
+}
+
+/* With no save folder from the frontend, the .sav is beside the content,
+ * wherever the frontend's working directory is. */
+UTEST(load, with_no_frontend_save_folder_a_save_goes_beside_the_content)
 {
     std::filesystem::path before = std::filesystem::current_path();
-    std::filesystem::path here = std::filesystem::path(TEST_SCRATCH) / "cwd_is_save";
+    std::filesystem::path here = std::filesystem::path(TEST_SCRATCH) / "cwd_not_save";
     std::filesystem::remove_all(here);
     std::filesystem::create_directories(here);
-    const char *saver = write_rom("saver.rp6502", save_rom());
+    const char *saver = write_rom("beside.rp6502", save_rom());
     ASSERT_TRUE(saver != NULL);
+    std::filesystem::path sav = std::filesystem::path(saver).parent_path() / "beside.sav";
+    std::filesystem::remove(sav);
     std::filesystem::current_path(here);
     fe_save_dir(NULL);
     ASSERT_TRUE(fe_load(saver));
     fe_run(10);
     fe.unload_game();
     std::filesystem::current_path(before);
-    std::string got = file_text(here / "fe.sav");
-    ASSERT_STREQ(got.c_str(), "ok");
+    ASSERT_TRUE(std::filesystem::is_empty(here));
+    std::string got = file_text(sav);
+    ASSERT_NE(got.find("FE      SAV"), std::string::npos);
 }

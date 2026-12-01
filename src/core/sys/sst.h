@@ -249,14 +249,15 @@ static inline const char *sst_view_str(sst_cursor_t *c, size_t slot)
 /* TRUSTED  the caller made this blob and loads it right back, so the load
  *          skips the payload sum. The blob is known to be good, and the sum
  *          costs a pass over it on every load.
- * SHARED   the blob is sent to another machine for netplay. core/api/dir.c
- *          writes its path slots empty, and a load leaves the open
- *          directories and the working directory as they are, because a path
- *          under one player's home directory may not exist on the other
- *          player's machine, and the two machines would fall out of sync. For
- *          the same reason, core/api/std.c does not record files opened by
- *          path, and a load closes them; a SAVE: file is recorded by its
- *          name. A SHARED load skips the payload sum too.
+ * SHARED   the blob is sent to another machine for netplay, so it leaves
+ *          out what belongs to this host alone: a path on a drive that is the
+ *          host's own may not exist on the other player's machine, and the
+ *          two machines would fall out of sync. What a portable drive such
+ *          as SAVE: holds is the same on every machine and is carried. How
+ *          each row does this is with its own code: core/api/dir.c
+ *          (dir_bare and its comment) for the open directories and the
+ *          working directories, and core/api/std.c (std_left_out) for the
+ *          open files. A SHARED load skips the payload sum too.
  *
  * Neither flag means a plain load from a file, which checks the payload
  * sum. */

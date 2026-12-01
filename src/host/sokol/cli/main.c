@@ -19,6 +19,8 @@
 #include "host/sokol/app/evq_machine.h"
 #ifdef __EMSCRIPTEN__
 #include "host/web/link.h"
+#else
+#include "host/sokol/credits.h"
 #endif
 #include "osal/os.h"
 #include "osal/console.h"
@@ -27,7 +29,6 @@
 #include "host/sokol/cli/png.h"
 #include "core/sys/random.h"
 #include "host/host.h"
-#include "core/rom/rom.h"
 #include "osal/fs.h"
 #include "core/wdc/sram.h"
 #include "core/sys/xram.h"
@@ -37,7 +38,6 @@
 #include "host/sokol/cli/script.h"
 #include "host/sokol/cli/console.h"
 #include "host/sokol/cli/streams.h"
-#include "host/sokol/cli/credits.h"
 #include "core/sys/version.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -107,34 +107,34 @@ uint32_t host_seed(void)
     return run_seed;
 }
 
-static const char *save_dir;
+static const char *save_file;
 
-const char *host_save_dir(void)
+const char *host_save_file(void)
 {
-    return save_dir;
+    return save_file;
 }
 
-/* A --save-dir that is not absolute is taken from the drive and folder the
+/* A --save-file that is not absolute is taken from the drive and folder the
  * emulator starts in, and made absolute here because a program's CHDIR moves
  * the process. On Windows only a drive with a separator, or two
  * leading separators, is absolute: "\x" is on the current drive and "C:x" is
  * in the current folder of C:. */
-static const char *save_dir_from(const char *dir)
+static const char *save_file_from(const char *file)
 {
     char base[3] = ".";
-    const char *rest = dir;
+    const char *rest = file;
 #ifdef _WIN32
-    bool drive = dir[0] && dir[1] == ':';
+    bool drive = file[0] && file[1] == ':';
     rest += drive ? 2 : 0;
     bool rooted = rest[0] == '/' || rest[0] == '\\';
     if (rooted && (drive || rest[1] == '/' || rest[1] == '\\'))
-        return dir;
+        return file;
     if (drive || rooted)
-        memcpy(base, dir, drive ? 2 : 1);
+        memcpy(base, file, drive ? 2 : 1);
     rest += rooted;
 #else
-    if (dir[0] == '/')
-        return dir;
+    if (file[0] == '/')
+        return file;
 #endif
     char *abs = fs_host_realpath(base);
     char *joined = abs ? malloc(strlen(abs) + strlen(rest) + 2) : NULL;
@@ -181,11 +181,13 @@ int main(int argc, char **argv)
         printf("%s\n", version_string());
         return 0;
     }
+#ifndef __EMSCRIPTEN__
     if (o.credits)
     {
         printf("%s%s\n%s", EMU_CREDITS_TITLE, version_string(), EMU_CREDITS);
         return 0;
     }
+#endif
 
 #ifdef __EMSCRIPTEN__
     /* The web player's page is its window, and the machine is the worker's,
@@ -253,30 +255,14 @@ int main(int argc, char **argv)
 
     streams_mirror_stderr();
 
-    save_dir = o.save_dir ? save_dir_from(o.save_dir) : os_save_dir();
-    if (o.save_dir && !save_dir)
+    save_file = o.save_file ? save_file_from(o.save_file) : NULL;
+    if (o.save_file && !save_file)
     {
-        fprintf(stderr, "rp6502-emu: cannot take the save folder '%s'\n", o.save_dir);
+        fprintf(stderr, "rp6502-emu: cannot take the save file '%s'\n", o.save_file);
         return 1;
     }
 
-    /* Install ROMs before the boot load, or an exec, can resolve them. An
-     * install keeps its host path in UTF-8, as given, and an argument passed
-     * to the program is converted to OEM. The first install's name is copied
-     * at once, because a later install of the same name replaces it. */
-    char first_install[API_PATH_MAX + 1] = "";
-    for (int i = 0; i < o.n_installs; i++)
-    {
-        const char *name = rom_alias_insert(o.installs[i]);
-        if (!name)
-        {
-            fprintf(stderr, "rp6502-emu: cannot install '%s'\n", o.installs[i]);
-            return 1;
-        }
-        if (i == 0)
-            snprintf(first_install, sizeof first_install, ":%s", name);
-    }
-
+    /* An argument passed to the program is converted to OEM. */
     static char args_store[2048];
     static char *args_oem[64];
     if (o.rom_args)
@@ -333,12 +319,9 @@ int main(int argc, char **argv)
     char *rom = NULL; /* owned; NULL means none was named */
     if (o.rom)
         rom = machine_rom_path(o.rom);
-    else if (o.n_installs > 0)
-        rom = strdup(first_install);
-    if ((o.rom || o.n_installs > 0) && !rom)
+    if (o.rom && !rom)
     {
-        fprintf(stderr, "rp6502-emu: cannot load ROM '%s'\n",
-                o.rom ? o.rom : o.installs[0]);
+        fprintf(stderr, "rp6502-emu: cannot load ROM '%s'\n", o.rom);
         return 1;
     }
 
@@ -396,10 +379,8 @@ int main(int argc, char **argv)
 
     /* Armed before the machine starts so the script's first check sees the
      * program's first output. The script's names come from the .sym file
-     * beside the booted ROM, which for an install is the last file given
-     * that name. */
-    if (o.script &&
-        !script_load(o.script, o.rom ? o.rom : rom_alias_resolve(first_install)))
+     * beside the booted ROM. */
+    if (o.script && !script_load(o.script, o.rom))
         return 1;
 
     /* A host terminal becomes the machine's console and carries its screen,

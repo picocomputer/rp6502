@@ -39,6 +39,14 @@ bool std_api_isatty(void);
 
 // Whether a descriptor open now refuses an exec (std_driver_t).
 bool std_exec_refused(void);
+
+// Whether path is on a row that refuses an exec (std_driver_t), so holds no
+// program to exec. A path routes as an open's does.
+bool std_exec_path_refused(const char *path);
+
+// Whether the current drive refuses an exec (std_driver_t), whatever the
+// path: SAVE:, which the program leaves when it stops.
+bool std_exec_cwd_refused(void);
 bool std_api_read_xstack(void);
 bool std_api_read_xram(void);
 bool std_api_write_xstack(void);
@@ -54,11 +62,15 @@ typedef enum
     STD_PENDING, /* incomplete, would block */
 } std_rw_result;
 
-// One stdio file driver. Each machine lists its own table of these, and open()
-// tries the rows in order until one claims the path with handles().
+struct drive_ops; // osal/dir.h
+
+// One stdio file driver. Each machine lists its own table of these. A path
+// with a drive name, a ':' ahead of any separator, goes to the first row whose
+// handles() claims it, and a path without one goes to the current drive.
 typedef struct
 {
-    // handles, open, and close are required
+    // handles, open, and close are required. handles is asked only about a
+    // path with a drive name.
     bool (*handles)(const char *);
     int (*open)(const char *, uint8_t, api_errno *);
     // close and sync return STD_PENDING while draining (re-dispatched on
@@ -76,12 +88,15 @@ typedef struct
     // A file of the filesystem, SAVE: included: a machine has STD_FILES_MAX
     // of them open at once.
     bool file;
-    // An open one refuses an exec. ROM: reads the running program's own
-    // image, and SAVE: is in the running program's save folder, neither of
-    // which is the next program's.
+    // An open one refuses an exec, and so does a path on it. ROM: reads the
+    // running program's own image, and SAVE: is the volume in the running
+    // program's .sav, neither of which is the next program's.
     bool refuses_exec;
     // The console, which isatty answers 1 for.
     bool terminal;
+    // A row that is a drive has its directory calls here, and NULL is a
+    // device. The row names them with DRIVE(ops) (core/sys/driver.h).
+    const struct drive_ops *drive;
     // The savestate's part, optional like the rest.
     struct
     {
@@ -99,6 +114,25 @@ typedef struct
 } std_driver_t;
 
 const std_driver_t *std_drivers(size_t *count);
+
+/* The row of the current drive. It starts as the last row of the table,
+ * which is the boot drive, and dir_chdir (core/api/dir.h) is what changes
+ * it. */
+extern uint8_t std_cur;
+
+/* The drive of the row path goes to, and that row, or NULL when the path is
+ * on a device or on no row, which is ENODEV. */
+const struct drive_ops *std_drive_for(const char *path, uint8_t *row);
+const struct drive_ops *std_drive_at(uint8_t row);
+
+/* Whether every drive the machine has is portable (osal/dir.h): a game
+ * player's and the web's, whose only drive is SAVE:. A machine says so by
+ * its table, with no more said. osal/fat/save.c then asks the backing at
+ * launch whether a .sav could be made (sav_back_creatable), which checks
+ * what it can without writing: the folder in RetroArch, the browser's
+ * storage on the web. Every other machine has a drive of its own besides
+ * SAVE:, so no backing is asked there and the first write finds out. */
+bool std_only_portable(void);
 
 /* Whether an open file refuses a savestate: one open for writing, on a
  * driver that does not resume writes. Every savestate asks here, core's own

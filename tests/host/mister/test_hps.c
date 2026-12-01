@@ -1,0 +1,395 @@
+/*
+ * Copyright (c) 2026 Rumbledethumps
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * sw/hps.c fed register values as mister_core's host window holds them
+ * (sw/bridge.h), into the real HID drivers, checked in their XRAM blocks
+ * and in what the keyboard types. hps.c is included rather than linked
+ * because the units it reads the registers with are static, so its MMIO
+ * macros are never dereferenced: nothing here calls hps_init or hps_task.
+ */
+
+#include "core/hid/keyboard.h"
+#include "core/hid/keymap.h"
+#include "core/hid/layout.h"
+#include "core/hid/usage.h"
+#include "core/hid/mouse.h"
+#include "core/hid/gamepad.h"
+#include "core/hid/tablet.h"
+#include "core/hid/typed.h"
+#include "core/sys/config.h"
+#include "core/sys/event.h"
+#include "core/sys/xram.h"
+
+#include "host/mister/sw/hps.c"
+
+#include "utest.h"
+
+#include <string.h>
+
+#define AT_PAD 0x1000
+#define AT_KEYBOARD 0x2000
+#define AT_MOUSE 0x3000
+
+/* The byte offsets of gamepad_xram_t's fields, private to gamepad.c. */
+#define GAMEPAD_DPAD 0
+#define GAMEPAD_STICKS 1
+#define GAMEPAD_BUTTON0 2
+#define GAMEPAD_BUTTON1 3
+#define GAMEPAD_LX 4
+#define GAMEPAD_LY 5
+#define GAMEPAD_RX 6
+#define GAMEPAD_RY 7
+#define GAMEPAD_LT 8
+#define GAMEPAD_RT 9
+
+extern uint64_t hid_host_ns;
+
+/* sw/ss.c's, which the savestate hotkeys call; test_mister has them. */
+void ss_key(uint32_t slot, bool save)
+{
+    (void)slot;
+    (void)save;
+}
+
+static const uint8_t *gamepad_rec(int player)
+{
+    return (uint8_t *)&xram[AT_PAD + player * 10];
+}
+
+static bool key_down(uint8_t usage)
+{
+    return xram[AT_KEYBOARD + (usage >> 3)] >> (usage & 7) & 1;
+}
+
+/* What hps_init does, with the mouse's sums at 0 and no hardware read. */
+static void start(const char *layouts)
+{
+    hid_umount(hps_keyboard_slot);
+    hid_umount(hps_mouse_slot);
+    memset(hps_keys, 0, sizeof hps_keys);
+    memset(hps_pads, 0, sizeof hps_pads);
+    hps_seen = 0;
+    event_pads_reset();
+    keyboard_init();
+    keymap_init();
+    mouse_init();
+    gamepad_init();
+    tablet_init();
+    keymap_abandon();
+    hid_host_ns = 0;
+    layout_set_list(layouts);
+    memset((uint8_t *)xram, 0, 0x10000);
+    keyboard_xreg(AT_KEYBOARD);
+    mouse_xreg(AT_MOUSE);
+    gamepad_xreg(AT_PAD);
+    hps_keyboard_slot = (int8_t)hid_mount(&hps_keyboard_desc, NULL, NULL, NULL, 0, 0, 0);
+    hps_mouse_slot = -1;
+    hps_mouse_xy = hps_mouse_wb = 0;
+    hps_pads_stale = true;
+}
+
+/* A read of PS2_KEY: a key in set 2, with PS2_E0, down or up. */
+static void key(uint16_t code, bool down)
+{
+    hps_key_event(PS2_KEY_VALID | (down ? PS2_KEY_DOWN : 0) | code);
+}
+
+static void tap(uint16_t code)
+{
+    key(code, true);
+    key(code, false);
+}
+
+static size_t typed(char *buf, size_t max)
+{
+    return typed_read(buf, max);
+}
+
+UTEST(hps, a_key_goes_down_and_up_in_the_bitmap)
+{
+    start("US");
+    ASSERT_EQ(xram[AT_KEYBOARD] & 1, 1); /* no key down */
+
+    key(0x1C, true); /* A */
+    ASSERT_TRUE(key_down(HID_KEY_A));
+    ASSERT_EQ(xram[AT_KEYBOARD] & 1, 0);
+
+    key(0x1C, false);
+    ASSERT_FALSE(key_down(HID_KEY_A));
+    ASSERT_EQ(xram[AT_KEYBOARD] & 1, 1);
+}
+
+/* E0 74 is the right arrow and 74 alone the keypad's 6. */
+UTEST(hps, an_e0_key_is_not_its_plain_code)
+{
+    start("US");
+    key(PS2_E0 | 0x74, true);
+    ASSERT_TRUE(key_down(HID_KEY_ARROW_RIGHT));
+    ASSERT_FALSE(key_down(HID_KEY_KEYPAD_6));
+    key(0x74, true);
+    ASSERT_TRUE(key_down(HID_KEY_KEYPAD_6));
+    key(PS2_E0 | 0x74, false);
+    ASSERT_FALSE(key_down(HID_KEY_ARROW_RIGHT));
+    ASSERT_TRUE(key_down(HID_KEY_KEYPAD_6));
+    key(0x74, false);
+    ASSERT_EQ(xram[AT_KEYBOARD] & 1, 1);
+
+    /* The right GUI and Ctrl are the E0 forms of nothing and left Ctrl. */
+    key(PS2_E0 | 0x14, true);
+    ASSERT_TRUE(key_down(0xE4));
+    ASSERT_FALSE(key_down(0xE0));
+    key(PS2_E0 | 0x14, false);
+}
+
+UTEST(hps, keys_type_through_the_layout)
+{
+    start("US");
+    char buf[16];
+    tap(0x1C); /* a */
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], 'a');
+
+    key(0x12, true); /* left Shift */
+    tap(0x1C);
+    key(0x12, false);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], 'A');
+
+    tap(0x5A); /* Enter */
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], '\r');
+
+    /* 1A is the key a US board has Z on, and a German one Y. */
+    layout_set_list("DE");
+    tap(0x1A);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], 'y');
+}
+
+/* F12 is a key a program has, with the OSD on Win+F12, and the E0 keys
+ * send their sequences. */
+UTEST(hps, f12_and_the_e0_keys_send_their_sequences)
+{
+    start("US");
+    char buf[16];
+    tap(0x07);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)5);
+    ASSERT_EQ(memcmp(buf, "\x1B[24~", 5), 0);
+
+    tap(PS2_E0 | 0x75); /* up */
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    ASSERT_EQ(memcmp(buf, "\x1B[A", 3), 0);
+
+    tap(PS2_E0 | 0x71); /* Delete */
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)4);
+    ASSERT_EQ(memcmp(buf, "\x1B[3~", 4), 0);
+
+    tap(PS2_E0 | 0x4A); /* keypad / */
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], '/');
+}
+
+/* hps_io gives Pause a key down and no key up, so it comes up at once,
+ * and a code that is no key changes nothing. */
+UTEST(hps, pause_comes_up_by_itself)
+{
+    start("US");
+    key(PS2_E0 | 0x77, true);
+    ASSERT_FALSE(key_down(HID_KEY_PAUSE));
+    ASSERT_EQ(xram[AT_KEYBOARD] & 1, 1);
+
+    key(0x02, true);
+    key(PS2_E0 | 0x12, true);
+    for (size_t i = 0; i < sizeof hps_keys; i++)
+        ASSERT_EQ(hps_keys[i], 0);
+    ASSERT_EQ(xram[AT_KEYBOARD] & 1, 1);
+}
+
+/* Main sends no repeats: a held key repeats by core/hid's clock, until it
+ * goes up. */
+UTEST(hps, a_held_key_repeats_until_it_goes_up)
+{
+    start("US");
+    char buf[8];
+    key(0x1C, true);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    hid_host_ns += 500 * 1000000ull;
+    keymap_task();
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], 'a');
+    key(0x1C, false);
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+}
+
+/* The sums' movement since the last read, at half a count a block unit as
+ * every USB mouse is, Y and the wheel turned to HID's way. The mouse is
+ * mounted by the first thing it sends, and not before. */
+UTEST(hps, the_mouse_moves_and_clicks)
+{
+    start("US");
+    uint8_t x0 = xram[AT_MOUSE + 1], y0 = xram[AT_MOUSE + 2];
+    hps_mouse(0, 0);
+    ASSERT_EQ(hps_mouse_slot, -1);
+
+    /* Right 0x40 and up 0x20, PS/2's Y. */
+    hps_mouse(0x00200040u, 0);
+    ASSERT_NE(hps_mouse_slot, -1);
+    ASSERT_EQ(xram[AT_MOUSE + 1], (uint8_t)(x0 + 0x20));
+    ASSERT_EQ(xram[AT_MOUSE + 2], (uint8_t)(y0 - 0x10));
+    ASSERT_EQ(xram[AT_MOUSE + 0], 0);
+
+    /* Left and middle down, then the sums back where they were: the
+     * movement wraps through 0. */
+    hps_mouse(0x00200040u, 0x05u);
+    ASSERT_EQ(xram[AT_MOUSE + 0], 0x05);
+    hps_mouse(0xFFF0FFC0u, 0x05u);
+    ASSERT_EQ(xram[AT_MOUSE + 1], (uint8_t)(x0 + 0x20 - 0x40));
+    ASSERT_EQ(xram[AT_MOUSE + 2], (uint8_t)(y0 - 0x10 + 0x18));
+
+    /* The fourth and fifth buttons, back and forward. */
+    hps_mouse(0xFFF0FFC0u, 0x18u);
+    ASSERT_EQ(xram[AT_MOUSE + 0], 0x18);
+
+    /* Two notches of the wheel away from the user are -2 to PS/2 and +2
+     * to HID. */
+    uint8_t w0 = xram[AT_MOUSE + 3];
+    hps_mouse(0xFFF0FFC0u, 0xFFFE0000u);
+    ASSERT_EQ(xram[AT_MOUSE + 3], (uint8_t)(w0 + 2));
+    ASSERT_EQ(xram[AT_MOUSE + 0], 0);
+    ASSERT_EQ(xram[AT_MOUSE + 4], 0); /* no pan */
+}
+
+static void pads(uint32_t joy, uint32_t sticks, uint32_t trig)
+{
+    uint32_t regs[JOY_PLAYERS][HPS_PAD_REGS] = {{0}};
+    regs[0][0] = joy;
+    regs[0][1] = sticks;
+    regs[0][2] = trig;
+    hps_pads_tell(regs);
+}
+
+/* A player is no controller until Main has sent something for it, and is
+ * one from then on, of no type the core can know: Main has its buttons at
+ * the SNES's positions, whatever the controller's labels say. */
+UTEST(hps, a_joystick_is_a_player_once_it_is_heard)
+{
+    start("US");
+    pads(0, 0, 0);
+    for (int i = 0; i < 10; i++)
+        ASSERT_EQ(gamepad_rec(0)[i], 0);
+
+    pads(1u << 3, 0, 0); /* up */
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD],
+              0x80 | (GAMEPAD_TYPE_UNKNOWN << 4) | 0x01);
+    pads(0, 0, 0);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD], 0x80 | (GAMEPAD_TYPE_UNKNOWN << 4));
+    for (int player = 1; player < 4; player++)
+        ASSERT_EQ(gamepad_rec(player)[GAMEPAD_DPAD], 0);
+}
+
+UTEST(hps, a_joystick_reaches_the_gamepad_record)
+{
+    start("US");
+    static const struct
+    {
+        uint32_t joy;
+        uint8_t dpad;
+    } dirs[] = {
+        {1u << 0, 0x8}, {1u << 1, 0x4}, {1u << 2, 0x2}, {1u << 3, 0x1},
+    };
+    for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++)
+    {
+        pads(dirs[i].joy, 0, 0);
+        ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD] & 0x0F, dirs[i].dpad);
+        ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON0], 0);
+        ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 0);
+    }
+
+    /* CONF_STR's J buttons from bit 4: A, B, X, Y, L, R, Select, Start,
+     * L2, R2, L3, R3. */
+    static const struct
+    {
+        int bit, byte;
+        uint8_t mask;
+    } buttons[] = {
+        {4, GAMEPAD_BUTTON0, 1u << 0},  /* A */
+        {5, GAMEPAD_BUTTON0, 1u << 1},  /* B */
+        {6, GAMEPAD_BUTTON0, 1u << 3},  /* X */
+        {7, GAMEPAD_BUTTON0, 1u << 4},  /* Y */
+        {8, GAMEPAD_BUTTON0, 1u << 6},  /* L1 */
+        {9, GAMEPAD_BUTTON0, 1u << 7},  /* R1 */
+        {10, GAMEPAD_BUTTON1, 1u << 2}, /* Select */
+        {11, GAMEPAD_BUTTON1, 1u << 3}, /* Start */
+        {14, GAMEPAD_BUTTON1, 1u << 5}, /* L3 */
+        {15, GAMEPAD_BUTTON1, 1u << 6}, /* R3 */
+    };
+    for (size_t i = 0; i < sizeof buttons / sizeof buttons[0]; i++)
+    {
+        pads(1u << buttons[i].bit, 0, 0);
+        int other = buttons[i].byte == GAMEPAD_BUTTON0 ? GAMEPAD_BUTTON1 : GAMEPAD_BUTTON0;
+        ASSERT_EQ(gamepad_rec(0)[buttons[i].byte], buttons[i].mask);
+        ASSERT_EQ(gamepad_rec(0)[other], 0);
+        ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD] & 0x0F, 0);
+    }
+
+    /* L2 and R2 as buttons are their triggers at full scale. */
+    pads(1u << 12, 0, 0);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 0x01);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_LT], 255);
+    pads(1u << 13, 0, 0);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 0x02);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_RT], 255);
+
+    /* The sticks, {right, left} each {Y, X}, and the triggers. */
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD] & GAMEPAD_FEAT_STICKS, 0);
+    pads(0, 0x40C0817Fu, 0x80C0);
+    ASSERT_EQ((int8_t)gamepad_rec(0)[GAMEPAD_LX], 127);
+    ASSERT_EQ((int8_t)gamepad_rec(0)[GAMEPAD_LY], -127);
+    ASSERT_EQ((int8_t)gamepad_rec(0)[GAMEPAD_RX], -64);
+    ASSERT_EQ((int8_t)gamepad_rec(0)[GAMEPAD_RY], 64);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_LT], 0xC0);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_RT], 0x80);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_STICKS] & 0x0F, 0x09); /* up, right */
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 0x03);
+    /* A right stick that has moved says the controller has two. */
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_DPAD] & GAMEPAD_FEAT_STICKS, GAMEPAD_FEAT_STICKS);
+}
+
+UTEST(hps, four_joysticks_are_four_players)
+{
+    start("US");
+    uint32_t regs[JOY_PLAYERS][HPS_PAD_REGS] = {{0}};
+    for (int player = 0; player < 4; player++)
+        regs[player][0] = 1u << (4 + player);
+    hps_pads_tell(regs);
+    static const uint8_t want[4] = {1u << 0, 1u << 1, 1u << 3, 1u << 4};
+    for (int player = 0; player < 4; player++)
+    {
+        ASSERT_EQ(gamepad_rec(player)[GAMEPAD_DPAD] & 0x80, 0x80);
+        ASSERT_EQ(gamepad_rec(player)[GAMEPAD_BUTTON0], want[player]);
+    }
+}
+
+/* Mapping the gamepads' block blanks it, and hps_refresh, which sw/hid.c's
+ * hid_remapped calls, has the players told again. */
+UTEST(hps, mapping_the_block_tells_the_players_again)
+{
+    start("US");
+    pads(1u << 11, 0x0000007Fu, 0); /* Start, the left stick right */
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 1u << 3);
+    gamepad_xreg(AT_PAD);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 0);
+    pads(1u << 11, 0x0000007Fu, 0);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 0);
+    hps_refresh();
+    pads(1u << 11, 0x0000007Fu, 0);
+    ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 1u << 3);
+    ASSERT_EQ((int8_t)gamepad_rec(0)[GAMEPAD_LX], 127);
+}
+
+UTEST_MAIN();

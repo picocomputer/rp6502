@@ -66,7 +66,8 @@ function(rp6502_emu_debugger tgt)
         ${RP6502_VENDOR}/imgui/imgui_widgets.cpp
         ${RP6502_VENDOR}/imgui/imgui.cpp)
     target_include_directories(${tgt} PRIVATE ${RP6502_VENDOR}/imgui)
-    target_compile_definitions(${tgt} PRIVATE EMU_WITH_DEBUGGER UI_DBG_USE_W65C02 UI_DASM_USE_W65C02)
+    target_compile_definitions(${tgt} PRIVATE EMU_WITH_DEBUGGER UI_DBG_USE_W65C02 UI_DASM_USE_W65C02
+        IMGUI_DISABLE_DEFAULT_FONT_VECTOR)
     target_link_libraries(${tgt} PRIVATE cppdap)
     set_source_files_properties(${RP6502_SOKOL}/dbg/imgui_impl.cc
         PROPERTIES COMPILE_DEFINITIONS "SOKOL_IMGUI_IMPL")

@@ -8,10 +8,12 @@
 #include "Vtb_pocket___024root.h"
 
 #include "tb_asm.h"
+#include "tb_apfcard.h"
 #include "tb_rom.h"
 #include "tb_stage.h"
 #include "utest.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -24,29 +26,10 @@ static long a_next, s_next, g_sys;
 static uint32_t dt_pipe[2];
 static uint32_t g_dt[64];
 
-/* The host's side of the file commands, and where each piece comes from:
- * - The commands, their parameters and result codes: Analogue's docs,
- *   https://www.analogue.co/developer/docs/openfpga/host-target-commands
- * - The handshake and the parameter and response structs: Analogue's
- *   template, core_bridge_cmd.v in vendor/openfpga,
- *   https://github.com/open-fpga/core-template
- * - A relative name is a malformed path; a file is made only with the
- *   create and resize bits both set, and the create bit alone answers
- *   created and makes nothing; the struct's integers are read as whole
- *   bridge words: measured on a Pocket, as the README tells it.
- * - Flush, 0x0188: no reply, measured on the owner's Pocket; the core never
- *   sends it.
- * - The bytes a resize adds: not known. The model fills them with 0xA5
- *   (our guess).
- * - Reads served while a Memory is written: not modelled. A community
- *   PlayStation core, https://github.com/GuardianSoul/openfpga-PlayStation,
- *   reports the Pocket serves none then. */
-static std::map<std::string, std::vector<uint8_t>> g_files;
-static std::set<std::string> g_dirs;
-static std::string g_bound[16];
+/* The card, tb_apfcard.h's model of the host's file commands. */
+static tb_apfcard g_card;
 static std::string g_console;
 static std::string g_rv;
-static int g_opens, g_reads, g_writes, g_getfiles;
 
 /* Each data slot request line from pocket_file is high for one clk_74a
  * cycle. The handlers clock the DUT through tick(), so tick() latches
@@ -196,102 +179,35 @@ static void target_answer(int err)
         a_edge();
 }
 
-static void target_done()
-{
-    target_answer(0);
-}
-
 static void do_openfile()
 {
     dut->target_dataslot_done = 0;
     uint32_t slot = dut->tb_pocket_ds_id;
     uint8_t param[264];
     host_get_bytes(dut->tb_pocket_param_struct, param, sizeof param);
-    std::string name((const char *)param);
-    /* The real host does not resolve relative names, so a name that does
-     * not start with '/' opens no file. */
-    if (name.empty() || name[0] != '/')
-    {
-        g_opens++;
-        target_answer(4); /* malformed path */
-        return;
-    }
-    std::string key = name;
-    std::string parent = key.substr(0, key.rfind('/'));
-    if (parent.empty())
-        parent = "/";
-    /* The host reads the path in the struct as a byte stream but reads
-     * each integer as a whole bridge word, so each integer here is put
-     * back together into the word that host_get_bytes split. */
-    uint32_t flags = ((uint32_t)param[256] << 24) | ((uint32_t)param[257] << 16)
-                     | ((uint32_t)param[258] << 8) | (uint32_t)param[259];
-    uint32_t size = ((uint32_t)param[260] << 24) | ((uint32_t)param[261] << 16)
-                    | ((uint32_t)param[262] << 8) | (uint32_t)param[263];
-    g_opens++;
-    bool created = false;
-    auto it = g_files.find(key);
-    if (it == g_files.end())
-    {
-        if (!(flags & 1))
-        {
-            target_answer(3); /* file not found */
-            return;
-        }
-        /* The host creates a file only when both the create bit and the
-         * resize bit are set. With the create bit alone, or into a folder
-         * that does not exist, Open File returns result 1, created and
-         * opened, and no file is made. */
-        if (!(flags & 2) || !g_dirs.count(parent))
-        {
-            target_answer(1);
-            return;
-        }
-        it = g_files.emplace(key, std::vector<uint8_t>()).first;
-        created = true;
-    }
-    /* What the host puts in the bytes a resize adds is unrecorded, so the
-     * model fills them with 0xA5, and a firmware that leaves them as the
-     * host wrote them fails the zero checks. */
-    if (flags & 2)
-        it->second.resize(size, 0xA5);
-    g_bound[slot] = key;
-    dt_set(slot, (uint32_t)it->second.size());
-    target_answer(created ? 1 : 0);
+    int rc = g_card.open(slot, param);
+    if (slot < TB_APF_SLOTS)
+        dt_set(slot, g_card.size[slot]);
+    target_answer(rc);
 }
 
 static void do_slotread()
 {
     dut->target_dataslot_done = 0;
-    uint32_t slot = dut->tb_pocket_ds_id;
-    uint32_t off = dut->tb_pocket_ds_slotoffset;
-    uint32_t len = dut->tb_pocket_ds_length;
-    uint32_t at = dut->tb_pocket_ds_bridgeaddr;
-    g_reads++;
-    std::vector<uint8_t> &f = g_files[g_bound[slot]];
-    std::vector<uint8_t> chunk(len, 0);
-    for (uint32_t i = 0; i < len && off + i < f.size(); i++)
-        chunk[i] = f[off + i];
-    host_put_bytes(at, chunk.data(), chunk.size());
-    target_done();
+    std::vector<uint8_t> chunk;
+    int rc = g_card.read(dut->tb_pocket_ds_id, dut->tb_pocket_ds_slotoffset,
+                         dut->tb_pocket_ds_length, chunk);
+    if (!rc)
+        host_put_bytes(dut->tb_pocket_ds_bridgeaddr, chunk.data(), chunk.size());
+    target_answer(rc);
 }
 
 static void do_slotwrite()
 {
     dut->target_dataslot_done = 0;
-    uint32_t slot = dut->tb_pocket_ds_id;
-    uint32_t off = dut->tb_pocket_ds_slotoffset;
-    uint32_t len = dut->tb_pocket_ds_length;
-    uint32_t at = dut->tb_pocket_ds_bridgeaddr;
-    g_writes++;
-    std::vector<uint8_t> chunk(len, 0);
-    host_get_bytes(at, chunk.data(), chunk.size());
-    std::vector<uint8_t> &f = g_files[g_bound[slot]];
-    if (f.size() < off + len)
-        f.resize(off + len, 0);
-    for (uint32_t i = 0; i < len; i++)
-        f[off + i] = chunk[i];
-    dt_set(slot, (uint32_t)f.size());
-    target_done();
+    std::vector<uint8_t> chunk(dut->tb_pocket_ds_length, 0);
+    host_get_bytes(dut->tb_pocket_ds_bridgeaddr, chunk.data(), chunk.size());
+    target_answer(g_card.write(dut->tb_pocket_ds_id, dut->tb_pocket_ds_slotoffset, chunk));
 }
 
 static int g_getfile_seen;
@@ -300,15 +216,12 @@ static int g_getfile_wrote;
 static void do_getfile()
 {
     dut->target_dataslot_done = 0;
-    uint32_t slot = dut->tb_pocket_ds_id;
-    uint32_t at = dut->tb_pocket_resp_struct;
-    g_getfiles++;
-    const std::string &name = g_bound[slot];
+    std::string name = g_card.getfile(dut->tb_pocket_ds_id);
     std::vector<uint8_t> resp(256, 0);
     for (size_t i = 0; i < name.size() && i + 1 < resp.size(); i++)
         resp[i] = (uint8_t)name[i];
-    host_put_bytes(at, resp.data(), resp.size());
-    target_done();
+    host_put_bytes(dut->tb_pocket_resp_struct, resp.data(), resp.size());
+    target_answer(0);
     /* pocket_file copies wrote_q into wrote_flag when its completion
      * toggle, ret_t, crosses into clk_sys, a few clk_sys cycles after
      * target_dataslot_done rises. */
@@ -351,29 +264,25 @@ static std::vector<uint8_t> read_file(const char *path)
     return v;
 }
 
-static void boot(const std::vector<uint8_t> &rom, bool homeless)
+/* The card path of the ROM the host stages, and of its .sav, by the rule
+ * every machine names one by. */
+#define PFILE_ROM_PATH "/Assets/rp6502/common/pfile.rp6502"
+#define PFILE_SAV_PATH "/Saves/rp6502/common/pfile.sav"
+
+#define KIB 1024u
+
+/* A fresh core on card, with rom staged in slot 0, past its first passes. */
+static void boot(const std::vector<uint8_t> &rom, const tb_apfcard &card)
 {
     dut = new Vtb_pocket;
     a_next = s_next = g_sys = 0;
     g_console.clear();
     g_rv.clear();
-    g_files.clear();
-    g_dirs = {"/", "/Assets", "/Assets/rp6502", "/Assets/rp6502/common",
-              "/Saves"};
-    if (!homeless)
-    {
-        g_dirs.insert("/Saves/rp6502");
-        g_dirs.insert("/Saves/rp6502/common");
-    }
-    g_opens = g_reads = g_writes = g_getfiles = 0;
+    g_card = card;
+    g_card.power_on();
+    g_card.files[PFILE_ROM_PATH] = rom;
+    g_card.bind(0, PFILE_ROM_PATH);
     memset(g_dt, 0, sizeof g_dt);
-    for (auto &b : g_bound)
-        b.clear();
-    g_bound[0] = "/Assets/rp6502/common/pfile.rp6502";
-    g_files[g_bound[0]] = rom;
-    g_dirs.insert("/Assets");
-    g_dirs.insert("/Assets/rp6502");
-    g_dirs.insert("/Assets/rp6502/common");
 
     dut->rst_n = 0;
     dut->arst_n = 0;
@@ -399,16 +308,16 @@ static void boot(const std::vector<uint8_t> &rom, bool homeless)
     dt_set(0, (uint32_t)rom.size());
     dut->rtc_epoch = 1000000000u;
     dut->rtc_valid = 1;
-    /* The UTC offset is not zero because one of fstest's checks fails
-     * when local time and UTC agree. */
-    host_write(0x1000000Cu, 5);   /* hours */
-    host_write(0x10000010u, 30);  /* minutes */
-    host_write(0x10000014u, 0);   /* east */
     dut->datatable_q = g_dt[1];
     dut->dataslot_allcomplete = 1;
     dut->reset_n = 1;
     for (int i = 0; i < 4000; i++)
         tick();
+}
+
+static void boot(const std::vector<uint8_t> &rom)
+{
+    boot(rom, tb_apfcard{});
 }
 
 static void teardown()
@@ -418,129 +327,135 @@ static void teardown()
     dut = nullptr;
 }
 
+/* Steps until the console holds want. */
+static bool run_until(const std::string &want, long steps = 40000000L)
+{
+    for (long i = 0; i < steps && g_console.find(want) == std::string::npos; i++)
+        step();
+    if (g_console.find(want) != std::string::npos)
+        return true;
+    fprintf(stderr, "console: [%s] stream: [%s] opens=%d reads=%d writes=%d\n",
+            g_console.c_str(), g_rv.c_str(), g_card.opens, g_card.reads,
+            g_card.writes);
+    return false;
+}
+
+/* The card's files other than the ROM. */
+static size_t made(void)
+{
+    return g_card.files.size() - g_card.files.count(PFILE_ROM_PATH);
+}
+
+/* Where needle is in the .sav, or npos. */
+static size_t sav_find(const std::vector<uint8_t> &sav, const std::string &needle)
+{
+    auto it = std::search(sav.begin(), sav.end(), needle.begin(), needle.end());
+    return it == sav.end() ? std::string::npos : (size_t)(it - sav.begin());
+}
+
+/* What every .sav the backing leaves holds to (src/host/pocket/sw/sav.c):
+ * none of the bytes a resize added is left as the card had them. One that
+ * last grew, rather than being cut back, ends on a 16 KiB boundary. */
+static void sav_check(int *utest_result, tb_apfcard &card, bool grew)
+{
+    const std::vector<uint8_t> &sav = card.files[PFILE_SAV_PATH];
+    ASSERT_GT(sav.size(), 0u);
+    if (grew)
+        ASSERT_EQ(sav.size() % (16 * KIB), 0u);
+    ASSERT_EQ(card.stale_bytes(PFILE_SAV_PATH), (size_t)0);
+}
+
 UTEST_MAIN();
 
+/* The ROM writes SAVE:T.DAT and reads it back. SAVE: is a FatFs volume in
+ * the ROM's .sav, made by that first write, in the folder for the core's
+ * saves, named after the ROM. */
 UTEST(pfile, a_program_writes_a_file_and_reads_it_back)
 {
     std::vector<uint8_t> rom = read_file(FILE_ROM);
     ASSERT_GT(rom.size(), 0u);
-    boot(rom, false);
+    boot(rom);
 
     const std::string want = "pocket file ok\r\n";
-    for (long i = 0; i < 40000000L && g_console.find(want) == std::string::npos;
-         i++)
-        step();
-
-    if (g_console.find(want) == std::string::npos)
-        fprintf(stderr,
-                "console: [%s] opens=%d reads=%d writes=%d getfiles=%d\n",
-                g_console.c_str(), g_opens, g_reads, g_writes, g_getfiles);
-    ASSERT_TRUE(g_console.find(want) != std::string::npos);
-
-    size_t made = 0;
-    std::string name;
-    const std::vector<uint8_t> *f = NULL;
-    for (std::map<std::string, std::vector<uint8_t>>::const_iterator it
-             = g_files.begin();
-         it != g_files.end(); ++it)
-        if (it->first != g_bound[0])
-        {
-            made++;
-            name = it->first;
-            f = &it->second;
-        }
-    ASSERT_EQ(made, (size_t)1);
-    /* The ROM writes a SAVE: name, which opens under Saves. */
-    ASSERT_EQ(name.rfind("/Saves/rp6502/common/", 0), (size_t)0);
-    ASSERT_EQ(f->size(), want.size());
-    ASSERT_EQ(memcmp(f->data(), want.data(), want.size()), 0);
-    ASSERT_GT(g_writes, 0);
-    ASSERT_GT(g_reads, 0);
-    ASSERT_EQ(g_getfiles, 1);
-
+    ASSERT_TRUE(run_until(want));
+    ASSERT_EQ(made(), (size_t)1);
+    auto it = g_card.files.find(PFILE_SAV_PATH);
+    ASSERT_TRUE(it != g_card.files.end());
+    sav_check(utest_result, g_card, true);
+    ASSERT_NE(sav_find(it->second, want), std::string::npos);
+    /* The one Get File is the start's, which names the ROM. */
+    ASSERT_EQ(g_card.getfiles, 1);
+    ASSERT_EQ(g_card.stray, 0);
     teardown();
 }
 
-static void run_fstest(int *utest_result)
+/* Steps until filetest.rp6502 (tests/filetest) has run its default
+ * targets and waits at AGAIN, which a card without the Saves folder must
+ * reach as promptly as one with it. The ROM prints to its console, which
+ * leaves the core as the soft CPU's stream, g_rv, the one the link port
+ * carries. */
+static bool run_filetest()
 {
-    /* The ROM prints BAD on every run and lists the indices of any
-     * failed checks after it on the same line, so the loop runs to the
-     * end of that line. */
-    size_t at = std::string::npos;
-    for (long i = 0; i < 60000000L; i++)
-    {
+    const std::string again = "FILETEST AGAIN?";
+    for (long i = 0; i < 600000000L && g_rv.find(again) == std::string::npos; i++)
         step();
-        if (at == std::string::npos)
-            at = g_console.find("BAD");
-        else if (g_console.find('\n', at) != std::string::npos)
-            break;
-    }
-
-    if (at == std::string::npos)
-        fprintf(stderr, "console: [%s] opens=%d reads=%d writes=%d\n",
-                g_console.c_str(), g_opens, g_reads, g_writes);
-    ASSERT_TRUE(at != std::string::npos);
-
-    /* The ROM prints the checks that passed and the checks it ran, and the
-     * run passes when the two counts match. */
-    unsigned passed = 0, ran = 0;
-    size_t line = g_console.find("PASS ");
-    bool read = line != std::string::npos
-                && sscanf(g_console.c_str() + line, "PASS %x/%x", &passed,
-                          &ran) == 2;
-    if (!read || !ran || passed != ran)
-        fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(read);
-    ASSERT_GT(ran, 0u);
-    ASSERT_EQ(passed, ran);
+    if (g_rv.find(again) != std::string::npos)
+        return true;
+    fprintf(stderr, "console: [%s] opens=%d reads=%d writes=%d\n",
+            g_rv.c_str(), g_card.opens, g_card.reads, g_card.writes);
+    return false;
 }
 
+/* The console goes to filetest.log, which tests/filetest/run.py judges as
+ * the test filetest.pocket-rtl. */
 UTEST(pfile, the_whole_drive_conforms)
 {
-    std::vector<uint8_t> rom = read_file(FSTEST_ROM);
+    std::vector<uint8_t> rom = read_file(FILETEST_ROM);
     ASSERT_GT(rom.size(), 0u);
-    boot(rom, false);
-    run_fstest(utest_result);
+    boot(rom);
+    bool done = run_filetest();
+    FILE *log = fopen(TEST_SCRATCH "/filetest.log", "wb");
+    ASSERT_TRUE(log != NULL);
+    fwrite(g_rv.data(), 1, g_rv.size(), log);
+    fclose(log);
+    ASSERT_TRUE(done);
+    /* It removes what it made at its end, which cuts the .sav back. */
+    auto it = g_card.files.find(PFILE_SAV_PATH);
+    ASSERT_TRUE(it != g_card.files.end());
+    sav_check(utest_result, g_card, false);
     teardown();
 }
 
+/* The host makes no folders, and its create into one that is not there
+ * answers as if it made the file: the backing finds that out from the size
+ * table, so every write is an error to the program and nothing is made. */
 UTEST(pfile, a_card_without_the_saves_folder_fails_promptly)
 {
-    std::vector<uint8_t> rom = read_file(FSTEST_ROM);
+    std::vector<uint8_t> rom = read_file(FILETEST_ROM);
     ASSERT_GT(rom.size(), 0u);
-    boot(rom, true);
-
-    for (long i = 0; i < 60000000L && g_console.find("PASS") == std::string::npos;
-         i++)
-        step();
-
-    if (g_console.find("PASS") == std::string::npos)
-        fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(g_console.find("PASS") != std::string::npos);
-    size_t made = 0;
-    for (std::map<std::string, std::vector<uint8_t>>::const_iterator it
-             = g_files.begin();
-         it != g_files.end(); ++it)
-        if (it->first != g_bound[0])
-            made++;
-    ASSERT_EQ(made, (size_t)0);
+    tb_apfcard card;
+    card.dirs.erase("/Saves/rp6502/common");
+    card.dirs.erase("/Saves/rp6502");
+    boot(rom, card);
+    ASSERT_TRUE(run_filetest());
+    ASSERT_EQ(made(), (size_t)0);
     teardown();
 }
 
+/* argv[0] is the ROM's ":name" on the null drive. */
 UTEST(pfile, the_program_is_told_what_it_is_called)
 {
     std::vector<uint8_t> rom = read_file(ARGV_ROM);
     ASSERT_GT(rom.size(), 0u);
-    boot(rom, false);
+    boot(rom);
 
     for (long i = 0; i < 60000000L && g_console.find("]") == std::string::npos;
          i++)
         step();
 
-    if (g_console.find(".rp6502") == std::string::npos)
+    if (g_console.find(":pfile.rp6502|") == std::string::npos)
         fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(g_console.find(".rp6502") != std::string::npos);
-    ASSERT_TRUE(g_console.find("FS:" + g_bound[0] + "|") != std::string::npos);
+    ASSERT_TRUE(g_console.find(":pfile.rp6502|") != std::string::npos);
     teardown();
 }
 
@@ -550,7 +465,7 @@ UTEST(pfile, every_get_file_is_seen_to_be_answered)
     ASSERT_GT(rom.size(), 0u);
     g_getfile_seen = 0;
     g_getfile_wrote = 0;
-    boot(rom, false);
+    boot(rom);
 
     for (long i = 0; i < 30000000L && g_getfile_seen < 1; i++)
         step();
@@ -563,21 +478,14 @@ UTEST(pfile, every_get_file_is_seen_to_be_answered)
     teardown();
 }
 
-UTEST(pfile, a_read_is_not_answered_by_someone_elses_command)
+/* The file program writes probe.dat, then reads it 16 bytes a call,
+ * rewinding at its end, three times over in 1000 bytes of console, each
+ * read starting where the last left off. */
+UTEST(pfile, a_file_written_reads_back_chunk_by_chunk)
 {
     std::vector<uint8_t> rom = read_file(SLEEPFILE_ROM);
-    boot(rom, false);
-    std::vector<uint8_t> dat;
-    for (int u = 0; u < 64; u++)
-        for (const char *c = "0123456789ABCDEF"; *c; c++)
-            dat.push_back((uint8_t)*c);
-    g_files["/Saves/rp6502/common/probe.dat"] = dat;
-
-    /* The open and the two Slot Reads that fill the file's window come
-     * before the 500th byte. After them the host sees no command, and the
-     * program reads the window over and over, rewinding at its end, three
-     * times in 1000 bytes. */
-    for (long i = 0; i < 40000000L && g_console.size() < 1000; i++)
+    boot(rom);
+    for (long i = 0; i < 80000000L && g_console.size() < 1000; i++)
         step();
 
     if (g_console.find("CROOKED") != std::string::npos
@@ -628,42 +536,53 @@ static std::vector<uint8_t> gap_rom(void)
     return tb_rom_image(TB_ORG, p.b);
 }
 
+/* The file is in one cluster of the volume, so its bytes are together in
+ * the .sav. */
 UTEST(pfile, a_seek_past_the_end_fills_the_gap_with_zeros)
 {
-    boot(gap_rom(), false);
+    boot(gap_rom());
+    ASSERT_TRUE(run_until("gap done"));
 
-    for (long i = 0; i < 40000000L && g_console.find("gap done") == std::string::npos;
-         i++)
-        step();
-    if (g_console.find("gap done") == std::string::npos)
-        fprintf(stderr, "console: [%s] opens=%d writes=%d\n", g_console.c_str(),
-                g_opens, g_writes);
-    ASSERT_TRUE(g_console.find("gap done") != std::string::npos);
-
-    std::map<std::string, std::vector<uint8_t>>::const_iterator it
-        = g_files.find("/Saves/rp6502/common/gap.dat");
-    ASSERT_TRUE(it != g_files.end());
+    auto it = g_card.files.find(PFILE_SAV_PATH);
+    ASSERT_TRUE(it != g_card.files.end());
     const std::vector<uint8_t> &f = it->second;
-    ASSERT_EQ(f.size(), (size_t)GAP_AT + 1);
-    ASSERT_EQ(memcmp(f.data(), "abcd", 4), 0);
+    sav_check(utest_result, g_card, true);
+    size_t at = sav_find(f, "abcd");
+    ASSERT_NE(at, std::string::npos);
+    ASSERT_LE(at + GAP_AT + 1, f.size());
     size_t nonzero = 0;
-    for (size_t i = 4; i < GAP_AT; i++)
+    for (size_t i = at + 4; i < at + GAP_AT; i++)
         if (f[i])
             nonzero++;
     ASSERT_EQ(nonzero, (size_t)0);
-    ASSERT_EQ(f[GAP_AT], (uint8_t)'Z');
+    ASSERT_EQ(f[at + GAP_AT], (uint8_t)'Z');
     teardown();
 }
 
-/* The ROM reads four bytes at the start of a file, four at TWICE_AT, and
- * the first four again. Every read has the host fill the file's window
- * from its start, so the three reads are of the same four bytes of the
- * SDRAM with a host write between them. */
+/* The ROM writes old! at the start of a file and new! at TWICE_AT, then
+ * reads four bytes at the start, four at TWICE_AT, and the first four
+ * again. Every read of a sector has the host fill the .sav's window from
+ * its start, so the three reads are of the same four bytes of the SDRAM
+ * with a host write between them. */
 #define TWICE_AT 0x2000u
 
 static std::vector<uint8_t> twice_rom(void)
 {
     tb_asm p;
+    p.push_str("twice.dat");
+    p.store(TB_API_A, 0x02 | 0x10 | 0x20); /* O_WRONLY | O_CREAT | O_TRUNC */
+    p.call(0x14);                           /* OP_OPEN */
+    p.sta(PFILE_FD);
+    for (const char *c = "!dlo"; *c; c++)
+        p.push((uint8_t)*c);
+    pfile_fd_call(p, 0x18); /* OP_WRITE_XSTACK */
+    p.pushl(TWICE_AT);
+    p.push(2);              /* SEEK_SET in cc65's numbering */
+    pfile_fd_call(p, 0x1A); /* OP_LSEEK */
+    for (const char *c = "!wen"; *c; c++)
+        p.push((uint8_t)*c);
+    pfile_fd_call(p, 0x18); /* OP_WRITE_XSTACK */
+    pfile_fd_call(p, 0x15); /* OP_CLOSE */
     p.push_str("twice.dat");
     p.store(TB_API_A, 0x01); /* O_RDONLY */
     p.call(0x14);            /* OP_OPEN */
@@ -698,33 +617,25 @@ static std::vector<uint8_t> twice_rom(void)
  * is of the bytes the host just wrote. */
 UTEST(pfile, a_window_filled_again_is_read_again)
 {
-    boot(twice_rom(), false);
-    std::vector<uint8_t> f(TWICE_AT + 512, 0);
-    memcpy(f.data(), "old!", 4);
-    memcpy(f.data() + TWICE_AT, "new!", 4);
-    g_files["/Saves/rp6502/common/twice.dat"] = f;
-
+    boot(twice_rom());
     for (long i = 0; i < 40000000L && g_console.find('\n') == std::string::npos;
          i++)
         step();
     if (g_console != "old!new!old!\r\n")
         fprintf(stderr, "console: [%s] opens=%d reads=%d\n", g_console.c_str(),
-                g_opens, g_reads);
+                g_card.opens, g_card.reads);
     ASSERT_TRUE(g_console == "old!new!old!\r\n");
-    /* The host filled the window for every read. */
-    ASSERT_EQ(g_reads, 3);
     teardown();
 }
 
-/* The name starts with four .. segments, one more than the depth of the
- * ROM folder, where an exec's relative path starts, and the last of them
- * stays at the card root. '\' separates as '/' does, so the name resolves
- * to argv.rp6502 in the ROM folder. */
-#define EXEC_NAME "..\\../../..\\Assets/rp6502/common/./argv.rp6502"
-
+/* The Pocket plays the one program it loaded, so EXEC fails with ENOSYS
+ * before it looks at the path, here one of no file, and the program that
+ * asked goes on: it prints the call's AX, then errno with llvm-mos's
+ * numbers, then '!'. */
 static std::vector<uint8_t> exec_rom(const char *name)
 {
     tb_asm p;
+    p.call_a(0x06, 2); /* OP_ERRNO_OPT, llvm-mos */
     /* The argv block is one offset, the zero pair that ends the table, then
      * the name, all pushed from the end so that they land in reading
      * order. */
@@ -735,41 +646,165 @@ static std::vector<uint8_t> exec_rom(const char *name)
     p.pushw(0);
     p.pushw(4);
     p.call(0x09); /* OP_EXEC */
+    p.put_ax();
+    p.put_errno();
+    p.lda('!');
+    p.putc_a();
     p.stp();
     return tb_rom_image(TB_ORG, p.b);
 }
 
-/* Runs argv.rp6502 from the ROM folder by an exec of name, and returns
- * whether its argv[0] is the absolute path of the ROM. */
-static bool exec_finds_the_rom(const char *name)
+UTEST(pfile, an_exec_is_refused_and_the_program_goes_on)
 {
-    std::vector<uint8_t> argv = read_file(ARGV_ROM);
-    if (argv.empty())
-        return false;
-    boot(exec_rom(name), false);
-    /* boot() only ticks the clocks and serves no request, so the file is in
-     * place before the exec opens it. */
-    g_files["/Assets/rp6502/common/argv.rp6502"] = argv;
-
-    const std::string want = "FS:/Assets/rp6502/common/argv.rp6502|";
-    for (long i = 0; i < 60000000L && g_console.find("]") == std::string::npos;
-         i++)
+    static const std::string refused("\xFF\xFF\x26\x00!", 5); /* ENOSYS, 38 */
+    boot(exec_rom("none.rp6502"));
+    for (long i = 0; i < 40000000L && g_console.find('!') == std::string::npos; i++)
         step();
-    bool found = g_console.find(want) != std::string::npos;
-    if (!found)
+    if (g_console != refused)
         fprintf(stderr, "console: [%s]\n", g_console.c_str());
+    ASSERT_TRUE(g_console == refused);
     teardown();
-    return found;
 }
 
-UTEST(pfile, an_exec_by_relative_path_records_where_the_rom_was)
+/* ---- The .sav's growth, src/host/pocket/sw/sav.c's rules ---- */
+
+/* savgrow.py's bytes. */
+#define SAVGROW_A 0xC3
+#define SAVGROW_B 0x3C
+#define SAVGROW_B_BYTES (20 * KIB)
+#define SAVFAR_BYTE 0x5A
+#define SAVFAR_BYTES 512u
+#define SAVRETRY_BYTE 0x96
+#define SAVRETRY_BYTES (4 * KIB)
+
+/* The .sav savgrow leaves on a fresh card, and the resizes it took. */
+static bool savgrow_card(tb_apfcard &card)
 {
-    ASSERT_TRUE(exec_finds_the_rom(EXEC_NAME));
+    std::vector<uint8_t> rom = read_file(SAVGROW_ROM);
+    if (rom.empty())
+        return false;
+    boot(rom);
+    bool done = run_until("SAVGROW DONE", 400000000L);
+    card = g_card;
+    teardown();
+    return done && card.files.count(PFILE_SAV_PATH);
 }
 
-/* A relative path of an exec starts in the ROM folder, though the working
- * directory is the saves folder, so a file name alone runs a ROM. */
-UTEST(pfile, an_exec_by_file_name_finds_the_rom_folder)
+/* A file removed frees the volume's last clusters, which cuts the .sav back
+ * to a cluster's boundary, and the next file grows it again over them: what
+ * the removed file left there is zeros now, wherever the next one has not
+ * written. Every growth is one resize to a 16 KiB boundary. */
+UTEST(pfile, a_sav_cut_back_and_grown_again_holds_nothing_from_before)
 {
-    ASSERT_TRUE(exec_finds_the_rom("argv.rp6502"));
+    tb_apfcard card;
+    ASSERT_TRUE(savgrow_card(card));
+    const std::vector<uint8_t> &sav = card.files[PFILE_SAV_PATH];
+    sav_check(utest_result, card, true);
+    ASSERT_EQ(tb_apfcard::count(sav, SAVGROW_A), 0u);
+    ASSERT_EQ(tb_apfcard::count(sav, SAVGROW_B), (size_t)SAVGROW_B_BYTES);
+    size_t cuts = 0;
+    uint32_t was = 0;
+    for (uint32_t size : card.resized)
+    {
+        if (size < was)
+        {
+            /* A cut is to the first sector of a free cluster. */
+            ASSERT_EQ(size % 512u, 0u);
+            cuts++;
+        }
+        else
+            ASSERT_EQ(size % (16 * KIB), 0u);
+        was = size;
+    }
+    ASSERT_GE(cuts, (size_t)1);
+}
+
+/* A .sav may be any size: one cut to its last sector in use, which no
+ * growth of 16 KiB leaves, grows straight to the next 16 KiB boundary, and
+ * holds what it held. */
+UTEST(pfile, a_sav_of_any_size_grows_to_the_next_16_kib_boundary)
+{
+    tb_apfcard card;
+    ASSERT_TRUE(savgrow_card(card));
+    std::vector<uint8_t> &sav = card.files[PFILE_SAV_PATH];
+    size_t used = sav.size();
+    while (used >= 512 && std::all_of(sav.begin() + (long)(used - 512),
+                                      sav.begin() + (long)used,
+                                      [](uint8_t b) { return b == 0; }))
+        used -= 512;
+    if (used % (16 * KIB) == 0)
+        used += 512;
+    sav.resize(used);
+    card.ghosts.clear();
+
+    boot(read_file(SAVFAR_ROM), card);
+    ASSERT_TRUE(run_until("SAVFAR DONE", 400000000L));
+    const std::vector<uint8_t> &grown = g_card.files[PFILE_SAV_PATH];
+    sav_check(utest_result, g_card, true);
+    ASSERT_GE(g_card.resizes, 1);
+    for (uint32_t size : g_card.resized)
+        ASSERT_EQ(size % (16 * KIB), 0u);
+    ASSERT_EQ(tb_apfcard::count(grown, SAVGROW_B), (size_t)SAVGROW_B_BYTES);
+    ASSERT_EQ(tb_apfcard::count(grown, SAVFAR_BYTE), (size_t)SAVFAR_BYTES);
+    teardown();
+}
+
+/* A .sav padded to the whole volume, 64 MiB, takes a write anywhere with no
+ * resize. */
+UTEST(pfile, a_sav_of_the_whole_volume_is_never_resized)
+{
+    tb_apfcard card;
+    ASSERT_TRUE(savgrow_card(card));
+    card.files[PFILE_SAV_PATH].resize(64u * KIB * KIB, 0);
+
+    boot(read_file(SAVFAR_ROM), card);
+    ASSERT_TRUE(run_until("SAVFAR DONE", 400000000L));
+    const std::vector<uint8_t> &sav = g_card.files[PFILE_SAV_PATH];
+    ASSERT_EQ(sav.size(), (size_t)64u * KIB * KIB);
+    ASSERT_EQ(g_card.resizes, 0);
+    ASSERT_EQ(tb_apfcard::count(sav, SAVGROW_B), (size_t)SAVGROW_B_BYTES);
+    ASSERT_EQ(tb_apfcard::count(sav, SAVFAR_BYTE), (size_t)SAVFAR_BYTES);
+    teardown();
+}
+
+/* The host has no delete, so a first write that fails leaves the .sav it
+ * made cut to no bytes, and the next write of the same launch grows that
+ * file again and makes the volume in it, as a delete would have let it
+ * make the file again. */
+UTEST(pfile, a_first_write_that_fails_is_tried_again)
+{
+    tb_apfcard card;
+    card.fail_write = 1;
+    boot(read_file(SAVRETRY_ROM), card);
+    ASSERT_TRUE(run_until("SAVRETRY DONE", 400000000L));
+    ASSERT_GE(g_card.writes, 2);
+    /* The cut to nothing, then the growth again. */
+    ASSERT_TRUE(std::find(g_card.resized.begin(), g_card.resized.end(), 0u) !=
+                g_card.resized.end());
+    ASSERT_EQ(made(), (size_t)1);
+    sav_check(utest_result, g_card, true);
+    const std::vector<uint8_t> &sav = g_card.files[PFILE_SAV_PATH];
+    ASSERT_GE(tb_apfcard::count(sav, SAVRETRY_BYTE), (size_t)SAVRETRY_BYTES);
+    teardown();
+}
+
+/* A .sav that is there must hold a volume, or the program does not start:
+ * the refusal is the console's one '?' line, as on every machine. */
+UTEST(pfile, a_sav_that_holds_no_volume_refuses_the_launch)
+{
+    tb_apfcard card;
+    card.files[PFILE_SAV_PATH] = std::vector<uint8_t>(16 * KIB, tb_apfcard::STALE);
+    boot(read_file(FILE_ROM), card);
+    const std::string want = "?Save file invalid";
+    for (long i = 0; i < 40000000L && g_rv.find(want) == std::string::npos; i++)
+        step();
+    if (g_rv.find(want) == std::string::npos)
+        fprintf(stderr, "stream: [%s] console: [%s]\n", g_rv.c_str(),
+                g_console.c_str());
+    ASSERT_NE(g_rv.find(want), std::string::npos);
+    ASSERT_TRUE(g_console.find("pocket file ok") == std::string::npos);
+    /* Nothing was written to it. */
+    ASSERT_EQ(g_card.writes, 0);
+    ASSERT_EQ(g_card.files[PFILE_SAV_PATH].size(), (size_t)16 * KIB);
+    teardown();
 }

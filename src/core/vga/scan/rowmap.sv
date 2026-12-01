@@ -124,28 +124,32 @@ module rowmap (
         rowmap_row_base = row_base;
     end
 
-    logic left;
+    /* A segment ends at the next edge of the window or where the line or
+     * the mode's reach runs out, so one compare per edge picks its length,
+     * and the same compare says the edge is what ends it: whether the run
+     * wraps and where the column lands come from there, not from adding
+     * the segment back onto the column. */
+    logic left, left_edge, run_edge;
     logic [16:0] pad_left, run_w;
+    logic [9:0] run_fit;
     always_comb begin
         pad_left = 17'(-col);
         run_w = 17'(w_s - col);
+        run_fit = run_max < px_rem ? run_max : px_rem;
         left = !blank && col < 0;
         rowmap_run = !blank && !left && col < w_s;
         rowmap_right = !left && !rowmap_run;
+        left_edge = pad_left <= {7'd0, px_rem};
+        run_edge = run_w <= {7'd0, run_fit};
         rowmap_seg_px = px_rem;
         if (left) begin
-            if (pad_left < {7'd0, px_rem})
+            if (left_edge)
                 rowmap_seg_px = pad_left[9:0];
-        end else if (rowmap_run) begin
-            if (run_max < rowmap_seg_px)
-                rowmap_seg_px = run_max;
-            if (run_w < {7'd0, rowmap_seg_px})
-                rowmap_seg_px = run_w[9:0];
-        end
+        end else if (rowmap_run)
+            rowmap_seg_px = run_edge ? run_w[9:0] : run_fit;
         rowmap_seg_valid = seg_on && px_rem != 10'd0
             && (!rowmap_run || run_ready);
-        rowmap_wrap = cf_x_wrap
-            && col + $signed({7'd0, rowmap_seg_px}) == w_s;
+        rowmap_wrap = cf_x_wrap && rowmap_run && run_edge;
         rowmap_end = seg_take && px_rem == rowmap_seg_px;
     end
 
@@ -192,17 +196,13 @@ module rowmap (
             if (seg_take) begin
                 px_rem <= px_rem - rowmap_seg_px;
                 if (left)
-                    col <= col + $signed({7'd0, rowmap_seg_px});
+                    col <= left_edge ? 17'sd0
+                        : col + $signed({7'd0, px_rem});
                 else if (rowmap_run)
-                    col <= rowmap_wrap ? 17'sd0
-                        : col + $signed({7'd0, rowmap_seg_px});
+                    col <= !run_edge ? col + $signed({7'd0, run_fit})
+                        : cf_x_wrap ? 17'sd0 : w_s;
             end
         end
     end
-
-    /* verilator lint_off UNUSEDSIGNAL */
-    logic unused_rowmap;
-    always_comb unused_rowmap = ^{pad_left[16:10], run_w[16:10]};
-    /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

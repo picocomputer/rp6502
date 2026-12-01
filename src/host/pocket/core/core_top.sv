@@ -155,8 +155,11 @@ assign cart_pin30_pwroff_reset = 1'b0;
 assign cart_tran_pin31 = 1'bz;
 assign cart_tran_pin31_dir = 1'b0;
 
-assign port_tran_so = 1'bz;
-assign port_tran_so_dir = 1'b0;
+// The link port is pocket_link's, a clock follower: SO is driven, and SI
+// and SCK are read. SD is not used.
+wire link_so;
+assign port_tran_so = link_so;
+assign port_tran_so_dir = 1'b1;
 assign port_tran_si = 1'bz;
 assign port_tran_si_dir = 1'b0;
 assign port_tran_sck = 1'bz;
@@ -199,15 +202,14 @@ assign sram_we_n  = 1;
 assign sram_ub_n  = 1;
 assign sram_lb_n  = 1;
 
-wire dbg_tx_w;
-assign dbg_tx = dbg_tx_w;
+assign dbg_tx = 1'bZ;
 assign user1 = 1'bZ;
 assign aux_scl = 1'bZ;
 assign vpll_feed = 1'bZ;
 
 
-// The first pattern is the top 2 MB of the SDRAM, where the blob window,
-// savestate_maxloadsize bytes at savestate_addr, runs to the end. For reads
+// The first pattern is the bottom 2 MB of the SDRAM, where the blob window,
+// savestate_maxloadsize bytes at savestate_addr, is last. For reads
 // inside the window pocket_core returns pocket_sst's data on
 // file_bridge_rd_data.
 always @(*) begin
@@ -215,7 +217,7 @@ always @(*) begin
     default: begin
         bridge_rd_data <= 0;
     end
-    32'b0000_0011_111x_xxxx_xxxx_xxxx_xxxx_xxxx: begin
+    32'b0000_0000_000x_xxxx_xxxx_xxxx_xxxx_xxxx: begin
         bridge_rd_data <= file_bridge_rd_data;
     end
     32'h20xxxxxx: begin
@@ -257,16 +259,16 @@ end
 
     // savestate_size is gen/version.py's SST_BYTES, which the firmware's
     // savestate fits in. savestate_maxloadsize is the whole blob window,
-    // from savestate_addr to the end of the SDRAM, rather than the
+    // from savestate_addr to the ROM slot's start, rather than the
     // savestate's size. A load writes the savestate at savestate_addr with
     // nothing in front (measured on a Pocket). The Memories file on the
     // card has a header and a thumbnail around it, which do not come to
     // the core. stage_map_gate.py checks the address and the load size
-    // against mmio.h, and that the size fits in the window.
+    // against sw/bridge.h, and that the size fits in the window.
     wire            savestate_supported = 1'b1;
-    wire    [31:0]  savestate_addr = 32'h03EC_1000;
+    wire    [31:0]  savestate_addr = 32'h0009_1000;
     wire    [31:0]  savestate_size = pocket_version_pkg::SST_BYTES;
-    wire    [31:0]  savestate_maxloadsize = 32'd1306624;
+    wire    [31:0]  savestate_maxloadsize = 32'd1503232;
 
     wire            savestate_start;
     wire            savestate_start_ack;
@@ -359,10 +361,6 @@ core_bridge_cmd icb (
 
     .osnotify_inmenu        ( osnotify_inmenu ),
     
-    .target_debug_event         ( dbglog_event ),
-    .target_debug_id            ( dbglog_id ),
-    .target_debug_done          ( dbglog_done ),
-
     .target_dataslot_read       ( target_dataslot_read ),
     .target_dataslot_write      ( target_dataslot_write ),
     .target_dataslot_getfile    ( target_dataslot_getfile ),
@@ -510,40 +508,13 @@ pocket_core core (
     .pocket_core_ready     ( ),
     .pocket_core_tx_data   ( ),
     .pocket_core_tx_valid  ( ),
-    .pocket_core_rv_tx_data  ( con_rv_data ),
-    .pocket_core_rv_tx_valid ( con_rv_valid ),
-    .pocket_core_rv_halted   ( )
-);
+    .pocket_core_rv_tx_data  ( ),
+    .pocket_core_rv_tx_valid ( ),
+    .pocket_core_rv_halted   ( ),
 
-wire [7:0] con_rv_data;
-wire con_rv_valid;
-
-wire dbglog_event, dbglog_done;
-wire [31:0] dbglog_id;
-
-pocket_dbglog dbglog (
-    .clk_sys     ( clk_sys ),
-    .rv_tx_data  ( con_rv_data ),
-    .rv_tx_valid ( con_rv_valid ),
-    .clk_74a     ( clk_74a ),
-    .arst_n      ( core_rst_n_74 ),
-    .bridge_wr            ( bridge_wr ),
-    .bridge_endian_little ( bridge_endian_little ),
-    .bridge_addr          ( bridge_addr ),
-    .bridge_wr_data       ( bridge_wr_data ),
-    .target_debug_done   ( dbglog_done ),
-    .pocket_dbglog_event ( dbglog_event ),
-    .pocket_dbglog_id    ( dbglog_id )
-);
-
-pocket_dbg dbg (
-    .clk_sys     ( clk_sys ),
-    .rst_n       ( core_rst_n_sys ),
-    .rv_tx_data  ( con_rv_data ),
-    .rv_tx_valid ( con_rv_valid ),
-    .clk_74a     ( clk_74a ),
-    .arst_n      ( core_rst_n_74 ),
-    .pocket_dbg_tx ( dbg_tx_w )
+    .link_sck            ( port_tran_sck ),
+    .link_si             ( port_tran_si ),
+    .pocket_core_link_so ( link_so )
 );
 
 wire [23:0] m_rgb;

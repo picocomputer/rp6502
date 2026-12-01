@@ -11,6 +11,9 @@ rp6502_add_script_test(NAME state COMMAND state.txt ${GAMEPAD_ROM})
 rp6502_add_script_test(NAME state_mode COMMAND state_mode.txt
     ${RP6502_TEST_CORPUS}/mode3_8bpp.rp6502)
 
+rp6502_add_script_test(NAME state_load_after_stop COMMAND
+    state_load_after_stop.txt ${STDIO_ROM})
+
 rp6502_add_script_test(NAME split COMMAND split.txt ${STDIO_ROM})
 
 rp6502_add_script_test(NAME codepage COMMAND codepage.txt ${STDIO_ROM})
@@ -50,14 +53,13 @@ set_tests_properties(script.stuck PROPERTIES PASS_REGULAR_EXPRESSION
 
 # The symbols tests use copies of adventure, each with a hand-written .sym
 # file, so a script can load another copy and check that the symbols change.
-# old.sym has the name and value lines of older tools.
+# old.sym has the name and value lines of older tools. A script loads them
+# by their paths from its own folder, script.<name> beside symbols.
 foreach(_rom adventure other old)
     configure_file(${ADVENTURE_ROM} ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom}.rp6502 COPYONLY)
     configure_file(symbols/${_rom}.sym ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom}.sym COPYONLY)
 endforeach()
-set(_symbols --install ${CMAKE_CURRENT_BINARY_DIR}/symbols/other.rp6502
-    --install ${CMAKE_CURRENT_BINARY_DIR}/symbols/old.rp6502
-    ${CMAKE_CURRENT_BINARY_DIR}/symbols/adventure.rp6502)
+set(_symbols ${CMAKE_CURRENT_BINARY_DIR}/symbols/adventure.rp6502)
 rp6502_add_script_test(NAME symbols COMMAND symbols.txt ${_symbols})
 rp6502_add_script_test(NAME symbols_fail COMMAND symbols_fail.py ${_symbols})
 rp6502_add_script_test(NAME symbols_python COMMAND symbols_fail.py ${_symbols})
@@ -187,6 +189,16 @@ rp6502_add_test(ring SOURCES test_ring.c ${RP6502_SRC}/core/sys/ring.c
     INCLUDES ${RP6502_SRC}/host/sokol)
 
 rp6502_add_test(com LIBS emu_core)
+
+# The debug console's block, with rings small enough to wrap.
+rp6502_add_test(dcon SOURCES test_dcon.c ${RP6502_SRC}/core/com/dcon.c
+    INCLUDES ${RP6502_SRC}/host/sokol
+    DEFS RP6502_CONSOLE_DEBUG=1 RP6502_CONSOLE_DEBUG_OUT=16
+        RP6502_CONSOLE_DEBUG_IN=8)
+
+# The core manifold with a debug console, emu_core's, whose block the test
+# gives it.
+rp6502_add_test(dcon_manifold LIBS emu_core)
 
 rp6502_add_test(mouse LIBS emu_core)
 

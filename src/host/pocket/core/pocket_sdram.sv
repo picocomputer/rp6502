@@ -3,10 +3,20 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * The staging store. Its clients are the soft CPU, the bridge and
- * pocket_sst, never the 6502, and the floor they need is full-speed USB,
- * 1.5 MB/s. An access is ten clocks and more, so a clock spent here to
- * take arithmetic off a path costs nothing that matters.
+ * The staging store. Its clients are the soft CPU and the Pocket's own
+ * movers, its bridge and pocket_sst, never the 6502, and the floor they
+ * need is full-speed USB, 1.5 MB/s. An access is ten clocks and more, so
+ * a clock spent here to take arithmetic off a path costs nothing that
+ * matters.
+ *
+ * The chip is the Pocket's 64 MB, a x16 SDR SDRAM with four banks of
+ * 8192 rows of 1024 columns, CL2 and a burst length of one, clocked by
+ * this clock inverted: a mobile part, with an extended mode register and
+ * self refresh. A word address is {bank, row, column}, 2, 13 and 10
+ * bits, AW = 25.
+ *
+ * DQM is high through the power-up pause, and the PRECHARGE ALL that
+ * ends it clears it.
  *
  * There are three clients. The write client moves one 16-bit word, or
  * the bytes of it w_mask names, bit 0 the low byte; DQM masks the rest.
@@ -19,9 +29,9 @@
  * The read client is a look-ahead. rd_addr counts pairs of words, so
  * it is a byte address without its low two bits. A visit reads the
  * line rd_addr is in and holds it, and pocket_sdram_rvalid is high
- * while the held line is that one, with pocket_sdram_rword the pair
- * at rd_addr, the lower word in its low half. The reads that follow in
- * the same line are answered with no visit.
+ * while the held line is that one, with pocket_sdram_rword the pair at
+ * rd_addr, the lower word in its low half. The reads that follow in the
+ * same line are answered with no visit.
  *
  * The held line is never older than the chip. A read runs from S_IDLE
  * to S_IDLE with nothing taken in between, and the line becomes valid
@@ -38,8 +48,7 @@
  */
 
 module pocket_sdram #(
-    parameter bit SELF_REFRESH = 1'b1,
-    parameter bit CLOSE_IDLE_ROWS = 1'b1
+    parameter int CLK_KHZ = 50400
 ) (
     input logic clk,
     /* The PLL's lock, synchronised to clk. The clock is not to be
@@ -79,8 +88,10 @@ module pocket_sdram #(
     input logic [15:0] dram_dq_in
 );
 
-    /* INIT_WAIT is 200 us at 50.4 MHz. */
-    localparam int INIT_WAIT = 10100;
+    localparam int AW = 25;
+
+    /* The chip's 200 us of power-up wait. */
+    localparam int INIT_WAIT = CLK_KHZ / 5;
     localparam logic [12:0] MODE_CL2_BL1 = 13'b000_0_00_010_0_000;
     /* BA = 2'b10 selects the extended mode register, and its A2:A0 field
      * is Partial Array Self Refresh (PASR). PASR sets which banks are
@@ -88,13 +99,21 @@ module pocket_sdram #(
      * refreshed. The register powers up in an unknown state, so it has to
      * be written before the first self refresh. */
     localparam logic [12:0] EMODE_PASR_ALL = 13'b000_0_00_000_0_000;
-    /* The datasheet requires 8192 auto refreshes every 64 ms, which is
-     * one every 7812.5 ns, so REFRESH_EVERY has to be at most 393, since
-     * 393 clocks at 50.4 MHz is 7797 ns and 394 is 7817 ns. */
-    localparam int REFRESH_EVERY = 390;
+    /* The datasheets require 8192 auto refreshes every 64 ms, one every
+     * 7812.5 ns. One every 7.75 us leaves a few clocks to spare: 390
+     * clocks at 50.4 MHz, where 393 would be the most. */
+    localparam int REFRESH_EVERY = CLK_KHZ * 775 / 100000;
+    /* Eight refreshes before the mode register. The Pocket's mobile
+     * part asks for two; the six more cost a few dozen clocks, once, at
+     * power-up. */
+    localparam int INIT_REFRESHES = 8;
 
-    localparam int IDLE_CLOSE = 64;  /* 1.3 us */
-    localparam int IDLE_SREF = 256;  /* 5.1 us */
+    localparam int IDLE_CLOSE = CLK_KHZ * 127 / 100000;  /* 1.27 us, 64 */
+    localparam int IDLE_SREF = CLK_KHZ * 508 / 100000;   /* 5.08 us, 256 */
+
+    localparam int WAIT_W = $clog2(INIT_WAIT + 1);
+    localparam int REF_W = $clog2(REFRESH_EVERY);
+    localparam int IDLE_W = $clog2(IDLE_SREF + 1);
 
     /* The datasheet requires self refresh to last at least tRAS, 48 ns
      * or three clocks. A request can arrive on the clock after entry, so
@@ -104,31 +123,32 @@ module pocket_sdram #(
     localparam int SREF_MIN = 8;
 
     typedef enum logic [4:0] {
-        S_BOOT, S_PALL, S_REF0, S_REF1, S_MRS, S_EMRS,
+        S_BOOT, S_PALL, S_INIT_REF, S_MRS, S_EMRS,
         S_IDLE, S_OPEN, S_REFRESH, S_PALL_R, S_PALL_I, S_PRE, S_ACT,
         S_READ, S_WRITE, S_DONE, S_SREF_ENT, S_SREF, S_WAIT
     } state_t;
     state_t state, after;
 
-    logic [14:0] wait_cnt;
-    logic [9:0] ref_cnt;
+    logic [WAIT_W-1:0] wait_cnt;
+    logic [REF_W-1:0] ref_cnt;
     logic [1:0] ref_due;
-    logic [9:0] idle_cnt;
+    logic [IDLE_W-1:0] idle_cnt;
+    /* Counts the init's refreshes too, which come before any sleep. */
     logic [3:0] sref_cnt;
 
     /* op_is_line marks the line client's work. A read is a line for
      * either client, and op_addr[2:0] counts a line's eight words. */
     logic op_is_read;
     logic op_is_line;
-    logic [24:0] op_addr;
+    logic [AW-1:0] op_addr;
     logic [15:0] op_wdata;
     logic [1:0] op_wmask;
 
     logic [127:0] held;
-    logic [21:0] held_addr;
+    logic [AW-4:0] held_addr;
     logic held_valid;
     always_comb begin
-        pocket_sdram_rvalid = held_valid && held_addr == rd_addr[23:2];
+        pocket_sdram_rvalid = held_valid && held_addr == rd_addr[AW-2:2];
         pocket_sdram_rword = held[{rd_addr[1:0], 5'd0} +: 32];
     end
 
@@ -158,17 +178,16 @@ module pocket_sdram #(
     logic [12:0] req_row;
     logic req_hit, req_needs_pre;
     always_comb begin
-        req_bank = op_addr[24:23];
-        req_row  = op_addr[22:10];
+        req_bank = op_addr[AW-1:AW-2];
+        req_row  = op_addr[AW-3:10];
         req_hit = bank_active[req_bank] && row_open[req_bank] == req_row;
         req_needs_pre = bank_active[req_bank] && !req_hit;
     end
 
-
     initial begin
         state = S_BOOT;
         after = S_IDLE;
-        wait_cnt = 15'(INIT_WAIT);
+        wait_cnt = WAIT_W'(INIT_WAIT);
         ref_cnt = '0;
         ref_due = '0;
         idle_cnt = '0;
@@ -198,7 +217,7 @@ module pocket_sdram #(
         dram_we_n = 1'b1;
         dram_dq_out = '0;
         dram_dq_oe = 1'b0;
-        dram_dqm = '0;
+        dram_dqm = 2'b11;
     end
     always_ff @(posedge clk) begin
         {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b111;
@@ -207,12 +226,12 @@ module pocket_sdram #(
         pocket_sdram_wtake <= 1'b0;
 
         if (pocket_sdram_ready && state != S_SREF) begin
-            if (ref_cnt == 10'(REFRESH_EVERY - 1)) begin
+            if (ref_cnt == REF_W'(REFRESH_EVERY - 1)) begin
                 ref_cnt <= '0;
                 if (ref_due != 2'd3)
                     ref_due <= ref_due + 2'd1;
             end else begin
-                ref_cnt <= ref_cnt + 10'd1;
+                ref_cnt <= ref_cnt + REF_W'(1);
             end
         end
 
@@ -232,35 +251,33 @@ module pocket_sdram #(
 
         case (state)
             S_BOOT: begin
+                dram_dqm <= 2'b11;
                 if (wait_cnt == '0)
                     state <= S_PALL;
                 else
-                    wait_cnt <= wait_cnt - 15'd1;
+                    wait_cnt <= wait_cnt - WAIT_W'(1);
             end
             S_PALL: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b010;
                 dram_a <= 13'h400; /* A10: all banks */
-                wait_cnt <= 15'd3;
-                after <= S_REF0;
+                sref_cnt <= '0;
+                wait_cnt <= WAIT_W'(3);
+                after <= S_INIT_REF;
                 state <= S_WAIT;
             end
-            S_REF0: begin
+            S_INIT_REF: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b001;
-                wait_cnt <= 15'd8;
-                after <= S_REF1;
-                state <= S_WAIT;
-            end
-            S_REF1: begin
-                {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b001;
-                wait_cnt <= 15'd8;
-                after <= S_MRS;
+                sref_cnt <= sref_cnt + 4'd1;
+                wait_cnt <= WAIT_W'(8);
+                after <= sref_cnt == 4'(INIT_REFRESHES - 1) ? S_MRS
+                                                            : S_INIT_REF;
                 state <= S_WAIT;
             end
             S_MRS: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b000;
                 dram_a <= MODE_CL2_BL1;
                 dram_ba <= 2'b00;
-                wait_cnt <= 15'd2; /* tMRD */
+                wait_cnt <= WAIT_W'(2); /* tMRD */
                 after <= S_EMRS;
                 state <= S_WAIT;
             end
@@ -268,7 +285,7 @@ module pocket_sdram #(
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b000;
                 dram_a <= EMODE_PASR_ALL;
                 dram_ba <= 2'b10;
-                wait_cnt <= 15'd2; /* tMRD */
+                wait_cnt <= WAIT_W'(2); /* tMRD */
                 after <= S_IDLE;
                 state <= S_WAIT;
                 pocket_sdram_ready <= 1'b1;
@@ -301,8 +318,8 @@ module pocket_sdram #(
                     idle_cnt <= '0;
                     op_is_read <= 1'b1;
                     op_is_line <= 1'b0;
-                    op_addr <= {rd_addr[23:2], 3'b000};
-                    held_addr <= rd_addr[23:2];
+                    op_addr <= {rd_addr[AW-2:2], 3'b000};
+                    held_addr <= rd_addr[AW-2:2];
                     held_valid <= 1'b0;
                     state <= S_OPEN;
                 end else if (line_pend && !pocket_sdram_line_done) begin
@@ -320,11 +337,10 @@ module pocket_sdram #(
                     state <= S_OPEN;
                 end else begin
                     if (!rd_pend && !w_avail && !line_pend)
-                        idle_cnt <= idle_cnt + 10'd1;
-                    if (CLOSE_IDLE_ROWS && idle_cnt == 10'(IDLE_CLOSE)
-                        && any_active)
+                        idle_cnt <= idle_cnt + IDLE_W'(1);
+                    if (idle_cnt == IDLE_W'(IDLE_CLOSE) && any_active)
                         state <= S_PALL_I;
-                    else if (SELF_REFRESH && idle_cnt == 10'(IDLE_SREF)
+                    else if (idle_cnt == IDLE_W'(IDLE_SREF)
                              && !any_active)
                         state <= S_SREF_ENT;
                 end
@@ -337,7 +353,7 @@ module pocket_sdram #(
                 dram_a <= 13'h400; /* A10: all banks */
                 for (int b = 0; b < 4; b++)
                     bank_active[b] <= 1'b0;
-                wait_cnt <= 15'd1; /* tRP */
+                wait_cnt <= WAIT_W'(1); /* tRP */
                 after <= S_REFRESH;
                 state <= S_WAIT;
             end
@@ -346,7 +362,7 @@ module pocket_sdram #(
                 dram_a <= 13'h400;
                 for (int b = 0; b < 4; b++)
                     bank_active[b] <= 1'b0;
-                wait_cnt <= 15'd1; /* tRP */
+                wait_cnt <= WAIT_W'(1); /* tRP */
                 after <= S_IDLE;
                 state <= S_WAIT;
             end
@@ -366,7 +382,7 @@ module pocket_sdram #(
                     /* Five clocks cover tXSR, 80 ns. The chip refreshes
                      * itself during self refresh, so the refresh count
                      * starts over rather than resuming. */
-                    wait_cnt <= 15'd5;
+                    wait_cnt <= WAIT_W'(5);
                     after <= S_IDLE;
                     state <= S_WAIT;
                     ref_cnt <= '0;
@@ -376,7 +392,7 @@ module pocket_sdram #(
             S_REFRESH: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b001;
                 ref_due <= ref_due - 2'd1;
-                wait_cnt <= 15'd8;
+                wait_cnt <= WAIT_W'(8);
                 after <= S_IDLE;
                 state <= S_WAIT;
             end
@@ -386,20 +402,20 @@ module pocket_sdram #(
              * ACTIVE and any precharge. */
             S_PRE: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b010;
-                dram_ba <= op_addr[24:23];
+                dram_ba <= op_addr[AW-1:AW-2];
                 dram_a <= 13'h000; /* A10 low: this bank only */
-                bank_active[op_addr[24:23]] <= 1'b0;
-                wait_cnt <= 15'd1; /* tRP */
+                bank_active[op_addr[AW-1:AW-2]] <= 1'b0;
+                wait_cnt <= WAIT_W'(1); /* tRP */
                 after <= S_ACT;
                 state <= S_WAIT;
             end
             S_ACT: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b011;
-                dram_ba <= op_addr[24:23];
-                dram_a <= op_addr[22:10];
-                row_open[op_addr[24:23]] <= op_addr[22:10];
-                bank_active[op_addr[24:23]] <= 1'b1;
-                wait_cnt <= 15'd1; /* tRCD */
+                dram_ba <= op_addr[AW-1:AW-2];
+                dram_a <= op_addr[AW-3:10];
+                row_open[op_addr[AW-1:AW-2]] <= op_addr[AW-3:10];
+                bank_active[op_addr[AW-1:AW-2]] <= 1'b1;
+                wait_cnt <= WAIT_W'(1); /* tRCD */
                 after <= op_is_read ? S_READ : S_WRITE;
                 state <= S_WAIT;
             end
@@ -414,21 +430,21 @@ module pocket_sdram #(
              * the bus three clocks after the chip has left it. */
             S_READ: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b101;
-                dram_ba <= op_addr[24:23];
-                dram_a <= {3'b000, op_addr[9:0]};
+                dram_ba <= op_addr[AW-1:AW-2];
+                dram_a <= 13'(op_addr[9:0]);
                 rd_pipe[0] <= 1'b1;
                 if (op_addr[2:0] != 3'd7) begin
                     op_addr[2:0] <= op_addr[2:0] + 3'd1;
                 end else begin
-                    wait_cnt <= 15'd1;
+                    wait_cnt <= WAIT_W'(1);
                     after <= S_DONE;
                     state <= S_WAIT;
                 end
             end
             S_WRITE: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b100;
-                dram_ba <= op_addr[24:23];
-                dram_a <= {3'b000, op_addr[9:0]};
+                dram_ba <= op_addr[AW-1:AW-2];
+                dram_a <= 13'(op_addr[9:0]);
                 dram_dq_out <= op_is_line ? pocket_sdram_line_rdata[15:0]
                                           : op_wdata;
                 dram_dq_oe <= 1'b1;
@@ -439,7 +455,7 @@ module pocket_sdram #(
                 if (op_is_line && op_addr[2:0] != 3'd7) begin
                     op_addr[2:0] <= op_addr[2:0] + 3'd1;
                 end else begin
-                    wait_cnt <= 15'd1; /* tWR, with S_DONE */
+                    wait_cnt <= WAIT_W'(1); /* tWR, with S_DONE */
                     after <= S_DONE;
                     state <= S_WAIT;
                 end
@@ -455,14 +471,15 @@ module pocket_sdram #(
                 if (wait_cnt == '0)
                     state <= after;
                 else
-                    wait_cnt <= wait_cnt - 15'd1;
+                    wait_cnt <= wait_cnt - WAIT_W'(1);
             end
             default: state <= S_IDLE;
         endcase
 
         if (!pll_locked) begin
+            dram_dqm <= 2'b11;
             state <= S_BOOT;
-            wait_cnt <= 15'(INIT_WAIT);
+            wait_cnt <= WAIT_W'(INIT_WAIT);
             pocket_sdram_ready <= 1'b0;
         end
     end

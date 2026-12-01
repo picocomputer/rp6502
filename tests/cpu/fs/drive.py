@@ -5,7 +5,6 @@
 
 import os
 import shutil
-from pathlib import Path
 
 import rp6502
 from rp6502_asm import (API_A, API_ERRNO, API_X, OP_CHDIR, OP_CHDRIVE,
@@ -14,7 +13,7 @@ from rp6502_asm import (API_A, API_ERRNO, API_X, OP_CHDIR, OP_CHDRIVE,
                         OP_READ_XSTACK, OP_STAT, OP_REMOVE, O_CREAT, O_RDONLY,
                         O_RDWR, O_TRUNC, O_WRONLY, XSTACK, Asm, putc, puthex,
                         putnib)
-from rp6502_rom import ADVENTURE, main, rom, save_dir
+from rp6502_rom import main, rom, work_dir
 
 TMP = 0x0200
 FD = 0x0201
@@ -113,20 +112,13 @@ def prog():
 
     p.call_a(OP_ERRNO_OPT, ERRNO_OPT_LLVM)
 
-    # Installed files open by name, in any case, from another folder.
-    path_call("mkdir elsewhere", OP_MKDIR, "elsewhere")
-    path_call("chdir elsewhere", OP_CHDIR, "elsewhere")
-    read(":ADVENTURE.RP6502", 8)
-    read(":second.rp6502", 12)
-
-    # They open only for reading, and other names on the null drive do not
-    # open at all.
+    # With no ROM on no drive, a :x path names a drive the machine lacks,
+    # so it is ENODEV.
+    open_fails(":adventure.rp6502", ":adventure.rp6502", O_RDONLY)
     open_fails("rw :adventure.rp6502", ":adventure.rp6502", O_RDWR)
-    open_fails(":nope.rp6502", ":nope.rp6502", O_RDONLY)
     open_fails(":", ":", O_RDONLY)
 
     # Without the colon, the name is the file in the working directory.
-    path_call("chdir ..", OP_CHDIR, "..")
     read("adventure.rp6502", 8)
 
     p.jsr_abs("getcwd")
@@ -175,33 +167,24 @@ def prog():
 
 
 def test_drive():
-    """Runs in a fresh folder holding second.rp6502 and a decoy
-    adventure.rp6502. The script installs second.rp6502 and the real
-    adventure ROM, so only a name without the colon reaches the decoy."""
-    here = save_dir() / "drive"
+    """Runs in a fresh folder holding a decoy adventure.rp6502, which only a
+    name without the colon reaches."""
+    here = work_dir() / "drive"
     shutil.rmtree(here, ignore_errors=True)
     here.mkdir(parents=True)
     (here / "adventure.rp6502").write_bytes(b"NOT THE ROM")
-    (here / "second.rp6502").write_bytes(b"#!RP6502 two")
     os.chdir(here)
     cwd = here.as_posix() if os.name == "nt" else "FS:" + here.as_posix()
     parent = (here.parent.as_posix() if os.name == "nt"
               else "FS:" + here.parent.as_posix())
 
     with rp6502.Emu(rom("drive")) as e:
-        e.cmd(f'install "{Path(ADVENTURE).as_posix()}"')
-        e.cmd('install "second.rp6502"')
         e.cmd("wait exit 60")
         e.cmd("expect exit 0")
-        e.cmd('expect "mkdir elsewhere 0000\\r\\n"')
-        e.cmd('expect "chdir elsewhere 0000\\r\\n"')
-        e.cmd('expect "read :ADVENTURE.RP6502 #!RP6502\\r\\n"')
-        e.cmd('expect "read :second.rp6502 #!RP6502 two\\r\\n"')
         # 13 is ENODEV.
+        e.cmd('expect "open :adventure.rp6502 FFFF 13\\r\\n"')
         e.cmd('expect "open rw :adventure.rp6502 FFFF 13\\r\\n"')
-        e.cmd('expect "open :nope.rp6502 FFFF 13\\r\\n"')
         e.cmd('expect "open : FFFF 13\\r\\n"')
-        e.cmd('expect "chdir .. 0000\\r\\n"')
         e.cmd('expect "read adventure.rp6502 NOT THE \\r\\n"')
         e.cmd(f'expect "getcwd {cwd}\\r\\n"')
         e.cmd('expect "stat :adventure.rp6502 FFFF\\r\\n"')
@@ -220,9 +203,6 @@ def test_drive():
         e.cmd(f'expect "getcwd {cwd}\\r\\n"')
         e.cmd('expect "chdir .. 0000\\r\\n"')
         e.cmd(f'expect "getcwd {parent}\\r\\n"')
-        # A load by the installed name boots it from another folder.
-        e.cmd('load ":adventure.rp6502"')
-        e.cmd('wait "Colossal Cave Adventure"')
 
 
 ROMS = {"drive": prog}

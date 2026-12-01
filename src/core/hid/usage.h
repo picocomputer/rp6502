@@ -43,6 +43,7 @@
 #define HID_KEY_F11 0x44
 #define HID_KEY_F12 0x45
 #define HID_KEY_SCROLL_LOCK 0x47
+#define HID_KEY_PAUSE 0x48
 #define HID_KEY_INSERT 0x49
 #define HID_KEY_HOME 0x4A
 #define HID_KEY_PAGE_UP 0x4B

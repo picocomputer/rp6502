@@ -25,6 +25,13 @@
 #include "machine.h"
 #include <assert.h>
 
+/* A machine with no setting for its locale, such as the FPGA hosts, prints
+ * its build's RP6502_LOCALE, English, and core/def/str.def compiles no
+ * other. */
+#ifndef RP6502_HAS_LOCALE_SETTING
+#define RP6502_HAS_LOCALE_SETTING 1
+#endif
+
 /* Two levels, so an argument that is itself a macro expands before the paste. */
 #define STR_CAT1(a, b) a##b
 #define STR_CAT(a, b) STR_CAT1(a, b)

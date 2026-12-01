@@ -7,11 +7,13 @@
 #ifndef _OSAL_PICO_FS_H_
 #define _OSAL_PICO_FS_H_
 
-#include "fatfs/ff.h"
+#include "osal/fs.h"
 
-/* A file object of the 6502's descriptor pool that no descriptor holds, or
- * NULL. f_open takes it and f_close gives it back. The monitor uses these
- * while the 6502 is stopped. */
-FIL *fs_fat_spare(void);
+/* Installed ROMs, which only the Pico has: the monitor's INSTALL copies a
+ * ROM into littlefs as a ":NAME" on the null drive, and REMOVE deletes it.
+ * The install writes through fs_rom_open(":NAME", FS_WR | FS_CREAT |
+ * FS_EXCL), a descriptor of its own beside the one a ROM is read through,
+ * and fs_rom_remove takes the name, with or without its ":". */
+bool fs_rom_remove(const char *name, api_errno *err);
 
 #endif /* _OSAL_PICO_FS_H_ */

@@ -220,6 +220,20 @@ void tim_tz_zone(const tim_tz_t *tz, int64_t utc, tim_zone_t *zone)
     }
 }
 
+int64_t tim_tz_utc(const tim_tz_t *tz, int64_t local)
+{
+    const int64_t std = local - tz->std_offset;
+    if (!tz->has_dst)
+        return std;
+    tim_zone_t zone;
+    tim_tz_zone(tz, std, &zone);
+    if (!zone.dst)
+        return std;
+    const int64_t dst = local - tz->dst_offset;
+    tim_tz_zone(tz, dst, &zone);
+    return zone.dst ? dst : std;
+}
+
 /* ---- The zones that have a name ---- */
 
 /* Each zone's name and then its TZ string, every one ended by its 0, and

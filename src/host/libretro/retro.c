@@ -13,9 +13,10 @@
 #include "core/sys/version.h"
 #include "core/aud/mix.h"
 #include "core/sys/debug_log.h"
-#include "osal/dir.h"
 #include "osal/fs.h"
+#include "osal/fat/save.h"
 #include "core/sys/proc.h"
+#include "core/rom/nodrive.h"
 #include "core/rom/rom.h"
 #include "core/sys/sst.h"
 #include "core/sys/sys.h"
@@ -55,8 +56,7 @@ static int16_t audio_buf[RETRO_AUD_MAX * 2];
 
 /* Each of these is allocated here and freed here. */
 static char *loaded_host; /* the content's absolute host path */
-static char *loaded_rom;  /* the path or ":name" the last boot loaded */
-static char *save_dir;    /* the frontend's save folder + "/rp6502", or NULL */
+static char *save_file;   /* the .sav in the frontend's save folder, or NULL */
 static bool machine_inited;
 static int geom_w, geom_h;
 /* Frames run since the program stopped, up to 2, when the shutdown has gone
@@ -68,43 +68,6 @@ static bool hint_shown;
  * show that, because both are set before proc_boot can fail, and a frontend
  * requests a savestate as soon as the core loads content. */
 static bool booted;
-
-/* The drive path of the content in the code page in force, or, for a path
- * that has no drive path, the ":name" of an install on the null drive, since
- * a program could not open that path either. Allocated for the caller to
- * free. */
-static char *rom_path(const char *host)
-{
-    if (oem_maps_utf8(host))
-    {
-        /* oem_from_utf8 writes one byte per UTF-8 sequence, so the UTF-8
-         * length holds the result. A name FAT refuses has no drive path
-         * either, and os_dir_realpath returns NULL for it. So does a path
-         * whose absolute form is longer than API_PATH_MAX. */
-        size_t sz = strlen(host) + 1;
-        char *oem = malloc(sz);
-        if (oem)
-            oem_from_utf8(host, oem, sz);
-        char *abs = oem ? os_dir_realpath(oem) : NULL;
-        bool named = abs && strlen(abs) <= API_PATH_MAX;
-        free(abs);
-        if (named)
-            return oem;
-        free(oem);
-    }
-    const char *name = rom_alias_insert(host);
-    char *rom = name ? malloc(strlen(name) + 2) : NULL;
-    if (rom)
-        sprintf(rom, ":%s", name);
-    return rom;
-}
-
-static void forget_rom(void)
-{
-    if (loaded_rom && loaded_rom[0] == ':')
-        rom_alias_remove(loaded_rom);
-    free(loaded_rom), loaded_rom = NULL;
-}
 
 /* Taken once per session, so the random stream and the memory fill agree with
  * each other. */
@@ -140,9 +103,15 @@ void host_log(int level, const char *category, const char *fmt, ...)
     va_end(sizing);
     if (n >= 0 && (size_t)n >= log_cap)
     {
-        log_cap = (size_t)n + 1;
-        log_text = realloc(log_text, log_cap);
-        vsnprintf(log_text, log_cap, fmt, ap);
+        char *grown = realloc(log_text, (size_t)n + 1);
+        if (!grown)
+            n = -1;
+        else
+        {
+            log_text = grown;
+            log_cap = (size_t)n + 1;
+            vsnprintf(log_text, log_cap, fmt, ap);
+        }
     }
     va_end(ap);
     if (n >= 0)
@@ -365,10 +334,9 @@ void retro_deinit(void)
     if (machine_inited)
         proc_shutdown();
     machine_inited = false;
-    forget_rom();
+    nodrive_clear();
     free(loaded_host), loaded_host = NULL;
-    free(save_dir), save_dir = NULL;
-    fs_save_free();
+    free(save_file), save_file = NULL;
     exit_frames = 0;
     geom_w = geom_h = 0;
     hint_shown = false;
@@ -461,9 +429,11 @@ uint32_t host_seed(void)
     return run_seed;
 }
 
-const char *host_save_dir(void)
+/* SAVE:'s .sav goes in the frontend's save folder, named after the
+ * content, as a frontend names its own saves. */
+const char *host_save_file(void)
 {
-    return save_dir;
+    return save_file;
 }
 
 
@@ -496,11 +466,14 @@ static bool boot(void)
         machine_inited = true;
     }
     booted = false;
-    forget_rom();
-    loaded_rom = rom_path(loaded_host);
-    if (!loaded_rom)
+    /* The content is the null drive's one ROM, named in the code page in
+     * force. A program here has SAVE: for its only drive and sees no folder
+     * of the host's, so its argv[0], ":name", names none, and is the same
+     * on every netplay peer that plays a file of that name. */
+    const char *rom = nodrive_set(loaded_host, loaded_host);
+    if (!rom)
         return false;
-    if (!proc_boot(loaded_rom, 0, NULL, flags))
+    if (!proc_boot(rom, 0, NULL, flags))
     {
         const char *why = proc_boot_error();
         RP6502_LOG(retro, ERROR, "%.*s", (int)strcspn(why, "\n"), why);
@@ -529,9 +502,9 @@ bool retro_load_game(const struct retro_game_info *game)
         return false;
     }
 
-    /* Made absolute now, because a program's CHDIR moves the whole frontend
-     * process and retro_reset has to find the same file again. */
-    forget_rom();
+    /* Made absolute now, so retro_reset and the .sav's name find the same
+     * file whatever the frontend's working directory is by then. */
+    nodrive_clear();
     free(loaded_host);
     loaded_host = fs_host_realpath(game->path);
     if (!loaded_host)
@@ -540,20 +513,26 @@ bool retro_load_game(const struct retro_game_info *game)
         return false;
     }
 
+    /* A frontend with no save folder has the .sav beside the content,
+     * where it is without one named here. */
     const char *dir = NULL;
-    free(save_dir), save_dir = NULL;
+    free(save_file), save_file = NULL;
     if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir) && dir && *dir)
     {
-        save_dir = malloc(strlen(dir) + sizeof "/rp6502");
-        if (save_dir)
-            sprintf(save_dir, "%s/rp6502", dir);
+        save_file = malloc(SAVE_FILE_MAX);
+        if (!save_file || !save_file_in(save_file, SAVE_FILE_MAX, dir, loaded_host))
+        {
+            free(save_file), save_file = NULL;
+            RP6502_LOG(retro, ERROR, "cannot name the .sav of '%s'", game->path);
+            return false;
+        }
     }
 
     environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)input_descriptors);
 
     if (!boot())
     {
-        forget_rom();
+        nodrive_clear();
         return false;
     }
 
@@ -590,9 +569,9 @@ void retro_unload_game(void)
 {
     if (machine_inited)
         proc_shutdown();
-    forget_rom();
+    nodrive_clear();
     free(loaded_host), loaded_host = NULL;
-    free(save_dir), save_dir = NULL;
+    free(save_file), save_file = NULL;
 }
 
 void retro_reset(void)
@@ -752,7 +731,6 @@ bool retro_serialize(void *data, size_t size)
 {
     if (!booted)
         return false;
-    fs_std_settle();
     const char *why = sst_save(data, size, savestate_flags());
     if (why)
         RP6502_LOG(retro, ERROR, "cannot save state: %s", why);
@@ -763,7 +741,6 @@ bool retro_unserialize(const void *data, size_t size)
 {
     if (!booted)
         return false;
-    fs_std_settle();
     unsigned flags = savestate_flags();
     const char *why = sst_load(data, size, flags);
     if (why)

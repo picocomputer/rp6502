@@ -22,10 +22,10 @@ import atexit
 import configparser
 import glob
 import importlib.util
+import io
 import os
 import re
 import runpy
-import select
 import shutil
 import socket
 import struct
@@ -51,17 +51,37 @@ for _folder in (TEST_LIB, TOOLS, HERE):
         sys.path.insert(0, str(_folder))
 
 import rp6502  # noqa: E402
+import dcon  # noqa: E402
 
 
 # ---- generated files ------------------------------------------------------
 #
 # A generated file has the same bytes on every host: UTF-8, with a bare LF
 # ending each line, which Python's text mode would otherwise turn into CRLF
-# on Windows.
+# on Windows. A file whose bytes would not change is left alone, so its time
+# stays put and nothing built from it, such as a Quartus fit, runs again.
+
+class _GeneratedText(io.StringIO):
+    def __init__(self, path):
+        super().__init__(newline="\n")
+        self._path = Path(path)
+
+    def __exit__(self, kind, value, trace):
+        if kind is None:
+            data = self.getvalue().encode("utf-8")
+            try:
+                same = self._path.read_bytes() == data
+            except OSError:
+                same = False
+            if not same:
+                self._path.write_bytes(data)
+        return super().__exit__(kind, value, trace)
+
 
 def open_text(path):
-    """A generated text file, opened for writing."""
-    return open(path, "w", encoding="utf-8", newline="\n")
+    """A generated text file, opened for writing. It is written when the
+    with block ends, and only if its bytes change."""
+    return _GeneratedText(path)
 
 
 def write_text(path, text):
@@ -181,8 +201,9 @@ def same_path(path):
 #
 # A Picocomputer on the bench is reached through its console and through
 # CMSIS-DAP debug probes on the SWD ports of its chips, which OpenOCD drives.
-# The console is rp6502.py's, over a serial port, telnet, or RttDevice. A
-# probe on the RIA is its keyboards, mice and gamepads too, through RttHid.
+# The console is rp6502.py's, over a serial port or telnet, or the debug
+# console's, dcon.py's, over a probe. A probe on the RIA is its keyboards,
+# mice and gamepads too, through ProbeHid.
 
 PICO = ROOT / "src" / "host" / "pico"
 
@@ -341,249 +362,13 @@ class OpenOCD:
             self.log.close()
 
 
-class RttDevice:
-    """The console over a debug probe, as SEGGER RTT channel 0, in a firmware
-    built with RP6502_RTT_STDIO. It is a device of rp6502.Console, as the
-    serial port and telnet are, named "rtt", or "rtt:SERIAL" to pick one of
-    several probes.
-
-    The firmware keeps a small structure in RAM with a ring of console output
-    and a ring of console input; src/host/pico/rtt.h describes it. OpenOCD
-    reads and writes them through the memory access port of the RP2350, so no
-    core is examined or halted. The output ring holds 22 ms of a busy console
-    and the firmware drops what does not fit, so a thread polls it all the
-    time. OpenOCD's own RTT is not used: it has to attach to the cores, and it
-    reads too seldom for a ring this small."""
-
-    RAM = (0x20000000, 0x20082000)
-    # The firmware's own words after the RTT structure of one up ring and
-    # one down ring: the bytes it dropped, and a break request.
-    DROPPED = 72
-    BREAK = 76
-    # Console output kept for a reader that is behind; the oldest goes first.
-    HELD_MAX = 1 << 20
-
-    TCL = r"""
-proc rp6502_rtt_find {lo hi} {
-    for {set a $lo} {$a < $hi} {incr a 4096} {
-        set i 0
-        foreach v [rp2350.ahb0 read_memory $a 32 1024] {
-            if {$v == 0x47474553} {
-                set at [expr {$a + $i * 4}]
-                lassign [rp2350.ahb0 read_memory $at 32 4] w0 w1 w2 w3
-                if {$w1 == 0x52205245 && $w2 == 0x5454 && $w3 == 0} { return $at }
-            }
-            incr i
-        }
-    }
-    return 0
-}
-proc rp6502_rtt_ring {buf size from to} {
-    if {$to > $from} {
-        return [rp2350.ahb0 read_memory [expr {$buf + $from}] 8 [expr {$to - $from}]]
-    }
-    set out [rp2350.ahb0 read_memory [expr {$buf + $from}] 8 [expr {$size - $from}]]
-    if {$to > 0} { set out [concat $out [rp2350.ahb0 read_memory $buf 8 $to]] }
-    return $out
-}
-proc rp6502_rtt_io {cb tx} {
-    lassign [rp2350.ahb0 read_memory [expr {$cb + 28}] 32 4] ub us uw ur
-    set out {}
-    if {$uw != $ur && $uw < $us && $ur < $us} {
-        set out [rp6502_rtt_ring $ub $us $ur $uw]
-        rp2350.ahb0 write_memory [expr {$cb + 40}] 32 $uw
-    }
-    set sent 0
-    set want [llength $tx]
-    if {$want} {
-        lassign [rp2350.ahb0 read_memory [expr {$cb + 52}] 32 4] db ds dw dr
-        if {$dw < $ds && $dr < $ds} {
-            set sent [expr {($dr + $ds - 1 - $dw) % $ds}]
-            if {$sent > $want} { set sent $want }
-            set first [expr {$ds - $dw}]
-            if {$first > $sent} { set first $sent }
-            if {$first > 0} {
-                rp2350.ahb0 write_memory [expr {$db + $dw}] 8 [lrange $tx 0 [expr {$first - 1}]]
-            }
-            if {$sent > $first} {
-                rp2350.ahb0 write_memory $db 8 [lrange $tx $first [expr {$sent - 1}]]
-            }
-            if {$sent > 0} {
-                rp2350.ahb0 write_memory [expr {$cb + 60}] 32 [expr {($dw + $sent) % $ds}]
-            }
-        }
-    }
-    return "$sent $out"
-}
-"""
-
-    def __init__(self, serial=None):
-        self.serial = serial
-        self.ocd = None
-        self.tx = b""
-        self.tx_lock = threading.Lock()
-        self.thread = None
-        self.near = self.far = None
-        self.cb = 0
-        self.stopping = False
-        self.error = None
-
-    def open(self):
-        """Starts OpenOCD on the probe, finds the RTT structure, and starts
-        the thread that carries the console."""
-        self.ocd = OpenOCD(self.serial, self.TCL)
-        try:
-            self.cb = int(self.ocd.command("rp6502_rtt_find %d %d" % self.RAM), 0)
-            if not self.cb:
-                raise RuntimeError("no RTT console in the chip on this probe; "
-                                   "build its firmware with RP6502_RTT_STDIO")
-            # The ring holds the last of what was written with nobody
-            # reading. The console starts from here.
-            self.ocd.command("rp2350.ahb0 write_memory %d 32 [rp2350.ahb0 read_memory %d 32 1]" %
-                             (self.cb + 40, self.cb + 36))
-        except Exception:
-            self.close()
-            raise
-        self.near, self.far = socket.socketpair()
-        self.near.setblocking(False)
-        self.far.setblocking(False)
-        self.stopping = False
-        self.error = None
-        self.thread = threading.Thread(target=self.pump, daemon=True)
-        self.thread.start()
-
-    def pump(self):
-        """Polls the rings: console output to the socket pair, and the bytes
-        waiting in tx to the chip as its ring has room."""
-        failures = 0
-        held = bytearray()
-        try:
-            while not self.stopping:
-                with self.tx_lock:
-                    tx = self.tx[:48]
-                text = self.ocd.command("rp6502_rtt_io %d {%s}" % (
-                    self.cb, " ".join(str(b) for b in tx)))
-                reply = text.split()
-                if not reply or not reply[0].isdigit():
-                    # A read the probe could not make, as while the chip
-                    # resets. The poll is made again.
-                    failures += 1
-                    if failures > 200:
-                        raise RuntimeError(f"OpenOCD: {text.strip()[:200]}")
-                    time.sleep(0.01)
-                    continue
-                failures = 0
-                sent = int(reply[0])
-                if sent:
-                    with self.tx_lock:
-                        self.tx = self.tx[sent:]
-                if len(reply) > 1:
-                    held += bytes(int(v, 0) for v in reply[1:])
-                # The socket pair takes what the reader has room for. The
-                # rest is held here, so a reader that is slow, or is not
-                # reading at all, never stops the polls.
-                if held:
-                    try:
-                        del held[:self.far.send(held)]
-                    except BlockingIOError:
-                        pass
-                    del held[:-self.HELD_MAX]
-        except Exception as e:
-            # The reader is on another thread: it sees the output end, and
-            # write raises this.
-            self.error = e
-            self.far.close()
-
-    def read_memory(self, addr, width, count):
-        """`count` values of `width` bits from the chip's memory at `addr`."""
-        return self.ocd.read_memory(addr, width, count)
-
-    def write_memory(self, addr, width, values):
-        """Writes `values` of `width` bits to the chip's memory at `addr`."""
-        self.ocd.write_memory(addr, width, values)
-
-    def dropped(self):
-        """The bytes of console output the firmware has had no room for."""
-        return self.read_memory(self.cb + self.DROPPED, 32, 1)[0]
-
-    def write(self, data):
-        """Queues data for the chip and returns once all of it is there."""
-        with self.tx_lock:
-            self.tx += data
-        end = time.monotonic() + 30
-        while True:
-            with self.tx_lock:
-                if not self.tx:
-                    return
-            if self.error:
-                raise RuntimeError(f"RTT stopped: {self.error}")
-            if time.monotonic() > end:
-                raise TimeoutError("the chip did not take the console input")
-            time.sleep(0.001)
-
-    def read(self, size=1):
-        """Up to `size` bytes, or fewer after RESPONSE_TIMEOUT of silence."""
-        data = b""
-        deadline = time.monotonic() + rp6502.RESPONSE_TIMEOUT
-        while len(data) < size:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            try:
-                chunk = self.near.recv(size - len(data))
-                if not chunk:
-                    break
-                data += chunk
-                deadline = time.monotonic() + rp6502.RESPONSE_TIMEOUT
-            except BlockingIOError:
-                if not select.select([self.near], [], [], remaining)[0]:
-                    break
-        return data
-
-    def read_until(self, delimiter=b"\n"):
-        start = time.monotonic()
-        buffer = b""
-        while delimiter not in buffer and time.monotonic() - start <= rp6502.RESPONSE_TIMEOUT:
-            buffer += self.read(1)
-        return buffer
-
-    def flush_read_bufs(self):
-        while True:
-            try:
-                if not self.near.recv(4096):
-                    break
-            except (BlockingIOError, OSError):
-                break
-
-    def send_break(self):
-        """Asks the firmware for a break, which RTT has no signal for."""
-        self.ocd.command("rp2350.ahb0 write_memory %d 32 {1}" % (self.cb + self.BREAK))
-
-    def fileno(self):
-        return self.near.fileno()
-
-    def close(self):
-        """Stops the thread and OpenOCD."""
-        self.stopping = True
-        if self.thread:
-            self.thread.join(5)
-            self.thread = None
-        if self.ocd:
-            self.ocd.close()
-            self.ocd = None
-        for s in (self.near, self.far):
-            if s:
-                s.close()
-        self.near = self.far = None
-
-
 class Probe:
     """A debug probe on the SWD port of a Pico, for reads and writes of its
     memory by symbol. `elf` is the firmware on the chip, or None when nothing
     is read by symbol, `serial` picks the probe when there are several, and
-    `board` is the Board whose RttDevice may already hold this probe: only
-    one OpenOCD can, so the reads and writes then go through it. They are
-    made inside `with`."""
+    `board` is the Board whose debug console may already hold this probe:
+    only one OpenOCD can, so the reads and writes then go through it. They
+    are made inside `with`."""
 
     def __init__(self, elf, serial=None, board=None):
         self.elf = elf and str(elf)
@@ -600,9 +385,10 @@ class Probe:
         flash(self.elf, self.serial)
 
     def console(self):
-        """The board's RTT console when it is on this probe."""
+        """The board's debug console when it is on this probe."""
         dev = self.board.dev if self.board else None
-        if isinstance(dev, RttDevice) and dev.serial == self.serial:
+        if isinstance(dev, dcon.Device) and isinstance(dev.transport, dcon.ProbeTransport) \
+                and dev.serial == self.serial:
             return dev
         return None
 
@@ -625,23 +411,23 @@ class Probe:
         (self.console() or self.ocd).write_memory(addr, width, values)
 
 
-class RttHid:
+class ProbeHid:
     """Human input devices over a debug probe, in a RIA built with
-    RP6502_RTT_HID: the bench mounts keyboards, mice and gamepads by their
+    RP6502_PROBE_HID: the bench mounts keyboards, mice and gamepads by their
     HID report descriptors and sends their reports, with nothing on the USB
     port. The RIA takes them as it takes USB devices, and knows no more of
-    them than their descriptors say. src/host/pico/rtt_hid.h describes the
+    them than their descriptors say. src/host/pico/probe_hid.h describes the
     messages.
 
     `probe` is a Probe on the RIA, and the devices are used inside its
-    `with`, so they share the one OpenOCD that holds the probe with the RTT
-    console and with the reads by symbol. Opening unmounts what an earlier
+    `with`, so they share the one OpenOCD that holds the probe with the
+    debug console and with the reads by symbol. Opening unmounts what an earlier
     run left mounted, and closing unmounts this run's.
 
     The firmware times nothing. A key held is a report, a wait here, and
     another report. Nothing of the emulator's script language is here."""
 
-    ID = struct.unpack("<4I", b"RP6502 RTT HID\0\0")
+    ID = struct.unpack("<4I", b"RP6502 PROBEHID\0")
     MOUNT, REPORT, UMOUNT, NOP = 1, 2, 3, 4
     # The drivers that take a device, HID_CLAIM_ in src/core/hid/hid.h.
     KEYBOARD, MOUSE, TABLET, PAD = 1, 2, 4, 8
@@ -665,7 +451,7 @@ class RttHid:
     def find(self):
         """The address of the firmware's structure, found in RAM by its id,
         or 0."""
-        lo, hi = RttDevice.RAM
+        lo, hi = dcon.ProbeTransport.RAM
         for addr in range(lo, hi, 4096):
             # Three words of the next page too, for an id across the two.
             words = self.probe.read(addr, 32, 1024 + (3 if addr + 4096 < hi else 0))
@@ -682,7 +468,7 @@ class RttHid:
         block = self.find()
         if not block:
             raise RuntimeError("no HID devices in the chip on this probe; "
-                               "build the RIA's firmware with RP6502_RTT_HID")
+                               "build the RIA's firmware with RP6502_PROBE_HID")
         self.box, sizes = self.probe.read(block + 16, 32, 2)
         self.size, self.seats = sizes & 0xFFFF, [(None, 0)] * (sizes >> 16)
         self.wait("a message left from before")
@@ -773,8 +559,9 @@ class RttHid:
 
 
 class HidDevice:
-    """A device RttHid.mount() mounted, in its seat until unmount(). `slot`
-    is its hid slot in the RIA, and `claims` the drivers that took it."""
+    """A device ProbeHid.mount() mounted, in its seat until unmount().
+    `slot` is its hid slot in the RIA, and `claims` the drivers that took
+    it."""
 
     # The drivers a device of this class must have been taken by.
     CLAIMS = 0
@@ -787,14 +574,14 @@ class HidDevice:
     def report(self, data):
         """Sends a report as the device sends it over USB, which is with its
         report id first when the descriptor has ids."""
-        self.hid.send(RttHid.REPORT, self.seat, data)
+        self.hid.send(ProbeHid.REPORT, self.seat, data)
         if self.hid.seats[self.seat][0] != self.slot:
             raise RuntimeError(f"the device in seat {self.seat} is gone; "
                                "the RIA has rebooted")
 
     def unmount(self):
         """Unmounts the device, as when one is unplugged."""
-        self.hid.send(RttHid.UMOUNT, self.seat)
+        self.hid.send(ProbeHid.UMOUNT, self.seat)
 
 
 class HidKeyboard(HidDevice):
@@ -803,7 +590,7 @@ class HidKeyboard(HidDevice):
     names them: 0x04 is the key a US keyboard has A on, and what it types
     is the RIA's layout's to say."""
 
-    CLAIMS = RttHid.KEYBOARD
+    CLAIMS = ProbeHid.KEYBOARD
     (LEFT_CTRL, LEFT_SHIFT, LEFT_ALT, LEFT_GUI,
      RIGHT_CTRL, RIGHT_SHIFT, RIGHT_ALT, RIGHT_GUI) = range(0xE0, 0xE8)
 
@@ -880,7 +667,7 @@ class HidMouse(HidDevice):
     a program and, as a USB mouse does, the pointer of the tablet and the
     console. Two counts are one of the mouse block of a program."""
 
-    CLAIMS = RttHid.MOUSE
+    CLAIMS = ProbeHid.MOUSE
     LEFT, RIGHT, MIDDLE, BACK, FORWARD = 1, 2, 4, 8, 16
 
     DESCRIPTOR = bytes([
@@ -947,7 +734,7 @@ class HidGamepad(HidDevice):
     two triggers. The buttons and the dpad are the bits a program reads in
     BTN0, BTN1 and DPAD, a stick is -128 to 127, and a trigger 0 to 255."""
 
-    CLAIMS = RttHid.PAD
+    CLAIMS = ProbeHid.PAD
     A, B, C, X, Y, Z, L1, R1, L2, R2, SELECT, START, HOME, L3, R3 = (
         1 << i for i in range(15))
     UP, DOWN, LEFT, RIGHT = 1, 2, 4, 8
@@ -1012,11 +799,14 @@ class HidGamepad(HidDevice):
 
 class Board:
     """One console session with the monitor of the RIA, over telnet when
-    there is a key, or over a serial port."""
+    there is a key, over the debug console when the device is one of
+    dcon.py's, such as probe:SERIAL, or over a serial port. `paced` holds
+    the machine to the debug console's reads, so nothing is dropped."""
 
-    def __init__(self, device, key):
+    def __init__(self, device, key, paced=False):
         self.device = device or rp6502.Console.default_device()
         self.key = key
+        self.paced = paced
         self.dev = None
         self.con = None
         self.open()
@@ -1029,8 +819,9 @@ class Board:
         return self.device, 23
 
     def open(self):
-        if self.device == "rtt" or self.device.startswith("rtt:"):
-            self.dev = RttDevice(self.device.partition(":")[2] or None)
+        transport = dcon.transport(self.device)
+        if transport:
+            self.dev = dcon.Device(transport, self.paced)
         elif self.key:
             self.dev = rp6502.TelnetDevice(*self.address(), self.key)
         else:
@@ -1136,9 +927,10 @@ class Board:
         with open(path, "rb") as f:
             self.con.upload(f, name)
 
-    def load(self, name):
-        """Loads a ROM from the current directory. The 6502 starts."""
-        self.con.load(name)
+    def load(self, name, args=()):
+        """Loads a ROM from the current directory, with args as its
+        argv[1] on. The 6502 starts."""
+        self.con.load(name, args)
 
     def run_in_ram(self, path):
         """Writes a ROM straight into memory with BINARY and starts the 6502.

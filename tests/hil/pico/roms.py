@@ -887,5 +887,41 @@ def wide():
     return p
 
 
+# The dcon test's output: numbered lines, so a capture shows a gap, then
+# "done". At 115200 baud it takes about 0.75 s.
+DCON_LINES = 128
+DCON_TEXT = " 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\r\n"
+
+
+def dcon_output():
+    return "".join(f"{n:02X}{DCON_TEXT}" for n in range(DCON_LINES)) + "done\r\n"
+
+
+def dcon():
+    p = Asm()
+    p.store(LOOPS, 0)
+    p.symbol("line")
+    p.lda_zp(LOOPS)
+    p.jsr_abs("puthex")
+    p.ldx_imm(0)
+    p.symbol("char")
+    p.lda_abx("text")
+    p.jsr_abs("putc")
+    p.inx()
+    p.cpx_imm(len(DCON_TEXT))
+    p.bne("char")
+    p.inc_zp(LOOPS)
+    p.lda_zp(LOOPS)
+    p.cmp_imm(DCON_LINES)
+    p.bne("line")
+    p.say("done\r\n")
+    exit_with(p, 0)
+    p.use(putc, putnib, puthex)
+    p.symbol("text")
+    p.data(DCON_TEXT.encode("ascii"))
+    return p
+
+
 ROMS = {"hil-tput": tput, "hil-audio": audio, "hil-bus": bus, "hil-term": term,
-        "hil-term-loaded": term_loaded, "hil-sizes": sizes, "hil-wide": wide}
+        "hil-term-loaded": term_loaded, "hil-sizes": sizes, "hil-wide": wide,
+        "hil-dcon": dcon}

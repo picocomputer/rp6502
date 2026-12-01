@@ -3,7 +3,8 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * cache.sv alone. The bench is the CPU's side of the bus, with the address
+ * cache.sv alone, in the shape CACHE_SETS, CACHE_WAYS and CACHE_LINE, its
+ * line in words. The bench is the CPU's side of the bus, with the address
  * phase of an access in the clock that ends the access before it, and a line
  * memory that answers the line port after a random number of clocks.
  *
@@ -37,7 +38,7 @@
 typedef CACHE_MODEL dut_t;
 
 static const unsigned MEM_WORDS = 131072;
-static const unsigned LINES = MEM_WORDS / 4;
+static const unsigned LINES = MEM_WORDS / CACHE_LINE;
 static const unsigned TAGS = LINES / CACHE_SETS;
 
 struct op
@@ -76,8 +77,8 @@ struct bench
     int l_fall = 0;
     bool l_we = false;
     uint32_t l_addr = 0;
-    uint32_t l_wdata[4] = {};
-    uint32_t l_rdata[4] = {};
+    uint32_t l_wdata[CACHE_LINE] = {};
+    uint32_t l_rdata[CACHE_LINE] = {};
     long line_reads = 0, line_writes = 0;
 
     /* The placement. */
@@ -153,14 +154,14 @@ struct bench
                     fail("line_pend rose while line_done was high");
                 l_we = d->cache_line_we;
                 l_addr = d->cache_line_addr;
-                for (int i = 0; i < 4; i++)
+                for (int i = 0; i < CACHE_LINE; i++)
                     l_wdata[i] = d->cache_line_wdata[i];
             }
             else
             {
                 bool same = l_we == (bool)d->cache_line_we
                             && l_addr == d->cache_line_addr;
-                for (int i = 0; l_we && i < 4; i++)
+                for (int i = 0; l_we && i < CACHE_LINE; i++)
                     same = same && l_wdata[i] == d->cache_line_wdata[i];
                 if (!same)
                     fail("the line request changed while pending");
@@ -170,7 +171,7 @@ struct bench
                 /* The operation is taken, so the last line read is gone. */
                 l_busy = true;
                 l_cnt = (int)rnd((uint32_t)max_delay + 1);
-                for (int i = 0; i < 4; i++)
+                for (int i = 0; i < CACHE_LINE; i++)
                     l_rdata[i] = r32();
             }
         }
@@ -189,12 +190,12 @@ struct bench
         {
             if (l_cnt == 0)
             {
-                for (int i = 0; i < 4; i++)
+                for (int i = 0; i < CACHE_LINE; i++)
                 {
                     if (l_we)
-                        mem[l_addr * 4 + i] = l_wdata[i];
+                        mem[l_addr * CACHE_LINE + i] = l_wdata[i];
                     else
-                        l_rdata[i] = mem[l_addr * 4 + i];
+                        l_rdata[i] = mem[l_addr * CACHE_LINE + i];
                 }
                 if (l_we)
                     line_writes++;
@@ -220,14 +221,14 @@ struct bench
         d->clk = 1;
         d->eval();
         d->line_done = l_done;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < CACHE_LINE; i++)
             d->line_rdata[i] = l_rdata[i];
     }
 
     /* What the placement says about an access. Returns true for a miss. */
     bool place(const op &o)
     {
-        uint32_t line = o.word >> 2;
+        uint32_t line = o.word / CACHE_LINE;
         uint32_t set = line % CACHE_SETS, tag = line / CACHE_SETS;
         entry *e = &pol[set * CACHE_WAYS];
         bool miss = true;
@@ -381,7 +382,7 @@ struct bench
             {
                 const entry &e = pol[s * CACHE_WAYS + w];
                 if (e.valid && e.dirty)
-                    for (uint32_t off = 0; off < 4; off++)
+                    for (uint32_t off = 0; off < CACHE_LINE; off++)
                         words.push_back(word_of(e.tag, s, off));
             }
         for (uint32_t word : words)
@@ -405,7 +406,7 @@ struct bench
             }
         int bad = 0;
         for (unsigned i = 0; i < MEM_WORDS; i++)
-            if (!dirty[i / 4] && mem[i] != ref[i])
+            if (!dirty[i / CACHE_LINE] && mem[i] != ref[i])
                 bad++;
         if (bad)
         {
@@ -437,7 +438,7 @@ struct bench
 
     static uint32_t word_of(uint32_t tag, uint32_t set, uint32_t off)
     {
-        return (tag * CACHE_SETS + set) * 4 + off;
+        return (tag * CACHE_SETS + set) * CACHE_LINE + off;
     }
 
     bool load(uint32_t word)
@@ -462,7 +463,8 @@ static uint64_t seed_of(uint64_t n)
  * misses replace a line. */
 static uint32_t dense_word(bench &b, unsigned sets, unsigned tags)
 {
-    return bench::word_of(b.rnd(tags) * (TAGS / tags), b.rnd(sets), b.rnd(4));
+    return bench::word_of(b.rnd(tags) * (TAGS / tags), b.rnd(sets),
+                          b.rnd(CACHE_LINE));
 }
 
 UTEST(cache, random_over_the_whole_ram)
@@ -496,9 +498,9 @@ UTEST(cache, back_to_back_with_overlapping_phases)
         switch (b.rnd(4))
         {
             case 0: word = last; break;
-            case 1: word = last ^ b.rnd(4); break;
+            case 1: word = last ^ b.rnd(CACHE_LINE); break;
             /* The same set and word of the line in another way. */
-            case 2: word = last ^ (CACHE_SETS * 4 << b.rnd(2)); break;
+            case 2: word = last ^ (CACHE_SETS * CACHE_LINE << b.rnd(2)); break;
             default: word = dense_word(b, 2, CACHE_WAYS); break;
         }
         op o = b.random_op(word);
@@ -550,11 +552,11 @@ UTEST(cache, every_way_fills_and_the_oldest_goes_first)
     bench b(seed_of(5));
     const uint32_t set = CACHE_SETS - 1;
     for (uint32_t t = 0; t < CACHE_WAYS; t++)
-        b.load(bench::word_of(t, set, t & 3));
+        b.load(bench::word_of(t, set, t % CACHE_LINE));
     b.drain();
     ASSERT_EQ((long)CACHE_WAYS, b.misses());
     for (uint32_t t = 0; t < CACHE_WAYS; t++)
-        b.load(bench::word_of(t, set, 3 - (t & 3)));
+        b.load(bench::word_of(t, set, CACHE_LINE - 1 - t % CACHE_LINE));
     b.drain();
     ASSERT_EQ((long)CACHE_WAYS, b.misses());
     ASSERT_EQ((long)CACHE_WAYS, b.hits());
@@ -583,7 +585,7 @@ UTEST(cache, a_dirty_line_is_written_before_it_is_replaced)
     bench b(seed_of(6));
     const uint32_t set = 1 % CACHE_SETS;
     for (uint32_t t = 0; t < CACHE_WAYS; t++)
-        b.store(bench::word_of(t, set, t & 3), 0xD1D10000 + t);
+        b.store(bench::word_of(t, set, t % CACHE_LINE), 0xD1D10000 + t);
     b.drain();
     ASSERT_EQ(0L, b.line_writes);
     for (uint32_t t = 0; t < CACHE_WAYS; t++)
@@ -592,7 +594,8 @@ UTEST(cache, a_dirty_line_is_written_before_it_is_replaced)
         b.store(bench::word_of(CACHE_WAYS + t, set, 0), 0xD2D20000 + t);
         b.drain();
         ASSERT_EQ((long)t + 1, b.line_writes);
-        ASSERT_EQ(0xD1D10000 + t, b.mem[bench::word_of(t, set, t & 3)]);
+        ASSERT_EQ(0xD1D10000 + t,
+                  b.mem[bench::word_of(t, set, t % CACHE_LINE)]);
     }
     /* Loads replace those, and clean lines after that write nothing. */
     for (uint32_t t = 0; t < CACHE_WAYS * 2; t++)
@@ -670,6 +673,132 @@ UTEST(cache, slow_and_instant_line_memory)
         b.check();
         ASSERT_EQ(0, b.errors);
     }
+}
+
+/* A miss whose victim is dirty, with whatever comes right after it: the
+ * evicted line again, which must read back what was stored in it, a hit,
+ * or another miss in the set that evicts another dirty line. */
+UTEST(cache, a_dirty_victim_lands_whatever_comes_after_it)
+{
+    for (int delay : {0, 3, 20})
+    {
+        bench b(seed_of(12) + (uint64_t)delay);
+        b.max_delay = delay;
+        const uint32_t set = 2 % CACHE_SETS;
+        uint32_t next = 0;
+        for (int i = 0; i < 4000; i++)
+        {
+            /* Every way of the set dirty, then one more tag. */
+            for (uint32_t w = 0; w < CACHE_WAYS; w++)
+                b.store(bench::word_of(next + w, set, b.rnd(CACHE_LINE)),
+                        b.r32());
+            uint32_t gone = next;
+            next += CACHE_WAYS;
+            op o = b.random_op(bench::word_of(next++, set, b.rnd(CACHE_LINE)));
+            b.phase(&o);
+            switch (b.rnd(3))
+            {
+                case 0:
+                    b.load(bench::word_of(gone, set, b.rnd(CACHE_LINE)));
+                    break;
+                case 1: b.load(o.word); break;
+                default:
+                    b.store(bench::word_of(next++, set, b.rnd(CACHE_LINE)),
+                            b.r32());
+                    break;
+            }
+            if (next > TAGS - 2 * CACHE_WAYS - 2)
+                next = 0;
+            if (i % 500 == 499)
+                b.check();
+        }
+        b.read_dirty();
+        b.check();
+        ASSERT_EQ(0, b.errors);
+        ASSERT_GT(b.line_writes, 4000L * CACHE_WAYS / 2);
+    }
+}
+
+/* Misses one after another with no clock between: each access a line the
+ * cache does not hold, loads and stores, in a few sets, so most replace a
+ * line and many a dirty one. */
+UTEST(cache, back_to_back_misses)
+{
+    for (int delay : {0, 1, 6})
+    {
+        bench b(seed_of(13) + (uint64_t)delay);
+        b.max_delay = delay;
+        for (int i = 0; i < 100000; i++)
+        {
+            op o = b.random_op(dense_word(b, 2, TAGS));
+            b.phase(&o);
+        }
+        b.read_dirty();
+        b.check();
+        ASSERT_EQ(0, b.errors);
+        ASSERT_GT(b.misses(), 90000L);
+    }
+}
+
+/* A store that misses lands in the line its miss fills: at every word
+ * of the line, with every strobe, and the line read back whole, with a
+ * load of the stored word the very next access. */
+UTEST(cache, a_store_into_a_line_being_filled)
+{
+    static const uint8_t strbs[] = {1, 2, 4, 8, 3, 12, 15};
+    bench b(seed_of(14));
+    uint32_t tag = 0;
+    for (int round = 0; round < 8; round++)
+        for (uint32_t off = 0; off < CACHE_LINE; off++)
+            for (uint8_t strb : strbs)
+            {
+                b.max_delay = (int)b.rnd(8);
+                uint32_t set = b.rnd(CACHE_SETS);
+                uint32_t word = bench::word_of(tag++ % TAGS, set, off);
+                op o = {word, true, strb, b.r32()};
+                b.phase(&o);
+                b.load(word);
+                for (uint32_t k = 0; k < CACHE_LINE; k++)
+                    b.load(word - off + (off + 1 + k) % CACHE_LINE);
+            }
+    b.read_dirty();
+    b.check();
+    ASSERT_EQ(0, b.errors);
+}
+
+/* The reset can come in any clock of a miss: while a dirty victim goes
+ * out, before the line comes, with line_done, and in the copy. Nothing
+ * of the fill cut short is used, and the cache works on. */
+UTEST(cache, a_reset_in_the_middle_of_a_fill)
+{
+    bench b(seed_of(15));
+    b.max_delay = 8;
+    const int span = 30 + 2 * CACHE_LINE;
+    for (int k = 0; k < span * 40; k++)
+    {
+        uint32_t set = b.rnd(CACHE_SETS);
+        for (uint32_t w = 0; w < CACHE_WAYS; w++)
+        {
+            op o = b.random_op(bench::word_of(b.rnd(TAGS), set,
+                                              b.rnd(CACHE_LINE)));
+            b.phase(&o);
+        }
+        b.bomb = k % span;
+        op o = b.random_op(bench::word_of(b.rnd(TAGS), set,
+                                          b.rnd(CACHE_LINE)));
+        if (b.phase(&o) && b.phase(nullptr))
+            b.bomb = -1;
+        for (int i = 0; i < 20; i++)
+        {
+            op r = b.random_op(dense_word(b, 2, CACHE_WAYS * 2));
+            b.phase(&r);
+        }
+        if (k % 100 == 99)
+            b.check();
+    }
+    b.read_dirty();
+    b.check();
+    ASSERT_EQ(0, b.errors);
 }
 
 UTEST_MAIN()

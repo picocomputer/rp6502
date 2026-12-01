@@ -25,7 +25,7 @@ if(COMMAND rp6502_add_machine_test)
     if(RP6502_SOFT_CPU)
         rp6502_add_machine_test(exec FIRMWARE
             SOURCES test_exec.cpp ${RP6502_BENCH}/mut_rtl.cpp
-            DEFS EXEC_ROM="${EXEC_ROM}"
+            DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
             DEPENDS exec_roms
             TIMEOUT 900)
     endif()
@@ -33,7 +33,7 @@ elseif(TARGET rp6502_libretro)
     rp6502_add_test(exec LIBS ${CMAKE_DL_LIBS}
         SOURCES test_exec.cpp ${RP6502_BENCH}/mut_libretro.c
         INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
-        DEFS EXEC_ROM="${EXEC_ROM}"
+        DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
             RETRO_SO="$<TARGET_FILE:rp6502_libretro>"
         DEPENDS exec_roms rp6502_libretro
         TIMEOUT 120)
@@ -80,17 +80,20 @@ rp6502_add_test(unicode
     SOURCES test_unicode.c ${RP6502_SRC}/core/str/unicode.c
         ${RP6502_GEN}/unicode_oem.c ${RP6502_VENDOR}/fatfs/ffunicode.c
     INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_SRC} ${RP6502_VENDOR}
-        ${RP6502_GEN})
+        ${RP6502_GEN}
+    DEFS ${RP6502_OSAL_FAT_SAVE_DEFINITIONS})
 add_dependencies(test_unicode rp6502_gen_c)
 set_source_files_properties(${RP6502_VENDOR}/fatfs/ffunicode.c
     TARGET_DIRECTORY test_unicode PROPERTIES COMPILE_DEFINITIONS
     "ff_oem2uni=ref_oem2uni;ff_uni2oem=ref_uni2oem;ff_wtoupper=ref_wtoupper")
 
 set_source_files_properties(${RP6502_GEN}/layout_db.c PROPERTIES GENERATED TRUE)
-set(LAYOUT_TEST_DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN RP6502_EXFAT=0)
+# layout.c as the Pocket builds it, whose drivers.h names FatFs.
+set(LAYOUT_TEST_DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN
+    ${RP6502_OSAL_FAT_SAVE_DEFINITIONS})
 rp6502_add_test(layout
     SOURCES test_layout.c ${RP6502_SRC}/core/hid/layout.c ${RP6502_GEN}/layout_db.c
-    INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_SRC} ${RP6502_GEN}
+    INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_SRC} ${RP6502_GEN} ${RP6502_VENDOR}
     DEFS ${LAYOUT_TEST_DEFS})
 add_dependencies(test_layout rp6502_gen_c)
 

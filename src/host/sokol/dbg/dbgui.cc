@@ -42,7 +42,7 @@ extern "C"
 #include "osal/os.h"
 #include "core/rom/rom.h"        /* rom_read_asset (ROM Help viewer) */
 }
-#include "host/sokol/cli/credits.h" /* EMU_CREDITS */
+#include "host/sokol/credits.h" /* EMU_CREDITS */
 #include "core/sys/version.h"
 #include "host/sokol/app/icon.h"    /* icon_desc() - Credits masthead icon */
 
