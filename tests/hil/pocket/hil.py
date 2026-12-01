@@ -109,10 +109,13 @@ def test_dcon(dev):
     break ends the program."""
     want = roms.dcon_output().encode("ascii")
 
-    # Unpaced, the tool away for longer than the program takes.
-    dropped, _, _ = restart(dev, False)
+    # Unpaced, the tool away from before the reset, so from the firmware's
+    # start, for longer than the card's load of the ROM and the program
+    # take. Held only after the reset, the output the proxy sent before the
+    # hold reached it would count as taken.
     dev.hold()
-    time.sleep(2.0)
+    dropped, _, _ = restart(dev, False)
+    time.sleep(5.0)
     dev.hold(False)
     quiet(dev)
     lost = dev.dropped() - dropped

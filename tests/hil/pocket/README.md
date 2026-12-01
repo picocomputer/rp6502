@@ -41,7 +41,7 @@ monitor's `ping` on channel 2, beside the console.
 
 | part | passes when |
 | --- | --- |
-| unpaced, the tool away 2 s | at least all but a ring's worth of the output is dropped and counted: the program never waited for the tool |
+| unpaced, the tool away 5 s from before the reset | at least all but a ring's worth of the output is dropped and counted: the program never waited for the tool |
 | paced, the tool away 0.5 s at a time | the capture holds the whole output and the firmware's start before it, with nothing dropped and no release |
 | paced, the tool away 1.5 s | the tool is let go exactly once, and is paced again after |
 | a break part way through | the program ends before `done` |
