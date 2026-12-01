@@ -6,11 +6,13 @@ endif()
 
 add_executable(vtrun vtrun.c xmirror.c ${RP6502_SRC}/host/sokol/cli/png.c)
 target_include_directories(vtrun PRIVATE ${RP6502_SRC} ${RP6502_BENCH})
-target_link_libraries(vtrun PRIVATE emu_core rp6502_bench rp6502_bench_log util)
+set_property(TARGET vtrun PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
+target_link_libraries(vtrun PRIVATE emu_core_test rp6502_bench rp6502_bench_log util)
 
 # vttest's pauses, preloaded into it so they end as soon as vtrun has
 # answered what came before them.
 add_library(vtsleep SHARED vtsleep.c)
+set_property(TARGET vtsleep PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
 target_link_libraries(vtsleep PRIVATE dl)
 
 # vttest is a submodule, pinned so the screens it draws stay the same, and

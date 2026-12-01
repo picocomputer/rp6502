@@ -92,5 +92,5 @@ elseif(RP6502_TEST_TREE STREQUAL "sokol")
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(progmap LIBS emu_core SOURCES test_progmap.c TIMEOUT 60)
+    rp6502_add_test(progmap LIBS emu_core_test SOURCES test_progmap.c TIMEOUT 60)
 endif()

@@ -1,4 +1,4 @@
-rp6502_add_test(script LIBS emu_core ROM ${GAMEPAD_ROM} DEPENDS gamepad_roms
+rp6502_add_test(script LIBS emu_core_test ROM ${GAMEPAD_ROM} DEPENDS gamepad_roms
     SOURCES test_script.c ${RP6502_SRC}/host/sokol/cli/script.c
         ${RP6502_SRC}/host/sokol/cli/expr.c
         ${RP6502_SRC}/host/sokol/cli/png.c ${RP6502_SRC}/host/sokol/cli/state.c
@@ -123,17 +123,17 @@ set_tests_properties(cli_fill_is_decimal PROPERTIES LABELS "cli;host.emu")
 
 rp6502_add_test(units
     SOURCES test_units.c ${RP6502_SRC}/host/sokol/cli/cli.c
-    LIBS emu_core ROM ${ADVENTURE_ROM})
+    LIBS emu_core_test ROM ${ADVENTURE_ROM})
 if(WIN32)
     target_link_libraries(test_units PRIVATE wingetopt)
     target_compile_definitions(test_units PRIVATE _BSD_SOURCE)
 endif()
 
-rp6502_add_test(sys LIBS emu_core)
+rp6502_add_test(sys LIBS emu_core_test)
 
-rp6502_add_test(term LIBS emu_core)
+rp6502_add_test(term LIBS emu_core_test)
 
-rp6502_add_test(sst LIBS emu_core ROM ${ADVENTURE_ROM})
+rp6502_add_test(sst LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
 # YM3812-LLE, nukeykt's gate-level model of the die, is the oracle for the
 # OPL2 engine. It is GPL-2 and is compiled into this test only.
@@ -188,7 +188,7 @@ rp6502_add_test(pace SOURCES test_pace.c
 rp6502_add_test(ring SOURCES test_ring.c ${RP6502_SRC}/core/sys/ring.c
     INCLUDES ${RP6502_SRC}/host/sokol)
 
-rp6502_add_test(com LIBS emu_core)
+rp6502_add_test(com LIBS emu_core_test)
 
 # The debug console's block, with rings small enough to wrap.
 rp6502_add_test(dcon SOURCES test_dcon.c ${RP6502_SRC}/core/com/dcon.c
@@ -198,22 +198,22 @@ rp6502_add_test(dcon SOURCES test_dcon.c ${RP6502_SRC}/core/com/dcon.c
 
 # The core manifold with a debug console, emu_core's, whose block the test
 # gives it.
-rp6502_add_test(dcon_manifold LIBS emu_core)
+rp6502_add_test(dcon_manifold LIBS emu_core_test)
 
-rp6502_add_test(mouse LIBS emu_core)
+rp6502_add_test(mouse LIBS emu_core_test)
 
-rp6502_add_test(rln LIBS emu_core)
+rp6502_add_test(rln LIBS emu_core_test)
 
 rp6502_add_test(tio SOURCES test_tio.c ${RP6502_SRC}/core/com/tio.c
     INCLUDES ${RP6502_SRC}/host/sokol)
 
-rp6502_add_test(clk LIBS emu_core)
+rp6502_add_test(clk LIBS emu_core_test)
 
-rp6502_add_test(tim LIBS emu_core)
+rp6502_add_test(tim LIBS emu_core_test)
 
-rp6502_add_test(attr LIBS emu_core)
+rp6502_add_test(attr LIBS emu_core_test)
 
-rp6502_add_test(pcm_mix LIBS emu_core ROM ${ADVENTURE_ROM})
+rp6502_add_test(pcm_mix LIBS emu_core_test ROM ${ADVENTURE_ROM})
 if(NOT WIN32)
     target_link_libraries(test_pcm_mix PRIVATE m)
 endif()
@@ -221,26 +221,26 @@ endif()
 rp6502_add_test(log SINK
     DEFS RP6502_LOG_LEVEL=RP6502_LOG_WARN RP6502_LOG_LEVEL_loud=RP6502_LOG_DEBUG)
 
-rp6502_add_test(render LIBS emu_core ROM ${ADVENTURE_ROM})
+rp6502_add_test(render LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
-rp6502_add_test(pointer LIBS emu_core INCLUDES ${RP6502_GEN})
+rp6502_add_test(pointer LIBS emu_core_test INCLUDES ${RP6502_GEN})
 
-rp6502_add_test(mix SPLIT LIBS emu_core TIMEOUT 300
+rp6502_add_test(mix SPLIT LIBS emu_core_test TIMEOUT 300
     DEFS AUD_ROM_OPL_SPREAD="${OPL_SPREAD_ROM}" AUD_ROM_OPL_FLAT="${OPL_FLAT_ROM}"
     DEPENDS aud_roms)
 
 # The window's side of each, the event queue, the machine's end of it, and the events.
 set(EVQ_SOURCES ${RP6502_SRC}/host/sokol/app/evq.c ${RP6502_SRC}/host/sokol/app/evq_machine.c)
 
-rp6502_add_test(gamepad_input LIBS emu_core
+rp6502_add_test(gamepad_input LIBS emu_core_test
     SOURCES test_gamepad_input.c ${RP6502_SRC}/host/sokol/app/gamepad.c ${EVQ_SOURCES}
     INCLUDES ${RP6502_VENDOR})
 
-rp6502_add_test(input LIBS emu_core
+rp6502_add_test(input LIBS emu_core_test
     SOURCES test_input.c ${RP6502_SRC}/host/sokol/app/input.c ${EVQ_SOURCES}
     INCLUDES ${RP6502_VENDOR})
 
-rp6502_add_test(dbg LIBS emu_core ROM ${ADVENTURE_ROM} TIMEOUT 60)
+rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM} TIMEOUT 60)
 
 rp6502_add_test(dwarf5
     SOURCES test_dwarf5.c

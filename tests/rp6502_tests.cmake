@@ -118,6 +118,11 @@ rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp
     sleepheld)
 rp6502_test_roms(savgrow_roms host/pocket/savgrow.py savgrow savfar savretry)
 
+# The emulator's machine as a test links it, with no LTO (emu.cmake).
+if(TARGET emu_core)
+    rp6502_emu_core_test()
+endif()
+
 # What every test executable links, compiled once for the tree: tb_seed.c,
 # the host's answers a test's machine asks for, tb_version.c, the version
 # it shows, and the CRC. rp6502_bench_log sends the machine's log to stderr,
@@ -143,7 +148,7 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     add_library(mut_emu STATIC ${RP6502_BENCH}/mut_emu.c)
     target_include_directories(mut_emu PUBLIC ${RP6502_BENCH}
         PRIVATE ${RP6502_UTEST_DIR})
-    target_link_libraries(mut_emu PUBLIC emu_core)
+    target_link_libraries(mut_emu PUBLIC emu_core_test)
 elseif(RP6502_TEST_TREE STREQUAL "libretro")
     add_library(mut_libretro STATIC ${RP6502_BENCH}/mut_libretro.c)
     target_include_directories(mut_libretro PUBLIC ${RP6502_BENCH}
@@ -262,7 +267,7 @@ function(rp6502_add_test name)
     if(T_DEFS)
         target_compile_definitions(test_${name} PRIVATE ${T_DEFS})
     endif()
-    if(NOT "emu_core" IN_LIST T_LIBS AND NOT "${T_DEFS}" MATCHES "RP6502_LOG_LEVEL=")
+    if(NOT "emu_core_test" IN_LIST T_LIBS AND NOT "${T_DEFS}" MATCHES "RP6502_LOG_LEVEL=")
         rp6502_log_definitions(test_${name} PRIVATE)
     endif()
 

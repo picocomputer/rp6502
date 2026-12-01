@@ -1,6 +1,6 @@
 if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(gamepad LIBS emu_core TIMEOUT 60)
-    rp6502_add_test(keyboard LIBS emu_core TIMEOUT 60)
+    rp6502_add_test(gamepad LIBS emu_core_test TIMEOUT 60)
+    rp6502_add_test(keyboard LIBS emu_core_test TIMEOUT 60)
 
     # keymap.c, the keyboard driver of a machine with no system under it, on
     # emu_core, which has hid_null.c in its place; the test keeps that out of
@@ -16,6 +16,8 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     target_compile_definitions(test_keymap_layout PRIVATE
         PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN
         ${RP6502_OSAL_FAT_SAVE_DEFINITIONS})
+    set_property(TARGET test_keymap_layout
+        PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
     if(COMMAND rp6502_msvc_dialect)
         rp6502_msvc_dialect(test_keymap_layout)
     endif()
@@ -23,13 +25,13 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     rp6502_add_test(keymap
         SOURCES test_keymap.c ${RP6502_SRC}/core/hid/keymap.c
             $<TARGET_OBJECTS:test_keymap_layout>
-        LIBS emu_core TIMEOUT 60)
+        LIBS emu_core_test TIMEOUT 60)
 
     rp6502_add_test(parse SOURCES test_parse.c ${RP6502_SRC}/core/hid/parse.c
-        LIBS emu_core TIMEOUT 60)
+        LIBS emu_core_test TIMEOUT 60)
 
     rp6502_add_test(ps2 SOURCES test_ps2.c ${RP6502_SRC}/core/hid/ps2.c
-        LIBS emu_core TIMEOUT 60)
+        LIBS emu_core_test TIMEOUT 60)
 endif()
 
 if(TARGET rp6502-emu)

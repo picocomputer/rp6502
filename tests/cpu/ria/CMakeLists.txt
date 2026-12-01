@@ -20,7 +20,7 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
             --scratch ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(rom_tool PROPERTIES LABELS "gate;cpu.ria")
 
-    rp6502_add_test(features LIBS emu_core ROM ${ADVENTURE_ROM})
+    rp6502_add_test(features LIBS emu_core_test ROM ${ADVENTURE_ROM})
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
@@ -46,7 +46,7 @@ elseif(RP6502_TEST_TREE STREQUAL "sokol")
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(rtc LIBS emu_core)
+    rp6502_add_test(rtc LIBS emu_core_test)
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
@@ -72,7 +72,7 @@ elseif(RP6502_TEST_TREE STREQUAL "sokol")
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(clock LIBS emu_core ROM ${ADVENTURE_ROM})
+    rp6502_add_test(clock LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
     set_source_files_properties(${RP6502_GEN}/unicode_oem.c
         PROPERTIES GENERATED TRUE)

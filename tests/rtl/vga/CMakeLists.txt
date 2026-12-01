@@ -18,7 +18,7 @@ rp6502_add_machine_test(vidregs FIRMWARE
 rp6502_add_machine_test(fontstore FIRMWARE
     SOURCES test_fontstore.cpp
     TIMEOUT 900)
-target_link_libraries(test_fontstore PRIVATE emu_core)
+target_link_libraries(test_fontstore PRIVATE emu_core_test)
 
 rp6502_add_machine_test(blink FIRMWARE
     SOURCES test_blink.cpp

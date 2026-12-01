@@ -1,6 +1,6 @@
 if(RP6502_TEST_TREE STREQUAL "sokol")
     # The host's own drive, FS: or the Windows letters.
-    rp6502_add_test(fs SOURCES test_fs.c ${RP6502_TB_HOSTOS} LIBS emu_core)
+    rp6502_add_test(fs SOURCES test_fs.c ${RP6502_TB_HOSTOS} LIBS emu_core_test)
 
     # core/api/std.c and core/api/dir.c built with rows/drivers.h, a table of
     # two drives made up in test_rows.c, and dir.c routing between them.
@@ -8,17 +8,17 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
         SOURCES test_rows.c ${RP6502_SRC}/core/api/std.c
             ${RP6502_SRC}/core/api/dir.c
         INCLUDES ${CMAKE_CURRENT_LIST_DIR}/rows
-        LIBS emu_core)
+        LIBS emu_core_test)
 
     rp6502_add_test(drive SOURCES test_drive.c ${RP6502_TB_HOSTOS}
-        LIBS emu_core ROM ${ADVENTURE_ROM})
+        LIBS emu_core_test ROM ${ADVENTURE_ROM})
 endif()
 
 # SAVE:, the FatFs volume in a ROM's .sav, on the desktop's machine and on
 # the libretro core's, where it is the only drive.
 if(RP6502_TEST_TREE STREQUAL "sokol" OR RP6502_TEST_TREE STREQUAL "libretro")
     rp6502_add_test(save SOURCES test_save.c ${RP6502_TB_HOSTOS}
-        LIBS emu_core ROM ${ADVENTURE_ROM})
+        LIBS emu_core_test ROM ${ADVENTURE_ROM})
 endif()
 
 if(TARGET rp6502-emu)

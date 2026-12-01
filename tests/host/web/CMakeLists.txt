@@ -6,9 +6,11 @@ include(${RP6502_ROOT}/submodules.cmake)
 rp6502_submodule(vendor/utest SENTINEL utest.h
     WANTS "the web player's tests")
 
+rp6502_emu_core_test()
 add_executable(test_websav test_websav.c)
+set_property(TARGET test_websav PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
 target_include_directories(test_websav PRIVATE ${RP6502_VENDOR}/utest)
-target_link_libraries(test_websav PRIVATE emu_core)
+target_link_libraries(test_websav PRIVATE emu_core_test)
 target_link_options(test_websav PRIVATE
     "SHELL:--pre-js ${RP6502_SRC}/host/web/sav.js"
     "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/websav_pre.js")
