@@ -392,7 +392,7 @@ together.
   terminal shows and what is typed on it reaches the console as on the
   Pico's serial line: 115200 baud 8N1, with no flow control. The console
   already keeps that pace, so a byte that finds the core's queue full
-  waits for room. It stays the console's wire until PPP and the modem
+  waits for room. It stays the console's wire until PPP and MIDI
   take the UART; the bench's console is the debug console.
 - `sw/ddrcon.c`: the debug console (The debug console, below), in a
   firmware built with `RP6502_CONSOLE_DEBUG`: it gives
@@ -737,10 +737,22 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
 - **The UART** is `UART_TXD` and `UART_RXD`. RTS and DTR, active low,
   are held at 0, ready, and CTS is not read, so the core takes whatever
   the HPS sends. `CONF_STR` has no UART field, so the OSD offers no UART
-  mode. The UART is meant for PPP and the modem once the core offers
-  them; until then the console's wire is on it, as on the Pico's serial
-  line. The bench reads the console through the debug console
-  (below).
+  mode. The UART is meant for the network and MIDI; until then the
+  console's wire is on it, as on the Pico's serial line. The bench reads
+  the console through the debug console (below). The plan, all on stock
+  Main:
+  - **PPP** for the network. Main runs `pppd` on its end and the machine
+    gets `<lan>.254`, over wired or Wi-Fi alike; the firmware runs lwIP
+    over PPP, with the RIA-W's net code on top. ao486's
+    `UART115200:4000000(Turbo 115200)` shows a core may list 4 Mbaud,
+    about 400 KB/s, which needs RTS/CTS here.
+  - **MIDI** to MidiLink (FluidSynth, MUNT, USB MIDI or an mt32-pi).
+  - The user picks the mode in the OSD, None, PPP, Console, MIDI or
+    Modem, one at a time, so the network and MIDI are not on at once.
+    PPP and Console share one baud, MIDI and Modem have one each, from
+    the speeds `CONF_STR` lists. Main sends the core the mode and baud
+    at every change (`UIO_SET_UART`), and the firmware follows: the
+    console's wire with None, the network with PPP, MIDI with MIDI.
 - **`RP6502.sdc`** has no constraints of its own: `sys/sys_top.sdc`
   derives every clock, the PLL's among them, `rtl/wiring.sdc` holds
   the machine's multicycles, and `rtl/sync.sdc` cuts the path into the
