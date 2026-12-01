@@ -83,6 +83,14 @@ add_test(NAME mister_map
         --sw ${RP6502_SRC}/host/mister/sw)
 set_tests_properties(mister_map PROPERTIES LABELS "gate;host.mister")
 
+# The OSD's root page, CONF_STR as Main draws it: its opening lines, its
+# rows within the menu's and every text line within a row.
+add_test(NAME mister_osd
+    COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/mister/gen/osd_gate.py
+        --version ${RP6502_SRC}/host/mister/gen/version.py
+        --top ${RP6502_MISTER_TREE}/RP6502.sv)
+set_tests_properties(mister_osd PROPERTIES LABELS "gate;host.mister")
+
 rp6502_mister_sys(MISTER_SYS WANTS "the sys_sdc_names gate")
 if(MISTER_SYS)
     add_test(NAME sys_sdc_names

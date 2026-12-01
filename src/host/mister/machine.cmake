@@ -21,7 +21,10 @@ set(RP6502_MISTER_SYS_REPO "" CACHE PATH
 # modules, the register layout's package and the MiSTer glue, mister_core
 # last. Call it after rtl.cmake. In one folder two files of one name would
 # be one file, so that is an error, and it is the error a hazard3 override
-# would make if hazard3's own copy were listed as well.
+# would make if hazard3's own copy were listed as well. The tree's rtl/
+# also gets mister_stamp_pkg.sv, the OSD's version line, which only the
+# MiSTer build makes (src/host/mister/CMakeLists.txt appends it last), so
+# it is not in <out>, but its name is checked against the rest here.
 function(rp6502_mister_rtl out)
     set(rtl ${RP6502_RTL_SOURCES} ${RP6502_RTL_HAZARD3}
         ${RP6502_ASSETS}/mister_version_pkg.sv
@@ -32,7 +35,7 @@ function(rp6502_mister_rtl out)
         ${RP6502_MISTER_CORE}/mister_core.sv)
     file(GLOB_RECURSE tree_rtl ${RP6502_MISTER_TREE}/rtl/*)
     set(seen)
-    foreach(src ${rtl} ${RP6502_RTL_INCLUDES} ${tree_rtl})
+    foreach(src ${rtl} ${RP6502_RTL_INCLUDES} ${tree_rtl} mister_stamp_pkg.sv)
         get_filename_component(name ${src} NAME)
         if(name IN_LIST seen)
             message(FATAL_ERROR "the MiSTer tree's rtl/ would get two files "

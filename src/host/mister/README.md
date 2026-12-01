@@ -680,7 +680,8 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   With blanks after the text lines, Load ROM and the savestates, and
   before Reset, the root page is 13 rows. `menu.cpp` sets
   `OsdSetSize(16)` as the menu opens and puts Exit in the last row, so
-  the page holds two more entries before it scrolls. The savestate keys
+  the page holds two more entries before it scrolls. `mister_osd`
+  draws the page as Main does and holds it to that. The savestate keys
   are the firmware's, not Main's (`sw/hps.c`): Win+F1 to F4, either Win
   key, loads slot 1 to 4 and Win+Alt+F1 to F4 saves to it, each naming
   its slot whatever the Savestate Slot says, which it leaves alone. The
@@ -936,6 +937,10 @@ sees RESET first.
 - `mister_map`: the DDR3's map in `gen/version.py` against every place
   that depends on it: `mmio.h`, `CONF_STR` in `RP6502.sv`, `mister_mem`
   and the firmware (`gen/mister_map_gate.py`).
+- `mister_osd`: the OSD's root page, `CONF_STR` drawn as `menu.cpp`
+  draws it, opens with the machine's name, the version, the docs'
+  address and a blank, fits the 15 rows above Exit, and every text line
+  fits its row (`gen/osd_gate.py`).
 - `sdc_filters_mister`: `RP6502.sdc`, `wiring.sdc` and `sync.sdc` name
   only what the MiSTer RTL has.
 - `sys_sdc_names`: none of `sys_top.sdc`'s bare name patterns can match
