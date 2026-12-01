@@ -209,25 +209,25 @@ module tb_psst (
     logic [31:0] refreshes, sref_clocks;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    fpga_sdram sdram (
+    pocket_sdram sdram (
         .clk(clk_sys),
         .pll_locked(1'b1),
         .rd_pend(rd_pend),
         .rd_addr(rd_addr),
-        .fpga_sdram_rword(rword),
-        .fpga_sdram_rvalid(rvalid),
+        .pocket_sdram_rword(rword),
+        .pocket_sdram_rvalid(rvalid),
         .w_avail(1'b0),
         .w_addr(25'd0),
         .w_data(16'd0),
         .w_mask(2'b00),
-        .fpga_sdram_wtake(),
+        .pocket_sdram_wtake(),
         .line_pend(1'b0),
         .line_we(1'b0),
         .line_addr(22'd0),
         .line_wdata(128'd0),
-        .fpga_sdram_line_rdata(),
-        .fpga_sdram_line_done(),
-        .fpga_sdram_ready(tb_psst_sdram_ready),
+        .pocket_sdram_line_rdata(),
+        .pocket_sdram_line_done(),
+        .pocket_sdram_ready(tb_psst_sdram_ready),
         .dram_cke(cke),
         .dram_a(a),
         .dram_ba(ba),

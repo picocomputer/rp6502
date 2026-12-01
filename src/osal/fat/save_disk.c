@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * The diskio of a machine whose only FatFs volume is SAVE: the desktop
- * emulators, the web build, the libretro core and the Pocket. Volume 0 is
- * SAVE, reached by its name alone, and its block device is sav.h's. A
- * machine with other FatFs volumes, as the Pico has, routes its SAVE volume
- * to sav.h in its own diskio instead.
+ * emulators, the web build, the libretro core and the FPGA hosts, the Pocket
+ * and the MiSTer. Volume 0 is SAVE, reached by its name alone, and its block
+ * device is sav.h's. A machine with other FatFs volumes, as the Pico has,
+ * routes its SAVE volume to sav.h in its own diskio instead.
  */
 
 #include "osal/fat/sav.h"

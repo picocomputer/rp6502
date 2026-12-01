@@ -4,9 +4,10 @@ These notes are for working on this core. The core is the machine,
 `core/mister_core.sv`, with its firmware, `boot.rom`, which Main loads
 at core start. It boots to the console's terminal, on screen and on the
 UART to the HPS, runs the ROMs the OSD's Load ROM sends, and takes
-Main's keyboard, mouse and joysticks. Its one drive is `SAVE:`, the
-FatFs volume of every machine, in the ROM's `.sav`, which Main mounts
-on hps_io's SD slot 0. Its savestates are the Pocket's Memories, in four
+Main's keyboard, mouse and joysticks. Everything it keeps is in the
+DDR3, so it needs no SDRAM board. Its one drive is `SAVE:`, the FatFs
+volume of every machine, in the ROM's `.sav`, which Main mounts on
+hps_io's SD slot 0. Its savestates are the Pocket's Memories, in four
 slots picked from the OSD, which Main keeps as files.
 
 ## Changes to propose to Main
@@ -263,70 +264,73 @@ together.
 `src/host/fpga/sw`, with what the MiSTer decides behind its host seam
 (`src/host/fpga/README.md`):
 
-- `gen/version.py`: the register layout version, 0x4D002004, host id
-  'M', and the savestates' slots in the DDR3, `SS_BASE` and `SS_SLOT`.
-  It makes `mister_version.h` for the firmware and
-  `mister_version_pkg.sv` for the RTL, whose `SS_CONF` is CONF_STR's
-  `SS3E000000:80000`, and whose `TZ_CONF` and `CREDITS_CONF` are its
-  time zone entries and its credits' pages (The core, below).
+- `gen/version.py`: `HOST_VERSION`, 9, which with the machine's half
+  makes the register layout version, 0x4D002009, host id 'M'; the
+  DDR3's map (The DDR3, below); and the OSD's entries that are made at
+  build time, `SS_CONF`, `SLOT_CONF`, `TZ_CONF` and `CREDITS_CONF` (The
+  top, below). It writes `mister_version.h` for the firmware and
+  `mister_version_pkg.sv` for the RTL. Raise `HOST_VERSION` when the host
+  window or `fpga_host.h` changes in a way the firmware sees.
 - `machine.h`, `drivers.h`: the Pocket's driver list with `hps.c` in
-  place of its APF. The one drive is
-  `FAT_SAVE_DRIVER`, `SAVE:` (`src/osal/fat/save.h`), the last STD row,
-  so the boot drive, with `OEM_FS_DRIVER` before it as on the Pocket,
-  and FatFs as `fatfs.cmake` sets it, the Pocket's settings.
-  `host/fpga/sw/fpga_machine.h` defines `RP6502_SST` for every FPGA
-  host, so the stdio rows keep their savestate parts.
+  place of its APF. The one drive is `FAT_SAVE_DRIVER`, `SAVE:`
+  (`src/osal/fat/save.h`), the last STD row, so the boot drive, with
+  `OEM_FS_DRIVER` before it as on the Pocket, and FatFs with the
+  settings of every machine whose only volume is `SAVE:`
+  (`src/osal/fat/fat.cmake`). `host/fpga/sw/fpga_machine.h` defines
+  `RP6502_SST` for every FPGA host, so the stdio rows keep their
+  savestate parts, and sets `RP6502_HAS_EXEC` 0, so EXEC fails with
+  ENOSYS, as on every game player.
 - `fpga_host.h`: the RTC, the ROM slot, the savestates of `sw/ss.c`
   behind the wake seam, and the seams of what the core does not have
-  yet. The clock is the local time Main sends as BCD
-  before it lets the core out of reset, which `fpga_rtc_epoch` turns
-  into seconds, and the time zone is the OSD's Region and City, one
-  of `core/def/tz.def`'s zones, which should be the MiSTer's own, since Main's
-  RTC is its Linux's local time. The shared `host/fpga/sw/time.c` takes
-  the local time to UTC by the zone's rules with core's `tim_tz_utc`,
-  as the Pico's SET TZ zones are read: an hour that comes twice as
-  summer time ends is taken as the second, in standard time, and an
-  hour summer time skips, which Main never sends, as standard time.
-  `fpga_rtc_utc` gives the timestamp instead when it is UTC (Changes to
-  propose to Main). `fpga_tz_setting` and `fpga_kb_layout` read the OSD's
-  Settings from its status, `sw/bridge.h`'s `OSD_KB`, `OSD_REGION` and
-  `OSD_CITY`, the zone the region's first zone plus the City, its first
-  for a City past its list and Etc/UTC for a Region past the list, and
-  the shared `host/fpga/sw/cfg.c` follows them as on the Pocket, a
-  change at once. The start runs the ROM in the slot. `sw/welcome.c`,
-  a driver, draws the title screen on a first boot, when the main loop's
+  yet. The clock is the local time Main sends as BCD before it lets the
+  core out of reset, which `fpga_rtc_epoch` turns into seconds, and the
+  time zone is the OSD's Region and City, one of `core/def/tz.def`'s
+  zones, which should be the MiSTer's own, since Main's RTC is its
+  Linux's local time. The shared `host/fpga/sw/time.c` takes the local
+  time to UTC by the zone's rules with core's `tim_tz_utc`, as the
+  Pico's SET TZ zones are read: an hour that comes twice as summer time
+  ends is taken as the second, in standard time, and an hour summer
+  time skips, which Main never sends, as standard time. `fpga_rtc_utc`
+  gives the timestamp instead when it is UTC (Changes to propose to
+  Main). `fpga_tz_setting` and `fpga_kb_layout` read the OSD's Settings
+  from its status, `sw/bridge.h`'s `OSD_KB`, `OSD_REGION` and
+  `OSD_CITY`: the zone is the region's first zone plus the City, its
+  first for a City past its list and Etc/UTC for a Region past the
+  list, and the shared `host/fpga/sw/cfg.c` follows them as on the
+  Pocket, a change at once.
+- The start. The shared start loop, `host/fpga/sw/fpga_main.c`, runs
+  the ROM in the slot once a Load ROM has come. `sw/welcome.c`, a
+  driver, draws the title screen on a first boot, when the main loop's
   first pass finds no program run and no ROM in the slot: the machine's
   name in double size, its version, the docs' address and the keys for
   the OSD and the savestates in a box, centered, the cursor hidden. The
-  first program then starts on a terminal reset with RIS. A start
-  that is refused says why in one line on the console, as the shared
-  start loop, `host/fpga/sw/fpga_main.c`, words it from
+  first program then starts on a terminal reset with RIS. A start that
+  is refused says why in one line on the console, worded from
   `core/def/str_en.def`: `?ROM too large` for one too large for the
   slot, the loader's own reason for one that does not load, such as
   `?ROM data invalid` for an empty file or `?ROM has no reset vector`,
   and the errno's line, such as `?Disk error`, for one the slot could
-  not give. EXEC fails with ENOSYS, as on every game player:
-  `host/fpga/sw/fpga_machine.h` sets `RP6502_HAS_EXEC` 0.
+  not give.
 - The ROM's name. Main tells the core a file's extension and never its
   name, so the ROM in the slot is always `:MiSTer.rp6502`, its argv[0]:
   the null drive's one ROM (`core/rom/nodrive.h`), recorded as the file
-  `sw/fs.h`'s `FS_ROM_FILE` names. A known gap: a program
-  sees no real name. Its save is its own all the same, since Main names
-  the `.sav` from the file (The save, below).
+  `sw/fs.h`'s `FS_ROM_FILE` names. A program sees no real name, a known
+  gap. Its save is its own all the same, since Main names the `.sav`
+  from the file (The save, below).
 - `sw/bridge.h`: mister_core's host window at 0x80000000, decoded by
-  bits 18:16. 0 is the console's UART, 1 what hps_io has from Main: the
+  bits 18:16. 0 is the console's UART; 1 what hps_io has from Main: the
   OSD's status, the RTC, the keyboard, the mouse, the timestamp and the
-  joysticks, and `OSD_MASK`, status_menumask's bits 15:1; 2
-  the ROM slot, its size, `ROM_SIZE`, and `ROM_LOADED`, set once a Load
-  ROM has come; 3 the version that `ver_check`
+  joysticks, and `OSD_MASK`, status_menumask's bits 15:1; 2 the ROM
+  slot's `ROM_SIZE` and `ROM_LOADED`; 3 the version that `ver_check`
   reads at 0x80030000; 4 hps_io's SD slot 0: the mount, the `.sav`'s
   size as the core knows it, a block request's registers and its 16 KiB
-  buffer; 5 the savestates: the OSD's requests, a word of the DDR3's
-  slots at a time, and the OSD's popups; and 6 the debug console's block
-  in the DDR3, read and written as memory. The ROM slot is `ROM_IMG`,
-  0x60200000 in the staging store, and `ROM_MAX`, 30 MB. The savestate
-  blob is `SST_BLOB`, 0x60080000, just past the soft CPU's memory, as
-  large as a slot less its header.
+  buffer; 5 the OSD's savestate requests and its popups; and 6 the
+  debug console's block, read and written as memory. Everything else in
+  the DDR3 the firmware reaches through the staging store, at each
+  place's distance from `MEM_BASE`, as `mister_version.h` gives it: the
+  ROM slot, `ROM_IMG` and `ROM_MAX`; the savestate slots, `SST_SLOT`;
+  and the savestate blob, `SST_BLOB`, just past the soft CPU's memory,
+  as large as a slot less its header.
 - `sw/uart.c`: the console's serial line. The UART is attached as the
   console's wire (`core/com/manifold.h`), so it carries what the
   terminal shows and what is typed on it reaches the console as on the
@@ -369,17 +373,17 @@ together.
   with `?Save file read-only`, and one with bytes that does not mount
   with `?Save file invalid`.
 - `sw/ss.c`: the savestates (Savestates, below), the OSD's picks and
-  the savestate keys `sw/hps.c` takes (The OSD, below), with the steps every
-  FPGA host shares, `host/fpga/sw/state.h`: the hold, the save and the
-  end of a load. A save is made as the Pocket makes one, with the machine
-  held, into the blob, then written to its slot a word at a time, its
-  header last: word 1 the blob's 32-bit words, and word 0 one past what
-  the slot held, skipping all ones, so Main always sees a change and
-  writes the file. A load reads the slot into the blob and checks it
-  there while the program runs on: an empty slot, one whose state this
-  build cannot load, or one read before a Load ROM, is refused with a
-  popup and changes nothing. One that checks out stops the program, as
-  the Pocket's load into a running machine does, so its files close the
+  the savestate keys `sw/hps.c` takes (The OSD, below), with the steps
+  every FPGA host shares, `host/fpga/sw/state.h`: the hold, the save and
+  the end of a load. A save is made as the Pocket makes one, with the
+  machine held, into the blob, then copied into its slot, its header
+  last: word 1 the blob's 32-bit words, then word 0 one past what the
+  slot held, never all ones, so Main always sees a change and writes the
+  file. A load copies the slot into the blob and checks it there while
+  the program runs on: an empty slot, one whose state this build cannot
+  load, or one read before a Load ROM, is refused with a popup and
+  changes nothing. One that checks out stops the program, as the
+  Pocket's load into a running machine does, so its files close the
   usual way, and is loaded with the machine held. The `.sav` is the one
   already on SD slot 0, so the `SAVE` row mounts it again and the rows
   after it reopen what was open on it. A load its rows refuse has reset
@@ -410,8 +414,7 @@ together.
     the triggers pass straight through, and the type is unknown
     (`GAMEPAD_TYPE_UNKNOWN`): Main maps every controller to the SNES's
     positions, A east and B south, so the core cannot know what its
-    buttons say.
-    The sticks bit is set once the right stick has moved.
+    buttons say. The sticks bit is set once the right stick has moved.
   - `hps_osd` sets `OSD_MASK` from the OSD's Region, bit n for region n
     and none for Etc/UTC, so Main shows that region's City (The OSD,
     below).
@@ -424,79 +427,112 @@ it, so none of them reach a program (a core with `PS2WE` would get them,
 but also Main's key repeats). The OSD is Win+F12 (`F12KEYMOD`), so F12
 alone is a program's. The core does not drive the keyboard's lights.
 
+## The DDR3
+
+Everything of the core's is in the DDR3, in the part from 0x30000000 to
+0x40000000 that the wiki recommends a core keep to, clear of the
+scaler's buffers and Main's frame buffer. `gen/version.py` maps it in
+four regions on 4 KB boundaries, as Main's maps of `/dev/mem` need, and
+fails the build for a map whose regions overlap or leave that part:
+
+| region | at | bytes | written by |
+| --- | --- | --- | --- |
+| the soft CPU's block, `MEM_BASE` | 0x30000000 | 2 MB | the core |
+| the savestate slots, `SS_BASE` | 0x30200000 | 4 x 512 KB | the core, and Main at a Load ROM |
+| the debug console's block, `DCON_BASE` | 0x30400000 | 64 KB | the core and the tool on Linux |
+| the ROM slot, `SLOT_BASE` | 0x38000000 | 128 MB | Main, at a Load ROM |
+
+The soft CPU's block starts with its memory, `mmio.h`'s `MEM_MAX`
+bytes, the cache's window, where `boot.rom` lands, and has the
+savestate blob past it. Nothing the ARM writes shares a byte with
+either, so the cache never holds a line the ARM has changed. The ROM
+slot is the top 128 MB, a byte more than the largest size hps_io's
+27-bit `ioctl_addr` reports, and Main copies a file into the DDR3 only
+when it ends at or below the top, so a file too large for the slot never
+reaches the regions below it. `mister_map` checks every place that
+depends on the map (`gen/mister_map_gate.py`).
+
+The port is `sys_top.v`'s `DDRAM`, an Avalon slave on the HPS's bridge,
+clocked by clk_sys: a 64-bit word at each address, bursts, byte
+enables, `DDRAM_BUSY` its waitrequest and `DDRAM_DOUT_READY` its
+readdatavalid. Two modules stand in front of it:
+
+- `core/mister_ddr.sv` is its one master. It has one request out at a
+  time, so the soft CPU's accesses reach the DDR3 in its order, and
+  sees a request through whatever resets meanwhile, since an Avalon
+  master may not take one back. sys_top's RESET holds the port at
+  sysmem's `f2sdram_safe_terminator`; mister_ddr stops issuing a clock
+  before the terminator can take the port and starts again a clock after
+  it can let it go. Besides `mister_mem`, its client is window 6, the
+  debug console's block, never cached: a read waits for the DDR3, and a
+  write is posted, with the next access waiting for it.
+- `core/mister_mem.sv` is the soft CPU's memory: the cache's line port,
+  the staging store and the boot loader. The cache is the MiSTer's
+  shape, set in `mister_core`: 16 KB, 64 sets of 8 ways of 32-byte
+  lines. A DDR3 read waits some 20 clocks for its first word and then
+  takes one a clock, so a long line pays, and eight ways keep the
+  firmware's main loop in the cache. A line is one burst of four words,
+  and its write is posted. The staging store, `mmio.h`'s `STAGE`, is the
+  DDR3 from `MEM_BASE` at its byte address, so it reaches every region.
+  Its writes are posted, a word with its byte enables, and its reads are
+  served from a look-ahead, the aligned line the last read missed in,
+  fetched as one burst. The look-ahead is dropped wherever the DDR3 may
+  have changed under it: at the soft CPU's reset, at a cache line written
+  over it, and at each edge of a Load ROM, between which Main writes the
+  DDR3 itself.
+
 ## The core
 
 `core/mister_core.sv` is the machine as a MiSTer core: wiring,
-`fpga_stage` and `fpga_sdram` from `src/host/fpga/core`, the boot loader,
-the host window, the DDR3's port (`core/mister_ddr.sv`), the console's
-UART (`core/mister_uart.sv`) and `mister_video`.
+`mister_mem` and `mister_ddr` (The DDR3, above), the loaders, the host
+window, the console's UART (`core/mister_uart.sv`) and `mister_video`.
 
-- **SDRAM.** The first chip select of a MiSTer SDRAM board, 32 MB:
-  `fpga_sdram` with `COL_W` 9, no extended mode register and no self
-  refresh. The board ties CKE high and wires DQMH and DQML to A12 and
-  A11, which carry the mask, so `dram_cke` and `dram_dqm` are not pins.
-  The soft CPU's 2 MB are at the bottom, its ROM block first.
 - **boot.rom.** Main sends it at core start with hps_io's download,
   index 0, a 16-bit word on each `ioctl_wr` (WIDE=1). A download at
-  index 0 holds the soft CPU in reset from its start. Each word lands at
-  its byte address in the ROM block, held with `ioctl_wait` high until
-  the SDRAM takes it, so the first words wait out the controller's
-  power-up. The firmware runs once the download ends if a word came and
-  none was past the 384 KB ROM block; hps_io's final address is not the
-  file's length, since it adds 2 at the end even for an empty file.
-  Other indexes, such as boot1.rom's 0x40, are not the loader's. What
-  was loaded stays across the OSD's reset.
-- **Load ROM.** The OSD's file, index 1 in the low six bits of
-  `ioctl_index`, the high two being the extension's place in the F
-  entry, is copied by Main itself into the ROM slot in the DDR3 while
-  hps_io's download is high, with no `ioctl_wr`, and `ioctl_addr` holds
-  the file's size meanwhile. A file that would run past the DDR3's end
-  Main sends through hps_io instead, a word at each `ioctl_wr`; such a
-  word is written nowhere, and the ROM is refused as too large. soc
-  hears of a ROM as the Pocket's bridge tells it of one: `rom_stop` from
-  the download's start, which holds the 6502, so the program stops
-  before a byte lands; then, at the download's end, `rom_set` with
-  `rom_len`, one more `rom_upd`, and `rom_stop` low on the clock soc
-  takes the size. The shared start loop then loads and runs it. The
-  size stays in the host window, `ROM_SIZE`, with `ROM_LOADED`, which
-  says a Load ROM has come at all, so the firmware runs the ROM again
-  after the OSD's reset. The size is the file's, odd or even: an empty
-  file's is 0, and the loader refuses it as on every machine, and a ROM
-  refused as too large reads all ones.
-- **The host window**, `sw/bridge.h`: the UART, `status[31:0]`, the
-  first RTC and the first TIMESTAMP Main sends, each held, Main's input, the ROM slot's size, the
-  version, SD slot 0, the savestates and the debug console's block.
-  wiring takes an access on the first clock its host stall is low, which
-  only window 6 raises, and a write carries the soft CPU's byte
-  enables.
+  index 0 holds the soft CPU in reset from its start. Each word goes to
+  its byte address in the soft CPU's memory as a halfword with its two
+  byte enables, `ioctl_wait` held high until `mister_mem` takes it. The
+  firmware runs once the download ends and the DDR3 has taken the last
+  word, if a word came and none was past the 384 KB ROM block; hps_io's
+  final address is not the file's length, since it adds 2 at the end
+  even for an empty file. Other indexes, such as boot1.rom's 0x40, are
+  not the loader's. What was loaded stays across the OSD's reset.
+- **Load ROM.** Main loads the OSD's file into the DDR3 itself: `FS1`
+  gives it the ROM slot's address, `SLOT_CONF`, so a file that ends at
+  or below the DDR3's top it copies into the slot while hps_io's
+  download at index 1 is high (the low six bits of `ioctl_index`; the
+  high two are the extension's place in the F entry), with no
+  `ioctl_wr`, and `ioctl_addr` holds the file's size meanwhile. A larger
+  file Main sends through hps_io instead, a word at each `ioctl_wr`;
+  such a word is written nowhere and refuses the ROM. soc hears of a ROM
+  as the Pocket's bridge tells it of one: `rom_stop` from the download's
+  start, which holds the 6502, so the program stops before a byte lands;
+  then, at its end, `rom_set` with `rom_len`, one more `rom_upd`, and
+  `rom_stop` low on the clock soc takes the size. The shared start loop
+  then loads and runs it. The host window keeps `ROM_SIZE`, the file's
+  size, odd or even, all ones for a ROM refused, and `ROM_LOADED`, set
+  once a Load ROM has ended, so the firmware runs the ROM again after the
+  OSD's reset. An empty file is a ROM of size 0, which the loader refuses
+  as on every machine.
+- **The host window**, `sw/bridge.h` (The firmware, above). wiring takes
+  an access on the first clock its host stall is low, which only window
+  6 raises, and a write carries the soft CPU's byte enables. Window 1
+  holds the first RTC and the first TIMESTAMP Main sends.
 - **Savestates.** The OSD's Save state and Load state are R entries,
   status bits 3 and 4, which Main raises and drops again at its next
   command, microseconds later, far too short for the firmware to see, so
   each rise is latched, with the Savestate Slot, status bits 2:1, as it
-  was then, until the firmware clears it; a Load ROM drops both. The
-  DDR3 is `sys_top.v`'s `DDRAM` port, an Avalon slave on the HPS's
-  bridge, clocked by clk_sys: one 64-bit word a request, with byte
-  enables, `DDRAM_BUSY` its waitrequest and `DDRAM_DOUT_READY` its
-  readdatavalid. `mister_ddr` is its one master. The firmware moves a
-  word at a time through window 5, every byte, at an index from
-  `SS_BASE` that steps on after each and reaches the four slots, 2 MB,
-  and nothing else. A request the DDR3 holds is seen through whatever
-  resets meanwhile, since an Avalon master may not take one back.
-- **The debug console's block**, window 6: `gen/version.py`'s
-  `DCON_MAX` bytes of the DDR3 from `DCON_BASE`, 64 KB at 0x3F000000,
-  clear of the savestate slots, at their offset in the window, a byte, a
-  half or a word at a time with its byte enables, never cached. A read
-  stalls the soft CPU until the DDR3 answers; a write stalls only until
-  the port can take it, and then is posted, and the next access to
-  either window waits for it, so they stay in order. The port takes one
-  request at a time, and window 5's, which waits when it comes while
-  window 6's is with the DDR3, goes first, so a savestate's words go out
-  in their order whatever the console does. A read word is given only
-  to an access of the address it was read for, so one a reset of the
-  soft CPU left behind is never taken for the next. `status_menumask` bit 0, a Load ROM has come, greys the
-  OSD's entries until then; bits 15:1 are `OSD_MASK`, which the firmware
-  writes and a reset of the soft CPU keeps; and a write of the popup register raises `info_req` for a
-  clock with its number.
+  was then, until the firmware clears it; a Load ROM drops both. Window 5
+  holds these requests and the popup register, a write of which raises
+  `info_req` for a clock with its number. `status_menumask` bit 0, set
+  once a Load ROM has come, greys the OSD's savestate entries until
+  then; bits 15:1 are `OSD_MASK`, which the firmware writes and a reset
+  of the soft CPU keeps.
+- **The debug console's block**, window 6: `DCON_MAX` bytes from
+  `DCON_BASE`, at their offset in the window, a byte, a half or a word
+  at a time, through `mister_ddr`. A read word is given only to an access
+  of the address it was read for, so one a reset of the soft CPU left
+  behind is never taken for the next.
 - **SD slot 0.** Each rise of `img_mounted` counts a mount and takes in
   `img_readonly` and `img_size`, which is the `.sav`'s size the firmware
   reads, and writes as the file grows; it holds across the OSD's reset.
@@ -528,10 +564,11 @@ UART (`core/mister_uart.sv`) and `mister_video`.
 `tree/RP6502.sv` is `emu`, in Template.sv's shape: `hps_io` (WIDE=1,
 F12KEYMOD), the PLL, `mister_core` and the board's pins.
 
-- **The OSD.** `CONF_STR` is `RP6502;SS3E000000:80000;`, then
-  `FS1,RP*,Load ROM;`, the Savestate Slot (`O[2:1]`, 1 to 4), Save state
-  and Load state (`d0R[3]` and `d0R[4]`, greyed by `status_menumask` bit
-  0 until a Load ROM), `P1,Settings;`, a page (Main's `P1` prefix) that
+- **The OSD.** `CONF_STR` is `RP6502;`, then `SS_CONF`
+  (`SS30200000:80000`), then `FS1,RP*,Load ROM,` with `SLOT_CONF`
+  (`38000000`), the Savestate Slot (`O[2:1]`, 1 to 4), Save state and
+  Load state (`d0R[3]` and `d0R[4]`, greyed by `status_menumask` bit 0
+  until a Load ROM), `P1,Settings;`, a page (Main's `P1` prefix) that
   holds the Keyboard (`P1O[7:5]`, the Pocket's list) and the time zone,
   `gen/version.py`'s `TZ_CONF`, made from `core/def/tz.def` at build
   time: a Region (`P1O[10:8]`): Etc/UTC, then the name before the first
@@ -548,35 +585,36 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   Main: it neither shows nor changes its bits. A change of Region keeps
   the bits, so the new region's City is the same place in its own list,
   or, past its end, shows as its first, which the firmware uses too, and
-  steps to the first with + or to the last with -. Main shows an O entry's value whole on
-  the OSD's 28-column line and cuts the label to fit, and `version.py`
-  fails the build for a name past 26 columns, a region of more cities
-  than `O[15:11]`'s 32, more regions than `O[10:8]`'s 8 or
-  `status_menumask`'s 15 bits, a region whose zones are not together in
-  `tz.def`, an entry past Main's 2047 bytes, or entries past its 10239
-  for the whole string. Then `P2,Credits;` and `P3,Licenses;`, pages of
-  text lines (`P2-,<text>;`, which Main draws after a space and never
-  selects), `gen/version.py`'s `CREDITS_CONF` from `credits.txt`
-  (Releasing, above). Main scrolls a page only as its selection moves,
-  and these have none but Back, so each must fit the menu's 16 rows:
-  `menu.cpp` sets `OsdSetSize(16)` as the menu opens, writes a page's
-  lines in rows 0 to `OsdGetSize() - 2` and Back in the last. Reset
-  (status bit 0), `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`, the popups `I,Save state
-  refused,Savestate slot empty,Load state refused;` and the build date.
-  The savestate keys are the firmware's, not Main's (`sw/hps.c`):
-  Win+F1 to F4, either Win key, loads slot 1 to 4 and Win+Alt+F1 to F4
-  saves to it, each naming its slot whatever the Savestate Slot says,
-  which it leaves alone. The F key is taken, down and up, so the program
-  never sees it; F1 to F4 and Alt+F1 to F4 without Win are always the
-  program's, as the stock cores' savestate keys are not. It has no UART
-  field, so the OSD has no UART mode and Main leaves the line to
-  MiSTer's Linux (The UART, below). Main raises status bit 0 while it
-  loads `boot.rom`. Load ROM lists every `.rp*` file and sends the one chosen
-  at index 1. J names the joysticks' buttons from bit 4, the RIA's
-  gamepad less C, Z and Home, by the names Main's default mapping knows
-  (`joymapping.cpp`, `map_joystick`), so a known controller maps itself.
-  It is J, not the J1 console cores have, which would give the keyboard
-  to joystick 0 (`user_io.cpp`, `joy_force`).
+  steps to the first with + or to the last with -. Main shows an O
+  entry's value whole on the OSD's 28-column line and cuts the label to
+  fit, and `version.py` fails the build for a name past 26 columns, a
+  region of more cities than `O[15:11]`'s 32, more regions than
+  `O[10:8]`'s 8 or `status_menumask`'s 15 bits, a region whose zones are
+  not together in `tz.def`, an entry past Main's 2047 bytes, or entries
+  past its 10239 for the whole string. Then `P2,Credits;` and
+  `P3,Licenses;`, pages of text lines (`P2-,<text>;`, which Main draws
+  after a space and never selects), `gen/version.py`'s `CREDITS_CONF`
+  from `credits.txt` (Releasing, above). Main scrolls a page only as its
+  selection moves, and these have none but Back, so each must fit the
+  menu's 16 rows: `menu.cpp` sets `OsdSetSize(16)` as the menu opens,
+  writes a page's lines in rows 0 to `OsdGetSize() - 2` and Back in the
+  last. Reset (status bit 0), `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`,
+  the popups `I,Save state refused,Savestate slot empty,Load state
+  refused;` and the build date. The savestate keys are the firmware's,
+  not Main's (`sw/hps.c`): Win+F1 to F4, either Win key, loads slot 1 to
+  4 and Win+Alt+F1 to F4 saves to it, each naming its slot whatever the
+  Savestate Slot says, which it leaves alone. The F key is taken, down
+  and up, so the program never sees it; F1 to F4 and Alt+F1 to F4
+  without Win are always the program's, as the stock cores' savestate
+  keys are not. It has no UART field, so the OSD has no UART mode and
+  Main leaves the line to MiSTer's Linux (The UART, below). Main raises
+  status bit 0 while it loads `boot.rom`. Load ROM lists every `.rp*`
+  file and sends the one chosen at index 1. J names the joysticks'
+  buttons from bit 4, the RIA's gamepad less C, Z and Home, by the names
+  Main's default mapping knows (`joymapping.cpp`, `map_joystick`), so a
+  known controller maps itself. It is J, not the J1 console cores have,
+  which would give the keyboard to joystick 0 (`user_io.cpp`,
+  `joy_force`).
 - **The save.** The S of `FS1` has Main mount the ROM's save,
   `saves/RP6502/<file>.sav` (the file's last extension replaced), on
   hps_io's SD slot 0 inside each Load ROM, after the last word and
@@ -604,11 +642,11 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
     the end of the file holds stale bytes from an earlier read. Every
     write forgets the buffer.
   - Nothing over the slot truncates or removes the file.
-- **Savestates.** `SS3E000000:80000`, the field after the core's name,
-  gives Main four slots of 512 KB in the DDR3, back to back from
-  0x3E000000. How Main treats them, read from Main_MiSTer master's
-  user_io.cpp (`parse_config`, `process_ss`), 2026-11-29, which
-  `sw/ss.c` keeps to and `tests/host/mister/tb_mainss.h` models:
+- **Savestates.** `SS_CONF` gives Main four slots of 512 KB in the
+  DDR3, back to back from `SS_BASE`. How Main treats them, read from
+  Main_MiSTer master's user_io.cpp (`parse_config`, `process_ss`),
+  2026-11-29, which `sw/ss.c` keeps to and
+  `tests/host/mister/tb_mainss.h` models:
   - Main takes part only from a Load ROM, the `S` of `FS1` that also
     mounts the save. Before the file's data it zeroes every slot, fills
     each from `savestates/RP6502/<file>_<n>.ss` (the file's last
@@ -633,6 +671,10 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   each download at index 0 replaces the last, so `boot.rom` is what runs
   (user_io.cpp; Main skips it only after an `FC0` option's file, which
   this core has none of).
+- **The DDR3.** `DDRAM_CLK` is clk_sys, and `mister_core` has sys_top's
+  RESET as it comes, since RESET is what holds the port (The DDR3,
+  above). An SDRAM board, when there is one, is left alone: none of its
+  pins is driven.
 - **The UART** is `UART_TXD` and `UART_RXD`. RTS and DTR, active low,
   are held at 0, ready, and CTS is not read, so the core takes whatever
   the HPS sends. `CONF_STR` has no UART field, so the OSD offers no UART
@@ -640,16 +682,9 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   them; until then the console's wire is on it, as on the Pico's serial
   line. The bench reads the console through the debug console
   (below).
-- **SDRAM.** DQ is driven while `fpga_sdram` writes, CKE is 1, nCS 0 and
-  DQMH and DQML follow A12 and A11. `SDRAM_CLK` is clk_sys inverted, from
-  a DDR output register (`altddio_out`, as Menu_MiSTer makes it), so the
-  chip takes a command on the falling edge of clk_sys after it was
-  driven, and `fpga_sdram` takes the chip's data on the next falling
-  edge.
-- **`RP6502.sdc`** declares `SDRAM_CLK` at the pad as clk_sys inverted
-  and gives the SDRAM's pins pocket.sdc's delays, with 1.5 ns more on
-  each maximum for the board on the GPIO header. Reads have a full
-  period from launch to capture, so, unlike the Pocket, no multicycle.
+- **`RP6502.sdc`** has no constraints of its own: `sys/sys_top.sdc`
+  derives every clock, the PLL's among them, and `rtl/wiring.sdc` holds
+  the machine's multicycles.
 - The LED shows the download.
 
 ## The debug console
@@ -696,111 +731,108 @@ hardware: the fitter sets the PLL's counters for the qsf's device.
 
 ## Tests
 
-In tests/rtl, under the label `host.mister`:
+In tests/rtl, under the label `host.mister`. The whole-core cases and
+`mddr` run against `tests/host/mister/tb_mainss.h`, the bench's model of
+the DDR3: its port as sys_top's `DDRAM` has it, with the first word of a
+read 14 clocks after the command, the bench's median, or in the cases
+named for it at random from its p99 to its worst; Main's side of it, the
+savestate slots and the copy of a Load ROM's file; and sysmem's
+terminator in front of it, which holds the port while RESET is high.
+Every case checks that no command leaves the DDR3's part, none is cut
+short by a reset, and none is asked for while the terminator holds the
+port.
 
 - `mvideo`: `mister_bars` into `mister_video`. Every clock against a
   model of the table above, and `hps_io.sv`'s `video_calc` copied into
   the test to measure it as `sys/` does: every canvas, a change of
   canvas, and the same canvas selected again, which may change only
   the colour.
-- `mddr`: `mister_ddr` against a model of the DDR3's Avalon port, as
-  `tb_mainss.h` serves it, with the soft CPU's accesses held as wiring
-  holds them: window 6's writes land where their byte enables say and
-  are posted, with the next access waiting for them; its reads wait for
-  the DDR3 and give the half of the word their address names, to the
-  window's last word; a savestate made as `sw/ss.c` makes it, with a
-  console byte written right before each word and read right after,
-  lands whole and in order, window 5's request waiting for window 6's
-  each time; window 5 still ignores a transfer while its own is busy;
-  and a read word a gone access left behind is never given to the next.
+- `mddr`, `mddr4` and `mddr16`: `mister_mem` in front of `mister_ddr`,
+  as `mister_core` wires them (`tb_mddr.sv`), with the cache's line of 8
+  words, as the core has it, and of 4 and 16: a line read or written is
+  one burst, write high on every word and held through waitrequest
+  between them; a staging write lands with its byte enables, a read
+  after it is given its bytes, the look-ahead serves the rest of its
+  line, a write elsewhere keeps it and a Load ROM drops it; the boot
+  loader writes halfwords and holds `ioctl_wait` until each is taken; a
+  posted write goes before the next read; window 6's writes land with
+  their byte enables and are posted, its reads wait for the DDR3, and a
+  word read for an access gone is not kept; a burst under way finishes
+  through the soft CPU's reset, a line write pending at it is dropped,
+  and nothing issues while RESET holds the port; and the soft CPU's
+  block is at `MEM_BASE`.
 - `mister`: `mister_core` with the real `boot.rom`, sent through a
   model of `sys_top.v`'s handshake and `hps_io.sv`'s download and SD
-  slot (`tb_hps.sv`) by an ARM at Main's `fpga_spi` pace, into the
-  board's SDRAM geometry. Each Load ROM mounts the save as Main does, and
-  the ARM serves the slot's requests from `tb_mainsav.h`, Main's rules
-  of The save above. It boots to the terminal, checked by frame CRC, with
-  the ARM acting 0 and 20 clocks after what it reads; an OSD reset and a
-  second download boot clean; an empty, an oversized and an index 0x40
-  file never run; and the UART carries what the firmware prints, every
-  edge where 115200 puts it, and what is typed reaches the console.
-  Load ROM: `argv.rp6502`, an odd size, lands whole in the slot with the
-  ARM held by `ioctl_wait`, runs with `:MiSTer.rp6502` as argv[0], on
-  the terminal (frame CRC) and the UART, and runs again after the OSD's
-  reset; a ROM loaded while `mode3_8bpp` runs stops it before its first
-  word lands and runs in its place; a ROM too large for the slot,
-  modelled as a download that starts 2 bytes short of the end, writes
-  nothing past the slot, is refused on the console, and the next ROM, at
-  index 0x41, runs; and an empty file is refused by the loader, as on
-  every machine. Input: a program that maps the keyboard's, mouse's and
-  gamepads' blocks sees keys go down and up, an E0 key as itself, keys
-  that came faster than the firmware reads them through the queue, the
-  mouse's motion, buttons and wheel, and two joysticks' records, with a
-  third left unplugged, each of no type. The OSD's Settings, changed while a ROM
-  runs: the Keyboard set to DE has the key in US's Y place type z, and
-  back to US, y (`the_osd_keyboard_setting_picks_the_layout`); and the
-  Region and City take the API's time from Main's local time to UTC by
-  the zone's rules: America/Los_Angeles is 8 hours on in November and 7
-  in July, when a stock Main's timestamp is an hour behind its RTC,
-  Asia/Kathmandu 5:45 back, a City past Asia's list Asia/Bangkok, 7
-  back, and Etc/UTC, or a Region past the list, none
-  (`the_osd_time_zone_sets_the_clock`); `status_menumask` bit n follows
-  Region n, none for Etc/UTC or past the list, and bit 0 still a Load
-  ROM (`the_osd_shows_the_cities_of_the_region`); and a timestamp that is UTC, 7
-  hours on from a July RTC, is the time whatever the zone
-  (`a_utc_timestamp_is_used_over_the_rtc`).
-  `SAVE:`: with no `.sav`, the first write makes
-  it, from block 0, and appends grow it to 16 KiB boundaries; one of 33
-  blocks grows from its last; one padded to 64 MiB is written with no
-  growth; on a card that fills at 16 KiB, the growth past it is caught by
-  its marker, the program is told and the size stays; and a read-only
-  `.sav` and one that holds no volume refuse the ROM. In every one Main
-  drops no write and reads nothing at or past the end of the file, but
-  for the full card's, and no request is over 16 KiB.
-  `the_whole_drive_conforms` runs `filetest.rp6502` (tests/filetest) on
-  `SAVE:` and writes what the UART said to `filetest.log`, which
-  `filetest.mister-rtl` judges. Savestates, with the DDR3's port and
-  Main's slots and files as `tb_mainss.h` serves them, and the OSD's
-  picks as Main's short pulses: `sleepfile.rp6502` (tests/host/pocket),
-  reading a file it wrote on `SAVE:` and counting, is saved to a slot,
-  which Main writes to its file, header and all, and a load takes the
-  count back to the save with the file reopened, both from the slot
-  and, after a Load ROM of the same ROM has Main fill it from the file,
-  from there; a state of another ROM in the slot, as two names that
-  differ only in their extension would give, is refused by its rows,
-  said on the console and in a popup, and the machine stays stopped
-  until the OSD's reset; and the four slots are each their own: an
-  empty one's load is refused with a popup while the program runs on,
-  loads of two others take it back to each one's save, and a second save
-  steps only its own slot's counter; and a save while `sleepheld.rp6502`
-  keeps a file open for writing is refused with a popup, the slot and its
-  header left as they were, so Main writes no file, and the program runs
-  on. The savestate keys: Win+F2, with the right Win key, loads slot 2
-  while the Savestate Slot names the empty slot 4 (`win_f2_loads_slot_2`);
-  Win+Alt+F3, with the left keys, saves to slot 3 alone while the
-  Savestate Slot names slot 4, and the OSD's load of it takes the program
-  back there (`win_alt_f3_saves_to_slot_3`); and F1 and Alt+F1 reach a
-  program that maps the keyboard into XRAM, while Win+F1's F1 does not and
-  is a load of the empty slot 1, refused with a popup
-  (`plain_f1_reaches_the_program`). The debug console, with
-  `sw_bin_mister_dcon`, the same firmware built with it, and the test
-  as the tool on its block in the DDR3: the block is made at the start
-  with its rings, and a tool polling from power on reads the title
-  screen byte for byte as the UART says it, and what it types the
-  firmware takes (`the_debug_console_is_in_the_ddr3`); unpaced, a tool
-  that reads nothing never slows `sleepfile`, and what the ring has no
-  room for is dropped and counted; paced, a tool slower than the program
-  holds it and the UART to its pace and takes every byte; a paced tool
-  that stops is let go a second after its last read, output goes on
-  dropped, and asking again paces it again; a savestate saved and loaded
-  while a paced tool reads round trips, and the tool misses nothing; and
-  a paced tool captures the start from its first byte across the OSD's
-  reset and a reload of the core.
+  slot (`tb_hps.sv`) by an ARM at Main's `fpga_spi` pace. Each Load ROM
+  has Main copy the file into the ROM slot and mount the save, and the
+  ARM serves the slot's requests from `tb_mainsav.h`, Main's rules of
+  The save above.
+  - Boot: to the terminal, checked by frame CRC, with the ARM acting 0
+    and 20 clocks after what it reads, and with random DDR3 latency; an
+    OSD reset and a second download boot clean; an empty, an oversized
+    and an index 0x40 file never run; the firmware runs only once the
+    DDR3 has taken its last word; and a dirty cache line at the reset
+    never overwrites a new `boot.rom`. The UART carries what the
+    firmware prints, every edge where 115200 puts it, and what is typed
+    reaches the console.
+  - Load ROM: a ROM runs with `:MiSTer.rp6502` as argv[0], on the
+    terminal and the UART, and again after the OSD's reset; `ROM_SIZE`
+    is the file's, odd or even; a ROM loaded while another runs stops it
+    before a byte lands and runs in its place; each edge of the download
+    drops the look-ahead on the slot; a ROM too large for the slot, and
+    one of exactly 128 MB, writes nothing in the DDR3, is refused on the
+    console, and the next ROM runs; an empty file is refused by the
+    loader; and RESET on every clock of a read's way through the port
+    hangs nothing.
+  - Input: keys, an E0 key, keys faster than the firmware reads them,
+    the mouse's motion, buttons and wheel, and two joysticks' records
+    and triggers, a third left unplugged, reach a program's XRAM. The
+    OSD's Settings while a ROM runs: the Keyboard picks the layout
+    (`the_osd_keyboard_setting_picks_the_layout`); the Region and City
+    take Main's local time to UTC by the zone's rules
+    (`the_osd_time_zone_sets_the_clock`); `status_menumask` bit n
+    follows Region n (`the_osd_shows_the_cities_of_the_region`); and a
+    timestamp that is UTC is used over the RTC
+    (`a_utc_timestamp_is_used_over_the_rtc`).
+  - `SAVE:`: the first write makes the `.sav`, appends grow it to 16 KiB
+    boundaries from its end, one padded to 64 MiB is written with no
+    growth, a growth a full card dropped, or a marker block it cut
+    partway, is caught and the program told, and a read-only `.sav` and
+    one that holds no volume refuse the ROM. Main drops no write and reads
+    nothing past the end of the file, but for the full card's, and no
+    request is over 16 KiB. `the_whole_drive_conforms` runs
+    `filetest.rp6502` (tests/filetest) on `SAVE:` and writes what the
+    UART said to `filetest.log`, which `filetest.mister-rtl` judges.
+  - Savestates, with the OSD's picks as Main's short pulses:
+    `sleepfile.rp6502` (tests/host/pocket) is saved to a slot, which
+    Main writes to its file, and a load takes it back to the save with
+    its file reopened, from the slot and, after a Load ROM has Main fill
+    the slot from the file, from there, also with random DDR3 latency;
+    another ROM's state is refused by its rows, and the machine stays
+    stopped until the OSD's reset; the four slots are each their own; a
+    save while `sleepheld.rp6502` keeps a file open for writing is
+    refused and leaves the slot as it was; and the savestate keys load
+    and save the slot they name (`win_f2_loads_slot_2`,
+    `win_alt_f3_saves_to_slot_3`), while F1 and Alt+F1 without Win reach
+    the program (`plain_f1_reaches_the_program`).
+  - The debug console, with `sw_bin_mister_dcon`, the same firmware
+    built with it, and the test as the tool on its block in the DDR3:
+    the block is made at the start, and a tool polling from power on
+    reads the title screen byte for byte as the UART says it, and what
+    it types the firmware takes; unpaced, the console never waits for
+    the tool; paced, it keeps the tool's pace and loses nothing; a paced
+    tool that stops is let go after a second; a savestate round trips
+    while a paced tool reads; and a paced tool captures the start from
+    its first byte across the OSD's reset and a reload of the core.
 - `hps`: `sw/hps.c` fed the window's values into the real HID drivers:
   keys in the bitmap and what they type through a layout, F12 and the E0
   keys' sequences, Pause, key repeat, the mouse's motion, buttons and
   wheel, and the joysticks' records.
 - `ps2` (under `cpu.hid`): every key Main sends is its usage, and
   nothing else is a key.
+- `mister_map`: the DDR3's map in `gen/version.py` against every place
+  that depends on it: `mmio.h`, `CONF_STR` in `RP6502.sv`, `mister_mem`
+  and the firmware (`gen/mister_map_gate.py`).
 - `sdc_filters_mister`: `RP6502.sdc` and `wiring.sdc` name only what the
   MiSTer RTL has.
 - `sys_sdc_names`: none of `sys_top.sdc`'s bare name patterns can match

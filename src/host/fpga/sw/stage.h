@@ -13,6 +13,7 @@
 
 #include "core/api/api.h"
 #include "core/api/std.h"
+#include "osal/fat/fat.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,11 +25,10 @@
  * byte-wide windows, where a word read is one byte four times. */
 void stage_copy(char *dst, volatile const uint8_t *src, uint32_t n);
 
-/* The ROM slot's descriptor, the same on every FPGA host. It is one past
- * the eight files a filesystem hands out, the number osal/fat/fat.h gives
- * FAT_DESC_ROM, so it stays clear of them when osal/fat comes to these
- * hosts. */
-#define STAGE_DESC_ROM 8
+/* The ROM slot's descriptor, the same on every FPGA host: osal/fat's ROM
+ * file descriptor, one past the files SAVE: hands out, so it stays clear
+ * of them. */
+#define STAGE_DESC_ROM FAT_DESC_ROM
 
 /* Opens the ROM slot as a file of len bytes, the host's length of what it
  * staged, at its start: STAGE_DESC_ROM, or -1 with ENOMEM when len is past

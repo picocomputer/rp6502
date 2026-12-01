@@ -19,12 +19,6 @@
 #include <stdio.h>
 #include <string.h>
 
-/* The monitor's open, read and write name only the debug slot, which no
- * program's file is on, so they never move a program's slot to another
- * file or refill its window under its cache. */
-static_assert(LINK_APF_SLOT_LO == SLOT_DEBUG && LINK_APF_SLOT_HI == SLOT_DEBUG,
-              "the monitor's File slot is the debug slot");
-
 /* Lines received and not yet taken, in order. A line that finds the queue
  * full is dropped and counted, and the next answer says so. */
 #define APF_QUEUE 2u
@@ -457,17 +451,11 @@ static void apf_begin(void)
     switch (c->op)
     {
     case LINK_APF_PING:
-        apf_send(c->tag, "ok ping proto=1 slots=%u-%u write_max=%u read_max=%u",
-                 LINK_APF_SLOT_LO, LINK_APF_SLOT_HI, LINK_APF_WRITE_MAX,
-                 LINK_APF_READ_MAX);
+        apf_send(c->tag, "ok ping proto=1 slot=%u write_max=%u read_max=%u",
+                 SLOT_DEBUG, LINK_APF_WRITE_MAX, LINK_APF_READ_MAX);
         return;
     case LINK_APF_BUSY:
         apf_busy(c->tag);
-        return;
-    case LINK_APF_FLUSH:
-        apf_send(c->tag, "err flush: the bitstream has no flush command; "
-                         "pocket_file has read, write, open, size table and "
-                         "get file only");
         return;
     case LINK_APF_SLEEP:
         apf_state = APF_SLEEP;

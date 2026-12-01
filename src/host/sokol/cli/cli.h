@@ -37,7 +37,9 @@ typedef struct
     bool mute;
     bool debug;
     bool dap;
+#ifndef __EMSCRIPTEN__
     bool credits;
+#endif
     bool version;
     bool list_options;
     const char *ini;

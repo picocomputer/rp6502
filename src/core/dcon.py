@@ -267,10 +267,11 @@ proc rp6502_dcon_word {addr value} {
 # nanoloop USB cable clocks the port. The cable is a USB-MIDI device. In its
 # binary mode it is the clock master of the Game Boy link port: each SysEx
 # message sent to it makes it exchange 1 or 4 bytes with the Pocket, both
-# ways at once, and it answers with the bytes it received. It drops a
-# message sent while one is in flight, so exactly one is kept in flight. The
-# framing of those bytes is src/core/com/link_frame.h's. Linux only: it opens
-# the ALSA raw MIDI device, /dev/snd/midiC<n>D0.
+# ways at once, and it answers with the bytes it received. The tool always
+# sends 4, WIDTH. The cable drops a message sent while one is in flight, so
+# exactly one is kept in flight. The framing of those bytes is
+# src/core/com/link_frame.h's. Linux only: it opens the ALSA raw MIDI
+# device, /dev/snd/midiC<n>D0.
 
 CARD_NAME = "Analogue Pocket nanoloop USB"
 
@@ -278,6 +279,7 @@ CARD_NAME = "Analogue Pocket nanoloop USB"
 # cable acknowledges it with an exchange-shaped message of seq 0.
 BINARY_MODE = bytes.fromhex("F07E4E0701004E414E621A00F7")
 EXCHANGE = bytes.fromhex("F07E000702")
+WIDTH = 4
 
 # link_frame.h's channels, the console's and control's from
 # dcon_remote.py, which also has its Encoder and Decoder.
@@ -310,15 +312,13 @@ def find_midi():
 class Adaptor:
     """The cable in binary mode."""
 
-    def __init__(self, path, width=4, reverse=False):
+    def __init__(self, path):
         try:
             self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         except OSError as e:
             raise LinkError(f"cannot open {path}: {e.strerror}"
                             " (is the user in the audio group, and is no"
                             " other tool using the cable?)")
-        self.width = width
-        self.reverse = reverse
         self.seq = 0
         self.bad_chk = 0
         self.inbuf = bytearray()
@@ -361,8 +361,8 @@ class Adaptor:
             msg = bytes(self.inbuf[start:end + 1])
             del self.inbuf[:end + 1]
             # F0 7E 00 07 02 seq n msb data... chk F7. The ack is seq 0,
-            # n 3; a reply has our seq, 1 to 127, and n 4 for four bytes
-            # but 2 for one, so the data is what lies between msb and chk.
+            # n 3; a reply has our seq, 1 to 127, and n 4 for four bytes,
+            # and the data is what lies between msb and chk.
             # chk measured as the XOR of every byte before it, low 7 bits;
             # it is counted, not trusted.
             if not msg.startswith(EXCHANGE) or len(msg) < 11:
@@ -370,7 +370,7 @@ class Adaptor:
             if msg[5] == 0:
                 ack = True
                 continue
-            if msg[6] not in (2, 4):
+            if msg[6] != WIDTH:
                 continue
             msb = msg[7]
             raw = msg[8:-2]
@@ -381,8 +381,6 @@ class Adaptor:
                 self.bad_chk += 1
             data = bytes(raw[i] | ((msb << (1 + i)) & 0x80)
                          for i in range(len(raw)))
-            if self.reverse:
-                data = data[::-1]
             self.replies.append((msg[5], data))
 
     def binary_mode(self):
@@ -400,9 +398,7 @@ class Adaptor:
             self._read(left)
 
     def send(self, data):
-        """Starts an exchange of data, self.width bytes; returns its seq."""
-        if self.reverse:
-            data = data[::-1]
+        """Starts an exchange of data, WIDTH bytes; returns its seq."""
         self.seq = self.seq % 127 + 1
         msb = 0
         for i, b in enumerate(data):
@@ -457,16 +453,15 @@ class Link:
         return bool(self.txq or self.pending)
 
     def _send(self):
-        w = self.adaptor.width
         self.pending.add(self.adaptor.send(
-            bytes(self.txq[:self.head]).ljust(w, b"\x00")))
+            bytes(self.txq[:self.head]).ljust(WIDTH, b"\x00")))
         self.sent_at = time.monotonic()
 
     def pump(self):
         """Keeps an exchange in flight and takes what is answered, waiting
         up to one reply."""
         if not self.pending:
-            self.head = min(len(self.txq), self.adaptor.width)
+            self.head = min(len(self.txq), WIDTH)
             self._send()
         left = self.sent_at + REPLY_TIMEOUT - time.monotonic()
         for seq, got in self.adaptor.poll(left):
@@ -492,10 +487,10 @@ class Link:
         self.adaptor.close()
 
 
-def open_link(midi=None, one=False, reverse=False):
+def open_link(midi=None):
     """The link on the cable at the raw MIDI device `midi`, found by name
     when None."""
-    return Link(Adaptor(midi or find_midi(), 1 if one else 4, reverse))
+    return Link(Adaptor(midi or find_midi()))
 
 
 class StreamTransport:
@@ -642,11 +637,9 @@ class PocketTransport(StreamTransport):
     exchange of the link. The APF file monitor's channel rides along for a
     serve's APF socket."""
 
-    def __init__(self, midi=None, one=False, reverse=False):
+    def __init__(self, midi=None):
         super().__init__()
         self.midi = midi
-        self.one = one
-        self.reverse = reverse
         self.apf_tx = bytearray()
         self.apf_rx = bytearray()
 
@@ -655,7 +648,7 @@ class PocketTransport(StreamTransport):
 
     def connect(self):
         """Puts the cable in binary mode."""
-        return open_link(self.midi, self.one, self.reverse)
+        return open_link(self.midi)
 
     def sinks(self):
         return {**super().sinks(), CH_APF: self.take_apf}
@@ -828,15 +821,14 @@ class MisterTransport(StreamTransport):
             self.got_at = now
 
 
-def transport(device, one=False, reverse=False, core=None):
+def transport(device, core=None):
     """The transport a device string names, or None for one that is not
-    the debug console's. `one` and `reverse` are a Pocket link's, and
-    `core` a MiSTer's."""
+    the debug console's. `core` is a MiSTer's."""
     kind, _, arg = device.partition(":")
     if kind == "probe":
         return ProbeTransport(arg or None)
     if kind == "pocket":
-        return PocketTransport(arg or None, one, reverse)
+        return PocketTransport(arg or None)
     if kind == "mister":
         return MisterTransport(arg or None, core)
     return None
@@ -1224,7 +1216,7 @@ def open_console(args):
             if args.paced:
                 c.set_paced(True)
             return c
-    t = transport(args.device, args.one, args.reverse, args.core)
+    t = transport(args.device, args.core)
     if t is None:
         raise RuntimeError(f"{args.device} is not a debug console device")
     d = Device(t, args.paced, stderr_notice)
@@ -1378,7 +1370,7 @@ def cmd_serve(args):
     """
     path = args.socket or default_socket(args.device)
     paths = [path, side_socket(path, "ctl")]
-    t = transport(args.device, args.one, args.reverse, args.core)
+    t = transport(args.device, args.core)
     if t is None:
         raise RuntimeError(f"{args.device} is not a debug console device")
     apf = hasattr(t, "apf_send")
@@ -1501,7 +1493,7 @@ def cmd_measure(args):
     kind, _, arg = args.device.partition(":")
     if kind != "pocket":
         raise RuntimeError("measure is for -d pocket")
-    link = open_link(arg or None, args.one, args.reverse)
+    link = open_link(arg or None)
     counts = {}
     link.sinks.update({c: (lambda c: lambda b: counts.__setitem__(
         c, counts.get(c, 0) + 1))(c) for c in range(CHANNELS)})
@@ -1512,9 +1504,9 @@ def cmd_measure(args):
         dt = time.monotonic() - start
     finally:
         link.close()
-    w = link.adaptor.width
-    print(f"{link.exchanges} exchanges of {w} in {dt:.2f} s: "
-          f"{link.exchanges / dt:.0f}/s, {w * link.exchanges / dt:.0f} B/s "
+    print(f"{link.exchanges} exchanges of {WIDTH} in {dt:.2f} s: "
+          f"{link.exchanges / dt:.0f}/s, "
+          f"{WIDTH * link.exchanges / dt:.0f} B/s "
           f"each way; {link.timeouts} lost replies, "
           f"{link.adaptor.bad_chk} replies whose chk differs from ours")
     print(f"{link.raw} bytes that were not fill; data by channel: "
@@ -1537,10 +1529,6 @@ def main():
                    help="where serve listens and run and term look for it "
                         "(default one for each device, such as "
                         f"{default_socket('pocket')})")
-    p.add_argument("--one", action="store_true",
-                   help="pocket: exchange one byte a message instead of four")
-    p.add_argument("--reverse", action="store_true",
-                   help="pocket: the four bytes of a message go on the wire last first")
     p.add_argument("--core", metavar="PATH",
                    help="mister: the .rbf or .mgl on the MiSTer a reset loads "
                         "(default the one in /tmp/STARTPATH, which Main writes "

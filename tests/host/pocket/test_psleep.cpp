@@ -459,7 +459,7 @@ static void boot_held(const std::vector<uint8_t> &rom, const Card &card)
                   TB_STAGE_MEM_BASE, tb_stage_firmware(SW_BIN));
     dut->rst_n = 1;
     dut->arst_n = 1;
-    /* fpga_sdram takes no write until its power-up wait is over. */
+    /* pocket_sdram takes no write until its power-up wait is over. */
     for (int i = 0; i < 40000 && !dut->tb_pocket_ready; i++)
         tick();
     host_put_bytes(TB_STAGE_ROM_BASE, rom.data(), rom.size());

@@ -55,15 +55,15 @@ tests and the machine but the probe. The telnet console holds a program's
 output to the pace of the network, about half of that over Wi-Fi, for as
 long as a session is connected.
 
-    cmake -S . -B build/rtt -DRP6502_CONSOLE_DEBUG=ON -DRP6502_RTT_HID=ON
+    cmake -S . -B build/probe -DRP6502_CONSOLE_DEBUG=ON -DRP6502_PROBE_HID=ON
     python3 tests/hil/pico/hil.py -d probe:SERIAL --probe SERIAL \
-        --elf build/rtt/ria-w/rp6502-ria-w.elf term sizes bus audio tput
+        --elf build/probe/ria-w/rp6502-ria-w.elf term sizes bus audio tput
 
 The option is off in a release. `RP6502_CONSOLE_DEBUG_OUT` and
 `RP6502_CONSOLE_DEBUG_IN` size the rings, 256 and 64 bytes unless they say
 otherwise; the block's header records them, so the tool needs no telling.
 The RIA and the VGA both take it, and a probe on either reaches the same
-console. `RP6502_RTT_HID` is the option of the next section. Each of the
+console. `RP6502_PROBE_HID` is the option of the next section. Each of the
 two builds without the other.
 
 The tool is `src/core/dcon.py`, which is also the device of `build.Board`
@@ -88,7 +88,7 @@ quits, `p` paces or unpaces, `b` breaks and `r` reboots.
 
 ## Keyboards, mice and gamepads on a debug probe
 
-A RIA built with `-DRP6502_RTT_HID=ON` takes human input devices from a
+A RIA built with `-DRP6502_PROBE_HID=ON` takes human input devices from a
 probe on its SWD pins, so a test types, moves a mouse and holds a gamepad
 with nothing on the USB port and nobody at the machine. The option is off
 in a release, and off it adds nothing to the firmware. The VGA has no input
@@ -101,13 +101,13 @@ knows of a USB one. An XInput gamepad is not HID and cannot be mounted. The
 firmware times nothing: a key held is a report, a wait in the test, and
 another report.
 
-`RttHid` in `src/core/build.py` is the rig's side, and
-`src/host/pico/rtt_hid.h` describes the messages between the two. It takes
+`ProbeHid` in `src/core/build.py` is the rig's side, and
+`src/host/pico/probe_hid.h` describes the messages between the two. It takes
 a `Probe` on the RIA, which needs no ELF for this, and shares the one
 OpenOCD on that probe with the console and with the reads by symbol:
 
     probe = build.Probe(None, serial, board)
-    with probe, build.RttHid(probe) as hid:
+    with probe, build.ProbeHid(probe) as hid:
         keyboard = hid.keyboard()
         keyboard.tap(keyboard.LEFT_SHIFT, 0x04)
         keyboard.down(0x04)
@@ -122,14 +122,15 @@ OpenOCD on that probe with the console and with the reads by symbol:
         other.report(data)
         other.unmount()
 
-- `RttHid(probe)` opens with `with`, or with `open()` and `close()`. It
+- `ProbeHid(probe)` opens with `with`, or with `open()` and `close()`. It
   finds the firmware's structure in RAM by its id and unmounts what an
   earlier run left mounted. Closing unmounts every device.
 - `hid.mount(descriptor, vendor_id=0, product_id=0)` mounts any descriptor
   and returns a `HidDevice`. `report(data)` sends a report as the device
   sends it over USB, with its report id first when the descriptor has ids.
   `unmount()` unplugs it. `slot` is its hid slot in the RIA, and `claims`
-  the drivers that took it: `RttHid.KEYBOARD`, `MOUSE`, `TABLET` and `PAD`.
+  the drivers that took it: `ProbeHid.KEYBOARD`, `MOUSE`, `TABLET` and
+  `PAD`.
 - `hid.keyboard()` is a standard keyboard of six keys and the modifiers.
   `down(*keys)` and `up(*keys)` hold keys and let them go, and `up()` lets
   go of all. `tap(*keys, hold=0)` does both. A key is its HID usage, as
@@ -152,10 +153,11 @@ OpenOCD on that probe with the console and with the reads by symbol:
 - `hid.seats` lists every seat as the last acknowledgment gave it: the hid
   slot of the device there, or `None`, and its drivers.
 
-Every message is acknowledged, and one that is not within `RttHid.TIMEOUT`,
-2 s, raises. A mount no driver takes raises, as does a standard device its
-own driver has no room for. A reboot of the RIA unmounts everything, and
-the next report to a device that was mounted raises.
+Every message is acknowledged, and one that is not within
+`ProbeHid.TIMEOUT`, 2 s, raises. A mount no driver takes raises, as does a
+standard device its own driver has no room for. A reboot of the RIA
+unmounts everything, and the next report to a device that was mounted
+raises.
 
 There are eight seats, and a descriptor or a report is 512 bytes at most.
 The devices share the RIA's 16 hid slots, four keyboards, four mice and
@@ -372,8 +374,8 @@ its rows away, which drops it on both.
 ## hid
 
 The test to run after any change to the input devices of a debug probe,
-`rtt_hid.c` and `RttHid`. It needs a RIA built with `RP6502_RTT_HID`, a
-probe on it, and no ELF. It mounts a keyboard, taps the A key at the
+`probe_hid.c` and `ProbeHid`. It needs a RIA built with `RP6502_PROBE_HID`,
+a probe on it, and no ELF. It mounts a keyboard, taps the A key at the
 monitor's prompt, reads the echo from the console, and erases it with
 Backspace. The key is HID usage 4, which the layout of the RIA turns into a
 character, so the test expects a US layout. Then it times 100 messages that
@@ -424,7 +426,7 @@ reads every row off the capture. It needs `--video` and `--elf` or
 `--vga-elf`, and fails on the other display types, whose layout of that
 canvas is not in the reader's `VIEWS` yet.
 
-    python3 tests/hil/pico/hil.py -d probe --elf build/rtt/ria-w/rp6502-ria-w.elf \
+    python3 tests/hil/pico/hil.py -d probe --elf build/probe/ria-w/rp6502-ria-w.elf \
         --video /dev/video0 wide
 
 A converter between the VGA and the capture device can take several seconds
@@ -436,11 +438,12 @@ follow it at all until the display type is set again.
 The tests of the line editor on the machine itself, to run after any change
 to its keys, the clipboard, or the console's mouse. A keyboard and a mouse
 on the RIA's debug probe do what a person would, and `--video` shows what
-that person would see. They need a RIA built with `RP6502_RTT_HID`, a probe
-on it, `--video`, and `--elf` or `--vga-elf` for the size of the display.
+that person would see. They need a RIA built with `RP6502_PROBE_HID`, a
+probe on it, `--video`, and `--elf` or `--vga-elf` for the size of the
+display.
 
     python3 tests/hil/pico/hil.py -d probe:SERIAL --probe SERIAL \
-        --elf build/rtt/ria-w/rp6502-ria-w.elf --video /dev/video0 \
+        --elf build/probe/ria-w/rp6502-ria-w.elf --video /dev/video0 \
         editkeys pasteline pastelines
 
 Each test first fills the screen: 34 times it types two letter keys and

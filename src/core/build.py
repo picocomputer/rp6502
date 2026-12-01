@@ -203,7 +203,7 @@ def same_path(path):
 # CMSIS-DAP debug probes on the SWD ports of its chips, which OpenOCD drives.
 # The console is rp6502.py's, over a serial port or telnet, or the debug
 # console's, dcon.py's, over a probe. A probe on the RIA is its keyboards,
-# mice and gamepads too, through RttHid.
+# mice and gamepads too, through ProbeHid.
 
 PICO = ROOT / "src" / "host" / "pico"
 
@@ -411,12 +411,12 @@ class Probe:
         (self.console() or self.ocd).write_memory(addr, width, values)
 
 
-class RttHid:
+class ProbeHid:
     """Human input devices over a debug probe, in a RIA built with
-    RP6502_RTT_HID: the bench mounts keyboards, mice and gamepads by their
+    RP6502_PROBE_HID: the bench mounts keyboards, mice and gamepads by their
     HID report descriptors and sends their reports, with nothing on the USB
     port. The RIA takes them as it takes USB devices, and knows no more of
-    them than their descriptors say. src/host/pico/rtt_hid.h describes the
+    them than their descriptors say. src/host/pico/probe_hid.h describes the
     messages.
 
     `probe` is a Probe on the RIA, and the devices are used inside its
@@ -427,7 +427,7 @@ class RttHid:
     The firmware times nothing. A key held is a report, a wait here, and
     another report. Nothing of the emulator's script language is here."""
 
-    ID = struct.unpack("<4I", b"RP6502 RTT HID\0\0")
+    ID = struct.unpack("<4I", b"RP6502 PROBEHID\0")
     MOUNT, REPORT, UMOUNT, NOP = 1, 2, 3, 4
     # The drivers that take a device, HID_CLAIM_ in src/core/hid/hid.h.
     KEYBOARD, MOUSE, TABLET, PAD = 1, 2, 4, 8
@@ -468,7 +468,7 @@ class RttHid:
         block = self.find()
         if not block:
             raise RuntimeError("no HID devices in the chip on this probe; "
-                               "build the RIA's firmware with RP6502_RTT_HID")
+                               "build the RIA's firmware with RP6502_PROBE_HID")
         self.box, sizes = self.probe.read(block + 16, 32, 2)
         self.size, self.seats = sizes & 0xFFFF, [(None, 0)] * (sizes >> 16)
         self.wait("a message left from before")
@@ -559,8 +559,9 @@ class RttHid:
 
 
 class HidDevice:
-    """A device RttHid.mount() mounted, in its seat until unmount(). `slot`
-    is its hid slot in the RIA, and `claims` the drivers that took it."""
+    """A device ProbeHid.mount() mounted, in its seat until unmount().
+    `slot` is its hid slot in the RIA, and `claims` the drivers that took
+    it."""
 
     # The drivers a device of this class must have been taken by.
     CLAIMS = 0
@@ -573,14 +574,14 @@ class HidDevice:
     def report(self, data):
         """Sends a report as the device sends it over USB, which is with its
         report id first when the descriptor has ids."""
-        self.hid.send(RttHid.REPORT, self.seat, data)
+        self.hid.send(ProbeHid.REPORT, self.seat, data)
         if self.hid.seats[self.seat][0] != self.slot:
             raise RuntimeError(f"the device in seat {self.seat} is gone; "
                                "the RIA has rebooted")
 
     def unmount(self):
         """Unmounts the device, as when one is unplugged."""
-        self.hid.send(RttHid.UMOUNT, self.seat)
+        self.hid.send(ProbeHid.UMOUNT, self.seat)
 
 
 class HidKeyboard(HidDevice):
@@ -589,7 +590,7 @@ class HidKeyboard(HidDevice):
     names them: 0x04 is the key a US keyboard has A on, and what it types
     is the RIA's layout's to say."""
 
-    CLAIMS = RttHid.KEYBOARD
+    CLAIMS = ProbeHid.KEYBOARD
     (LEFT_CTRL, LEFT_SHIFT, LEFT_ALT, LEFT_GUI,
      RIGHT_CTRL, RIGHT_SHIFT, RIGHT_ALT, RIGHT_GUI) = range(0xE0, 0xE8)
 
@@ -666,7 +667,7 @@ class HidMouse(HidDevice):
     a program and, as a USB mouse does, the pointer of the tablet and the
     console. Two counts are one of the mouse block of a program."""
 
-    CLAIMS = RttHid.MOUSE
+    CLAIMS = ProbeHid.MOUSE
     LEFT, RIGHT, MIDDLE, BACK, FORWARD = 1, 2, 4, 8, 16
 
     DESCRIPTOR = bytes([
@@ -733,7 +734,7 @@ class HidGamepad(HidDevice):
     two triggers. The buttons and the dpad are the bits a program reads in
     BTN0, BTN1 and DPAD, a stick is -128 to 127, and a trigger 0 to 255."""
 
-    CLAIMS = RttHid.PAD
+    CLAIMS = ProbeHid.PAD
     A, B, C, X, Y, Z, L1, R1, L2, R2, SELECT, START, HOME, L3, R3 = (
         1 << i for i in range(15))
     UP, DOWN, LEFT, RIGHT = 1, 2, 4, 8

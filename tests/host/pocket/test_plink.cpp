@@ -24,7 +24,6 @@ extern "C"
 
 /* pocket_link's defaults at 50.4 MHz. */
 #define RESYNC_CLKS (50400 * 500 / 1000)
-#define ACTIVE_CLKS (50400 * 1000)
 
 static Vpocket_link *dut;
 static long tsim;
@@ -239,18 +238,6 @@ UTEST(plink, resync_after_a_partial_byte)
     std::vector<uint8_t> got = drain();
     ASSERT_EQ(1u, got.size());
     ASSERT_EQ(0x66, got[0]);
-}
-
-UTEST(plink, active_follows_the_clock)
-{
-    reset();
-    ASSERT_FALSE(dut->pocket_link_active);
-    message({0x00}, 20, 10);
-    ASSERT_TRUE(dut->pocket_link_active);
-    ticks(ACTIVE_CLKS - 1000);
-    ASSERT_TRUE(dut->pocket_link_active);
-    ticks(2000);
-    ASSERT_FALSE(dut->pocket_link_active);
 }
 
 /* The framing through the link both ways, four bytes to a message as the

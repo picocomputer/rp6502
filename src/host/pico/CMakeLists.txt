@@ -31,12 +31,13 @@ endfunction()
 include(${RP6502_ROOT}/src/core/dcon.cmake)
 
 # Keyboards, mice and gamepads on a debug probe, for the bench; see
-# rtt_hid.h. They are the RIA's, so the VGA takes none. A release has none.
-option(RP6502_RTT_HID "Take human input devices from a debug probe" OFF)
-function(rp6502_pico_rtt_hid TARGET)
-    if(RP6502_RTT_HID)
-        target_sources(${TARGET} PRIVATE ${RP6502_ROOT}/src/host/pico/rtt_hid.c)
-        target_compile_definitions(${TARGET} PRIVATE RP6502_RTT_HID=1)
+# probe_hid.h. They are the RIA's, so the VGA takes none. A release has
+# none.
+option(RP6502_PROBE_HID "Take human input devices from a debug probe" OFF)
+function(rp6502_pico_probe_hid TARGET)
+    if(RP6502_PROBE_HID)
+        target_sources(${TARGET} PRIVATE ${RP6502_ROOT}/src/host/pico/probe_hid.c)
+        target_compile_definitions(${TARGET} PRIVATE RP6502_PROBE_HID=1)
     endif()
 endfunction()
 

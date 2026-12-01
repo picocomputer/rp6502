@@ -3,17 +3,17 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * The staging store. Its clients are the soft CPU and the host's own
- * movers, such as the Pocket's bridge and pocket_sst, never the 6502,
- * and the floor they need is full-speed USB, 1.5 MB/s. An access is ten
- * clocks and more, so a clock spent here to take arithmetic off a path
- * costs nothing that matters.
+ * The staging store. Its clients are the soft CPU and the Pocket's own
+ * movers, its bridge and pocket_sst, never the 6502, and the floor they
+ * need is full-speed USB, 1.5 MB/s. An access is ten clocks and more, so
+ * a clock spent here to take arithmetic off a path costs nothing that
+ * matters.
  *
- * The chip is a x16 SDR SDRAM with four banks of 8192 rows, CL2 and a
- * burst length of one, clocked by this clock inverted: a mobile part,
- * with an extended mode register and self refresh, such as the Pocket's
- * 64 MB. COL_W is its column width, which sets its size, 10 for the
- * Pocket's. A word address is {bank, row, column}, AW = 15 + COL_W bits.
+ * The chip is the Pocket's 64 MB, a x16 SDR SDRAM with four banks of
+ * 8192 rows of 1024 columns, CL2 and a burst length of one, clocked by
+ * this clock inverted: a mobile part, with an extended mode register and
+ * self refresh. A word address is {bank, row, column}, 2, 13 and 10
+ * bits, AW = 25.
  *
  * DQM is high through the power-up pause, and the PRECHARGE ALL that
  * ends it clears it.
@@ -28,10 +28,10 @@
  *
  * The read client is a look-ahead. rd_addr counts pairs of words, so
  * it is a byte address without its low two bits. A visit reads the
- * line rd_addr is in and holds it, and fpga_sdram_rvalid is high
- * while the held line is that one, with fpga_sdram_rword the pair
- * at rd_addr, the lower word in its low half. The reads that follow in
- * the same line are answered with no visit.
+ * line rd_addr is in and holds it, and pocket_sdram_rvalid is high
+ * while the held line is that one, with pocket_sdram_rword the pair at
+ * rd_addr, the lower word in its low half. The reads that follow in the
+ * same line are answered with no visit.
  *
  * The held line is never older than the chip. A read runs from S_IDLE
  * to S_IDLE with nothing taken in between, and the line becomes valid
@@ -42,15 +42,13 @@
  * never answers after a write it does not have.
  *
  * line_pend stays high, with line_we, line_addr and line_wdata stable,
- * until fpga_sdram_line_done rises. fpga_sdram_line_done falls
- * after line_pend does. fpga_sdram_line_rdata holds a line that was
+ * until pocket_sdram_line_done rises. pocket_sdram_line_done falls
+ * after line_pend does. pocket_sdram_line_rdata holds a line that was
  * read until the next line is taken.
  */
 
-module fpga_sdram #(
-    parameter int CLK_KHZ = 50400,
-    parameter int COL_W = 10,
-    parameter bit CLOSE_IDLE_ROWS = 1'b1
+module pocket_sdram #(
+    parameter int CLK_KHZ = 50400
 ) (
     input logic clk,
     /* The PLL's lock, synchronised to clk. The clock is not to be
@@ -59,24 +57,24 @@ module fpga_sdram #(
     input logic pll_locked,
 
     input logic rd_pend,
-    input logic [COL_W+13:0] rd_addr,
-    output logic [31:0] fpga_sdram_rword,
-    output logic fpga_sdram_rvalid,
+    input logic [23:0] rd_addr,
+    output logic [31:0] pocket_sdram_rword,
+    output logic pocket_sdram_rvalid,
 
     input logic w_avail,
-    input logic [COL_W+14:0] w_addr,
+    input logic [24:0] w_addr,
     input logic [15:0] w_data,
     input logic [1:0] w_mask,
-    output logic fpga_sdram_wtake,
+    output logic pocket_sdram_wtake,
 
     input logic line_pend,
     input logic line_we,
-    input logic [COL_W+11:0] line_addr,
+    input logic [21:0] line_addr,
     input logic [127:0] line_wdata,
-    output logic [127:0] fpga_sdram_line_rdata,
-    output logic fpga_sdram_line_done,
+    output logic [127:0] pocket_sdram_line_rdata,
+    output logic pocket_sdram_line_done,
 
-    output logic fpga_sdram_ready,
+    output logic pocket_sdram_ready,
 
     output logic dram_cke,
     output logic [12:0] dram_a,
@@ -90,7 +88,7 @@ module fpga_sdram #(
     input logic [15:0] dram_dq_in
 );
 
-    localparam int AW = 15 + COL_W;
+    localparam int AW = 25;
 
     /* The chip's 200 us of power-up wait. */
     localparam int INIT_WAIT = CLK_KHZ / 5;
@@ -150,8 +148,8 @@ module fpga_sdram #(
     logic [AW-4:0] held_addr;
     logic held_valid;
     always_comb begin
-        fpga_sdram_rvalid = held_valid && held_addr == rd_addr[AW-2:2];
-        fpga_sdram_rword = held[{rd_addr[1:0], 5'd0} +: 32];
+        pocket_sdram_rvalid = held_valid && held_addr == rd_addr[AW-2:2];
+        pocket_sdram_rword = held[{rd_addr[1:0], 5'd0} +: 32];
     end
 
     /* The chip's clock is this clock inverted, so the chip samples a
@@ -181,7 +179,7 @@ module fpga_sdram #(
     logic req_hit, req_needs_pre;
     always_comb begin
         req_bank = op_addr[AW-1:AW-2];
-        req_row  = op_addr[AW-3:COL_W];
+        req_row  = op_addr[AW-3:10];
         req_hit = bank_active[req_bank] && row_open[req_bank] == req_row;
         req_needs_pre = bank_active[req_bank] && !req_hit;
     end
@@ -208,10 +206,10 @@ module fpga_sdram #(
             row_open[b] = '0;
             bank_active[b] = 1'b0;
         end
-        fpga_sdram_wtake = 1'b0;
-        fpga_sdram_line_rdata = '0;
-        fpga_sdram_line_done = 1'b0;
-        fpga_sdram_ready = 1'b0;
+        pocket_sdram_wtake = 1'b0;
+        pocket_sdram_line_rdata = '0;
+        pocket_sdram_line_done = 1'b0;
+        pocket_sdram_ready = 1'b0;
         dram_a = '0;
         dram_ba = '0;
         dram_ras_n = 1'b1;
@@ -225,9 +223,9 @@ module fpga_sdram #(
         {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b111;
         dram_dq_oe <= 1'b0;
         dram_dqm <= 2'b00;
-        fpga_sdram_wtake <= 1'b0;
+        pocket_sdram_wtake <= 1'b0;
 
-        if (fpga_sdram_ready && state != S_SREF) begin
+        if (pocket_sdram_ready && state != S_SREF) begin
             if (ref_cnt == REF_W'(REFRESH_EVERY - 1)) begin
                 ref_cnt <= '0;
                 if (ref_due != 2'd3)
@@ -242,14 +240,14 @@ module fpga_sdram #(
         rd_pipe <= {rd_pipe[1:0], 1'b0};
         if (rd_pipe[2]) begin
             if (op_is_line)
-                fpga_sdram_line_rdata <=
-                    {dq_cap, fpga_sdram_line_rdata[127:16]};
+                pocket_sdram_line_rdata <=
+                    {dq_cap, pocket_sdram_line_rdata[127:16]};
             else
                 held <= {dq_cap, held[127:16]};
         end
 
         if (!line_pend)
-            fpga_sdram_line_done <= 1'b0;
+            pocket_sdram_line_done <= 1'b0;
 
         case (state)
             S_BOOT: begin
@@ -290,14 +288,14 @@ module fpga_sdram #(
                 wait_cnt <= WAIT_W'(2); /* tMRD */
                 after <= S_IDLE;
                 state <= S_WAIT;
-                fpga_sdram_ready <= 1'b1;
+                pocket_sdram_ready <= 1'b1;
             end
             S_IDLE: begin
                 /* One refresh due waits for a read that is waiting, since
                  * the host gives the savestate's reads about a microsecond
                  * each. A second one due goes first, so none is lost. */
                 if (ref_due[1] || (ref_due[0]
-                        && !(rd_pend && !fpga_sdram_rvalid))) begin
+                        && !(rd_pend && !pocket_sdram_rvalid))) begin
                     idle_cnt <= '0;
                     state <= any_active ? S_PALL_R : S_REFRESH;
                 end else if (w_avail) begin
@@ -313,10 +311,10 @@ module fpga_sdram #(
                     op_addr <= w_addr;
                     op_wdata <= w_data;
                     op_wmask <= w_mask;
-                    fpga_sdram_wtake <= 1'b1;
+                    pocket_sdram_wtake <= 1'b1;
                     held_valid <= 1'b0;
                     state <= S_OPEN;
-                end else if (rd_pend && !fpga_sdram_rvalid) begin
+                end else if (rd_pend && !pocket_sdram_rvalid) begin
                     idle_cnt <= '0;
                     op_is_read <= 1'b1;
                     op_is_line <= 1'b0;
@@ -324,7 +322,7 @@ module fpga_sdram #(
                     held_addr <= rd_addr[AW-2:2];
                     held_valid <= 1'b0;
                     state <= S_OPEN;
-                end else if (line_pend && !fpga_sdram_line_done) begin
+                end else if (line_pend && !pocket_sdram_line_done) begin
                     idle_cnt <= '0;
                     op_is_read <= !line_we;
                     op_is_line <= 1'b1;
@@ -332,7 +330,7 @@ module fpga_sdram #(
                     /* A line to write waits in the register that a
                      * line read fills, and leaves it a word a clock. */
                     if (line_we) begin
-                        fpga_sdram_line_rdata <= line_wdata;
+                        pocket_sdram_line_rdata <= line_wdata;
                         if (held_addr == line_addr)
                             held_valid <= 1'b0;
                     end
@@ -340,8 +338,7 @@ module fpga_sdram #(
                 end else begin
                     if (!rd_pend && !w_avail && !line_pend)
                         idle_cnt <= idle_cnt + IDLE_W'(1);
-                    if (CLOSE_IDLE_ROWS && idle_cnt == IDLE_W'(IDLE_CLOSE)
-                        && any_active)
+                    if (idle_cnt == IDLE_W'(IDLE_CLOSE) && any_active)
                         state <= S_PALL_I;
                     else if (idle_cnt == IDLE_W'(IDLE_SREF)
                              && !any_active)
@@ -415,8 +412,8 @@ module fpga_sdram #(
             S_ACT: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b011;
                 dram_ba <= op_addr[AW-1:AW-2];
-                dram_a <= op_addr[AW-3:COL_W];
-                row_open[op_addr[AW-1:AW-2]] <= op_addr[AW-3:COL_W];
+                dram_a <= op_addr[AW-3:10];
+                row_open[op_addr[AW-1:AW-2]] <= op_addr[AW-3:10];
                 bank_active[op_addr[AW-1:AW-2]] <= 1'b1;
                 wait_cnt <= WAIT_W'(1); /* tRCD */
                 after <= op_is_read ? S_READ : S_WRITE;
@@ -434,7 +431,7 @@ module fpga_sdram #(
             S_READ: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b101;
                 dram_ba <= op_addr[AW-1:AW-2];
-                dram_a <= 13'(op_addr[COL_W-1:0]);
+                dram_a <= 13'(op_addr[9:0]);
                 rd_pipe[0] <= 1'b1;
                 if (op_addr[2:0] != 3'd7) begin
                     op_addr[2:0] <= op_addr[2:0] + 3'd1;
@@ -447,14 +444,14 @@ module fpga_sdram #(
             S_WRITE: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b100;
                 dram_ba <= op_addr[AW-1:AW-2];
-                dram_a <= 13'(op_addr[COL_W-1:0]);
-                dram_dq_out <= op_is_line ? fpga_sdram_line_rdata[15:0]
+                dram_a <= 13'(op_addr[9:0]);
+                dram_dq_out <= op_is_line ? pocket_sdram_line_rdata[15:0]
                                           : op_wdata;
                 dram_dq_oe <= 1'b1;
                 dram_dqm <= op_is_line ? 2'b00 : ~op_wmask;
                 if (op_is_line)
-                    fpga_sdram_line_rdata[111:0] <=
-                        fpga_sdram_line_rdata[127:16];
+                    pocket_sdram_line_rdata[111:0] <=
+                        pocket_sdram_line_rdata[127:16];
                 if (op_is_line && op_addr[2:0] != 3'd7) begin
                     op_addr[2:0] <= op_addr[2:0] + 3'd1;
                 end else begin
@@ -465,7 +462,7 @@ module fpga_sdram #(
             end
             S_DONE: begin
                 if (op_is_line)
-                    fpga_sdram_line_done <= 1'b1;
+                    pocket_sdram_line_done <= 1'b1;
                 else if (op_is_read)
                     held_valid <= 1'b1;
                 state <= S_IDLE;
@@ -483,7 +480,7 @@ module fpga_sdram #(
             dram_dqm <= 2'b11;
             state <= S_BOOT;
             wait_cnt <= WAIT_W'(INIT_WAIT);
-            fpga_sdram_ready <= 1'b0;
+            pocket_sdram_ready <= 1'b0;
         end
     end
 

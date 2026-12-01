@@ -23,8 +23,9 @@
  * UART, 1 what hps_io has from Main (the OSD, the clock, the keyboard, the
  * mouse and the joysticks), 2 the ROM slot, 3 the register layout version
  * (VER_REG in mmio.h), 4 hps_io's SD slot 0, the running ROM's .sav, 5
- * the savestates: the OSD's requests, their slots in the DDR3 and the
- * OSD's popups, and 6 the debug console's block in the DDR3. */
+ * the savestates: the OSD's requests and its popups (the slots
+ * themselves are SST_SLOT, reached through the staging store), and 6 the
+ * debug console's block in the DDR3. */
 
 #ifndef _HOST_MISTER_SW_BRIDGE_H_
 #define _HOST_MISTER_SW_BRIDGE_H_

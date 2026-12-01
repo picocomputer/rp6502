@@ -98,14 +98,12 @@
 /* The link port, pocket_link.sv: a clock follower on the Game Boy link
  * port, which the debug link of sw/link.h uses. A write of LINK_TX queues
  * its low byte to send. A read of LINK_TX gives LINK_TX_ROOM while the
- * queue has room for one, and LINK_ACTIVE while the other end has clocked
- * a byte in the last second. A read of LINK_RX gives the oldest
- * byte received, with LINK_RX_VALID, and takes it. The fill bytes 0x00 and
+ * queue has room for one. A read of LINK_RX gives the oldest byte
+ * received, with LINK_RX_VALID, and takes it. The fill bytes 0x00 and
  * 0xFF are never queued. */
 #define LINK_TX (*(volatile uint32_t *)(uintptr_t)0x8001001Cu)
 #define LINK_RX (*(volatile uint32_t *)(uintptr_t)0x80010020u)
 #define LINK_TX_ROOM 0x1u
-#define LINK_ACTIVE 0x2u
 #define LINK_RX_VALID 0x100u
 /* The controllers' registers, APF's key, joystick and trigger words for
  * each of its slots. */

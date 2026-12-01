@@ -49,18 +49,21 @@ additions:
   build sets `RP6502_EXFAT` to 0.
 - `FF_VOLUMES` and `FF_FS_LOCK` take the values of `RP6502_FF_VOLUMES` and
   `RP6502_FF_LOCK`, which each machine sets with `RP6502_EXFAT`. The Pico
-  sets 11 volumes, MSC0: to MSC9: and SAVE:, and src/core/emu.cmake sets 1
-  for the emulators, whose one volume is SAVE:.
+  sets 11 volumes, MSC0: to MSC9: and SAVE:, in src/host/pico/fatfs.cmake.
+  Every other machine, the desktop emulators, the web build, the libretro
+  core, the Pocket and the MiSTer, has one volume, SAVE:, and takes its
+  settings from `RP6502_OSAL_FAT_SAVE_DEFINITIONS` in
+  src/osal/fat/fat.cmake.
 - `FF_USE_MKFS` takes the value of `RP6502_FF_MKFS`, 1 unless the machine
   sets it. f_mkfs calls the Pico monitor's format hooks,
   `drive_mkfs_capture()` and `drive_min_gpt()`, which only the Pico
-  defines, so src/core/emu.cmake sets 0: the emulators have no format
-  command, and their one volume, SAVE:, is formatted from a template
-  (src/osal/fat/sav.h).
+  defines, so `RP6502_OSAL_FAT_SAVE_DEFINITIONS` sets 0: those machines
+  have no format command, and their one volume, SAVE:, is formatted from
+  a template (src/osal/fat/sav.h).
 - ffconf.h does not define `FF_VOLUME_STRS`, so the volume names come from
   the table `VolumeStr`: src/host/pico/ria/usb/msc.c on the Pico, whose
-  eleventh is `"SAVE"`, and src/osal/fat/save_disk.c, `{"SAVE"}`, on the
-  emulators.
+  eleventh is `"SAVE"`, and src/osal/fat/save_disk.c, `{"SAVE"}`, on
+  every machine whose one volume is SAVE:.
 - `FF_FS_LOCK` is the sum of the objects that can be open at once.
   src/osal/fat/fs.c checks the sum on every machine.
 

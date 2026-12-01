@@ -19,6 +19,8 @@
 #include "host/sokol/app/evq_machine.h"
 #ifdef __EMSCRIPTEN__
 #include "host/web/link.h"
+#else
+#include "host/sokol/credits.h"
 #endif
 #include "osal/os.h"
 #include "osal/console.h"
@@ -36,7 +38,6 @@
 #include "host/sokol/cli/script.h"
 #include "host/sokol/cli/console.h"
 #include "host/sokol/cli/streams.h"
-#include "host/sokol/credits.h"
 #include "core/sys/version.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -180,11 +181,13 @@ int main(int argc, char **argv)
         printf("%s\n", version_string());
         return 0;
     }
+#ifndef __EMSCRIPTEN__
     if (o.credits)
     {
         printf("%s%s\n%s", EMU_CREDITS_TITLE, version_string(), EMU_CREDITS);
         return 0;
     }
+#endif
 
 #ifdef __EMSCRIPTEN__
     /* The web player's page is its window, and the machine is the worker's,

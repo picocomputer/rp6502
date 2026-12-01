@@ -5,7 +5,7 @@
  *
  * The memory front end of the MiSTer: wiring's two memory ports and the
  * boot loader, made into mister_ddr's requests of the DDR3. The Pocket's
- * is fpga_stage, in front of its SDRAM.
+ * is pocket_stage, in front of its SDRAM.
  *
  * The soft CPU's memory is the start of its block in the DDR3, MEM_BASE
  * of mister_version_pkg, so the cache's line n, of LINE_WORDS words, is
@@ -44,7 +44,7 @@ module mister_mem
 #(
     /* The cache's line, in the soft CPU's words: four or more, a power of
      * two. */
-    parameter int LINE_WORDS = 4
+    parameter int LINE_WORDS = 8
 ) (
     input logic clk,
     input logic rst_n,

@@ -27,14 +27,15 @@ if(NOT MSVC)
     endif()
 endif()
 
-# The NDEF parsing of the NFC reader, which needs nothing of the Pico.
+# The NDEF parsing of the NFC reader, which needs nothing of the Pico, built
+# as the RIA's machine.h builds it, with its FatFs settings.
 set_source_files_properties(${RP6502_GEN}/unicode_oem.c PROPERTIES GENERATED TRUE)
 rp6502_add_test(ndef
     SOURCES test_ndef.c ${RP6502_SRC}/host/pico/ria/usb/ndef.c
         ${RP6502_SRC}/core/str/unicode.c ${RP6502_GEN}/unicode_oem.c
-    INCLUDES ${RP6502_SRC}/host/pico ${RP6502_SRC}/host/pocket ${RP6502_GEN}
-        ${RP6502_VENDOR}
-    DEFS RP6502_FF_VOLUMES=1 RP6502_FF_LOCK=18)
+    INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico
+        ${RP6502_GEN} ${RP6502_VENDOR}
+    DEFS ${RP6502_RIA_FATFS_DEFINITIONS})
 add_dependencies(test_ndef rp6502_gen_c)
 
 # path.c with FatFs as the RIA builds it, on a disk in RAM, with SAVE, the
@@ -94,13 +95,13 @@ rp6502_add_test(vga_reply SPLIT
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/vga_reply ${CMAKE_CURRENT_LIST_DIR}/vga
         ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico)
 
-# The human input devices of a debug probe, rtt_hid.c as RP6502_RTT_HID
+# The human input devices of a debug probe, probe_hid.c as RP6502_PROBE_HID
 # builds it, with the test as the debugger and the bench's descriptors as the
 # devices.
-rp6502_add_test(rtt_hid
-    SOURCES test_rtt_hid.c ${RP6502_SRC}/core/hid/parse.c
+rp6502_add_test(probe_hid
+    SOURCES test_probe_hid.c ${RP6502_SRC}/core/hid/parse.c
     LIBS emu_core TIMEOUT 60
-    DEFS RP6502_RTT_HID=1)
+    DEFS RP6502_PROBE_HID=1)
 
 # A paste of the machine's own text, through the RIA's keyboard row
 # (KEYMAP_COM_SOURCE) and its queue, keys typed through keymap.c and its

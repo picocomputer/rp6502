@@ -73,8 +73,11 @@ enum
 {
     OPT_HELP = 256, OPT_SCREENSHOT, OPT_FRAMES, OPT_SCALE, OPT_FILTER, OPT_SCRIPT,
     OPT_SAVE_FILE, OPT_BGCOLOR, OPT_PHI2, OPT_CP, OPT_MEMSEED, OPT_MEMFILL,
-    OPT_MUTE, OPT_DEBUG, OPT_DAP, OPT_CREDITS, OPT_VERSION, OPT_INI,
+    OPT_MUTE, OPT_DEBUG, OPT_DAP, OPT_VERSION, OPT_INI,
     OPT_CRC, OPT_HEADLESS, OPT_STDIN, OPT_ASPECT, OPT_LIST_OPTIONS,
+#ifndef __EMSCRIPTEN__
+    OPT_CREDITS,
+#endif
 };
 static const struct option longopts[] = {
     {"help",         no_argument,       NULL, OPT_HELP},
@@ -96,7 +99,10 @@ static const struct option longopts[] = {
     {"mute",         no_argument,       NULL, OPT_MUTE},
     {"debug",        no_argument,       NULL, OPT_DEBUG},
     {"dap",          no_argument,       NULL, OPT_DAP},
+#ifndef __EMSCRIPTEN__
+    /* The web player's page shows its own credits. */
     {"credits",      no_argument,       NULL, OPT_CREDITS},
+#endif
     {"version",      no_argument,       NULL, OPT_VERSION},
     {"ini",          required_argument, NULL, OPT_INI},
     {"list-options", no_argument,       NULL, OPT_LIST_OPTIONS},
@@ -143,7 +149,9 @@ void cli_usage(FILE *out, const char *argv0)
             "                            the window open on stop for inspection; no window\n"
             "                            with --script\n"
             "  --dap                     act as a DAP debug adapter on stdio (implies --debug)\n"
+#ifndef __EMSCRIPTEN__
             "  --credits                 print third-party credits/licenses and exit\n"
+#endif
             "  --version                 print the version and exit\n"
             "  --ini <file>              config file for the debugger UI layout\n"
             "                            (ImGui format; e.g. the workspace .rp6502)\n"
@@ -299,7 +307,9 @@ int cli_parse_args(int argc, char **argv, cli_options *o)
         case OPT_MUTE: o->mute = true; break;
         case OPT_DEBUG: o->debug = true; break;
         case OPT_DAP: o->dap = true; break;
+#ifndef __EMSCRIPTEN__
         case OPT_CREDITS: o->credits = true; break;
+#endif
         case OPT_VERSION: o->version = true; break;
         case OPT_INI: o->ini = optarg; break;
         case OPT_LIST_OPTIONS: o->list_options = true; break;

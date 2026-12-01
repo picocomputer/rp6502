@@ -6,8 +6,8 @@
 
 /* The debug link's APF file monitor, the part with no hardware in it: the
  * command lines link_apf.c takes on channel 2, the test pattern, and the
- * quoting of names in its answers. The host tests build it alone. The
- * protocol is in src/host/pocket/link/README.md.
+ * quoting of names in its answers. The protocol is in
+ * src/host/pocket/link/README.md.
  *
  *   [#TAG] ping
  *   [#TAG] open SLOT PATH FLAGS SIZE [POLLSLOT]
@@ -16,7 +16,6 @@
  *   [#TAG] dt SLOT
  *   [#TAG] table
  *   [#TAG] getfile SLOT
- *   [#TAG] flush SLOT
  *   [#TAG] sleep MS
  *   [#TAG] busy
  *
@@ -35,11 +34,6 @@
 #define LINK_APF_PATH_MAX 256u
 #define LINK_APF_TAG_MAX 16u
 
-/* The File slots of data.json an open, read or write may name: only the
- * debug slot, sw/bridge.h's SLOT_DEBUG, which nothing else touches. The
- * ROM, the firmware and the .sav's slot are left alone. */
-#define LINK_APF_SLOT_LO 2u
-#define LINK_APF_SLOT_HI 2u
 /* A write goes through the 512-byte parameter window and a read into the
  * slot's 32 KB window in the staging store. */
 #define LINK_APF_WRITE_MAX 512u
@@ -55,7 +49,6 @@ typedef enum
     LINK_APF_DT,
     LINK_APF_TABLE,
     LINK_APF_GETFILE,
-    LINK_APF_FLUSH,
     LINK_APF_SLEEP,
     LINK_APF_BUSY,
 } link_apf_op_t;

@@ -1,23 +1,25 @@
 include_guard(GLOBAL)
 include(${RP6502_SRC}/core/gen.cmake)
 include(${RP6502_SRC}/core/log.cmake)
+include(${RP6502_SRC}/osal/fat/fat.cmake)
 # Every host's machine.cmake has registered its generator by now.
 rp6502_gen_c()
 rp6502_gen_assets()
 
 # rp6502_fpga_sw(HOST <host> DIR <host dir> SOURCES <host .c>
-#                [DEFS <NAME=value>] [INCLUDES <dir>]
-#                DEPENDS <generated headers>)
+#                [DEFS <NAME=value>] DEPENDS <generated headers>)
 # builds the soft CPU's firmware from src/host/fpga/sw, core and a host's own
-# units.
+# units. SAVE: is every FPGA host's only drive, so the firmware has osal/fat's
+# SAVE: units and FatFs settings (RP6502_OSAL_FAT_SAVE_SOURCES and
+# RP6502_OSAL_FAT_SAVE_DEFINITIONS) after the host's units; the host adds
+# the backing of sav.h.
 #  - HOST names the host in lower case. Every host's firmware can be in one
 #    build tree: its sw.elf, sw.bin and rp6502_version.h are in
 #    ${RP6502_ASSETS}/<host>/.
 #  - DIR is the first -I, where the host's machine.h, drivers.h and
 #    fpga_host.h are found by bare name. The host's own assets directory
 #    comes next.
-#  - DEFS are the host's own macros, each a -D on every unit, and INCLUDES
-#    its own folders, each a -I after the shared ones.
+#  - DEFS are the host's own macros, each a -D on every unit.
 #  - The image is linked by src/host/fpga/sw/link.ld.
 #  - RP6502_SW_LOG, when set, replaces sw/log.c, and RP6502_SW_VERSION
 #    core/sys/version.c.
@@ -25,7 +27,7 @@ rp6502_gen_assets()
 #    the target sw_bin_<host>, which the default build builds, and writes
 #    ${CMAKE_BINARY_DIR}/sw_units_<host>.json.
 function(rp6502_fpga_sw)
-    cmake_parse_arguments(PARSE_ARGV 0 F "" "HOST;DIR" "SOURCES;DEFS;INCLUDES;DEPENDS")
+    cmake_parse_arguments(PARSE_ARGV 0 F "" "HOST;DIR" "SOURCES;DEFS;DEPENDS")
     string(TOUPPER ${F_HOST} _HOST)
     find_program(RISCV_GCC riscv64-unknown-elf-gcc)
     find_program(RISCV_OBJCOPY riscv64-unknown-elf-objcopy)
@@ -135,11 +137,12 @@ function(rp6502_fpga_sw)
         ${RP6502_SRC}/core/term/draw.c
         ${_version}
         ${_sw}/oem.c)
-    # The start loop, then the host's units, then the process glue and the
-    # rest of the shared ones. The order steers LTO's inlining, and this one
-    # makes the smaller image.
+    # The start loop, then the host's units, then osal/fat's, then the
+    # process glue and the rest of the shared ones. The order steers LTO's
+    # inlining, and this one makes the smaller image.
+    set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
     set(SW_SOURCES ${_sw}/crt0.S ${_sw}/ver.c ${_sw}/fpga_main.c ${F_SOURCES}
-        ${_sw}/proc.c ${_shared})
+        ${RP6502_OSAL_FAT_SAVE_SOURCES} ${_sw}/proc.c ${_shared})
     rp6502_log_flags(SW_LOG_FLAGS)
     # AUD_NATIVE_RATE is the 48 kHz the fabric mixes at, which pcm_step
     # divides by.
@@ -154,16 +157,14 @@ function(rp6502_fpga_sw)
         -I ${RP6502_SRC}
         -I ${RP6502_GEN}
         -I ${RP6502_ASSETS}
+        -I ${RP6502_VENDOR}
         "-DPICO_PROGRAM_NAME=\"RP6502-FPGA\""
         -DRP6502_LOCALE=EN
         -DRP6502_VGA_FABRIC
         -DAUD_NATIVE_RATE=48000
         ${SW_LOG_FLAGS})
-    foreach(_def ${F_DEFS})
+    foreach(_def ${RP6502_OSAL_FAT_SAVE_DEFINITIONS} ${F_DEFS})
         list(APPEND SW_CFLAGS -D${_def})
-    endforeach()
-    foreach(_inc ${F_INCLUDES})
-        list(APPEND SW_CFLAGS -I ${_inc})
     endforeach()
     # The firmware's version, for XTVERSION, is stamped as it is built.
     add_custom_command(OUTPUT ${SW_BIN}

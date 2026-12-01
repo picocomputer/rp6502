@@ -5,23 +5,11 @@ parts, and `src/core/rtl.cmake` lists its sources and its SDC. An FPGA
 host such as `src/host/pocket` puts a board around it. This folder holds
 what every FPGA host needs and no board decides:
 
-- `core/`: the memory path of a host whose memory is an SDRAM, which it
-  builds beside the machine's; the Pocket's. `fpga_sdram.sv` is the
-  SDRAM controller: a x16 SDR mobile part of four banks, its column
-  width and clock set by parameters. Its bench, the chip model and
-  `test_fsdram` are in `tests/host/fpga`, built in the Pocket's
-  geometry. `fpga_stage.sv` is the memory front end in front of it:
-  wiring's cache line port and staging store, a host's write queue and
-  a host's reader, shared out among the controller's three clients, its
-  size set by `AW`. The MiSTer keeps everything in its DDR3 instead,
-  through its own front end, `src/host/mister/core/mister_mem.sv`.
-- `fpga.cmake`: `RP6502_FPGA_RTL`, the files of `core/` such a host's
-  project lists, which its `machine.cmake` includes.
 - `gen/`: the Quartus gates, `mem_map_gate.py`, which checks the soft
-  CPU's memory map in `sw/mmio.h` against `sw/link.ld`, the cache's
-  `mem_pkg.sv` and `fpga_stage.sv`, and `version.py`, the
-  machine's half of the register layout version. The gates fail the build on an SDC filter that
-  matches no RTL, before a fit, and on a timing, resource, design-rule or
+  CPU's memory map in `sw/mmio.h` against `sw/link.ld` and the cache's
+  `mem_pkg.sv`, and `version.py`, the machine's half of the register
+  layout version. The gates fail the build on an SDC filter that matches
+  no RTL, before a fit, and on a timing, resource, design-rule or
   dropped-constraint problem in a fit's reports, on an assignment that
   reaches nothing, and on a source file read from outside a project that
   must build from its own folder. Every FPGA host is fit with Quartus
@@ -51,21 +39,33 @@ what every FPGA host needs and no board decides:
 A part moves here when it talks only to the machine, to the soft CPU or
 to a seam every FPGA host provides, or when it is a generic Quartus or
 build tool. A part that talks to a board resource moves when a second
-host needs it.
+host needs it. The memory path is such a part: each host puts the soft
+CPU's memory and its staging store in its own memory, the Pocket in its
+SDRAM through `src/host/pocket/core/pocket_stage.sv` and
+`pocket_sdram.sv`, the MiSTer in its DDR3 through
+`src/host/mister/core/mister_mem.sv`.
 
 ## The host seam
 
 A host's `sw.cmake` calls `rp6502_fpga_sw()` with its name as `HOST`,
-its folder as `DIR`, its own units as `SOURCES`, its own macros as `DEFS`,
-its own include folders as `INCLUDES` and its generated headers as
-`DEPENDS`; the debug console's, from `rp6502_console_debug_parts()` in
-`src/core/dcon.cmake`, are such macros on the Pocket, and its
-FatFs settings, `fatfs.cmake`, are others. Each host's firmware is built into `assets/<host>/` as
-`sw.elf` and `sw.bin`, by the target `sw_bin_<host>`, and its path is
-`SW_BIN_<HOST>`. The link takes the start loop, `sw/fpga_main.c`, then
-the host's units, then `sw/proc.c` and the rest of the shared ones: the
-order steers LTO's inlining, and this one makes the smaller image. `DIR`
-is the first `-I`, so three headers are found there by bare name:
+its folder as `DIR`, its own units as `SOURCES`, its own macros as `DEFS`
+and its generated headers as `DEPENDS`. The debug console is the usual
+case of a host's own units and macros: `rp6502_console_debug_parts()` in
+`src/core/dcon.cmake` gives its macros, which each host passes as `DEFS`,
+with its own transport among its `SOURCES`, `sw/link.c` and
+`core/com/dcon_link.c` on the Pocket and `sw/ddrcon.c` on the MiSTer.
+`SAVE:` is every FPGA host's only drive, so `rp6502_fpga_sw()` itself
+adds osal/fat's `SAVE:` units and FatFs settings,
+`RP6502_OSAL_FAT_SAVE_SOURCES` and `RP6502_OSAL_FAT_SAVE_DEFINITIONS`
+from `src/osal/fat/fat.cmake`, which the emulators share; the host
+gives the volume's backing, the `sav_back_` calls of `osal/fat/sav.h`,
+in its own `sw/sav.c`. Each host's firmware is built into
+`assets/<host>/` as `sw.elf` and `sw.bin`, by the target
+`sw_bin_<host>`, and its path is `SW_BIN_<HOST>`. The link takes the
+start loop, `sw/fpga_main.c`, then the host's units, then osal/fat's,
+then `sw/proc.c` and the rest of the shared ones: the order steers LTO's
+inlining, and this one makes the smaller image. `DIR` is the first
+`-I`, so three headers are found there by bare name:
 
 - `machine.h`, which gives `HID_MAX_SLOTS` and includes
   `sw/fpga_machine.h`, the soft CPU's settings every FPGA host shares;

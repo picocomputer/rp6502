@@ -3,10 +3,10 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * rtt_hid.c is included rather than linked because its structure is static.
- * The test is the debugger: it reads and writes the structure as RttHid in
- * src/core/build.py does through a probe, and runs the task where the main
- * loop would.
+ * probe_hid.c is included rather than linked because its structure is
+ * static. The test is the debugger: it reads and writes the structure as
+ * ProbeHid in src/core/build.py does through a probe, and runs the task where
+ * the main loop would.
  */
 
 #include "core/hid/hid.h"
@@ -18,7 +18,7 @@
 #include "core/sys/xram.h"
 #include "emu_boot.h"
 
-#include "host/pico/rtt_hid.c"
+#include "host/pico/probe_hid.c"
 
 #include <stddef.h>
 #include <string.h>
@@ -68,25 +68,25 @@ static const uint8_t gamepad_desc[] = {
 /* What the debugger reads by the structure's own pointer and sizes. */
 static uint8_t *box(void)
 {
-    return rtt_hid.box;
+    return probe_hid.box;
 }
 
 static uint32_t head(void)
 {
     uint32_t v;
-    memcpy(&v, box() + rtt_hid.size + 4, sizeof v);
+    memcpy(&v, box() + probe_hid.size + 4, sizeof v);
     return v;
 }
 
 /* The hid slot of the device in a seat, or -1. */
 static int seat_slot(int seat)
 {
-    return box()[rtt_hid.size + 8 + seat] - 1;
+    return box()[probe_hid.size + 8 + seat] - 1;
 }
 
 static uint8_t seat_claims(int seat)
 {
-    return box()[rtt_hid.size + 8 + rtt_hid.seats + seat];
+    return box()[probe_hid.size + 8 + probe_hid.seats + seat];
 }
 
 /* One message: the bytes, then the ids, then the head, and a pass of the
@@ -96,11 +96,11 @@ static void send_ids(uint8_t verb, uint8_t seat, const void *data, uint16_t len,
 {
     uint32_t word = verb | (uint32_t)seat << 8 | (uint32_t)len << 16;
     if (len)
-        memcpy(box() + rtt_hid.size - len, data, len);
-    memcpy(box() + rtt_hid.size, &vendor_id, 2);
-    memcpy(box() + rtt_hid.size + 2, &product_id, 2);
-    memcpy(box() + rtt_hid.size + 4, &word, 4);
-    rtt_hid_task();
+        memcpy(box() + probe_hid.size - len, data, len);
+    memcpy(box() + probe_hid.size, &vendor_id, 2);
+    memcpy(box() + probe_hid.size + 2, &product_id, 2);
+    memcpy(box() + probe_hid.size + 4, &word, 4);
+    probe_hid_task();
 }
 
 static void send(uint8_t verb, uint8_t seat, const void *data, uint16_t len)
@@ -120,10 +120,10 @@ static const volatile uint8_t *pad(int player)
     return &xram[AT_PAD + player * 10];
 }
 
-/* Every seat is emptied, as RttHid does when it opens. */
+/* Every seat is emptied, as ProbeHid does when it opens. */
 static void start(void)
 {
-    for (int seat = 0; seat < rtt_hid.seats; seat++)
+    for (int seat = 0; seat < probe_hid.seats; seat++)
         send(VERB_UMOUNT, (uint8_t)seat, NULL, 0);
     keyboard_init();
     mouse_init();
@@ -135,26 +135,26 @@ static void start(void)
     gamepad_xreg(AT_PAD);
 }
 
-/* The places RttHid reads and writes, from the structure's start and from
+/* The places ProbeHid reads and writes, from the structure's start and from
  * its pointer. */
 #define AT(s, field) ((size_t)((const char *)&(s).field - (const char *)&(s)))
 
-UTEST(rtt_hid, the_structure_is_where_the_bench_reads_it)
+UTEST(probe_hid, the_structure_is_where_the_bench_reads_it)
 {
-    ASSERT_EQ(memcmp(rtt_hid.id, "RP6502 RTT HID\0", 16), 0);
-    ASSERT_EQ(AT(rtt_hid, box), 16u);
-    ASSERT_EQ(AT(rtt_hid, size), 16u + sizeof(void *));
-    ASSERT_EQ(AT(rtt_hid, seats), 18u + sizeof(void *));
-    ASSERT_EQ(rtt_hid.size, 512);
-    ASSERT_EQ(rtt_hid.seats, 8);
-    ASSERT_EQ(AT(rtt_hid_box, vendor_id), 512u);
-    ASSERT_EQ(AT(rtt_hid_box, product_id), 514u);
-    ASSERT_EQ(AT(rtt_hid_box, head), 516u);
-    ASSERT_EQ(AT(rtt_hid_box, slot), 520u);
-    ASSERT_EQ(AT(rtt_hid_box, claims), 528u);
+    ASSERT_EQ(memcmp(probe_hid.id, "RP6502 PROBEHID", 16), 0);
+    ASSERT_EQ(AT(probe_hid, box), 16u);
+    ASSERT_EQ(AT(probe_hid, size), 16u + sizeof(void *));
+    ASSERT_EQ(AT(probe_hid, seats), 18u + sizeof(void *));
+    ASSERT_EQ(probe_hid.size, 512);
+    ASSERT_EQ(probe_hid.seats, 8);
+    ASSERT_EQ(AT(probe_hid_box, vendor_id), 512u);
+    ASSERT_EQ(AT(probe_hid_box, product_id), 514u);
+    ASSERT_EQ(AT(probe_hid_box, head), 516u);
+    ASSERT_EQ(AT(probe_hid_box, slot), 520u);
+    ASSERT_EQ(AT(probe_hid_box, claims), 528u);
 }
 
-UTEST(rtt_hid, a_keyboard_mounts_reports_and_unmounts)
+UTEST(probe_hid, a_keyboard_mounts_reports_and_unmounts)
 {
     start();
     send(VERB_MOUNT, 0, keyboard_desc, sizeof keyboard_desc);
@@ -191,7 +191,7 @@ UTEST(rtt_hid, a_keyboard_mounts_reports_and_unmounts)
 
 /* A mouse is the mouse driver's, which moves the tablet's pointer too
  * (core/sys/event.h). */
-UTEST(rtt_hid, a_mouse_moves_the_mouse_and_the_tablet)
+UTEST(probe_hid, a_mouse_moves_the_mouse_and_the_tablet)
 {
     start();
     send(VERB_MOUNT, 0, mouse_desc, sizeof mouse_desc);
@@ -213,7 +213,7 @@ UTEST(rtt_hid, a_mouse_moves_the_mouse_and_the_tablet)
     ASSERT_EQ(xram[AT_MOUSE + 0], 0);
 }
 
-UTEST(rtt_hid, a_gamepad_reports_buttons_hat_sticks_and_triggers)
+UTEST(probe_hid, a_gamepad_reports_buttons_hat_sticks_and_triggers)
 {
     start();
     send(VERB_MOUNT, 0, gamepad_desc, sizeof gamepad_desc);
@@ -247,7 +247,7 @@ UTEST(rtt_hid, a_gamepad_reports_buttons_hat_sticks_and_triggers)
 }
 
 /* The ids go to hid_mount: a DualShock 4's make a pad that says PlayStation. */
-UTEST(rtt_hid, a_mount_carries_the_vendor_and_product_ids)
+UTEST(probe_hid, a_mount_carries_the_vendor_and_product_ids)
 {
     start();
     send_ids(VERB_MOUNT, 0, gamepad_desc, sizeof gamepad_desc, 0x054C, 0x05C4);
@@ -256,7 +256,7 @@ UTEST(rtt_hid, a_mount_carries_the_vendor_and_product_ids)
               GAMEPAD_FEAT_TYPE(GAMEPAD_TYPE_PLAYSTATION));
 }
 
-UTEST(rtt_hid, a_keyboard_a_mouse_and_two_gamepads_at_once)
+UTEST(probe_hid, a_keyboard_a_mouse_and_two_gamepads_at_once)
 {
     start();
     send(VERB_MOUNT, 0, keyboard_desc, sizeof keyboard_desc);
@@ -295,7 +295,7 @@ UTEST(rtt_hid, a_keyboard_a_mouse_and_two_gamepads_at_once)
 
 /* No driver takes it, or the one that would is full: the message is
  * acknowledged and the seat stays empty. */
-UTEST(rtt_hid, a_mount_that_fails_leaves_its_seat_empty)
+UTEST(probe_hid, a_mount_that_fails_leaves_its_seat_empty)
 {
     start();
     static const uint8_t nothing[] = {0x05, 0x01, 0x09, 0x80, 0xA1, 0x01, 0xC0};
@@ -316,7 +316,7 @@ UTEST(rtt_hid, a_mount_that_fails_leaves_its_seat_empty)
 
 /* After a reboot the debugger may still send to a seat that is now empty.
  * The report goes nowhere, and not to the device in hid slot 0. */
-UTEST(rtt_hid, a_report_to_an_empty_seat_goes_nowhere)
+UTEST(probe_hid, a_report_to_an_empty_seat_goes_nowhere)
 {
     start();
     send(VERB_MOUNT, 0, keyboard_desc, sizeof keyboard_desc);
@@ -328,10 +328,10 @@ UTEST(rtt_hid, a_report_to_an_empty_seat_goes_nowhere)
 }
 
 /* A message as long as there is room for begins at the structure's start. */
-UTEST(rtt_hid, a_message_fills_the_data)
+UTEST(probe_hid, a_message_fills_the_data)
 {
     start();
-    uint8_t desc[RTT_HID_DATA_SIZE] = {0};
+    uint8_t desc[PROBE_HID_DATA_SIZE] = {0};
     memcpy(desc, keyboard_desc, sizeof keyboard_desc);
     send(VERB_MOUNT, 0, desc, sizeof desc);
     ASSERT_EQ(head(), 0u);
@@ -339,7 +339,7 @@ UTEST(rtt_hid, a_message_fills_the_data)
 }
 
 /* The bench times a round trip with a verb that is nothing. */
-UTEST(rtt_hid, another_verb_is_only_acknowledged)
+UTEST(probe_hid, another_verb_is_only_acknowledged)
 {
     start();
     send(VERB_MOUNT, 0, keyboard_desc, sizeof keyboard_desc);
@@ -350,7 +350,7 @@ UTEST(rtt_hid, another_verb_is_only_acknowledged)
     ASSERT_EQ(seat_claims(0), HID_CLAIM_KEYBOARD);
 
     /* With no message the task does nothing. */
-    rtt_hid_task();
+    probe_hid_task();
     ASSERT_EQ(seat_slot(0), slot);
 }
 

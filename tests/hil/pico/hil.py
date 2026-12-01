@@ -106,7 +106,7 @@ def letters(count):
 class Desk:
     """What someone at the machine has, for a test to use in their place: a
     keyboard and a mouse, which are on the debug probe of the RIA
-    (build.RttHid), and the display, which --video captures and screen.py
+    (build.ProbeHid), and the display, which --video captures and screen.py
     reads at the size the board says it shows, by --vga-elf or else --elf.
     Leaving the block unmounts the keyboard and the mouse, so no key or
     button stays down."""
@@ -125,7 +125,7 @@ class Desk:
             probe = stack.enter_context(r.probe or build.Probe(None, r.args.probe, r.board))
             eyes = stack.enter_context(r.vga) if r.vga else probe
             self.camera = screen.Camera(r.args.video, eyes)
-            hid = stack.enter_context(build.RttHid(probe))
+            hid = stack.enter_context(build.ProbeHid(probe))
             self.keyboard, self.mouse = hid.keyboard(), hid.mouse()
             self.stack = stack.pop_all()
         return self
@@ -395,11 +395,11 @@ def test_select(r):
 def test_hid(r):
     """A keyboard on the debug probe types a key at the monitor, which echoes
     it, and the time a message takes there and back. Needs a RIA built with
-    RP6502_RTT_HID and a probe on it, and no --elf."""
+    RP6502_PROBE_HID and a probe on it, and no --elf."""
     b = r.board
     b.stop()
     probe = r.probe or build.Probe(None, r.args.probe, b)
-    with probe, build.RttHid(probe) as hid:
+    with probe, build.ProbeHid(probe) as hid:
         keyboard = hid.keyboard()
         print(f"a keyboard is in hid slot {keyboard.slot}", flush=True)
         # What follows the prompt, such as its escapes, is not the echo.
@@ -426,7 +426,7 @@ def test_editkeys(r):
     and paste come with no wait between them, and the display has the first,
     the fourth, then the two that were cut. The letters are picked afresh,
     so the paste can only be this run's cut. Needs --video, --elf or
-    --vga-elf, and a RIA built with RP6502_RTT_HID."""
+    --vga-elf, and a RIA built with RP6502_PROBE_HID."""
     r.board.stop()
     with Desk(r) as desk:
         k = desk.keyboard

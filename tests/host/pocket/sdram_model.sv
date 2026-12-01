@@ -3,9 +3,9 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * This module is a behavioral model of an FPGA host's SDRAM, a x16 SDR
- * part with four banks of 8192 rows: the Pocket's, an AS4C32M16MSA-6BIN,
- * which is a 512 Mbit mobile part. The part is from
+ * This module is a behavioral model of the Pocket's SDRAM, a x16 SDR
+ * part with four banks of 8192 rows of 1024 columns: an
+ * AS4C32M16MSA-6BIN, which is a 512 Mbit mobile part. The part is from
  * Analogue's docs,
  * https://www.analogue.co/developer/docs/openfpga/external-hardware, and
  * its behaviour from Alliance's datasheet,
@@ -18,7 +18,7 @@
  *   tRC   60 ns    4 clk      tRFC      80 ns     5 clk
  *   tDPL   2 tCK   2 clk      tXSR      80 ns     5 clk
  *
- * fpga_sdram's header says it holds DQM high through the 200 us pause
+ * pocket_sdram's header says it holds DQM high through the 200 us pause
  * after power-up, which ends with the first command, and the model holds
  * it to that. The part asks for 8192 refreshes every 64 ms. The model is
  * fatal when DQM is low in the pause, and when the chip goes REF_GAP
@@ -41,10 +41,7 @@
  * edge, 9.9 ns, and the chip is off the bus by then.
  */
 
-module sdram_model #(
-    /* The column width, which sets the size: 1 << (15 + COL_W) words. */
-    parameter int COL_W = 10
-) (
+module sdram_model (
     input logic clk,
     input logic rst_n,
     input logic cke,
@@ -68,7 +65,7 @@ module sdram_model #(
      * MODE REGISTER SET. */
     localparam int MIN_INIT_REF = 2;
 
-    logic [15:0] mem[1 << (15 + COL_W)] /*verilator public_flat_rw*/;
+    logic [15:0] mem[1 << 25] /*verilator public_flat_rw*/;
 
     logic [12:0] row[4];
     logic row_open[4];
@@ -280,9 +277,7 @@ module sdram_model #(
                         $fatal(1, "sdram_model: tRCD violated on read");
                     if (dqm != 2'b00)
                         $fatal(1, "sdram_model: a masked read");
-                    if (10'(a[9:0] >> COL_W) != '0)
-                        $fatal(1, "sdram_model: a column past COL_W, %b", a);
-                    rd_p0 <= mem[{ba, row[ba], a[COL_W-1:0]}];
+                    rd_p0 <= mem[{ba, row[ba], a[9:0]}];
                     rd_v0 <= 1'b1;
                     if (a[10]) begin
                         row_open[ba] <= 1'b0;
@@ -296,12 +291,10 @@ module sdram_model #(
                         $fatal(1, "sdram_model: tRCD violated on write");
                     if (!dq_oe)
                         $fatal(1, "sdram_model: write with dq released");
-                    if (10'(a[9:0] >> COL_W) != '0)
-                        $fatal(1, "sdram_model: a column past COL_W, %b", a);
                     if (!dqm[0])
-                        mem[{ba, row[ba], a[COL_W-1:0]}][7:0] <= dq_in[7:0];
+                        mem[{ba, row[ba], a[9:0]}][7:0] <= dq_in[7:0];
                     if (!dqm[1])
-                        mem[{ba, row[ba], a[COL_W-1:0]}][15:8] <= dq_in[15:8];
+                        mem[{ba, row[ba], a[9:0]}][15:8] <= dq_in[15:8];
                     since_wr[ba] <= 0;
                     if (a[10]) begin
                         row_open[ba] <= 1'b0;

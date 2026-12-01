@@ -59,7 +59,7 @@ module mister_ddr
     import mister_version_pkg::*;
 #(
     /* mister_mem's line, in the soft CPU's 32-bit words. */
-    parameter int LINE_WORDS = 4
+    parameter int LINE_WORDS = 8
 ) (
     input logic clk,
     input logic sys_reset,

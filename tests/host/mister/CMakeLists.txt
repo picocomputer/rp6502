@@ -15,9 +15,9 @@ rp6502_add_module_test(mvideo SPLIT
 # the terminator in front of it: the cache's line bursts, the staging
 # store and its look-ahead, the boot loader's halfwords, window 6's reads
 # and writes, and the port's order through the soft CPU's reset and
-# sys_top's RESET. The bench reaches nothing of mem_pkg's ROM block. It
-# runs with the cache's lines of 4, 8 and 16 words.
-foreach(_mddr IN ITEMS "mddr 4" "mddr8 8" "mddr16 16")
+# sys_top's RESET. It runs with the cache's line of 8 words, as
+# mister_core has it, and of 4 and 16 words.
+foreach(_mddr IN ITEMS "mddr 8" "mddr4 4" "mddr16 16")
     separate_arguments(_mddr)
     list(GET _mddr 0 _name)
     list(GET _mddr 1 _line)
@@ -30,7 +30,7 @@ foreach(_mddr IN ITEMS "mddr 4" "mddr8 8" "mddr16 16")
             ${RP6502_MISTER_CORE}/mister_ddr.sv
             ${RP6502_MISTER_CORE}/mister_mem.sv
             ${MISTER_TB}/tb_mddr.sv
-        ARGS -Wno-UNUSEDPARAM -GLINE_WORDS=${_line}
+        ARGS ${MISTER_TB}/mddr.vlt -GLINE_WORDS=${_line}
         INCLUDES ${RP6502_GEN}
         DEFS MDDR_MODEL=V${_name}
         DEPENDS rp6502_gen_c
@@ -104,7 +104,6 @@ endif()
 # sw_bin_mister_dcon, and play the tool's part on its block in the DDR3.
 if(RP6502_SOFT_CPU)
     rp6502_mister_sw(mister_dcon CONSOLE_DEBUG)
-    include(${RP6502_SRC}/host/mister/fatfs.cmake)
     set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
     rp6502_add_machine_test(mister FIRMWARE HOST mister SPLIT SAVABLE
         TOP tb_mister
@@ -122,7 +121,7 @@ if(RP6502_SOFT_CPU)
             FILETEST_ROM="${FILETEST_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
             SLEEPHELD_ROM="${SLEEPHELD_ROM}" SLEEPASSET_ROM="${SLEEPASSET_ROM}"
             SW_BIN_DCON="${SW_BIN_MISTER_DCON}"
-            ${RP6502_MISTER_FATFS_DEFINITIONS}
+            ${RP6502_OSAL_FAT_SAVE_DEFINITIONS}
         DEPENDS argv_roms savgrow_roms filetest_roms sleepfile_roms
             sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
         TIMEOUT 1200)

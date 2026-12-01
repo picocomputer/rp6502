@@ -89,8 +89,8 @@ typedef struct
     // of them open at once.
     bool file;
     // An open one refuses an exec, and so does a path on it. ROM: reads the
-    // running program's own image, and SAVE: is in the running program's
-    // save folder, neither of which is the next program's.
+    // running program's own image, and SAVE: is the volume in the running
+    // program's .sav, neither of which is the next program's.
     bool refuses_exec;
     // The console, which isatty answers 1 for.
     bool terminal;

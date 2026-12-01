@@ -3,38 +3,35 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * fpga_sdram and the chip a host gives it, with the controller's own
- * CKE and DQM.
+ * pocket_sdram and the chip model, with the controller's own CKE and
+ * DQM.
  */
 
-module tb_fsdram #(
-    /* An int, so a bench sets it with a plain -G number. */
-    parameter int COL_W = 10
-) (
+module tb_psdram (
     input logic clk,
     input logic rst_n,
 
     input logic rd_pend,
-    input logic [COL_W+13:0] rd_addr,
-    output logic [31:0] tb_fsdram_rword,
-    output logic tb_fsdram_rvalid,
+    input logic [23:0] rd_addr,
+    output logic [31:0] tb_psdram_rword,
+    output logic tb_psdram_rvalid,
 
     input logic w_avail,
-    input logic [COL_W+14:0] w_addr,
+    input logic [24:0] w_addr,
     input logic [15:0] w_data,
     input logic [1:0] w_mask,
-    output logic tb_fsdram_wtake,
+    output logic tb_psdram_wtake,
 
     input logic line_pend,
     input logic line_we,
-    input logic [COL_W+11:0] line_addr,
+    input logic [21:0] line_addr,
     input logic [127:0] line_wdata,
-    output logic [127:0] tb_fsdram_line_rdata,
-    output logic tb_fsdram_line_done,
+    output logic [127:0] tb_psdram_line_rdata,
+    output logic tb_psdram_line_done,
 
-    output logic tb_fsdram_ready,
-    output logic [31:0] tb_fsdram_refreshes,
-    output logic [31:0] tb_fsdram_sref_clocks
+    output logic tb_psdram_ready,
+    output logic [31:0] tb_psdram_refreshes,
+    output logic [31:0] tb_psdram_sref_clocks
 );
 
     logic cke;
@@ -45,27 +42,25 @@ module tb_fsdram #(
     logic [15:0] dq_c2m, dq_m2c;
     logic dq_oe;
 
-    fpga_sdram #(
-        .COL_W(COL_W)
-    ) ctrl (
+    pocket_sdram ctrl (
         .clk(clk),
         .pll_locked(1'b1),
         .rd_pend(rd_pend),
         .rd_addr(rd_addr),
-        .fpga_sdram_rword(tb_fsdram_rword),
-        .fpga_sdram_rvalid(tb_fsdram_rvalid),
+        .pocket_sdram_rword(tb_psdram_rword),
+        .pocket_sdram_rvalid(tb_psdram_rvalid),
         .w_avail(w_avail),
         .w_addr(w_addr),
         .w_data(w_data),
         .w_mask(w_mask),
-        .fpga_sdram_wtake(tb_fsdram_wtake),
+        .pocket_sdram_wtake(tb_psdram_wtake),
         .line_pend(line_pend),
         .line_we(line_we),
         .line_addr(line_addr),
         .line_wdata(line_wdata),
-        .fpga_sdram_line_rdata(tb_fsdram_line_rdata),
-        .fpga_sdram_line_done(tb_fsdram_line_done),
-        .fpga_sdram_ready(tb_fsdram_ready),
+        .pocket_sdram_line_rdata(tb_psdram_line_rdata),
+        .pocket_sdram_line_done(tb_psdram_line_done),
+        .pocket_sdram_ready(tb_psdram_ready),
         .dram_cke(cke),
         .dram_a(a),
         .dram_ba(ba),
@@ -78,9 +73,7 @@ module tb_fsdram #(
         .dram_dq_in(dq_m2c)
     );
 
-    sdram_model #(
-        .COL_W(COL_W)
-    ) chip (
+    sdram_model chip (
         .clk(~clk),
         .rst_n(rst_n),
         .cke(cke),
@@ -93,8 +86,8 @@ module tb_fsdram #(
         .dq_in(dq_c2m),
         .dq_oe(dq_oe),
         .dq_out(dq_m2c),
-        .sdram_model_refreshes(tb_fsdram_refreshes),
-        .sdram_model_sref_clocks(tb_fsdram_sref_clocks)
+        .sdram_model_refreshes(tb_psdram_refreshes),
+        .sdram_model_sref_clocks(tb_psdram_sref_clocks)
     );
 
 endmodule

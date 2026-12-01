@@ -298,7 +298,7 @@ static void boot(const std::vector<uint8_t> &rom, const tb_apfcard &card)
 
     dut->rst_n = 1;
     dut->arst_n = 1;
-    /* fpga_sdram takes no write until its 200 us power-up wait is
+    /* pocket_sdram takes no write until its 200 us power-up wait is
      * over, and the bridge's write FIFO holds eight entries, so a load
      * started before tb_pocket_ready overflows the FIFO. */
     for (int i = 0; i < 40000 && !dut->tb_pocket_ready; i++)

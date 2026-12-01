@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#ifndef _HOST_PICO_RTT_HID_H_
-#define _HOST_PICO_RTT_HID_H_
+#ifndef _HOST_PICO_PROBE_HID_H_
+#define _HOST_PICO_PROBE_HID_H_
 
 /* Human input devices over a debug probe, in a RIA built with
- * RP6502_RTT_HID. A debugger on the SWD port finds a small structure in RAM
- * and leaves messages through it while the chip runs, so the bench plugs in
- * keyboards, mice and gamepads and sends their reports with nothing on the
+ * RP6502_PROBE_HID. A debugger on the SWD port finds a small structure in
+ * RAM and leaves messages through it while the chip runs, so the bench plugs
+ * in keyboards, mice and gamepads and sends their reports with nothing on the
  * USB port. A device is its HID report descriptor, and it goes where a USB
  * device's goes: hid_parse and hid_mount, then hid_report, then hid_umount.
  * Nothing here knows what a descriptor describes. An XInput gamepad has no
@@ -36,26 +36,26 @@
  * of it is 0 after a reboot.
  *
  * Nothing is timed here: a key held is a report, a wait in the debugger,
- * and another report. rtt_hid.c lays the structure out, and RttHid in
+ * and another report. probe_hid.c lays the structure out, and ProbeHid in
  * src/core/build.py is the debugger's side.
  *
  * It needs nothing of the debug console, core/com/dcon.h. Without
- * RP6502_RTT_HID none of it is built and its row of the driver list is
+ * RP6502_PROBE_HID none of it is built and its row of the driver list is
  * empty. */
 
-#if RP6502_RTT_HID
+#if RP6502_PROBE_HID
 
-void rtt_hid_task(void);
+void probe_hid_task(void);
 
-/* RTT_HID_DRIVER follows USB_DRIVER in the driver list, so a message is
+/* PROBE_HID_DRIVER follows USB_DRIVER in the driver list, so a message is
  * acted on where a USB report is. A mount runs code that is in flash, so
  * the task is not one that runs while flashing. */
-#define RTT_HID_DRIVER DRIVER(TASK_PUMPED(rtt_hid_task))
+#define PROBE_HID_DRIVER DRIVER(TASK_PUMPED(probe_hid_task))
 
 #else
 
-#define RTT_HID_DRIVER DRIVER()
+#define PROBE_HID_DRIVER DRIVER()
 
 #endif
 
-#endif /* _HOST_PICO_RTT_HID_H_ */
+#endif /* _HOST_PICO_PROBE_HID_H_ */

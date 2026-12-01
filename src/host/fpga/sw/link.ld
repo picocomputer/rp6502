@@ -10,7 +10,7 @@
  * nothing writes. RAM is the RAM block. The firmware image (the Pocket's
  * boot.bin, the MiSTer's boot.rom) is everything
  * placed in ROM: the code, the constants and the first values of .data,
- * which crt0.S copies to RAM. The Pocket's stage_map_gate.py checks both
+ * which crt0.S copies to RAM. host/fpga/gen/mem_map_gate.py checks both
  * regions against mmio.h.
  *
  * VIDCELLS, VIDCOLORS and VIDPALETTE are the memories of mode0.sv and

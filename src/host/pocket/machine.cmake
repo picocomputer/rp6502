@@ -1,7 +1,5 @@
 include_guard(GLOBAL)
 
-include(${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga.cmake)
-
 set(RP6502_POCKET_CORE ${CMAKE_CURRENT_LIST_DIR}/core)
 # credits.txt is copied into the package by stamp_core_json.cmake, which
 # lists no inputs of its own, so an edit to it reconfigures, and the

@@ -25,16 +25,14 @@
  * byte does not wait for an idle byte's exchange first, and the queue
  * then has room for TX_DEPTH more. Bytes received queue in an RX FIFO of
  * RX_DEPTH, except the fill bytes 0x00 and 0xFF, which the link's framing
- * never uses as data (sw/link_frame.h), so a firmware that does not read
- * the link finds only what was meant for it. A byte that finds the RX
- * FIFO full is lost.
+ * never uses as data (core/com/link_frame.h), so a firmware that does not
+ * read the link finds only what was meant for it. A byte that finds the
+ * RX FIFO full is lost.
  *
  * A byte left part way, its clock stopped for RESYNC_US, is abandoned,
  * and the byte being sent is sent again from its first bit. That brings
  * the bit count back in step after a cable is plugged in part way through
- * a byte. pocket_link_active is high for ACTIVE_MS after each whole byte,
- * so the firmware can tell a link that is being clocked from one that is
- * not, and stop waiting for room that will not come.
+ * a byte.
  */
 
 module pocket_link #(
@@ -43,8 +41,7 @@ module pocket_link #(
     parameter int TX_DEPTH = 16,
     parameter int RX_DEPTH = 64,
     parameter int FILTER = 3,
-    parameter int RESYNC_US = 500,
-    parameter int ACTIVE_MS = 1000
+    parameter int RESYNC_US = 500
 ) (
     input logic clk,
 
@@ -58,17 +55,13 @@ module pocket_link #(
 
     input logic rx_take,
     output logic pocket_link_rx_valid,
-    output logic [7:0] pocket_link_rx_data,
-
-    output logic pocket_link_active
+    output logic [7:0] pocket_link_rx_data
 );
 
     localparam int TX_AW = $clog2(TX_DEPTH);
     localparam int RX_AW = $clog2(RX_DEPTH);
     localparam int RESYNC_CLKS = CLK_KHZ * RESYNC_US / 1000;
     localparam int RESYNC_W = $clog2(RESYNC_CLKS + 1);
-    localparam int ACTIVE_CLKS = CLK_KHZ * ACTIVE_MS;
-    localparam int ACTIVE_W = $clog2(ACTIVE_CLKS + 1);
     localparam int FILTER_W = $clog2(FILTER + 1);
 
     /* The pins through two flops each; *_s1 is the first, which
@@ -202,14 +195,5 @@ module pocket_link #(
     end
     always_comb pocket_link_rx_valid = rx_wp != rx_rp;
     always_comb pocket_link_rx_data = rx_mem[rx_rp[RX_AW-1:0]];
-
-    logic [ACTIVE_W-1:0] active_n;
-    initial active_n = '0;
-    always_ff @(posedge clk)
-        if (done)
-            active_n <= ACTIVE_W'(ACTIVE_CLKS);
-        else if (active_n != '0)
-            active_n <= active_n - 1'd1;
-    always_comb pocket_link_active = active_n != '0;
 
 endmodule

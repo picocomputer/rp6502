@@ -17,9 +17,9 @@
 #
 #   import apfmon
 #   m = apfmon.Monitor()
-#   m.open(7, "/Saves/rp6502/common/x.sav", 3, 16384)
-#   m.write(7, 0, 512, seed=1)
-#   m.read(7, 0, 512, seed=1)["match"]
+#   m.open(2, "/Saves/rp6502/common/x.sav", 3, 16384)
+#   m.write(2, 0, 512, seed=1)
+#   m.read(2, 0, 512, seed=1)["match"]
 #
 # It goes through a running "src/core/dcon.py -d pocket serve" when there
 # is one, at its APF socket, and else straight on the cable.
@@ -162,8 +162,7 @@ def _serving(path):
 class Monitor:
     """The monitor through a serve's APF socket, or on the cable."""
 
-    def __init__(self, socket_path=None, device=None, one=False,
-                 reverse=False):
+    def __init__(self, socket_path=None, device=None):
         self.lines = []
         self.stray = []
         self.buf = bytearray()
@@ -187,7 +186,7 @@ class Monitor:
                 f"a dcon.py serve holds the cable but has no APF socket at "
                 f"{path}; restart it with -d pocket")
         if not self.sock:
-            self.link = dcon.open_link(device, one, reverse)
+            self.link = dcon.open_link(device)
             self.link.sinks[dcon.CH_APF] = self.buf.extend
 
     def close(self):
@@ -265,9 +264,6 @@ class Monitor:
     def getfile(self, slot):
         return self.cmd(f"getfile {slot}")
 
-    def flush(self, slot):
-        return self.cmd(f"flush {slot}")
-
     def sleep(self, ms):
         return self.cmd(f"sleep {ms}", ms / 1000 + TIMEOUT)
 
@@ -283,8 +279,6 @@ def main():
                    help="the dcon.py -d pocket serve socket; its APF socket "
                    "is beside it")
     p.add_argument("--device", help="the raw MIDI device, without a serve")
-    p.add_argument("--one", action="store_true")
-    p.add_argument("--reverse", action="store_true")
     p.add_argument("--cmd", action="append", metavar="LINE",
                    help="run LINE and print its answer; may be repeated. "
                    "Without it, a prompt")
@@ -304,7 +298,7 @@ def main():
         sys.stdout.flush()
 
     try:
-        m = Monitor(args.socket, args.device, args.one, args.reverse)
+        m = Monitor(args.socket, args.device)
         lines = args.cmd
         if lines:
             for line in lines:
@@ -316,7 +310,7 @@ def main():
                 m.stray.clear()
             return 0
         sys.stderr.write("apfmon: ping, open, write, read, dt, table, "
-                         "getfile, flush, sleep, busy; Ctrl-D quits\n")
+                         "getfile, sleep, busy; Ctrl-D quits\n")
         try:
             import readline  # noqa: F401
         except ImportError:

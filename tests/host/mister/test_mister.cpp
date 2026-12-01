@@ -18,6 +18,7 @@
 #include "Vtb_mister.h"
 #include "Vtb_mister___024root.h"
 
+#include "core/com/dcon.h"
 #include "core/sys/version.h"
 #include "host/host.h"
 
@@ -34,6 +35,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -474,22 +476,8 @@ static void ddr_step()
     tb.ss.poll();
 }
 
-/* core/com/dcon.h's block: its header's words, the tool's own marked. */
-#define DC_VERSION 16u
-#define DC_BOOT 20u
-#define DC_OUT_OFF 24u
-#define DC_OUT_SIZE 28u
-#define DC_IN_OFF 32u
-#define DC_IN_SIZE 36u
-#define DC_OUT_WR 40u
-#define DC_OUT_RD 44u  /* tool */
-#define DC_IN_WR 48u   /* tool */
-#define DC_IN_RD 52u
-#define DC_DROPPED 56u
-#define DC_PACE 60u    /* tool */
-#define DC_RELEASED 64u
-#define DC_BRK 68u     /* tool */
-#define DC_BRK_SEEN 72u
+/* The offset of a word of core/com/dcon.h's block. */
+#define DC(field) ((uint32_t)offsetof(dcon_header_t, field))
 
 static uint32_t dc(uint32_t off)
 {
@@ -499,9 +487,9 @@ static uint32_t dc(uint32_t off)
 /* The block is whole: its id and version. */
 static bool dc_found()
 {
-    return memcmp(tb.ss.dcon_bytes(0, 16).data(), "RP6502 DCON\0\0\0\0\0",
-                  16) == 0 &&
-           dc(DC_VERSION) == 1;
+    return memcmp(tb.ss.dcon_bytes(0, DCON_ID_SIZE).data(),
+                  "RP6502 DCON\0\0\0\0\0", DCON_ID_SIZE) == 0 &&
+           dc(DC(version)) == DCON_VERSION;
 }
 
 /* One poll of the tool, as dcon_remote.py makes it. */
@@ -509,25 +497,25 @@ static void tool_poll()
 {
     if (!dc_found())
         return;
-    const uint32_t os = dc(DC_OUT_SIZE), wr = dc(DC_OUT_WR);
-    uint32_t rd = dc(DC_OUT_RD);
-    const uint32_t ring = dc(DC_OUT_OFF);
+    const uint32_t os = dc(DC(out_size)), wr = dc(DC(out_wr));
+    uint32_t rd = dc(DC(out_rd));
+    const uint32_t ring = dc(DC(out_off));
     for (uint32_t n = 0; rd != wr && n < tb.take_max; n++)
     {
         tb.out.push_back((char)tb.ss.dcon_byte(ring + rd));
         rd = (rd + 1) % os;
     }
-    tb.ss.dcon_set(DC_OUT_RD, rd);
-    const uint32_t is = dc(DC_IN_SIZE), ir = dc(DC_IN_RD);
-    uint32_t iw = dc(DC_IN_WR);
+    tb.ss.dcon_set(DC(out_rd), rd);
+    const uint32_t is = dc(DC(in_size)), ir = dc(DC(in_rd));
+    uint32_t iw = dc(DC(in_wr));
     size_t n = 0;
     while (n < tb.typing.size() && (iw + 1) % is != ir)
     {
-        tb.ss.dcon_put(dc(DC_IN_OFF) + iw, (uint8_t)tb.typing[n++]);
+        tb.ss.dcon_put(dc(DC(in_off)) + iw, (uint8_t)tb.typing[n++]);
         iw = (iw + 1) % is;
     }
     tb.typing.erase(0, n);
-    tb.ss.dcon_set(DC_IN_WR, iw);
+    tb.ss.dcon_set(DC(in_wr), iw);
 }
 
 static void tool_step()
@@ -543,12 +531,12 @@ static void tool_step()
  * on or off. */
 static void tool_pace(bool on)
 {
-    tb.ss.dcon_set(DC_PACE, ((dc(DC_PACE) >> 1) + 1) << 1 | (on ? 1u : 0u));
+    tb.ss.dcon_set(DC(pace), ((dc(DC(pace)) >> 1) + 1) << 1 | (on ? 1u : 0u));
 }
 
 static bool tool_paced()
 {
-    return (dc(DC_PACE) & 1) && dc(DC_PACE) != dc(DC_RELEASED);
+    return (dc(DC(pace)) & 1) && dc(DC(pace)) != dc(DC(released));
 }
 
 static void info_step()
@@ -1194,11 +1182,10 @@ UTEST_F(mister, the_uart_carries_the_console)
 
 /* The OSD's Load ROM, F1 in CONF_STR: Main's user_io_file_tx at index 1,
  * the extension as Main sends it, the dot first. The entry gives the ROM
- * slot's address, so Main copies a file that fits into the DDR3 itself.
- * ROM_AT and ROM_MAX are the slot, sw/bridge.h's ROM_IMG in the DDR3 and
- * its ROM_MAX. */
+ * slot's address, ROM_AT, so Main copies a file that fits into the DDR3
+ * itself. ROM_AT and ROM_MAX are the slot, sw/bridge.h's ROM_IMG in the
+ * DDR3 and its ROM_MAX. */
 #define LOAD_ROM 0x01u
-#define LOAD_ROM_AT MISTER_SLOT_BASE
 #define RP6_EXT ".RP6"
 #define ROM_AT MISTER_SLOT_BASE
 #define ROM_MAX MISTER_SLOT_MAX
@@ -1246,7 +1233,7 @@ struct Load
  * and size are arm_send's. */
 static Load load_rom(const std::vector<uint8_t> &rom, uint8_t index = LOAD_ROM,
                      const char *name = "rom.rp6502",
-                     uint32_t load_at = LOAD_ROM_AT, uint32_t size = 0)
+                     uint32_t load_at = ROM_AT, uint32_t size = 0)
 {
     Load l;
     sd_pause();
@@ -1342,7 +1329,7 @@ UTEST_F(mister, a_rom_from_the_osd_runs)
 
 /* The ROM's size is what hps_io held through the download, the file's,
  * which the host window gives the firmware and soc's ROM landing has. */
-UTEST_F(mister, a_rom_loaded_to_ddr3_reports_its_size)
+UTEST_F(mister, a_rom_reports_its_size)
 {
     std::vector<uint8_t> rom = read_rom(ROMS_DIR "/mode3_8bpp.rp6502");
     ASSERT_FALSE(rom.empty());
@@ -1401,14 +1388,19 @@ UTEST_F(mister, a_second_rom_replaces_the_first)
               ARGV_TERMINAL_BLINK_CRC);
 }
 
-/* The staging store's look-ahead made to hold the line of the DDR3 at
- * addr, with bytes, as a read of that line by the firmware leaves it. */
+/* The staging store's look-ahead, a line of the cache's length, and the
+ * line of the DDR3 at addr, by which it is held. */
+#define LINE_BYTES \
+    ((uint32_t)sizeof(Vtb_mister___024root::tb_mister__DOT__core__DOT__mem__DOT__la_data))
+#define LINE_OF(addr) (((addr) - MISTER_MEM_BASE) / LINE_BYTES)
+
+/* The look-ahead made to hold the line of the DDR3 at addr, with bytes,
+ * as a read of that line by the firmware leaves it. */
 static void look_ahead(uint32_t addr, const std::vector<uint8_t> &bytes)
 {
     auto *r = dut->rootp;
-    r->tb_mister__DOT__core__DOT__mem__DOT__la_addr =
-        (addr - MISTER_MEM_BASE) >> 4;
-    for (int i = 0; i < 4; i++)
+    r->tb_mister__DOT__core__DOT__mem__DOT__la_addr = LINE_OF(addr);
+    for (uint32_t i = 0; i < LINE_BYTES / 4; i++)
     {
         uint32_t w;
         memcpy(&w, &bytes[i * 4], 4);
@@ -1431,7 +1423,7 @@ UTEST_F(mister, a_load_rom_drops_the_look_ahead_on_the_slot)
     std::vector<uint8_t> rom = read_rom(ARGV_ROM);
     ASSERT_FALSE(rom.empty());
     ASSERT_TRUE(booted(utest_result));
-    std::vector<uint8_t> old(16, 0xA5);
+    std::vector<uint8_t> old(LINE_BYTES, 0xA5);
     for (int edge = 0; edge < 2; edge++)
     {
         tb.ss.write(ROM_AT, old);
@@ -1439,7 +1431,7 @@ UTEST_F(mister, a_load_rom_drops_the_look_ahead_on_the_slot)
         sd_pause();
         if (edge == 0)
             look_ahead(ROM_AT, old);
-        arm_send(rom, LOAD_ROM, RP6_EXT, LOAD_ROM_AT, "rom.rp6502");
+        arm_send(rom, LOAD_ROM, RP6_EXT, ROM_AT, "rom.rp6502");
         /* set says the look-ahead was made to hold the old line, and
          * kept that it still did on the download's last clock. */
         bool set = edge == 0, kept = false;
@@ -1458,7 +1450,7 @@ UTEST_F(mister, a_load_rom_drops_the_look_ahead_on_the_slot)
             if (dl)
                 kept = r->tb_mister__DOT__core__DOT__mem__DOT__la_valid &&
                        r->tb_mister__DOT__core__DOT__mem__DOT__la_addr ==
-                           (ROM_AT - MISTER_MEM_BASE) >> 4;
+                           LINE_OF(ROM_AT);
         }
         ASSERT_TRUE(set);
         ASSERT_EQ(kept, edge == 1);
@@ -1482,7 +1474,7 @@ UTEST_F(mister, a_rom_too_large_is_refused)
     ASSERT_TRUE(booted(utest_result));
     size_t from = tb.said.size();
     std::vector<uint8_t> big = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
-    Load l = load_rom(big, LOAD_ROM, "rom.rp6502", LOAD_ROM_AT,
+    Load l = load_rom(big, LOAD_ROM, "rom.rp6502", ROM_AT,
                       ROM_MAX + ROM_MAX - 2);
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_EQ(l.words, 3L);
@@ -1513,7 +1505,7 @@ UTEST_F(mister, a_rom_too_large_writes_nothing_in_ddr3)
     std::vector<uint8_t> big(4096);
     for (size_t i = 0; i < big.size(); i++)
         big[i] = (uint8_t)(0x80 | i);
-    Load l = load_rom(big, LOAD_ROM, "rom.rp6502", LOAD_ROM_AT,
+    Load l = load_rom(big, LOAD_ROM, "rom.rp6502", ROM_AT,
                       ROM_MAX + 0x100000u);
     ASSERT_EQ(l.words, 2048L);
     ASSERT_EQ(l.waited, 0L);
@@ -1548,7 +1540,7 @@ UTEST_F(mister, a_rom_of_exactly_128_mb_is_refused)
     std::vector<uint8_t> rom = read_rom(ARGV_ROM);
     ASSERT_TRUE(booted(utest_result));
     size_t from = tb.said.size();
-    Load l = load_rom(rom, LOAD_ROM, "rom.rp6502", LOAD_ROM_AT, ROM_MAX);
+    Load l = load_rom(rom, LOAD_ROM, "rom.rp6502", ROM_AT, ROM_MAX);
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_EQ(l.words, 0L);
     ASSERT_TRUE(ddr_holds(rom, ROM_AT));
@@ -2713,12 +2705,12 @@ UTEST_F(mister, the_debug_console_is_in_the_ddr3)
     core_start(utest_result, fw);
     check_terminal(utest_result, settle());
     ASSERT_TRUE(dc_found());
-    ASSERT_EQ(dc(DC_BOOT), 1u);
-    ASSERT_EQ(dc(DC_OUT_OFF), 76u);
-    ASSERT_EQ(dc(DC_OUT_SIZE), 256u);
-    ASSERT_EQ(dc(DC_IN_OFF), 76u + 256u);
-    ASSERT_EQ(dc(DC_IN_SIZE), 64u);
-    ASSERT_EQ(dc(DC_DROPPED), 0u);
+    ASSERT_EQ(dc(DC(boot)), 1u);
+    ASSERT_EQ(dc(DC(out_off)), DCON_HEADER_SIZE);
+    ASSERT_EQ(dc(DC(out_size)), 256u);
+    ASSERT_EQ(dc(DC(in_off)), DCON_HEADER_SIZE + 256u);
+    ASSERT_EQ(dc(DC(in_size)), 64u);
+    ASSERT_EQ(dc(DC(dropped)), 0u);
     ASSERT_TRUE(welcome_said(0));
     ASSERT_TRUE(tb.out == tb.said);
     ASSERT_EQ(tb.ss.outside, 0L);
@@ -2730,7 +2722,7 @@ UTEST_F(mister, the_debug_console_is_in_the_ddr3)
     for (int i = 0; i < 32; i++)
         tb.typing.push_back((char)('a' + i % 26));
     ASSERT_TRUE(until([] {
-        return tb.typing.empty() && dc(DC_IN_RD) == dc(DC_IN_WR);
+        return tb.typing.empty() && dc(DC(in_rd)) == dc(DC(in_wr));
     }, 10 * 840000L));
 }
 
@@ -2773,15 +2765,15 @@ UTEST_F(mister, unpaced_the_console_never_waits_for_the_tool)
     size_t counting;
     ASSERT_TRUE(counting_dcon(utest_result, &counting, false));
     long from = last_count(counting);
-    uint32_t dropped = dc(DC_DROPPED);
+    uint32_t dropped = dc(DC(dropped));
     size_t said = tb.said.size();
     cycles(10 * 840000L);
     /* A sixth of a second of the program's pace, some 4600 bytes a
      * second, far more than the ring holds. */
     ASSERT_GT(tb.said.size() - said, (size_t)700);
     ASSERT_GT(last_count(counting), from + 100);
-    ASSERT_GE(dc(DC_DROPPED) - dropped, (uint32_t)(tb.said.size() - said - 256));
-    ASSERT_EQ((dc(DC_OUT_WR) + 1) % 256, dc(DC_OUT_RD));
+    ASSERT_GE(dc(DC(dropped)) - dropped, (uint32_t)(tb.said.size() - said - 256));
+    ASSERT_EQ((dc(DC(out_wr)) + 1) % 256, dc(DC(out_rd)));
     ASSERT_FALSE(tool_paced());
 }
 
@@ -2798,7 +2790,7 @@ UTEST_F(mister, paced_the_console_keeps_the_tools_pace)
     tb.take_max = 2;
     ASSERT_TRUE(until([] { return tb.out.size() >= 512; }, 120 * 840000L));
     size_t said = tb.said.size(), got = tb.out.size();
-    uint32_t dropped = dc(DC_DROPPED);
+    uint32_t dropped = dc(DC(dropped));
     cycles(30 * 840000L);
     /* Half a second: 1000 bytes at the tool's pace, give or take a poll,
      * where the program alone prints some 2300. */
@@ -2806,7 +2798,7 @@ UTEST_F(mister, paced_the_console_keeps_the_tools_pace)
     ASSERT_GE(took, (size_t)996);
     ASSERT_LE(took, (size_t)1004);
     ASSERT_LE(sent, took + 64);
-    ASSERT_EQ(dc(DC_DROPPED), dropped);
+    ASSERT_EQ(dc(DC(dropped)), dropped);
     ASSERT_TRUE(tool_paced());
     ASSERT_TRUE(tool_took_all());
     ASSERT_EQ(tb.said.find("FAILED", counting), std::string::npos);
@@ -2827,36 +2819,36 @@ UTEST_F(mister, a_paced_tool_that_stops_is_let_go_after_a_second)
      * second runs from that read. */
     tb.tool_on = false;
     long stopped = tb.sys;
-    ASSERT_TRUE(until([] { return (dc(DC_OUT_WR) + 1) % 256 == dc(DC_OUT_RD); },
+    ASSERT_TRUE(until([] { return (dc(DC(out_wr)) + 1) % 256 == dc(DC(out_rd)); },
                       60 * 840000L));
     size_t said = tb.said.size();
-    uint32_t dropped = dc(DC_DROPPED);
+    uint32_t dropped = dc(DC(dropped));
     /* Most of the second: held, the UART quiet but for what was on its
      * way. */
     cycles(50 * 840000L);
     ASSERT_TRUE(tool_paced());
     ASSERT_LE(tb.said.size() - said, (size_t)8);
-    ASSERT_EQ(dc(DC_DROPPED), dropped);
+    ASSERT_EQ(dc(DC(dropped)), dropped);
     /* Let go at a second, and output goes on, dropped. */
     ASSERT_TRUE(until([] { return !tool_paced(); }, 20 * 840000L));
     long waited = tb.sys - stopped;
     ASSERT_GE(waited, 50400000L - tb.poll_every);
     ASSERT_LE(waited, 50400000L + 2 * 840000L);
-    ASSERT_EQ(dc(DC_RELEASED), dc(DC_PACE));
+    ASSERT_EQ(dc(DC(released)), dc(DC(pace)));
     cycles(10 * 840000L);
     size_t unpaced = tb.said.size() - said;
     ASSERT_GT(unpaced, (size_t)700);
-    ASSERT_GT(dc(DC_DROPPED), dropped);
+    ASSERT_GT(dc(DC(dropped)), dropped);
     /* Asked again, and reading: paced again, nothing dropped. */
     tool_pace(true);
     tb.tool_on = true;
     ASSERT_TRUE(until([] { return tb.out.size() >= 1024 + 256; }, 60 * 840000L));
-    dropped = dc(DC_DROPPED);
+    dropped = dc(DC(dropped));
     size_t got = tb.out.size();
     cycles(10 * 840000L);
     ASSERT_GT((tb.out.size() - got) * 8, unpaced * 7);
     ASSERT_TRUE(tool_paced());
-    ASSERT_EQ(dc(DC_DROPPED), dropped);
+    ASSERT_EQ(dc(DC(dropped)), dropped);
 }
 
 /* A savestate, saved and loaded while a paced tool reads the console as
@@ -2870,7 +2862,7 @@ UTEST_F(mister, a_savestate_while_the_console_is_busy)
     tool_pace(true);
     tb.poll_every = 20000;
     ASSERT_TRUE(until([] { return tb.out.size() >= 256; }, 60 * 840000L));
-    uint32_t dropped = dc(DC_DROPPED);
+    uint32_t dropped = dc(DC(dropped));
     long dcon_writes = tb.ss.dcon_writes;
     long saved;
     save_slot(utest_result, counting, 1, &saved);
@@ -2886,7 +2878,7 @@ UTEST_F(mister, a_savestate_while_the_console_is_busy)
         return;
     ASSERT_EQ(tb.infos, 0L);
     ASSERT_TRUE(tool_paced());
-    ASSERT_EQ(dc(DC_DROPPED), dropped);
+    ASSERT_EQ(dc(DC(dropped)), dropped);
     ASSERT_TRUE(tool_took_all());
     ASSERT_EQ(tb.ss.outside, 0L);
 }
@@ -2901,13 +2893,13 @@ UTEST_F(mister, a_paced_start_is_captured_from_its_first_byte)
     tb.tool_on = true;
     tool_poll();
     tool_pace(true);
-    uint32_t pace = dc(DC_PACE);
+    uint32_t pace = dc(DC(pace));
     for (int how = 0; how < 2; how++)
     {
         tb.tool_on = false;
         tb.out.clear();
         size_t from = tb.said.size();
-        uint32_t boot = dc(DC_BOOT);
+        uint32_t boot = dc(DC(boot));
         if (how == 0)
         {
             osd_reset(true);
@@ -2917,10 +2909,10 @@ UTEST_F(mister, a_paced_start_is_captured_from_its_first_byte)
         else
             core_start(utest_result, boot_rom());
         /* Paced from the start, before the tool reads. */
-        ASSERT_TRUE(until([=] { return dc(DC_BOOT) == boot + 1; }, 60 * 840000L));
+        ASSERT_TRUE(until([=] { return dc(DC(boot)) == boot + 1; }, 60 * 840000L));
         cycles(20 * 840000L);
         ASSERT_TRUE(tool_paced());
-        ASSERT_EQ(dc(DC_PACE), pace);
+        ASSERT_EQ(dc(DC(pace)), pace);
         tb.tool_on = true;
         check_terminal(utest_result, settle());
         tool_poll();

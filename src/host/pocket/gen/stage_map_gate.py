@@ -11,7 +11,8 @@ from pathlib import Path
 # The Pocket's layout of its SDRAM above the soft CPU's memory, checked
 # against data.json, sw/bridge.h, the bench and the Pocket's RTL. The soft
 # CPU's memory itself, which every FPGA host shares, is
-# host/fpga/gen/mem_map_gate.py's. The firmware reaches each region at
+# host/fpga/gen/mem_map_gate.py's; where it sits in the SDRAM is this
+# gate's. The firmware reaches each region at
 # mmio.h's STAGE plus its bridge address, as sw/bridge.h defines them.
 
 FIRMWARE_FILE = "boot.bin"
@@ -59,6 +60,8 @@ def main() -> int:
     ap.add_argument("--top")
     ap.add_argument("--core")
     ap.add_argument("--bridge")
+    ap.add_argument("--stage", help="pocket_stage.sv")
+    ap.add_argument("--sdram", help="pocket_sdram.sv")
     ap.add_argument("--version", help="gen/version.py")
     a = ap.parse_args()
 
@@ -213,19 +216,27 @@ def main() -> int:
                          core):
             bad.append("pocket_core does not give pocket_bridge the ROM "
                        "and RAM blocks")
-        # fpga_stage and fpga_sdram are given the SDRAM's size: AW word
-        # address bits, which are 15 + COL_W.
-        m = re.search(r"fpga_stage #\(\s*\.AW\((\d+)\)\s*\)", core)
+        # pocket_stage is given the SDRAM's size, AW word address bits.
+        m = re.search(r"pocket_stage #\(\s*\.AW\((\d+)\)\s*\)", core)
         if not m:
-            bad.append("pocket_core gives fpga_stage no AW")
+            bad.append("pocket_core gives pocket_stage no AW")
         else:
-            want("fpga_stage's SDRAM", 2 << int(m.group(1)), SDRAM_BYTES)
-        m = re.search(r"fpga_sdram #\([^;]*?\.COL_W\((\d+)\)", core)
+            want("pocket_stage's SDRAM", 2 << int(m.group(1)), SDRAM_BYTES)
+    if a.sdram:
+        m = re.search(r"localparam int AW = (\d+);",
+                      Path(a.sdram).read_text(encoding="utf-8"))
         if not m:
-            bad.append("pocket_core gives fpga_sdram no COL_W")
+            bad.append("pocket_sdram states no AW")
         else:
-            want("fpga_sdram's SDRAM", 2 << (15 + int(m.group(1))),
-                 SDRAM_BYTES)
+            want("pocket_sdram's SDRAM", 2 << int(m.group(1)), SDRAM_BYTES)
+    # The soft CPU's memory is at staging address 0, MEM_BRIDGE, so the
+    # cache's line address goes to the SDRAM zero-extended.
+    if a.stage:
+        stage = Path(a.stage).read_text(encoding="utf-8")
+        if not re.search(r"pocket_stage_line_addr = \{\{\(AW-1-MEM_AW\)"
+                         r"\{1'b0\}\}, line_addr\};", stage):
+            bad.append("pocket_stage does not zero-extend the cache's line "
+                       "address")
     if a.bridge:
         want_sv(a.bridge, r"parameter logic \[31:0\] MEM_BYTES",
                 "pocket_bridge's ROM and RAM blocks",

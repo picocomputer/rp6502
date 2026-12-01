@@ -87,14 +87,9 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         endif()
         list(APPEND BS_MACHINE_SOURCES ${src})
     endforeach()
-    foreach(src ${RP6502_FPGA_RTL})
-        list(APPEND BS_LINES
-            "set_global_assignment -name SYSTEMVERILOG_FILE ${src}")
-        list(APPEND BS_POCKET_SOURCES ${src})
-    endforeach()
-    foreach(src pocket_fifo pocket_video pocket_i2s
-            pocket_bridge pocket_file pocket_sst pocket_bars pocket_link
-            pocket_core)
+    foreach(src pocket_sdram pocket_stage pocket_fifo pocket_video
+            pocket_i2s pocket_bridge pocket_file pocket_sst pocket_bars
+            pocket_link pocket_core)
         list(APPEND BS_LINES
             "set_global_assignment -name SYSTEMVERILOG_FILE ${RP6502_POCKET_CORE}/${src}.sv")
         list(APPEND BS_POCKET_SOURCES ${RP6502_POCKET_CORE}/${src}.sv)
@@ -120,7 +115,6 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         ${CMAKE_CURRENT_LIST_FILE}
         ${RP6502_SRC}/core/rtl.cmake
         ${RP6502_SRC}/core/gen.cmake
-        ${RP6502_SRC}/host/fpga/fpga.cmake
         ${RP6502_SRC}/host/fpga/quartus.cmake)
 
     # The firmware is not in the bitstream. The host loads it into the SDRAM

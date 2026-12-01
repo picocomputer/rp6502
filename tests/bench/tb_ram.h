@@ -11,16 +11,19 @@
 #include <cstdio>
 #include <cstring>
 
-/* The soft CPU's memory as the machine sees it behind its line port:
- * 512 KB that answer a line, the port's width, at a time, where the Pocket
- * has its SDRAM. The ROM block is the first TB_RAM_ROM bytes, which hold
- * the program and take no store, and the RAM block starts after it. The cache
- * in soc.sv holds the newest copy of the lines the soft CPU has stored
- * to, so a program hands a test its results through the staging store. */
-#define TB_RAM_BYTES 0x80000u
-#define TB_RAM_ROM 0x40000u
+#include "tb_stage.h"
 
-/* A line takes this many clocks, about what the Pocket's SDRAM takes. */
+/* The soft CPU's memory as the machine sees it behind its line port, which
+ * answers a line, the port's width, at a time. It is the memory of
+ * tb_stage.h: the ROM block is the first TB_RAM_ROM bytes, which hold the
+ * program and take no store, and the RAM block starts after it, at
+ * mmio.h's MEM_RAM. The cache in soc.sv holds the newest copy of the lines
+ * the soft CPU has stored to, so a program hands a test its results
+ * through the staging store. */
+#define TB_RAM_BYTES TB_STAGE_MEM_SIZE
+#define TB_RAM_ROM TB_STAGE_MEM_ROM_SIZE
+
+/* A line takes this many clocks, about what a host's memory takes. */
 #define TB_RAM_WAIT 16
 
 struct tb_ram_t
@@ -46,7 +49,8 @@ static void tb_ram_put(uint32_t w, uint32_t v)
     memcpy(tb_ram().mem + w * 4, &v, 4);
 }
 
-/* Loads an image of the ROM block, which is what the firmware image is (boot.bin on the Pocket, boot.rom on the MiSTer). */
+/* Loads an image of the ROM block, which is what the firmware image is:
+ * boot.bin on the Pocket, boot.rom on the MiSTer. */
 static bool tb_ram_load(const char *path)
 {
     FILE *f = fopen(path, "rb");

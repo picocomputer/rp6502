@@ -79,14 +79,13 @@
 /* A tool that leaves the full output ring unread this long is let go. */
 #define DCON_RELEASE_US 1000000u
 
-#if RP6502_CONSOLE_DEBUG
-
 #define DCON_VERSION 1u
 #define DCON_HEADER_SIZE 76u
 #define DCON_ID_SIZE 16u
 
-/* The table above, for a proxy that plays the tool's part in the firmware,
- * core/com/dcon_link.h. */
+/* The table above, for whatever plays the tool's part: a proxy in the
+ * firmware, core/com/dcon_link.h, or a test, which may be built without a
+ * debug console of its own. */
 typedef struct
 {
     char id[DCON_ID_SIZE];
@@ -106,6 +105,8 @@ typedef struct
     uint32_t brk;
     uint32_t brk_seen;
 } dcon_header_t;
+
+#if RP6502_CONSOLE_DEBUG
 
 /* The bytes of the block the host gives dcon_init. */
 #define DCON_SIZE (DCON_HEADER_SIZE + RP6502_CONSOLE_DEBUG_OUT + RP6502_CONSOLE_DEBUG_IN)

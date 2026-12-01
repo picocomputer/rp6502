@@ -41,7 +41,6 @@
 #include "core/sys/sys.h"
 #include "pocket_version.h"
 
-
 bool sleep_waking(void)
 {
     return SST_CTL & (SST_BLOB_SEEN | SST_LOAD_REQ);

@@ -131,14 +131,6 @@ target_include_directories(emu_core PUBLIC
 )
 target_compile_definitions(emu_core PUBLIC
     _GNU_SOURCE
-    RP6502_EXFAT=0
-    # FatFs's one volume, SAVE:, and a lock for each of its eight files, its
-    # eight directories and the one fat_names_dir opens (osal/fat/fs.c).
-    RP6502_FF_VOLUMES=1
-    RP6502_FF_LOCK=17
-    # No format command, so no f_mkfs and none of the Pico monitor's format
-    # hooks that it calls; SAVE: is formatted from its template.
-    RP6502_FF_MKFS=0
     RP6502_LOCALE=EN
     PICO_PROGRAM_NAME="RP6502-EMU")
 include(${RP6502_SRC}/core/log.cmake)

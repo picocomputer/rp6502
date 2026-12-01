@@ -197,10 +197,27 @@ that failed, so the expectation and the claim move in one diff. Setting
 `RP6502_BLESS_CRC` makes a run print every case's observed value in the form
 it is pasted back as.
 
-`tests/host/emu` and `tests/host/pocket` are claims about a program or a
-board rather than about the RP6502: the command line, the script channel and
-the debugger for one; the bridge, the SDRAM staging and the dock's HID
-mapping for the other.
+`tests/host` holds claims about a program or a board rather than about the
+RP6502, a folder for each:
+
+- `emu`: the desktop emulator's command line, script channel and debugger.
+- `web`: the web player's half of `SAVE:`, built by Emscripten and run
+  under Node.
+- `libretro`: the libretro core's ABI, options, input, savestates and
+  loading.
+- `pico`: the Pico's own units built for the host, among them its USB
+  drives, the RIA's terminal, the VGA's replies and the debug probe's
+  input devices.
+- `fat`: osal/fat, the FatFs drive every machine with FatFs volumes
+  shares, and `SAVE:`'s volume.
+- `fpga`: what every FPGA host shares, the soft CPU's memory map and the
+  input glue each host feeds the HID drivers.
+- `pocket`: the Pocket's SDRAM, its bridge and staging, the whole core
+  running its firmware, and the dock's HID mapping.
+- `mister`: the MiSTer's DDR3 port, its video, hps_io, the whole core
+  running its firmware, and the gates on the tree it publishes.
+- `vttest` and `xcheck`: the console's terminal, against vttest and
+  against itself as the RIA and the VGA each keep it.
 
 `tests/rtl` is what only a simulator can answer — the beam, the modules below
 any mode, pin-scripted lockstep, the soft CPU — and it is also the project

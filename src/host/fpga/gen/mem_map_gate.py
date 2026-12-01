@@ -5,10 +5,9 @@
 
 """The soft CPU's memory map that every FPGA host shares, checked against
 every place that states it: sw/mmio.h's MEM_* sizes, the linker script
-sw/link.ld, the cache's package mem_pkg.sv, and fpga_stage.sv, which puts
-the soft CPU's memory at the start of the staging store. A host's own
-layout above that memory is its own gate's, such as the Pocket's
-stage_map_gate.py."""
+sw/link.ld and the cache's package mem_pkg.sv. Where a host puts that
+memory, and its own layout above it, is its own gate's, such as the
+Pocket's stage_map_gate.py."""
 
 import argparse
 import re
@@ -34,7 +33,6 @@ def main() -> int:
     ap.add_argument("--mmio", required=True, help="sw/mmio.h")
     ap.add_argument("--mem", required=True, help="mem_pkg.sv")
     ap.add_argument("--link", required=True, help="sw/link.ld")
-    ap.add_argument("--stage", required=True, help="fpga_stage.sv")
     a = ap.parse_args()
 
     mm = defines(Path(a.mmio))
@@ -77,14 +75,6 @@ def main() -> int:
         else:
             want(f"linked {name} base", int(m.group(1), 16), base)
             want(f"linked {name} size", int(m.group(2)) * 1024, mm[size])
-
-    # The soft CPU's memory is at staging address 0, so the cache's line
-    # address goes to the SDRAM zero-extended.
-    stage = Path(a.stage).read_text(encoding="utf-8")
-    if not re.search(r"fpga_stage_line_addr = \{\{\(AW-1-MEM_AW\)"
-                     r"\{1'b0\}\}, line_addr\};", stage):
-        bad.append("fpga_stage does not zero-extend the cache's line "
-                   "address")
 
     if bad:
         raise SystemExit("mem_map_gate: the soft CPU's memory map disagrees\n"

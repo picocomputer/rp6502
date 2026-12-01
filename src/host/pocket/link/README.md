@@ -93,35 +93,31 @@ step. `measure` needs the cable to itself, so it is run without a `serve`.
 
 In its binary mode the cable is the clock master of the link port: each
 SysEx message sent to it makes it exchange 1 or 4 bytes with the Pocket,
-both ways at once, and it answers with the bytes it received. It drops a
-message sent while one is in flight, so the tool keeps exactly one in
-flight, always, sending the keys typed or fill bytes. Measured with the
-cable on a computer alone, that is about 500 exchanges a second, 2 KB/s
-each way with four bytes a message.
+both ways at once, and it answers with the bytes it received. The tool
+always sends 4. The cable drops a message sent while one is in flight, so
+the tool keeps exactly one in flight, always, sending the keys typed or
+fill bytes. Measured with the cable on a computer alone, that is about 500
+exchanges a second, 2 KB/s each way with four bytes a message.
 
 | message | bytes |
 | --- | --- |
 | binary mode | `F0 7E 4E 07 01 00 4E 41 4E 62 1A 00 F7`, as nanoloop's page sends it |
-| exchange | `F0 7E 00 07 02 seq n msb d0 .. 00 F7`, n 1 or 4 |
-| reply | `F0 7E 00 07 02 seq n' msb d0 .. chk F7` |
+| exchange | `F0 7E 00 07 02 seq 4 msb d0 d1 d2 d3 00 F7` |
+| reply | `F0 7E 00 07 02 seq 4 msb d0 d1 d2 d3 chk F7` |
 
 A data byte goes as its low seven bits, and bit `6 - i` of msb holds bit 7
-of byte i. A reply's n' is 4 for four bytes but 2 for one, so the tool
-takes the bytes between msb and chk. chk has always been the XOR of every
-byte before it, low seven bits; `measure` counts replies where it is not.
-The cable's acknowledgement of the binary mode command has the shape of
-a reply with seq 0 and n' 3, and is not taken for one. The bytes of an
-exchange leave the tool's queue when the cable answers it. A reply that
-has not come in a second is taken as a message the cable dropped: the
-binary mode command goes again and so do the same bytes, under a new
-seq, and an answer to either, late or not, counts. Each reply's bytes
-are real bytes from the Pocket, late or not, and are all decoded. Only
-when the first reply was lost rather than late do the computer's bytes
-reach the Pocket twice.
-
-`dcon.py --one` exchanges one byte a message, and `--reverse` puts the
-four bytes of a message on the wire last first, for a cable that turns out
-to send them that way.
+of byte i, and the bytes go on the wire in the order they are in the
+message. chk has always been the XOR of every byte before it, low seven
+bits; `measure` counts replies where it is not. The cable's
+acknowledgement of the binary mode command has the shape of a reply with
+seq 0 and a count of 3, and is not taken for one. The bytes of an exchange
+leave the tool's queue when the cable answers it. A reply that has not
+come in a second is taken as a message the cable dropped: the binary mode
+command goes again and so do the same bytes, under a new seq, and an
+answer to either, late or not, counts. Each reply's bytes are real bytes
+from the Pocket, late or not, and are all decoded. Only when the first
+reply was lost rather than late do the computer's bytes reach the Pocket
+twice.
 
 The bytes are framed as `src/core/com/link_frame.h` says: fill
 bytes, an escape, and channels, 0 the console, 2 the APF file monitor and
@@ -170,14 +166,13 @@ given, with no drive, no relative name resolved and no code page.
 
 | command | answer after `ok CMD` |
 | --- | --- |
-| `ping` | `proto=1 slots=2-2 write_max=512 read_max=32768` |
+| `ping` | `proto=1 slot=2 write_max=512 read_max=32768` |
 | `open SLOT PATH FLAGS SIZE [POLLSLOT]` | `slot flags size_asked rc tmo st us wait_us size`, where `size` is the slot's size table entry right after, `none` or `failed` as for `dt` |
 | `write SLOT OFFSET LEN SEED` | `slot off len seed rc tmo st us wait_us`; the bytes are the pattern of SEED at the file's offsets |
 | `read SLOT OFFSET LEN [SEED]` | `slot off len rc tmo st us wait_us untouched head`, and with SEED `match=1`, or `match=0 bad_at=N` |
 | `dt SLOT` | `slot size`, the size table entry, `none` when the slot is not in the table, or `failed` when a lookup did not answer |
 | `table` | `pairs=slot:size,...`, the size table's 20 pairs as they are |
 | `getfile SLOT` | `slot rc tmo st us wait_us wrote untouched name` |
-| `flush SLOT` | always `err`: the bitstream has no flush command |
 | `sleep MS` | `ms`, after that long, without blocking the bridge |
 | `busy` | `running cmd state us polls fs_idle st`, answered while a command runs when it is the next line waiting (see below) |
 

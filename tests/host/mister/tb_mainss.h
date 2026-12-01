@@ -314,14 +314,6 @@ struct tb_mainss
         return read(BASE + n * SLOT + (uint32_t)at, len);
     }
 
-    /* The 64-bit word of the slots at index i from the first's start. */
-    uint64_t slot_word(uint32_t i) const
-    {
-        uint64_t v;
-        memcpy(&v, read(BASE + i * 8, 8).data(), 8);
-        return v;
-    }
-
     /* Main's process_ss for a Load ROM of rom_file, before its data. */
     void load_rom(const std::string &rom_file)
     {

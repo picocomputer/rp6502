@@ -83,18 +83,17 @@ the API loop no slower than it was. Some sets of the API loop need more
 than four ways, and eight ways meet timing. A smaller cache, 4 KB, or
 two ways, waits more on every work and cannot hold the idle main loop.
 
-**The rest of the SDRAM**, the ROM image, the savestate window, the
-file windows and the Get File scratch, the soft CPU reads and writes
-past the cache, through the staging store, which
-`src/host/fpga/core/fpga_stage.sv` keeps. Its reads come through a
-look-ahead in the SDRAM controller, which holds one line of 16 bytes.
-One trip to the SDRAM fetches the line, and the reads that follow in it
-are answered at once, a word at a time. Its writes go to the
-controller's write client a halfword at a time, with DQM masking a byte
-it does not write, after any write the host has queued. Any write, the
-Pocket's or the soft CPU's, throws the line away, and a read waits for
-the soft CPU's last write to land, so the firmware has no rule to
-remember.
+**The rest of the SDRAM**, the ROM image, the savestate window, the file
+windows and the Get File scratch, the soft CPU reads and writes past the
+cache, through the staging store, which `core/pocket_stage.sv` keeps.
+Its reads come through a look-ahead in the SDRAM controller, which holds
+one line of 16 bytes. One trip to the SDRAM fetches the line, and the
+reads that follow in it are answered at once, a word at a time. Its
+writes go to the controller's write client a halfword at a time, with
+DQM masking a byte it does not write, after any write the host has
+queued. Any write, the Pocket's or the soft CPU's, throws the line away,
+and a read waits for the soft CPU's last write to land, so the firmware
+has no rule to remember.
 
 **The SDRAM's map.** Everything but the ROM is packed into the bottom
 2 MB, with the soft CPU's memory at 0 and the savestate window last. The
@@ -112,7 +111,7 @@ has to load into it.
 | 0x00091000 | 1468 KB | The savestate window, to 0x00200000 |
 | 0x00200000 | 62 MB | The ROM slot, to 0x04000000 |
 
-The two blocks are the soft CPU's addresses 0 to 0x4FFFF, which are
+The two blocks are the soft CPU's addresses 0 to 0x6FFFF, which are
 also their SDRAM addresses. The 512 KB from 0 is the soft CPU's alone
 and the cache's window, a power of two, so the blocks can grow in it.
 The bridge drops a host write into the two blocks while the machine
@@ -128,11 +127,10 @@ slots, bound to no file until the firmware opens one with Open File;
 `.sav`, and `SLOT_DEBUG`, which only the debug link's file monitor
 uses. A Slot Read fills the slot's window, `SLOT_WIN(slot)`.
 
-The controller, `src/host/fpga/core/fpga_sdram.sv`, decodes the SDRAM
-as 4 banks × 8192 rows × 1024 columns × 16 bits (its `COL_W` of 10), so
-a row is **2 KB**. The datasheet requires 8192 auto refreshes every
-64 ms, one every 7.8 µs, and `REFRESH_EVERY` is 390 clocks at 50.4 MHz,
-which is 7.74 µs.
+The controller, `core/pocket_sdram.sv`, decodes the SDRAM as 4 banks ×
+8192 rows × 1024 columns × 16 bits, so a row is **2 KB**. The datasheet
+requires 8192 auto refreshes every 64 ms, one every 7.8 µs, and
+`REFRESH_EVERY` is 390 clocks at 50.4 MHz, which is 7.74 µs.
 
 The SDRAM's AC timings, from the `-6` mobile datasheet, at 50.4 MHz
 where a clock is 19.841 ns:
@@ -628,7 +626,7 @@ model of the clock master, and the framing through it both ways.
 
 | address | register |
 | --- | --- |
-| 0x8001001C | `LINK_TX`: a write queues its low byte; a read gives bit 0, room in the queue, and bit 1, the link clocked in the last second |
+| 0x8001001C | `LINK_TX`: a write queues its low byte; a read gives bit 0, room in the queue |
 | 0x80010020 | `LINK_RX`: a read gives the oldest byte received in bits 7:0, with bit 8 set, and takes it; bit 8 clear when there is none |
 
 **Building it.** The bitstream is the same either way, so the option
@@ -643,9 +641,7 @@ cmake --build --preset release
 Turn it off again the same way before building a release.
 `RP6502_CONSOLE_DEBUG_OUT` and `RP6502_CONSOLE_DEBUG_IN` size the rings,
 256 and 64 bytes unless they say otherwise; the status lines carry them,
-so the tool needs no telling. The port came
-with `HOST_VERSION` 4, so a bitstream older than that refuses either
-firmware, as any other mismatch.
+so the tool needs no telling.
 
 **Plugging in.** Start the core on the Pocket first, then plug the cable
 into the Pocket's link socket; its other end may already be on the
@@ -656,12 +652,13 @@ cable touches it. Then run `dcon.py -d pocket measure`, and
 agent's `run` steps. `tests/hil/pocket/README.md` has the hardware tests
 of the link.
 
-**What the bench has to settle.** The cable's link timing was read from
-nanoloop's page and the Game Boy's, not measured: the clock's speed and
-whether it idles high, the edges, and the order of a message's four
-bytes on the wire. `dcon.py --reverse` and `--one` are there for
-the order. How the cable draws or drives the link's lines while the
-Pocket runs a core that drives SO is not measured either.
+**What the link has shown.** The link has carried the file monitor's
+measurements and the hardware tests on the owner's Pocket, so the clock's
+idle level, its edges and the order of a message's four bytes on the
+wire are as `core/pocket_link.sv` and `dcon.py` have them. The clock's
+speed was read from nanoloop's page and the Game Boy's, not measured, and
+how the cable draws or drives the link's lines while the Pocket runs a
+core that drives SO is not measured either.
 
 ## What the card tree is made of
 

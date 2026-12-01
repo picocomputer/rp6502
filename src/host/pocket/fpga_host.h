@@ -97,8 +97,6 @@ static inline int fpga_rom_adopt(api_errno *err)
     return fs_rom_adopt(err);
 }
 
-
-
 /* argv[0] for a start of the staged ROM: the ":name" of its card file,
  * which Get File gives, on the null drive, as fs_rom_record records it.
  * False when there is none. */

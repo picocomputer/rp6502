@@ -5,6 +5,7 @@
  */
 
 #include "link_apf_cmd.h"
+#include "bridge.h"
 
 #include <string.h>
 
@@ -16,7 +17,6 @@ static const char *const link_apf_names[] = {
     [LINK_APF_DT] = "dt",
     [LINK_APF_TABLE] = "table",
     [LINK_APF_GETFILE] = "getfile",
-    [LINK_APF_FLUSH] = "flush",
     [LINK_APF_SLEEP] = "sleep",
     [LINK_APF_BUSY] = "busy",
 };
@@ -135,12 +135,17 @@ static bool link_apf_path(const char **s, link_apf_cmd_t *c)
     return true;
 }
 
+/* The only File slot of data.json an open, read or write may name is the
+ * debug slot, SLOT_DEBUG, which no program's file is on. The ROM, the
+ * firmware and the .sav's slot are left alone, so the monitor never moves
+ * a program's slot to another file or refills its window under its
+ * cache. */
 static bool link_apf_slot(const char **s, uint32_t *slot, bool file_only)
 {
     if (!link_apf_num(s, slot))
         return false;
     if (file_only)
-        return *slot >= LINK_APF_SLOT_LO && *slot <= LINK_APF_SLOT_HI;
+        return *slot == SLOT_DEBUG;
     return *slot <= 0xFFFFu;
 }
 
@@ -230,7 +235,6 @@ bool link_apf_parse(const char *line, link_apf_cmd_t *c, const char **why)
     }
     case LINK_APF_DT:
     case LINK_APF_GETFILE:
-    case LINK_APF_FLUSH:
         if (!link_apf_slot(&s, &c->slot, false))
         {
             *why = "SLOT is 0 to 65535";

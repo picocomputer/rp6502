@@ -207,7 +207,7 @@ module pocket_core
     logic [21:0] sd_line_addr;
     logic [127:0] sd_line_wdata, sd_line_rdata;
 
-    fpga_stage #(
+    pocket_stage #(
         .AW(25)
     ) stage (
         .clk(clk_sys),
@@ -216,63 +216,61 @@ module pocket_core
         .stage_addr(stage_addr),
         .stage_wdata(stage_wdata),
         .stage_wstrb(stage_wstrb),
-        .fpga_stage_stall(stage_stall),
-        .fpga_stage_word(stage_word),
-        .fpga_stage_rvalid(stage_rvalid),
+        .pocket_stage_stall(stage_stall),
+        .pocket_stage_word(stage_word),
+        .pocket_stage_rvalid(stage_rvalid),
         .line_pend(line_pend),
         .line_we(line_we),
         .line_addr(line_addr),
         .line_wdata(line_wdata),
-        .fpga_stage_line_rdata(line_rdata),
-        .fpga_stage_line_done(line_done),
+        .pocket_stage_line_rdata(line_rdata),
+        .pocket_stage_line_done(line_done),
         .x_avail(bw_avail),
         .x_addr(bw_addr),
         .x_data(bw_data),
-        .fpga_stage_x_take(bw_take),
+        .pocket_stage_x_take(bw_take),
         .xr_pend(sst_rd_pend),
         .xr_addr(sst_rd_addr),
-        .fpga_stage_rd_pend(rd_pend),
-        .fpga_stage_rd_addr(rd_addr),
+        .pocket_stage_rd_pend(rd_pend),
+        .pocket_stage_rd_addr(rd_addr),
         .rword(rword),
         .rvalid(rvalid),
-        .fpga_stage_w_avail(w_avail),
-        .fpga_stage_w_addr(w_addr),
-        .fpga_stage_w_data(w_data),
-        .fpga_stage_w_mask(w_mask),
+        .pocket_stage_w_avail(w_avail),
+        .pocket_stage_w_addr(w_addr),
+        .pocket_stage_w_data(w_data),
+        .pocket_stage_w_mask(w_mask),
         .w_take(w_take),
-        .fpga_stage_line_pend(sd_line_pend),
-        .fpga_stage_line_we(sd_line_we),
-        .fpga_stage_line_addr(sd_line_addr),
-        .fpga_stage_line_wdata(sd_line_wdata),
+        .pocket_stage_line_pend(sd_line_pend),
+        .pocket_stage_line_we(sd_line_we),
+        .pocket_stage_line_addr(sd_line_addr),
+        .pocket_stage_line_wdata(sd_line_wdata),
         .line_rdata(sd_line_rdata),
         .line_done(sd_line_done)
     );
 
     /* The AS4C32M16MSA: 64 MB, a mobile part that sleeps in self
      * refresh. */
-    fpga_sdram #(
-        .CLK_KHZ(50400),
-        .COL_W(10),
-        .CLOSE_IDLE_ROWS(1'b1)
+    pocket_sdram #(
+        .CLK_KHZ(50400)
     ) sdram (
         .clk(clk_sys),
         .pll_locked(rst_n),
         .rd_pend(rd_pend),
         .rd_addr(rd_addr),
-        .fpga_sdram_rword(rword),
-        .fpga_sdram_rvalid(rvalid),
+        .pocket_sdram_rword(rword),
+        .pocket_sdram_rvalid(rvalid),
         .w_avail(w_avail),
         .w_addr(w_addr),
         .w_data(w_data),
         .w_mask(w_mask),
-        .fpga_sdram_wtake(w_take),
+        .pocket_sdram_wtake(w_take),
         .line_pend(sd_line_pend),
         .line_we(sd_line_we),
         .line_addr(sd_line_addr),
         .line_wdata(sd_line_wdata),
-        .fpga_sdram_line_rdata(sd_line_rdata),
-        .fpga_sdram_line_done(sd_line_done),
-        .fpga_sdram_ready(pocket_core_ready),
+        .pocket_sdram_line_rdata(sd_line_rdata),
+        .pocket_sdram_line_done(sd_line_done),
+        .pocket_sdram_ready(pocket_core_ready),
         .dram_cke(dram_cke),
         .dram_a(dram_a),
         .dram_ba(dram_ba),
@@ -308,7 +306,7 @@ module pocket_core
                 5'd5: set_rdata <= set_tz_min;
                 5'd6: set_rdata <= set_tz_sign;
                 /* The link port, pocket_link, at 0x1C and 0x20. */
-                5'd7: set_rdata <= {30'd0, link_active, link_tx_room};
+                5'd7: set_rdata <= {31'd0, link_tx_room};
                 5'd8: set_rdata <= {23'd0, link_rx_valid, link_rx_data};
                 /* The controllers, at 0x40 + 12 * slot. */
                 5'd16: set_rdata <= cont_key_sys[0];
@@ -344,11 +342,11 @@ module pocket_core
             default: host_rdata = ver_rdata;
         endcase
 
-    /* LINK_TX takes a byte to send and reads its room and the link's
-     * activity; a read of LINK_RX takes the byte it returns. */
+    /* LINK_TX takes a byte to send and reads its room; a read of LINK_RX
+     * takes the byte it returns. */
     logic link_sel;
     always_comb link_sel = host_stb && host_addr[17:16] == 2'd1;
-    logic link_tx_room, link_active, link_rx_valid;
+    logic link_tx_room, link_rx_valid;
     logic [7:0] link_rx_data;
 
     pocket_link link (
@@ -361,8 +359,7 @@ module pocket_core
         .pocket_link_tx_room(link_tx_room),
         .rx_take(link_sel && !host_we && host_addr[6:2] == 5'd8),
         .pocket_link_rx_valid(link_rx_valid),
-        .pocket_link_rx_data(link_rx_data),
-        .pocket_link_active(link_active)
+        .pocket_link_rx_data(link_rx_data)
     );
 
     logic [1:0] host_sel_q;

@@ -113,7 +113,7 @@ UTEST(rom, rom_posted_by_port)
     run_staged(utest_result, true, 0);
 }
 
-UTEST(rom, staging_stalls_like_sdram)
+UTEST(rom, staging_waits_on_stall)
 {
     ASSERT_TRUE(tb_firmware(SW_BIN));
     run_staged(utest_result, true, 12);
