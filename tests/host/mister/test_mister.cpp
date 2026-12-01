@@ -875,7 +875,7 @@ static bool welcome_shown()
 /* The console's terminal as the firmware leaves it after its boot: the
  * title screen, its cursor hidden, so the frame that settles is the one
  * frame there is. */
-#define TERMINAL_CRC 0x231C7E28u
+#define TERMINAL_CRC 0x81E3D2A2u
 
 static void check_terminal(int *utest_result, uint32_t crc)
 {
@@ -1284,7 +1284,7 @@ static bool said_by(const std::string &what, size_t from, int limit = 60)
  * either; after the title screen alone the cursor is hidden. */
 #define ARGV_TERMINAL_CRC 0x8A88C556u
 #define ARGV_TERMINAL_BLINK_CRC 0x3108DC33u
-#define BIG_TERMINAL_CRC 0x0BE49CDFu
+#define BIG_TERMINAL_CRC 0x2873B4B5u
 
 static void check_crc(int *utest_result, const char *name, uint32_t crc,
                       uint32_t want, uint32_t blink)

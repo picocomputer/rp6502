@@ -32,25 +32,25 @@
  * widest key row, 39 columns. */
 #define WELCOME_HORIZ "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
 
-/* Eleven rows, from row 10: the title's two, a blank, the version, the
+/* Eleven rows, from row 9: the title's two, a blank, the version, the
  * address, a blank and the box's five. The title's double-width line
  * has 40 columns, and 11 spaces put its 17 as near the middle as double
  * width allows, at columns 23 to 56. The rest is centered under the
  * title rather than on the screen, a column to the left. The version's
  * column is the one thing worked out as it prints. The cursor is hidden,
- * and left at row 22, below the box. */
+ * and left at row 21, below the box. */
 static const char welcome[] =
     "\33[H\33[2J\33[?25l\33)0"
-    "\33[10;1H\33#3           " WELCOME_TITLE RP6502_NAME "\33[m"
-    "\33[11;1H\33#4           " WELCOME_TITLE RP6502_NAME "\33[m"
-    "\33[13;%uH%s"
-    "\33[14;24Hhttps://picocomputer.github.io/"
-    "\33[16;17H" WELCOME_LINE("l" WELCOME_HORIZ "k")
-    "\33[17;17H" WELCOME_EDGE "  Win+F12              Menu and Load ROM   " WELCOME_EDGE
-    "\33[18;17H" WELCOME_EDGE "  Win+F1 to F4         Load savestate 1-4  " WELCOME_EDGE
-    "\33[19;17H" WELCOME_EDGE "  Win+Alt+F1 to F4     Save savestate 1-4  " WELCOME_EDGE
-    "\33[20;17H" WELCOME_LINE("m" WELCOME_HORIZ "j")
-    "\33)B\33[22;1H";
+    "\33[9;1H\33#3           " WELCOME_TITLE RP6502_NAME "\33[m"
+    "\33[10;1H\33#4           " WELCOME_TITLE RP6502_NAME "\33[m"
+    "\33[12;%uH%s"
+    "\33[13;24Hhttps://picocomputer.github.io/"
+    "\33[15;17H" WELCOME_LINE("l" WELCOME_HORIZ "k")
+    "\33[16;17H" WELCOME_EDGE "  Win+F12              Menu and Load ROM   " WELCOME_EDGE
+    "\33[17;17H" WELCOME_EDGE "  Win+F1 to F4         Load savestate 1-4  " WELCOME_EDGE
+    "\33[18;17H" WELCOME_EDGE "  Win+Alt+F1 to F4     Save savestate 1-4  " WELCOME_EDGE
+    "\33[19;17H" WELCOME_LINE("m" WELCOME_HORIZ "j")
+    "\33)B\33[21;1H";
 
 /* The first pass of the main loop has decided, a program has run, and
  * the title screen is up. */
