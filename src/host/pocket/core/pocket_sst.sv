@@ -141,9 +141,9 @@ module pocket_sst #(
     logic [23:0] ask;
     logic ask_t, asked, hold_valid, late;
     logic [31:0] hold;
-    (* preserve *) logic got_s1, got_s2;
-    (* preserve *) logic sans_s1, sans_s2;
-    (* preserve *) logic lans_s1, lans_s2;
+    logic got_s1, got_s2;
+    logic sans_s1, sans_s2;
+    logic lans_s1, lans_s2;
     logic sans_q, lans_q;
 
     always_comb begin
@@ -255,9 +255,9 @@ module pocket_sst #(
      * for in reset is still here when the firmware boots. The answers go
      * back as toggles, with save_err and load_err set on the clock that
      * flips them and read only once the flip has crossed. */
-    (* preserve *) logic save_s1, save_s2, load_s1, load_s2;
-    (* preserve *) logic seen_s1, seen_s2;
-    (* preserve *) logic ask_s1, ask_s2;
+    logic save_s1, save_s2, load_s1, load_s2;
+    logic seen_s1, seen_s2;
+    logic ask_s1, ask_s2;
     logic save_sq, load_sq;
     logic save_req, load_req;
     logic save_ans_t, load_ans_t, save_err, load_err;

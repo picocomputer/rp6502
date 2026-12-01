@@ -267,11 +267,15 @@ module pocket_bridge #(
         end
     end
 
-    (* preserve *) logic settle_t1, settle_t2, settle_t3;
-    (* preserve *) logic rom_t1, rom_t2, rom_t3;
-    (* preserve *) logic [7:0] upd_g_s1;
-    logic [7:0] upd_g_s2, upd_n_sys;
-    (* preserve *) logic reset_n_s1, reset_n_s2;
+    logic settle_t1, settle_t2, settle_t3;
+    logic rom_t1, rom_t2, rom_t3;
+    /* upd_g_74's synchronizer. pocket.sdc bounds the path into it rather
+     * than cutting it, so it is named for the fitter, as pocket_fifo's
+     * are. */
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    logic [7:0] upd_g_s1, upd_g_s2;
+    logic [7:0] upd_n_sys;
+    logic reset_n_s1, reset_n_s2;
     logic settled;
     logic run_q;
     logic [3:0] post;
@@ -340,56 +344,68 @@ module pocket_bridge #(
 
     /* Each multi-bit word is taken only when two consecutive samples
      * agree, so a sample caught while the word was changing is never
-     * passed on. */
-    (* preserve *) logic [3:0][31:0] ck_s1, ck_s2, cj_s1, cj_s2;
-    (* preserve *) logic [3:0][15:0] ct_s1, ct_s2;
-    (* preserve *) logic [31:0] ut_s1, ut_s2;
-    (* preserve *) logic [31:0] um_s1, um_s2, us_s1, us_s2;
-    (* preserve *) logic [31:0] kb_s1, kb_s2;
-    (* preserve *) logic [31:0] re_s1, re_s2;
-    (* preserve *) logic rv_s1, rv_s2;
+     * passed on. The samples compared are the second and third flops, so
+     * the first flop of each synchronizer feeds only the second.
+     * pocket.sdc bounds the paths into the first flops rather than cutting
+     * them, so the synchronizers are named for the fitter, as
+     * pocket_fifo's are. */
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    logic [3:0][31:0] ck_s1, ck_s2, cj_s1, cj_s2;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    logic [3:0][15:0] ct_s1, ct_s2;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    logic [31:0] ut_s1, ut_s2, um_s1, um_s2, us_s1, us_s2;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    logic [31:0] kb_s1, kb_s2, re_s1, re_s2;
+    logic [3:0][31:0] ck_s3, cj_s3;
+    logic [3:0][15:0] ct_s3;
+    logic [31:0] ut_s3, um_s3, us_s3, kb_s3, re_s3;
+    logic rv_s1, rv_s2;
     initial begin
-        ck_s1 = '0; ck_s2 = '0;
-        cj_s1 = '0; cj_s2 = '0;
-        ct_s1 = '0; ct_s2 = '0;
-        ut_s1 = '0; ut_s2 = '0;
-        um_s1 = '0; um_s2 = '0;
-        us_s1 = '0; us_s2 = '0;
-        kb_s1 = '0; kb_s2 = '0;
-        re_s1 = '0; re_s2 = '0;
+        ck_s1 = '0; ck_s2 = '0; ck_s3 = '0;
+        cj_s1 = '0; cj_s2 = '0; cj_s3 = '0;
+        ct_s1 = '0; ct_s2 = '0; ct_s3 = '0;
+        ut_s1 = '0; ut_s2 = '0; ut_s3 = '0;
+        um_s1 = '0; um_s2 = '0; um_s3 = '0;
+        us_s1 = '0; us_s2 = '0; us_s3 = '0;
+        kb_s1 = '0; kb_s2 = '0; kb_s3 = '0;
+        re_s1 = '0; re_s2 = '0; re_s3 = '0;
         rv_s1 = 1'b0; rv_s2 = 1'b0;
         pocket_bridge_set_tz = '0;
         pocket_bridge_set_tz_min = '0;
         pocket_bridge_set_tz_sign = '0;
         pocket_bridge_set_kb = '0;
         pocket_bridge_rtc_epoch = '0;
-        pocket_bridge_rtc_valid = 1'b0;
         pocket_bridge_cont_key = '0;
         pocket_bridge_cont_joy = '0;
         pocket_bridge_cont_trig = '0;
     end
     always_ff @(posedge clk_sys) begin
-        ck_s1 <= cont_key;  ck_s2 <= ck_s1;
-        cj_s1 <= cont_joy;  cj_s2 <= cj_s1;
-        ct_s1 <= cont_trig; ct_s2 <= ct_s1;
+        ck_s1 <= cont_key;  ck_s2 <= ck_s1;  ck_s3 <= ck_s2;
+        cj_s1 <= cont_joy;  cj_s2 <= cj_s1;  cj_s3 <= cj_s2;
+        ct_s1 <= cont_trig; ct_s2 <= ct_s1;  ct_s3 <= ct_s2;
         for (int s = 0; s < 4; s++) begin
-            if (ck_s1[s] == ck_s2[s]) pocket_bridge_cont_key[s] <= ck_s2[s];
-            if (cj_s1[s] == cj_s2[s]) pocket_bridge_cont_joy[s] <= cj_s2[s];
-            if (ct_s1[s] == ct_s2[s]) pocket_bridge_cont_trig[s] <= ct_s2[s];
+            if (ck_s2[s] == ck_s3[s]) pocket_bridge_cont_key[s] <= ck_s3[s];
+            if (cj_s2[s] == cj_s3[s]) pocket_bridge_cont_joy[s] <= cj_s3[s];
+            if (ct_s2[s] == ct_s3[s]) pocket_bridge_cont_trig[s] <= ct_s3[s];
         end
-        ut_s1 <= utz_74;   ut_s2 <= ut_s1;
-        um_s1 <= utzm_74;  um_s2 <= um_s1;
-        us_s1 <= utzs_74;  us_s2 <= us_s1;
-        kb_s1 <= kb_74;    kb_s2 <= kb_s1;
-        re_s1 <= rtc_epoch; re_s2 <= re_s1;
+        ut_s1 <= utz_74;    ut_s2 <= ut_s1;  ut_s3 <= ut_s2;
+        um_s1 <= utzm_74;   um_s2 <= um_s1;  um_s3 <= um_s2;
+        us_s1 <= utzs_74;   us_s2 <= us_s1;  us_s3 <= us_s2;
+        kb_s1 <= kb_74;     kb_s2 <= kb_s1;  kb_s3 <= kb_s2;
+        re_s1 <= rtc_epoch; re_s2 <= re_s1;  re_s3 <= re_s2;
         rv_s1 <= rtc_valid; rv_s2 <= rv_s1;
-        if (ut_s1 == ut_s2) pocket_bridge_set_tz <= ut_s2;
-        if (um_s1 == um_s2) pocket_bridge_set_tz_min <= um_s2;
-        if (us_s1 == us_s2) pocket_bridge_set_tz_sign <= us_s2;
-        if (kb_s1 == kb_s2) pocket_bridge_set_kb <= kb_s2;
-        if (re_s1 == re_s2) pocket_bridge_rtc_epoch <= re_s2;
-        pocket_bridge_rtc_valid <= rv_s2;
+        if (ut_s2 == ut_s3) pocket_bridge_set_tz <= ut_s3;
+        if (um_s2 == um_s3) pocket_bridge_set_tz_min <= um_s3;
+        if (us_s2 == us_s3) pocket_bridge_set_tz_sign <= us_s3;
+        if (kb_s2 == kb_s3) pocket_bridge_set_kb <= kb_s3;
+        if (re_s2 == re_s3) pocket_bridge_rtc_epoch <= re_s3;
     end
+
+    /* rtc_valid is one bit, taken as it leaves its synchronizer. A third
+     * register behind the two would make a chain that shift register
+     * recognition folds into a RAM block. */
+    always_comb pocket_bridge_rtc_valid = rv_s2;
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pocket_bridge;

@@ -88,7 +88,7 @@ module pocket_file #(
     logic resp_hit, gf_pend;
     logic wrote_q;
     logic wrote_flag /*verilator public_flat_rd*/;
-    (* preserve *) logic ret_t1, ret_t2, ret_t3;
+    logic ret_t1, ret_t2, ret_t3;
     logic win_we, reg_we;
 
     always_comb begin
@@ -174,7 +174,7 @@ module pocket_file #(
         && bridge_addr[31:28] == 4'h0;
 
     logic [3:0] fstate;
-    (* preserve *) logic go_t1, go_t2, go_t3;
+    logic go_t1, go_t2, go_t3;
     logic [TIMEOUT_BITS-1:0] tmo;
 
     always_ff @(posedge clk_74a or negedge arst_n) begin

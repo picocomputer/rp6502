@@ -115,7 +115,7 @@ module pocket_video
      * starts, which is the start of the screen's line 524, so canvas_s2
      * has settled before canvas is loaded from it at lock or at the end of
      * the reader's frame. */
-    (* preserve *) logic [2:0] canvas_s1, canvas_s2;
+    logic [2:0] canvas_s1, canvas_s2;
     logic [2:0] canvas;
     initial begin
         canvas_s1 = '0;

@@ -35,8 +35,14 @@ module pocket_fifo #(
     logic [WIDTH-1:0] mem[1 << DEPTH_LOG2];
 
     logic [PW-1:0] wr, wr_gray, rd, rd_gray;
-    (* preserve *) logic [PW-1:0] rd_gray_w1, rd_gray_w2;
-    (* preserve *) logic [PW-1:0] wr_gray_r1, wr_gray_r2;
+    /* The two synchronizers. pocket.sdc bounds the paths into them rather
+     * than cutting them, and the timing analyzer finds a synchronizer by
+     * itself only behind a cut, so they are named here, for the fitter to
+     * place and keep each as one. */
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    logic [PW-1:0] rd_gray_w1, rd_gray_w2;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    logic [PW-1:0] wr_gray_r1, wr_gray_r2;
 
     logic [PW-1:0] wr_n, rd_n;
     always_comb wr_n = wr + PW'(w_stb && !pocket_fifo_full);
