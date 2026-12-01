@@ -40,7 +40,7 @@ static uint32_t block[DCON_SIZE / 4];
 
 /* What the tool has read, and whether it reads when the ring is full, as a
  * proxy on the host does, or only lets the clock run, as a dead one. */
-static char got[4096];
+static char got[OUT * 8];
 static size_t got_len;
 static bool tool_reads;
 

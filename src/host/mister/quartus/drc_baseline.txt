@@ -115,7 +115,7 @@ C105 1
 #       A run that goes metastable can only move the reset by a clock.
 D101 587
 #
-# D102  sys/ 9, ours 2. Multi-bit crossings that are synchronized
+# D102  sys/ 8, ours 2. Multi-bit crossings that are synchronized
 #       but may land misaligned:
 #         FB_STRIDE to ascal|o_stride
 #         ascal|o_hsize and o_vsize to i_ohsize and i_ovsize
@@ -128,12 +128,12 @@ D101 587
 #       is never taken. Earlier fits also listed FB_FMT to pal_req, and
 #       some left out osd|rot, so the count was 11. The fits before the
 #       savestates listed neither FB_FMT here nor in D103. Since the
-#       savestates drive sys_top's DDRAM port, the fit lists FB_FMT to
-#       pal_req again (sys/ 9): FB_FMT is a setting the core holds
-#       constant, as in D101.
-D102 11
+#       savestates drive sys_top's DDRAM port, some fits list FB_FMT to
+#       pal_req again (sys/ 9) and some do not (the debug console's fit,
+#       sys/ 8): FB_FMT is a setting the core holds constant, as in D101.
+D102 10
 #
-# D103  sys/ 113, ours 0. Bits taken through a synchronizer that the
+# D103  sys/ 111, ours 0. Bits taken through a synchronizer that the
 #       rule does not accept:
 #          40  acx into the IIR filter
 #          33  cfg_custom_p2 and cfg_done into the HDMI PLL's adjuster
@@ -149,9 +149,10 @@ D102 11
 #       hdmi_clk_sw picks the HDMI PLL's clock, so the two are one
 #       clock; with it the registers take hdmi_dv_*, not the OSD. The
 #       rest are settings, as in D101. With the savestates' DDRAM port
-#       in use, FB_FMT's three into ddr_svc's ack and pal_req are listed
-#       too (sys/ 114), as D102 says: a constant setting.
-D103 113
+#       in use, some fits list FB_FMT's three into ddr_svc's ack and
+#       pal_req too (sys/ 114), as D102 says: a constant setting. The
+#       debug console's fit lists none of them.
+D103 111
 #
 # R101  sys/ 2, ours 0. Combinational resets: ~mcp_en & ~av_dis on
 #       the aclr of vgaclk_ddr, the VGA clock's DDIO, and audio_out's

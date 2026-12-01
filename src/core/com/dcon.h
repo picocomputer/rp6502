@@ -8,8 +8,9 @@
  * bench reads and writes with no help from the firmware, through a debug
  * probe, /dev/mem or a proxy the host runs. A firmware built with
  * RP6502_CONSOLE_DEBUG has one, for the bench; a release has none, and
- * without it every call here is nothing. src/core/dcon.cmake sets the
- * build up.
+ * without it every call here is nothing. The emulators' core library always
+ * has one, which no emulator attaches, so the core's tests reach it.
+ * src/core/dcon.cmake sets the build up.
  *
  * The block is one more end of the console's UART: it hears what the UART
  * is sent, and what the tool types arrives as the UART's. The host says

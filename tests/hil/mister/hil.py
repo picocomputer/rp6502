@@ -18,6 +18,7 @@ password, as dcon.py does."""
 import argparse
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -123,10 +124,12 @@ def test_dcon(dev):
     go after a second, once. A break ends the program."""
     want = roms.dcon_output().encode("ascii")
 
-    # Unpaced, the tool away from the firmware's start for longer than the
-    # MGL's delay and the program take.
-    dropped, _, _ = restart(dev, False)
+    # Unpaced, the tool away from before the reset, so from the firmware's
+    # start, for longer than the MGL's delay and the program take. Held
+    # only after the reset, the output the proxy sent before the hold
+    # reached it would count as taken.
     dev.hold()
+    dropped, _, _ = restart(dev, False)
     time.sleep(5.0)
     dev.hold(False)
     quiet(dev)
@@ -207,20 +210,19 @@ def main():
             ap.error("install takes the core's .rbf as an MGL names it, from "
                      "/media/fat, less its extension, such as "
                      "_RP6502dev/RP6502_m9_17")
-        rom = HERE / "hil-dcon.rp6502"
-        roms.ROMS["hil-dcon"]().write(rom)
-        try:
-            ssh_put(host, ROM, rom.read_bytes())
-            ssh_put(host, MGL, (
-                "<mistergamedescription>\n"
-                f"  <rbf>{args.tests[1]}</rbf>\n"
-                f'  <file delay="1" type="f" index="1" path="{ROM}"/>\n'
-                "</mistergamedescription>\n").encode("ascii"))
-        except (OSError, subprocess.CalledProcessError) as e:
-            print(f"hil: {e}")
-            return 2
-        finally:
-            rom.unlink()
+        with tempfile.TemporaryDirectory() as tmp:
+            rom = Path(tmp) / "hil-dcon.rp6502"
+            roms.ROMS["hil-dcon"]().write(rom)
+            try:
+                ssh_put(host, ROM, rom.read_bytes())
+                ssh_put(host, MGL, (
+                    "<mistergamedescription>\n"
+                    f"  <rbf>{args.tests[1]}</rbf>\n"
+                    f'  <file delay="1" type="f" index="1" path="{ROM}"/>\n'
+                    "</mistergamedescription>\n").encode("ascii"))
+            except (OSError, subprocess.CalledProcessError) as e:
+                print(f"hil: {e}")
+                return 2
         print(f"{ROM} and {MGL}")
         return 0
     names = args.tests or list(TESTS)

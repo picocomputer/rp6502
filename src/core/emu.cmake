@@ -121,6 +121,8 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_dependencies(emu_core rp6502_gen_c)
+include(${RP6502_SRC}/core/dcon.cmake)
+rp6502_console_debug_library(emu_core)
 rp6502_osal_fat_save(emu_core)
 target_include_directories(emu_core PUBLIC
     ${RP6502_GEN}

@@ -43,6 +43,10 @@ int ria_uart_rx_peek(void)
     return v & 0x100 ? (int)(v & 0xFF) : -1;
 }
 
+/* At most a FIFO's worth of bytes each pass, so a program that writes as
+ * fast as the console takes it leaves the other tasks their turn. */
+#define RIA_TASK_TX_MAX 16
+
 void ria_task(void)
 {
     /* The fabric's queue is the TX FIFO, 16 bytes as the Pico's is, so a
@@ -51,9 +55,13 @@ void ria_task(void)
      * the output, the queue fills and the fabric clears TX_READY, so the
      * 6502 waits too, as it does while the line editor's reply to a key
      * goes out whole. */
-    uint32_t v;
-    while (!manifold_tx_len() && !rln_replying() && (v = UART_POP) & 0x100)
+    for (unsigned n = 0; n < RIA_TASK_TX_MAX; n++)
+    {
+        uint32_t v;
+        if (manifold_tx_len() || rln_replying() || !((v = UART_POP) & 0x100))
+            break;
         manifold_putchar_raw((char)v);
+    }
 
     /* A 6502 read of the UART that finds no byte sets a request, and a byte
      * is staged only then, so a console byte goes to the fabric only after

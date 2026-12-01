@@ -86,7 +86,8 @@ static uint32_t script_rng_seed;
 static bool script_rng_set;
 
 /* A machine that sys stop or sys break stopped has no exit code of its own,
- * so EXIT and the exit checks wait for the next load or sys run. */
+ * so EXIT and the exit checks wait for the next load, sys run, or state
+ * load of a running machine. */
 static bool script_halted;
 
 /* Where an address points. Without a prefix, or with ram:, it is the 6502's
@@ -1955,6 +1956,10 @@ static bool script_command(const char *line)
         if (saving ? !state_save_file(path, &why) : !state_load_file(path, &why))
             return script_error("cannot %s '%s': %s", saving ? "save" : "load",
                                 path, why);
+        /* A loaded machine that runs has a program that will make an exit
+         * of its own, whatever stopped the machine before. */
+        if (!saving && sys_running())
+            script_halted = false;
         return true;
     }
 
