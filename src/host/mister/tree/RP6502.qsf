@@ -91,7 +91,7 @@ set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_
 # the scaler's datapath registers behind sys_top.sdc's false paths were
 # taken for synchronizers and placed for MTBF instead of speed, which
 # cost the HDMI clock its margin.
-set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION "FORCED IF ASYNCHRONOUS" -to "emu:emu"
+set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION "FORCED IF ASYNCHRONOUS" -to "emu:emu|*"
 # The machine is built as the Pocket builds it, which turns shift
 # register recognition off for the whole project: its registers stay
 # registers, none folded into a RAM, so wiring.sdc's collections name the
