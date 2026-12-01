@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * This module is a behavioral model of an FPGA host's SDRAM, a x16 SDR
- * part with four banks of 8192 rows: by default the Pocket's, an
- * AS4C32M16MSA-6BIN, which is a 512 Mbit mobile part. The part is from
+ * part with four banks of 8192 rows: the Pocket's, an AS4C32M16MSA-6BIN,
+ * which is a 512 Mbit mobile part. The part is from
  * Analogue's docs,
  * https://www.analogue.co/developer/docs/openfpga/external-hardware, and
  * its behaviour from Alliance's datasheet,
@@ -18,18 +18,12 @@
  *   tRC   60 ns    4 clk      tRFC      80 ns     5 clk
  *   tDPL   2 tCK   2 clk      tXSR      80 ns     5 clk
  *
- * A MiSTer SDRAM board's first 32 MB is COL_W 9 and EMRS 0: a standard
- * part such as Winbond's W9825G6KH-6, which is no slower at any of
- * these, has no extended mode register and asks for eight refreshes
- * before its mode register (MIN_INIT_REF). Its board ties CKE high and
- * wires DQMH and DQML to A12 and A11, so a bench gives the model those.
- *
- * The W9825G6KH's datasheet asks for DQM held high through the 200 us
- * pause after power-up, which ends with the first command, and both
- * ask for 8192 refreshes every 64 ms. The model is fatal when DQM is
- * low in the pause, and when the chip goes REF_GAP clocks awake with
- * no refresh: nine intervals of 393 clocks, 7.8 us, which allows the
- * eight a controller may owe.
+ * fpga_sdram's header says it holds DQM high through the 200 us pause
+ * after power-up, which ends with the first command, and the model holds
+ * it to that. The part asks for 8192 refreshes every 64 ms. The model is
+ * fatal when DQM is low in the pause, and when the chip goes REF_GAP
+ * clocks awake with no refresh: nine intervals of 393 clocks, 7.8 us,
+ * which allows the eight a controller may owe.
  *
  * clk is the chip's own clock. On the Pocket it is the controller's
  * clock inverted, so a bench gives the model its clock inverted, and
@@ -49,13 +43,7 @@
 
 module sdram_model #(
     /* The column width, which sets the size: 1 << (15 + COL_W) words. */
-    parameter int COL_W = 10,
-    /* 1: a mobile part's extended mode register, which an ACT needs
-     * written first. 0: none, and a mode write to BA = 2'b10 is fatal. */
-    parameter bit EMRS = 1'b1,
-    /* The refreshes the part asks for between the PRECHARGE ALL and the
-     * MODE REGISTER SET. */
-    parameter int MIN_INIT_REF = 2
+    parameter int COL_W = 10
 ) (
     input logic clk,
     input logic rst_n,
@@ -76,6 +64,9 @@ module sdram_model #(
 );
 
     localparam int REF_GAP = 9 * 393;
+    /* The refreshes the part asks for between the PRECHARGE ALL and the
+     * MODE REGISTER SET. */
+    localparam int MIN_INIT_REF = 2;
 
     logic [15:0] mem[1 << (15 + COL_W)] /*verilator public_flat_rw*/;
 
@@ -134,9 +125,8 @@ module sdram_model #(
             saw_ref <= '0;
             saw_mrs <= 1'b0;
             saw_emrs <= 1'b0;
-            /* one sixteenth: the least it can be; a part with no
-             * extended mode register refreshes all of itself. */
-            pasr <= EMRS ? 3'b110 : 3'b000;
+            /* one sixteenth: the least it can be. */
+            pasr <= 3'b110;
             for (int b = 0; b < 4; b++)
                 bank_lost[b] <= 1'b0;
             since_ref <= 100;
@@ -246,8 +236,6 @@ module sdram_model #(
                 end
                 3'b000:
                 if (ba == 2'b10) begin
-                    if (!EMRS)
-                        $fatal(1, "sdram_model: no extended mode register");
                     if (a[11:8] != 4'b0000)
                         $fatal(1, "sdram_model: EMRS reserved bits set, %b", a);
                     if (a[7:5] == 3'b101 || a[7:5] == 3'b110 || a[7:5] == 3'b111)
@@ -267,7 +255,7 @@ module sdram_model #(
                 3'b011: begin  /* ACTIVE */
                     if (!saw_mrs)
                         $fatal(1, "sdram_model: ACT before init");
-                    if (EMRS && !saw_emrs)
+                    if (!saw_emrs)
                         $fatal(1, "sdram_model: ACT before EMRS");
                     if (bank_lost[ba])
                         $fatal(1, "sdram_model: bank %0d went unrefreshed while asleep, PASR %b", ba, pasr);

@@ -5,21 +5,21 @@ parts, and `src/core/rtl.cmake` lists its sources and its SDC. An FPGA
 host such as `src/host/pocket` puts a board around it. This folder holds
 what every FPGA host needs and no board decides:
 
-- `core/`: RTL that a host builds beside the machine's. `fpga_sdram.sv`
-  is the SDRAM controller: a x16 SDR part of four banks, its column
-  width, clock and mode set by parameters, DQM on A12:A11 as well as
-  its own pins for a MiSTer board. Its bench, the chip model and
-  `test_fsdram` are in `tests/host/fpga`, built in the Pocket's geometry
-  and the MiSTer's.
-  `fpga_stage.sv` is the memory front end in front of it: wiring's
-  cache line port and staging store, a host's write queue and a host's
-  reader, shared out among the controller's three clients, its size
-  set by `AW`.
-- `fpga.cmake`: `RP6502_FPGA_RTL`, the files of `core/` a host's project
-  lists, which each host's `machine.cmake` includes.
+- `core/`: the memory path of a host whose memory is an SDRAM, which it
+  builds beside the machine's; the Pocket's. `fpga_sdram.sv` is the
+  SDRAM controller: a x16 SDR mobile part of four banks, its column
+  width and clock set by parameters. Its bench, the chip model and
+  `test_fsdram` are in `tests/host/fpga`, built in the Pocket's
+  geometry. `fpga_stage.sv` is the memory front end in front of it:
+  wiring's cache line port and staging store, a host's write queue and
+  a host's reader, shared out among the controller's three clients, its
+  size set by `AW`. The MiSTer keeps everything in its DDR3 instead,
+  through its own front end, `src/host/mister/core/mister_mem.sv`.
+- `fpga.cmake`: `RP6502_FPGA_RTL`, the files of `core/` such a host's
+  project lists, which its `machine.cmake` includes.
 - `gen/`: the Quartus gates, `mem_map_gate.py`, which checks the soft
   CPU's memory map in `sw/mmio.h` against `sw/link.ld`, the cache's
-  `mem_pkg.sv` and `fpga_stage.sv` for every host, and `version.py`, the
+  `mem_pkg.sv` and `fpga_stage.sv`, and `version.py`, the
   machine's half of the register layout version. The gates fail the build on an SDC filter that
   matches no RTL, before a fit, and on a timing, resource, design-rule or
   dropped-constraint problem in a fit's reports, on an assignment that

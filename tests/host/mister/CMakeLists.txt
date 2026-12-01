@@ -10,14 +10,20 @@ rp6502_add_module_test(mvideo SPLIT
     ARGS ${MISTER_TB}/mvideo.vlt
     TIMEOUT 300)
 
-# mister_ddr, the DDR3's port, against a model of the Avalon slave: window
-# 6's reads and writes with their byte enables and stalls, and window 5's
-# savestate words while window 6 is busy, which the arbiter keeps whole and
-# in order.
+# mister_mem in front of mister_ddr, the DDR3's port, as mister_core wires
+# them (tb_mddr.sv), against tb_mainss.h's model of the Avalon slave and
+# the terminator in front of it: the cache's line bursts, the staging
+# store and its look-ahead, the boot loader's halfwords, window 6's reads
+# and writes, and the port's order through the soft CPU's reset and
+# sys_top's RESET. The bench reaches nothing of mem_pkg's ROM block.
 rp6502_add_module_test(mddr
-    TOP mister_ddr
-    RTL ${RP6502_ASSETS}/mister_version_pkg.sv
+    TOP tb_mddr
+    RTL ${RP6502_SRC}/core/riscv/mem_pkg.sv
+        ${RP6502_ASSETS}/mister_version_pkg.sv
         ${RP6502_MISTER_CORE}/mister_ddr.sv
+        ${RP6502_MISTER_CORE}/mister_mem.sv
+        ${MISTER_TB}/tb_mddr.sv
+    ARGS -Wno-UNUSEDPARAM
     INCLUDES ${RP6502_GEN}
     DEPENDS rp6502_gen_c
     TIMEOUT 120)
@@ -47,6 +53,17 @@ add_test(NAME mister_tree
         --tree ${RP6502_MISTER_TREE} --pin ${RP6502_SRC}/host/mister/sys.pin)
 set_tests_properties(mister_tree PROPERTIES LABELS "gate;host.mister")
 
+# The DDR3's map in gen/version.py against the soft CPU's memory, CONF_STR,
+# mister_mem and the firmware.
+add_test(NAME mister_map
+    COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/mister/gen/mister_map_gate.py
+        --version ${RP6502_SRC}/host/mister/gen/version.py
+        --mmio ${RP6502_SRC}/host/fpga/sw/mmio.h
+        --top ${RP6502_MISTER_TREE}/RP6502.sv
+        --mem ${RP6502_MISTER_CORE}/mister_mem.sv
+        --sw ${RP6502_SRC}/host/mister/sw)
+set_tests_properties(mister_map PROPERTIES LABELS "gate;host.mister")
+
 rp6502_mister_sys(MISTER_SYS WANTS "the sys_sdc_names gate")
 if(MISTER_SYS)
     add_test(NAME sys_sdc_names
@@ -68,11 +85,11 @@ if(RP6502_SOFT_CPU)
 endif()
 
 # mister_core with the MiSTer firmware, boot.rom, sent through a model of
-# sys_top's handshake and hps_io's download and SD slot, into the SDRAM
-# board's geometry, with Main's save on the slot as tb_mainsav.h serves
-# it, and its savestate slots in the DDR3 as tb_mainss.h serves them. The
-# bench lays fresh volumes down from SAVE:'s template, so it links
-# sav_template.c with the MiSTer's machine.h and FatFs settings, in
+# sys_top's handshake and hps_io's download and SD slot, with Main's save
+# on the slot as tb_mainsav.h serves it, and the DDR3, where everything of
+# the core's is, its port and Main's side of it as tb_mainss.h serves
+# them. The bench lays fresh volumes down from SAVE:'s template, so it
+# links sav_template.c with the MiSTer's machine.h and FatFs settings, in
 # tb_savvol.c. How the snapshots work is in tests/bench/tb_snap.h. The
 # debug console's cases boot the same firmware built with it,
 # sw_bin_mister_dcon, and play the tool's part on its block in the DDR3.
@@ -84,12 +101,11 @@ if(RP6502_SOFT_CPU)
         TOP tb_mister
         SOURCES test_mister.cpp ${MISTER_TB}/tb_savvol.c ${RP6502_GEN}/sav_template.c
         RTL ${RP6502_ASSETS}/mister_version_pkg.sv
-            ${RP6502_FPGA_RTL}
             ${RP6502_MISTER_CORE}/mister_uart.sv
             ${RP6502_MISTER_CORE}/mister_video.sv
             ${RP6502_MISTER_CORE}/mister_ddr.sv
+            ${RP6502_MISTER_CORE}/mister_mem.sv
             ${RP6502_MISTER_CORE}/mister_core.sv
-            ${RP6502_FPGA_TB}/sdram_model.sv
             ${MISTER_TB}/tb_hps.sv ${MISTER_TB}/tb_mister.sv
         INCLUDES ${RP6502_SRC}/host/mister ${RP6502_VENDOR}
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}" ARGV_ROM="${ARGV_ROM}"

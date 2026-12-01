@@ -3,18 +3,13 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * fpga_sdram and the chip a host gives it. CKE_TIED is a MiSTer SDRAM
- * board's wiring: CKE high, and DQMH and DQML on A12 and A11, so the
- * controller's own dram_cke and dram_dqm go nowhere.
+ * fpga_sdram and the chip a host gives it, with the controller's own
+ * CKE and DQM.
  */
 
 module tb_fsdram #(
-    /* ints, so a bench sets them with plain -G numbers. */
-    parameter int COL_W = 10,
-    parameter int EMRS = 1,
-    parameter int SELF_REFRESH = 1,
-    parameter int MIN_INIT_REF = 2,
-    parameter int CKE_TIED = 0
+    /* An int, so a bench sets it with a plain -G number. */
+    parameter int COL_W = 10
 ) (
     input logic clk,
     input logic rst_n,
@@ -42,18 +37,16 @@ module tb_fsdram #(
     output logic [31:0] tb_fsdram_sref_clocks
 );
 
-    logic ctrl_cke, cke;
+    logic cke;
     logic [12:0] a;
     logic [1:0] ba;
-    logic [1:0] ctrl_dqm, dqm;
+    logic [1:0] dqm;
     logic ras_n, cas_n, we_n;
     logic [15:0] dq_c2m, dq_m2c;
     logic dq_oe;
 
     fpga_sdram #(
-        .COL_W(COL_W),
-        .EMRS(EMRS != 0),
-        .SELF_REFRESH(SELF_REFRESH != 0)
+        .COL_W(COL_W)
     ) ctrl (
         .clk(clk),
         .pll_locked(1'b1),
@@ -73,10 +66,10 @@ module tb_fsdram #(
         .fpga_sdram_line_rdata(tb_fsdram_line_rdata),
         .fpga_sdram_line_done(tb_fsdram_line_done),
         .fpga_sdram_ready(tb_fsdram_ready),
-        .dram_cke(ctrl_cke),
+        .dram_cke(cke),
         .dram_a(a),
         .dram_ba(ba),
-        .dram_dqm(ctrl_dqm),
+        .dram_dqm(dqm),
         .dram_ras_n(ras_n),
         .dram_cas_n(cas_n),
         .dram_we_n(we_n),
@@ -85,15 +78,8 @@ module tb_fsdram #(
         .dram_dq_in(dq_m2c)
     );
 
-    always_comb begin
-        cke = CKE_TIED != 0 ? 1'b1 : ctrl_cke;
-        dqm = CKE_TIED != 0 ? a[12:11] : ctrl_dqm;
-    end
-
     sdram_model #(
-        .COL_W(COL_W),
-        .EMRS(EMRS != 0),
-        .MIN_INIT_REF(MIN_INIT_REF)
+        .COL_W(COL_W)
     ) chip (
         .clk(~clk),
         .rst_n(rst_n),

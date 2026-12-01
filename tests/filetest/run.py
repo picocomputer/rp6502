@@ -41,7 +41,11 @@ LINE = re.compile(r"^FILETEST (\S+) (PASS|FAIL got=(\S+) want=(\S+)|SKIP (.*))$"
 BEGIN = re.compile(r"^FILETEST BEGIN (\d+) target=(.*) drive=(\S*) cwd=(.*)$")
 DONE = re.compile(r"^FILETEST DONE pass=(\d+) fail=(\d+) skip=(\d+)$")
 AGAIN = "FILETEST AGAIN?"
-ESCAPE = re.compile(r"\x1b(\[[0-9;?>]*[A-Za-z]|[78])")
+# A control sequence (ESC [, its parameters and its final byte), any other
+# escape sequence (ESC, its intermediates and its final byte), and SO and
+# SI, as ECMA-48 forms them: the title screen leaves all of these before
+# a ROM's first line.
+ESCAPE = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])|[\x0e\x0f]")
 
 
 class Unreachable(Exception):
@@ -64,7 +68,10 @@ class Run:
 
 
 def clean(text):
-    return ESCAPE.sub("", text).replace("\r", "")
+    """The console's text as lines. A terminal reset, ESC c, starts a new
+    line: what the screen showed before it, such as the title screen,
+    is gone."""
+    return ESCAPE.sub("", text.replace("\x1bc", "\n")).replace("\r", "")
 
 
 def parse(text):

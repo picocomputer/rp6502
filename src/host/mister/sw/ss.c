@@ -13,11 +13,15 @@
  * loads from one by itself.
  *
  * A save is made as the Pocket makes one, with the machine held, into the
- * blob in the SDRAM, then written to the slot a word at a time, its header
- * last: word 1 the blob's 32-bit words, and word 0 one past what it held,
- * never all ones, so Main sees a change whatever it last saw.
+ * blob, then copied into the slot past its header, and the header written
+ * last: word 1 the blob's 32-bit words, and then word 0 one past what it
+ * held, never all ones, so Main sees a change whatever it last saw. The
+ * blob, the slots and the staging store are all the DDR3, whose writes
+ * land in the order the soft CPU makes them. Main reads word 0 and then
+ * word 1, so word 1 goes first: Main never sees a new count with an old
+ * size.
  *
- * A load reads the slot into the blob and checks it there, with the
+ * A load copies the slot into the blob and checks it there, with the
  * program running on: a slot that is empty, or holds no state this build
  * loads, is refused with a popup and changes nothing. One that checks out
  * stops the program, as the Pocket's load into a running machine does, so
@@ -78,28 +82,11 @@ static bool ss_overtaken(uint8_t upd)
     return MMIO_ROM_STOP || (uint8_t)MMIO_ROM_UPD != upd;
 }
 
-static void ss_wait(void)
+/* A slot as 32-bit words: word 0 Main's counter, word 1 the 32-bit words
+ * after the header, and the state from word 2. */
+static volatile uint32_t *ss_slot(uint32_t slot)
 {
-    while (SS_CTL & SS_CTL_BUSY)
-        ;
-}
-
-/* The next word into SS_LO and SS_HI. */
-static void ss_read(void)
-{
-    SS_CTL = SS_CTL_READ;
-    ss_wait();
-}
-
-/* A slot's header: word 0, Main's counter, and word 1, the 32-bit words
- * after it. SS_ADDR is at the slot's first data word after it. */
-static uint32_t ss_header(uint32_t slot, uint32_t *count)
-{
-    ss_wait();
-    SS_ADDR = slot * SS_SLOT_WORDS;
-    ss_read();
-    *count = SS_LO;
-    return SS_HI;
+    return (volatile uint32_t *)SST_SLOT(slot);
 }
 
 static const char *ss_save(uint32_t slot)
@@ -113,37 +100,29 @@ static const char *ss_save(uint32_t slot)
     if (why)
         return why;
     uint32_t words = (uint32_t)((sst_size() + 3) / 4);
-    uint32_t count;
-    ss_header(slot, &count);
+    volatile uint32_t *dst = ss_slot(slot);
     const volatile uint32_t *src = (const volatile uint32_t *)SST_BLOB;
-    for (uint32_t i = 0; i < words; i += 2)
-    {
-        SS_LO = src[i];
-        uint32_t hi = i + 1 < words ? src[i + 1] : 0;
-        ss_wait();
-        SS_HI = hi;
-    }
-    ss_wait();
+    for (uint32_t i = 0; i < words; i++)
+        dst[2 + i] = src[i];
     if (ss_overtaken(upd))
         return "a ROM landed";
+    uint32_t count = dst[0];
     if (++count == UINT32_MAX)
         count = 0;
-    SS_ADDR = slot * SS_SLOT_WORDS;
-    SS_LO = count;
-    SS_HI = words;
-    ss_wait();
+    dst[1] = words;
+    dst[0] = count;
     return NULL;
 }
 
-/* Reads the slot into the blob and checks it, leaving the popup of a
+/* Copies the slot into the blob and checks it, leaving the popup of a
  * refusal in info. */
 static const char *ss_check(uint32_t slot, uint32_t *info)
 {
     *info = SS_INFO_LOAD_REFUSED;
     if (!ss_armed())
         return "no ROM loaded";
-    uint32_t count;
-    uint32_t words = ss_header(slot, &count);
+    const volatile uint32_t *src = ss_slot(slot);
+    uint32_t words = src[1];
     if (!words)
     {
         *info = SS_INFO_SLOT_EMPTY;
@@ -152,13 +131,8 @@ static const char *ss_check(uint32_t slot, uint32_t *info)
     if (words > SST_BLOB_MAX / 4)
         return "a savestate of a different size";
     volatile uint32_t *dst = (volatile uint32_t *)SST_BLOB;
-    for (uint32_t i = 0; i < words; i += 2)
-    {
-        ss_read();
-        dst[i] = SS_LO;
-        if (i + 1 < words)
-            dst[i + 1] = SS_HI;
-    }
+    for (uint32_t i = 0; i < words; i++)
+        dst[i] = src[2 + i];
     return sst_check(SST_BLOB, words * 4, 0);
 }
 

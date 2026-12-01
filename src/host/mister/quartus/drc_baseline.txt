@@ -9,7 +9,7 @@
 # is built with. Each rule gives its count split between sys/, the framework
 # pinned in sys.pin (tree 890cc311), which is upstream and never edited,
 # and ours: RP6502.sv, rtl/pll and mister_core, which is the machine's
-# wiring, fpga_stage, fpga_sdram, the boot loader, mister_uart and
+# wiring, mister_mem, mister_ddr, the loaders, mister_uart and
 # mister_video. Template's own fit, Template_MiSTer at the same tree
 # built with 17.0.2, reports the same sys/ findings, rule for rule.
 #
@@ -25,7 +25,8 @@
 # clk_a2 and clk_ph are rtl/pll's other two outputs, which the report
 # names by the same VCOPH0 and sys_top.sdc puts in clk_sys's group, so
 # the machine's paths between them are timed. Ours cross a clock only in
-# D101 and D102: RESET into run, LED_USER, and AUDIO_L and AUDIO_R.
+# D101 and D102: RESET into run and mister_ddr's reset_1, LED_USER, and
+# AUDIO_L and AUDIO_R.
 #
 # C101  sys/ 2, ours 0. Gated clocks in sys_top.v:
 #         hdmi_tx_clk  the output of the cyclonev_clkselect hdmi_clk_sw,
@@ -88,8 +89,8 @@ C105 1
 #
 #       sys/'s count drifts by one or two between fits; ours stays at 33.
 #
-#       One of the 554, reset_req's, also lists run, ours, among its
-#       destinations, below.
+#       One of the 554, reset_req's, also lists run and reset_1, ours,
+#       among its destinations, below.
 #
 #       Ours are 33:
 #
@@ -105,14 +106,25 @@ C105 1
 #             to the I/O board's LED: the LED is lit while Main loads
 #             boot.rom. A level that drives an LED
 #
-#       And run, in reset_req's structure: RESET is sysmem's reset_out
-#       from reset_req, held for many clocks. RP6502.sv ORs it with
-#       status[0] and buttons[1], and mister_core registers the OR on
+#       And run and reset_1, in reset_req's structure: RESET is sysmem's
+#       reset_out from reset_req, held for many clocks. RP6502.sv ORs it
+#       with status[0] and buttons[1], and mister_core registers the OR on
 #       clk_sys as run, so no glitch of the OR reaches the reset. run
 #       only clears the reset synchronizer mrst_s1 and mrst_n
 #       asynchronously, and the machine takes its reset from mrst_n,
 #       which leaves reset on a clk_sys edge two clocks after run rises.
 #       A run that goes metastable can only move the reset by a clock.
+#       mister_ddr takes RESET itself through reset_1, reset_2 and
+#       reset_3, flops of clk_sys, and holds the DDR3's port while any is
+#       high. sysmem's f2sdram_safe_terminator takes the port on its own
+#       second flop of RESET, and a request that reaches the port after
+#       that is lost. A hold from reset_2 would rise on the same clock as
+#       the terminator, with nothing to spare; from reset_1 it rises a
+#       clock ahead, and that clock is the margin that covers a reset_1
+#       caught mid-change, or a terminator flop that sees RESET a clock
+#       early. That margin is why reset_1 feeds the port's issue directly.
+#       reset_3 keeps the hold a clock past the terminator's release, for
+#       the same margin on RESET's fall.
 D101 587
 #
 # D102  sys/ 8, ours 2. Multi-bit crossings that are synchronized
@@ -125,12 +137,10 @@ D101 587
 #         cfg_custom_p2 to adj_data
 #       Settings, as in D101. Ours are AUDIO_L and AUDIO_R into
 #       audio_out's cl1 and cr1, and D101 says why a misaligned sample
-#       is never taken. Earlier fits also listed FB_FMT to pal_req, and
-#       some left out osd|rot, so the count was 11. The fits before the
-#       savestates listed neither FB_FMT here nor in D103. Since the
-#       savestates drive sys_top's DDRAM port, some fits list FB_FMT to
-#       pal_req again (sys/ 9) and some do not (the debug console's fit,
-#       sys/ 8): FB_FMT is a setting the core holds constant, as in D101.
+#       is never taken. FB_FMT to pal_req is listed in some fits and not
+#       in others. FB_FMT is a setting the core holds constant, as in
+#       D101, so it is exempt and the count does not move between fits.
+exempt D102 FB_FMT
 D102 10
 #
 # D103  sys/ 111, ours 0. Bits taken through a synchronizer that the
@@ -148,10 +158,9 @@ D102 10
 #       clk_vid, an input of hdmi_clk_sw. Without direct video
 #       hdmi_clk_sw picks the HDMI PLL's clock, so the two are one
 #       clock; with it the registers take hdmi_dv_*, not the OSD. The
-#       rest are settings, as in D101. With the savestates' DDRAM port
-#       in use, some fits list FB_FMT's three into ddr_svc's ack and
-#       pal_req too (sys/ 114), as D102 says: a constant setting. The
-#       debug console's fit lists none of them.
+#       rest are settings, as in D101. Some fits also list FB_FMT's
+#       three into ddr_svc's ack and pal_req: exempt, as in D102.
+exempt D103 FB_FMT
 D103 111
 #
 # R101  sys/ 2, ours 0. Combinational resets: ~mcp_en & ~av_dis on
@@ -181,12 +190,3 @@ S102 6
 #       clk_ph, are two outputs of one PLL, which the report names by one
 #       source. The Pocket's S104 is the same register.
 S104 69
-#
-# C106  sys/ 0, ours 1. clk_sys clocks fpga_sdram's dq_cap on its
-#       falling edge, which is the rising edge of SDRAM_CLK, and held and
-#       fpga_sdram_line_rdata take dq_cap on the next rising edge.
-#       fpga_sdram.sv says why the read data is good there, RP6502.sdc
-#       times SDRAM_DQ into dq_cap against SDRAM_CLK, and dq_cap into
-#       held is a half-period path in clk_sys that the analyzer times.
-#       The Pocket's C106 is the same register.
-C106 1

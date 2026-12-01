@@ -4,25 +4,20 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * mister_core as RP6502.sv wires it, with hps_io's download, SD slot and
- * analog triggers and sys_top's handshake as tb_hps.sv, and the first
- * 32 MB of a MiSTer SDRAM board as sdram_model.sv: COL_W 9, no extended
- * mode register, eight refreshes before the mode register, CKE tied high
- * and DQMH and DQML on A12 and A11. The test is the ARM, Main's .sav on SD slot 0 behind it, the
- * OSD's status, hps_io's keyboard, mouse, joysticks and sticks, the far
- * end of the UART, and the DDR3's port with Main's savestate slots in it
- * (tb_mainss.h), and it sees the popups the core asks hps_io for.
+ * analog triggers and sys_top's handshake as tb_hps.sv. The test is the
+ * ARM, Main's .sav on SD slot 0 behind it, the OSD's status, sys_top's
+ * RESET, hps_io's keyboard, mouse, joysticks and sticks, the far end of
+ * the UART, and the DDR3, its port and Main's side of it (tb_mainss.h),
+ * and it sees the popups the core asks hps_io for.
  */
 
 module tb_mister (
     input logic clk_sys,
     input logic clk_a2,
     input logic clk_ph,
-    /* The PLL's lock. The chip model takes it as its asynchronous
-     * reset. */
-    /* verilator lint_off SYNCASYNCNET */
     input logic pll_locked,
-    /* verilator lint_on SYNCASYNCNET */
     input logic reset,
+    input logic sys_reset,
     input logic [31:0] status,
     input logic [64:0] rtc,
     input logic [32:0] timestamp,
@@ -46,6 +41,7 @@ module tb_mister (
     output logic tb_mister_info_req,
     output logic [7:0] tb_mister_info,
     output logic [28:0] tb_mister_ddr_addr,
+    output logic [7:0] tb_mister_ddr_burstcnt,
     output logic [63:0] tb_mister_ddr_din,
     output logic [7:0] tb_mister_ddr_be,
     output logic tb_mister_ddr_rd,
@@ -102,14 +98,8 @@ module tb_mister (
         .tb_hps_joystick_trig(joystick_trig)
     );
 
-    logic [12:0] a;
-    logic [1:0] ba;
-    logic ras_n, cas_n, we_n;
-    logic [15:0] dq_c2m, dq_m2c;
-    logic dq_oe;
     logic [12:0] arx, ary;
     logic signed [15:0] aud_l, aud_r;
-    logic [31:0] refreshes, sref_clocks;
 
     mister_core core (
         .clk_sys(clk_sys),
@@ -148,7 +138,9 @@ module tb_mister (
         .mister_core_menumask(tb_mister_menumask),
         .mister_core_info_req(tb_mister_info_req),
         .mister_core_info(tb_mister_info),
+        .sys_reset(sys_reset),
         .mister_core_ddr_addr(tb_mister_ddr_addr),
+        .mister_core_ddr_burstcnt(tb_mister_ddr_burstcnt),
         .mister_core_ddr_din(tb_mister_ddr_din),
         .mister_core_ddr_be(tb_mister_ddr_be),
         .mister_core_ddr_rd(tb_mister_ddr_rd),
@@ -158,14 +150,6 @@ module tb_mister (
         .ddr_dout_ready(ddr_dout_ready),
         .uart_rxd(uart_rxd),
         .mister_core_uart_txd(tb_mister_uart_txd),
-        .dram_a(a),
-        .dram_ba(ba),
-        .dram_ras_n(ras_n),
-        .dram_cas_n(cas_n),
-        .dram_we_n(we_n),
-        .dram_dq_out(dq_c2m),
-        .dram_dq_oe(dq_oe),
-        .dram_dq_in(dq_m2c),
         .mister_core_ce(tb_mister_ce),
         .mister_core_r(tb_mister_r),
         .mister_core_g(tb_mister_g),
@@ -180,31 +164,9 @@ module tb_mister (
         .mister_core_fw_ok(tb_mister_fw_ok)
     );
 
-    sdram_model #(
-        .COL_W(9),
-        .EMRS(1'b0),
-        .MIN_INIT_REF(8)
-    ) chip (
-        .clk(~clk_sys),
-        .rst_n(pll_locked),
-        .cke(1'b1),
-        .a(a),
-        .ba(ba),
-        .ras_n(ras_n),
-        .cas_n(cas_n),
-        .we_n(we_n),
-        .dqm(a[12:11]),
-        .dq_in(dq_c2m),
-        .dq_oe(dq_oe),
-        .dq_out(dq_m2c),
-        .sdram_model_refreshes(refreshes),
-        .sdram_model_sref_clocks(sref_clocks)
-    );
-
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_tb_mister;
-    always_comb unused_tb_mister = ^{arx, ary, aud_l, aud_r, refreshes,
-        sref_clocks};
+    always_comb unused_tb_mister = ^{arx, ary, aud_l, aud_r};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

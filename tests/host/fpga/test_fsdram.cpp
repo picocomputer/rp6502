@@ -5,20 +5,19 @@
  */
 
 /*
- * fpga_sdram against the chip model, built once for each host's
- * geometry: FSDRAM names the model, FSDRAM_COL_W its column width and
- * FSDRAM_SREF whether it sleeps in self refresh. The addresses below are
- * built from the geometry, so each case means the same on both.
+ * fpga_sdram against the chip model, in the Pocket's geometry:
+ * FSDRAM_COL_W is its column width, and the addresses below are built
+ * from it.
  */
 
-#include FSDRAM_H
-#include FSDRAM_ROOT_H
+#include "Vtb_fsdram_pocket.h"
+#include "Vtb_fsdram_pocket___024root.h"
 
 #include "utest.h"
 
 #include <map>
 
-static FSDRAM *dut;
+static Vtb_fsdram_pocket *dut;
 static long g_clocks;
 
 /* A word address is {bank, row, column}, and a line's is the same
@@ -177,8 +176,7 @@ static bool same(const line_t &a, const line_t &b)
  * this case comes first and the rest use the SDRAM it initialised. The
  * pause is 200 us, and the init is eight refreshes with no other until
  * the controller is ready. The model is fatal on DQM low in the pause,
- * which is on A12:A11 with CKE_TIED, and on fewer refreshes than its
- * part asks for. */
+ * and on fewer refreshes than its part asks for. */
 UTEST(fsdram, init_sequence)
 {
     dut->rst_n = 0;
@@ -220,7 +218,7 @@ UTEST(fsdram, column_aliasing)
     }
 }
 
-/* A write's mask reaches the chip, on A12:A11 with CKE_TIED. */
+/* A write's mask reaches the chip. */
 UTEST(fsdram, masked_writes)
 {
     const uint32_t a = word_at(1, 0x0F0F, COL_MASK);
@@ -286,24 +284,14 @@ UTEST(fsdram, load_soak_and_refresh)
     long elapsed = g_clocks - soak_start;
     ASSERT_GT((long)dut->tb_fsdram_refreshes, elapsed / 504);
 
-    /* With no traffic a sleeper sleeps and leaves its refreshes to the
-     * chip. A controller that never sleeps keeps its pace, one refresh
-     * every 390 clocks. */
+    /* With no traffic the controller sleeps and leaves its refreshes to
+     * the chip. */
     uint32_t slept_before = dut->tb_fsdram_sref_clocks;
     uint32_t refreshed_before = dut->tb_fsdram_refreshes;
     for (int i = 0; i < 4000; i++)
         clock_cycle();
-    if (FSDRAM_SREF)
-    {
-        ASSERT_GT((long)(dut->tb_fsdram_sref_clocks - slept_before), 3000L);
-        ASSERT_LT((long)(dut->tb_fsdram_refreshes - refreshed_before), 3L);
-    }
-    else
-    {
-        ASSERT_EQ(dut->tb_fsdram_sref_clocks, slept_before);
-        ASSERT_GE((long)(dut->tb_fsdram_refreshes - refreshed_before), 4000L / 390);
-        ASSERT_LE((long)(dut->tb_fsdram_refreshes - refreshed_before), 4000L / 390 + 1);
-    }
+    ASSERT_GT((long)(dut->tb_fsdram_sref_clocks - slept_before), 3000L);
+    ASSERT_LT((long)(dut->tb_fsdram_refreshes - refreshed_before), 3L);
 
     ASSERT_EQ(rd(a), 0x5555);
     wr(a, 0x1234);
@@ -320,9 +308,8 @@ static void idle_for(int n)
         clock_cycle();
 }
 
-/* With no traffic, a sleeper sleeps and leaves the refreshes to the
- * chip, and a controller that never sleeps keeps the pace, one refresh
- * every 390 clocks. The model is fatal on a gap past nine intervals. */
+/* With no traffic, the controller sleeps and leaves the refreshes to
+ * the chip. The model is fatal on a gap past nine intervals. */
 UTEST(fsdram, refresh_pace_with_no_traffic)
 {
     (void)rd(0x000100u);
@@ -332,17 +319,8 @@ UTEST(fsdram, refresh_pace_with_no_traffic)
     for (long i = 0; i < N; i++)
         clock_cycle();
     long refs = (long)(dut->tb_fsdram_refreshes - refreshed);
-    if (FSDRAM_SREF)
-    {
-        ASSERT_GT((long)(dut->tb_fsdram_sref_clocks - slept), N - 400);
-        ASSERT_LT(refs, 3L);
-    }
-    else
-    {
-        ASSERT_EQ(dut->tb_fsdram_sref_clocks, slept);
-        ASSERT_GE(refs, N / 390 - 1);
-        ASSERT_LE(refs, N / 390 + 1);
-    }
+    ASSERT_GT((long)(dut->tb_fsdram_sref_clocks - slept), N - 400);
+    ASSERT_LT(refs, 3L);
 }
 
 UTEST(fsdram, sporadic_asset_reads)
@@ -374,8 +352,6 @@ UTEST(fsdram, sporadic_asset_reads)
 
 UTEST(fsdram, self_refresh_residency)
 {
-    if (!FSDRAM_SREF)
-        UTEST_SKIP("this controller never sleeps");
     wr(0x000100u, 0x1111);
     wr(0x000900u, 0x2222);
     int worst = 1 << 30;
@@ -667,16 +643,8 @@ UTEST(fsdram, line_soak_and_refresh)
     refreshed = dut->tb_fsdram_refreshes;
     for (int i = 0; i < 4000; i++)
         clock_cycle();
-    if (FSDRAM_SREF)
-    {
-        ASSERT_EQ(dut->tb_fsdram_sref_clocks - slept, 4000u);
-        ASSERT_EQ(dut->tb_fsdram_refreshes, refreshed);
-    }
-    else
-    {
-        ASSERT_EQ(dut->tb_fsdram_sref_clocks, slept);
-        ASSERT_GE(dut->tb_fsdram_refreshes - refreshed, 4000u / 390);
-    }
+    ASSERT_EQ(dut->tb_fsdram_sref_clocks - slept, 4000u);
+    ASSERT_EQ(dut->tb_fsdram_refreshes, refreshed);
 
     for (auto &e : ref)
     {
@@ -722,8 +690,6 @@ UTEST(fsdram, sporadic_lines)
  * no shorter than one that a word read ends. */
 UTEST(fsdram, line_self_refresh_residency)
 {
-    if (!FSDRAM_SREF)
-        UTEST_SKIP("this controller never sleeps");
     line_t a = random_line(), b = random_line(), got;
     ASSERT_TRUE(line_wr(0x000020u, a));
     ASSERT_TRUE(line_wr(0x000120u, b));
@@ -1131,10 +1097,7 @@ UTEST(fsdram, the_held_line_is_never_stale)
     ASSERT_GT(lines, 3000L);
     ASSERT_GT(answers, 10000L);
     ASSERT_GT(at_once, answers / 4);
-    if (FSDRAM_SREF)
-        ASSERT_GT(dut->tb_fsdram_sref_clocks, slept);
-    else
-        ASSERT_EQ(dut->tb_fsdram_sref_clocks, slept);
+    ASSERT_GT(dut->tb_fsdram_sref_clocks, slept);
 }
 
 UTEST_STATE();
@@ -1142,7 +1105,7 @@ UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
     Verilated::commandArgs(argc, const_cast<char **>(argv));
-    dut = new FSDRAM;
+    dut = new Vtb_fsdram_pocket;
     dut->w_mask = 3;
     int rc = utest_main(argc, argv);
     dut->final();

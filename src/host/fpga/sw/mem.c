@@ -14,8 +14,9 @@ typedef uint32_t mem_word_t __attribute__((may_alias));
  * the video memory at 0x5 and the staging store at 0x6. SRAM and XRAM_WIN
  * answer a word access with one byte, and the other windows are
  * registers, so they are copied a byte at a time. In the staging store a
- * word costs what a byte does, and a word written there is two of the
- * SDRAM's writes where four bytes are four. */
+ * word costs what a byte does, and a word written there is one write of
+ * the MiSTer's DDR3, or two of the Pocket's SDRAM, where four bytes are
+ * four. */
 static inline int mem_wide(const void *p)
 {
     return (0x61u >> ((uintptr_t)p >> 28)) & 1u;

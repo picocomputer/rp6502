@@ -10,17 +10,15 @@
  * costs nothing that matters.
  *
  * The chip is a x16 SDR SDRAM with four banks of 8192 rows, CL2 and a
- * burst length of one, clocked by this clock inverted. COL_W is its
- * column width, which sets its size: 10 for the Pocket's 64 MB, 9 for
- * the 32 MB a MiSTer SDRAM board's first chip select reaches. A word
- * address is {bank, row, column}, AW = 15 + COL_W bits.
+ * burst length of one, clocked by this clock inverted: a mobile part,
+ * with an extended mode register and self refresh, such as the Pocket's
+ * 64 MB. COL_W is its column width, which sets its size, 10 for the
+ * Pocket's. A word address is {bank, row, column}, AW = 15 + COL_W bits.
  *
- * DQM goes out on dram_dqm and on A12:A11 as well, since a MiSTer SDRAM
- * board wires DQMH and DQML to those address pins. A column command
+ * DQM goes out on dram_dqm and on A12:A11 as well. A column command
  * carries its mask there, which the chip ignores with columns of ten
- * bits or fewer. DQM is high through the power-up pause, as
- * Winbond's W9825G6KH datasheet asks, and the PRECHARGE ALL that ends
- * it clears it.
+ * bits or fewer. DQM is high through the power-up pause, and the
+ * PRECHARGE ALL that ends it clears it.
  *
  * There are three clients. The write client moves one 16-bit word, or
  * the bytes of it w_mask names, bit 0 the low byte; DQM masks the rest.
@@ -54,10 +52,6 @@
 module fpga_sdram #(
     parameter int CLK_KHZ = 50400,
     parameter int COL_W = 10,
-    /* 1 writes the extended mode register of a mobile part. A standard
-     * SDR part has none, and a write with BA = 2'b10 is not one. */
-    parameter bit EMRS = 1'b1,
-    parameter bit SELF_REFRESH = 1'b1,
     parameter bit CLOSE_IDLE_ROWS = 1'b1
 ) (
     input logic clk,
@@ -113,8 +107,9 @@ module fpga_sdram #(
      * 7812.5 ns. One every 7.75 us leaves a few clocks to spare: 390
      * clocks at 50.4 MHz, where 393 would be the most. */
     localparam int REFRESH_EVERY = CLK_KHZ * 775 / 100000;
-    /* Eight refreshes before the mode register: what a standard part
-     * asks for, and more than the Pocket's mobile part's two. */
+    /* Eight refreshes before the mode register. The Pocket's mobile
+     * part asks for two; the six more cost a few dozen clocks, once, at
+     * power-up. */
     localparam int INIT_REFRESHES = 8;
 
     localparam int IDLE_CLOSE = CLK_KHZ * 127 / 100000;  /* 1.27 us, 64 */
@@ -261,7 +256,7 @@ module fpga_sdram #(
         case (state)
             S_BOOT: begin
                 dram_dqm <= 2'b11;
-                dram_a <= 13'h1800; /* A12:A11, DQM on a MiSTer board */
+                dram_a <= 13'h1800; /* A12:A11, DQM */
                 if (wait_cnt == '0)
                     state <= S_PALL;
                 else
@@ -288,10 +283,8 @@ module fpga_sdram #(
                 dram_a <= MODE_CL2_BL1;
                 dram_ba <= 2'b00;
                 wait_cnt <= WAIT_W'(2); /* tMRD */
-                after <= EMRS ? S_EMRS : S_IDLE;
+                after <= S_EMRS;
                 state <= S_WAIT;
-                if (!EMRS)
-                    fpga_sdram_ready <= 1'b1;
             end
             S_EMRS: begin
                 {dram_ras_n, dram_cas_n, dram_we_n} <= 3'b000;
@@ -353,7 +346,7 @@ module fpga_sdram #(
                     if (CLOSE_IDLE_ROWS && idle_cnt == IDLE_W'(IDLE_CLOSE)
                         && any_active)
                         state <= S_PALL_I;
-                    else if (SELF_REFRESH && idle_cnt == IDLE_W'(IDLE_SREF)
+                    else if (idle_cnt == IDLE_W'(IDLE_SREF)
                              && !any_active)
                         state <= S_SREF_ENT;
                 end

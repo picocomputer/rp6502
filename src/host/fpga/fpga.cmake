@@ -1,7 +1,8 @@
 include_guard(GLOBAL)
 
-# The RTL every FPGA host builds beside the machine's: RP6502_FPGA_RTL is
-# what a host's project lists, from RP6502_FPGA_CORE.
+# The RTL of RP6502_FPGA_CORE, the memory path of a host whose memory is
+# an SDRAM, fpga_stage in front of fpga_sdram: RP6502_FPGA_RTL is what
+# such a host's project lists beside the machine's.
 set(RP6502_FPGA_CORE ${CMAKE_CURRENT_LIST_DIR}/core)
 set(RP6502_FPGA_RTL
     ${RP6502_FPGA_CORE}/fpga_sdram.sv

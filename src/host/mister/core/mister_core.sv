@@ -3,43 +3,46 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * The machine as a MiSTer core: wiring, its memory front end and SDRAM
- * controller, the loaders that take boot.rom and the OSD's ROMs from
- * hps_io, the host window of sw/bridge.h with hps_io's SD slot 0, where
- * Main mounts the ROM's .sav, and mister_ddr, the savestates' four slots
- * and the debug console's block in the DDR3, the console's UART and
- * mister_video. RP6502.sv gives it hps_io's ports,
- * the DDR3's port, the PLL's clocks and the board's pins.
+ * The machine as a MiSTer core: wiring, its memory, mister_mem in front
+ * of mister_ddr, the DDR3's port, the loaders that take boot.rom and the
+ * OSD's ROMs from hps_io, the host window of sw/bridge.h with hps_io's SD
+ * slot 0, where Main mounts the ROM's .sav, the savestates' requests, the
+ * console's UART and mister_video. RP6502.sv gives it hps_io's ports,
+ * the DDR3's port, the PLL's clocks and sys_top's RESET.
  *
- * The SDRAM is the first chip select of a MiSTer SDRAM board, 32 MB: a
- * standard part with CKE tied high and DQMH and DQML on A12 and A11,
- * which fpga_sdram drives with the mask, so dram_cke and dram_dqm are
- * not pins. The soft CPU's 2 MB are at its bottom, its ROM block first,
- * where boot.rom lands, and the ROM slot follows from 0x00200000 to the
- * end of the 32 MB.
+ * Everything of the core's is in the DDR3, at the places gen/version.py
+ * maps: the soft CPU's block, its memory first, where boot.rom lands; the
+ * savestates' four slots; the debug console's block; and the ROM slot,
+ * where Main puts the OSD's ROMs itself. The board needs no SDRAM.
  *
  * boot.rom. Main sends it at core start through hps_io's ioctl, index 0
  * (user_io.cpp), with WIDE=1, a 16-bit word on each ioctl_wr at
  * ioctl_addr, the byte address, from 0. A download at index 0 holds the
- * soft CPU in reset from its start, and each word is held until the
- * write client takes it, with ioctl_wait high meanwhile, which sys_top
- * turns into the ARM's wait. When the download ends the firmware runs if
- * a word came and none was past the ROM block. The final address is not
- * the file's length (hps_io adds 2 at the end, even for 0 bytes), so
- * it is not looked at. Any other index is not this loader's. What was
- * loaded stays across a reset, so the OSD's reset boots clean with no new
- * download, as Main expects of a core it loaded once.
+ * soft CPU in reset from its start, and each word is held until
+ * mister_mem takes it, with ioctl_wait high meanwhile, which sys_top
+ * turns into the ARM's wait. When the download ends, and the DDR3 has
+ * taken the last word, the firmware runs if a word came and none was
+ * past the ROM block. The final address is not the file's length (hps_io
+ * adds 2 at the end, even for 0 bytes), so it is not looked at. Any other
+ * index is not this loader's. What was loaded stays across a reset, so
+ * the OSD's reset boots clean with no new download, as Main expects of a
+ * core it loaded once.
  *
- * The OSD's Load ROM, FS1 in CONF_STR, is a download at index 1 into the
- * ROM slot, a word at its address past the slot's base, held as boot.rom's
- * are. A word past the slot's 30 MB is dropped, and the ROM is refused.
- * soc is told of it as the Pocket's bridge tells it of a ROM: rom_stop
- * from the download's start, which holds the 6502 and stops the program,
- * and once the last word is in the SDRAM, rom_set with rom_len, the
- * size, one more rom_upd, and rom_stop low. The size stays in the host
- * window, so the firmware runs the ROM again after a reset. It is the
- * download's end, a whole number of words, since Main pads an odd file
- * with a 0, and all ones for a ROM refused.
+ * The OSD's Load ROM, FS1 in CONF_STR, is a file Main copies into the ROM
+ * slot in the DDR3 itself, at the address the entry gives it, while
+ * hps_io's download at index 1 is high, with no ioctl_wr: hps_io's
+ * ioctl_addr holds the file's size meanwhile, 27 bits, so 128 MB less a
+ * byte at most. A file that would run past the DDR3's end Main sends
+ * through hps_io instead, a word at each ioctl_wr; any word refuses the
+ * ROM, and so does a size of 0, which an empty file and one of exactly
+ * 128 MB both give. soc is told of it as the Pocket's bridge tells it of
+ * a ROM: rom_stop from the download's start, which holds the 6502 and
+ * stops the program, and at its end rom_set with rom_len, the size, one
+ * more rom_upd, and rom_stop low. The size stays in the host window, so
+ * the firmware runs the ROM again after a reset. It is the file's size,
+ * odd or even, and all ones for a ROM refused. Main writes the DDR3 only
+ * between the download's two edges, the slot and, before the file, the
+ * savestates' slots, so mister_mem drops its look-ahead at each.
  *
  * Main's input, from hps_io, each taken into a register of clk_sys. A key
  * is an event, ps2_key's toggle, so the keys queue, 16 deep, for the
@@ -111,14 +114,17 @@ module mister_core
      * a Load ROM has had Main fill the slots, and bits 15:1, OSD_MASK as
      * the firmware wrote it, which shows a region's City (sw/hps.c). */
     output logic [15:0] mister_core_menumask,
-    /* The savestates. info_req's rise has Main show CONF_STR's I
-     * entry info. The DDR3 is sys_top's DDRAM port, an Avalon slave in
-     * clk_sys, a 64-bit word at each address, whose BURSTCNT RP6502.sv
-     * ties: ddr_busy is its waitrequest and ddr_dout_ready its
-     * readdatavalid (mister_ddr). */
+    /* The savestates' popups: info_req's rise has Main show CONF_STR's
+     * I entry info. */
     output logic mister_core_info_req,
     output logic [7:0] mister_core_info,
+    /* The DDR3, sys_top's DDRAM port, an Avalon slave in clk_sys, a
+     * 64-bit word at each address, with bursts: ddr_busy is its
+     * waitrequest and ddr_dout_ready its readdatavalid (mister_ddr).
+     * sys_reset is sys_top's RESET, which holds the port. */
+    input logic sys_reset,
     output logic [28:0] mister_core_ddr_addr,
+    output logic [7:0] mister_core_ddr_burstcnt,
     output logic [63:0] mister_core_ddr_din,
     output logic [7:0] mister_core_ddr_be,
     output logic mister_core_ddr_rd,
@@ -129,15 +135,6 @@ module mister_core
 
     input logic uart_rxd,
     output logic mister_core_uart_txd,
-
-    output logic [12:0] dram_a,
-    output logic [1:0] dram_ba,
-    output logic dram_ras_n,
-    output logic dram_cas_n,
-    output logic dram_we_n,
-    output logic [15:0] dram_dq_out,
-    output logic dram_dq_oe,
-    input logic [15:0] dram_dq_in,
 
     output logic mister_core_ce,
     output logic [7:0] mister_core_r,
@@ -160,43 +157,35 @@ module mister_core
      * address bits that reach it. */
     localparam logic [26:0] ROM_BYTES = 27'(ROM_WORDS * 4);
     localparam int ROM_AB = $clog2(ROM_WORDS * 4);
-    /* The ROM slot, sw/bridge.h's ROM_IMG in the SDRAM and its ROM_MAX:
-     * from the end of the soft CPU's 2 MB to the end of the 32 MB. */
-    localparam logic [26:0] SLOT_BASE = 27'h020_0000;
-    localparam logic [26:0] SLOT_MAX = 27'h1E0_0000;
 
-    logic locked_s1, locked_s2;
-    initial {locked_s1, locked_s2} = '0;
-    always_ff @(posedge clk_sys)
-        {locked_s2, locked_s1} <= {locked_s1, pll_locked};
-
-    /* The loaders. A word of either download is held until the staging
-     * store's writer takes it, with ioctl_wait high meanwhile. */
-    logic held, x_take;
-    logic [23:0] held_addr;
+    /* boot.rom, index 0. A word is held until mister_mem takes it, with
+     * ioctl_wait high meanwhile; held_addr counts halfwords of the soft
+     * CPU's memory. fw_end waits for the last word to reach the DDR3. */
+    logic held, x_take, ddr_idle;
+    logic [MEM_AW:0] held_addr;
     logic [15:0] held_data;
     initial held = 1'b0;
     always_comb mister_core_ioctl_wait = held;
 
-    /* boot.rom, index 0. */
-    logic dl, dl_q, seen, bad;
-    initial {dl_q, mister_core_fw_ok, seen, bad} = '0;
+    logic dl, dl_q, seen, bad, fw_end;
+    initial {dl_q, mister_core_fw_ok, seen, bad, fw_end} = '0;
     always_comb dl = ioctl_download && ioctl_index[7:0] == 8'h00;
 
     /* The OSD's Load ROM, index 1 in the low 6 bits, the high 2 being the
-     * extension's place in the F entry's list. slot_end is where the last
-     * word ended, slot_big says a word fell past the slot, and nothing of
-     * it is written there. slot_post waits for the last word to be taken
-     * before the ROM is posted to soc as the Pocket's bridge posts a slot:
-     * rom_set with rom_len for a clock, rom_upd one more, and rom_stop,
-     * high from the download's start, falling the clock soc takes it. */
-    logic sl, sl_q, slot_big, slot_post, rom_set, rom_stop;
-    logic [26:0] slot_end;
+     * extension's place in the F entry's list. slot_len is the size
+     * hps_io holds through the download, and slot_big says a word came
+     * through hps_io, which only a file too large for the slot does. At
+     * the download's end the ROM is posted to soc as the Pocket's bridge
+     * posts a slot: rom_set with rom_len for a clock, rom_upd one more,
+     * and rom_stop, high from the download's start, falling the clock soc
+     * takes it. */
+    logic sl, sl_q, slot_big, rom_set, rom_stop;
+    logic [26:0] slot_len;
     logic [31:0] slot_size;
     logic [7:0] rom_upd;
     initial begin
-        {sl_q, slot_big, slot_post, rom_set, rom_stop} = '0;
-        slot_end = '0;
+        {sl_q, slot_big, rom_set, rom_stop} = '0;
+        slot_len = '0;
         slot_size = '0;
         rom_upd = '0;
     end
@@ -207,9 +196,13 @@ module mister_core
         sl_q <= sl;
         rom_set <= 1'b0;
         if (dl && !dl_q)
-            {mister_core_fw_ok, seen, bad} <= '0;
+            {mister_core_fw_ok, seen, bad, fw_end} <= '0;
         if (!dl && dl_q)
+            fw_end <= 1'b1;
+        if (fw_end && !held && ddr_idle) begin
+            fw_end <= 1'b0;
             mister_core_fw_ok <= seen && !bad;
+        end
         if (x_take)
             held <= 1'b0;
         if (dl && ioctl_wr) begin
@@ -217,7 +210,7 @@ module mister_core
                 bad <= 1'b1;
             else begin
                 held <= 1'b1;
-                held_addr <= 24'(ioctl_addr[ROM_AB-1:1]);
+                held_addr <= ioctl_addr[ROM_AB-1:1];
                 held_data <= ioctl_dout;
                 seen <= 1'b1;
             end
@@ -227,23 +220,14 @@ module mister_core
         if (sl && !sl_q) begin
             rom_stop <= 1'b1;
             slot_big <= 1'b0;
-            slot_end <= '0;
         end
-        if (sl && ioctl_wr) begin
-            slot_end <= ioctl_addr + 27'd2;
-            if (ioctl_addr >= SLOT_MAX)
+        if (sl) begin
+            slot_len <= ioctl_addr;
+            if (ioctl_wr)
                 slot_big <= 1'b1;
-            else begin
-                held <= 1'b1;
-                held_addr <= SLOT_BASE[24:1] + ioctl_addr[24:1];
-                held_data <= ioctl_dout;
-            end
         end
-        if (!sl && sl_q)
-            slot_post <= 1'b1;
-        if (slot_post && !held) begin
-            slot_post <= 1'b0;
-            slot_size <= slot_big ? '1 : 32'(slot_end);
+        if (!sl && sl_q) begin
+            slot_size <= slot_big || slot_len == '0 ? '1 : 32'(slot_len);
             rom_set <= 1'b1;
             rom_upd <= rom_upd + 8'd1;
         end
@@ -271,111 +255,54 @@ module mister_core
         end
     end
 
-    /* The staging store and wiring's line port, with the boot loader as
-     * the host's writer, shared out among the controller's clients. */
-    logic stage_pend, stage_we;
+    /* The soft CPU's memory, its staging store and the boot loader, all
+     * in the DDR3: mister_mem makes them mister_ddr's requests. */
+    logic stage_pend, stage_we, stage_stall;
     logic [27:0] stage_addr;
     logic [31:0] stage_word, stage_wdata;
     logic [3:0] stage_wstrb;
-    logic stage_rvalid;
-    logic stage_stall;
 
-    logic line_pend, line_we;
+    logic line_pend, line_we, line_done;
     logic [MEM_AW-3:0] line_addr;
     logic [127:0] line_wdata, line_rdata;
-    logic line_done;
 
-    logic rd_pend, w_avail, w_take, sd_line_pend, sd_line_we, sd_line_done;
-    logic [22:0] rd_addr;
-    logic [31:0] rword;
-    logic rvalid;
-    logic [23:0] w_addr;
-    logic [15:0] w_data;
-    logic [1:0] w_mask;
-    logic [20:0] sd_line_addr;
-    logic [127:0] sd_line_wdata, sd_line_rdata;
+    logic mem_req, mem_we, mem_take, mem_rvalid, mem_rlast;
+    logic [28:0] mem_addr;
+    logic [7:0] mem_beats, mem_be;
+    logic [127:0] mem_wdata;
+    logic [63:0] mem_rdata;
 
-    fpga_stage #(
-        .AW(24)
-    ) stage (
+    mister_mem mem (
         .clk(clk_sys),
+        .rst_n(mrst_n),
+        .fence(sl != sl_q),
         .stage_pend(stage_pend),
         .stage_we(stage_we),
         .stage_addr(stage_addr),
         .stage_wdata(stage_wdata),
         .stage_wstrb(stage_wstrb),
-        .fpga_stage_stall(stage_stall),
-        .fpga_stage_word(stage_word),
-        .fpga_stage_rvalid(stage_rvalid),
+        .mister_mem_stage_stall(stage_stall),
+        .mister_mem_stage_word(stage_word),
         .line_pend(line_pend),
         .line_we(line_we),
         .line_addr(line_addr),
         .line_wdata(line_wdata),
-        .fpga_stage_line_rdata(line_rdata),
-        .fpga_stage_line_done(line_done),
+        .mister_mem_line_rdata(line_rdata),
+        .mister_mem_line_done(line_done),
         .x_avail(held),
         .x_addr(held_addr),
         .x_data(held_data),
-        .fpga_stage_x_take(x_take),
-        .xr_pend(1'b0),
-        .xr_addr('0),
-        .fpga_stage_rd_pend(rd_pend),
-        .fpga_stage_rd_addr(rd_addr),
-        .rword(rword),
-        .rvalid(rvalid),
-        .fpga_stage_w_avail(w_avail),
-        .fpga_stage_w_addr(w_addr),
-        .fpga_stage_w_data(w_data),
-        .fpga_stage_w_mask(w_mask),
-        .w_take(w_take),
-        .fpga_stage_line_pend(sd_line_pend),
-        .fpga_stage_line_we(sd_line_we),
-        .fpga_stage_line_addr(sd_line_addr),
-        .fpga_stage_line_wdata(sd_line_wdata),
-        .line_rdata(sd_line_rdata),
-        .line_done(sd_line_done)
-    );
-
-    /* A W9825G6KH or its like: 32 MB, no extended mode register, and no
-     * self refresh, since CKE is tied high. */
-    logic dram_cke;
-    logic [1:0] dram_dqm;
-    logic sdram_ready;
-    fpga_sdram #(
-        .CLK_KHZ(50400),
-        .COL_W(9),
-        .EMRS(1'b0),
-        .SELF_REFRESH(1'b0),
-        .CLOSE_IDLE_ROWS(1'b1)
-    ) sdram (
-        .clk(clk_sys),
-        .pll_locked(locked_s2),
-        .rd_pend(rd_pend),
-        .rd_addr(rd_addr),
-        .fpga_sdram_rword(rword),
-        .fpga_sdram_rvalid(rvalid),
-        .w_avail(w_avail),
-        .w_addr(w_addr),
-        .w_data(w_data),
-        .w_mask(w_mask),
-        .fpga_sdram_wtake(w_take),
-        .line_pend(sd_line_pend),
-        .line_we(sd_line_we),
-        .line_addr(sd_line_addr),
-        .line_wdata(sd_line_wdata),
-        .fpga_sdram_line_rdata(sd_line_rdata),
-        .fpga_sdram_line_done(sd_line_done),
-        .fpga_sdram_ready(sdram_ready),
-        .dram_cke(dram_cke),
-        .dram_a(dram_a),
-        .dram_ba(dram_ba),
-        .dram_dqm(dram_dqm),
-        .dram_ras_n(dram_ras_n),
-        .dram_cas_n(dram_cas_n),
-        .dram_we_n(dram_we_n),
-        .dram_dq_out(dram_dq_out),
-        .dram_dq_oe(dram_dq_oe),
-        .dram_dq_in(dram_dq_in)
+        .mister_mem_x_take(x_take),
+        .mister_mem_req(mem_req),
+        .mister_mem_we(mem_we),
+        .mister_mem_addr(mem_addr),
+        .mister_mem_beats(mem_beats),
+        .mister_mem_be(mem_be),
+        .mister_mem_wdata(mem_wdata),
+        .ddr_take(mem_take),
+        .ddr_rvalid(mem_rvalid),
+        .ddr_rlast(mem_rlast),
+        .ddr_rdata(mem_rdata)
     );
 
     /* The first RTC Main sends, held. hps_io's toggle powers up low. */
@@ -464,8 +391,8 @@ module mister_core
     /* The host window, sw/bridge.h, decoded by addr[18:16]. A read of a
      * register is registered on its strobe, into host_rdata, one of the
      * SD buffer is the buffer's own registered read, which holds until
-     * the next strobe, and one of the DDR3's windows is mister_ddr's;
-     * host_word is what the soft CPU reads. Only window 6 stalls. */
+     * the next strobe, and one of window 6 is mister_ddr's; host_word is
+     * what the soft CPU reads. Only window 6 stalls. */
     logic [27:0] host_addr;
     logic host_stb, host_we, host_stall;
     logic [3:0] host_wstrb;
@@ -616,8 +543,8 @@ module mister_core
     always_comb mister_core_sd_buff_din = sd_half ? sd_q_hi : sd_q_lo;
 
     /* Window 5 is the savestates (README.md's Savestates): the OSD's
-     * requests, the DDR3's four slots, which mister_ddr moves a word at a
-     * time, and the OSD's popups.
+     * requests and its popups. The firmware reaches the slots themselves
+     * in the DDR3 through the staging store.
      *
      * The OSD's Save state and Load state are R entries, status[3] and
      * status[4], which Main raises and drops again at its next command, a
@@ -625,10 +552,9 @@ module mister_core
      * with the slot the OSD's Savestate Slot, status[2:1], picks then,
      * until the firmware clears it. A Load ROM, whose start has Main fill
      * the slots afresh, drops what is latched. */
-    logic ss_sel, ss_stb, dc_stb;
+    logic ss_sel, dc_stb;
     always_comb begin
         ss_sel = host_stb && host_addr[18:16] == 3'd5;
-        ss_stb = ss_sel && host_addr[4:2] >= 3'd1 && host_addr[4:2] <= 3'd4;
         /* Window 6 is the debug console's block in the DDR3, mister_ddr's
          * aperture. */
         dc_stb = host_stb && host_addr[18:16] == 3'd6;
@@ -671,15 +597,27 @@ module mister_core
 
     mister_ddr ddr (
         .clk(clk_sys),
+        .sys_reset(sys_reset),
+        .mem_req(mem_req),
+        .mem_we(mem_we),
+        .mem_addr(mem_addr),
+        .mem_beats(mem_beats),
+        .mem_be(mem_be),
+        .mem_wdata(mem_wdata),
+        .mister_ddr_mem_take(mem_take),
+        .mister_ddr_mem_rvalid(mem_rvalid),
+        .mister_ddr_mem_rlast(mem_rlast),
+        .mister_ddr_mem_rdata(mem_rdata),
         .host_addr(host_addr[15:0]),
         .host_we(host_we),
         .host_wdata(host_wdata),
         .host_wstrb(host_wstrb),
-        .ss_stb(ss_stb),
         .dc_stb(dc_stb),
         .mister_ddr_stall(host_stall),
         .mister_ddr_rdata(ddr_rdata),
+        .mister_ddr_idle(ddr_idle),
         .mister_ddr_addr(mister_core_ddr_addr),
+        .mister_ddr_burstcnt(mister_core_ddr_burstcnt),
         .mister_ddr_din(mister_core_ddr_din),
         .mister_ddr_be(mister_core_ddr_be),
         .mister_ddr_rd(mister_core_ddr_rd),
@@ -696,7 +634,7 @@ module mister_core
     always_ff @(posedge clk_sys)
         if (host_stb)
             host_src <= sd_buf_sel && !host_we ? 2'd1
-                : ss_stb || dc_stb ? 2'd2 : 2'd0;
+                : dc_stb ? 2'd2 : 2'd0;
     always_comb
         case (host_src)
             2'd1: host_word = {sd_q_hi, sd_q_lo};
@@ -745,7 +683,7 @@ module mister_core
                         3'd4: host_rdata <= {30'd0, sd_dropped, sd_busy};
                         default: host_rdata <= '0;
                     endcase
-                /* SS_REQ; mister_ddr has the slots' registers. */
+                /* SS_REQ. */
                 3'd5: host_rdata <= host_addr[4:2] == 3'd0
                     ? {24'd0, ss_load_slot, ss_save_slot, 2'd0, ss_load,
                         ss_save}
@@ -840,14 +778,13 @@ module mister_core
         end
 
     /* The 6502's own UART and the soft CPU's debug line have no pins
-     * yet, and a standard SDRAM has no CKE or DQM pins to drive. */
+     * yet. */
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_mister_core;
     always_comb unused_mister_core = ^{tx_data, tx_valid, rv_tx_data,
         rv_tx_valid, rv_halted, rx_taken, rv_exit_code, scanline,
-        stage_rvalid, dram_cke, dram_dqm, sdram_ready, host_addr[27:19],
-        host_addr[1:0], ioctl_index[15:8],
-        mouse_q[7:6], mouse_q[3], mouse_ext_q[15:13]};
+        host_addr[27:19], host_addr[1:0], ioctl_index[15:8], mouse_q[7:6],
+        mouse_q[3], mouse_ext_q[15:13]};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

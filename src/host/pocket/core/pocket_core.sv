@@ -253,8 +253,6 @@ module pocket_core
     fpga_sdram #(
         .CLK_KHZ(50400),
         .COL_W(10),
-        .EMRS(1'b1),
-        .SELF_REFRESH(1'b1),
         .CLOSE_IDLE_ROWS(1'b1)
     ) sdram (
         .clk(clk_sys),

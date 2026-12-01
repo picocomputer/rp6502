@@ -128,11 +128,11 @@ slots, bound to no file until the firmware opens one with Open File;
 `.sav`, and `SLOT_DEBUG`, which only the debug link's file monitor
 uses. A Slot Read fills the slot's window, `SLOT_WIN(slot)`.
 
-The controller, `src/host/fpga/core/fpga_sdram.sv`, which the MiSTer
-shares, decodes the SDRAM as 4 banks × 8192 rows × 1024 columns
-× 16 bits (its `COL_W` of 10), so a row is **2 KB**. The datasheet
-requires 8192 auto refreshes every 64 ms, one every 7.8 µs, and
-`REFRESH_EVERY` is 390 clocks at 50.4 MHz, which is 7.74 µs.
+The controller, `src/host/fpga/core/fpga_sdram.sv`, decodes the SDRAM
+as 4 banks × 8192 rows × 1024 columns × 16 bits (its `COL_W` of 10), so
+a row is **2 KB**. The datasheet requires 8192 auto refreshes every
+64 ms, one every 7.8 µs, and `REFRESH_EVERY` is 390 clocks at 50.4 MHz,
+which is 7.74 µs.
 
 The SDRAM's AC timings, from the `-6` mobile datasheet, at 50.4 MHz
 where a clock is 19.841 ns:

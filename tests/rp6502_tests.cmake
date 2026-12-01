@@ -228,10 +228,10 @@ function(rp6502_add_test name)
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_src})
         set(_cases)
-        file(STRINGS ${_src} _decls REGEX "^UTEST\\(")
+        file(STRINGS ${_src} _decls REGEX "^UTEST(_F)?\\(")
         foreach(_decl IN LISTS _decls)
-            string(REGEX REPLACE "^UTEST\\( *([A-Za-z0-9_]+) *, *([A-Za-z0-9_]+).*"
-                "\\1.\\2" _case "${_decl}")
+            string(REGEX REPLACE "^UTEST(_F)?\\( *([A-Za-z0-9_]+) *, *([A-Za-z0-9_]+).*"
+                "\\2.\\3" _case "${_decl}")
             list(APPEND _cases ${_case})
         endforeach()
         if(NOT _cases)

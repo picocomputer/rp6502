@@ -15,21 +15,36 @@
 # value in a register, and the firmware compares it with its own before
 # it uses any other register.
 #
-# SS_BASE and SS_SLOT are the savestates' four slots in the DDR3, which
-# CONF_STR gives Main as SS<base>:<size> (SS_CONF) and Main mirrors to
-# their files: slot n, of SS_SLOT bytes, at SS_BASE + n * SS_SLOT.
-# The firmware's savestate, with the slot's 8-byte header, must fit in
-# one, which its save checks.
+# The DDR3's map. Main and the cores share the DDR3 from 0x20000000 to
+# DDR_END, the part of its 1 GB that Linux leaves them, and the wiki
+# recommends a core keep to the part from DDR_BASE, clear of the scaler's
+# buffers and Main's frame buffer below it. Everything of the core's is
+# there, in four regions, DDR_MAP, each on 4 KB boundaries, which Main's
+# maps of /dev/mem need, and no two sharing a byte:
 #
-# DCON_BASE and DCON_MAX are the debug console's place in the DDR3, which
-# the soft CPU reaches through the host window's window 6 (sw/bridge.h),
-# DCON_MAX bytes from DCON_BASE, and src/core/dcon_remote.py maps on
-# MiSTer's Linux: the block of src/core/com/dcon.h, at its start, in a
-# firmware built with RP6502_CONSOLE_DEBUG. It is clear of the savestate
-# slots, which Main zeroes at each Load ROM, and of what Linux and Main
-# use, so it is kept through a reload of the core, and a tool that asks
-# for pacing and reloads the core captures its start. mister_core reaches
-# no DDR3 but the slots and this.
+# - The soft CPU's block, MEM_BLOCK bytes at MEM_BASE: its memory, mmio.h's
+#   MEM_MAX bytes, the cache's window, at the start, where boot.rom goes,
+#   and past it the savestate blob of sw/bridge.h. Only the core writes it,
+#   so the cache never holds a line the ARM has changed.
+# - The savestates' four slots, SS_SLOT bytes each at SS_BASE, which
+#   CONF_STR gives Main as SS<base>:<size> (SS_CONF) and Main mirrors to
+#   their files: slot n at SS_BASE + n * SS_SLOT. Main zeroes them and
+#   fills them from the files at each Load ROM. The firmware's savestate,
+#   with the slot's 8-byte header, must fit in one, which its save checks.
+# - The debug console's block, DCON_MAX bytes at DCON_BASE, aligned to its
+#   size, which the soft CPU reaches through the host window's window 6
+#   (sw/bridge.h) and src/core/dcon_remote.py maps on MiSTer's Linux: the
+#   block of src/core/com/dcon.h, at its start, in a firmware built with
+#   RP6502_CONSOLE_DEBUG. No Load ROM touches it, so it is kept through a
+#   reload of the core, and a tool that asks for pacing and reloads the
+#   core captures its start.
+# - The ROM slot, SLOT_MAX bytes at SLOT_BASE, the top of the shared part,
+#   where a Load ROM's file goes: CONF_STR's FS1 entry gives Main its
+#   address, SLOT_CONF. hps_io gives the core a file's size in
+#   ioctl_addr's IOCTL_ADDR_BITS, so SLOT_MAX is one more than the most it
+#   can report. Main copies a file into the DDR3 itself only when it ends
+#   at or below DDR_END, and sends any other through hps_io, so a file
+#   too large for the slot never reaches the regions below it.
 #
 # TZ_CONF is the OSD's time zone, CONF_STR entries on the Settings page,
 # P1, from core/def/tz.def: a Region, O at TZ_REGION_BITS, whose first
@@ -75,18 +90,50 @@ import build
 fpga = build.load_module(build.ROOT / "src/host/fpga/gen/version.py",
                          "fpga_version")
 
-HOST_VERSION = 7
+HOST_VERSION = 8
 REG_VERSION = fpga.reg_version(fpga.MISTER, HOST_VERSION)
-SS_BASE = 0x3E000000
+DDR_BASE = 0x30000000
+DDR_END = 0x40000000
+MEM_BASE = 0x30000000
+MEM_BLOCK = 0x00200000
+SS_BASE = 0x30200000
 SS_SLOT = 0x80000
+SS_SLOTS = 4
 SS_CONF = f"SS{SS_BASE:08X}:{SS_SLOT:X}"
-DCON_BASE = 0x3F000000
+DCON_BASE = 0x30400000
 DCON_MAX = 0x10000
-if not (DCON_BASE >= SS_BASE + 4 * SS_SLOT and DCON_BASE % DCON_MAX == 0
-        and DCON_BASE + DCON_MAX <= 0x40000000):
-    raise SystemExit("version.py: the debug console's place in the DDR3 "
-                     "must be aligned to its size, past the savestate "
-                     "slots and in the DDR3's 1 GB")
+SLOT_BASE = 0x38000000
+SLOT_MAX = 0x08000000
+IOCTL_ADDR_BITS = 27
+SLOT_CONF = f"{SLOT_BASE:08X}"
+DDR_MAP = [("the soft CPU's block", MEM_BASE, MEM_BLOCK),
+           ("the savestate slots", SS_BASE, SS_SLOTS * SS_SLOT),
+           ("the debug console's block", DCON_BASE, DCON_MAX),
+           ("the ROM slot", SLOT_BASE, SLOT_MAX)]
+
+
+def ddr_map_fits():
+    for name, base, size in DDR_MAP:
+        if base % 0x1000 or size % 0x1000:
+            raise SystemExit(f"version.py: {name} is not on 4 KB "
+                             f"boundaries")
+        if base < DDR_BASE or base + size > DDR_END:
+            raise SystemExit(f"version.py: {name} is not in the DDR3 from "
+                             f"{DDR_BASE:#010x} to {DDR_END:#010x}")
+    at = sorted(DDR_MAP, key=lambda r: r[1])
+    for (lo, lo_at, lo_size), (hi, hi_at, _) in zip(at, at[1:]):
+        if lo_at + lo_size > hi_at:
+            raise SystemExit(f"version.py: {lo} runs into {hi}")
+    if DCON_BASE % DCON_MAX:
+        raise SystemExit("version.py: the debug console's block is not "
+                         "aligned to its size")
+    if SLOT_MAX != 1 << IOCTL_ADDR_BITS or SLOT_BASE + SLOT_MAX != DDR_END:
+        raise SystemExit(f"version.py: the ROM slot is not the "
+                         f"{1 << IOCTL_ADDR_BITS:#x} bytes below "
+                         f"{DDR_END:#010x}, the sizes ioctl_addr reports")
+
+
+ddr_map_fits()
 
 TZ_DEF = "src/core/def/tz.def"
 TZ_PAGE = "P1"
@@ -232,10 +279,15 @@ def emit_h(path):
     with build.open_text(path) as f:
         f.write(f"/* {NOTE.strip()} */\n")
         f.write(f"#define MISTER_REG_VERSION {REG_VERSION:#x}\n")
+        f.write(f"#define MISTER_DDR_BASE {DDR_BASE:#x}u\n")
+        f.write(f"#define MISTER_DDR_END {DDR_END:#x}u\n")
+        f.write(f"#define MISTER_MEM_BASE {MEM_BASE:#x}u\n")
         f.write(f"#define MISTER_SS_BASE {SS_BASE:#x}u\n")
         f.write(f"#define MISTER_SS_SLOT {SS_SLOT:#x}u\n")
         f.write(f"#define MISTER_DCON_BASE {DCON_BASE:#x}u\n")
         f.write(f"#define MISTER_DCON_MAX {DCON_MAX:#x}u\n")
+        f.write(f"#define MISTER_SLOT_BASE {SLOT_BASE:#x}u\n")
+        f.write(f"#define MISTER_SLOT_MAX {SLOT_MAX:#x}u\n")
         for name, bits in (("REGION", TZ_REGION_BITS), ("CITY", TZ_CITY_BITS)):
             f.write(f"#define MISTER_TZ_{name}_SHIFT {bits[1]}\n")
             f.write(f"#define MISTER_TZ_{name}_MASK "
@@ -250,16 +302,16 @@ def emit_h(path):
 def emit_sv(path):
     with build.open_text(path) as f:
         f.write(f"// {NOTE}")
-        # RP6502.sv, which is never verilated, is SS_CONF's, TZ_CONF's
-        # and CREDITS_CONF's only user.
+        # RP6502.sv, which is never verilated, is SS_CONF's, SLOT_CONF's,
+        # TZ_CONF's and CREDITS_CONF's only user.
         f.write("package mister_version_pkg;\n")
         f.write("/* verilator lint_off UNUSEDPARAM */\n")
         f.write(f"localparam logic [31:0] REG_VERSION = 32'd{REG_VERSION};\n")
-        f.write(f"localparam logic [31:0] SS_BASE = 32'h{SS_BASE:08X};\n")
-        f.write(f"localparam logic [31:0] SS_SLOT = 32'h{SS_SLOT:08X};\n")
+        f.write(f"localparam logic [31:0] MEM_BASE = 32'h{MEM_BASE:08X};\n")
         f.write(f"localparam logic [31:0] DCON_BASE = 32'h{DCON_BASE:08X};\n")
         f.write(f"localparam logic [31:0] DCON_MAX = 32'h{DCON_MAX:08X};\n")
         f.write(f"localparam SS_CONF = \"{SS_CONF}\";\n")
+        f.write(f"localparam SLOT_CONF = \"{SLOT_CONF}\";\n")
         # A literal a value, as CONF_STRs are written, so no one string
         # nears what a Verilog tool need hold.
         parts = []

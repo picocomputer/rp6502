@@ -22,6 +22,10 @@ module emu
     assign ADC_BUS = 'Z;
     assign USER_OUT = '1;
     assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
+    /* Everything of the core's is in the DDR3, so an SDRAM board, when
+     * there is one, is left alone. */
+    assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML,
+        SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
 
     assign VGA_SL = '0;
     assign VGA_F1 = 1'b0;
@@ -53,29 +57,31 @@ module emu
      * change. It has no UART field, so the OSD has no UART mode and Main
      * leaves the console's serial line to MiSTer's Linux, which has it as
      * /dev/ttyS1. FS1 is Load ROM, a file at ioctl index 1 with its save,
-     * S, mounted on SD slot 0. Status bits 2:1 are the Savestate Slot, and
-     * 3 and 4 Save state and Load state, which Main pulses and mister_core
-     * latches; d0 greys both until status_menumask bit 0, a Load ROM has
-     * come. I is the popups the firmware raises through info. Status bit
-     * 0 is the OSD's reset, and Main raises it while it loads a core's
-     * boot ROMs. P1 is the Settings page, whose entries, at status bits
-     * 15:5, the firmware follows as they change: the Keyboard at 7:5, the
-     * Pocket's list, and the time zone, TZ_CONF from mister_version_pkg,
-     * a Region at 10:8 and a City at 15:11 for each region of
-     * core/def/tz.def but Etc/UTC, which Main shows by status_menumask
-     * bit n for region n, as the firmware sets it from the Region. Each
-     * list has its default first, so a status of 0 is US and Etc/UTC.
-     * Main keeps them with the core's settings. P2 and on are the
+     * S, mounted on SD slot 0, which Main copies into the DDR3 itself at
+     * the ROM slot, SLOT_CONF from mister_version_pkg, and tells the core
+     * only its size, up to 128 MB less a byte. Status bits 2:1 are the
+     * Savestate Slot, and 3 and 4 Save state and Load state, which Main
+     * pulses and mister_core latches; d0 greys both until status_menumask
+     * bit 0, a Load ROM has come. I is the popups the firmware raises
+     * through info. Status bit 0 is the OSD's reset, and Main raises it
+     * while it loads a core's boot ROMs. P1 is the Settings page, whose
+     * entries, at status bits 15:5, the firmware follows as they change:
+     * the Keyboard at 7:5, the Pocket's list, and the time zone, TZ_CONF
+     * from mister_version_pkg, a Region at 10:8 and a City at 15:11 for
+     * each region of core/def/tz.def but Etc/UTC, which Main shows by
+     * status_menumask bit n for region n, as the firmware sets it from the
+     * Region. Each list has its default first, so a status of 0 is US and
+     * Etc/UTC. Main keeps them with the core's settings. P2 and on are the
      * credits, CREDITS_CONF from mister_version_pkg, pages of text lines
-     * made from credits.txt. J names the joysticks' buttons from bit 4,
-     * the RIA's gamepad less C, Z and Home, by the names Main maps a
-     * controller's by, the SNES's positions (joymapping.cpp,
-     * map_joystick). It is J and not J1, which would
-     * give the keyboard to joystick 0 (user_io.cpp, joy_force). */
+     * made from credits.txt. J names the joysticks' buttons from bit 4, the
+     * RIA's gamepad less C, Z and Home, by the names Main maps a
+     * controller's by, the SNES's positions (joymapping.cpp, map_joystick).
+     * It is J and not J1, which would give the keyboard to joystick 0
+     * (user_io.cpp, joy_force). */
     `include "build_id.v"
     localparam CONF_STR = {
         "RP6502;", mister_version_pkg::SS_CONF, ";",
-        "FS1,RP*,Load ROM;",
+        "FS1,RP*,Load ROM,", mister_version_pkg::SLOT_CONF, ";",
         "-;",
         "O[2:1],Savestate Slot,1,2,3,4;",
         "d0R[3],Save state;",
@@ -193,47 +199,10 @@ module emu
     wire reset = RESET | status[0] | buttons[1];
     assign LED_USER = ioctl_download;
 
-    /* The SDRAM board: CKE tied high, one chip select, and DQMH and DQML
-     * following A12 and A11, which fpga_sdram drives with the mask. */
-    wire [15:0] dram_dq_out;
-    wire dram_dq_oe;
-    assign SDRAM_DQ = dram_dq_oe ? dram_dq_out : 16'hZZZZ;
-    assign SDRAM_CKE = 1'b1;
-    assign SDRAM_nCS = 1'b0;
-    assign {SDRAM_DQMH, SDRAM_DQML} = SDRAM_A[12:11];
-
-    /* SDRAM_CLK is clk_sys inverted, from a DDR output register in the
-     * pin's I/O cell, as Menu_MiSTer's sdram.sv makes it: the chip takes
-     * on the falling edge of clk_sys what fpga_sdram drove on the rising
-     * one, and fpga_sdram takes the chip's data on the next falling edge.
-     * RP6502.sdc declares it. */
-    altddio_out #(
-        .extend_oe_disable("OFF"),
-        .intended_device_family("Cyclone V"),
-        .invert_output("OFF"),
-        .lpm_hint("UNUSED"),
-        .lpm_type("altddio_out"),
-        .oe_reg("UNREGISTERED"),
-        .power_up_high("OFF"),
-        .width(1)
-    ) sdram_clk (
-        .datain_h(1'b0),
-        .datain_l(1'b1),
-        .outclock(clk_sys),
-        .dataout(SDRAM_CLK),
-        .aclr(1'b0),
-        .aset(1'b0),
-        .oe(1'b1),
-        .outclocken(1'b1),
-        .sclr(1'b0),
-        .sset(1'b0)
-    );
-
-    /* The DDR3's port, the savestates' and the debug console's, runs on
-     * clk_sys, one 64-bit word at a time, with mister_core's byte
-     * enables. */
+    /* The DDR3's port runs on clk_sys, with mister_core's bursts and
+     * byte enables. RESET holds it, as sysmem's f2sdram_safe_terminator
+     * holds it, so mister_core has RESET as it comes. */
     assign DDRAM_CLK = clk_sys;
-    assign DDRAM_BURSTCNT = 8'd1;
 
     /* The console's serial line to the HPS, 115200 8N1 with no flow
      * control. RTS and DTR are active low, so 0 says the core is always
@@ -284,7 +253,9 @@ module emu
         .mister_core_menumask(menumask),
         .mister_core_info_req(info_req),
         .mister_core_info(info),
+        .sys_reset(RESET),
         .mister_core_ddr_addr(DDRAM_ADDR),
+        .mister_core_ddr_burstcnt(DDRAM_BURSTCNT),
         .mister_core_ddr_din(DDRAM_DIN),
         .mister_core_ddr_be(DDRAM_BE),
         .mister_core_ddr_rd(DDRAM_RD),
@@ -294,14 +265,6 @@ module emu
         .ddr_dout_ready(DDRAM_DOUT_READY),
         .uart_rxd(UART_RXD),
         .mister_core_uart_txd(UART_TXD),
-        .dram_a(SDRAM_A),
-        .dram_ba(SDRAM_BA),
-        .dram_ras_n(SDRAM_nRAS),
-        .dram_cas_n(SDRAM_nCAS),
-        .dram_we_n(SDRAM_nWE),
-        .dram_dq_out(dram_dq_out),
-        .dram_dq_oe(dram_dq_oe),
-        .dram_dq_in(SDRAM_DQ),
         .mister_core_ce(CE_PIXEL),
         .mister_core_r(VGA_R),
         .mister_core_g(VGA_G),

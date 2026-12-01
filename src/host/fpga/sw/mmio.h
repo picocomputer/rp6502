@@ -45,12 +45,14 @@
 
 #define SRAM ((volatile uint8_t *)(uintptr_t)0x10000000u)
 #define XRAM_WIN ((volatile uint8_t *)(uintptr_t)0x30000000u)
-/* The staging store, the host's memory (the Pocket's SDRAM) at its
- * bridge addresses, past the cache. It reads and writes as memory does,
- * a byte, a half or a word. The hardware keeps the last 16-byte line it
- * fetched, so a word read costs what a byte read does, and a write drops
- * that line. The cache holds only the memory this firmware runs in, so
- * everything else in the store is reached here. */
+/* The staging store, the host's memory (the Pocket's SDRAM, the MiSTer's
+ * DDR3) at its bridge addresses, past the cache. It reads and writes as
+ * memory does, a byte, a half or a word, and a read after a write is
+ * given its bytes. The hardware keeps the last 16-byte line it fetched,
+ * so a word read costs what a byte read does, and lets the line go
+ * wherever the host's memory may have changed under it. The cache holds
+ * only the memory this firmware runs in, so everything else in the store
+ * is reached here. */
 #define STAGE ((volatile const uint8_t *)(uintptr_t)0x60000000u)
 
 /* The soft CPU's memory, which it sees at address 0 and every host keeps

@@ -15,6 +15,11 @@
 # i_delay[9]~DUPLICATE alone. Such a finding is counted by its folded
 # first node. A Structure finding has no first node and is counted by
 # the folded set of all its nodes.
+#
+# A baseline line "exempt RULE NODE" leaves out of RULE's count every
+# finding with a node that is NODE or one of its bits, NODE[n]. It is for
+# a crossing the report lists in some fits and not in others, from a
+# signal held constant, so that the count does not move between fits.
 
 import re
 import sys
@@ -46,7 +51,7 @@ def fold(node: str) -> str:
     return node.replace("~DUPLICATE", "")
 
 
-def parse_findings(text: str) -> dict[str, int]:
+def parse_findings(text: str) -> dict[str, set[frozenset[str]]]:
     findings: dict[str, set[frozenset[str]]] = defaultdict(set)
     rule = None
     head = None
@@ -75,17 +80,28 @@ def parse_findings(text: str) -> dict[str, int]:
         close()
         rule, names = None, None
     close()
-    return {r: len(s) for r, s in findings.items() if r not in IGNORED}
+    return {r: s for r, s in findings.items() if r not in IGNORED}
 
 
-def parse_baseline(text: str) -> dict[str, int]:
+def parse_baseline(text: str) -> tuple[dict[str, int], dict[str, list[str]]]:
     allowed: dict[str, int] = {}
+    exempt: dict[str, list[str]] = defaultdict(list)
     for line in text.splitlines():
         line = line.split("#", 1)[0].strip()
-        if line:
-            rule, count = line.split()
+        if not line:
+            continue
+        words = line.split()
+        if words[0] == "exempt" and len(words) == 3:
+            exempt[words[1]].append(words[2])
+        else:
+            rule, count = words
             allowed[rule] = int(count)
-    return allowed
+    return allowed, exempt
+
+
+def exempted(nodes: frozenset[str], names: list[str]) -> bool:
+    return any(n == name or n.startswith(name + "[")
+               for n in nodes for name in names)
 
 
 def main() -> int:
@@ -105,9 +121,11 @@ def main() -> int:
         return 1
 
     structures = parse_summary(text)
-    named = parse_findings(text)
+    allowed, exempt = (parse_baseline(baseline.read_text())
+                       if baseline.exists() else ({}, {}))
+    named = {r: len([f for f in s if not exempted(f, exempt.get(r, []))])
+             for r, s in parse_findings(text).items()}
     found = {r: named.get(r, n) for r, n in structures.items()}
-    allowed = parse_baseline(baseline.read_text()) if baseline.exists() else {}
 
     grew = [(r, n, allowed.get(r, 0)) for r, n in sorted(found.items())
             if n > allowed.get(r, 0)]
