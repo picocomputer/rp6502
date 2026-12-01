@@ -349,7 +349,7 @@ mut_budget_t mut_measure(const char *name)
 {
     budget_t b;
     measure_frame(&b);
-    printf("  %-18s worst %4ld of %ld (%2ld%%) on line %3d (%d line%s)"
+    printf("  %-18s worst %4ld of %ld (%2ld%%) on line %3d (%ld line%s)"
            "  =  planes %4ld, sprites %4ld, concurrent"
            "   |  against the deadline %4ld/%ld = %3ld%%%s\n",
            name, b.worst, LINE_CLOCKS * b.lines_at_worst,

@@ -31,7 +31,7 @@
 #       synchronizer: settle_t, go_t, ret_t, ask_t, got_t, save_ans_t or
 #       load_ans_t. The toggles and blob_seen are single bits that land on
 #       the first flop of a synchronizer, a flop whose name ends in _s1.
-D101 722
+D101 717
 #
 # D102  Each finding is a multi-bit crossing that is synchronized but
 #       may land misaligned:
