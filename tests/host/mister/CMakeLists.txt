@@ -1,3 +1,15 @@
+# The MiSTer's firmware C on the host: the sokol tree's.
+if(RP6502_TEST_TREE STREQUAL "sokol")
+    # sw/hps.c into the real HID drivers, as tests/host/pocket's apf test
+    # has apf.c, with the MiSTer's machine.h.
+    include(${RP6502_ROOT}/tests/host/fpga/hid.cmake)
+    rp6502_fpga_hid_test(hps
+        SOURCES test_hps.c ${RP6502_SRC}/core/hid/ps2.c
+        HOST mister)
+    return()
+endif()
+
+# The rest is the rtl tree's: the MiSTer's core and its parts.
 set(MISTER_TB ${CMAKE_CURRENT_LIST_DIR})
 
 rp6502_add_module_test(mvideo SPLIT
@@ -38,13 +50,6 @@ foreach(_mddr IN ITEMS "mddr 8" "mddr4 4" "mddr16 16")
         DEPENDS rp6502_gen_c
         TIMEOUT 120)
 endforeach()
-
-# sw/hps.c into the real HID drivers, as tests/host/pocket's apf test has
-# apf.c, with the MiSTer's machine.h.
-include(${RP6502_ROOT}/tests/host/fpga/hid.cmake)
-rp6502_fpga_hid_test(hps
-    SOURCES test_hps.c ${RP6502_SRC}/core/hid/ps2.c
-    HOST mister)
 
 # The tree's SDC files, the core's and the machine's, name only what the
 # MiSTer RTL has.

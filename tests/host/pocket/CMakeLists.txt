@@ -1,20 +1,25 @@
-# sw/apf.c into the real HID drivers, with the Pocket's machine.h.
-include(${RP6502_ROOT}/tests/host/fpga/hid.cmake)
-rp6502_fpga_hid_test(apf
-    SOURCES test_apf.c
-    HOST pocket)
+# The Pocket's firmware C on the host: the sokol tree's.
+if(RP6502_TEST_TREE STREQUAL "sokol")
+    # sw/apf.c into the real HID drivers, with the Pocket's machine.h.
+    include(${RP6502_ROOT}/tests/host/fpga/hid.cmake)
+    rp6502_fpga_hid_test(apf
+        SOURCES test_apf.c
+        HOST pocket)
 
-rp6502_add_test(pproc
-    SOURCES test_pproc.c
-        ${RP6502_SRC}/host/fpga/sw/proc.c
-        ${RP6502_SRC}/core/api/proc.c
-        ${RP6502_SRC}/core/api/arg.c
-        ${RP6502_SRC}/core/ria/regs.c
-        ${RP6502_SRC}/core/rom/nodrive.c
-        ${RP6502_SRC}/core/str/path.c
-    INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_GEN})
-add_dependencies(test_pproc rp6502_gen_c)
+    rp6502_add_test(pproc
+        SOURCES test_pproc.c
+            ${RP6502_SRC}/host/fpga/sw/proc.c
+            ${RP6502_SRC}/core/api/proc.c
+            ${RP6502_SRC}/core/api/arg.c
+            ${RP6502_SRC}/core/ria/regs.c
+            ${RP6502_SRC}/core/rom/nodrive.c
+            ${RP6502_SRC}/core/str/path.c
+        INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_GEN})
+    add_dependencies(test_pproc rp6502_gen_c)
+    return()
+endif()
 
+# The rest is the rtl tree's: the Pocket's core and its parts.
 set(POCKET_TB ${CMAKE_CURRENT_LIST_DIR})
 # Every crossing goes through the machine's synchronizer, which a module
 # test lists itself; a machine test has it with the machine's RTL.

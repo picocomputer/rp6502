@@ -179,8 +179,10 @@ builds, through a seam:
 | `via_dut.h` | `via_chips.c`, `via_rtl.cpp` | the 6522, per cycle |
 | `tests/bench/mut.h` | `mut_emu.c`, `mut_rtl.cpp` | the whole machine — boot a program, take a frame |
 
-Registrations that need a simulator, the shipped binary or the staged assets
-guard on those existing, so the same directory serves every tree.
+Each tree builds only its own tests: `tests/rtl` the ones that need a
+model, `src/host/sokol` the C and emulator tests, `src/host/libretro` the
+core's. A registration names the tree it is for (`RP6502_TEST_TREE`), so the
+same directory serves every tree.
 
 A test that renders carries its own expectation, as a CRC of the settled
 frame written into the case:

@@ -10,12 +10,6 @@ rp6502_add_module_test(pixtail
     DEPENDS rp6502_gen_assets rp6502_gen_c
     TIMEOUT 120)
 
-rp6502_add_test(font
-    SOURCES test_font.cpp
-    INCLUDES ${RP6502_GEN} ${RP6502_SRC} ${RP6502_BENCH}
-    LIBS emu_core)
-add_dependencies(test_font rp6502_gen_c)
-
 rp6502_add_machine_test(vidregs FIRMWARE
     SOURCES test_vidregs.cpp
     DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"

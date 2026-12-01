@@ -53,10 +53,11 @@ elseif(APPLE)
 else()
     set(RP6502_OSAL ${RP6502_SRC}/osal/linux)
 endif()
+# The desktop's machine in C, which test_fontstore holds the font store to.
+# Nothing else here links it, so it is built only with that test.
 include(${RP6502_SRC}/core/emu.cmake)
-# No link-time optimization here. This tree links 79 test programs, and with
-# it each link compiles the simulation again: 2,050 seconds of processor to
-# build where this takes 340, for tests that then run 2.5% faster.
+set_property(TARGET emu_core PROPERTY EXCLUDE_FROM_ALL ON)
+# Nothing here ships, so nothing here links with LTO.
 set_property(TARGET emu_core PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 include(${RP6502_SRC}/osal/posix/posix.cmake)
@@ -73,6 +74,8 @@ add_test(NAME w65c02_gen
     COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/core/wdc/cpu.py --report)
 set_tests_properties(w65c02_gen PROPERTIES LABELS "gate;rtl")
 
+# This tree builds the tests that need a model (tests/AGENTS.md).
+set(RP6502_TEST_TREE rtl)
 include(${RP6502_ROOT}/tests/rp6502_tests.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/rp6502_verilate.cmake)
 

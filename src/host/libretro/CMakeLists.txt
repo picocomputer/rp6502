@@ -131,6 +131,7 @@ rp6502_use_version_header(rp6502_libretro ${RP6502_SRC}/core/sys/version.c emu_c
 option(RP6502_TESTS "Build the test suite" ON)
 if(RP6502_TESTS)
     enable_testing()
+    set(RP6502_TEST_TREE libretro)
     include(${RP6502_ROOT}/tests/rp6502_tests.cmake)
     add_subdirectory(${RP6502_ROOT}/tests/host/libretro tests/host/libretro)
     add_subdirectory(${RP6502_ROOT}/tests/cpu tests/cpu)

@@ -2,7 +2,7 @@ set(CPU_INCLUDES ${CMAKE_CURRENT_LIST_DIR} ${RP6502_VENDOR})
 
 function(rp6502_add_cpu_test name)
     cmake_parse_arguments(P "" "" "SOURCES;DEFS" ${ARGN})
-    if(COMMAND rp6502_add_module_test)
+    if(RP6502_TEST_TREE STREQUAL "rtl")
         rp6502_add_module_test(${name}
             TOP cpu
             RTL ${RP6502_ASSETS}/cpu_rom_pkg.sv ${RP6502_SRC}/core/wdc/cpu.sv
@@ -11,7 +11,7 @@ function(rp6502_add_cpu_test name)
             DEFS ${P_DEFS}
             DEPENDS rp6502_gen_assets
             TIMEOUT 900)
-    else()
+    elseif(RP6502_TEST_TREE STREQUAL "sokol")
         rp6502_add_test(${name}
             SOURCES ${P_SOURCES} cpu_dut_chips.c chips_dut.c
             INCLUDES ${CPU_INCLUDES}
@@ -22,7 +22,7 @@ endfunction()
 
 function(rp6502_add_via_test name)
     cmake_parse_arguments(P "" "" "SOURCES;DEFS" ${ARGN})
-    if(COMMAND rp6502_add_module_test)
+    if(RP6502_TEST_TREE STREQUAL "rtl")
         rp6502_add_module_test(${name}
             TOP via
             RTL ${RP6502_SRC}/core/wdc/via.sv
@@ -30,7 +30,7 @@ function(rp6502_add_via_test name)
             INCLUDES ${CPU_INCLUDES}
             DEFS ${P_DEFS}
             TIMEOUT 300)
-    else()
+    elseif(RP6502_TEST_TREE STREQUAL "sokol")
         rp6502_add_test(${name}
             SOURCES ${P_SOURCES} via_chips.c
             INCLUDES ${CPU_INCLUDES}
@@ -80,10 +80,12 @@ else()
     message(WARNING "Klaus Dormann images absent — functional soak skipped.")
 endif()
 
-rp6502_add_test(w65c02_chips
-    SOURCES test_w65c02_chips.c lockstep_scen.c chips_dut.c
-    INCLUDES ${CPU_INCLUDES}
-    DEFS W65C02_GOLDEN="${CMAKE_CURRENT_LIST_DIR}/w65c02_golden.txt")
+if(RP6502_TEST_TREE STREQUAL "sokol")
+    rp6502_add_test(w65c02_chips
+        SOURCES test_w65c02_chips.c lockstep_scen.c chips_dut.c
+        INCLUDES ${CPU_INCLUDES}
+        DEFS W65C02_GOLDEN="${CMAKE_CURRENT_LIST_DIR}/w65c02_golden.txt")
+endif()
 
 rp6502_add_via_test(via
     SOURCES test_via.c via_scen.c

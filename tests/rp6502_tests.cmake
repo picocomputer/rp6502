@@ -1,3 +1,11 @@
+# Each tree builds only its own tests (tests/AGENTS.md): rtl the ones that
+# need a model, sokol the C and emulator tests, libretro the core's. The
+# root that includes this file says which it is.
+if(NOT RP6502_TEST_TREE MATCHES "^(rtl|sokol|libretro)$")
+    message(FATAL_ERROR "RP6502_TEST_TREE is rtl, sokol or libretro, "
+        "not '${RP6502_TEST_TREE}'")
+endif()
+
 include(${RP6502_ROOT}/submodules.cmake)
 rp6502_submodule(vendor/utest SENTINEL utest.h
     WANTS "the test harness")
