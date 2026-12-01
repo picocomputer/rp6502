@@ -136,10 +136,8 @@ Template_MiSTer, <https://github.com/MiSTer-devel/Template_MiSTer>, to
 | `README.md`, `clean.bat`, `.gitignore`, `LICENSE.GPL-3.0-or-later`, `LICENSE.GCC-exception-3.1`, `COPYING.picolibc` | the package step, from `release/branch/`, for the branch `mister` |
 | `LICENSE.BSD-3-Clause`, `LICENSE.Apache-2.0`, `LICENSE.LicenseRef-FatFs` | the package step, from the vendored sources `release/licenses.cmake` names |
 
-`RP6502.qsf` is Template.qsf with `TIMEQUEST_MULTICORNER_ANALYSIS ON`,
-and our assignments after it: synchronizer identification, no shift
-register recognition in the machine, as the Pocket builds it, and pcm's
-accumulator kept out of its DSP block. Its `LAST_QUARTUS_VERSION` stays "17.0.2
+`RP6502.qsf` is Template.qsf with `TIMEQUEST_MULTICORNER_ANALYSIS ON`
+and no assignments of our own. Its `LAST_QUARTUS_VERSION` stays "17.0.2
 Standard Edition", the line Template has, although Quartus rewrites it
 in any project it opens; the build only ever opens copies.
 

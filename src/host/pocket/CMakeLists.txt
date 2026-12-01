@@ -41,9 +41,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     endforeach()
     list(APPEND BS_LINES
         "set_global_assignment -name GENERATE_RBF_FILE ON"
-        "set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL"
-        "set_global_assignment -name SYNCHRONIZER_IDENTIFICATION \"FORCED IF ASYNCHRONOUS\""
-        )
+        "set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL")
     # The SDRAM's registers are placed in the I/O elements, so the paths to
     # and from its pins are the same on every fit.
     foreach(pin dram_a dram_ba dram_dq dram_dqm dram_cke
@@ -65,8 +63,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         # Quartus finds an `include only by a search path, never in the
         # project's files, and hazard3's sources and their overrides
         # include its headers by name. The modules are all listed.
-        "set_global_assignment -name SEARCH_PATH ${RP6502_VENDOR}/hazard3/hdl"
-        "set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF")
+        "set_global_assignment -name SEARCH_PATH ${RP6502_VENDOR}/hazard3/hdl")
     foreach(src ${RP6502_RTL_SOURCES} ${RP6502_RTL_HAZARD3}
             ${RP6502_ASSETS}/pocket_version_pkg.sv)
         if(src MATCHES "\\.sv$")
