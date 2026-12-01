@@ -1726,7 +1726,7 @@ class Emu:
 
     The emulator keeps SAVE: in the test's --save-file, save.sav. An
     emulator started while another holds it gets its own file beside it,
-    save1.sav, then save2.sav, and so on, each deleted before the emulator
+    save_1.sav, then save_2.sav, and so on, each deleted before the emulator
     starts, so SAVE: starts empty. A --save-file in <args> replaces
     either."""
 
@@ -1759,11 +1759,11 @@ class Emu:
         self._save = Emu._save_file(args)
         if self._save in Emu._held:
             # The test's .sav is held, so this emulator takes a new one
-            # beside it: save1.sav, then save2.sav, and so on, deleted first
+            # beside it: save_1.sav, then save_2.sav, and so on, deleted first
             # so SAVE: starts empty.
             Emu._beside += 1
             root, ext = os.path.splitext(self._save)
-            self._save = f"{root}{Emu._beside}{ext}"
+            self._save = f"{root}_{Emu._beside}{ext}"
             try:
                 os.remove(self._save)
             except FileNotFoundError:

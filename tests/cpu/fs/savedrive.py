@@ -245,11 +245,11 @@ def fresh_wrote(e):
 
 def test_savetwo():
     """A Python test's first emulator keeps SAVE: in the test's save.sav.
-    A second one started while the first runs gets save1.sav beside it,
+    A second one started while the first runs gets save_1.sav beside it,
     deleted first: a .sav left there that is no volume would stop its
     start. Each SAVE: starts empty."""
     save = work_dir() / "save.sav"
-    save1 = work_dir() / "save1.sav"
+    save1 = work_dir() / "save_1.sav"
     save1.write_bytes(b"high score 1000\n")
     with rp6502.Emu(rom("savefresh")) as first:
         fresh_wrote(first)

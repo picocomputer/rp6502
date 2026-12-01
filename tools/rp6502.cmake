@@ -712,7 +712,7 @@ endfunction()
   Every ROM the test runs keeps ``SAVE:`` in ``save.sav`` in the test's
   folder. It starts empty on every run and stays after the run. When a
   Python test starts an emulator while another is running, the new one
-  gets ``save1.sav``, the next ``save2.sav``, and so on, each starting
+  gets ``save_1.sav``, the next ``save_2.sav``, and so on, each starting
   empty too.
 
   Two runs of the same test never overlap; the second waits for the first.
