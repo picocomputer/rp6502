@@ -783,7 +783,8 @@ def main():
     ap.add_argument("--elf", metavar="file",
                     help="the ELF of the firmware on the RIA; enables the probe")
     ap.add_argument("--probe", metavar="serial",
-                    help="the serial number of the debug probe, when there are several")
+                    help="the serial number of the debug probe, when there are "
+                         "several; with -d probe:SERIAL, that one")
     ap.add_argument("--vga-elf", metavar="file",
                     help="the ELF of the firmware on the VGA; term and termload "
                          "then read the VGA through its probe")
@@ -805,6 +806,11 @@ def main():
                          " editkeys, pasteline and pastelines read the console"
                          " from it")
     a = ap.parse_args()
+    # The console on a probe and the tests' own use of the RIA's probe are one
+    # probe, so one named in the device names both.
+    kind, _, serial = (a.device or "").partition(":")
+    if kind == "probe" and serial and not a.probe:
+        a.probe = serial
     unknown = [t for t in a.tests if t not in TESTS]
     if unknown:
         ap.error("unknown test: " + ", ".join(unknown))

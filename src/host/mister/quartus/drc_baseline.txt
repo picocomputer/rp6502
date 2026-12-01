@@ -5,94 +5,51 @@
 # register as one node, so a number here can be lower than the structure
 # count in the report.
 #
+# The core line below makes emu:emu| ours: RP6502.sv, rtl/pll and
+# mister_core, which is the machine's wiring, mister_mem, mister_ddr, the
+# loaders, mister_uart and mister_video. The rest is sys/, the framework
+# pinned in sys.pin, which is upstream and never edited. A finding counts
+# here only when one of its nodes is ours. The gate prints the count of
+# sys/'s own findings as vendor and does not gate them, since it drifts
+# by one or two between fits of the same design. Template's own fit,
+# Template_MiSTer at the same tree built with 17.0.2, reports the same
+# sys/ findings, rule for rule.
+#
 # These are the findings of Quartus 17.0.2's fit, the Quartus the core
-# is built with. Each rule gives its count split between sys/, the framework
-# pinned in sys.pin (tree 890cc311), which is upstream and never edited,
-# and ours: RP6502.sv, rtl/pll and mister_core, which is the machine's
-# wiring, mister_mem, mister_ddr, the loaders, mister_uart and
-# mister_video. Template's own fit, Template_MiSTer at the same tree
-# built with 17.0.2, reports the same sys/ findings, rule for rule.
+# is built with.
 #
 # sys_top.sdc puts clk_sys, the HDMI PLL's clock, the audio PLL's clock,
 # FPGA_CLK1_50, FPGA_CLK2_50 and FPGA_CLK3_50 in exclusive clock groups,
 # so the timing analyzer times none of the crossings below. clk_sys
 # is outclk_0 of rtl/pll, which the report names
-# emu:emu|pll:pll|...|general[0].gpll~FRACTIONAL_PLL_O_VCOPH0. CLK_VIDEO
-# is clk_sys, so mister_video runs on sys_top's clk_vid. hps_io is on
+# emu:emu|pll:pll|...|general[0].gpll~FRACTIONAL_PLL_O_VCOPH0. hps_io is on
 # clk_sys too: it hands clk_sys to sys_top as the HPS bus's clock
 # (HPS_BUS[36]), so status, buttons, the RTC and the ioctl download reach
 # mister_core in its own clock domain, and the report finds none of them.
 # clk_a2 and clk_ph are rtl/pll's other two outputs, which the report
 # names by the same VCOPH0 and sys_top.sdc puts in clk_sys's group, so
 # the machine's paths between them are timed. Ours cross a clock only in
-# D101 and D102: RESET into run and mister_ddr's reset_1, LED_USER, and
-# AUDIO_L and AUDIO_R.
+# D101, D102 and D103: RESET into run and mister_ddr's reset_1 and
+# reset_2, LED_USER, and AUDIO_L and AUDIO_R.
+core emu:emu|
 #
-# C101  sys/ 2, ours 0. Gated clocks in sys_top.v:
-#         hdmi_tx_clk  the output of the cyclonev_clkselect hdmi_clk_sw,
-#                      which picks clk_vid or the HDMI PLL's clock; it
-#                      clocks the HDMI output registers d, de, hs, vs
-#         comb~0       pll_hdmi_adj's i_clk, ascal's i_clk passed out on
-#                      lltune[6] and ANDed with cfg_done
-#       Both are sys/'s design.
-C101 2
-#
-# C104  sys/ 3, ours 0. A clock source drives a port that is not a
-#       clock input:
-#         FPGA_CLK1_50  the HDMI PLL's reference
+# C104  A clock source drives a port that is not a clock input. Ours are
+#       two:
+#         clk_sys       through clk_vid, since CLK_VIDEO is clk_sys, into
+#                       the clkselects that make hdmi_tx_clk and
+#                       vga_tx_clk and ascal's lltune[6] into comb~0; and
+#                       into xram's ph, the
+#                       machine's register that samples clk_ph as data on
+#                       clk_a2 to tell clk_a2's two edges in a clk_sys
+#                       period apart, as the Pocket's C104 does: the phase
+#                       is the PLL's, and the path from the clk_ph net
+#                       into ph is timed as any other
 #         FPGA_CLK2_50  rtl/pll's reference, through emu's CLK_50M
-#         clk_sys       through clk_vid, the inputs of the clkselects
-#                       that make hdmi_tx_clk and vga_tx_clk, and ascal's
-#                       lltune[6] into comb~0 of C101
-#       Two name our PLL, but sys_top.v wires every port in them, and
-#       Template's fit has the same two with its PLL. clk_sys's also
-#       lists xram's ph, the machine's register that samples clk_ph as
-#       data on clk_a2 to tell clk_a2's two edges in a clk_sys period
-#       apart, as the Pocket's C104 does: the phase is the PLL's, and the
-#       path from the clk_ph net into ph is timed as any other.
-C104 3
+#       sys_top.v wires every port in both, and Template's fit has the
+#       same two with its PLL.
+C104 2
 #
-# C105  sys/ 1, ours 0. comb~0 of C101 is on local routing, not a
-#       global clock network.
-C105 1
-#
-# D101  sys/ 554, ours 33. Every finding but ours is a setting that the
-#       HPS writes into sys_top over the clk_sys bus, read in another
-#       clock domain without a synchronizer, or one of ascal's own
-#       crossings:
-#
-#         163  the audio filter and volume: acx, acy, aflt_rate,
-#              areset, vol_att, vol_boost; into clk_audio
-#          98  the frame buffer and crop: FB_*, LFB_*, hmin, hmax, vmin,
-#              vmax; into ascal's output side, on the HDMI clock
-#          96  the HDMI timing: WIDTH, HFP, HS, HBP, HEIGHT, VFP, VS,
-#              VBP; into ascal's output side
-#          80  ascal's input and output sides, i_* and o_* sizes, the
-#              end-of-frame flags and o_vss, and ascal|o_vs to old_vs1
-#              on clk_audio
-#          54  the OSD's settings, osd:hdmi_osd, into the HDMI clock
-#          45  the HDMI PLL's settings and handshake: cfg_custom_p1,
-#              cfg_custom_p2, cfg_custom_t, cfg_done, cfg_got,
-#              cfg_ready, lowlat, vrr_mode, and pll_hdmi_adj's
-#              i_vss_delay; into FPGA_CLK1_50
-#          11  shadowmask:HDMI_shadowmask's settings
-#           4  scaler_flt and scaler_out
-#           1  reset_req, from FPGA_CLK2_50 into alsa, pll_cfg_hdmi and
-#              pll_hdmi_adj
-#           1  mcp23009's flg_present, into the audio outputs
-#           1  sys_top's cfg
-#
-#       Each setting changes only when the HPS writes a new mode or the
-#       OSD changes it, and sys_top.sdc false-paths most of them by name
-#       (the timing, FB_BASE, FB_WIDTH, FB_HEIGHT, LFB_*, acx*, acy*,
-#       aflt_*, vol_att, scaler_flt, cfg, the OSD's, ascal|o_*).
-#
-#       sys/'s count drifts by one or two between fits; ours stays at 33.
-#
-#       One of the 554, reset_req's, also lists run and reset_1, ours,
-#       among its destinations, below.
-#
-#       Ours are 33:
+# D101  Bits that cross a clock without a synchronizer. Ours are 34:
 #
 #         32  mister_core_aud_l and mister_core_aud_r, AUDIO_L and
 #             AUDIO_R, registered on clk_sys whenever the machine has a
@@ -105,16 +62,31 @@ C105 1
 #             FPGA_CLK2_50 as LED_USER, which sys_top.v sends over I2C
 #             to the I/O board's LED: the LED is lit while Main loads
 #             boot.rom. A level that drives an LED
+#          1  reset_req, on FPGA_CLK2_50, into run and reset_1 among
+#             sys/'s alsa, audio_out, pll_cfg_hdmi and pll_hdmi
 #
-#       And run and reset_1, in reset_req's structure: RESET is sysmem's
-#       reset_out from reset_req, held for many clocks. RP6502.sv ORs it
-#       with status[0] and buttons[1], and mister_core registers the OR on
-#       clk_sys as run, so no glitch of the OR reaches the reset. run
-#       only clears the reset synchronizer mrst_s1 and mrst_n
-#       asynchronously, and the machine takes its reset from mrst_n,
-#       which leaves reset on a clk_sys edge two clocks after run rises.
-#       A run that goes metastable can only move the reset by a clock.
-#       mister_ddr takes RESET itself through reset_1, reset_2 and
+#       run and reset_1: RESET is sysmem's reset_out from reset_req, held
+#       for many clocks. RP6502.sv ORs it with status[0] and buttons[1],
+#       and mister_core registers the OR on clk_sys as run, so no glitch
+#       of the OR reaches the reset. run only clears the reset
+#       synchronizer mrst_s1 and mrst_n asynchronously, and the machine
+#       takes its reset from mrst_n, which leaves reset on a clk_sys edge
+#       two clocks after run rises. A run that goes metastable can only
+#       move the reset by a clock. reset_1 is the first of mister_ddr's
+#       flops of RESET, and D103 says why it is used directly.
+D101 34
+#
+# D102  Multi-bit crossings that are synchronized but may land
+#       misaligned. Ours are AUDIO_L and AUDIO_R into audio_out's cl1 and
+#       cr1, and D101 says why a misaligned sample is never taken.
+D102 2
+#
+# D103  Bits taken through a synchronizer that the rule does not accept.
+#       Ours is one structure: reset_req into mister_ddr's reset_1 and
+#       reset_2, among sys/'s alsa, pll_hdmi_adj and sysmem's own two
+#       flops of RESET for each port. The rule wants a synchronizer's
+#       first flop to feed only its second, and reset_1 also feeds
+#       ddr_hold. mister_ddr takes RESET through reset_1, reset_2 and
 #       reset_3, flops of clk_sys, and holds the DDR3's port while any is
 #       high. sysmem's f2sdram_safe_terminator takes the port on its own
 #       second flop of RESET, and a request that reaches the port after
@@ -125,68 +97,10 @@ C105 1
 #       early. That margin is why reset_1 feeds the port's issue directly.
 #       reset_3 keeps the hold a clock past the terminator's release, for
 #       the same margin on RESET's fall.
-D101 587
+D103 1
 #
-# D102  sys/ 8, ours 2. Multi-bit crossings that are synchronized
-#       but may land misaligned:
-#         FB_STRIDE to ascal|o_stride
-#         ascal|o_hsize and o_vsize to i_ohsize and i_ovsize
-#         acx to the IIR filter's out_m and out_r
-#         osd|rot to osd_de and osd_pixel
-#         osd_h and osd_w to osd_de
-#         cfg_custom_p2 to adj_data
-#       Settings, as in D101. Ours are AUDIO_L and AUDIO_R into
-#       audio_out's cl1 and cr1, and D101 says why a misaligned sample
-#       is never taken. FB_FMT to pal_req is listed in some fits and not
-#       in others. FB_FMT is a setting the core holds constant, as in
-#       D101, so it is exempt and the count does not move between fits.
-exempt D102 FB_FMT
-D102 10
-#
-# D103  sys/ 111, ours 0. Bits taken through a synchronizer that the
-#       rule does not accept:
-#          40  acx into the IIR filter
-#          33  cfg_custom_p2 and cfg_done into the HDMI PLL's adjuster
-#          18  the OSD's osd_w, osd_h, rot and info, and its hs_out,
-#              vs_out and de_out into the HDMI output registers
-#          15  FB_STRIDE and FB_EN into ascal
-#           2  ascal|o_v_poly_adaptive and o_vss
-#           2  csync_hdmi's csync_hs and csync_vs
-#           1  reset_req into alsa, sysmem and pll_hdmi_adj
-#       The OSD and csync_hdmi run on the HDMI PLL's clock, and the
-#       report takes hdmi_tx_clk, the output registers' clock, as
-#       clk_vid, an input of hdmi_clk_sw. Without direct video
-#       hdmi_clk_sw picks the HDMI PLL's clock, so the two are one
-#       clock; with it the registers take hdmi_dv_*, not the OSD. The
-#       rest are settings, as in D101. Some fits also list FB_FMT's
-#       three into ddr_svc's ack and pal_req: exempt, as in D102.
-exempt D103 FB_FMT
-D103 111
-#
-# R101  sys/ 2, ours 0. Combinational resets: ~mcp_en & ~av_dis on
-#       the aclr of vgaclk_ddr, the VGA clock's DDIO, and audio_out's
-#       reset on sigma_delta_dac sd_r.
-R101 2
-#
-# R105  sys/ 1, ours 0. reset_req, on FPGA_CLK2_50, resets ascal on
-#       clk_vid and the HDMI clock, and pll_hdmi_adj and pll_cfg_hdmi on
-#       FPGA_CLK1_50. ascal registers it in each domain (i_reset_na,
-#       o_reset_na) and pll_cfg_hdmi through altera_std_synchronizer.
-R105 1
-#
-# S102  sys/ 6, ours 0. reset_req drives the asynchronous and a
-#       synchronous port of pll_hdmi_adj's state register, six of its
-#       one-hot states.
-S102 6
-#
-# S104  sys/ 68, ours 1. A source drives a register's clock and another
-#       of its ports:
-#         41  pll_hdmi_adj's i_delay, i_line, i_linecpt, i_de2, i_vss2
-#             and i_vss_delay, on comb~0 of C101, where cfg_done
-#             gates the clock and is ANDed into lltune, the data
-#         27  the HDMI output registers d[23:0], de, hs and vs, on
-#             hdmi_tx_clk, whose select also steers their data
+# S104  A source drives a register's clock and another of its ports.
 #       Ours is xram's ph of C104: its clock, clk_a2, and its data,
 #       clk_ph, are two outputs of one PLL, which the report names by one
 #       source. The Pocket's S104 is the same register.
-S104 69
+S104 1

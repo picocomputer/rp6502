@@ -184,9 +184,13 @@ wrote for the fit, the date the OSD's V line shows.
 The gates read these, in `quartus/`:
 
 - `drc_baseline.txt`: the Design Assistant's findings the fit may
-  report, seeded from this core's own fit. `rbf` waits for it; the target
-  `bitstream/fit.stamp` runs the fit and the Design Assistant without
-  the gates, and leaves `output_files/RP6502.drc.rpt` to seed it from.
+  report, seeded from this core's own fit. Its `core emu:emu|` line
+  counts only the findings that name a node of `emu`. Those of `sys/`
+  alone move between fits of the same design, so the gate prints their
+  count as `vendor` and does not fail on them. `rbf` waits for it; the
+  target `bitstream/fit.stamp` runs the fit and the Design Assistant
+  without the gates, and leaves `output_files/RP6502.drc.rpt` to seed it
+  from.
 - `wiring_sdc_counts.txt`: the registers each collection in
   `src/core/sys/wiring.sdc` matches in the synthesis netlist, counted
   after `quartus_map` and before `quartus_fit`, so they are the same on

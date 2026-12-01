@@ -16,10 +16,14 @@
 # first node. A Structure finding has no first node and is counted by
 # the folded set of all its nodes.
 #
-# A baseline line "exempt RULE NODE" leaves out of RULE's count every
-# finding with a node that is NODE or one of its bits, NODE[n]. It is for
-# a crossing the report lists in some fits and not in others, from a
-# signal held constant, so that the count does not move between fits.
+# A baseline line "core PREFIX" names the hierarchy the project controls,
+# such as emu:emu| in a MiSTer core, whose framework around it is vendored
+# and never edited. A finding is then the core's when one of its nodes,
+# from any of its rows, starts with PREFIX, and only the core's findings
+# count against the baseline. The rest are the framework's alone; their
+# count can move between fits of the same design, so the gate prints it
+# for each rule and never fails on it. Without a core line, every finding
+# counts.
 
 import re
 import sys
@@ -51,15 +55,18 @@ def fold(node: str) -> str:
     return node.replace("~DUPLICATE", "")
 
 
-def parse_findings(text: str) -> dict[str, set[frozenset[str]]]:
-    findings: dict[str, set[frozenset[str]]] = defaultdict(set)
+# Each rule's findings, from the key a finding is counted by to the nodes
+# of every row listed under that key.
+def parse_findings(text: str) -> dict[str, dict[frozenset[str], set[str]]]:
+    findings: dict[str, dict[frozenset[str], set[str]]] = defaultdict(dict)
     rule = None
     head = None
     names: set[str] | None = None
 
     def close() -> None:
         if rule and names is not None:
-            findings[rule].add(frozenset({head} if head else names))
+            key = frozenset({head} if head else names)
+            findings[rule].setdefault(key, set()).update(names)
 
     for line in text.splitlines():
         m = RULE_ROW.match(line)
@@ -83,25 +90,23 @@ def parse_findings(text: str) -> dict[str, set[frozenset[str]]]:
     return {r: s for r, s in findings.items() if r not in IGNORED}
 
 
-def parse_baseline(text: str) -> tuple[dict[str, int], dict[str, list[str]]]:
+def parse_baseline(text: str) -> tuple[dict[str, int], str | None]:
     allowed: dict[str, int] = {}
-    exempt: dict[str, list[str]] = defaultdict(list)
+    core = None
     for line in text.splitlines():
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
-        words = line.split()
-        if words[0] == "exempt" and len(words) == 3:
-            exempt[words[1]].append(words[2])
+        key, value = line.split()
+        if key == "core":
+            core = value
         else:
-            rule, count = words
-            allowed[rule] = int(count)
-    return allowed, exempt
+            allowed[key] = int(value)
+    return allowed, core
 
 
-def exempted(nodes: frozenset[str], names: list[str]) -> bool:
-    return any(n == name or n.startswith(name + "[")
-               for n in nodes for name in names)
+def is_core(nodes: set[str], core: str | None) -> bool:
+    return core is None or any(n.startswith(core) for n in nodes)
 
 
 def main() -> int:
@@ -121,10 +126,12 @@ def main() -> int:
         return 1
 
     structures = parse_summary(text)
-    allowed, exempt = (parse_baseline(baseline.read_text())
-                       if baseline.exists() else ({}, {}))
-    named = {r: len([f for f in s if not exempted(f, exempt.get(r, []))])
-             for r, s in parse_findings(text).items()}
+    allowed, core = (parse_baseline(baseline.read_text())
+                     if baseline.exists() else ({}, None))
+    findings = parse_findings(text)
+    named = {r: sum(is_core(n, core) for n in f.values())
+             for r, f in findings.items()}
+    vendor = {r: len(f) - named[r] for r, f in findings.items()}
     found = {r: named.get(r, n) for r, n in structures.items()}
 
     grew = [(r, n, allowed.get(r, 0)) for r, n in sorted(found.items())
@@ -137,8 +144,12 @@ def main() -> int:
         was = allowed.get(rule)
         mark = "  NEW" if n > (was or 0) else ""
         print(f"  Rule {rule:<5} {n:5d}   structures {structures[rule]:5d}"
+              + (f"   vendor {vendor.get(rule, 0):5d}" if core else "")
               + (f"   baseline {was}" if was is not None else "")
               + mark)
+    if core:
+        print(f"\n  vendor: findings with no node in {core},"
+              " reported and not gated")
 
     for rule, n, was in shrank:
         print(f"drc_gate: Rule {rule} fell {was} -> {n} —"
