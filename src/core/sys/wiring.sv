@@ -160,8 +160,9 @@ module wiring
      * them with the hold in force. */
     localparam int JAM_VIA = 5, JAM_MACH = 12, JAM_BUS = 14;
     /* The jam is held this many clocks, the multicycle the timing
-     * constraints give paths into the 6502 and the VIA. It loads the
-     * same words on each, with the PHI2 enable held low. */
+     * constraints give paths into the 6502. The VIA's paths are timed in
+     * one clock. It loads the same words on each, with the PHI2 enable
+     * held low. */
     localparam int JAM_CLOCKS = 4;
     logic hold_req, regs_restore, aud_own, st_jam;
     logic held /*verilator public_flat_rd*/;

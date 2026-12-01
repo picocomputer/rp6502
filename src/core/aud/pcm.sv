@@ -317,9 +317,10 @@ module pcm
     logic signed [RSMP_DOT_W-1:0] acc, acc_a, prod;
     always_comb prod = RSMP_DOT_W'(coef_q) * RSMP_DOT_W'(hist_q);
 
-    /* The dot product, held for the blend's two multipliers, so that acc
-     * feeds only its own adder and acc_a, and the register the multipliers
-     * read has nothing else reading it, in a DSP block or out of one. */
+    /* The dot product, held for the blend's two multipliers. acc feeds
+     * only logic, its own adder, acc_a and d_q, and nothing but the
+     * multipliers reads d_q, so the fitter may pack d_q into their DSP
+     * blocks or leave it in logic without keeping a copy of either. */
     logic [RSMP_DIFF_W-1:0] d_q;
     logic signed [RSMP_DIFF_W-1:0] s_q;
     logic signed [DH_W-1:0] dh;
