@@ -12,10 +12,9 @@
  * shows.
  */
 
-#include "Vopl_sst.h"
-#include "Vopl_sst___024root.h"
+#include "Vopl.h"
+#include "Vopl___024root.h"
 
-#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdint>
@@ -68,7 +67,7 @@ static bool skipped(int skip, int a)
     }
 }
 
-static void edge(Vopl_sst *d)
+static void edge(Vopl *d)
 {
     d->clk = 1;
     d->eval();
@@ -80,9 +79,9 @@ static void edge(Vopl_sst *d)
     d->sst_we = 0;
 }
 
-static Vopl_sst *make(const char *name)
+static Vopl *make(const char *name)
 {
-    Vopl_sst *d = new Vopl_sst{name};
+    Vopl *d = new Vopl{name};
     d->clk = 0;
     d->eval();
     return d;
@@ -143,20 +142,20 @@ struct Stream
                 burst--;
         }
     }
-    void apply(Vopl_sst *d) const
+    void apply(Vopl *d) const
     {
         d->q_we = we;
         d->q_addr = addr;
         d->q_val = val;
     }
-    void drive(Vopl_sst *d)
+    void drive(Vopl *d)
     {
         next();
         apply(d);
     }
 };
 
-static void put(Vopl_sst *d, int page, int reg, int val)
+static void put(Vopl *d, int page, int reg, int val)
 {
     d->q_we = 1;
     d->q_addr = (uint16_t)(page << 8 | reg);
@@ -164,7 +163,7 @@ static void put(Vopl_sst *d, int page, int reg, int val)
     edge(d);
 }
 
-static void map(Vopl_sst *d, int page)
+static void map(Vopl *d, int page)
 {
     d->xaddr_we = 1;
     d->xaddr_wdata = (uint16_t)(page << 8);
@@ -173,7 +172,7 @@ static void map(Vopl_sst *d, int page)
 
 /* A melodic channel with feedback, vibrato and tremolo depth, and the
  * rhythm section, all through the queue. */
-static void program(Vopl_sst *d, int page)
+static void program(Vopl *d, int page)
 {
     static const int prog[][2] = {
         {0x01, 0x20}, {0x20, 0xE1}, {0x23, 0xC1}, {0x40, 0x10},
@@ -193,7 +192,7 @@ static void program(Vopl_sst *d, int page)
         put(d, page, w[0], w[1]);
 }
 
-static std::vector<uint32_t> image(Vopl_sst *d, const std::vector<int> &at)
+static std::vector<uint32_t> image(Vopl *d, const std::vector<int> &at)
 {
     std::vector<uint32_t> img;
     d->sst_own = 1;
@@ -211,7 +210,7 @@ static std::vector<uint32_t> image(Vopl_sst *d, const std::vector<int> &at)
 /* B, parked at a quiet point, takes img: random words in its memories,
  * then the image but for skip, and with cut cleared in flop word cut_at,
  * all with its clock running. */
-static void restore(Vopl_sst *d, const std::vector<uint32_t> &img, int skip,
+static void restore(Vopl *d, const std::vector<uint32_t> &img, int skip,
                     int cut_at, uint32_t cut, std::mt19937 &r)
 {
     std::vector<int> arr = arrays(), fl = flops();
@@ -247,11 +246,11 @@ enum
     RARE_TDIR,
     RARE_EGC
 };
-static uint32_t peek(Vopl_sst *d, int a)
+static uint32_t peek(Vopl *d, int a)
 {
     return image(d, std::vector<int>{a})[0];
 }
-static bool rare_held(Vopl_sst *d, int rare)
+static bool rare_held(Vopl *d, int rare)
 {
     auto *r = d->rootp;
     switch (rare)
@@ -279,7 +278,7 @@ struct Case
 /* The first sample A and B disagree on, or -1. */
 static long run_case(const Case &c, bool check_image = true)
 {
-    Vopl_sst *a = make("a"), *b = make("b");
+    Vopl *a = make("a"), *b = make("b");
     std::mt19937 rr(c.seed * 7 + 3);
     Stream sa(c.seed, 0x12), sb(c.seed + 1000, 0x34);
 
@@ -504,5 +503,3 @@ UTEST(opl_sst, every_saved_item_matters)
         ASSERT_NE(-1L, bad);
     }
 }
-
-TB_MAIN();

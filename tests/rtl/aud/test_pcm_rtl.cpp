@@ -14,6 +14,7 @@
 #include "Vtb_aud___024root.h"
 #include "verilated.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <cmath>
@@ -29,7 +30,7 @@ extern "C"
 #include "pcm_shim.h"
 }
 
-UTEST_MAIN();
+TB_MAIN();
 
 /* 50.4 MHz / 48 kHz, psg_tick's period. */
 #define F 1050

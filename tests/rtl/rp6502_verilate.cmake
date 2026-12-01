@@ -38,8 +38,9 @@ endif()
 #              [DEPENDS <target>...])
 # Sets <out> to the static library of the model of TOP built from RTL, whose
 # C++ class is PREFIX, V<TOP> unless it names another. A design is TOP, its
-# RTL, its ARGS and its INCLUDE_DIRS; one PREFIX for two designs is an
-# error.
+# RTL, its ARGS and its INCLUDE_DIRS, and each design is one model, built
+# once however many tests link it: a second PREFIX for a design is an
+# error, as is one PREFIX for two designs.
 function(rp6502_model out)
     cmake_parse_arguments(V "" "TOP;PREFIX" "RTL;ARGS;INCLUDE_DIRS;DEPENDS" ${ARGN})
     if(NOT V_PREFIX)
@@ -49,6 +50,13 @@ function(rp6502_model out)
     set(${out} ${_target} PARENT_SCOPE)
 
     set(_key "${V_TOP}|${V_RTL}|${V_ARGS}|${V_INCLUDE_DIRS}")
+    string(MD5 _design "${_key}")
+    get_property(_named GLOBAL PROPERTY RP6502_MODEL_${_design})
+    if(_named AND NOT _named STREQUAL V_PREFIX)
+        message(FATAL_ERROR
+            "${V_PREFIX} is the design ${_named} is; link ${_named}.\n"
+            "  design: ${_key}")
+    endif()
     if(TARGET ${_target})
         get_target_property(_was ${_target} RP6502_MODEL_KEY)
         if(NOT _was STREQUAL _key)
@@ -59,6 +67,8 @@ function(rp6502_model out)
         endif()
         return()
     endif()
+
+    set_property(GLOBAL PROPERTY RP6502_MODEL_${_design} ${V_PREFIX})
 
     set(_trace)
     if(RP6502_RTL_TRACE)

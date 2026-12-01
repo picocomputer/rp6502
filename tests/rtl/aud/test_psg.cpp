@@ -11,6 +11,7 @@
 #include "Vpsg___024root.h"
 
 #include "psg_shim.h"
+#include "tb_shard.h"
 #include "utest.h"
 
 extern "C"
@@ -503,6 +504,8 @@ UTEST_STATE();
 
 int main(int argc, const char *const argv[])
 {
+    if (tb_shard(argc, argv))
+        return tb_shard_run(argc, argv);
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vpsg;
     dut->clk = 0;

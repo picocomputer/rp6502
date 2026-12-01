@@ -12,10 +12,9 @@
  * an item the restore leaves out shows.
  */
 
-#include "Vtb_aud_sst.h"
-#include "Vtb_aud_sst___024root.h"
+#include "Vtb_aud.h"
+#include "Vtb_aud___024root.h"
 
-#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdint>
@@ -71,7 +70,7 @@ static bool skipped(int skip, int a)
     }
 }
 
-static void edge(Vtb_aud_sst *d)
+static void edge(Vtb_aud *d)
 {
     d->clk = 1;
     d->eval();
@@ -89,9 +88,9 @@ static void edge(Vtb_aud_sst *d)
     d->sst_we = 0;
 }
 
-static Vtb_aud_sst *make(const char *name)
+static Vtb_aud *make(const char *name)
 {
-    Vtb_aud_sst *d = new Vtb_aud_sst{name};
+    Vtb_aud *d = new Vtb_aud{name};
     d->clk = 0;
     d->eval();
     return d;
@@ -128,7 +127,7 @@ struct Stream
         staged_was = staged;
         staged = commit ? 0 : staged + (data ? 4 : byte ? 1 : 0);
     }
-    void apply(Vtb_aud_sst *d) const
+    void apply(Vtb_aud *d) const
     {
         d->in_valid = in_valid;
         d->in_sample = (uint16_t)sample;
@@ -148,7 +147,7 @@ struct Stream
     }
 };
 
-static void open_pcm(Vtb_aud_sst *d, unsigned rate, unsigned ctrl)
+static void open_pcm(Vtb_aud *d, unsigned rate, unsigned ctrl)
 {
     d->step_we = 1;
     d->wdata = (uint32_t)(((uint64_t)rate << 32) / 48000 - 1);
@@ -158,7 +157,7 @@ static void open_pcm(Vtb_aud_sst *d, unsigned rate, unsigned ctrl)
     edge(d);
 }
 
-static void run(Vtb_aud_sst *d, Stream &s, long n, bool halted = false)
+static void run(Vtb_aud *d, Stream &s, long n, bool halted = false)
 {
     for (long i = 0; i < n; i++)
     {
@@ -173,7 +172,7 @@ static void run(Vtb_aud_sst *d, Stream &s, long n, bool halted = false)
     }
 }
 
-static std::vector<uint32_t> image(Vtb_aud_sst *d, const std::vector<int> &at)
+static std::vector<uint32_t> image(Vtb_aud *d, const std::vector<int> &at)
 {
     std::vector<uint32_t> img;
     d->sst_own = 1;
@@ -189,7 +188,7 @@ static std::vector<uint32_t> image(Vtb_aud_sst *d, const std::vector<int> &at)
 }
 
 /* skip leaves an item out, and cut is cleared in flop word cut_at. */
-static void restore(Vtb_aud_sst *d, const std::vector<uint32_t> &img, int skip,
+static void restore(Vtb_aud *d, const std::vector<uint32_t> &img, int skip,
                     int cut_at, uint32_t cut, std::mt19937 &r)
 {
     std::vector<int> arr = arrays(), fl = flops();
@@ -234,7 +233,7 @@ static unsigned g_rst_pend, g_level;
 
 static long run_case(const Case &c, bool check_image = true)
 {
-    Vtb_aud_sst *a = make("a"), *b = make("b");
+    Vtb_aud *a = make("a"), *b = make("b");
     std::mt19937 rr(c.seed * 7 + 3);
     Stream sa(c.seed), sb(c.seed + 1000);
     sb.psg = 333;
@@ -309,7 +308,7 @@ static long run_case(const Case &c, bool check_image = true)
     }
 
     if (c.reopen_after)
-        for (Vtb_aud_sst *d : {a, b})
+        for (Vtb_aud *d : {a, b})
         {
             d->ctrl_we = 1;
             d->wdata = 7;
@@ -430,5 +429,3 @@ UTEST(aud_sst, every_saved_item_matters)
         ASSERT_NE(-1L, bad);
     }
 }
-
-TB_MAIN();
