@@ -84,11 +84,14 @@ set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_
 # judges every corner the fitter already optimises for.
 # --------------------------------------------------------------------------
 
-# Every register that only samples a signal from another clock domain,
-# in sys/ as in the core, is a synchronizer: the fitter places each chain
-# close together for its MTBF, spares it retiming and duplication, and the
-# timing report lists it.
-set_global_assignment -name SYNCHRONIZER_IDENTIFICATION "FORCED IF ASYNCHRONOUS"
+# Every register of the core that only samples a signal from another clock
+# domain is a synchronizer: the fitter places each chain close together
+# for its MTBF, spares it retiming and duplication, and the timing report
+# lists it. sys/ keeps the default, as Template builds it: forced there,
+# the scaler's datapath registers behind sys_top.sdc's false paths were
+# taken for synchronizers and placed for MTBF instead of speed, which
+# cost the HDMI clock its margin.
+set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION "FORCED IF ASYNCHRONOUS" -to "emu:emu"
 # The machine is built as the Pocket builds it, which turns shift
 # register recognition off for the whole project: its registers stay
 # registers, none folded into a RAM, so wiring.sdc's collections name the
