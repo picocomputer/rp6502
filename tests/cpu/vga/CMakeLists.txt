@@ -2,16 +2,19 @@ if(RP6502_TEST_TREE STREQUAL "rtl")
     rp6502_add_machine_test(modes FIRMWARE MUT SHARDS 12
         SOURCES test_modes.c
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+        DEPENDS rp6502_test_corpus
         TIMEOUT 1800)
 elseif(RP6502_TEST_TREE STREQUAL "libretro")
     rp6502_add_test(modes LIBS mut_libretro SHARDS 1
         SOURCES test_modes.c
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+        DEPENDS rp6502_test_corpus
         TIMEOUT 300)
 elseif(RP6502_TEST_TREE STREQUAL "sokol")
     rp6502_add_test(modes LIBS mut_emu SHARDS 2
         SOURCES test_modes.c
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+        DEPENDS rp6502_test_corpus
         TIMEOUT 300)
 endif()
 

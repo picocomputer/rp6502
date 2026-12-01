@@ -132,7 +132,7 @@ if(RP6502_SOFT_CPU)
             SLEEPHELD_ROM="${SLEEPHELD_ROM}" SLEEPASSET_ROM="${SLEEPASSET_ROM}"
             SW_BIN_DCON="${SW_BIN_MISTER_DCON}"
             ${RP6502_OSAL_FAT_SAVE_DEFINITIONS}
-        DEPENDS argv_roms savgrow_roms filetest_roms sleepfile_roms
-            sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
+        DEPENDS rp6502_test_corpus argv_roms savgrow_roms filetest_roms
+            sleepfile_roms sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
         TIMEOUT 1800)
 endif()

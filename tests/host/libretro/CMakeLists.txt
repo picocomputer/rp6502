@@ -27,7 +27,7 @@ rp6502_add_test(run
     DEFS ${RP6502_RETRO_DEFS} ROMS_DIR="${RP6502_TEST_CORPUS}"
         AUD_ROM_OPL="${OPL_ROM}"
         AUD_ROM_PSG="${PSG_ROM}"
-    DEPENDS rp6502_libretro aud_roms
+    DEPENDS rp6502_libretro aud_roms rp6502_test_corpus
     TIMEOUT 60)
 
 rp6502_add_test(input
@@ -47,7 +47,7 @@ rp6502_add_test(options
     INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
     DEFS ${RP6502_RETRO_DEFS} ROMS_DIR="${RP6502_TEST_CORPUS}"
         GAMEPAD_ROM="${GAMEPAD_ROM}"
-    DEPENDS rp6502_libretro gamepad_roms
+    DEPENDS rp6502_libretro gamepad_roms rp6502_test_corpus
     TIMEOUT 60)
 
 rp6502_add_test(pointer

@@ -114,6 +114,7 @@ if(RP6502_SOFT_CPU)
         TOP tb_pocket
         RTL ${POCKET_STACK}
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+        DEPENDS rp6502_test_corpus
         TIMEOUT 1200)
 
     rp6502_add_machine_test(psleep FIRMWARE SAVABLE SHARDS 2

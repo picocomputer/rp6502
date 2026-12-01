@@ -13,6 +13,7 @@ rp6502_add_module_test(pixtail
 rp6502_add_machine_test(vidregs FIRMWARE
     SOURCES test_vidregs.cpp
     DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+    DEPENDS rp6502_test_corpus
     TIMEOUT 900)
 
 rp6502_add_machine_test(fontstore FIRMWARE

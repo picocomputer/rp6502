@@ -301,7 +301,9 @@ function(rp6502_add_test name)
         rp6502_log_definitions(test_${name} PRIVATE)
     endif()
 
-    add_dependencies(test_${name} rp6502_test_corpus ${T_DEPENDS})
+    if(T_DEPENDS)
+        add_dependencies(test_${name} ${T_DEPENDS})
+    endif()
 
     if(NOT T_SHARDS)
         add_test(NAME ${name} COMMAND test_${name})
