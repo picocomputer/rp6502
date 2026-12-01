@@ -18,6 +18,31 @@ rp6502_quartus_tools(QUARTUS HINTS $ENV{HOME}/intelFPGA_lite/17.0/quartus/bin
     VERSION "Version 17\\.0\\.2 ")
 
 rp6502_mister_rtl(MISTER_RTL)
+
+# The OSD's version line, mister_stamp_pkg, which gen/stamp.py writes and
+# the tree carries in rtl/ beside the rest. A release, a CI build and a
+# build given a commit show version.cmake's stamp, the welcome screen's.
+# A developer's build has only a time for a stamp, which every configure
+# makes anew and would bring a fit with it, so its line says it is a
+# development build; the welcome screen gives its firmware's time and
+# the core's V line its fit's date.
+if(RP6502_VERSION_VALUE OR RP6502_CI_VALUE OR RP6502_GIT_VALUE)
+    set(MISTER_OSD_VERSION "${RP6502_VERSION_STAMP}")
+else()
+    set(MISTER_OSD_VERSION "Development build")
+endif()
+set(MISTER_STAMP_PKG ${RP6502_ASSETS}/mister_stamp_pkg.sv)
+add_custom_command(OUTPUT ${MISTER_STAMP_PKG}
+    COMMAND ${RP6502_PYTHON} ${CMAKE_CURRENT_LIST_DIR}/gen/stamp.py
+        --version "${MISTER_OSD_VERSION}" --out ${MISTER_STAMP_PKG}
+    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/gen/stamp.py
+        ${CMAKE_CURRENT_LIST_DIR}/gen/version.py
+        ${RP6502_SRC}/host/fpga/gen/version.py
+        ${RP6502_SRC}/core/def/tz.def ${RP6502_PYTHON_LIBS}
+    COMMENT "Stamping the MiSTer OSD's version"
+    VERBATIM)
+list(APPEND MISTER_RTL ${MISTER_STAMP_PKG})
+
 rp6502_mister_sys(MISTER_SYS WANTS "every MiSTer target")
 if(NOT MISTER_SYS)
     return()
@@ -154,10 +179,10 @@ rp6502_quartus_gates(NAME "MiSTer" DIR ${FIT_DIR}
 add_custom_target(rbf DEPENDS ${FIT_DIR}/signoff.stamp)
 
 # The release: _Computer/RP6502_<date>.rbf and games/RP6502/boot.rom, the
-# firmware Main loads at core start, as a MiSTer's SD card holds them,
-# zipped, and the same two files in the tree's releases/, with the files
-# the branch mister publishes beside the project, its license files among
-# them.
+# firmware Main loads at core start, with credits.txt beside it, as a
+# MiSTer's SD card holds them, zipped, and the rbf and boot.rom in the
+# tree's releases/, with the files the branch mister publishes beside the
+# project, credits.txt and its license files among them.
 # It runs after every export, which empties the tree.
 if(NOT SW_BIN_MISTER)
     message(STATUS "No RISC-V toolchain - no boot.rom, so no package or "
@@ -182,6 +207,7 @@ else()
         COMMAND ${CMAKE_COMMAND} -E touch ${PACKAGE_STAMP}
         DEPENDS ${FIT_DIR}/signoff.stamp ${EXPORT_STAMP}
             ${SW_BIN_MISTER} ${BRANCH_FILES} ${license_files}
+            ${CMAKE_CURRENT_LIST_DIR}/credits.txt
             ${CMAKE_CURRENT_LIST_DIR}/release/licenses.cmake
             ${CMAKE_CURRENT_LIST_DIR}/package.cmake
         COMMENT "Assembling the MiSTer release"

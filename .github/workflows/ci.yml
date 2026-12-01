@@ -976,9 +976,9 @@ jobs:
             build/mister/bitstream/output_files/*.summary
           if-no-files-found: warn
 
-      # The build zipped the card's two files at the zip's root. Listing it
-      # fails this job on a zip without both, instead of quietly shipping a
-      # release with no core in it.
+      # The build zipped the card's files at the zip's root. Listing it
+      # fails this job on a zip without each, instead of quietly shipping a
+      # release with no core, firmware or credits in it.
       - name: Package mister
         run: |
           set -euxo pipefail
@@ -986,6 +986,7 @@ jobs:
           unzip -l "$ARCHIVE" | tee listing.txt
           grep -E ' _Computer/RP6502_[0-9]{8}\.rbf$' listing.txt
           grep -E ' games/RP6502/boot\.rom$' listing.txt
+          grep -E ' games/RP6502/credits\.txt$' listing.txt
 
       - uses: actions/upload-artifact@v7
         with:
