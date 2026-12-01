@@ -37,13 +37,6 @@ include(${RP6502_SRC}/host/mister/machine.cmake)
 # before rtl.cmake makes the generated targets.
 include(${RP6502_SRC}/osal/fat/fat.cmake)
 include(${RP6502_SRC}/core/rtl.cmake)
-set(RP6502_SW_LOG ${RP6502_ROOT}/tests/bench/sw_log.c)
-# The firmware's version is a test's, not the build's time, so a screen
-# that shows it is the same every build.
-set(RP6502_SW_VERSION ${RP6502_ROOT}/tests/bench/tb_version.c)
-include(${RP6502_SRC}/host/pocket/sw.cmake)
-include(${RP6502_SRC}/host/mister/sw.cmake)
-
 if(WIN32)
     message(FATAL_ERROR
         "the verilated machine needs a POSIX host; "
@@ -70,14 +63,29 @@ target_sources(emu_core PRIVATE ${RP6502_SRC}/core/hid/clip_utf8.c)
 
 enable_testing()
 
-add_test(NAME w65c02_gen
-    COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/core/wdc/cpu.py --report)
-set_tests_properties(w65c02_gen PROPERTIES LABELS "gate;rtl")
-
 # This tree builds the tests that need a model (tests/AGENTS.md).
 set(RP6502_TEST_TREE rtl)
 include(${RP6502_ROOT}/tests/rp6502_tests.cmake)
+
+set(RP6502_SW_LOG ${RP6502_ROOT}/tests/bench/sw_log.c)
+# The firmware's version is a test's, not the build's time, so a screen
+# that shows it is the same every build.
+set(RP6502_SW_VERSION ${RP6502_ROOT}/tests/bench/tb_version.c)
+# The machine's tests boot the Pocket's firmware, whichever job runs them;
+# the MiSTer's is only the MiSTer job's.
+include(${RP6502_SRC}/host/pocket/sw.cmake)
+rp6502_test_machine(mister _mister)
+if(_mister)
+    include(${RP6502_SRC}/host/mister/sw.cmake)
+endif()
+
 include(${CMAKE_CURRENT_LIST_DIR}/rp6502_verilate.cmake)
+
+if(_mister)
+    add_test(NAME w65c02_gen
+        COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/core/wdc/cpu.py --report)
+    set_tests_properties(w65c02_gen PROPERTIES LABELS "gate;rtl;mister")
+endif()
 
 # tests/cpu registers its simulator tests with the helpers that
 # rp6502_verilate.cmake defines, so that file has to be included first.

@@ -1,8 +1,8 @@
-rp6502_add_machine_test(mtime TIMEOUT 120)
+rp6502_add_machine_test(mtime TIMEOUT 120 MACHINE mister)
 
-rp6502_add_machine_test(ram TIMEOUT 120)
+rp6502_add_machine_test(ram TIMEOUT 120 MACHINE mister)
 
-rp6502_add_machine_test(hold TIMEOUT 600)
+rp6502_add_machine_test(hold TIMEOUT 600 MACHINE mister)
 
 # cache.sv alone, in shapes of sets, ways and words a line: the Pocket's,
 # the same size with four and two ways, and so few sets that nearly every
@@ -18,7 +18,7 @@ foreach(_cache IN ITEMS "cache 64 8 4" "cache128x4 128 4 4"
     list(GET _cache 1 _sets)
     list(GET _cache 2 _ways)
     list(GET _cache 3 _line)
-    rp6502_add_module_test(${_name}
+    rp6502_add_module_test(${_name} MACHINE mister
         TOP cache
         PREFIX V${_name}
         RTL ${RP6502_SRC}/core/riscv/cache.sv

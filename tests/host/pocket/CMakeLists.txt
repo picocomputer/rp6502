@@ -19,7 +19,13 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     return()
 endif()
 
-# The rest is the rtl tree's: the Pocket's core and its parts.
+# The rest is the rtl tree's: the Pocket's core and its parts, the Pocket
+# job's (RP6502_RTL_JOB).
+rp6502_test_machine(pocket _pocket)
+if(NOT _pocket)
+    return()
+endif()
+set_property(DIRECTORY APPEND PROPERTY LABELS pocket)
 set(POCKET_TB ${CMAKE_CURRENT_LIST_DIR})
 # Every crossing goes through the machine's synchronizer, which a module
 # test lists itself; a machine test has it with the machine's RTL.

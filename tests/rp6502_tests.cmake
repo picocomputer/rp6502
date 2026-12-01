@@ -6,6 +6,38 @@ if(NOT RP6502_TEST_TREE MATCHES "^(rtl|sokol|libretro)$")
         "not '${RP6502_TEST_TREE}'")
 endif()
 
+# The rtl tree serves two machines, the Pocket and the MiSTer, and CI runs
+# it as one job for each (.github/workflows/ci.yml). RP6502_RTL_JOB names
+# the machine whose tests the tree configures and builds, or all. Each of
+# its tests is a machine's: its folder's LABELS say which, or its MACHINE.
+# A test both machines share goes to one or the other, so the two jobs take
+# about the same time, or, sharded, deals its shards between them (both).
+if(RP6502_TEST_TREE STREQUAL "rtl")
+    set(RP6502_RTL_JOB all CACHE STRING
+        "The machine whose tests this tree builds: pocket, mister or all")
+    set_property(CACHE RP6502_RTL_JOB PROPERTY STRINGS pocket mister all)
+    if(NOT RP6502_RTL_JOB MATCHES "^(pocket|mister|all)$")
+        message(FATAL_ERROR "RP6502_RTL_JOB is pocket, mister or all, "
+            "not '${RP6502_RTL_JOB}'")
+    endif()
+endif()
+
+# rp6502_test_machine(<machine> <out>)
+# Sets <out> to whether this tree builds the tests of <machine>, pocket or
+# mister. Every tree but the rtl tree builds every test it has.
+function(rp6502_test_machine machine out)
+    if(NOT machine MATCHES "^(pocket|mister)$")
+        message(FATAL_ERROR "a test's machine is pocket or mister, "
+            "not '${machine}'")
+    endif()
+    if(NOT RP6502_TEST_TREE STREQUAL "rtl" OR RP6502_RTL_JOB STREQUAL "all"
+        OR RP6502_RTL_JOB STREQUAL machine)
+        set(${out} TRUE PARENT_SCOPE)
+    else()
+        set(${out} FALSE PARENT_SCOPE)
+    endif()
+endfunction()
+
 include(${RP6502_ROOT}/submodules.cmake)
 rp6502_submodule(vendor/utest SENTINEL utest.h
     WANTS "the test harness")
@@ -255,10 +287,61 @@ endfunction()
 # each want a process of their own n entries, <name>-<i>of<n> (or <name>
 # alone for 1), each of which runs every nth case in a process of its own
 # (tests/bench/tb_shard.h). TIMEOUT is an entry's. SINK leaves out
-# rp6502_bench_log, for a test that takes the machine's log itself.
+# rp6502_bench_log, for a test that takes the machine's log itself. In the
+# rtl tree, MACHINE (pocket, mister, or both for a sharded test, whose odd
+# shards are the Pocket's and even ones the MiSTer's) says whose test it is
+# when its folder's LABELS do not, and a test that is not this job's is not
+# made (rp6502_test_machine).
 function(rp6502_add_test name)
-    cmake_parse_arguments(T "SINK" "ROM;TIMEOUT;SHARDS"
+    cmake_parse_arguments(T "SINK" "ROM;TIMEOUT;SHARDS;MACHINE"
         "SOURCES;LIBS;INCLUDES;DEFS;LABELS;DEPENDS" ${ARGN})
+
+    # The machine of each entry, one for each shard.
+    set(_machines)
+    if(RP6502_TEST_TREE STREQUAL "rtl")
+        get_property(_dir_labels DIRECTORY PROPERTY LABELS)
+        foreach(_m pocket mister)
+            if(_m IN_LIST _dir_labels)
+                set(T_MACHINE ${_m})
+            endif()
+        endforeach()
+        if(NOT T_MACHINE)
+            message(FATAL_ERROR "test_${name}: an rtl test is the Pocket's "
+                "or the MiSTer's (MACHINE)")
+        endif()
+        set(_count 1)
+        if(T_SHARDS)
+            set(_count ${T_SHARDS})
+        endif()
+        set(_any FALSE)
+        foreach(_shard RANGE 1 ${_count})
+            set(_m ${T_MACHINE})
+            if(T_MACHINE STREQUAL "both")
+                if(_count LESS 2)
+                    message(FATAL_ERROR "test_${name}: a test both machines "
+                        "share has its shards dealt to them, so it has two "
+                        "or more")
+                endif()
+                math(EXPR _odd "${_shard} % 2")
+                if(_odd)
+                    set(_m pocket)
+                else()
+                    set(_m mister)
+                endif()
+            endif()
+            # A shard another job runs is "-" here.
+            rp6502_test_machine(${_m} _on)
+            if(_on)
+                set(_any TRUE)
+            else()
+                set(_m -)
+            endif()
+            list(APPEND _machines ${_m})
+        endforeach()
+        if(NOT _any)
+            return()
+        endif()
+    endif()
 
     file(RELATIVE_PATH _dir ${RP6502_TESTS_DIR} ${CMAKE_CURRENT_LIST_DIR})
     string(REPLACE "/" "." _dir "${_dir}")
@@ -308,6 +391,9 @@ function(rp6502_add_test name)
     if(NOT T_SHARDS)
         add_test(NAME ${name} COMMAND test_${name})
         set(_entries ${name})
+        if(_machines)
+            set_tests_properties(${name} PROPERTIES LABELS "${_machines}")
+        endif()
     else()
         set(_entries)
         foreach(_shard RANGE 1 ${T_SHARDS})
@@ -315,8 +401,18 @@ function(rp6502_add_test name)
             if(T_SHARDS EQUAL 1)
                 set(_entry ${name})
             endif()
+            if(_machines)
+                math(EXPR _at "${_shard} - 1")
+                list(GET _machines ${_at} _m)
+                if(_m STREQUAL "-")
+                    continue()
+                endif()
+            endif()
             add_test(NAME ${_entry}
                 COMMAND test_${name} --shard=${_shard}/${T_SHARDS})
+            if(_machines)
+                set_tests_properties(${_entry} PROPERTIES LABELS ${_m})
+            endif()
             list(APPEND _entries ${_entry})
         endforeach()
         # The shard says what it ran. Without this, an executable whose
@@ -325,7 +421,7 @@ function(rp6502_add_test name)
         set_tests_properties(${_entries} PROPERTIES PASS_REGULAR_EXPRESSION
             "\\[  SHARD   \\] [0-9]+ of [0-9]+: [1-9][0-9]* cases, 0 failed")
     endif()
-    set_tests_properties(${_entries} PROPERTIES LABELS "${T_LABELS}")
+    set_property(TEST ${_entries} APPEND PROPERTY LABELS ${T_LABELS})
     if(T_TIMEOUT)
         set_tests_properties(${_entries} PROPERTIES TIMEOUT ${T_TIMEOUT})
     endif()

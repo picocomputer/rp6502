@@ -241,7 +241,13 @@ runs its host tests, the machine's, and the RTL's:
 `ctest -L cpu`, `-L rtl`, `-L host.emu`, `-L host.pocket` and `-L host.mister`
 pick out a slice by what is claimed. `-L sim` cuts the other way —
 everything the simulator runs, wherever it lives, which is the slow half of
-the fpga build.
+the fpga build. Every test of `tests/rtl`'s tree is also the Pocket's or the
+MiSTer's, `-L pocket` or `-L mister`, the halves CI runs as two jobs;
+configuring with `-DRP6502_RTL_JOB=pocket` or `mister` builds only that half.
+
+A test executable is one ctest entry, or a few, `<name>-<i>of<n>`, when its
+cases each run in a process of their own. `test_<name> --filter=<case>`
+runs one case.
 
 ## General Linux and WSL notes
 

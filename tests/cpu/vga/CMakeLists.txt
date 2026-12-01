@@ -1,5 +1,5 @@
 if(RP6502_TEST_TREE STREQUAL "rtl")
-    rp6502_add_machine_test(modes FIRMWARE MUT SHARDS 12
+    rp6502_add_machine_test(modes FIRMWARE MUT SHARDS 12 MACHINE both
         SOURCES test_modes.c
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
         DEPENDS rp6502_test_corpus
@@ -20,7 +20,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(banner FIRMWARE MUT
+        rp6502_add_machine_test(banner FIRMWARE MUT MACHINE pocket
             SOURCES test_banner.cpp
             TIMEOUT 900)
     endif()
@@ -36,7 +36,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(session FIRMWARE MUT
+        rp6502_add_machine_test(session FIRMWARE MUT MACHINE pocket
             SOURCES test_session.cpp
             TIMEOUT 900)
     endif()
@@ -52,7 +52,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(compare FIRMWARE MUT
+        rp6502_add_machine_test(compare FIRMWARE MUT MACHINE mister
             SOURCES test_compare.cpp
             TIMEOUT 900)
     endif()
@@ -74,7 +74,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(vsync FIRMWARE MUT
+        rp6502_add_machine_test(vsync FIRMWARE MUT MACHINE pocket
             SOURCES test_vsync.cpp
             DEFS VSYNC_ROM="${VSYNC_ROM}"
             DEPENDS vsync_roms

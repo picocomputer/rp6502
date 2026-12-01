@@ -2,7 +2,7 @@ set(AUD_SHIM_INCLUDES ${CMAKE_CURRENT_LIST_DIR} ${RP6502_GEN}
     ${RP6502_SRC}/host/pocket ${RP6502_SRC})
 
 # psg.sv as wiring.sv builds it, against psg.c, and its savestate port.
-rp6502_add_module_test(psg SHARDS 1
+rp6502_add_module_test(psg SHARDS 1 MACHINE pocket
     TOP psg
     RTL ${RP6502_ASSETS}/psg_pkg.sv ${RP6502_SRC}/core/aud/psg.sv
     SOURCES test_psg.cpp test_psg_sst.cpp psg_shim.c
@@ -16,7 +16,7 @@ rp6502_add_module_test(psg SHARDS 1
 set(AUD_BENCH_RTL ${RP6502_ASSETS}/rsmp_coef_pkg.sv
     ${RP6502_SRC}/core/aud/pcm.sv ${CMAKE_CURRENT_LIST_DIR}/tb_aud.sv)
 
-rp6502_add_module_test(rsmp_rtl
+rp6502_add_module_test(rsmp_rtl MACHINE pocket
     TOP tb_aud
     RTL ${AUD_BENCH_RTL}
     SOURCES test_rsmp_rtl.cpp ${RP6502_SRC}/core/aud/rsmp.c
@@ -25,7 +25,7 @@ rp6502_add_module_test(rsmp_rtl
     TIMEOUT 300)
 
 # PCM against pcm.c, and the savestate port of the filter and PCM.
-rp6502_add_module_test(pcm_rtl SHARDS 1
+rp6502_add_module_test(pcm_rtl SHARDS 1 MACHINE pocket
     TOP tb_aud
     RTL ${AUD_BENCH_RTL}
     SOURCES test_pcm_rtl.cpp test_aud_sst.cpp pcm_shim.c ${RP6502_SRC}/core/aud/rsmp.c
@@ -44,7 +44,7 @@ rp6502_submodule(vendor/YM3812-LLE SENTINEL fmopl2.c
 if(RP6502_HAVE_LLE)
     set(_emu ${RP6502_ROOT}/tests/host/emu)
     set(_lle ${RP6502_VENDOR}/YM3812-LLE)
-    rp6502_add_module_test(opl SHARDS 1
+    rp6502_add_module_test(opl SHARDS 1 MACHINE pocket
         TOP opl
         RTL ${RP6502_ASSETS}/opl_rom_pkg.sv ${RP6502_SRC}/core/aud/opl.sv
         SOURCES test_opl.cpp test_opl_sst.cpp ${RP6502_SRC}/core/aud/opl.c

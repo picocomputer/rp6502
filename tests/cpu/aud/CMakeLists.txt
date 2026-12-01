@@ -33,7 +33,7 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
-    rp6502_add_machine_test(aud FIRMWARE
+    rp6502_add_machine_test(aud FIRMWARE MACHINE pocket
         DEFS AUD_ROM_PSG="${PSG_ROM}" AUD_ROM_OPL="${OPL_ROM}"
             AUD_ROM_PSG_PRE="${PSG_PRE_ROM}"
             AUD_ROM_OPL_EXIT="${OPL_EXIT_ROM}"

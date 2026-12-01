@@ -1,9 +1,16 @@
+# In the rtl tree the 6502 and the 6522 are the MiSTer job's
+# (RP6502_RTL_JOB), and the other job fetches none of their references.
+rp6502_test_machine(mister _wdc)
+if(NOT _wdc)
+    return()
+endif()
+
 set(CPU_INCLUDES ${CMAKE_CURRENT_LIST_DIR} ${RP6502_VENDOR})
 
 function(rp6502_add_cpu_test name)
     cmake_parse_arguments(P "" "" "SOURCES;DEFS" ${ARGN})
     if(RP6502_TEST_TREE STREQUAL "rtl")
-        rp6502_add_module_test(${name}
+        rp6502_add_module_test(${name} MACHINE mister
             TOP cpu
             RTL ${RP6502_ASSETS}/cpu_rom_pkg.sv ${RP6502_SRC}/core/wdc/cpu.sv
             SOURCES ${P_SOURCES} cpu_dut_rtl.cpp rtl_dut.cpp
@@ -23,7 +30,7 @@ endfunction()
 function(rp6502_add_via_test name)
     cmake_parse_arguments(P "" "" "SOURCES;DEFS" ${ARGN})
     if(RP6502_TEST_TREE STREQUAL "rtl")
-        rp6502_add_module_test(${name}
+        rp6502_add_module_test(${name} MACHINE mister
             TOP via
             RTL ${RP6502_SRC}/core/wdc/via.sv
             SOURCES ${P_SOURCES} via_rtl.cpp

@@ -9,7 +9,13 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     return()
 endif()
 
-# The rest is the rtl tree's: the MiSTer's core and its parts.
+# The rest is the rtl tree's: the MiSTer's core and its parts, the MiSTer
+# job's (RP6502_RTL_JOB).
+rp6502_test_machine(mister _mister)
+if(NOT _mister)
+    return()
+endif()
+set_property(DIRECTORY APPEND PROPERTY LABELS mister)
 set(MISTER_TB ${CMAKE_CURRENT_LIST_DIR})
 
 rp6502_add_module_test(mvideo SHARDS 1

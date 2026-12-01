@@ -25,7 +25,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(exec FIRMWARE MUT
+        rp6502_add_machine_test(exec FIRMWARE MUT MACHINE mister
             SOURCES test_exec.cpp
             DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
             DEPENDS exec_roms
@@ -51,7 +51,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(time FIRMWARE MUT
+        rp6502_add_machine_test(time FIRMWARE MUT MACHINE mister
             SOURCES test_time.cpp
             DEFS TIME_ROM="${STRFTIME_ROM}"
             DEPENDS strftime_roms
@@ -102,12 +102,12 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
-    rp6502_add_machine_test(hello TIMEOUT 120)
+    rp6502_add_machine_test(hello TIMEOUT 120 MACHINE mister)
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(xreg FIRMWARE MUT
+        rp6502_add_machine_test(xreg FIRMWARE MUT MACHINE pocket
             SOURCES test_xreg.cpp
             TIMEOUT 900)
     endif()
@@ -119,7 +119,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(exitop FIRMWARE MUT
+        rp6502_add_machine_test(exitop FIRMWARE MUT MACHINE mister
             SOURCES test_exitop.cpp
             TIMEOUT 900)
     endif()
@@ -130,7 +130,7 @@ elseif(RP6502_TEST_TREE STREQUAL "sokol")
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
-    rp6502_add_machine_test(rom FIRMWARE TIMEOUT 900)
+    rp6502_add_machine_test(rom FIRMWARE TIMEOUT 900 MACHINE pocket)
 endif()
 
 if(TARGET rp6502-emu)

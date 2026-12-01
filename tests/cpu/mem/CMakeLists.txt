@@ -1,6 +1,6 @@
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(rw FIRMWARE MUT
+        rp6502_add_machine_test(rw FIRMWARE MUT MACHINE mister
             SOURCES test_rw.cpp
             TIMEOUT 900)
     endif()
@@ -12,7 +12,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(xram FIRMWARE MUT
+        rp6502_add_machine_test(xram FIRMWARE MUT MACHINE pocket
             SOURCES test_xram.cpp
             TIMEOUT 900)
     endif()
