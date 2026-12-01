@@ -21,7 +21,7 @@ static struct
     uint8_t pan;
 } mouse_state;
 /* The block's position doubled; the block carries these shifted down by
- * one. All motion, a USB mouse's or a host's, comes through mouse_host_move
+ * one. All motion, a USB mouse's or a host's, comes through mouse_host_event
  * in whole block units, so these move in steps of two. */
 static uint16_t mouse_x;
 static uint16_t mouse_y;
@@ -195,37 +195,25 @@ bool mouse_is_mapped(void)
 }
 
 /* Motion in Q16.16 block units, a host's or a USB report's (half a unit per
- * count). Whole units reach the counters doubled. */
-void HOST_IN_RAM_FUNC mouse_host_move(int32_t dx, int32_t dy)
+ * count), whose whole units reach the counters doubled; then the buttons and
+ * the wheel. The block is written once, after all of them. */
+void HOST_IN_RAM_FUNC mouse_host_event(int32_t dx, int32_t dy, uint8_t buttons,
+                                       int dwheel, int dpan)
 {
     mouse_acc_x += dx;
     mouse_acc_y += dy;
     int ix = mouse_acc_x / MOUSE_ONE;
     int iy = mouse_acc_y / MOUSE_ONE;
-    if (ix == 0 && iy == 0)
-        return;
+    bool changed = ix || iy || dwheel || dpan || buttons != mouse_state.buttons;
     mouse_acc_x -= ix * MOUSE_ONE;
     mouse_acc_y -= iy * MOUSE_ONE;
     mouse_x += (uint16_t)(ix * 2);
     mouse_y += (uint16_t)(iy * 2);
     mouse_state.x = mouse_x >> 1;
     mouse_state.y = mouse_y >> 1;
-    mouse_write_xram();
-}
-
-void HOST_IN_RAM_FUNC mouse_host_wheel(int dwheel, int dpan)
-{
-    if (dwheel == 0 && dpan == 0)
-        return;
+    mouse_state.buttons = buttons;
     mouse_state.wheel += (uint8_t)(int8_t)dwheel;
     mouse_state.pan += (uint8_t)(int8_t)dpan;
-    mouse_write_xram();
-}
-
-void HOST_IN_RAM_FUNC mouse_host_buttons(uint8_t buttons)
-{
-    if (buttons == mouse_state.buttons)
-        return;
-    mouse_state.buttons = buttons;
-    mouse_write_xram();
+    if (changed)
+        mouse_write_xram();
 }

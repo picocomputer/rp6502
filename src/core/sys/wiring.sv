@@ -7,7 +7,12 @@
 module wiring
     import timing_pkg::*, mem_pkg::*;
 #(
-    parameter int SYS_KHZ = 50400
+    parameter int SYS_KHZ = 50400,
+    /* The soft CPU's cache, soc.sv's, in the host's shape for its memory
+     * behind the line port. */
+    parameter int CACHE_SETS = 64,
+    parameter int CACHE_WAYS = 8,
+    parameter int LINE_WORDS = 4
 ) (
     input logic clk_sys,
     /* The host is writing a new ROM: the 6502 goes into reset and stays
@@ -47,19 +52,20 @@ module wiring
     input logic stage_stall,
     input logic [31:0] stage_word,
 
-    /* The soft CPU's memory, a line of four words at a time. A line is
-     * 128 bits with word 0 in bits 31 to 0, and wiring_line_addr counts
-     * lines from the soft CPU's address 0. wiring_line_pend is high while a
-     * read or a write is wanted and not yet done, and the other three
-     * hold with it. line_done rises when it is done, with line_rdata
-     * valid for a read, and falls once wiring_line_pend has fallen;
-     * line_rdata holds until the next request is taken. */
+    /* The soft CPU's memory, a line of LINE_WORDS words at a time. A line
+     * is 32 * LINE_WORDS bits with word 0 in bits 31 to 0, and
+     * wiring_line_addr counts lines from the soft CPU's address 0.
+     * wiring_line_pend is high while a read or a write is wanted and not
+     * yet done, and the other three hold with it. line_done rises when it
+     * is done, with line_rdata valid for a read, and falls once
+     * wiring_line_pend has fallen; line_rdata holds until the next request
+     * is taken. */
     output logic wiring_line_pend,
     output logic wiring_line_we,
-    output logic [MEM_AW-3:0] wiring_line_addr,
-    output logic [127:0] wiring_line_wdata,
+    output logic [MEM_AW-$clog2(LINE_WORDS)-1:0] wiring_line_addr,
+    output logic [32*LINE_WORDS-1:0] wiring_line_wdata,
     input logic line_done,
-    input logic [127:0] line_rdata,
+    input logic [32*LINE_WORDS-1:0] line_rdata,
 
     /* The host's window. An access is taken on the first clock with
      * wiring_host_stb high and host_stall low, so wiring_host_stb is a
@@ -316,7 +322,12 @@ module wiring
     logic [31:0] soc_rdata;
 
     /* mtime stops and goes on with the 6502, on the same clock. */
-    soc #(.CLK_KHZ(SYS_KHZ)) soc (
+    soc #(
+        .CLK_KHZ(SYS_KHZ),
+        .CACHE_SETS(CACHE_SETS),
+        .CACHE_WAYS(CACHE_WAYS),
+        .LINE_WORDS(LINE_WORDS)
+    ) soc (
         .clk(clk_sys),
         .rst_n(rst_n),
         .soc_phi2_khz(phi2_khz),

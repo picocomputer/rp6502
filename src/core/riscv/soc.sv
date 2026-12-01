@@ -8,7 +8,12 @@ module soc
     import mem_pkg::*;
 #(
     /* clk's rate, a multiple of 100 kHz. */
-    parameter int CLK_KHZ = 50400
+    parameter int CLK_KHZ = 50400,
+    /* The cache's shape, cache.sv's SETS, WAYS and LINE_WORDS, which is
+     * the host's to choose for its memory. */
+    parameter int CACHE_SETS = 64,
+    parameter int CACHE_WAYS = 8,
+    parameter int LINE_WORDS = 4
 ) (
     input logic clk,
     input logic rst_n,
@@ -30,14 +35,14 @@ module soc
      * machine whose clock mtime is, and that machine loses no time. */
     input logic mtime_hold,
 
-    /* The memory is lines of four words behind this port, which the
-     * platform answers. cache.sv says how it is used. */
+    /* The memory is lines of LINE_WORDS words behind this port, which
+     * the platform answers. cache.sv says how it is used. */
     output logic soc_line_pend,
     output logic soc_line_we,
-    output logic [MEM_AW-3:0] soc_line_addr,
-    output logic [127:0] soc_line_wdata,
+    output logic [MEM_AW-$clog2(LINE_WORDS)-1:0] soc_line_addr,
+    output logic [32*LINE_WORDS-1:0] soc_line_wdata,
     input logic line_done,
-    input logic [127:0] line_rdata,
+    input logic [32*LINE_WORDS-1:0] line_rdata,
 
     output logic soc_halted,
     output logic [31:0] soc_exit_code,
@@ -162,7 +167,12 @@ module soc
      * access ends as any other and nothing changes. No line of the ROM
      * block is ever dirty, and the cache never writes one out. */
     logic [31:0] mem_rdata;
-    cache #(.MEM_WORDS(MEM_WORDS)) cache (
+    cache #(
+        .SETS(CACHE_SETS),
+        .WAYS(CACHE_WAYS),
+        .LINE_WORDS(LINE_WORDS),
+        .MEM_WORDS(MEM_WORDS)
+    ) cache (
         .clk(clk),
         .rst_n(rst_n),
         .req_word(haddr[MEM_AW+1:2]),

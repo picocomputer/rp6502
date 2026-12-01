@@ -256,23 +256,33 @@ module mister_core
     end
 
     /* The soft CPU's memory, its staging store and the boot loader, all
-     * in the DDR3: mister_mem makes them mister_ddr's requests. */
+     * in the DDR3: mister_mem makes them mister_ddr's requests.
+     *
+     * The soft CPU's cache in the MiSTer's shape (cache.sv), which the
+     * line port and mister_mem's bursts and look-ahead follow: 16 KB, 64
+     * sets of 8 ways of 32-byte lines. A DDR3 read waits some 20 clocks
+     * for its first word and then takes one a clock, so longer lines pay,
+     * and eight ways keep the firmware's main loop in the cache. */
+    localparam int CACHE_SETS = 64;
+    localparam int CACHE_WAYS = 8;
+    localparam int LINE_WORDS = 8;
+
     logic stage_pend, stage_we, stage_stall;
     logic [27:0] stage_addr;
     logic [31:0] stage_word, stage_wdata;
     logic [3:0] stage_wstrb;
 
     logic line_pend, line_we, line_done;
-    logic [MEM_AW-3:0] line_addr;
-    logic [127:0] line_wdata, line_rdata;
+    logic [MEM_AW-$clog2(LINE_WORDS)-1:0] line_addr;
+    logic [32*LINE_WORDS-1:0] line_wdata, line_rdata;
 
     logic mem_req, mem_we, mem_take, mem_rvalid, mem_rlast;
     logic [28:0] mem_addr;
     logic [7:0] mem_beats, mem_be;
-    logic [127:0] mem_wdata;
+    logic [32*LINE_WORDS-1:0] mem_wdata;
     logic [63:0] mem_rdata;
 
-    mister_mem mem (
+    mister_mem #(.LINE_WORDS(LINE_WORDS)) mem (
         .clk(clk_sys),
         .rst_n(mrst_n),
         .fence(sl != sl_q),
@@ -595,7 +605,7 @@ module mister_core
         end
     end
 
-    mister_ddr ddr (
+    mister_ddr #(.LINE_WORDS(LINE_WORDS)) ddr (
         .clk(clk_sys),
         .sys_reset(sys_reset),
         .mem_req(mem_req),
@@ -705,7 +715,11 @@ module mister_core
     logic [31:0] rv_exit_code;
     logic [9:0] scanline;
 
-    wiring machine (
+    wiring #(
+        .CACHE_SETS(CACHE_SETS),
+        .CACHE_WAYS(CACHE_WAYS),
+        .LINE_WORDS(LINE_WORDS)
+    ) machine (
         .rom_stop(rom_stop),
         .wiring_line_pend(line_pend),
         .wiring_line_we(line_we),

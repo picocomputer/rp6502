@@ -5,14 +5,17 @@
  */
 
 /* The MiSTer's memory, mister_mem in front of mister_ddr (tb_mddr.sv),
- * with the soft CPU's accesses as wiring makes them: a staging access
+ * with a line as long as the model's line port, and the soft CPU's
+ * accesses as wiring makes them: a staging access
  * held until a clock with the stall low, which gives a read's word; a
  * line held until line_done, as the cache holds one; a window 6 access
  * held while it stalls and read two clocks after the clock that takes
  * it; and the boot loader's halfword held until it is taken. The DDR3,
  * its port and the terminator in front of it are tb_mainss.h's. */
 
-#include "Vtb_mddr.h"
+#define MDDR_STR(x) #x
+#define MDDR_HDR(x) MDDR_STR(x.h)
+#include MDDR_HDR(MDDR_MODEL)
 
 #include "mister_version.h"
 #include "tb_mainss.h"
@@ -23,7 +26,8 @@
 #include <initializer_list>
 #include <vector>
 
-static Vtb_mddr *dut;
+typedef MDDR_MODEL dut_t;
+static dut_t *dut;
 static tb_mainss ddr;
 /* Clocks run, and the most any access was held. */
 static long clocks;
@@ -44,6 +48,11 @@ struct cmd
 static std::vector<cmd> cmds;
 static int wr_left;
 static long gaps;
+
+/* The cache's line: its words, its bytes, and the DDR3's words in it. */
+#define LINE_WORDS ((uint32_t)sizeof(dut_t::line_wdata) / 4u)
+#define LINE_BYTES (LINE_WORDS * 4u)
+#define LINE_BEATS (LINE_BYTES / 8u)
 
 #define MEM_WORD (MISTER_MEM_BASE / 8u)
 /* The soft CPU's memory in the DDR3. */
@@ -96,7 +105,7 @@ static void reset_bench()
         dut->final();
         delete dut;
     }
-    dut = new Vtb_mddr;
+    dut = new dut_t;
     ddr = tb_mainss{};
     clocks = 0;
     held_max = 0;
@@ -201,18 +210,27 @@ static void stage_write(uint32_t addr, uint32_t v, uint8_t wstrb = 0xF)
     stage(addr, true, v, wstrb);
 }
 
-/* A line of the cache's: four words, word 0 lowest. */
+/* A line of the cache's, word 0 lowest. */
 struct line_t
 {
-    uint32_t w[4];
+    uint32_t w[LINE_WORDS];
 };
+
+/* A line whose word i is base + i * step. */
+static line_t line_of(uint32_t base, uint32_t step)
+{
+    line_t l;
+    for (uint32_t i = 0; i < LINE_WORDS; i++)
+        l.w[i] = base + i * step;
+    return l;
+}
 
 /* Asks for line n as the cache does, until line_done. */
 static void line_ask(uint32_t n, bool we, const line_t &l)
 {
     dut->line_addr = n;
     dut->line_we = we;
-    for (int i = 0; i < 4; i++)
+    for (uint32_t i = 0; i < LINE_WORDS; i++)
         dut->line_wdata[i] = l.w[i];
     dut->line_pend = 1;
 }
@@ -227,7 +245,7 @@ static line_t line(uint32_t n, bool we, const line_t &l = {})
         tick();
     dut->line_pend = 0;
     line_t got;
-    for (int i = 0; i < 4; i++)
+    for (uint32_t i = 0; i < LINE_WORDS; i++)
         got.w[i] = dut->tb_mddr_line_rdata[i];
     tick();
     guard = 0;
@@ -380,43 +398,44 @@ UTEST(mddr, a_word_read_for_an_access_gone_is_not_kept)
     }
 }
 
-/* A line the cache reads is one burst of two words at the soft CPU's
- * block, word 0 of the line in the first word's low half, and line_done
- * rises once both are in. */
+/* A line the cache reads is one burst of the DDR3's words at the soft
+ * CPU's block, word 0 of the line in the first word's low half, and
+ * line_done rises once all are in. */
 UTEST(mddr, a_line_read_is_one_burst_of_line_beats)
 {
     reset_bench();
     const uint32_t n = 0x123;
-    for (uint32_t i = 0; i < 4; i++)
-        put32(MEM(n * 16 + i * 4), 0xA0000000u + i);
+    for (uint32_t i = 0; i < LINE_WORDS; i++)
+        put32(MEM(n * LINE_BYTES + i * 4), 0xA0000000u + i);
     line_t got = line(n, false);
-    for (uint32_t i = 0; i < 4; i++)
+    for (uint32_t i = 0; i < LINE_WORDS; i++)
         ASSERT_EQ(got.w[i], 0xA0000000u + i);
     ASSERT_EQ(cmds.size(), (size_t)1);
     ASSERT_FALSE(cmds[0].we);
-    ASSERT_EQ(cmds[0].beats, 2);
-    ASSERT_EQ(cmds[0].addr, MEM_WORD + n * 2);
-    ASSERT_EQ(ddr.reads, 2L);
+    ASSERT_EQ(cmds[0].beats, LINE_BEATS);
+    ASSERT_EQ(cmds[0].addr, MEM_WORD + n * LINE_BEATS);
+    ASSERT_EQ(ddr.reads, (long)LINE_BEATS);
     ASSERT_GUARDS();
 }
 
-/* A line the cache writes is one burst of two words, write high on both,
- * every byte enable set, and done for the cache as mister_ddr takes it. */
+/* A line the cache writes is one burst of the DDR3's words, write high on
+ * each, every byte enable set, and done for the cache as mister_ddr takes
+ * it. */
 UTEST(mddr, a_line_write_is_one_burst_with_we_on_every_beat)
 {
     reset_bench();
     const uint32_t n = 0x2A0;
-    line_t l = {{0x11111111u, 0x22222222u, 0x33333333u, 0x44444444u}};
+    line_t l = line_of(0x11111111u, 0x11111111u);
     line(n, true, l);
     drain();
     ASSERT_EQ(cmds.size(), (size_t)1);
     ASSERT_TRUE(cmds[0].we);
-    ASSERT_EQ(cmds[0].beats, 2);
+    ASSERT_EQ(cmds[0].beats, LINE_BEATS);
     ASSERT_EQ(cmds[0].be, 0xFF);
-    ASSERT_EQ(cmds[0].addr, MEM_WORD + n * 2);
-    for (uint32_t i = 0; i < 4; i++)
-        ASSERT_EQ(get32(MEM(n * 16 + i * 4)), l.w[i]);
-    ASSERT_EQ(ddr.writes, 2L);
+    ASSERT_EQ(cmds[0].addr, MEM_WORD + n * LINE_BEATS);
+    for (uint32_t i = 0; i < LINE_WORDS; i++)
+        ASSERT_EQ(get32(MEM(n * LINE_BYTES + i * 4)), l.w[i]);
+    ASSERT_EQ(ddr.writes, (long)LINE_BEATS);
     ASSERT_GUARDS();
 }
 
@@ -430,12 +449,10 @@ UTEST(mddr, a_line_burst_holds_through_busy_between_beats)
     ddr.jitter = true;
     for (uint32_t n = 0; n < 64; n++)
     {
-        line_t l;
-        for (uint32_t i = 0; i < 4; i++)
-            l.w[i] = n * 0x01000193u + i * 0x9E3779B9u;
+        line_t l = line_of(n * 0x01000193u, 0x9E3779B9u);
         line(n * 7, true, l);
         line_t got = line(n * 7, false);
-        for (uint32_t i = 0; i < 4; i++)
+        for (uint32_t i = 0; i < LINE_WORDS; i++)
             ASSERT_EQ(got.w[i], l.w[i]);
     }
     drain();
@@ -480,7 +497,7 @@ UTEST(mddr, a_staging_read_after_a_write_is_given_its_bytes)
 {
     reset_bench();
     const uint32_t at = 0x01100000u;
-    for (uint32_t i = 0; i < 8; i++)
+    for (uint32_t i = 0; i < LINE_WORDS * 2; i++)
         put32(MEM(at + i * 4), 0x10101010u * i);
     ASSERT_EQ(stage_read(at), 0u);
     long reads = ddr.reads;
@@ -488,32 +505,32 @@ UTEST(mddr, a_staging_read_after_a_write_is_given_its_bytes)
     ASSERT_EQ(stage_read(at + 4), 0xABCD1010u);
     ASSERT_EQ(ddr.reads, reads);
     /* Another line, not the look-ahead's. */
-    stage_write(at + 16, 0x55555555u);
-    ASSERT_EQ(stage_read(at + 16), 0x55555555u);
-    ASSERT_EQ(ddr.reads, reads + 2);
+    stage_write(at + LINE_BYTES, 0x55555555u);
+    ASSERT_EQ(stage_read(at + LINE_BYTES), 0x55555555u);
+    ASSERT_EQ(ddr.reads, reads + (long)LINE_BEATS);
     drain();
     ASSERT_EQ(get32(MEM(at + 4)), 0xABCD1010u);
     ASSERT_GUARDS();
 }
 
-/* A read fetches its aligned 16-byte line, and the rest of that line is
- * served with no visit to the DDR3. */
+/* A read fetches its aligned line, as long as the cache's, and the rest
+ * of that line is served with no visit to the DDR3. */
 UTEST(mddr, the_look_ahead_serves_the_rest_of_its_line)
 {
     reset_bench();
     const uint32_t at = 0x00500000u;
-    for (uint32_t i = 0; i < 8; i++)
+    for (uint32_t i = 0; i < LINE_WORDS * 2; i++)
         put32(MEM(at + i * 4), 0xC0000000u + i);
     ASSERT_EQ(stage_read(at + 8), 0xC0000002u);
     ASSERT_EQ(cmds.size(), (size_t)1);
-    ASSERT_EQ(cmds[0].beats, 2);
+    ASSERT_EQ(cmds[0].beats, LINE_BEATS);
     ASSERT_EQ(cmds[0].addr, MEM_WORD + at / 8);
-    for (uint32_t i = 0; i < 4; i++)
+    for (uint32_t i = 0; i < LINE_WORDS; i++)
         ASSERT_EQ(stage_read(at + i * 4), 0xC0000000u + i);
     /* A byte's read gives its whole word. */
-    ASSERT_EQ(stage_read(at + 13), 0xC0000003u);
+    ASSERT_EQ(stage_read(at + LINE_BYTES - 3), 0xC0000000u + LINE_WORDS - 1);
     ASSERT_EQ(cmds.size(), (size_t)1);
-    ASSERT_EQ(stage_read(at + 16), 0xC0000004u);
+    ASSERT_EQ(stage_read(at + LINE_BYTES), 0xC0000000u + LINE_WORDS);
     ASSERT_EQ(cmds.size(), (size_t)2);
     ASSERT_GUARDS();
 }
@@ -533,7 +550,7 @@ UTEST(mddr, a_staging_write_elsewhere_keeps_the_look_ahead)
     long reads = 0;
     for (const cmd &c : cmds)
         reads += !c.we;
-    ASSERT_EQ(reads, (long)words / 4);
+    ASSERT_EQ(reads, (long)(words / LINE_WORDS));
     for (uint32_t i = 0; i < words; i++)
         ASSERT_EQ(get32(MEM(dst + i * 4)), 0x5A000000u + i);
     ASSERT_GUARDS();
@@ -587,9 +604,9 @@ UTEST(mddr, a_burst_in_flight_finishes_through_a_soft_cpu_reset)
         reset_bench();
         ddr.jitter = true;
         ddr.rng += (uint64_t)lag;
-        line_t l = {{0xDEAD0000u, 0xDEAD0001u, 0xDEAD0002u, 0xDEAD0003u}};
-        for (uint32_t i = 0; i < 4; i++)
-            put32(MEM(0x40 + i * 4), 0xB0000000u + i);
+        line_t l = line_of(0xDEAD0000u, 1);
+        for (uint32_t i = 0; i < LINE_WORDS; i++)
+            put32(MEM(4 * LINE_BYTES + i * 4), 0xB0000000u + i);
         line_ask(0x10, true, l);
         ticks(1);
         dut->line_pend = 0;
@@ -601,14 +618,14 @@ UTEST(mddr, a_burst_in_flight_finishes_through_a_soft_cpu_reset)
         ticks(3);
         ASSERT_FALSE((bool)dut->tb_mddr_line_done);
         dut->rst_n = 1;
-        for (uint32_t i = 0; i < 4; i++)
-            put32(MEM(0x80 + i * 4), 0xC0000000u + i);
+        for (uint32_t i = 0; i < LINE_WORDS; i++)
+            put32(MEM(8 * LINE_BYTES + i * 4), 0xC0000000u + i);
         line_t got = line(0x8, false);
-        for (uint32_t i = 0; i < 4; i++)
+        for (uint32_t i = 0; i < LINE_WORDS; i++)
             ASSERT_EQ(got.w[i], 0xC0000000u + i);
         drain();
-        for (uint32_t i = 0; i < 4; i++)
-            ASSERT_EQ(get32(MEM(0x100 + i * 4)), l.w[i]);
+        for (uint32_t i = 0; i < LINE_WORDS; i++)
+            ASSERT_EQ(get32(MEM(0x10 * LINE_BYTES + i * 4)), l.w[i]);
         ASSERT_GUARDS();
     }
 }
@@ -625,7 +642,7 @@ UTEST(mddr, a_victim_write_pending_at_reset_is_dropped)
     dut->dc_stb = 1;
     tick();
     dut->dc_stb = 0;
-    line_t stale = {{0xBAD0BAD0u, 0xBAD1BAD1u, 0xBAD2BAD2u, 0xBAD3BAD3u}};
+    line_t stale = line_of(0xBAD0BAD0u, 0x00010001u);
     line_ask(0, true, stale);
     tick();
     ASSERT_FALSE((bool)dut->tb_mddr_line_done);
@@ -662,8 +679,8 @@ UTEST(mddr, nothing_issues_while_sys_reset_is_high)
         reset_bench();
         ddr.reset_skew = skew;
         put32(MEM(0x00600000u), 0x600D600Du);
-        for (uint32_t i = 0; i < 4; i++)
-            put32(MEM(0x30 + i * 4), 0xD0000000u + i);
+        for (uint32_t i = 0; i < LINE_WORDS; i++)
+            put32(MEM(3 * LINE_BYTES + i * 4), 0xD0000000u + i);
         sys_reset = true;
         ticks(4);
         size_t before = cmds.size();
@@ -693,7 +710,7 @@ UTEST(mddr, nothing_issues_while_sys_reset_is_high)
         }
         ASSERT_EQ(stage_read(0x00600000u), 0x600D600Du);
         line_t got = line(0x3, false);
-        for (uint32_t i = 0; i < 4; i++)
+        for (uint32_t i = 0; i < LINE_WORDS; i++)
             ASSERT_EQ(got.w[i], 0xD0000000u + i);
         drain();
         ASSERT_EQ(ddr.byte(MEM(0x200)), 0x77);
@@ -701,7 +718,7 @@ UTEST(mddr, nothing_issues_while_sys_reset_is_high)
         /* RESET on every clock of a read's way through the port. */
         for (long lag = 0; lag < 24; lag++)
         {
-            dut->stage_addr = 0x00700000u + (uint32_t)lag * 16;
+            dut->stage_addr = 0x00700000u + (uint32_t)lag * LINE_BYTES;
             dut->stage_we = 0;
             dut->stage_pend = 1;
             ticks(lag);
@@ -802,15 +819,15 @@ UTEST(mddr, the_soft_cpu_block_is_at_mem_base)
     line(0, false);
     stage_read(0);
     stage_read(0x00080000u);
-    stage_read(0x0FFFFFF0u);
+    stage_read(0x10000000u - LINE_BYTES);
     boot_write(0, 0);
     drain();
     ASSERT_EQ(cmds.size(), (size_t)5);
     ASSERT_EQ(cmds[0].addr, MEM_WORD);
     ASSERT_EQ(cmds[1].addr, MEM_WORD);
     ASSERT_EQ(cmds[2].addr, MEM_WORD + 0x00080000u / 8);
-    ASSERT_EQ(cmds[3].addr, MEM_WORD + 0x0FFFFFF0u / 8);
-    ASSERT_EQ(cmds[3].addr * 8u + 16u, MISTER_DDR_END);
+    ASSERT_EQ(cmds[3].addr, MEM_WORD + (0x10000000u - LINE_BYTES) / 8);
+    ASSERT_EQ(cmds[3].addr * 8u + LINE_BYTES, MISTER_DDR_END);
     ASSERT_EQ(cmds[4].addr, MEM_WORD);
     ASSERT_GUARDS();
 }

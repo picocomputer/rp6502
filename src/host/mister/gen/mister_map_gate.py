@@ -19,7 +19,7 @@ at the top. This gate checks the rest:
   SS_CONF, and Load ROM's address, the ROM slot, from its SLOT_CONF.
 - mister_mem puts the soft CPU's memory and the staging store at the soft
   CPU's block, mister_version_pkg's MEM_BASE: the cache's line n at
-  MEM_BASE + 16n, and the store's byte n at MEM_BASE + n.
+  MEM_BASE + n times its bytes, and the store's byte n at MEM_BASE + n.
 - sw/bridge.h places the ROM slot and the savestate slots in the staging
   store from mister_version.h, at their distance from MEM_BASE.
 - The firmware reaches the debug console's block only through the host
@@ -88,12 +88,13 @@ def main() -> int:
     for what, line in (
             ("its base", r"MEM_WORD = 29'\(MEM_BASE >> 3\);"),
             ("the cache's lines",
-             r"mister_mem_addr = MEM_WORD \+ 29'\(\{line_addr, 1'b0\}\);"),
+             r"mister_mem_addr = MEM_WORD \+ 29'\(\{line_addr, "
+             r"BEAT_AB'\(1'b0\)\}\);"),
             ("the staging store's writes",
              r"mister_mem_addr = MEM_WORD \+ 29'\(stage_addr\[27:3\]\);"),
             ("the staging store's reads",
-             r"mister_mem_addr = MEM_WORD \+ 29'\(\{stage_addr\[27:4\], "
-             r"1'b0\}\);")):
+             r"mister_mem_addr = MEM_WORD\s+\+ 29'\(\{stage_addr"
+             r"\[27:LINE_AB\], BEAT_AB'\(1'b0\)\}\);")):
         if not re.search(line, mem):
             bad.append(f"mister_mem does not put {what} at "
                        f"mister_version_pkg's MEM_BASE")

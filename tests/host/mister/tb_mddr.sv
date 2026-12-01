@@ -12,7 +12,10 @@
 
 module tb_mddr
     import mem_pkg::*;
-(
+#(
+    /* The cache's line, in the soft CPU's words. */
+    parameter int LINE_WORDS = 4
+) (
     input logic clk,
     input logic rst_n,
     input logic fence,
@@ -28,9 +31,9 @@ module tb_mddr
 
     input logic line_pend,
     input logic line_we,
-    input logic [MEM_AW-3:0] line_addr,
-    input logic [127:0] line_wdata,
-    output logic [127:0] tb_mddr_line_rdata,
+    input logic [MEM_AW-$clog2(LINE_WORDS)-1:0] line_addr,
+    input logic [32*LINE_WORDS-1:0] line_wdata,
+    output logic [32*LINE_WORDS-1:0] tb_mddr_line_rdata,
     output logic tb_mddr_line_done,
 
     input logic x_avail,
@@ -61,10 +64,10 @@ module tb_mddr
     logic mem_req, mem_we, mem_take, mem_rvalid, mem_rlast;
     logic [28:0] mem_addr;
     logic [7:0] mem_beats, mem_be;
-    logic [127:0] mem_wdata;
+    logic [32*LINE_WORDS-1:0] mem_wdata;
     logic [63:0] mem_rdata;
 
-    mister_mem mem (
+    mister_mem #(.LINE_WORDS(LINE_WORDS)) mem (
         .clk(clk),
         .rst_n(rst_n),
         .fence(fence),
@@ -97,7 +100,7 @@ module tb_mddr
         .ddr_rdata(mem_rdata)
     );
 
-    mister_ddr ddr (
+    mister_ddr #(.LINE_WORDS(LINE_WORDS)) ddr (
         .clk(clk),
         .sys_reset(sys_reset),
         .mem_req(mem_req),

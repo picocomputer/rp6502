@@ -11,8 +11,11 @@ stream carry it.
 
 - A MiSTer running the core, its `games/RP6502/boot.rom` a firmware built
   with `RP6502_CONSOLE_DEBUG` (`src/host/mister/README.md`, "The debug
-  console"). A tree built with tests has one as
-  `assets/mister_dcon/sw.bin`, the firmware the Verilator tests boot.
+  console"), such as a `src/host/mister` tree configured with
+  `-DRP6502_CONSOLE_DEBUG=ON`, whose `assets/mister/sw.bin` is stamped
+  with its build time like any other. The tests' `assets/mister_dcon`
+  firmware is not for the bench: its version is a fixed `0.0`, so a
+  simulated screen never changes with the build.
 - ssh to the MiSTer as root. With `SSHPASS` set, `sshpass -e` gives ssh
   the password, as the bench's needs.
 - `hil-dcon.rp6502` and `hil-dcon.mgl` on the card, which `hil.py

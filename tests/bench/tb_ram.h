@@ -12,9 +12,9 @@
 #include <cstring>
 
 /* The soft CPU's memory as the machine sees it behind its line port:
- * 512 KB that answer a line of 16 bytes at a time, where the Pocket has
- * its SDRAM. The ROM block is the first TB_RAM_ROM bytes, which hold the
- * program and take no store, and the RAM block starts after it. The cache
+ * 512 KB that answer a line, the port's width, at a time, where the Pocket
+ * has its SDRAM. The ROM block is the first TB_RAM_ROM bytes, which hold
+ * the program and take no store, and the RAM block starts after it. The cache
  * in soc.sv holds the newest copy of the lines the soft CPU has stored
  * to, so a program hands a test its results through the staging store. */
 #define TB_RAM_BYTES 0x80000u
@@ -72,11 +72,12 @@ template <typename Dut> static void tb_ram_tick(Dut *dut)
     }
     else if (!ram.done && ++ram.wait >= TB_RAM_WAIT)
     {
-        uint8_t *line = ram.mem + (uint32_t)dut->wiring_line_addr * 16;
+        const uint32_t bytes = sizeof dut->line_rdata;
+        uint8_t *line = ram.mem + (uint32_t)dut->wiring_line_addr * bytes;
         if (dut->wiring_line_we)
-            memcpy(line, dut->wiring_line_wdata.data(), 16);
+            memcpy(line, dut->wiring_line_wdata.data(), bytes);
         else
-            memcpy(dut->line_rdata.data(), line, 16);
+            memcpy(dut->line_rdata.data(), line, bytes);
         ram.done = true;
     }
     dut->line_done = ram.done;

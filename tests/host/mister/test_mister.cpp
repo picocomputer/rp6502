@@ -1142,38 +1142,6 @@ UTEST_F(mister, boot_with_random_ddr3_latency)
     boot(utest_result, 0, SW_BIN, true);
 }
 
-/* sys_top's RESET, as Main's app_restart pulses it with the core loaded,
- * on each clock of a read's way through the DDR3's port: the terminator
- * holds the port, nothing is asked of it meanwhile, the read is
- * answered, and the port goes on, so the boot.rom Main sends next lands
- * and boots. */
-UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
-{
-    std::vector<uint8_t> fw = boot_rom();
-    ASSERT_TRUE(booted(utest_result));
-    for (long lag = 0; lag < 12; lag++)
-    {
-        long guard = 0;
-        while (!dut->tb_mister_ddr_rd && guard++ < 10000000L)
-            cycle();
-        ASSERT_TRUE(dut->tb_mister_ddr_rd);
-        cycles(lag);
-        tb.sys_reset = true;
-        dut->reset = 1;
-        cycles(64);
-        tb.sys_reset = false;
-        dut->reset = 0;
-        guard = 0;
-        while (!dut->rootp->tb_mister__DOT__core__DOT__ddr_idle
-               && guard++ < 10000)
-            cycle();
-        ASSERT_LT(guard, 10000L);
-        cycles(2 * 840000L);
-    }
-    core_start(utest_result, fw);
-    check_terminal(utest_result, settle());
-}
-
 /* The OSD's reset, and Main's download of boot.rom after it, at any time
  * the firmware runs: no line of the cache's reaches the DDR3 once the
  * soft CPU is held, before the boot loader's words or after them, so
@@ -1582,6 +1550,46 @@ UTEST_F(mister, a_rom_of_exactly_128_mb_is_refused)
     ASSERT_EQ(rom_size(), 0xFFFFFFFFu);
     ASSERT_TRUE(said_by("?ROM too large", from));
     ASSERT_TRUE(sixty_five_held());
+}
+
+/* sys_top's RESET, as Main's app_restart pulses it with the core loaded,
+ * on each clock of a read's way through the DDR3's port: the terminator
+ * holds the port, nothing is asked of it meanwhile, the read is
+ * answered, and the port goes on, so the boot.rom Main sends next lands
+ * and boots, and runs the ROM again. The reads are sleepasset's, which
+ * reads its asset through ROM: over and over, each pass from the slot in
+ * the DDR3; the firmware's idle loop fits the cache and asks for none. */
+UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
+{
+    std::vector<uint8_t> fw = boot_rom();
+    ASSERT_TRUE(booted(utest_result));
+    std::vector<uint8_t> rom = read_rom(SLEEPASSET_ROM);
+    ASSERT_GT(rom.size(), 0u);
+    size_t from = tb.said.size();
+    ASSERT_TRUE(load_rom(rom).ended);
+    ASSERT_TRUE(said_by("reading ROM:", from));
+    for (long lag = 0; lag < 12; lag++)
+    {
+        long guard = 0;
+        while (!dut->tb_mister_ddr_rd && guard++ < 10000000L)
+            cycle();
+        ASSERT_TRUE(dut->tb_mister_ddr_rd);
+        cycles(lag);
+        tb.sys_reset = true;
+        dut->reset = 1;
+        cycles(64);
+        tb.sys_reset = false;
+        dut->reset = 0;
+        guard = 0;
+        while (!dut->rootp->tb_mister__DOT__core__DOT__ddr_idle
+               && guard++ < 10000)
+            cycle();
+        ASSERT_LT(guard, 10000L);
+        cycles(2 * 840000L);
+    }
+    from = tb.said.size();
+    core_start(utest_result, fw);
+    ASSERT_TRUE(said_by("reading ROM:", from));
 }
 
 /* Main's input, as hps_io gives it: a program that maps the keyboard's,

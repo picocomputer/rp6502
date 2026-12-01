@@ -57,7 +57,10 @@
 
 module mister_ddr
     import mister_version_pkg::*;
-(
+#(
+    /* mister_mem's line, in the soft CPU's 32-bit words. */
+    parameter int LINE_WORDS = 4
+) (
     input logic clk,
     input logic sys_reset,
 
@@ -67,7 +70,7 @@ module mister_ddr
     input logic [7:0] mem_beats,
     input logic [7:0] mem_be,
     /* A line of mister_mem's, its longest write. */
-    input logic [127:0] mem_wdata,
+    input logic [32*LINE_WORDS-1:0] mem_wdata,
     output logic mister_ddr_mem_take,
     output logic mister_ddr_mem_rvalid,
     output logic mister_ddr_mem_rlast,

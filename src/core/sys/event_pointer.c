@@ -26,13 +26,11 @@ void HOST_IN_RAM_FUNC event_mouse(const event_mouse_t *m)
 {
     if (m->gone)
     {
-        mouse_host_buttons(0);
+        mouse_host_event(0, 0, 0, 0, 0);
         tablet_host_mouse_gone();
         return;
     }
-    mouse_host_move(m->dx, m->dy);
-    mouse_host_buttons(m->buttons);
-    mouse_host_wheel(m->wheel, m->pan);
+    mouse_host_event(m->dx, m->dy, m->buttons, m->wheel, m->pan);
     tablet_host_mouse(m->dx, m->dy, m->buttons);
     tablet_host_wheel(m->wheel, m->pan);
 }

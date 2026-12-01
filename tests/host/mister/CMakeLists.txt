@@ -15,18 +15,27 @@ rp6502_add_module_test(mvideo SPLIT
 # the terminator in front of it: the cache's line bursts, the staging
 # store and its look-ahead, the boot loader's halfwords, window 6's reads
 # and writes, and the port's order through the soft CPU's reset and
-# sys_top's RESET. The bench reaches nothing of mem_pkg's ROM block.
-rp6502_add_module_test(mddr
-    TOP tb_mddr
-    RTL ${RP6502_SRC}/core/riscv/mem_pkg.sv
-        ${RP6502_ASSETS}/mister_version_pkg.sv
-        ${RP6502_MISTER_CORE}/mister_ddr.sv
-        ${RP6502_MISTER_CORE}/mister_mem.sv
-        ${MISTER_TB}/tb_mddr.sv
-    ARGS -Wno-UNUSEDPARAM
-    INCLUDES ${RP6502_GEN}
-    DEPENDS rp6502_gen_c
-    TIMEOUT 120)
+# sys_top's RESET. The bench reaches nothing of mem_pkg's ROM block. It
+# runs with the cache's lines of 4, 8 and 16 words.
+foreach(_mddr IN ITEMS "mddr 4" "mddr8 8" "mddr16 16")
+    separate_arguments(_mddr)
+    list(GET _mddr 0 _name)
+    list(GET _mddr 1 _line)
+    rp6502_add_module_test(${_name}
+        SOURCES test_mddr.cpp
+        TOP tb_mddr
+        PREFIX V${_name}
+        RTL ${RP6502_SRC}/core/riscv/mem_pkg.sv
+            ${RP6502_ASSETS}/mister_version_pkg.sv
+            ${RP6502_MISTER_CORE}/mister_ddr.sv
+            ${RP6502_MISTER_CORE}/mister_mem.sv
+            ${MISTER_TB}/tb_mddr.sv
+        ARGS -Wno-UNUSEDPARAM -GLINE_WORDS=${_line}
+        INCLUDES ${RP6502_GEN}
+        DEFS MDDR_MODEL=V${_name}
+        DEPENDS rp6502_gen_c
+        TIMEOUT 120)
+endforeach()
 
 # sw/hps.c into the real HID drivers, as tests/host/pocket's apf test has
 # apf.c, with the MiSTer's machine.h.
@@ -111,11 +120,11 @@ if(RP6502_SOFT_CPU)
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}" ARGV_ROM="${ARGV_ROM}"
             SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
             FILETEST_ROM="${FILETEST_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
-            SLEEPHELD_ROM="${SLEEPHELD_ROM}"
+            SLEEPHELD_ROM="${SLEEPHELD_ROM}" SLEEPASSET_ROM="${SLEEPASSET_ROM}"
             SW_BIN_DCON="${SW_BIN_MISTER_DCON}"
             ${RP6502_MISTER_FATFS_DEFINITIONS}
         DEPENDS argv_roms savgrow_roms filetest_roms sleepfile_roms
-            rp6502_gen_c sw_bin_mister_dcon
+            sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
         TIMEOUT 1200)
 
     # What filetest.rp6502 printed in mister.the_whole_drive_conforms,
