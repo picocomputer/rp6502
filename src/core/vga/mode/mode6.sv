@@ -56,8 +56,9 @@ module mode6 (
     logic [15:0] config_s;
     logic [23:0] sys_s[2];
 
-    /* Both copies of the image in one block. */
-    (* ramstyle = "M10K, no_rw_check" *)
+    /* Both copies of the image in one memory. The copy a frame draws is
+     * never the one being written. */
+    (* ramstyle = "no_rw_check" *)
     logic [31:0] img[256] /*verilator public_flat_rw*/;
 
     logic reg_w, img_w;

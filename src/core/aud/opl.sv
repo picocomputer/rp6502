@@ -115,8 +115,9 @@ module opl
     endfunction
 
     /* Entries are reg | val << 8. q_wr and q_rd only count up, an entry's
-     * slot is its pointer's low 8 bits, and q_len is the count. */
-    (* ramstyle = "M10K, no_rw_check" *)
+     * slot is its pointer's low 8 bits, and q_len is the count. An entry
+     * is read only after it is written. */
+    (* ramstyle = "no_rw_check" *)
     logic [15:0] queue[256];
     logic [8:0] q_wr, q_rd;
     logic [31:0] drops_inc;
@@ -186,8 +187,9 @@ module opl
      * opl.md 7.6: the modulators of channels 0-2 read A9-AB and B9-BB, and
      * channels 0-5 take CON and FB from C9-CE. Those are copies of A0-A2,
      * B0-B2 and C0-C5 that follow a sample late, but for the CON of C3-C5,
-     * which is copied at once. */
-    (* ramstyle = "M10K, no_rw_check" *)
+     * which is copied at once. A read of an address on the clock that
+     * writes it is not used. */
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] regs[256] /*verilator public_flat_rd*/;
     logic [7:0] rr_a, rw_a, rw_d, regs_q, ra_a, ra_q;
     logic rw_we;
@@ -203,7 +205,6 @@ module opl
     /* {state, level, phase accumulator} by operator offset. The walk holds
      * the slot's address for all 15 clocks, so the registered read is the
      * slot's word from clock 1 on. */
-    (* ramstyle = "M10K" *)
     logic [29:0] slot_mem[32];
     logic [4:0] sl_ra, sl_wa, sl_a, sl_w;
     logic [29:0] sl_q, sl_wd;
@@ -219,7 +220,6 @@ module opl
         sl_q <= slot_mem[sl_a];
 
     /* A modulator's last two outputs, {h2, h1}, by {slot / 6, slot % 3}. */
-    (* ramstyle = "M10K" *)
     logic [25:0] chan_mem[16];
     logic [3:0] ch_ra, ch_wa, cm_a, cm_w;
     logic [25:0] ch_q, ch_wd;
@@ -235,7 +235,6 @@ module opl
         ch_q <= chan_mem[cm_a];
 
     /* log-sin at 0, (exp | 1024) << 1 at 256 (opl.md 4.1). */
-    (* ramstyle = "M10K, no_rw_check" *)
     logic [11:0] rom[512];
     logic [8:0] rom_a;
     logic [11:0] rom_q;

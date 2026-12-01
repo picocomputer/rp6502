@@ -73,7 +73,8 @@ module palcache
     always_comb wa_a = ha_a[14:1];
     always_comb wa_b = ha_b[14:1];
 
-    /* A copy of the tags for each lookup, because an MLAB reads through
+    /* A copy of the tags for each lookup, because the compare reads them
+     * without a clock, which only an MLAB can do, and an MLAB reads through
      * one port. A tag carries the row its word landed in, so the flush
      * empties the cache by counting rows rather than by clearing a bit
      * per line. Each flush restamps one line with the row that is ending,
@@ -111,7 +112,7 @@ module palcache
     /* The colors, each line's low one in lo and its high in hi. Each
      * block's ports read for the two lookups, and the landing word is
      * written through the ports of the lookup it answers, which reads
-     * nothing that clock. */
+     * nothing that clock. Two write ports take an M10K; an MLAB has one. */
     (* ramstyle = "M10K, no_rw_check" *)
     logic [15:0] lo[256];
     (* ramstyle = "M10K, no_rw_check" *)

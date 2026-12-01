@@ -30,7 +30,7 @@
  * the tick's edge, so a write, clear, open or close lands before a sample
  * or after it. One on the tick's own clock is after it.
  *
- * The histories share one M10K of 128 words: PCM's at 0-63, a frame's two
+ * The histories share one memory of 128 words: PCM's at 0-63, a frame's two
  * channels in a word, left in the low half, and the OPL2's at 64-127 in
  * the low halves. The player runs on every tick, open or closed, and its
  * history carries on across both, so a filter's tail plays out behind the
@@ -167,16 +167,17 @@ module pcm
         end
     end
 
-    /* The FIFO's four banks, 1024 bytes each in M10K. Port A writes and
-     * reads back at w_row, port B is the player's read. In a generate loop, Quartus builds each bank as two RAMs, one
-     * for each read port. */
-    (* ramstyle = "M10K, no_rw_check" *)
+    /* The FIFO's four banks, 1024 bytes each. Each writes and reads back
+     * at w_row, and the player reads at r_row. The player never reads a
+     * byte at stage or past it, and the read at w_row on the clock that
+     * writes it is not used. */
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] bank0[1024];
-    (* ramstyle = "M10K, no_rw_check" *)
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] bank1[1024];
-    (* ramstyle = "M10K, no_rw_check" *)
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] bank2[1024];
-    (* ramstyle = "M10K, no_rw_check" *)
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] bank3[1024];
     logic [31:0] fa_q;
     logic [7:0] fq[4];
@@ -243,9 +244,8 @@ module pcm
                 dec[c] = {~lo[7], lo[6:0], 8'd0};
         end
 
-    /* The histories, one M10K. The OPL's write wins a clock;
+    /* The histories, one memory. The OPL's write wins a clock;
      * a push waits it out. */
-    (* ramstyle = "M10K" *)
     logic [31:0] hist[128];
     initial for (int i = 0; i < 128; i++) hist[i] = '0;
     logic [6:0] s_ha;
