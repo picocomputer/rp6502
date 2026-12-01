@@ -16,6 +16,17 @@ The core runs on stock Main. These small changes to Main_MiSTer would
 make it better, and are small enough to be likely accepted. Add to this
 list as more come up.
 
+- **A shared folder. High priority.** A core can write only inside an
+  image Main opened and named; the one file it can make and grow is its
+  `.sav`. It cannot create a file in `games/RP6502/`, so the machine
+  cannot keep a ROM it fetched where Load ROM finds it. Main already
+  gives ao486 and the PCXT cores (`support/x86/x86_share.cpp`, switched
+  on by `is_x86()`) and Minimig (`support/minimig/minimig_share.cpp`) a
+  shared folder: the core asks through a mailbox in DDR3, and Main
+  opens, creates, writes, renames and lists real files under
+  `SHARED_FOLDER`. The same service for RP6502, a core-name check like
+  the others and rooted at `games/RP6502/`, would let the firmware give
+  programs the MiSTer's own files, as the Pocket's bridge does.
 - **UTC.** `user_io.cpp`'s `rtc_is_utc()` names the cores (NeXT, HP
   9000, XL1200) whose timestamp, hps_io's `TIMESTAMP`, is UTC; every
   other core gets the MiSTer's local time on the RTC and its local
