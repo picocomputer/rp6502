@@ -64,9 +64,12 @@ list as more come up.
   RIA-W runs it over Wi-Fi, and does its own DHCP. The core needs only
   the block, reached uncached as the debug console's is, and a Network
   option in the OSD. On a wired MiSTer the default, eth0, needs no setup:
-  the machine gets its own lease from the LAN. Main has no NAT, and a
-  Wi-Fi station cannot send a second MAC, so over Wi-Fi only tap0 works
-  and the user routes it by hand.
+  the machine gets its own lease from the LAN. A Wi-Fi station cannot
+  send a second MAC, so over Wi-Fi only tap0 works, and Main has no NAT:
+  today the user routes it by hand. The ask includes that: with no wired
+  link, Main forwards and NATs tap0 out through Wi-Fi and gives the
+  machine an address on it, so outbound connections work with no setup.
+  Inbound ones through the NAT are nice to have, not needed.
 - **UTC.** `user_io.cpp`'s `rtc_is_utc()` names the cores (NeXT, HP
   9000, XL1200) whose timestamp, hps_io's `TIMESTAMP`, is UTC; every
   other core gets the MiSTer's local time on the RTC and its local
