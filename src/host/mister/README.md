@@ -38,6 +38,35 @@ list as more come up.
   block, so that 8 KB page moves out of the way (The DDR3, below).
   Pretending to be an x86 core is not an option: `is_x86()` turns on all
   of Main's PC support.
+- **Ethernet. High priority.** The machine's only link off the MiSTer is
+  the UART, so it cannot fetch a ROM, set its clock over NTP, or reach
+  what the RIA-W reaches over Wi-Fi. Main already bridges Ethernet
+  frames through DDR3 for about ten cores. Sun, HP 9000, DEC Alpha and
+  IBM RS/6000 share one mailbox protocol in which Main is the wire: the
+  core writes frames into TX slots and Main sends them on a raw socket,
+  and Main writes received frames into RX slots, with a write and read
+  index each way, a generation word for core resets and a MAC word.
+  `support/decalpha/decalpha_enet.cpp` is the cleanest copy, switched on
+  by `is_decalpha()`, over the host layer every bridge uses
+  (`support/minimig/minimig_a2065_ethernet.cpp`): eth0 or eth1
+  promiscuous with a filter on the guest's MAC, a macvlan child of eth0,
+  or tap0. The proposal is decalpha_enet.cpp's own code, polled for
+  RP6502 too, with two changes:
+  - **Our own base.** Every bridge maps 0x1FF00000, outside the part of
+    the DDR3 a core keeps to. Ours is 64 KB at 0x30410000, just past the
+    debug console's block (The DDR3, below). Better still, one module
+    could serve all five cores, given each one's base, magic, status
+    field and MAC prefix, instead of a fifth copy.
+  - **Our own MAC.** A locally administered one, 02 then eth0's low
+    bytes, in place of a vendor OUI.
+
+  No NIC is emulated: the firmware runs lwIP over the slots, as the
+  RIA-W runs it over Wi-Fi, and does its own DHCP. The core needs only
+  the block, reached uncached as the debug console's is, and a Network
+  option in the OSD. On a wired MiSTer the default, eth0, needs no setup:
+  the machine gets its own lease from the LAN. Main has no NAT, and a
+  Wi-Fi station cannot send a second MAC, so over Wi-Fi only tap0 works
+  and the user routes it by hand.
 - **UTC.** `user_io.cpp`'s `rtc_is_utc()` names the cores (NeXT, HP
   9000, XL1200) whose timestamp, hps_io's `TIMESTAMP`, is UTC; every
   other core gets the MiSTer's local time on the RTC and its local
