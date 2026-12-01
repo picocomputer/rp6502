@@ -1124,7 +1124,7 @@ jobs:
   # meanwhile fails here instead of losing what it holds.
   # ---------------------------------------------------------------------------
   mister-branch:
-    needs: [version, mister, release]
+    needs: [version, release]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
