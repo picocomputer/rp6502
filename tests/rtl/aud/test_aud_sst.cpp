@@ -15,6 +15,7 @@
 #include "Vtb_aud_sst.h"
 #include "Vtb_aud_sst___024root.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdint>
@@ -430,4 +431,4 @@ UTEST(aud_sst, every_saved_item_matters)
     }
 }
 
-UTEST_MAIN();
+TB_MAIN();

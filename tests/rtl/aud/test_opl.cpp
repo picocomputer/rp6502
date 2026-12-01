@@ -14,6 +14,7 @@
 #include "Vopl.h"
 #include "Vopl___024root.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdint>
@@ -736,6 +737,8 @@ UTEST_STATE();
 
 int main(int argc, const char *const argv[])
 {
+    if (tb_shard(argc, argv))
+        return tb_shard_run(argc, argv);
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vopl;
     dut->clk = 0;

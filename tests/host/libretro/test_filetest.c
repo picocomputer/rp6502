@@ -5,10 +5,13 @@
  *
  * filetest.rp6502 (tests/filetest) in the libretro core. A frontend has no
  * text channel, so the ROM's lines are read from the log it keeps in xram,
- * and written to filetest.log, which tests/filetest/run.py judges.
+ * and written to filetest.log, which tests/filetest/run.py judges by the
+ * table of the machine libretro.
  */
 
+#include "filetest_judge.h"
 #include "retro_fe.h"
+#include "tb_spawn.h"
 #include "utest.h"
 
 #include <stdio.h>
@@ -63,4 +66,8 @@ UTEST(filetest, the_whole_save_drive_is_logged)
     fe.unload_game();
     fe.have_save_dir = false;
     ASSERT_EQ(status, 2);
+    static const char *const judge[] = {
+        FILETEST_JUDGE, "--machine", "libretro",
+        TEST_SCRATCH "/filetest.log", NULL};
+    ASSERT_EQ(tb_spawn(judge), 0);
 }

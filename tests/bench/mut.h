@@ -7,6 +7,8 @@
 #ifndef _TESTS_BENCH_MUT_H_
 #define _TESTS_BENCH_MUT_H_
 
+#include "tb_shard.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -62,6 +64,8 @@ extern "C"
     UTEST_STATE();                                   \
     int main(int argc, const char *const argv[])     \
     {                                                \
+        if (tb_shard(argc, argv))                    \
+            return tb_shard_run(argc, argv);         \
         mut_init(argc, argv);                        \
         int rc = utest_main(argc, argv);             \
         mut_free();                                  \

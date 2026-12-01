@@ -15,6 +15,7 @@
 #include "Vopl_sst.h"
 #include "Vopl_sst___024root.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdint>
@@ -504,4 +505,4 @@ UTEST(opl_sst, every_saved_item_matters)
     }
 }
 
-UTEST_MAIN();
+TB_MAIN();

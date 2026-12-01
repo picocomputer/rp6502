@@ -22,4 +22,4 @@ rp6502_add_module_test(freeze
 
 # wiring.sdc's four-clock multicycle into the 6502, checked on every clock
 # while the soft CPU changes what the 6502 reads (tb_multicycle.h).
-rp6502_add_machine_test(multicycle SPLIT TIMEOUT 900)
+rp6502_add_machine_test(multicycle SHARDS 1 TIMEOUT 600)

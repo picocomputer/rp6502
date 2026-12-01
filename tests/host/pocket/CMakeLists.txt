@@ -110,13 +110,13 @@ rp6502_add_module_test(pbridge
 # snapshots work, and what a test must do to keep them right, is in
 # tests/bench/tb_snap.h.
 if(RP6502_SOFT_CPU)
-    rp6502_add_machine_test(pocket FIRMWARE SPLIT SAVABLE
+    rp6502_add_machine_test(pocket FIRMWARE SAVABLE SHARDS 1
         TOP tb_pocket
         RTL ${POCKET_STACK}
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
         TIMEOUT 1200)
 
-    rp6502_add_machine_test(psleep FIRMWARE SPLIT SAVABLE
+    rp6502_add_machine_test(psleep FIRMWARE SAVABLE SHARDS 2
         TOP tb_pocket
         RTL ${POCKET_STACK}
         DEFS FILE_ROM="${FILE_ROM}" AUD_SST_ROM="${AUD_SST_ROM}"
@@ -126,7 +126,7 @@ if(RP6502_SOFT_CPU)
         DEPENDS file_roms aud_roms sleepfile_roms sleepasset_roms wakeclk_roms
         TIMEOUT 1200)
 
-    rp6502_add_machine_test(pfile FIRMWARE SPLIT SAVABLE
+    rp6502_add_machine_test(pfile FIRMWARE SAVABLE SHARDS 3
         TOP tb_pocket
         RTL ${POCKET_STACK}
         DEFS FILE_ROM="${FILE_ROM}" FILETEST_ROM="${FILETEST_ROM}"
@@ -134,19 +134,7 @@ if(RP6502_SOFT_CPU)
             SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
             SAVRETRY_ROM="${SAVRETRY_ROM}"
         DEPENDS file_roms filetest_roms argv_roms sleepfile_roms savgrow_roms
-        TIMEOUT 1200)
-
-    # What filetest.rp6502 printed in pfile.the_whole_drive_conforms,
-    # judged by tests/filetest/expect.py.
-    add_test(NAME filetest.pocket-rtl
-        COMMAND ${RP6502_PYTHON} ${RP6502_TESTS_DIR}/filetest/run.py
-            judge --machine pocket-rtl ${CMAKE_CURRENT_BINARY_DIR}/filetest.log)
-    set_tests_properties(pfile.the_whole_drive_conforms PROPERTIES
-        FIXTURES_SETUP filetest_pocket_log)
-    set_tests_properties(filetest.pocket-rtl PROPERTIES
-        FIXTURES_REQUIRED filetest_pocket_log
-        TIMEOUT 60
-        LABELS "script;host.pocket")
+        TIMEOUT 1500)
 endif()
 
 # Every static and global of the firmware's units is in a row of its unit's

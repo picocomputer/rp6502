@@ -15,6 +15,7 @@
 #include "tb_rom.h"
 #include "tb_snap.h"
 #include "tb_stage.h"
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdio>
@@ -744,6 +745,8 @@ UTEST_STATE();
 
 int main(int argc, const char *const argv[])
 {
+    if (tb_shard(argc, argv))
+        return tb_shard_run(argc, argv);
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vtb_pocket;
     int rc = utest_main(argc, argv);

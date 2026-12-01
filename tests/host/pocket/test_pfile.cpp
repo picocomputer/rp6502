@@ -7,10 +7,13 @@
 #include "Vtb_pocket.h"
 #include "Vtb_pocket___024root.h"
 
+#include "filetest_judge.h"
 #include "tb_asm.h"
 #include "tb_apfcard.h"
 #include "tb_rom.h"
+#include "tb_spawn.h"
 #include "tb_stage.h"
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <algorithm>
@@ -365,7 +368,7 @@ static void sav_check(int *utest_result, tb_apfcard &card, bool grew)
     ASSERT_EQ(card.stale_bytes(PFILE_SAV_PATH), (size_t)0);
 }
 
-UTEST_MAIN();
+TB_MAIN();
 
 /* The ROM writes SAVE:T.DAT and reads it back. SAVE: is a FatFs volume in
  * the ROM's .sav, made by that first write, in the folder for the core's
@@ -406,8 +409,8 @@ static bool run_filetest()
     return false;
 }
 
-/* The console goes to filetest.log, which tests/filetest/run.py judges as
- * the test filetest.pocket-rtl. */
+/* The console goes to filetest.log, which tests/filetest/run.py judges by
+ * the table of the machine pocket-rtl. */
 UTEST(pfile, the_whole_drive_conforms)
 {
     std::vector<uint8_t> rom = read_file(FILETEST_ROM);
@@ -423,6 +426,10 @@ UTEST(pfile, the_whole_drive_conforms)
     auto it = g_card.files.find(PFILE_SAV_PATH);
     ASSERT_TRUE(it != g_card.files.end());
     sav_check(utest_result, g_card, false);
+    static const char *const judge[] = {
+        FILETEST_JUDGE, "--machine", "pocket-rtl",
+        TEST_SCRATCH "/filetest.log", NULL};
+    ASSERT_EQ(tb_spawn(judge), 0);
     teardown();
 }
 

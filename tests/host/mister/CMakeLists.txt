@@ -12,7 +12,7 @@ endif()
 # The rest is the rtl tree's: the MiSTer's core and its parts.
 set(MISTER_TB ${CMAKE_CURRENT_LIST_DIR})
 
-rp6502_add_module_test(mvideo SPLIT
+rp6502_add_module_test(mvideo SHARDS 1
     TOP tb_mvideo
     RTL ${RP6502_SRC}/core/vga/scan/timing_pkg.sv
         ${RP6502_SRC}/core/vga/canvas_pkg.sv
@@ -115,7 +115,7 @@ endif()
 if(RP6502_SOFT_CPU)
     rp6502_mister_sw(mister_dcon CONSOLE_DEBUG)
     set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
-    rp6502_add_machine_test(mister FIRMWARE HOST mister SPLIT SAVABLE
+    rp6502_add_machine_test(mister FIRMWARE HOST mister SAVABLE SHARDS 8
         TOP tb_mister
         SOURCES test_mister.cpp ${MISTER_TB}/tb_savvol.c ${RP6502_GEN}/sav_template.c
         RTL ${RP6502_ASSETS}/mister_version_pkg.sv
@@ -134,17 +134,5 @@ if(RP6502_SOFT_CPU)
             ${RP6502_OSAL_FAT_SAVE_DEFINITIONS}
         DEPENDS argv_roms savgrow_roms filetest_roms sleepfile_roms
             sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
-        TIMEOUT 1200)
-
-    # What filetest.rp6502 printed in mister.the_whole_drive_conforms,
-    # judged by tests/filetest/expect.py.
-    add_test(NAME filetest.mister-rtl
-        COMMAND ${RP6502_PYTHON} ${RP6502_TESTS_DIR}/filetest/run.py
-            judge --machine mister-rtl ${CMAKE_CURRENT_BINARY_DIR}/filetest.log)
-    set_tests_properties(mister.the_whole_drive_conforms PROPERTIES
-        FIXTURES_SETUP filetest_mister_log)
-    set_tests_properties(filetest.mister-rtl PROPERTIES
-        FIXTURES_REQUIRED filetest_mister_log
-        TIMEOUT 60
-        LABELS "script;host.mister")
+        TIMEOUT 1800)
 endif()

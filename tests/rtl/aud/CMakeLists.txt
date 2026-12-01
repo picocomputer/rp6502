@@ -42,14 +42,14 @@ rp6502_submodule(vendor/YM3812-LLE SENTINEL fmopl2.c
 if(RP6502_HAVE_LLE)
     set(_emu ${RP6502_ROOT}/tests/host/emu)
     set(_lle ${RP6502_VENDOR}/YM3812-LLE)
-    rp6502_add_module_test(opl SPLIT
+    rp6502_add_module_test(opl SHARDS 1
         TOP opl
         RTL ${RP6502_ASSETS}/opl_rom_pkg.sv ${RP6502_SRC}/core/aud/opl.sv
         SOURCES test_opl.cpp ${RP6502_SRC}/core/aud/opl.c
             ${_emu}/opl_script.c ${_emu}/opl_lle.c ${_lle}/fmopl2.c
         INCLUDES ${RP6502_GEN} ${_emu} ${_lle} ${RP6502_SRC}/host/pocket
         DEPENDS rp6502_gen_assets rp6502_gen_c
-            TIMEOUT 600)
+        TIMEOUT 900)
     set_source_files_properties(${_lle}/fmopl2.c PROPERTIES
         COMPILE_OPTIONS "-O2;-w")
 else()
@@ -58,21 +58,21 @@ endif()
 
 # The savestate port of each engine: two sessions, one restored from the
 # other's image, held to each other sample for sample.
-rp6502_add_module_test(opl_sst SPLIT
+rp6502_add_module_test(opl_sst SHARDS 1
     TOP opl
     PREFIX Vopl_sst
     RTL ${RP6502_ASSETS}/opl_rom_pkg.sv ${RP6502_SRC}/core/aud/opl.sv
     DEPENDS rp6502_gen_assets
     TIMEOUT 600)
 
-rp6502_add_module_test(psg_sst SPLIT
+rp6502_add_module_test(psg_sst SHARDS 1
     TOP psg
     PREFIX Vpsg_sst
     RTL ${RP6502_ASSETS}/psg_pkg.sv ${RP6502_SRC}/core/aud/psg.sv
     DEPENDS rp6502_gen_assets
     TIMEOUT 600)
 
-rp6502_add_module_test(aud_sst SPLIT
+rp6502_add_module_test(aud_sst SHARDS 1
     TOP tb_aud
     PREFIX Vtb_aud_sst
     RTL ${AUD_BENCH_RTL}

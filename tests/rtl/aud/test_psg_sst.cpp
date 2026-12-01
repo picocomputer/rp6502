@@ -14,6 +14,7 @@
 #include "Vpsg_sst.h"
 #include "Vpsg_sst___024root.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdint>
@@ -387,4 +388,4 @@ UTEST(psg_sst, every_saved_item_matters)
     }
 }
 
-UTEST_MAIN();
+TB_MAIN();

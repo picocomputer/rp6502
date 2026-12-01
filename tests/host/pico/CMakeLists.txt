@@ -90,7 +90,7 @@ add_dependencies(test_vga_draw rp6502_gen_c)
 # backchannel's FIFO and a main loop whose work a case sets, on hardware
 # stubbed in vga_reply/ and vga/. Each case starts a VGA of its own, in a
 # process of its own.
-rp6502_add_test(vga_reply SPLIT
+rp6502_add_test(vga_reply SHARDS 1
     SOURCES test_vga_reply.c ${RP6502_SRC}/host/pico/vga/sys/ria.c
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/vga_reply ${CMAKE_CURRENT_LIST_DIR}/vga
         ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico)
@@ -130,7 +130,7 @@ add_dependencies(test_ria_paste rp6502_gen_c)
 # Each case boots a RIA of its own, in a process of its own. pix.c's
 # fallthrough attribute needs a GNU-compatible compiler.
 if(NOT MSVC)
-    rp6502_add_test(ria_vga SPLIT
+    rp6502_add_test(ria_vga SHARDS 1
         SOURCES test_vga.c
             ${RP6502_SRC}/host/pico/ria/sys/vga.c ${RP6502_SRC}/host/pico/ria/sys/pix.c
         INCLUDES ${CMAKE_CURRENT_LIST_DIR}/vga ${CMAKE_CURRENT_LIST_DIR}/stub

@@ -19,6 +19,7 @@
 #include "tb_multicycle.h"
 #include "tb_rv32.h"
 #include "tb_stage.h"
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdint>
@@ -421,6 +422,8 @@ UTEST_STATE();
 
 int main(int argc, const char *const argv[])
 {
+    if (tb_shard(argc, argv))
+        return tb_shard_run(argc, argv);
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     int rc = utest_main(argc, argv);
     if (dut)

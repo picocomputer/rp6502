@@ -11,6 +11,7 @@
 
 #include "vga/main.h"
 #include "vga/sys/ria.h"
+#include "tb_shard.h"
 #include "utest.h"
 #include <hardware/pio.h>
 #include <pico/time.h>
@@ -107,4 +108,4 @@ UTEST(vga_reply, a_detach_drops_the_reply)
     ASSERT_EQ(0u, sent_count);
 }
 
-UTEST_MAIN()
+TB_MAIN()

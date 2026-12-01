@@ -16,6 +16,7 @@
 #include "tb_snap.h"
 #include "tb_apfcard.h"
 #include "tb_stage.h"
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <algorithm>
@@ -740,7 +741,7 @@ static bool round_trip(const std::vector<uint8_t> &rom, const Card &card, At at,
     return true;
 }
 
-UTEST_MAIN();
+TB_MAIN();
 
 /* The audio program: the PSG, the OPL, PCM three quarters full and a VIA
  * timer, the 6502 writing them through RW0 and making no API call. The

@@ -13,6 +13,7 @@
 #include "opl_model.h"
 #include "opl_script.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <stdio.h>
@@ -988,4 +989,4 @@ UTEST(opl, sst_any_byte)
         }
 }
 
-UTEST_MAIN()
+TB_MAIN()

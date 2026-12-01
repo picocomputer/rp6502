@@ -74,11 +74,7 @@ if(RP6502_XTERM AND RP6502_XVFB AND EXISTS ${_xknown})
 endif()
 add_test(NAME vttest
     COMMAND ${CMAKE_COMMAND} -E env ${_env} $<TARGET_FILE:vtrun> ${_screens})
-set_tests_properties(vttest PROPERTIES TIMEOUT 600 LABELS "slow;host.vttest"
-    FIXTURES_REQUIRED vttest_screens)
-# The last run's screens go first, so what is there after a run is its own.
-add_test(NAME vttest_screens_clean COMMAND ${CMAKE_COMMAND} -E rm -rf ${_screens})
-set_tests_properties(vttest_screens_clean PROPERTIES FIXTURES_SETUP vttest_screens)
+set_tests_properties(vttest PROPERTIES TIMEOUT 600 LABELS "slow;host.vttest")
 
 # The stream of the walk, which the walk writes as it gives it to xterm, held
 # through the RIA's console terminal and the VGA's (tests/host/xcheck) after

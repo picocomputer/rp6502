@@ -95,20 +95,17 @@ function(rp6502_model_bench target)
 endfunction()
 
 function(rp6502_add_module_test name)
-    cmake_parse_arguments(U "SPLIT" "TOP;PREFIX;TIMEOUT"
+    cmake_parse_arguments(U "" "TOP;PREFIX;TIMEOUT;SHARDS"
         "RTL;SOURCES;INCLUDES;DEFS;LIBS;DEPENDS;ARGS" ${ARGN})
     if(NOT U_SOURCES)
         set(U_SOURCES test_${name}.cpp)
     endif()
     set(_args SOURCES ${U_SOURCES} LABELS sim module)
-    foreach(kw INCLUDES DEFS LIBS TIMEOUT)
+    foreach(kw INCLUDES DEFS LIBS TIMEOUT SHARDS)
         if(U_${kw})
             list(APPEND _args ${kw} ${U_${kw}})
         endif()
     endforeach()
-    if(U_SPLIT)
-        list(APPEND _args SPLIT)
-    endif()
     rp6502_add_test(${name} ${_args})
     if(U_DEPENDS)
         add_dependencies(test_${name} ${U_DEPENDS})
@@ -150,8 +147,9 @@ endfunction()
 # tests/bench/mut.h and links mut_rtl, the Pocket's firmware on wiring.
 # INCLUDES are the bench's own folders, after the shared ones.
 function(rp6502_add_machine_test name)
-    cmake_parse_arguments(M "FIRMWARE;SPLIT;SAVABLE;MUT"
-        "TOP;PREFIX;TIMEOUT;HOST" "SOURCES;DEFS;RTL;DEPENDS;INCLUDES" ${ARGN})
+    cmake_parse_arguments(M "FIRMWARE;SAVABLE;MUT"
+        "TOP;PREFIX;TIMEOUT;HOST;SHARDS" "SOURCES;DEFS;RTL;DEPENDS;INCLUDES"
+        ${ARGN})
     if(NOT M_SOURCES)
         set(M_SOURCES test_${name}.cpp)
     endif()
@@ -165,8 +163,8 @@ function(rp6502_add_machine_test name)
     endif()
     set(_args SOURCES ${M_SOURCES} LABELS ${_labels}
         INCLUDES ${RP6502_BENCH} ${RP6502_GEN} ${RP6502_SRC} ${M_INCLUDES})
-    if(M_SPLIT)
-        list(APPEND _args SPLIT)
+    if(M_SHARDS)
+        list(APPEND _args SHARDS ${M_SHARDS})
     endif()
     set(_deps ${M_DEPENDS})
     if(M_FIRMWARE)

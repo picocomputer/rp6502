@@ -31,6 +31,7 @@
 #include "core/sys/xram.h"
 #include "core/term/draw.h"
 #include "core/term/vterm.h"
+#include "tb_shard.h"
 #include "utest.h"
 #include <hardware/dma.h>
 #include <hardware/irq.h>
@@ -1163,4 +1164,4 @@ UTEST(vga, no_selection_goes_with_no_vga)
     ASSERT_LT(sent_find(0xF, 0x0B, from), 0);
 }
 
-UTEST_MAIN()
+TB_MAIN()

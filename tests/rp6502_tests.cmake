@@ -125,13 +125,18 @@ endif()
 
 # What every test executable links, compiled once for the tree: tb_seed.c,
 # the host's answers a test's machine asks for, tb_version.c, the version
-# it shows, and the CRC. rp6502_bench_log sends the machine's log to stderr,
-# for every test but one that takes the log itself (SINK). Their objects go
-# into each test whole, wherever on the link line what calls them is.
+# it shows, the CRC, and tb_spawn.c, which runs another program.
+# rp6502_bench_log sends the machine's log to stderr, for every test but one
+# that takes the log itself (SINK). rp6502_bench_shard runs a shard of a
+# utest executable's cases (tb_shard.h). Their objects go into each test
+# whole, wherever on the link line what calls them is.
 add_library(rp6502_bench OBJECT ${RP6502_BENCH}/tb_seed.c
-    ${RP6502_BENCH}/tb_version.c ${RP6502_SRC}/core/sys/crc32.c)
+    ${RP6502_BENCH}/tb_version.c ${RP6502_SRC}/core/sys/crc32.c
+    ${RP6502_BENCH}/tb_spawn.c)
 add_library(rp6502_bench_log OBJECT ${RP6502_BENCH}/tb_log.c)
-foreach(_lib rp6502_bench rp6502_bench_log)
+add_library(rp6502_bench_shard OBJECT ${RP6502_BENCH}/tb_shard.c)
+target_include_directories(rp6502_bench_shard PRIVATE ${RP6502_UTEST_DIR})
+foreach(_lib rp6502_bench rp6502_bench_log rp6502_bench_shard)
     set_property(TARGET ${_lib} PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
     if(COMMAND rp6502_msvc_dialect)
         rp6502_msvc_dialect(${_lib})
@@ -166,6 +171,22 @@ foreach(_lib mut_emu mut_libretro)
         endif()
     endif()
 endforeach()
+
+# What the bench is told about this tree: filetest_judge.h's FILETEST_JUDGE,
+# the command, as C strings, that judges what filetest.rp6502 printed.
+# After it come --machine, the machine whose table it is judged by, and the
+# log (tests/filetest/README.md).
+set(RP6502_BENCH_GEN ${CMAKE_BINARY_DIR}/bench)
+set(_judge)
+foreach(_arg IN LISTS RP6502_PYTHON ITEMS
+        ${RP6502_TESTS_DIR}/filetest/run.py judge)
+    string(REPLACE "\\" "\\\\" _arg "${_arg}")
+    string(REPLACE "\"" "\\\"" _arg "${_arg}")
+    list(APPEND _judge "\"${_arg}\"")
+endforeach()
+list(JOIN _judge ", " _judge)
+file(CONFIGURE OUTPUT ${RP6502_BENCH_GEN}/filetest_judge.h
+    CONTENT "/* Written by tests/rp6502_tests.cmake. */\n#define FILETEST_JUDGE ${_judge}\n")
 
 # rp6502_add_script_test(NAME <name> COMMAND <file> [<arg>...]
 #                        [TIMEOUT <seconds>] [NO_SAVE_FILE])
@@ -226,8 +247,17 @@ function(rp6502_add_script_test)
         LABELS "script;${_dir}")
 endfunction()
 
+# rp6502_add_test(<name> [SOURCES <file>...] [LIBS <lib>...] [INCLUDES <dir>...]
+#                 [DEFS <def>...] [LABELS <label>...] [DEPENDS <target>...]
+#                 [ROM <rom>] [TIMEOUT <seconds>] [SHARDS <n>] [SINK])
+# Adds test_<name>, test_<name>.c unless SOURCES names its files, and one
+# ctest entry, <name>, that runs it. SHARDS gives an executable whose cases
+# each want a process of their own n entries, <name>-<i>of<n> (or <name>
+# alone for 1), each of which runs every nth case in a process of its own
+# (tests/bench/tb_shard.h). TIMEOUT is an entry's. SINK leaves out
+# rp6502_bench_log, for a test that takes the machine's log itself.
 function(rp6502_add_test name)
-    cmake_parse_arguments(T "SPLIT;SINK" "ROM;TIMEOUT"
+    cmake_parse_arguments(T "SINK" "ROM;TIMEOUT;SHARDS"
         "SOURCES;LIBS;INCLUDES;DEFS;LABELS;DEPENDS" ${ARGN})
 
     file(RELATIVE_PATH _dir ${RP6502_TESTS_DIR} ${CMAKE_CURRENT_LIST_DIR})
@@ -242,7 +272,7 @@ function(rp6502_add_test name)
     endif()
 
     add_executable(test_${name} ${T_SOURCES})
-    target_link_libraries(test_${name} PRIVATE rp6502_bench)
+    target_link_libraries(test_${name} PRIVATE rp6502_bench rp6502_bench_shard)
     if(NOT T_SINK)
         target_link_libraries(test_${name} PRIVATE rp6502_bench_log)
     endif()
@@ -251,8 +281,8 @@ function(rp6502_add_test name)
     if(COMMAND rp6502_msvc_dialect)
         rp6502_msvc_dialect(test_${name})
     endif()
-    target_include_directories(test_${name} PRIVATE
-        ${RP6502_UTEST_DIR} ${RP6502_BENCH} ${RP6502_SRC} ${T_INCLUDES})
+    target_include_directories(test_${name} PRIVATE ${RP6502_UTEST_DIR}
+        ${RP6502_BENCH} ${RP6502_BENCH_GEN} ${RP6502_SRC} ${T_INCLUDES})
 
     if(T_LIBS)
         target_link_libraries(test_${name} PRIVATE ${T_LIBS})
@@ -273,40 +303,28 @@ function(rp6502_add_test name)
 
     add_dependencies(test_${name} rp6502_test_corpus ${T_DEPENDS})
 
-    set(_cases ${name})
-    if(T_SPLIT)
-        list(GET T_SOURCES 0 _src)
-        if(NOT IS_ABSOLUTE ${_src})
-            set(_src ${CMAKE_CURRENT_LIST_DIR}/${_src})
-        endif()
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_src})
-        set(_cases)
-        file(STRINGS ${_src} _decls REGEX "^UTEST(_F)?\\(")
-        foreach(_decl IN LISTS _decls)
-            string(REGEX REPLACE "^UTEST(_F)?\\( *([A-Za-z0-9_]+) *, *([A-Za-z0-9_]+).*"
-                "\\2.\\3" _case "${_decl}")
-            list(APPEND _cases ${_case})
+    if(NOT T_SHARDS)
+        add_test(NAME ${name} COMMAND test_${name})
+        set(_entries ${name})
+    else()
+        set(_entries)
+        foreach(_shard RANGE 1 ${T_SHARDS})
+            set(_entry ${name}-${_shard}of${T_SHARDS})
+            if(T_SHARDS EQUAL 1)
+                set(_entry ${name})
+            endif()
+            add_test(NAME ${_entry}
+                COMMAND test_${name} --shard=${_shard}/${T_SHARDS})
+            list(APPEND _entries ${_entry})
         endforeach()
-        if(NOT _cases)
-            message(FATAL_ERROR "${_src} declares no UTEST cases to split")
-        endif()
+        # The shard says what it ran. Without this, an executable whose
+        # main() does not hand --shard over runs every case in every entry
+        # and passes.
+        set_tests_properties(${_entries} PROPERTIES PASS_REGULAR_EXPRESSION
+            "\\[  SHARD   \\] [0-9]+ of [0-9]+: [1-9][0-9]* cases, 0 failed")
     endif()
-
-    foreach(_case IN LISTS _cases)
-        set(_filter)
-        if(T_SPLIT)
-            set(_filter --filter=${_case})
-        endif()
-        add_test(NAME ${_case} COMMAND test_${name} ${_filter})
-        set_tests_properties(${_case} PROPERTIES LABELS "${T_LABELS}")
-        if(T_TIMEOUT)
-            set_tests_properties(${_case} PROPERTIES TIMEOUT ${T_TIMEOUT})
-        endif()
-    endforeach()
-    if(T_SPLIT)
-        # utest exits with zero when --filter matches no case, so without this
-        # regular expression a case that never ran would pass.
-        set_tests_properties(${_cases} PROPERTIES
-            FAIL_REGULAR_EXPRESSION "Running 0 test cases")
+    set_tests_properties(${_entries} PROPERTIES LABELS "${T_LABELS}")
+    if(T_TIMEOUT)
+        set_tests_properties(${_entries} PROPERTIES TIMEOUT ${T_TIMEOUT})
     endif()
 endfunction()

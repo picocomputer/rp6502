@@ -16,6 +16,8 @@
  *
  * usage: vtrun OUTDIR [vttest arguments]
  *
+ * OUTDIR is emptied first, so what is in it after a run is that run's.
+ *
  * A menu goes by the number in its title, as 11.1 for "Menu 11.1: ...", or
  * main, or m03 for the fourth menu met where it has no title. A screen is
  * named after the menu choice that led to it and its place after that
@@ -72,6 +74,7 @@
 #include "host/sokol/cli/png.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <poll.h>
 #include <pty.h>
 #include <signal.h>
@@ -1567,6 +1570,15 @@ static FILE *vt_open(const char *name)
     return f;
 }
 
+static int vt_remove(const char *path, const struct stat *sb, int flag,
+                     struct FTW *at)
+{
+    (void)sb;
+    (void)flag;
+    (void)at;
+    return remove(path);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2)
@@ -1575,6 +1587,7 @@ int main(int argc, char **argv)
         return 2;
     }
     vt_outdir = argv[1];
+    nftw(vt_outdir, vt_remove, 16, FTW_DEPTH | FTW_PHYS);
     if (mkdir(vt_outdir, 0777) && errno != EEXIST)
     {
         fprintf(stderr, "vtrun: cannot make %s\n", vt_outdir);

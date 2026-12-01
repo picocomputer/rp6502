@@ -23,12 +23,15 @@
 #include "host/host.h"
 
 #include "mister_version.h"
+#include "filetest_judge.h"
 #include "tb_asm.h"
 #include "tb_mainsav.h"
 #include "tb_mainss.h"
 #include "tb_rom.h"
 #include "tb_snap.h"
+#include "tb_spawn.h"
 #include "tb_stage.h"
+#include "tb_shard.h"
 #include "utest.h"
 
 #include "tb_savvol.h"
@@ -2187,8 +2190,9 @@ UTEST_F(mister, an_invalid_save_refuses_the_rom)
 
 /* filetest.rp6502 (tests/filetest) on SAVE:, the MiSTer's only drive,
  * run to its AGAIN prompt. What the console said goes to filetest.log,
- * which tests/filetest/run.py judges as the test filetest.mister-rtl. It
- * removes what it made at its end, and the .sav keeps to the rules. */
+ * which tests/filetest/run.py judges by the table of the machine
+ * mister-rtl. It removes what it made at its end, and the .sav keeps to
+ * the rules. */
 UTEST_F(mister, the_whole_drive_conforms)
 {
     std::vector<uint8_t> rom = read_rom(FILETEST_ROM);
@@ -2204,6 +2208,10 @@ UTEST_F(mister, the_whole_drive_conforms)
     fclose(log);
     ASSERT_TRUE(done);
     sav_check(utest_result);
+    static const char *const judge[] = {
+        FILETEST_JUDGE, "--machine", "mister-rtl",
+        TEST_SCRATCH "/filetest.log", NULL};
+    ASSERT_EQ(tb_spawn(judge), 0);
 }
 
 /* The savestates in the OSD's four slots, in the DDR3 Main mirrors to the
@@ -2929,6 +2937,8 @@ UTEST_STATE();
 
 int main(int argc, const char *const argv[])
 {
+    if (tb_shard(argc, argv))
+        return tb_shard_run(argc, argv);
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vtb_mister;
     int rc = utest_main(argc, argv);
