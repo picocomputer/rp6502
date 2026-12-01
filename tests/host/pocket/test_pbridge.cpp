@@ -719,7 +719,10 @@ int main(int argc, const char *const argv[])
 {
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     int rc = utest_main(argc, argv);
-    dut->final();
-    delete dut;
+    if (dut)
+    {
+        dut->final();
+        delete dut;
+    }
     return rc;
 }
