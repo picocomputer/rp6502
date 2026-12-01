@@ -24,9 +24,20 @@ list as more come up.
   on by `is_x86()`) and Minimig (`support/minimig/minimig_share.cpp`) a
   shared folder: the core asks through a mailbox in DDR3, and Main
   opens, creates, writes, renames and lists real files under
-  `SHARED_FOLDER`. The same service for RP6502, a core-name check like
-  the others and rooted at `games/RP6502/`, would let the firmware give
-  programs the MiSTer's own files, as the Pocket's bridge does.
+  `SHARED_FOLDER`. The same service for RP6502 would let the firmware
+  give programs the MiSTer's own files, as the Pocket's bridge does.
+  The proposal is x86_share's own code, polled for RP6502 too, with
+  two extensions:
+  - **Long names.** x86_share is DOS's network redirector, so every
+    name is 8.3 and upper case (`name83()`). The machine's FAT has long
+    names everywhere else, so the requests need long-name forms.
+  - **A root per core.** `SHARED_FOLDER` is one MiSTer.ini setting,
+    shared with ao486. RP6502's root is `games/RP6502/`.
+
+  The mailbox is at 0x300CE000 (`SHMEM_ADDR`), inside the soft CPU's
+  block, so that 8 KB page moves out of the way (The DDR3, below).
+  Pretending to be an x86 core is not an option: `is_x86()` turns on all
+  of Main's PC support.
 - **UTC.** `user_io.cpp`'s `rtc_is_utc()` names the cores (NeXT, HP
   9000, XL1200) whose timestamp, hps_io's `TIMESTAMP`, is UTC; every
   other core gets the MiSTer's local time on the RTC and its local
