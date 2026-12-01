@@ -393,7 +393,7 @@ wire clk_a2;       // 100.8 MHz, three quarters of its period behind clk_sys
 wire clk_ph;       // 50.4 MHz, 12.4 ns behind clk_sys, XRAM's phase reference
 wire pll_locked;
 wire pll_locked_s;
-synch_3 s_pll (pll_locked, pll_locked_s, clk_74a);
+sync s_pll (.clk(clk_74a), .d(pll_locked), .q(pll_locked_s));
 
 pocket_pll pll (
     .refclk   ( clk_74a ),
@@ -429,7 +429,7 @@ pin_ddio_clk dram_clk_out (
 // separate input that holds the machine in reset while it is low.
 wire core_rst_n_74 = pll_locked_s;
 wire core_rst_n_sys;
-synch_3 s_rst_sys (core_rst_n_74, core_rst_n_sys, clk_sys);
+sync s_rst_sys (.clk(clk_sys), .d(core_rst_n_74), .q(core_rst_n_sys));
 
 pocket_core core (
     .clk_74a  ( clk_74a ),

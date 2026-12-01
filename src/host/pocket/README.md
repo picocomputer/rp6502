@@ -216,9 +216,10 @@ writing is answered err, because a write in progress cannot be caught
 whole; `std_sst_refused` in `core/api/std.c` says so on every machine.
 
 Otherwise the firmware writes `MACH_HOLD`. The machine stops on the
-first clock its audio engines are quiet: the 6502, the VIA and the bus
-stand still, and so do the audio engines' sample counters, the RIA's
-vsync and mtime, so the hold costs the machine no time. The clock keeps
+first clock its audio engines are quiet with no 6502 clock due in the
+next four: the 6502, the VIA and the bus stand still, and so do the
+audio engines' sample counters, the RIA's vsync and mtime, so the hold
+costs the machine no time. The clock keeps
 running, so the firmware can read every register of the machine. It runs
 `sst_save` into `SST_BLOB`, the blob window in the staging store, past
 the cache, lets the machine go and answers ok, or err if the save
@@ -734,9 +735,22 @@ runs no Quartus tool. On a card that already has the core, replacing
 `Assets/rp6502/common/boot.bin` is the whole update.
 
 The timing analyzer and the Design Assistant run with the fitter. The
-gates count what the machine's SDC collections match in the synthesis
-netlist, after synthesis and before the fit, against
-`quartus/wiring_sdc_counts.txt`, so a count is the same on every fit.
+gates count what the collections of the machine's SDC and `pocket.sdc`
+match in the synthesis netlist, after synthesis and before the fit,
+against `quartus/sdc_counts.txt`, so a count is the same on every fit.
+They also fail the build on a net over its `set_net_delay`, and on a
+crossing whose synchronizer the timing analyzer did not find.
+
+Every control bit and Gray-coded value that crosses between clocks,
+`clk_74a` and the PLL's, or from a pin, goes through
+`src/core/sys/sync.sv`, the machine's synchronizer, and `sync.sdc` cuts
+the path into its first flop. A value that a toggle guards, such as a
+file's parameters or a savestate's word, crosses beside its toggle, on a
+path `pocket.sdc` bounds. The pads, the host's time zone and keyboard
+words and the RTC cross whole, through `core/pocket_word.sv`'s
+handshake, whose data path `pocket.sdc` bounds the same way. The
+machine's reset is the one exception: it is asserted at once, with no
+clock, and released through two flops of its own in `core/pocket_core.sv`.
 
 **The project file is not a dependency of the fit.** Quartus rewrites
 the `.qsf` during a compile, and the next configure writes the generated

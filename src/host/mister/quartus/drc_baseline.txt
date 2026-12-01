@@ -29,8 +29,7 @@
 # clk_a2 and clk_ph are rtl/pll's other two outputs, which the report
 # names by the same VCOPH0 and sys_top.sdc puts in clk_sys's group, so
 # the machine's paths between them are timed. Ours cross a clock only in
-# D101, D102 and D103: RESET into run and mister_ddr's reset_1 and
-# reset_2, LED_USER, and AUDIO_L and AUDIO_R.
+# D101, D102 and D103: LED_USER, AUDIO_L and AUDIO_R, and RESET.
 core emu:emu|
 #
 # C104  A clock source drives a port that is not a clock input. Ours are
@@ -49,7 +48,7 @@ core emu:emu|
 #       same two with its PLL.
 C104 2
 #
-# D101  Bits that cross a clock without a synchronizer. Ours are 34:
+# D101  Bits that cross a clock without a synchronizer. Ours are 33:
 #
 #         32  mister_core_aud_l and mister_core_aud_r, AUDIO_L and
 #             AUDIO_R, registered on clk_sys whenever the machine has a
@@ -62,41 +61,22 @@ C104 2
 #             FPGA_CLK2_50 as LED_USER, which sys_top.v sends over I2C
 #             to the I/O board's LED: the LED is lit while Main loads
 #             boot.rom. A level that drives an LED
-#          1  reset_req, on FPGA_CLK2_50, into run and reset_1 among
-#             sys/'s alsa, audio_out, pll_cfg_hdmi and pll_hdmi
-#
-#       run and reset_1: RESET is sysmem's reset_out from reset_req, held
-#       for many clocks. RP6502.sv ORs it with status[0] and buttons[1],
-#       and mister_core registers the OR on clk_sys as run, so no glitch
-#       of the OR reaches the reset. run only clears the reset
-#       synchronizer mrst_s1 and mrst_n asynchronously, and the machine
-#       takes its reset from mrst_n, which leaves reset on a clk_sys edge
-#       two clocks after run rises. A run that goes metastable can only
-#       move the reset by a clock. reset_1 is the first of mister_ddr's
-#       flops of RESET, and D103 says why it is used directly.
-D101 34
+D101 33
 #
 # D102  Multi-bit crossings that are synchronized but may land
 #       misaligned. Ours are AUDIO_L and AUDIO_R into audio_out's cl1 and
 #       cr1, and D101 says why a misaligned sample is never taken.
 D102 2
 #
-# D103  Bits taken through a synchronizer that the rule does not accept.
-#       Ours is one structure: reset_req into mister_ddr's reset_1 and
-#       reset_2, among sys/'s alsa, pll_hdmi_adj and sysmem's own two
-#       flops of RESET for each port. The rule wants a synchronizer's
-#       first flop to feed only its second, and reset_1 also feeds
-#       ddr_hold. mister_ddr takes RESET through reset_1, reset_2 and
-#       reset_3, flops of clk_sys, and holds the DDR3's port while any is
-#       high. sysmem's f2sdram_safe_terminator takes the port on its own
-#       second flop of RESET, and a request that reaches the port after
-#       that is lost. A hold from reset_2 would rise on the same clock as
-#       the terminator, with nothing to spare; from reset_1 it rises a
-#       clock ahead, and that clock is the margin that covers a reset_1
-#       caught mid-change, or a terminator flop that sees RESET a clock
-#       early. That margin is why reset_1 feeds the port's issue directly.
-#       reset_3 keeps the hold a clock past the terminator's release, for
-#       the same margin on RESET's fall.
+# D103  One source synchronized into several clocks, or more than once
+#       into one, whose copies may change a clock apart. Ours is one:
+#       sys_top's reset_req, the RESET that mister_core takes once
+#       through sync.sv. sys/ also takes reset_req into clk_sys itself,
+#       in sysmem_lite, whose copy cuts the DDR3 port off, and into its
+#       audio and HDMI clocks. mister_ddr is written for the two copies
+#       to differ by a clock: a read the port swallows while the core's
+#       copy is still low is abandoned when RESET ends, and
+#       tests/host/mister models that skew.
 D103 1
 #
 # S104  A source drives a register's clock and another of its ports.

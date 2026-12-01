@@ -27,9 +27,6 @@ module wiring
 
     output logic [7:0] wiring_tx_data,
     output logic wiring_tx_valid,
-    input logic rx_valid,
-    input logic [7:0] rx_data,
-    output logic wiring_rx_taken,
 
     output logic [7:0] wiring_rv_tx_data,
     output logic wiring_rv_tx_valid,
@@ -100,8 +97,13 @@ module wiring
     output logic wiring_vid_frame
 );
 
+    /* calm: the 6502 captures on none of the three edges after the
+     * coming one, so a register that changes on the coming edge meets
+     * wiring.sdc's four clocks into the 6502. calm_long: nor on the
+     * fourth, for sram, whose port A shows a write a clock after it. */
     logic [15:0] phi2_khz, phi2_acc;
-    logic phi2_en, phi2_pulse;
+    logic phi2_en /*verilator public_flat_rd*/;
+    logic phi2_cross, calm, calm_long;
 
     phi2 #(.SYS_KHZ(SYS_KHZ)) phi2 (
         .clk(clk_sys),
@@ -112,7 +114,9 @@ module wiring
         .st_jam_pulse(jam_pulse),
         .phi2_en(phi2_en),
         .phi2_acc(phi2_acc),
-        .phi2_pulse(phi2_pulse)
+        .phi2_cross(phi2_cross),
+        .phi2_calm(calm),
+        .phi2_calm_long(calm_long)
     );
 
     logic [15:0] cpu_addr;
@@ -128,17 +132,20 @@ module wiring
      *
      *   0x00     MACH_HOLD. Bit 0 written set asks for the hold, and the
      *            machine stops on the first clock its audio engines are
-     *            quiet: the 6502's enable, the audio engines' sample
-     *            counters, the RIA's vsync and mtime stand still
-     *            together, and the engines stay quiet. Bit 0 reads what
-     *            was asked, and bit 1 is set while the hold is in force.
-     *            Bit 0 written clear lets them all go on the same clock.
+     *            quiet and calm_long holds: the 6502's enable, the audio
+     *            engines' sample counters, the RIA's vsync and mtime
+     *            stand still together, and the engines stay quiet. Bit 0
+     *            reads what was asked, and bit 1 is set while the hold is
+     *            in force. Bit 0 written clear lets them all go on the
+     *            same clock.
      *   0x04     ST_SEL. The group in bits 4:3, 0 MACH, 1 the 6502,
      *            2 the VIA, 3 the bus, and the word in bits 2:0.
      *   0x08     ST_DATA. The word ST_SEL picks. MACH word 0 is the
-     *            pending PHI2 enable in bit 1 and RESB in bit 0, and
-     *            word 1 the PHI2 accumulator in bits 31:16 and the rate
-     *            in bits 15:0. The bus's word 0 is the open-bus byte.
+     *            PHI2 enable due four clocks on, phi2_cross, in bit 1,
+     *            the only one a hold can stop with, and RESB in bit 0,
+     *            and word 1 the PHI2 accumulator in bits 31:16 and the
+     *            rate in bits 15:0. The bus's word 0 is the open-bus
+     *            byte.
      *   0x0C     JAM. A write, while the hold is in force, loads the
      *            JAM_DATA words into the 6502, the VIA, the bus and the
      *            PHI2 count together. The 6502 and the VIA take theirs
@@ -162,22 +169,28 @@ module wiring
     /* The jam is held this many clocks, the multicycle the timing
      * constraints give paths into the 6502. The VIA's paths are timed in
      * one clock. It loads the same words on each, with the PHI2 enable
-     * held low. */
+     * held low: st_jam is a register that rises on the JAM write's clock
+     * and falls JAM_CLOCKS later, and the soft CPU's writes to the words,
+     * and RESB's, wait out the jam, so the last load is a path of more
+     * than JAM_CLOCKS. wiring.sdc times st_jam itself in one clock, as it
+     * does the enable, so no load follows its fall. */
     localparam int JAM_CLOCKS = 4;
-    logic hold_req, regs_restore, aud_own, st_jam;
+    logic hold_req, regs_restore, aud_own;
+    logic st_jam /*verilator public_flat_rd*/;
     logic held /*verilator public_flat_rd*/;
     logic [4:0] st_sel;
     logic [2:0] jam_left;
-    logic [31:0] jam_cpu[5], jam_via[7];
+    logic [31:0] jam_cpu[5] /*verilator public_flat_rd*/;
+    logic [31:0] jam_via[7];
     logic [15:0] jam_acc;
     logic [7:0] jam_bus;
     logic jam_pulse;
     logic aud_quiet;
-    always_comb st_jam = jam_left != 3'd0;
 
     logic mach_we, aud_sst_we;
     always_comb begin
-        mach_we = soc_stb && soc_we && soc_sel_mach && !soc_addr[13];
+        mach_we = soc_stb && soc_we && soc_sel_mach && !soc_addr[13]
+            && !soc_wait;
         aud_sst_we = soc_stb && soc_we && soc_sel_mach && soc_addr[13]
             && aud_own;
     end
@@ -188,11 +201,18 @@ module wiring
         aud_own = 1'b0;
         st_sel = '0;
         jam_left = '0;
+        st_jam = 1'b0;
     end
     always_ff @(posedge clk_sys) begin
-        held <= hold_req && (held || aud_quiet);
-        if (st_jam)
+        /* The hold starts only on a calm_long clock, so its rise is calm
+         * and phi2 stops with nothing on its way past phi2_cross; the
+         * 6502's first capture after the hold's end is five clocks later,
+         * so its fall is calm too. */
+        held <= hold_req && (held || (aud_quiet && calm_long));
+        if (st_jam) begin
             jam_left <= jam_left - 3'd1;
+            st_jam <= jam_left != 3'd1;
+        end
         if (mach_we && soc_addr[6]) begin
             if (soc_addr[5:2] < 4'(JAM_VIA))
                 jam_cpu[3'(soc_addr[5:2])] <= soc_wdata;
@@ -208,7 +228,10 @@ module wiring
             case (soc_addr[4:2])
                 3'd0: hold_req <= soc_wdata[0];
                 3'd1: st_sel <= soc_wdata[4:0];
-                3'd3: if (held) jam_left <= 3'(JAM_CLOCKS);
+                3'd3: if (held) begin
+                    jam_left <= 3'(JAM_CLOCKS);
+                    st_jam <= 1'b1;
+                end
                 3'd4: regs_restore <= soc_wdata[0];
                 3'd5: aud_own <= soc_wdata[0] && held;
                 default: ;
@@ -221,7 +244,7 @@ module wiring
     logic [7:0] bus_hold;
     always_comb begin
         case (st_sel[2:0])
-            3'd0: mach_st_rdata = {30'd0, phi2_pulse, resb};
+            3'd0: mach_st_rdata = {30'd0, phi2_cross, resb};
             3'd1: mach_st_rdata = {phi2_acc, phi2_khz};
             default: mach_st_rdata = '0;
         endcase
@@ -271,6 +294,8 @@ module wiring
      * bus instead. */
     logic [7:0] sram_rdata;
     logic [7:0] sram_b_rdata;
+    logic sram_b_we /*verilator public_flat_rd*/;
+    always_comb sram_b_we = soc_stb && soc_we && soc_sel_sram && !soc_wait;
     sram sram (
         .clk(clk_sys),
         .a_addr(cpu_addr),
@@ -279,7 +304,7 @@ module wiring
         .sram_a_rdata(sram_rdata),
         .b_addr(soc_addr[15:0]),
         .b_wdata(soc_wbyte),
-        .b_we(soc_stb && soc_we && soc_sel_sram),
+        .b_we(sram_b_we),
         .sram_b_rdata(sram_b_rdata)
     );
 
@@ -303,7 +328,8 @@ module wiring
 
     /* An access is taken on the first clock that finds it pending and
      * its target able to finish it: XRAM once its port is free, the
-     * staging store and the host's window once they stop stalling,
+     * staging store and the host's window once they stop stalling, an
+     * access that changes what the 6502 reads once soc_wait is low, and
      * everything else at once.
      * soc_stb is the request while it waits. soc_taken is the take a
      * clock late, so the soft CPU ends the access a clock after that and
@@ -315,7 +341,36 @@ module wiring
     always_comb soc_take = soc_stb
         && (soc_sel_xram ? xram_go
             : soc_sel_stage ? !stage_stall
-            : soc_sel_host ? !host_stall : 1'b1);
+            : soc_sel_host ? !host_stall : !soc_wait);
+
+    /* wiring.sdc gives every path into the 6502 four clocks, so what the
+     * 6502 reads changes only on a calm clock. The soft CPU's accesses
+     * that change it wait for one: a write of the 6502's RAM, which port A
+     * shows a clock later, so calm_long; an access of the RIA's window
+     * that changes a cell, the interrupt, the console queue's count or the
+     * byte offered; and RESB's write, whose release ends the 6502's
+     * reset. None waits under the hold, when the 6502 captures nothing
+     * until five clocks after it ends, and RAM and the RIA do not while
+     * the 6502 is in reset, whose release waits. A write of the
+     * machine's registers, the jam's words and a second JAM among them,
+     * and RESB's write wait out a jam under way, so the jam's last load
+     * finds its words and the 6502's reset as they were four clocks
+     * before. The wait is at most four clocks. */
+    logic soc_wait, regs_shared;
+    logic [7:0] soc_word;
+    always_comb begin
+        soc_word = soc_addr[9:2];
+        regs_shared = soc_we
+            ? soc_word < 8'd8 || soc_word == 8'd17 || soc_word == 8'd18
+                || soc_word == 8'd27
+                || (regs_restore && (soc_word == 8'd20 || soc_word == 8'd200))
+            : soc_word == 8'd16 || soc_word == 8'd26 || soc_word == 8'd27;
+        soc_wait = (((soc_sel_sram && soc_we) || (soc_sel_regs && regs_shared))
+                && !(held || !resb || calm_long))
+            || (soc_sel_ctl && soc_we && !soc_addr[2]
+                && (st_jam || !(held || calm_long)))
+            || (soc_sel_mach && soc_we && !soc_addr[13] && st_jam);
+    end
     always_ff @(posedge clk_sys)
         soc_taken <= soc_take;
     logic [31:0] soc_addr, soc_wdata;
@@ -459,7 +514,8 @@ module wiring
     initial resb = 1'b0;
     always_ff @(posedge clk_sys)
         if (!rst_n || rom_stop) resb <= 1'b0;
-        else if (soc_stb && soc_we && soc_sel_ctl && !soc_addr[2])
+        else if (soc_stb && soc_we && soc_sel_ctl && !soc_addr[2]
+            && !soc_wait)
             resb <= soc_wbyte[0];
 
     /* The byte-wide windows put their byte on all four lanes, because a
@@ -497,9 +553,7 @@ module wiring
         .regs_data(ria_data),
         .regs_tx_data(wiring_tx_data),
         .regs_tx_valid(wiring_tx_valid),
-        .rx_valid(rx_valid),
-        .rx_data(rx_data),
-        .regs_rx_taken(wiring_rx_taken),
+        .calm(calm),
         /* Held with the 6502, so it resumes at the frame count and the
          * interrupt it stopped at. */
         .vsync_pulse(prog_vsync_pulse && !held),
@@ -511,8 +565,8 @@ module wiring
         .xr_rdata(xram_b_rdata),
         .xr_cpu_want(soc_pend && soc_sel_xram),
         .sst_restore(regs_restore),
-        .b_we(soc_stb && soc_we && soc_sel_regs),
-        .b_re(soc_stb && !soc_we && soc_sel_regs),
+        .b_we(soc_stb && soc_we && soc_sel_regs && !soc_wait),
+        .b_re(soc_stb && !soc_we && soc_sel_regs && !soc_wait),
         .b_word(soc_addr[9:2]),
         .b_wstrb(soc_wstrb),
         .b_wdata(soc_wdata),

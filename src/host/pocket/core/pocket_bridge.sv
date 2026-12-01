@@ -190,7 +190,8 @@ module pocket_bridge #(
      * writes at that rate. */
     pocket_fifo #(
         .WIDTH(41),
-        .DEPTH_LOG2(3)
+        .DEPTH_LOG2(3),
+        .ASYNC(1'b1)
     ) wfifo (
         .wclk(clk_74a),
         .w_stb(wf_stb && !wf_full),
@@ -221,7 +222,7 @@ module pocket_bridge #(
     /* slot_size crosses to clk_sys without a synchroniser. Outside
      * reset it changes only on the clk_74a edge that toggles settle_t,
      * and it is sampled on clk_sys only after that toggle has passed
-     * through two flops, so it is stable when sampled. */
+     * settle_t's synchronizer, so it is stable when sampled. */
     logic reset_n_q;
     logic allcomplete_q;
     logic [1:0] dt_read;
@@ -267,65 +268,49 @@ module pocket_bridge #(
         end
     end
 
-    logic settle_t1, settle_t2, settle_t3;
-    logic rom_t1, rom_t2, rom_t3;
-    /* upd_g_74's synchronizer. pocket.sdc bounds the path into it rather
-     * than cutting it, so it is named for the fitter, as pocket_fifo's
-     * are. */
-    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
-    logic [7:0] upd_g_s1, upd_g_s2;
+    logic settle_s, settle_q, rom_s, rom_q, reset_n_s;
+    logic [7:0] upd_g_s;
+    sync settle_sync (.clk(clk_sys), .d(settle_t), .q(settle_s));
+    sync rom_sync (.clk(clk_sys), .d(rom_t), .q(rom_s));
+    /* upd_g_74 is Gray-coded, so a sample holds the old count or the new
+     * one; pocket.sdc keeps its bits' skew under a period. */
+    sync #(.WIDTH(8)) upd_sync (.clk(clk_sys), .d(upd_g_74), .q(upd_g_s));
+    sync reset_n_sync (.clk(clk_sys), .d(reset_n), .q(reset_n_s));
     logic [7:0] upd_n_sys;
-    logic reset_n_s1, reset_n_s2;
     logic settled;
     logic run_q;
     logic [3:0] post;
     initial begin
-        settle_t1 = 1'b0;
-        settle_t2 = 1'b0;
-        settle_t3 = 1'b0;
-        upd_g_s1 = '0;
-        upd_g_s2 = '0;
+        settle_q = 1'b0;
+        rom_q = 1'b0;
         upd_n_sys = '0;
-        reset_n_s1 = 1'b0;
-        reset_n_s2 = 1'b0;
         settled = 1'b0;
         pocket_bridge_run = 1'b0;
         run_q = 1'b0;
         post = '0;
         pocket_bridge_slot_len = '0;
         pocket_bridge_slot_set = 1'b0;
-        rom_t1 = 1'b0;
-        rom_t2 = 1'b0;
-        rom_t3 = 1'b0;
         pocket_bridge_rom_coming = 1'b0;
     end
     always_ff @(posedge clk_sys) begin
-        settle_t1 <= settle_t;
-        settle_t2 <= settle_t1;
-        settle_t3 <= settle_t2;
-        rom_t1 <= rom_t;
-        rom_t2 <= rom_t1;
-        rom_t3 <= rom_t2;
+        settle_q <= settle_s;
+        rom_q <= rom_s;
         /* It ends when the new image's size is posted, the same clock
          * soc's mmio_rom_len takes it. */
-        if (rom_t2 != rom_t3)
+        if (rom_s != rom_q)
             pocket_bridge_rom_coming <= 1'b1;
         else if (pocket_bridge_slot_set)
             pocket_bridge_rom_coming <= 1'b0;
-        upd_g_s1 <= upd_g_74;
-        upd_g_s2 <= upd_g_s1;
-        upd_n_sys <= g2b(upd_g_s2);
-        reset_n_s1 <= reset_n;
-        reset_n_s2 <= reset_n_s1;
+        upd_n_sys <= g2b(upd_g_s);
         run_q <= pocket_bridge_run;
         pocket_bridge_slot_set <= 1'b0;
         post <= {post[2:0], 1'b0};
-        if (settle_t2 != settle_t3) begin
+        if (settle_s != settle_q) begin
             settled <= 1'b1;
             pocket_bridge_slot_len <= slot_size;
         end
         if ((pocket_bridge_run && !run_q)
-            || (settle_t2 != settle_t3 && pocket_bridge_run))
+            || (settle_s != settle_q && pocket_bridge_run))
             post[0] <= 1'b1;
         if (post[3])
             pocket_bridge_slot_set <= 1'b1;
@@ -334,7 +319,7 @@ module pocket_bridge #(
          * the one write the controller has in hand, before the soft CPU
          * fetches. A write that reaches the queue later does not put
          * the machine back in reset. */
-        if (!reset_n_s2)
+        if (!reset_n_s)
             pocket_bridge_run <= 1'b0;
         else if (settled && sdram_ready && wf_empty)
             pocket_bridge_run <= 1'b1;
@@ -342,70 +327,21 @@ module pocket_bridge #(
 
     always_comb pocket_bridge_upd_n = upd_n_sys;
 
-    /* Each multi-bit word is taken only when two consecutive samples
-     * agree, so a sample caught while the word was changing is never
-     * passed on. The samples compared are the second and third flops, so
-     * the first flop of each synchronizer feeds only the second.
-     * pocket.sdc bounds the paths into the first flops rather than cutting
-     * them, so the synchronizers are named for the fitter, as
-     * pocket_fifo's are. */
-    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
-    logic [3:0][31:0] ck_s1, ck_s2, cj_s1, cj_s2;
-    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
-    logic [3:0][15:0] ct_s1, ct_s2;
-    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
-    logic [31:0] ut_s1, ut_s2, um_s1, um_s2, us_s1, us_s2;
-    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
-    logic [31:0] kb_s1, kb_s2, re_s1, re_s2;
-    logic [3:0][31:0] ck_s3, cj_s3;
-    logic [3:0][15:0] ct_s3;
-    logic [31:0] ut_s3, um_s3, us_s3, kb_s3, re_s3;
-    logic rv_s1, rv_s2;
-    initial begin
-        ck_s1 = '0; ck_s2 = '0; ck_s3 = '0;
-        cj_s1 = '0; cj_s2 = '0; cj_s3 = '0;
-        ct_s1 = '0; ct_s2 = '0; ct_s3 = '0;
-        ut_s1 = '0; ut_s2 = '0; ut_s3 = '0;
-        um_s1 = '0; um_s2 = '0; um_s3 = '0;
-        us_s1 = '0; us_s2 = '0; us_s3 = '0;
-        kb_s1 = '0; kb_s2 = '0; kb_s3 = '0;
-        re_s1 = '0; re_s2 = '0; re_s3 = '0;
-        rv_s1 = 1'b0; rv_s2 = 1'b0;
-        pocket_bridge_set_tz = '0;
-        pocket_bridge_set_tz_min = '0;
-        pocket_bridge_set_tz_sign = '0;
-        pocket_bridge_set_kb = '0;
-        pocket_bridge_rtc_epoch = '0;
-        pocket_bridge_cont_key = '0;
-        pocket_bridge_cont_joy = '0;
-        pocket_bridge_cont_trig = '0;
-    end
-    always_ff @(posedge clk_sys) begin
-        ck_s1 <= cont_key;  ck_s2 <= ck_s1;  ck_s3 <= ck_s2;
-        cj_s1 <= cont_joy;  cj_s2 <= cj_s1;  cj_s3 <= cj_s2;
-        ct_s1 <= cont_trig; ct_s2 <= ct_s1;  ct_s3 <= ct_s2;
-        for (int s = 0; s < 4; s++) begin
-            if (ck_s2[s] == ck_s3[s]) pocket_bridge_cont_key[s] <= ck_s3[s];
-            if (cj_s2[s] == cj_s3[s]) pocket_bridge_cont_joy[s] <= cj_s3[s];
-            if (ct_s2[s] == ct_s3[s]) pocket_bridge_cont_trig[s] <= ct_s3[s];
-        end
-        ut_s1 <= utz_74;    ut_s2 <= ut_s1;  ut_s3 <= ut_s2;
-        um_s1 <= utzm_74;   um_s2 <= um_s1;  um_s3 <= um_s2;
-        us_s1 <= utzs_74;   us_s2 <= us_s1;  us_s3 <= us_s2;
-        kb_s1 <= kb_74;     kb_s2 <= kb_s1;  kb_s3 <= kb_s2;
-        re_s1 <= rtc_epoch; re_s2 <= re_s1;  re_s3 <= re_s2;
-        rv_s1 <= rtc_valid; rv_s2 <= rv_s1;
-        if (ut_s2 == ut_s3) pocket_bridge_set_tz <= ut_s3;
-        if (um_s2 == um_s3) pocket_bridge_set_tz_min <= um_s3;
-        if (us_s2 == us_s3) pocket_bridge_set_tz_sign <= us_s3;
-        if (kb_s2 == kb_s3) pocket_bridge_set_kb <= kb_s3;
-        if (re_s2 == re_s3) pocket_bridge_rtc_epoch <= re_s3;
-    end
-
-    /* rtc_valid is one bit, taken as it leaves its synchronizer. A third
-     * register behind the two would make a chain that shift register
-     * recognition folds into a RAM block. */
-    always_comb pocket_bridge_rtc_valid = rv_s2;
+    /* The levels the host and the pads set on clk_74a cross as one word,
+     * so each lands whole, and rtc_valid with the epoch it marks. */
+    pocket_word #(
+        .WIDTH(481)
+    ) levels (
+        .src_clk(clk_74a),
+        .d({rtc_valid, rtc_epoch, kb_74, utzs_74, utzm_74, utz_74,
+            cont_trig, cont_joy, cont_key}),
+        .dst_clk(clk_sys),
+        .pocket_word_q({pocket_bridge_rtc_valid, pocket_bridge_rtc_epoch,
+            pocket_bridge_set_kb, pocket_bridge_set_tz_sign,
+            pocket_bridge_set_tz_min, pocket_bridge_set_tz,
+            pocket_bridge_cont_trig, pocket_bridge_cont_joy,
+            pocket_bridge_cont_key})
+    );
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pocket_bridge;

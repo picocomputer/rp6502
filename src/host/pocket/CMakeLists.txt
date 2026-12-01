@@ -57,8 +57,13 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         "set_global_assignment -name VERILOG_FILE ${APF}/core/pin_ddio_clk.v"
         "set_global_assignment -name SDC_FILE ${APF}/apf/apf_constraints.sdc"
         "set_global_assignment -name SYSTEMVERILOG_FILE ${RP6502_SRC}/host/pocket/core/core_top.sv"
-        "set_global_assignment -name VERILOG_FILE ${RP6502_SRC}/host/pocket/core/pocket_pll.v"
-        "set_global_assignment -name SDC_FILE ${RP6502_RTL_SDC}"
+        "set_global_assignment -name VERILOG_FILE ${RP6502_SRC}/host/pocket/core/pocket_pll.v")
+    # The machine's SDC files, after apf_constraints.sdc creates the clocks
+    # and before pocket.sdc, which bounds what sync.sdc cuts.
+    foreach(sdc ${RP6502_RTL_SDC})
+        list(APPEND BS_LINES "set_global_assignment -name SDC_FILE ${sdc}")
+    endforeach()
+    list(APPEND BS_LINES
         "set_global_assignment -name SDC_FILE ${RP6502_SRC}/host/pocket/quartus/pocket.sdc"
         # Quartus finds an `include only by a search path, never in the
         # project's files, and hazard3's sources and their overrides
@@ -77,7 +82,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         endif()
         list(APPEND BS_MACHINE_SOURCES ${src})
     endforeach()
-    foreach(src pocket_sdram pocket_stage pocket_fifo pocket_video
+    foreach(src pocket_sdram pocket_stage pocket_fifo pocket_word pocket_video
             pocket_i2s pocket_bridge pocket_file pocket_sst pocket_bars
             pocket_link pocket_core)
         list(APPEND BS_LINES
@@ -115,7 +120,8 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         # the 5CEBA4F23C8 has 308 M10K blocks
         MAX_M10K 308
         DRC_BASELINE ${RP6502_SRC}/host/pocket/quartus/drc_baseline.txt
-        COUNTS ${RP6502_SRC}/host/pocket/quartus/wiring_sdc_counts.txt
+        SDC ${RP6502_RTL_SDC} ${RP6502_SRC}/host/pocket/quartus/pocket.sdc
+        COUNTS ${RP6502_SRC}/host/pocket/quartus/sdc_counts.txt
         MAP COMMAND ${QUARTUS_MAP} rp6502
         FIT COMMAND ${QUARTUS_FIT} rp6502
             COMMAND ${QUARTUS_STA} rp6502

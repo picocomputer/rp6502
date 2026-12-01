@@ -123,7 +123,8 @@ module pocket_core
     logic slot_set;
     logic [7:0] upd_n;
     logic rom_coming;
-    logic [3:0][31:0] cont_key_sys, cont_joy_sys;
+    logic [3:0][31:0] cont_key_sys /*verilator public_flat_rd*/;
+    logic [3:0][31:0] cont_joy_sys;
     logic [3:0][15:0] cont_trig_sys;
     logic [31:0] slot_len;
 
@@ -373,7 +374,6 @@ module pocket_core
     logic [2:0] vid_canvas;
     logic signed [15:0] aud_l, aud_r;
     logic aud_valid;
-    logic rx_taken;
     logic [31:0] rv_exit_code;
     logic [9:0] scanline;
 
@@ -394,9 +394,6 @@ module pocket_core
         .rst_n(mrst_sys_n),
         .wiring_tx_data(pocket_core_tx_data),
         .wiring_tx_valid(pocket_core_tx_valid),
-        .rx_valid(1'b0),
-        .rx_data(8'h00),
-        .wiring_rx_taken(rx_taken),
         .wiring_rv_tx_data(pocket_core_rv_tx_data),
         .wiring_rv_tx_valid(pocket_core_rv_tx_valid),
         .wiring_rv_halted(pocket_core_rv_halted),
@@ -527,8 +524,7 @@ module pocket_core
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pocket_core;
-    always_comb unused_pocket_core = ^{rx_taken, rv_exit_code, scanline,
-        host_wstrb};
+    always_comb unused_pocket_core = ^{rv_exit_code, scanline, host_wstrb};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

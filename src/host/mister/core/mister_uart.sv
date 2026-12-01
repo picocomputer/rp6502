@@ -90,11 +90,10 @@ module mister_uart #(
         end
     end
 
-    /* RX: the pin through two flops, then a start bit's fall begins a
-     * frame sampled at the middle of each bit. */
-    logic rx_s1, rx_s2;
-    initial {rx_s1, rx_s2} = 2'b11;
-    always_ff @(posedge clk) {rx_s2, rx_s1} <= {rx_s1, rxd};
+    /* RX: the pin through sync.sv, idle high, then a start bit's fall
+     * begins a frame sampled at the middle of each bit. */
+    logic rx_s;
+    sync #(.INIT(1'b1)) rx_sync (.clk(clk), .d(rxd), .q(rx_s));
 
     logic [3:0] rx_bits;
     logic [8:0] rx_shift;
@@ -108,22 +107,22 @@ module mister_uart #(
     logic [RX_AW:0] rx_wp, rx_rp;
     initial {rx_wp, rx_rp} = '0;
     logic rx_push;
-    always_comb rx_push = rx_bits == 4'd1 && rx_tick && rx_s2
+    always_comb rx_push = rx_bits == 4'd1 && rx_tick && rx_s
         && rx_wp - rx_rp != (RX_AW + 1)'(RX_DEPTH);
 
     always_ff @(posedge clk) begin
         if (rx_bits == 4'd0) begin
             /* Half a bit, so the start bit is sampled at its middle. */
             rx_acc <= ACC_W'(DEN / 2);
-            if (!rx_s2)
+            if (!rx_s)
                 rx_bits <= 4'd10;
         end else begin
             rx_acc <= rx_tick ? rx_acc + ACC_W'(NUM) - ACC_W'(DEN)
                               : rx_acc + ACC_W'(NUM);
             if (rx_tick) begin
-                rx_shift <= {rx_s2, rx_shift[8:1]};
+                rx_shift <= {rx_s, rx_shift[8:1]};
                 /* A start bit that is high at its middle was a glitch. */
-                rx_bits <= rx_bits == 4'd10 && rx_s2 ? 4'd0 : rx_bits - 4'd1;
+                rx_bits <= rx_bits == 4'd10 && rx_s ? 4'd0 : rx_bits - 4'd1;
             end
         end
         if (rx_push) begin

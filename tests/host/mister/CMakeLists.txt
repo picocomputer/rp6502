@@ -15,7 +15,8 @@ rp6502_add_module_test(mvideo SPLIT
 # the terminator in front of it: the cache's line bursts, the staging
 # store and its look-ahead, the boot loader's halfwords, window 6's reads
 # and writes, and the port's order through the soft CPU's reset and
-# sys_top's RESET. It runs with the cache's line of 8 words, as
+# sys_top's RESET, which reaches mister_ddr through mister_core's
+# synchronizer. It runs with the cache's line of 8 words, as
 # mister_core has it, and of 4 and 16 words.
 foreach(_mddr IN ITEMS "mddr 8" "mddr4 4" "mddr16 16")
     separate_arguments(_mddr)
@@ -27,6 +28,7 @@ foreach(_mddr IN ITEMS "mddr 8" "mddr4 4" "mddr16 16")
         PREFIX V${_name}
         RTL ${RP6502_SRC}/core/riscv/mem_pkg.sv
             ${RP6502_ASSETS}/mister_version_pkg.sv
+            ${RP6502_SRC}/core/sys/sync.sv
             ${RP6502_MISTER_CORE}/mister_ddr.sv
             ${RP6502_MISTER_CORE}/mister_mem.sv
             ${MISTER_TB}/tb_mddr.sv
@@ -44,17 +46,20 @@ rp6502_fpga_hid_test(hps
     SOURCES test_hps.c ${RP6502_SRC}/core/hid/ps2.c
     HOST mister)
 
-# The tree's SDC files, the core's and the machine's wiring.sdc, name only
-# what the MiSTer RTL has.
+# The tree's SDC files, the core's and the machine's, name only what the
+# MiSTer RTL has.
 rp6502_mister_rtl(MISTER_RTL)
 set(MISTER_GATE_RTL --rtl ${RP6502_MISTER_TREE}/RP6502.sv)
 foreach(src ${MISTER_RTL})
     list(APPEND MISTER_GATE_RTL --rtl ${src})
 endforeach()
+set(MISTER_GATE_SDC --sdc ${RP6502_MISTER_TREE}/RP6502.sdc)
+foreach(sdc ${RP6502_RTL_SDC})
+    list(APPEND MISTER_GATE_SDC --sdc ${sdc})
+endforeach()
 add_test(NAME sdc_filters_mister
     COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/fpga/gen/sdc_gate.py
-        --sdc ${RP6502_MISTER_TREE}/RP6502.sdc --sdc ${RP6502_RTL_SDC}
-        ${MISTER_GATE_RTL})
+        ${MISTER_GATE_SDC} ${MISTER_GATE_RTL})
 set_tests_properties(sdc_filters_mister PROPERTIES LABELS "gate;host.mister")
 
 add_test(NAME mister_tree

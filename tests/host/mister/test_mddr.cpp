@@ -119,6 +119,14 @@ static void reset_bench()
     ticks(4);
 }
 
+/* RESET's length in the cases that raise it. mister_ddr rests on RESET
+ * being held far longer than any read takes, so a read the terminator
+ * passed on has all its words before the hold ends. */
+#define RESET_CLOCKS 256L
+static_assert(RESET_CLOCKS > tb_mainss::JITTER_WAIT_MAX
+                  + tb_mainss::JITTER_LAG_MAX + 4 * LINE_BEATS,
+              "RESET must outlast the slowest read");
+
 /* The guards of tb_mainss.h, which every case but those that cut a write
  * on purpose expects to stay 0, and write bursts never broken off. */
 #define ASSERT_GUARDS()                         \
@@ -671,7 +679,8 @@ UTEST(mddr, a_victim_write_pending_at_reset_is_dropped)
  * read the port has when RESET comes is answered as ever, whichever clock
  * it comes on, so nothing waits forever. All of it holds with the
  * terminator seeing RESET a clock before the core does, and a clock
- * after. */
+ * after; then a read issued as the terminator takes the port is
+ * swallowed, and asked for again once RESET falls. */
 UTEST(mddr, nothing_issues_while_sys_reset_is_high)
 {
     for (int skew : {-1, 0, 1})
@@ -723,7 +732,7 @@ UTEST(mddr, nothing_issues_while_sys_reset_is_high)
             dut->stage_pend = 1;
             ticks(lag);
             sys_reset = true;
-            ticks(12);
+            ticks(RESET_CLOCKS);
             sys_reset = false;
             guard = 0;
             dut->eval();
@@ -738,6 +747,90 @@ UTEST(mddr, nothing_issues_while_sys_reset_is_high)
             drain();
         }
         ASSERT_GUARDS();
+    }
+}
+
+/* The DDR3's reads of the cache's line n, in cmds from index from. */
+static long line_reads(uint32_t n, size_t from)
+{
+    long count = 0;
+    for (size_t i = from; i < cmds.size(); i++)
+        count += !cmds[i].we && cmds[i].addr == MEM_WORD + n * LINE_BEATS;
+    return count;
+}
+
+/* A read issued on the clock the terminator takes the port, when it sees
+ * RESET a clock before the core does, is swallowed and gets no words.
+ * When the hold ends mister_ddr abandons it, and mister_mem asks afresh:
+ * with the cache still asking, its line comes in; with the soft CPU in
+ * reset, as the machine has it then, the next read is answered on its
+ * first issue. RESET's rise is swept over the clocks around the read's
+ * issue. */
+UTEST(mddr, a_read_the_terminator_swallows_is_abandoned)
+{
+    const long T_RESET = 8;
+    for (int skew : {-1, 0, 1})
+    {
+        long swallowed = 0;
+        for (int in_reset = 0; in_reset < 2; in_reset++)
+            for (long off = -6; off <= (in_reset ? 2 : 6); off++)
+            {
+                reset_bench();
+                ddr.reset_skew = skew;
+                for (uint32_t i = 0; i < LINE_WORDS; i++)
+                {
+                    put32(MEM(3 * LINE_BYTES + i * 4), 0xA0000000u + i);
+                    put32(MEM(5 * LINE_BYTES + i * 4), 0xB0000000u + i);
+                }
+                for (long c = 0; c < T_RESET + RESET_CLOCKS + 8; c++)
+                {
+                    if (c == T_RESET + off)
+                        line_ask(0x3, false, {});
+                    if (c == T_RESET)
+                        sys_reset = true;
+                    /* mister_core's run falls a clock after its
+                     * synchronizer shows RESET, and rises a clock after it
+                     * shows RESET low, with mrst_n two clocks behind. */
+                    if (in_reset && c == T_RESET + 3)
+                    {
+                        dut->rst_n = 0;
+                        dut->line_pend = 0;
+                    }
+                    if (c == T_RESET + RESET_CLOCKS)
+                        sys_reset = false;
+                    if (c == T_RESET + RESET_CLOCKS + 6)
+                        dut->rst_n = 1;
+                    tick();
+                }
+                if (in_reset)
+                {
+                    size_t from = cmds.size();
+                    line_t got = line(0x5, false);
+                    for (uint32_t i = 0; i < LINE_WORDS; i++)
+                        ASSERT_EQ(got.w[i], 0xB0000000u + i);
+                    ASSERT_EQ(line_reads(0x5, 0), 1L);
+                    ASSERT_GE(cmds.size(), from + 1);
+                }
+                else
+                {
+                    long guard = 0;
+                    while (!dut->tb_mddr_line_done && guard++ < 1000)
+                        tick();
+                    ASSERT_TRUE((bool)dut->tb_mddr_line_done);
+                    for (uint32_t i = 0; i < LINE_WORDS; i++)
+                        ASSERT_EQ((uint32_t)dut->tb_mddr_line_rdata[i],
+                                  0xA0000000u + i);
+                    dut->line_pend = 0;
+                    ASSERT_EQ(line_reads(0x3, 0), 1L + ddr.swallowed_rd);
+                }
+                drain();
+                ASSERT_GUARDS();
+                swallowed += ddr.swallowed_rd;
+            }
+        if (skew < 0)
+            ASSERT_GT(swallowed, 0L);
+        else
+            ASSERT_EQ(swallowed, 0L);
     }
 }
 

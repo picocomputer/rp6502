@@ -64,14 +64,10 @@ module pocket_link #(
     localparam int RESYNC_W = $clog2(RESYNC_CLKS + 1);
     localparam int FILTER_W = $clog2(FILTER + 1);
 
-    /* The pins through two flops each; *_s1 is the first, which
-     * pocket.sdc cuts the timing to. */
-    logic sck_s1, sck_s2, si_s1, si_s2;
-    initial {sck_s1, sck_s2, si_s1, si_s2} = 4'b1111;
-    always_ff @(posedge clk) begin
-        {sck_s2, sck_s1} <= {sck_s1, sck};
-        {si_s2, si_s1} <= {si_s1, si};
-    end
+    /* The pins through sync.sv, idle high. */
+    logic sck_s, si_s;
+    sync #(.INIT(1'b1)) sck_sync (.clk(clk), .d(sck), .q(sck_s));
+    sync #(.INIT(1'b1)) si_sync (.clk(clk), .d(si), .q(si_s));
 
     /* SCK's level, taken once the synchronized pin has differed from it
      * for FILTER clocks in a row. */
@@ -82,13 +78,13 @@ module pocket_link #(
         sck_n = '0;
     end
     logic rise, fall;
-    always_comb rise = !sck_f && sck_s2 && sck_n == FILTER_W'(FILTER - 1);
-    always_comb fall = sck_f && !sck_s2 && sck_n == FILTER_W'(FILTER - 1);
+    always_comb rise = !sck_f && sck_s && sck_n == FILTER_W'(FILTER - 1);
+    always_comb fall = sck_f && !sck_s && sck_n == FILTER_W'(FILTER - 1);
     always_ff @(posedge clk) begin
-        if (sck_s2 == sck_f)
+        if (sck_s == sck_f)
             sck_n <= '0;
         else if (sck_n == FILTER_W'(FILTER - 1)) begin
-            sck_f <= sck_s2;
+            sck_f <= sck_s;
             sck_n <= '0;
         end else
             sck_n <= sck_n + 1'd1;
@@ -130,7 +126,7 @@ module pocket_link #(
     logic done;
     logic [7:0] rx_byte;
     always_comb done = rise && nbits == 3'd7;
-    always_comb rx_byte = {rx_sr[6:0], si_s2};
+    always_comb rx_byte = {rx_sr[6:0], si_s};
 
     /* Between bytes: no rising edge of the next one yet and SCK high, so
      * its first bit has not been asked for. */

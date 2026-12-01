@@ -32,8 +32,12 @@ set(EXPORT_STAMP ${CMAKE_BINARY_DIR}/export.stamp)
 
 # The core's SDC files: the machine's, which rtl/ holds beside its RTL,
 # then the core's own.
-get_filename_component(WIRING_SDC ${RP6502_RTL_SDC} NAME)
-set(MISTER_SDC rtl/${WIRING_SDC} RP6502.sdc)
+set(MISTER_SDC)
+foreach(sdc ${RP6502_RTL_SDC})
+    get_filename_component(name ${sdc} NAME)
+    list(APPEND MISTER_SDC rtl/${name})
+endforeach()
+list(APPEND MISTER_SDC RP6502.sdc)
 set(QIP_LINES)
 foreach(src ${MISTER_RTL})
     get_filename_component(name ${src} NAME)
@@ -132,7 +136,8 @@ rp6502_quartus_gates(NAME "MiSTer" DIR ${FIT_DIR}
     MAX_M10K 553 MAX_REGISTERS 50000
     ROOT ${FIT_DIR}
     DRC_BASELINE ${BASELINE}
-    COUNTS ${CMAKE_CURRENT_LIST_DIR}/quartus/wiring_sdc_counts.txt
+    SDC ${RP6502_RTL_SDC}
+    COUNTS ${CMAKE_CURRENT_LIST_DIR}/quartus/sdc_counts.txt
     IGNORED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_ignored.txt
     ACCEPTED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_filters.txt
     CORNERS ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_corners.txt

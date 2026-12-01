@@ -85,6 +85,9 @@ static void power_on(void)
 {
     delete dut;
     dut = new Vregs;
+    /* The 6502 here captures only where a case says, so every clock is
+     * calm unless a case says not. */
+    dut->calm = 1;
     for (int i = 0; i < 4; i++)
         tick();
     os_write(W_GUARD, 0x5A);
@@ -135,6 +138,34 @@ UTEST(opregs, another_op_does_not_hold)
     cpu_write(RS_OP, 0x01);
     ASSERT_FALSE(dut->regs_hold);
     ASSERT_TRUE(dut->regs_api_pending);
+}
+
+/* The RW engine's background refill of $FFE4 and $FFE8 lands on a calm
+ * clock only. One read on a clock that is not calm waits for the next calm
+ * clock, and a newer one read meanwhile takes its place. */
+UTEST(opregs, an_rw_refill_waits_for_a_calm_clock)
+{
+    power_on();
+    dut->xr_rdata = 0x11;
+    for (int i = 0; i < 4; i++)
+        tick();
+    ASSERT_EQ(dut->rootp->regs__DOT__regs[4], 0x11);
+    ASSERT_EQ(dut->rootp->regs__DOT__regs[8], 0x11);
+    dut->calm = 0;
+    dut->xr_rdata = 0x22;
+    for (int i = 0; i < 4; i++)
+    {
+        tick();
+        ASSERT_EQ(dut->rootp->regs__DOT__regs[4], 0x11);
+        ASSERT_EQ(dut->rootp->regs__DOT__regs[8], 0x11);
+    }
+    dut->xr_rdata = 0x33;
+    tick();
+    tick();
+    dut->calm = 1;
+    tick();
+    ASSERT_EQ(dut->rootp->regs__DOT__regs[4], 0x33);
+    ASSERT_EQ(dut->rootp->regs__DOT__regs[8], 0x33);
 }
 
 UTEST_MAIN()

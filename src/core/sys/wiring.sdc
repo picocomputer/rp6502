@@ -3,16 +3,36 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # The 6502 takes a new state only on the PHI2 enable, except in reset
-# and on st_jam, which loads its registers during a savestate restore.
-# wiring.sv holds st_jam for four clocks with the enable held low, and
-# loads the same words on each. The firmware limits PHI2 to PHI2_MAX_KHZ,
-# 8000 kHz, which against the 50400 kHz clk_sys puts consecutive enables
-# at least six clk_sys clocks apart. A path into the 6502 is captured only
-# on an enable, and the multicycle below grants it four clocks, which is
-# enough for a source that changes only on the clock after an enable, as
-# the 6502 itself and the VIA do. Every other path of the machine is timed
-# in one clock: sram and the RIA's registers take the 6502's address and
-# data on every clock, and the VIA's paths fit in one.
+# and on st_jam, and phi2.sv keeps consecutive enables at least six
+# clk_sys clocks apart. A clock is calm when the 6502 captures on none of
+# the three edges after it; phi2.sv says which are, from a line of four
+# registers that holds each enable four clocks ahead. Every register with
+# a path into the 6502 changes only on a calm clock, so every such path
+# has the four clocks the multicycle below grants:
+#
+# - The 6502, the VIA and the open bus change on the enable's edge, which
+#   is calm.
+# - sram's port A takes the 6502's address on the enable's edge and the
+#   edge after, and the soft CPU's writes reach port B only on a clock
+#   whose next is calm too, as port A shows them a clock later.
+# - The RIA's registers change on the enable's edge or the one after, on
+#   a calm clock for vsync and the RW engine's refills, or on a soft CPU
+#   access, which wiring.sv takes only on a clock whose next is calm too,
+#   as a write of the interrupt or the xstack's pointer shows a clock
+#   later.
+# - The 6502's reset is released by such an access.
+# - The machine's hold starts only on a calm clock, and the 6502's first
+#   capture after it ends is five clocks later.
+# - The savestate jam loads the 6502 on four edges with the enable low,
+#   from words the soft CPU wrote before the JAM; it cannot change them,
+#   or RESB, until the last load has passed, so that load is the one these
+#   four clocks check.
+#
+# Two paths say when the 6502 captures, and are not: phi2_pulse rises on
+# the edge before a capture, and st_jam rises on the edge before the
+# jam's first load and falls on its last, and both are timed in one
+# clock below, so no capture or load comes after one the RTL ends. The
+# machine's other paths are timed in one clock, but for XRAM's below.
 #
 # The host's SDC creates the clocks and derives their uncertainty.
 
@@ -28,3 +48,11 @@ set_multicycle_path -hold  -start -from [get_registers \
 
 set_multicycle_path -setup -to [get_registers {*cpu:*}] 4
 set_multicycle_path -hold  -to [get_registers {*cpu:*}] 3
+set_multicycle_path -setup -from [get_registers {*phi2:phi2|phi2_pulse}] \
+    -to [get_registers {*cpu:*}] 1
+set_multicycle_path -hold  -from [get_registers {*phi2:phi2|phi2_pulse}] \
+    -to [get_registers {*cpu:*}] 0
+set_multicycle_path -setup -from [get_registers {*wiring:machine|st_jam}] \
+    -to [get_registers {*cpu:*}] 1
+set_multicycle_path -hold  -from [get_registers {*wiring:machine|st_jam}] \
+    -to [get_registers {*cpu:*}] 0

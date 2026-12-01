@@ -15,6 +15,7 @@ set(RP6502_RTL_SOURCES
     ${RP6502_SRC}/core/vga/canvas_pkg.sv
     ${RP6502_SRC}/core/vga/mode/mode.sv
     ${RP6502_SRC}/core/riscv/mem_pkg.sv
+    ${RP6502_SRC}/core/sys/sync.sv
     ${RP6502_SRC}/core/wdc/cpu.sv
     ${RP6502_SRC}/core/wdc/bus.sv
     ${RP6502_SRC}/core/wdc/via.sv
@@ -55,7 +56,10 @@ set(RP6502_RTL_SOURCES
     ${RP6502_SRC}/core/vga/mode/mode0.sv
     ${RP6502_SRC}/core/vga/scan/compose.sv
     ${RP6502_SRC}/core/sys/wiring.sv)
-set(RP6502_RTL_SDC ${RP6502_SRC}/core/sys/wiring.sdc)
+# The machine's SDC files, which every host reads after it creates its
+# clocks: the multicycles of the 6502 and XRAM, and sync.sv's cut.
+set(RP6502_RTL_SDC ${RP6502_SRC}/core/sys/wiring.sdc
+    ${RP6502_SRC}/core/sys/sync.sdc)
 rp6502_submodule(vendor/hazard3 SENTINEL hdl/hazard3_core.v
     WANTS "the soft CPU")
 # The rest of the soft CPU: the hazard3 modules that RP6502_RTL_SOURCES does

@@ -98,18 +98,16 @@ UTEST(hello, echoes_through_the_latch)
     machine_reset();
     load(0x0200, prog, sizeof prog, 0x0200);
 
-    dut->rx_valid = 1;
-    dut->rx_data = 'Q';
+    /* The OS's offer, as a write of word 18 leaves it. */
+    dut->rootp->wiring__DOT__ria__DOT__os_rx_valid = 1;
+    dut->rootp->wiring__DOT__ria__DOT__os_rx_data = 'Q';
     std::string out;
     bool taken = false;
     for (int i = 0; i < 100000; i++)
     {
         tb_clock(dut);
-        if (dut->wiring_rx_taken)
-        {
+        if (!dut->rootp->wiring__DOT__ria__DOT__os_rx_valid)
             taken = true;
-            dut->rx_valid = 0;
-        }
         if (dut->wiring_tx_valid)
             out.push_back((char)dut->wiring_tx_data);
         if (dut->rootp->wiring__DOT__cpu__DOT__stop_flag)

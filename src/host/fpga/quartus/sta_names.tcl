@@ -48,6 +48,8 @@ foreach sdc $sdcs {
     set seen {}
     foreach {- pattern} [regexp -all -inline \
             {get_registers[\s\\]+\{([^\}]*)\}} $text] {
+        # A collection split over lines is one pattern, as Tcl reads it.
+        regsub -all {\s*\\\n\s*} $pattern " " pattern
         if {[lsearch -exact $seen $pattern] >= 0} continue
         lappend seen $pattern
         puts $f "collection;[get_collection_size\

@@ -38,68 +38,43 @@ set_input_delay  -clock dram_clk_pin -min  2.5 [get_ports {dram_dq[*]}]
 set_multicycle_path -setup -from [get_ports {dram_dq[*]}] \
     -to [get_registers {*pocket_sdram*dq_cap*}] 2
 
-# pocket_fifo passes its read and write pointers between clocks in gray
-# code through two-flop synchronizers. No clock group separates the PLL's
-# outputs from clk_74a or from each other, so the analyzer would time each
-# path into the first flop of a synchronizer as a path between related
-# clocks.
-#
-# Each pointer moves at most one step per clock, so only one bit of its
-# gray code changes at a time. A first flop that samples the pointer
-# while it changes holds either the old value or the new one as long as
-# the skew between its bits stays under one period of the clock that
-# launches it, and either value keeps the full and empty flags
-# conservative. Each path is bounded to that period rather than cut, so
-# the skew stays under it. The bridge's queue is written on clk_74a and
-# read on clk_sys, the audio's written on clk_sys and read on clk_74a,
-# and the video's written on clk_sys and read on clk_vid.
-set_max_delay -to [get_registers {*pocket_bridge:*|pocket_fifo:*|wr_gray_r1[*] \
-    *pocket_i2s:*|pocket_fifo:*|rd_gray_w1[*]}] 13.468
-set_max_delay -to [get_registers {*pocket_bridge:*|pocket_fifo:*|rd_gray_w1[*] \
-    *pocket_i2s:*|pocket_fifo:*|wr_gray_r1[*] \
-    *pocket_video:*|pocket_fifo:*|wr_gray_r1[*]}] 19.843
-set_max_delay -to [get_registers {*pocket_video:*|pocket_fifo:*|rd_gray_w1[*]}] \
-    39.686
-set_min_delay -to [get_registers {*pocket_fifo:*|wr_gray_r1[*] \
-    *pocket_fifo:*|rd_gray_w1[*]}] 0
+# Every crossing passes through sync.sv, whose first flop sync.sdc cuts.
+# A Gray-coded value changes one bit per clock of its writer, so a sample
+# holds the old value or the new one as long as its bits reach the first
+# flops within a period of each other. The cut leaves set_net_delay in
+# force, and it bounds each bit's net from its register to the first flop
+# to 0.8 of the faster of the two clocks: the pointers of the bridge's and
+# the audio's queues in pocket_fifo, and pocket_bridge's count of slot
+# updates. The video's queue goes from clk_sys to clk_vid, which the PLL
+# makes at half clk_sys, so the analyzer times it as any path and it has
+# no synchronizer.
+set_net_delay -max -get_value_from_clock_period min_clock_period \
+    -value_multiplier 0.8 \
+    -from [get_registers {*|pocket_fifo:*|*wr_gray[*] \
+        *|pocket_fifo:*|*rd_gray[*] *|pocket_bridge:*|upd_g_74[*]}] \
+    -to [get_registers {*|sync:*|stage[0][*]}]
 
-# core_top brings clk_74a's reset into clk_sys through Analogue's synch_3,
-# whose first flop is the first of a three-flop synchronizer. The other
-# synch_3s in Analogue's code take pins, the PLL's lock and bridge_spiclk
-# into their clocks the same way.
-set_false_path -to [get_registers {*synch_3*|stage_1[*]}]
+# pocket_word passes a word whole: hold changes only on the clk_74a edge
+# that flips req, and is copied on clk_sys only after the flip has passed
+# two synchronizer flops, then held until the flip has come back. The path
+# is bounded to one clk_74a period rather than cut, so hold is stable
+# before it is copied: the pads, the host's time zone and keyboard words,
+# and the RTC.
+set_max_delay -from [get_registers {*|pocket_word:*|hold[*]}] \
+    -to [get_registers {*|pocket_word:*|copy[*]}] 13.468
+set_min_delay -from [get_registers {*|pocket_word:*|hold[*]}] \
+    -to [get_registers {*|pocket_word:*|copy[*]}] 0
 
-# The single bits that cross between clk_74a and clk_sys each land on the
-# first flop of a two-flop synchronizer, whose name ends in _s1, or in
-# _t1 for a toggle. A bit has no other bit to be skewed against, so the
-# path into the first flop is cut.
-set_false_path -to [get_registers {*pocket_bridge:*|reset_n_s1 \
-    *pocket_bridge:*|rv_s1 *pocket_bridge:*|*_t1 *pocket_sst:*|*_s1 \
-    *pocket_file:*|*_t1}]
-
-# pocket_bridge takes each multi-bit level from clk_74a only when the
-# second and third flops of its synchronizer agree. A word caught while
-# it changes is passed on only if the same mix of old and new bits is
-# sampled on two consecutive clk_sys edges, which cannot happen while the
-# skew between its bits stays under one clk_sys period. Each path is
-# bounded to that period rather than cut. upd_g_74 is a gray-coded count
-# that changes at most once a clk_74a clock, so its bits are bounded to
-# one clk_74a period, as the queues' pointers are.
-set_max_delay -to [get_registers {*pocket_bridge:*|ck_s1[*] \
-    *pocket_bridge:*|cj_s1[*] *pocket_bridge:*|ct_s1[*] \
-    *pocket_bridge:*|ut_s1[*] *pocket_bridge:*|um_s1[*] \
-    *pocket_bridge:*|us_s1[*] *pocket_bridge:*|kb_s1[*] \
-    *pocket_bridge:*|re_s1[*]}] 19.843
-set_max_delay -to [get_registers {*pocket_bridge:*|upd_g_s1[*]}] 13.468
-set_min_delay -to [get_registers {*pocket_bridge:*|ck_s1[*] \
-    *pocket_bridge:*|cj_s1[*] *pocket_bridge:*|ct_s1[*] \
-    *pocket_bridge:*|ut_s1[*] *pocket_bridge:*|um_s1[*] \
-    *pocket_bridge:*|us_s1[*] *pocket_bridge:*|kb_s1[*] \
-    *pocket_bridge:*|re_s1[*] *pocket_bridge:*|upd_g_s1[*]}] 0
+# pocket_fifo's entries are written into an MLAB on the writer's clock and
+# read without a register on the reader's. The analyzer has no path from
+# a write through the MLAB to its read data, so there is nothing here to
+# bound: the reader reaches an entry only once the write pointer that
+# covers it has crossed, a period or more after the write, which
+# pocket_fifo.sv explains.
 
 # Outside reset, slot_size changes only on the clk_74a edge that flips
 # settle_t, and it is loaded into pocket_bridge_slot_len only after
-# settle_t has passed two synchronizer flops. The path is bounded to one
+# settle_t has passed its synchronizer. The path is bounded to one
 # clk_74a period rather than cut, so slot_size is stable before that
 # load.
 set_max_delay -from [get_registers {*pocket_bridge*|slot_size[*]}] \
@@ -108,7 +83,7 @@ set_min_delay -from [get_registers {*pocket_bridge*|slot_size[*]}] \
     -to [get_registers {*pocket_bridge*|pocket_bridge_slot_len[*]}] 0
 
 # pocket_file's command parameters and r_op are read on clk_74a only
-# after go_t has passed two synchronizer flops, and r_op changes on the
+# after go_t has passed its synchronizer, and r_op changes on the
 # same clk_sys edge that flips go_t. Each path is bounded to one clk_74a
 # period rather than cut, so a value written with or before the toggle is
 # stable when it is read. The bounds end at clk_74a rather than at a

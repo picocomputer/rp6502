@@ -16,9 +16,13 @@ rp6502_add_test(pproc
 add_dependencies(test_pproc rp6502_gen_c)
 
 set(POCKET_TB ${CMAKE_CURRENT_LIST_DIR})
+# Every crossing goes through the machine's synchronizer, which a module
+# test lists itself; a machine test has it with the machine's RTL.
+set(RP6502_SYNC ${RP6502_SRC}/core/sys/sync.sv)
 set(POCKET_STACK
     ${RP6502_ASSETS}/pocket_version_pkg.sv
     ${RP6502_POCKET_CORE}/pocket_fifo.sv
+    ${RP6502_POCKET_CORE}/pocket_word.sv
     ${RP6502_POCKET_CORE}/pocket_video.sv
     ${RP6502_POCKET_CORE}/pocket_i2s.sv
     ${RP6502_POCKET_CORE}/pocket_sdram.sv
@@ -41,12 +45,12 @@ rp6502_add_module_test(psdram
 
 rp6502_add_module_test(fifo
     TOP pocket_fifo
-    RTL ${RP6502_POCKET_CORE}/pocket_fifo.sv
+    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_fifo.sv
     TIMEOUT 120)
 
 rp6502_add_module_test(psst
     TOP tb_psst
-    RTL ${RP6502_ASSETS}/pocket_version_pkg.sv
+    RTL ${RP6502_ASSETS}/pocket_version_pkg.sv ${RP6502_SYNC}
         ${RP6502_POCKET_CORE}/pocket_sst.sv
         ${RP6502_POCKET_CORE}/pocket_sdram.sv
         ${RP6502_VENDOR}/openfpga_rp6502/core_bridge_cmd.v
@@ -58,7 +62,7 @@ rp6502_add_module_test(psst
 
 rp6502_add_module_test(plink
     TOP pocket_link
-    RTL ${RP6502_POCKET_CORE}/pocket_link.sv
+    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_link.sv
     SOURCES test_plink.cpp ${RP6502_SRC}/core/com/link_frame.c
     TIMEOUT 120)
 
@@ -66,7 +70,7 @@ rp6502_add_module_test(plink
 # rings small enough to wrap.
 rp6502_add_module_test(pdcon
     TOP pocket_link
-    RTL ${RP6502_POCKET_CORE}/pocket_link.sv
+    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_link.sv
     SOURCES test_pdcon.cpp ${RP6502_SRC}/core/com/dcon.c
         ${RP6502_SRC}/core/com/dcon_link.c ${RP6502_SRC}/core/com/link_frame.c
     INCLUDES ${RP6502_SRC}/host/sokol
@@ -76,20 +80,21 @@ rp6502_add_module_test(pdcon
 
 rp6502_add_module_test(pvideo
     TOP pocket_video
-    RTL ${RP6502_SRC}/core/vga/canvas_pkg.sv
+    RTL ${RP6502_SRC}/core/vga/canvas_pkg.sv ${RP6502_SYNC}
         ${RP6502_POCKET_CORE}/pocket_fifo.sv
         ${RP6502_POCKET_CORE}/pocket_video.sv
     TIMEOUT 120)
 
 rp6502_add_module_test(pi2s
     TOP pocket_i2s
-    RTL ${RP6502_POCKET_CORE}/pocket_fifo.sv
+    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_fifo.sv
         ${RP6502_POCKET_CORE}/pocket_i2s.sv
     TIMEOUT 120)
 
 rp6502_add_module_test(pbridge
     TOP tb_pbridge
-    RTL ${RP6502_POCKET_CORE}/pocket_fifo.sv
+    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_fifo.sv
+        ${RP6502_POCKET_CORE}/pocket_word.sv
         ${RP6502_POCKET_CORE}/pocket_sdram.sv
         ${RP6502_POCKET_CORE}/pocket_bridge.sv
         ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_pbridge.sv
@@ -187,12 +192,14 @@ if(RP6502_HAVE_APF_RTL)
         --rtl-dir ${RP6502_POCKET_CORE}
         --rtl-dir ${RP6502_VENDOR}/hazard3/hdl
         --rtl-dir ${RP6502_VENDOR}/openfpga/src/fpga)
+    set(SDC_GATE_SDC)
+    foreach(sdc ${RP6502_RTL_SDC} ${RP6502_SRC}/host/pocket/quartus/pocket.sdc)
+        list(APPEND SDC_GATE_SDC --sdc ${sdc})
+    endforeach()
     add_test(NAME sdc_filters_pocket
         COMMAND ${RP6502_PYTHON}
             ${RP6502_SRC}/host/fpga/gen/sdc_gate.py
-            --sdc ${RP6502_RTL_SDC}
-            --sdc ${RP6502_SRC}/host/pocket/quartus/pocket.sdc
-            ${SDC_GATE_RTL})
+            ${SDC_GATE_SDC} ${SDC_GATE_RTL})
     set_tests_properties(sdc_filters_pocket PROPERTIES LABELS "gate;host.pocket")
 else()
     message(WARNING "openfpga template absent -- timing constraint gate skipped.")

@@ -69,7 +69,10 @@
  * RESET is not of clk_sys, and the terminator's two flops are not the
  * core's, so on any edge of RESET they may see it a clock before or after
  * the core's do: with reset_skew -1 the terminator takes RESET through
- * one flop, and with 1 through three.
+ * one flop, and with 1 through three. The core takes RESET through the
+ * two flops of its synchronizer, core_0 and core_1, and holds the port
+ * from core_1's rise until a clock after its fall (mister_ddr), which
+ * core_hold_was models: the hold as of the clock before.
  *
  * Guards, which every test expects to stay 0:
  * - outside counts commands at an address outside DDR_BASE to DDR_END, or
@@ -78,9 +81,15 @@
  *   terminator finished, whose bytes never landed, and a write burst the
  *   core left for a read before its last word.
  * - while_reset counts commands the core asks for while the terminator
- *   holds the port, none of which reach the DDR3. One asked for on the
- *   clock it takes the port is the terminator's to see through, as one
- *   asked for before. */
+ *   holds the port, none of which reach the DDR3, but those swallowed_rd
+ *   and swallowed_wr count. One asked for on the clock it takes the port
+ *   is the terminator's to see through, as one asked for before.
+ *
+ * swallowed_rd and swallowed_wr count the commands the design lets the
+ * terminator swallow: those the core issued with its hold still down,
+ * under RESET, as the terminator, seeing RESET a clock first, took the
+ * port. A read swallowed gets no words, and mister_ddr abandons it when
+ * its hold ends. */
 
 #ifndef _TESTS_HOST_MISTER_TB_MAINSS_H_
 #define _TESTS_HOST_MISTER_TB_MAINSS_H_
@@ -180,12 +189,17 @@ struct tb_mainss
      * taken, and the words of its write burst still to come. */
     bool core_asked = false;
     int core_wr_left = 0;
+    /* The core's synchronizer of RESET and its hold, on the last clock
+     * and the one before; both start high, as the synchronizer does. */
+    bool core_0 = true, core_1 = true, core_q = true;
+    bool core_hold_was = true;
 
     /* What the core and Main did. */
     long written = 0;    /* files Main wrote */
     long outside = 0;
     long in_flight_at_reset = 0;
     long while_reset = 0;
+    long swallowed_rd = 0, swallowed_wr = 0;
     long reads = 0, writes = 0;           /* words, but the console's */
     long dcon_reads = 0, dcon_writes = 0; /* the console's words */
     long partial = 0;    /* slot words written with a byte enable low */
@@ -214,6 +228,12 @@ struct tb_mainss
         tb_snap_io(s, term);
         tb_snap_io(s, core_asked);
         tb_snap_io(s, core_wr_left);
+        tb_snap_io(s, core_0);
+        tb_snap_io(s, core_1);
+        tb_snap_io(s, core_q);
+        tb_snap_io(s, core_hold_was);
+        tb_snap_io(s, swallowed_rd);
+        tb_snap_io(s, swallowed_wr);
         tb_snap_io(s, written);
         tb_snap_io(s, outside);
         tb_snap_io(s, in_flight_at_reset);
@@ -404,10 +424,17 @@ struct tb_mainss
         p.dout = dout;
         p.busy = ddr3(m);
 
-        /* The guards, on what the core asked for. */
+        /* The guards, on what the core asked for. A command on the port now
+         * was issued on the clock before, under the hold of then. */
         bool cmd = p.rd || (p.we && core_wr_left == 0);
         if (cmd && !core_asked && t.terminating)
-            while_reset++;
+        {
+            if (reset && !core_hold_was)
+                (p.rd ? swallowed_rd : swallowed_wr)++;
+            else
+                while_reset++;
+        }
+        core_hold_was = core_1 || core_q;
         if (p.we && core_wr_left > 0)
             core_wr_left -= !p.busy;
         else if (cmd)
@@ -418,14 +445,15 @@ struct tb_mainss
         }
 
         terminate(p, p.busy);
-        bool in = reset;
-        if (reset_skew > 0)
-        {
-            in = t.reset_x;
-            t.reset_x = reset;
-        }
+        /* reset_x follows RESET whatever the skew, so a test may set the
+         * skew at any time without a stale RESET coming out of it. */
+        bool in = reset_skew > 0 ? t.reset_x : reset;
+        t.reset_x = reset;
         t.reset_1 = reset_skew < 0 ? in : t.reset_0;
         t.reset_0 = in;
+        core_q = core_1;
+        core_1 = core_0;
+        core_0 = reset;
     }
 
     /* The DDR3's side of a clock: whether it holds what m asks, taking it

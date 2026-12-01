@@ -121,6 +121,9 @@ static void power_on()
 {
     delete dut;
     dut = new Vregs;
+    /* The 6502 here captures only where a case says, so every clock is
+     * calm unless a case says not. */
+    dut->calm = 1;
     dut->clk = 0;
     dut->eval();
     for (int i = 0; i < 4; i++)
@@ -209,6 +212,32 @@ UTEST(irqregs, ctrl_c_lands_after_a_same_edge_fff0_read)
     c.word = W_SIGINT;
     step(c);
     ASSERT_EQ(SIGINT, pending());
+}
+
+/* A vsync on a clock that is not calm, one the 6502 may capture near,
+ * waits for the first calm clock and lands there once: the pending bit,
+ * the $FFF0 mirror and the frame count all on that clock. */
+UTEST(irqregs, a_vsync_waits_for_a_calm_clock)
+{
+    power_on();
+    uint8_t frames = dut->rootp->regs__DOT__regs[3];
+    dut->calm = 0;
+    vsync();
+    for (int i = 0; i < 3; i++)
+    {
+        ASSERT_EQ(pending() & VSYNC, 0);
+        ASSERT_EQ(dut->rootp->regs__DOT__regs[0x10] & VSYNC, 0);
+        ASSERT_EQ(dut->rootp->regs__DOT__regs[3], frames);
+        step(cycle());
+    }
+    dut->calm = 1;
+    step(cycle());
+    ASSERT_EQ(pending() & VSYNC, VSYNC);
+    ASSERT_EQ(dut->rootp->regs__DOT__regs[0x10] & VSYNC, VSYNC);
+    ASSERT_EQ(dut->rootp->regs__DOT__regs[3], (uint8_t)(frames + 1));
+    for (int i = 0; i < 4; i++)
+        step(cycle());
+    ASSERT_EQ(dut->rootp->regs__DOT__regs[3], (uint8_t)(frames + 1));
 }
 
 UTEST_STATE();

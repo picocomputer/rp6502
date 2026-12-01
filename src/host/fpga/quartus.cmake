@@ -44,8 +44,8 @@ endfunction()
 
 # rp6502_quartus_gates(NAME <name> DIR <dir> PROJECT <project> TOOLS <prefix>
 #     MAX_M10K <blocks> [MAX_REGISTERS <n>] [ROOT <dir>]
-#     DRC_BASELINE <file> COUNTS <file> [IGNORED <file>] [ACCEPTED <file>]
-#     [CORNERS <file>]
+#     DRC_BASELINE <file> SDC <file>... COUNTS <file> [IGNORED <file>]
+#     [ACCEPTED <file>] [CORNERS <file>]
 #     MAP COMMAND ... FIT COMMAND ... DEPENDS ...)
 #
 # Compiles the Quartus project <project> in <dir> with the commands a host
@@ -65,18 +65,21 @@ endfunction()
 # - map_gate: the registers and the block memory against the device, and
 #   with ROOT, every source file Quartus read lies under ROOT;
 # - sta_names.tcl: what the synthesis netlist matches for each instance
-#   assignment and each register collection in the machine's SDC;
-# - sta_paths.tcl: the worst paths of every corner of the fit;
+#   assignment and each register collection in the SDC files SDC names;
+# - sta_paths.tcl: the worst paths of every corner of the fit, the net
+#   delays set_net_delay bounds, the synchronizer chains the timing
+#   analyzer found, and the first flops of sync.sv's;
 # - sta_gate: every corner's slack, but at one corner for the clocks
 #   CORNERS lists, no dropped constraint but the filters ACCEPTED lists,
-#   and the collections' sizes against COUNTS;
+#   the collections' sizes against COUNTS, every net delay met, and every
+#   first flop of sync.sv's the first of a chain the analyzer found;
 # - drc_gate: the Design Assistant's findings against DRC_BASELINE;
 # - assignment_gate: no assignment Quartus ignored or that matches nothing,
 #   but those IGNORED lists.
 function(rp6502_quartus_gates)
     cmake_parse_arguments(PARSE_ARGV 0 G ""
         "NAME;DIR;PROJECT;TOOLS;MAX_M10K;MAX_REGISTERS;ROOT;DRC_BASELINE;COUNTS;IGNORED;ACCEPTED;CORNERS"
-        "MAP;FIT;DEPENDS")
+        "SDC;MAP;FIT;DEPENDS")
     set(gen ${RP6502_SRC}/host/fpga/gen)
     set(names_tcl ${RP6502_SRC}/host/fpga/quartus/sta_names.tcl)
     set(paths_tcl ${RP6502_SRC}/host/fpga/quartus/sta_paths.tcl)
@@ -104,12 +107,10 @@ function(rp6502_quartus_gates)
         ${G_MAP}
         COMMAND ${RP6502_PYTHON} ${gen}/map_gate.py ${rpt}.map.rpt
             ${map_gate_args}
-        COMMAND ${${G_TOOLS}_STA} -t ${names_tcl} ${G_PROJECT}
-            ${RP6502_RTL_SDC}
+        COMMAND ${${G_TOOLS}_STA} -t ${names_tcl} ${G_PROJECT} ${G_SDC}
         COMMAND ${CMAKE_COMMAND} -E touch ${G_DIR}/map.stamp
         WORKING_DIRECTORY ${G_DIR}
-        DEPENDS ${G_DEPENDS} ${gen}/map_gate.py ${names_tcl}
-            ${RP6502_RTL_SDC}
+        DEPENDS ${G_DEPENDS} ${gen}/map_gate.py ${names_tcl} ${G_SDC}
         COMMENT "Synthesising the ${G_NAME} core"
         JOB_POOL quartus
         VERBATIM)
@@ -128,7 +129,8 @@ function(rp6502_quartus_gates)
     add_custom_command(OUTPUT ${G_DIR}/signoff.stamp
         COMMAND ${RP6502_PYTHON} ${gen}/sta_gate.py ${rpt}.sta.rpt
             ${rpt}.paths.rpt --names ${rpt}.names.rpt --counts ${G_COUNTS}
-            ${accepted_args}
+            --netdelay ${rpt}.netdelay.rpt --meta ${rpt}.meta.rpt
+            --sync ${rpt}.sync.rpt ${accepted_args}
         COMMAND ${RP6502_PYTHON} ${gen}/drc_gate.py ${rpt}.drc.rpt
             ${G_DRC_BASELINE}
         COMMAND ${RP6502_PYTHON} ${gen}/assignment_gate.py ${rpt}.map.rpt

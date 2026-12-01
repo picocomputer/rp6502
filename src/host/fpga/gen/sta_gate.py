@@ -88,6 +88,45 @@ def check_counts(names: Path, counts: Path) -> list[str]:
     return bad
 
 
+# set_net_delay is checked only by report_net_delay, whose results the
+# analyzer's own report leaves out; sta_paths.tcl writes them for every
+# corner. A row is a constraint, its worst net first, then each net.
+def net_delays_failing(path: Path) -> list[str]:
+    bad = []
+    for line in path.read_text(errors="replace").splitlines():
+        cells = [c.strip() for c in line.strip().strip(";").split(";")]
+        if len(cells) < 6 or cells[0] not in ("set_net_delay", "--"):
+            continue
+        try:
+            if float(cells[1]) < 0:
+                bad.append(f"{cells[4]} -> {cells[5]} slack {cells[1]}")
+        except ValueError:
+            continue
+    return bad
+
+
+# sync.sv's chains are found by the analyzer's Auto synchronizer
+# identification, behind sync.sdc's cut, and by nothing else: no chain is
+# named to the fitter. A first flop that is no chain's Synchronization Node
+# in report_metastability's summary is a chain the analyzer missed, so the
+# fitter neither placed it as one nor reports its MTBF; the cure is in the
+# structure, never a hint.
+def chains_missed(meta: Path, sync: Path) -> list[str]:
+    found = set()
+    table = False
+    for line in meta.read_text(errors="replace").splitlines():
+        if line.startswith("; Synchronizer Summary"):
+            table = True
+            continue
+        if table:
+            if not line.strip():
+                break
+            cells = [c.strip() for c in line.strip().strip(";").split(";")]
+            if line.startswith(";") and len(cells) > 1:
+                found.add(cells[1])
+    return [n for n in sync.read_text().split() if n not in found]
+
+
 def corners(path: Path) -> list[tuple[str, str]]:
     """The "<clock glob> ; <corner>" lines of a host's list of clocks judged
     at one corner only."""
@@ -113,10 +152,19 @@ def main() -> int:
                     help="filters that may match nothing, with the reason")
     ap.add_argument("--corners", type=Path,
                     help="clocks judged at one corner only, with the reason")
+    ap.add_argument("--netdelay", type=Path,
+                    help="sta_paths.tcl's set_net_delay results")
+    ap.add_argument("--meta", type=Path,
+                    help="sta_paths.tcl's synchronizer chains")
+    ap.add_argument("--sync", type=Path,
+                    help="sta_paths.tcl's first flops of sync.sv")
     a = ap.parse_args()
     if bool(a.names) != bool(a.counts):
         ap.error("--names and --counts go together")
-    for path in [Path(a.sta_rpt)] + ([a.names, a.counts] if a.names else []):
+    if bool(a.meta) != bool(a.sync):
+        ap.error("--meta and --sync go together")
+    for path in [Path(a.sta_rpt)] + ([a.names, a.counts] if a.names else []) \
+            + [p for p in (a.netdelay, a.meta, a.sync) if p]:
         if not path.exists():
             print(f"sta_gate: {path} missing — did the fit run?",
                   file=sys.stderr)
@@ -210,7 +258,24 @@ def main() -> int:
               f" it did; check the SDC against the RTL, then set"
               f" {a.counts.name} to what synthesis matches",
               file=sys.stderr)
-    if bad or dropped or moved:
+    slow = net_delays_failing(a.netdelay) if a.netdelay else []
+    if slow:
+        print(file=sys.stderr)
+        for line in slow:
+            print(f"sta_gate: net delay {line}", file=sys.stderr)
+        print(f"sta_gate: {len(slow)} net(s) over their set_net_delay",
+              file=sys.stderr)
+    missed = chains_missed(a.meta, a.sync) if a.meta else []
+    if missed:
+        print(file=sys.stderr)
+        for name in missed:
+            print(f"sta_gate: {name} is no synchronizer chain's first flop",
+                  file=sys.stderr)
+        print(f"sta_gate: the timing analyzer did not find {len(missed)}"
+              " of sync.sv's chains; a register between its stages, a"
+              " second load on its first flop or a timed path into it hides"
+              " one", file=sys.stderr)
+    if bad or dropped or moved or slow or missed:
         return 1
     print("\nsta_gate: closed on " + ("every corner" + (
         ", the listed clocks at theirs" if only else "") if row else

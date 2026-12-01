@@ -35,7 +35,8 @@ module pocket_i2s (
     logic take;
     pocket_fifo #(
         .WIDTH(32),
-        .DEPTH_LOG2(2)
+        .DEPTH_LOG2(2),
+        .ASYNC(1'b1)
     ) fifo (
         .wclk(clk_sys),
         .w_stb(aud_valid && !fifo_full),

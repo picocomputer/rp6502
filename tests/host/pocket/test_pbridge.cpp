@@ -636,6 +636,83 @@ UTEST(pbridge, a_flood_of_writes_loses_nothing_to_reads_and_lines)
     }
 }
 
+/* The levels the host and the pads set on clk_74a cross to clk_sys as one
+ * word: each is seen old or new on every clk_sys edge and never a mix of
+ * their bits, a pad's buttons change with its sticks, and rtc_valid comes
+ * with the epoch it marks. The bench changes each value whole on one
+ * clk_74a edge, its bits in opposite directions. */
+struct Levels
+{
+    uint32_t tz, kb, key, joy, epoch;
+    bool valid;
+};
+static Levels g_old, g_new;
+static long g_torn, g_seen_new;
+
+static bool whole(uint32_t now, uint32_t o, uint32_t n, bool *is_new)
+{
+    *is_new = now == n;
+    return now == o || now == n;
+}
+
+static void levels_sys(void)
+{
+    bool tz, kb, key, joy, epoch;
+    bool ok = whole(dut->tb_pbridge_set_tz, g_old.tz, g_new.tz, &tz)
+              && whole(dut->tb_pbridge_set_kb, g_old.kb, g_new.kb, &kb)
+              && whole(dut->tb_pbridge_cont1_key, g_old.key, g_new.key, &key)
+              && whole(dut->tb_pbridge_cont1_joy, g_old.joy, g_new.joy, &joy)
+              && whole(dut->tb_pbridge_rtc_epoch, g_old.epoch, g_new.epoch,
+                       &epoch);
+    if (!ok || key != joy || epoch != (bool)dut->tb_pbridge_rtc_valid)
+        g_torn++;
+    if (tz && kb && key && epoch)
+        g_seen_new++;
+}
+
+UTEST(pbridge, the_host_words_pads_and_clock_each_land_whole)
+{
+    power_up(utest_result);
+    for (int lag = 0; lag < 16; lag++)
+    {
+        g_old = {0x0000FFFFu, 0x00FF00FFu, 0x0000FFFFu, 0x00FF00FFu,
+                 0x0000FFFFu, false};
+        g_new = {0xFFFF0000u, 0xFF00FF00u, 0xFFFF0000u, 0xFF00FF00u,
+                 0xFFFF0000u, true};
+        g_on_sys = nullptr;
+        dut->cont1_key = g_old.key;
+        dut->cont1_joy = g_old.joy;
+        dut->rtc_epoch = g_old.epoch;
+        dut->rtc_valid = 0;
+        host_word(0x1000000C, g_old.tz, 10);
+        host_word(0x10000018, g_old.kb, 10);
+        a_cycles(60);
+        ASSERT_EQ(dut->tb_pbridge_set_tz, g_old.tz);
+        ASSERT_EQ(dut->tb_pbridge_set_kb, g_old.kb);
+        g_torn = g_seen_new = 0;
+        g_on_sys = levels_sys;
+        /* Each round moves the change by a clk_74a against the
+         * handshake. */
+        a_cycles(1 + lag);
+        dut->rtc_epoch = g_new.epoch;
+        dut->rtc_valid = 1;
+        host_word(0x1000000C, g_new.tz, 88);
+        dut->cont1_key = g_new.key;
+        dut->cont1_joy = g_new.joy;
+        host_word(0x10000018, g_new.kb, 88);
+        a_cycles(60);
+        g_on_sys = nullptr;
+        ASSERT_EQ(g_torn, 0);
+        ASSERT_GT(g_seen_new, 0);
+        ASSERT_EQ(dut->tb_pbridge_set_tz, g_new.tz);
+        ASSERT_EQ(dut->tb_pbridge_set_kb, g_new.kb);
+        ASSERT_EQ(dut->tb_pbridge_cont1_key, g_new.key);
+        ASSERT_EQ(dut->tb_pbridge_cont1_joy, g_new.joy);
+        ASSERT_EQ(dut->tb_pbridge_rtc_epoch, g_new.epoch);
+        ASSERT_EQ((int)dut->tb_pbridge_rtc_valid, 1);
+    }
+}
+
 UTEST_STATE();
 
 int main(int argc, const char *const argv[])

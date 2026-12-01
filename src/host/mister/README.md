@@ -130,8 +130,8 @@ Template_MiSTer, <https://github.com/MiSTer-devel/Template_MiSTer>, to
 | `RP6502.qpf`, `.qsf`, `.sdc`, `.sv` | `tree/`, written by hand |
 | `rtl/pll.v`, `pll.qip`, `pll/` | `tree/rtl/`, the PLL wizard's output |
 | `rtl/*` | the machine's RTL, the soft CPU's hazard3 modules and the MiSTer glue, in one folder |
-| `rtl/wiring.sdc` | `src/core/sys/wiring.sdc`, the machine's multicycles |
-| `files.qip` | generated: the RTL and includes in `rtl/`, then `rtl/wiring.sdc`, `RP6502.sdc` and `RP6502.sv`; the PLL comes in through `sys.qip` |
+| `rtl/wiring.sdc`, `rtl/sync.sdc` | `src/core/sys/`, the machine's multicycles and its synchronizer's cut |
+| `files.qip` | generated: the RTL and includes in `rtl/`, then `rtl/wiring.sdc`, `rtl/sync.sdc`, `RP6502.sdc` and `RP6502.sv`; the PLL comes in through `sys.qip` |
 | `releases/RP6502_<date>.rbf`, `releases/boot.rom` | the package step |
 | `README.md`, `clean.bat`, `.gitignore`, `LICENSE.GPL-3.0-or-later`, `LICENSE.GCC-exception-3.1`, `COPYING.picolibc` | the package step, from `release/branch/`, for the branch `mister` |
 | `LICENSE.BSD-3-Clause`, `LICENSE.Apache-2.0`, `LICENSE.LicenseRef-FatFs` | the package step, from the vendored sources `release/licenses.cmake` names |
@@ -189,10 +189,10 @@ The gates read these, in `quartus/`:
   target `bitstream/fit.stamp` runs the fit and the Design Assistant
   without the gates, and leaves `output_files/RP6502.drc.rpt` to seed it
   from.
-- `wiring_sdc_counts.txt`: the registers each collection in
-  `src/core/sys/wiring.sdc` matches in the synthesis netlist, counted
-  after `quartus_map` and before `quartus_fit`, so they are the same on
-  every fit. They are the Pocket's.
+- `sdc_counts.txt`: the registers each collection in
+  `src/core/sys/wiring.sdc` and `sync.sdc` matches in the synthesis
+  netlist, counted after `quartus_map` and before `quartus_fit`, so they
+  are the same on every fit. Those of `wiring.sdc` are the Pocket's.
 - `sys_ignored.txt`: the assignments of `sys/` Quartus leaves unapplied.
 - `sys_corners.txt`: the clocks of `sys/` judged at one corner, as
   MiSTer's own builds judge every clock.
@@ -464,10 +464,13 @@ readdatavalid. Two modules stand in front of it:
   sees a request through whatever resets meanwhile, since an Avalon
   master may not take one back. sys_top's RESET holds the port at
   sysmem's `f2sdram_safe_terminator`; mister_ddr stops issuing a clock
-  before the terminator can take the port and starts again a clock after
-  it can let it go. Besides `mister_mem`, its client is window 6, the
-  debug console's block, never cached: a read waits for the DDR3, and a
-  write is posted, with the next access waiting for it.
+  before the terminator takes the port and starts again a clock after it
+  lets it go. When the terminator sees RESET a clock before the core,
+  a read issued on that clock is swallowed, and mister_ddr drops it
+  once RESET falls, so mister_mem asks again. Besides `mister_mem`, its
+  client is window 6, the debug console's block, never cached: a read
+  waits for the DDR3, and a write is posted, with the next access
+  waiting for it.
 - `core/mister_mem.sv` is the soft CPU's memory: the cache's line port,
   the staging store and the boot loader. The cache is the MiSTer's
   shape, set in `mister_core`: 16 KB, 64 sets of 8 ways of 32-byte
@@ -674,9 +677,9 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   (user_io.cpp; Main skips it only after an `FC0` option's file, which
   this core has none of).
 - **The DDR3.** `DDRAM_CLK` is clk_sys, and `mister_core` has sys_top's
-  RESET as it comes, since RESET is what holds the port (The DDR3,
-  above). An SDRAM board, when there is one, is left alone: none of its
-  pins is driven.
+  RESET as it comes and synchronizes it once, for the machine's reset
+  and for the port's hold (The DDR3, above). An SDRAM board, when there
+  is one, is left alone: none of its pins is driven.
 - **The UART** is `UART_TXD` and `UART_RXD`. RTS and DTR, active low,
   are held at 0, ready, and CTS is not read, so the core takes whatever
   the HPS sends. `CONF_STR` has no UART field, so the OSD offers no UART
@@ -685,8 +688,9 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   line. The bench reads the console through the debug console
   (below).
 - **`RP6502.sdc`** has no constraints of its own: `sys/sys_top.sdc`
-  derives every clock, the PLL's among them, and `rtl/wiring.sdc` holds
-  the machine's multicycles.
+  derives every clock, the PLL's among them, `rtl/wiring.sdc` holds
+  the machine's multicycles, and `rtl/sync.sdc` cuts the path into the
+  first flop of each synchronizer.
 - The LED shows the download.
 
 ## The debug console
@@ -742,7 +746,8 @@ savestate slots and the copy of a Load ROM's file; and sysmem's
 terminator in front of it, which holds the port while RESET is high.
 Every case checks that no command leaves the DDR3's part, none is cut
 short by a reset, and none is asked for while the terminator holds the
-port.
+port but on the one clock the design leaves it, when the terminator
+sees RESET first.
 
 - `mvideo`: `mister_bars` into `mister_video`. Every clock against a
   model of the table above, and `hps_io.sv`'s `video_calc` copied into
@@ -761,8 +766,10 @@ port.
   their byte enables and are posted, its reads wait for the DDR3, and a
   word read for an access gone is not kept; a burst under way finishes
   through the soft CPU's reset, a line write pending at it is dropped,
-  and nothing issues while RESET holds the port; and the soft CPU's
-  block is at `MEM_BASE`.
+  nothing issues while RESET holds the port, and a read the terminator
+  swallows, seeing RESET a clock first, is dropped and asked for again,
+  the next read answered at once; and the soft CPU's block is at
+  `MEM_BASE`.
 - `mister`: `mister_core` with the real `boot.rom`, sent through a
   model of `sys_top.v`'s handshake and `hps_io.sv`'s download and SD
   slot (`tb_hps.sv`) by an ARM at Main's `fpga_spi` pace. Each Load ROM
@@ -784,8 +791,9 @@ port.
     drops the look-ahead on the slot; a ROM too large for the slot, and
     one of exactly 128 MB, writes nothing in the DDR3, is refused on the
     console, and the next ROM runs; an empty file is refused by the
-    loader; and RESET on every clock of a read's way through the port
-    hangs nothing.
+    loader; and RESET alone, on every clock of a read's way through the
+    port and with the terminator seeing it a clock before the core, with
+    it and after, resets the machine and hangs nothing.
   - Input: keys, an E0 key, keys faster than the firmware reads them,
     the mouse's motion, buttons and wheel, and two joysticks' records
     and triggers, a third left unplugged, reach a program's XRAM. The
@@ -835,8 +843,8 @@ port.
 - `mister_map`: the DDR3's map in `gen/version.py` against every place
   that depends on it: `mmio.h`, `CONF_STR` in `RP6502.sv`, `mister_mem`
   and the firmware (`gen/mister_map_gate.py`).
-- `sdc_filters_mister`: `RP6502.sdc` and `wiring.sdc` name only what the
-  MiSTer RTL has.
+- `sdc_filters_mister`: `RP6502.sdc`, `wiring.sdc` and `sync.sdc` name
+  only what the MiSTer RTL has.
 - `sys_sdc_names`: none of `sys_top.sdc`'s bare name patterns can match
   this core's registers (`gen/sys_sdc_gate.py`).
 - `mister_tree`: `tree/` is still what 17.0.2 and a fresh `sys/` build,

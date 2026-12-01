@@ -216,12 +216,13 @@ module emu
     );
     assign VGA_SCALER = forced_scandoubler & ~direct_video;
 
-    wire reset = RESET | status[0] | buttons[1];
+    wire reset = status[0] | buttons[1];
     assign LED_USER = ioctl_download;
 
     /* The DDR3's port runs on clk_sys, with mister_core's bursts and
      * byte enables. RESET holds it, as sysmem's f2sdram_safe_terminator
-     * holds it, so mister_core has RESET as it comes. */
+     * holds it, and resets the machine, so mister_core has RESET alone,
+     * as it comes, and synchronizes it. */
     assign DDRAM_CLK = clk_sys;
 
     /* The console's serial line to the HPS, 115200 8N1 with no flow

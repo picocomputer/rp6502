@@ -1550,12 +1550,16 @@ UTEST_F(mister, a_rom_of_exactly_128_mb_is_refused)
 }
 
 /* sys_top's RESET, as Main's app_restart pulses it with the core loaded,
- * on each clock of a read's way through the DDR3's port: the terminator
- * holds the port, nothing is asked of it meanwhile, the read is
- * answered, and the port goes on, so the boot.rom Main sends next lands
- * and boots, and runs the ROM again. The reads are sleepasset's, which
- * reads its asset through ROM: over and over, each pass from the slot in
- * the DDR3; the firmware's idle loop fits the cache and asks for none. */
+ * on each clock of a read's way through the DDR3's port, with the
+ * terminator seeing it a clock before the core, with it and a clock
+ * after: RESET alone resets the machine, the terminator holds the port,
+ * nothing is asked of it meanwhile but what it may swallow, the read is
+ * answered or asked for again, and the port goes on, so the boot.rom Main
+ * sends next lands and boots, and runs the ROM again. The reads are
+ * sleepasset's, which reads its asset through ROM: over and over, each
+ * pass from the slot in the DDR3; the firmware's idle loop fits the cache
+ * and asks for none. RESET is held 256 clocks, far longer than a read,
+ * as mister_ddr.sv rests on. */
 UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
 {
     std::vector<uint8_t> fw = boot_rom();
@@ -1571,12 +1575,11 @@ UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
         while (!dut->tb_mister_ddr_rd && guard++ < 10000000L)
             cycle();
         ASSERT_TRUE(dut->tb_mister_ddr_rd);
+        tb.ss.reset_skew = (int)(lag % 3) - 1;
         cycles(lag);
         tb.sys_reset = true;
-        dut->reset = 1;
-        cycles(64);
+        cycles(256);
         tb.sys_reset = false;
-        dut->reset = 0;
         guard = 0;
         while (!dut->rootp->tb_mister__DOT__core__DOT__ddr_idle
                && guard++ < 10000)

@@ -152,20 +152,22 @@
 
 /* The machine's state for a savestate. MACH_HOLD written with
  * MACH_HOLD_ON stops the machine on the first clock its audio engines
- * are quiet: the 6502, the VIA and the bus stand still, and so do the
+ * are quiet and the 6502 has no enable due for four clocks (wiring.sv's
+ * calm_long): the 6502, the VIA and the bus stand still, and so do the
  * audio engines' sample counters and the RIA's vsync. MACH_HELD reads
  * set from then until MACH_HOLD is written 0, which lets everything go
  * on the same clock. Everything below is read and written with the
  * machine held.
  *
  * ST_SEL picks a word of a group with ST_PICK and ST_DATA reads it.
- * ST_MACH's word 0 is the pending PHI2 enable in bit 1 and RESB in bit
- * 0, and its word 1 the PHI2 accumulator in bits 31:16 and the rate in
- * bits 15:0. ST_BUS's word is the open-bus byte.
+ * ST_MACH's word 0 is the PHI2 enable due four clocks on in bit 1, the
+ * only one a hold can stop with, and RESB in bit 0, and its word 1 the
+ * PHI2 accumulator in bits 31:16 and the rate in bits 15:0. ST_BUS's
+ * word is the open-bus byte.
  *
  * JAM_DATA holds the words of all four groups at JAM_CPU, JAM_VIA,
  * JAM_MACH and JAM_BUS, laid out as ST_DATA reads them, and a write to
- * JAM loads them all at once. Only the pending PHI2 enable, the PHI2
+ * JAM loads them all at once. Only the PHI2 enable due, the PHI2
  * accumulator and the open-bus byte are taken from ST_MACH's and ST_BUS's
  * words. The 6502 and the VIA take theirs only out of reset, so
  * CPU_RESB is written first.

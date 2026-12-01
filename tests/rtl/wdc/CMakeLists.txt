@@ -19,3 +19,7 @@ rp6502_add_module_test(freeze
     RTL ${RP6502_ASSETS}/cpu_rom_pkg.sv ${RP6502_SRC}/core/wdc/cpu.sv
     DEPENDS rp6502_gen_assets
     TIMEOUT 300)
+
+# wiring.sdc's four-clock multicycle into the 6502, checked on every clock
+# while the soft CPU changes what the 6502 reads (tb_multicycle.h).
+rp6502_add_machine_test(multicycle SPLIT TIMEOUT 900)
