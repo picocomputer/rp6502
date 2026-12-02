@@ -29,8 +29,7 @@ static void raster_init()
 
 static void raster_free()
 {
-    dut->final();
-    delete dut;
+    tb_free(dut);
     dut = nullptr;
 }
 

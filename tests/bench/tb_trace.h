@@ -11,7 +11,9 @@
  * -DRP6502_RTL_TRACE=ON builds every model with --trace-fst, and then
  * tb_trace(dut) after each eval() writes a step of the first model it is
  * given to the FST file that RP6502_RTL_TRACE names in the environment.
- * Built without it, tb_trace is nothing. */
+ * The trace reads the model, so tb_trace_close(dut) closes it before that
+ * model is deleted (tb_free in tb_machine.h), and a later model in the same
+ * process is not traced. Built without it, both are nothing. */
 
 #ifdef RP6502_RTL_TRACE
 
@@ -25,26 +27,37 @@ struct tb_trace_file
 {
     VerilatedFstC *fst = nullptr;
     const void *dut = nullptr;
+    bool taken = false;
     uint64_t time = 0;
-    ~tb_trace_file()
+    void close()
     {
         if (fst)
         {
             fst->close();
             delete fst;
+            fst = nullptr;
         }
+        dut = nullptr;
     }
+    ~tb_trace_file() { close(); }
 };
+
+static inline tb_trace_file &tb_trace_state()
+{
+    static tb_trace_file file;
+    return file;
+}
 
 template <typename Dut> static void tb_trace(Dut *dut)
 {
-    static tb_trace_file file;
-    if (!file.dut)
+    tb_trace_file &file = tb_trace_state();
+    if (!file.taken)
     {
+        file.taken = true;
         const char *path = getenv("RP6502_RTL_TRACE");
-        file.dut = dut;
         if (!path)
             return;
+        file.dut = dut;
         Verilated::traceEverOn(true);
         file.fst = new VerilatedFstC;
         dut->trace(file.fst, 99);
@@ -54,9 +67,17 @@ template <typename Dut> static void tb_trace(Dut *dut)
         file.fst->dump(file.time++);
 }
 
+template <typename Dut> static void tb_trace_close(Dut *dut)
+{
+    tb_trace_file &file = tb_trace_state();
+    if (file.dut == dut)
+        file.close();
+}
+
 #else
 
 template <typename Dut> static inline void tb_trace(Dut *) {}
+template <typename Dut> static inline void tb_trace_close(Dut *) {}
 
 #endif /* RP6502_RTL_TRACE */
 

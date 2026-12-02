@@ -37,6 +37,15 @@ template <typename Dut> static void tb_clock(Dut *dut)
     tb_trace(dut);
 }
 
+/* A model is finished and deleted with its trace closed first, which reads
+ * it (tb_trace.h). */
+template <typename Dut> static void tb_free(Dut *dut)
+{
+    tb_trace_close(dut);
+    dut->final();
+    delete dut;
+}
+
 /* The firmware is the soft CPU's ROM block. */
 static bool tb_firmware(const char *path)
 {

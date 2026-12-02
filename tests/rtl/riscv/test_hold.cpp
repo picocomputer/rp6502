@@ -66,8 +66,7 @@ static void power_on(const prog_t &p)
 {
     if (dut)
     {
-        dut->final();
-        delete dut;
+        tb_free(dut);
     }
     dut = new Vwiring;
     dut->clk_sys = 0;
@@ -325,8 +324,7 @@ int main(int argc, const char *const argv[])
     int rc = utest_main(argc, argv);
     if (dut)
     {
-        dut->final();
-        delete dut;
+        tb_free(dut);
     }
     return rc;
 }

@@ -71,7 +71,6 @@ int main(int argc, const char *const argv[])
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vwiring;
     int rc = utest_main(argc, argv);
-    dut->final();
-    delete dut;
+    tb_free(dut);
     return rc;
 }

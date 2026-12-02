@@ -133,7 +133,6 @@ int main(int argc, const char *const argv[])
     dut->rst_n = 0;
     dut->eval();
     int rc = utest_main(argc, argv);
-    dut->final();
-    delete dut;
+    tb_free(dut);
     return rc;
 }

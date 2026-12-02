@@ -144,6 +144,6 @@ int main(int argc, const char *const argv[])
     sys_init();
     dut = new Vwiring;
     int rc = utest_main(argc, argv);
-    delete dut;
+    tb_free(dut);
     return rc;
 }

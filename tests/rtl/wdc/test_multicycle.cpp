@@ -129,8 +129,7 @@ static void power_on(const prog_t &p, const std::vector<uint8_t> &loop,
 {
     if (dut)
     {
-        dut->final();
-        delete dut;
+        tb_free(dut);
     }
     dut = new Vwiring;
     mon = tb_multicycle{};
@@ -428,8 +427,7 @@ int main(int argc, const char *const argv[])
     int rc = utest_main(argc, argv);
     if (dut)
     {
-        dut->final();
-        delete dut;
+        tb_free(dut);
     }
     return rc;
 }

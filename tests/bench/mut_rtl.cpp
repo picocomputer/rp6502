@@ -217,8 +217,7 @@ void mut_init(int argc, const char *const argv[])
 
 void mut_free(void)
 {
-    dut->final();
-    delete dut;
+    tb_free(dut);
     dut = nullptr;
 }
 
@@ -242,8 +241,7 @@ bool mut_boot(const char *rom)
      * resb. After a reset pulse resb would still be set from the previous
      * boot, and ever_ran would be set on the first clock whether or not the
      * new image loads. */
-    dut->final();
-    delete dut;
+    tb_free(dut);
     dut = new Vwiring;
     mut_mouse_on = false;
     tb_host_get().set_cont(0, 0, 0, 0);
