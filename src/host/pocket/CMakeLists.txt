@@ -32,8 +32,18 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     set(BS_LINES "")
     # The template was saved by 18.1.1, which names the timing analyzer's
     # settings TIMING_ANALYZER_. 17.0.2 knows them only as TIMEQUEST_.
+    # Its synthesis and fitter effort settings are left out, so Quartus's
+    # defaults apply: this core closes timing on its own logic, and the
+    # template's high-performance effort and physical synthesis cost
+    # minutes a fit. A path that misses at defaults gets shortened at its
+    # source, not hidden by fitter effort.
+    set(BS_EFFORT "OPTIMIZATION_MODE|OPTIMIZATION_TECHNIQUE|PHYSICAL_SYNTHESIS_"
+        "|ADV_NETLIST_OPT_|PRE_MAPPING_RESYNTHESIS|MUX_RESTRUCTURE"
+        "|ROUTER_LCELL_INSERTION|ROUTER_CLOCKING_TOPOLOGY|ECO_OPTIMIZE_TIMING"
+        "|PERIPHERY_TO_CORE_PLACEMENT|FITTER_EFFORT")
+    string(CONCAT BS_EFFORT ${BS_EFFORT})
     foreach(line ${BS_TEMPLATE})
-        if(NOT line MATCHES "_FILE|SEARCH_PATH|SIGNALTAP")
+        if(NOT line MATCHES "_FILE|SEARCH_PATH|SIGNALTAP|-name (${BS_EFFORT})")
             string(REPLACE "-name TIMING_ANALYZER_" "-name TIMEQUEST_"
                 line "${line}")
             list(APPEND BS_LINES "${line}")
