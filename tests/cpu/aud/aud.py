@@ -12,10 +12,10 @@ import math
 from rp6502_asm import (API_A, API_ERRNO, API_OP, API_X, OP_ATTR_GET,
                         OP_ATTR_SET, OP_CLOSE, OP_ERRNO_OPT, OP_EXIT, OP_LSEEK,
                         OP_OPEN, OP_SYNCFS, OP_WRITE_XRAM, OP_WRITE_XSTACK,
-                        O_WRONLY, RIA_TX, RW0_ADDR, RW0_DATA, RW0_STEP,
-                        SEEK_CUR, SEEK_END, SEEK_SET, VIA_ACR, VIA_IFR,
-                        VIA_T1_HI, VIA_T1_LO, VIA_T1L_HI, VIA_T1L_LO, XSTACK,
-                        Asm)
+                        O_WRONLY, RIA_TX, RIA_VSYNC, RW0_ADDR, RW0_DATA,
+                        RW0_STEP, SEEK_CUR, SEEK_END, SEEK_SET, VIA_ACR,
+                        VIA_IFR, VIA_T1_HI, VIA_T1_LO, VIA_T1L_HI, VIA_T1L_LO,
+                        XSTACK, Asm)
 from rp6502_rom import main, rom
 
 PSG = 0x8000
@@ -266,10 +266,10 @@ def aud_counts_prog():
     p.call(OP_WRITE_XRAM)
     p.ldx_imm(3)
     p.symbol("frame")
-    p.lda_abs(VSYNC)
+    p.lda_abs(RIA_VSYNC)
     p.sta_zp(frame)
     p.symbol("wait")
-    p.lda_abs(VSYNC)
+    p.lda_abs(RIA_VSYNC)
     p.cmp_zp(frame)
     p.beq("wait")
     p.dex()
@@ -348,8 +348,6 @@ PCM_HZ = 1050
 PCM_TABLE = 0x1000
 PCM_LEN = 97 * 21 * 2
 PCM_PEAK = 16000
-VSYNC = 0xFFE3
-
 
 def pcm_prog():
     """PCM:22050,16,1 fed once a frame from a looped table in XRAM, each
@@ -367,10 +365,10 @@ def pcm_prog():
     p.sta_zp(pos)
     p.sta_zp(pos + 1)
     p.symbol("frame")
-    p.lda_abs(VSYNC)
+    p.lda_abs(RIA_VSYNC)
     p.sta_zp(frame)
     p.symbol("wait")
-    p.lda_abs(VSYNC)
+    p.lda_abs(RIA_VSYNC)
     p.cmp_zp(frame)
     p.beq("wait")
     p.symbol("fill")
@@ -596,7 +594,7 @@ def pcm_rules_prog():
         on_fd(OP_WRITE_XRAM)
 
     def vsync(i):
-        p.lda_abs(VSYNC)
+        p.lda_abs(RIA_VSYNC)
         p.ldx_imm(0)
         keep(i)
 

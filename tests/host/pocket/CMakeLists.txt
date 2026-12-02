@@ -159,9 +159,8 @@ if(RP6502_SOFT_CPU)
     rp6502_add_machine_test(pfile FIRMWARE SAVABLE SHARDS 3
         TOP tb_pocket
         RTL ${POCKET_STACK}
-        DEFS FILETEST_ROM="${FILETEST_ROM}"
-            ARGV_ROM="${ARGV_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
-        DEPENDS filetest_roms argv_roms sleepfile_roms
+        DEFS STORAGE_ROM="${STORAGE_ROM}" ARGV_ROM="${ARGV_ROM}"
+        DEPENDS storage_roms argv_roms
         TIMEOUT 1500)
 endif()
 

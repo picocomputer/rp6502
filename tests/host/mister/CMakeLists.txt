@@ -158,10 +158,10 @@ if(RP6502_SOFT_CPU)
             ${MISTER_TB}/tb_hps.sv ${MISTER_TB}/tb_mister.sv
         INCLUDES ${RP6502_SRC}/host/mister
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}" ARGV_ROM="${ARGV_ROM}"
-            SAVGROW_ROM="${SAVGROW_ROM}" FILETEST_ROM="${FILETEST_ROM}"
+            SAVGROW_ROM="${SAVGROW_ROM}" STORAGE_ROM="${STORAGE_ROM}"
             SLEEPFILE_ROM="${SLEEPFILE_ROM}" SLEEPASSET_ROM="${SLEEPASSET_ROM}"
             SW_BIN_DCON="${SW_BIN_MISTER_DCON}"
-        DEPENDS rp6502_test_corpus argv_roms savgrow_roms filetest_roms
+        DEPENDS rp6502_test_corpus argv_roms savgrow_roms storage_roms
             sleepfile_roms sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
         TIMEOUT 1800)
 endif()

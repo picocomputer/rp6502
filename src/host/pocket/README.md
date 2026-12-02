@@ -758,7 +758,7 @@ text back, so a fit that depended on the `.qsf` would rerun after every
 configure that follows a compile. The fit depends instead on the CMake
 code that generates the `.qsf`.
 
-The bring-up ROMs — `filetest`, `file`, `bigfile`, `psg`, `opl`, `probe` —
+The bring-up ROMs — `filetest`, `file`, `storage`, `psg`, `opl`, `probe` —
 are built into `build/rtl/roms/` and are deliberately not in the
 package. Copy the ones you want into `Assets/rp6502/common/` on a card
 when testing.

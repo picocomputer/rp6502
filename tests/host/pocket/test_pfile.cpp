@@ -7,17 +7,16 @@
 #include "Vtb_pocket.h"
 #include "Vtb_pocket___024root.h"
 
-#include "filetest_judge.h"
 #include "tb_asm.h"
 #include "tb_apfcard.h"
 #include "tb_rom.h"
-#include "tb_spawn.h"
 #include "tb_stage.h"
 #include "tb_shard.h"
 #include "utest.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
@@ -328,19 +327,6 @@ static void teardown()
     dut = nullptr;
 }
 
-/* Steps until the console holds want. */
-static bool run_until(const std::string &want, long steps = 40000000L)
-{
-    for (long i = 0; i < steps && g_console.find(want) == std::string::npos; i++)
-        step();
-    if (g_console.find(want) != std::string::npos)
-        return true;
-    fprintf(stderr, "console: [%s] stream: [%s] opens=%d reads=%d writes=%d\n",
-            g_console.c_str(), g_rv.c_str(), g_card.opens, g_card.reads,
-            g_card.writes);
-    return false;
-}
-
 /* What every .sav the backing leaves holds to (src/host/pocket/sw/sav.c):
  * none of the bytes a resize added is left as the card had them. */
 static void sav_check(int *utest_result, tb_apfcard &card)
@@ -351,48 +337,55 @@ static void sav_check(int *utest_result, tb_apfcard &card)
 
 TB_MAIN();
 
-/* Steps until filetest.rp6502 (tests/filetest) has run its default
- * targets and waits at AGAIN, which a card without the Saves folder must
- * reach as promptly as one with it. The ROM prints to its console, which
- * leaves the core as the soft CPU's stream, g_rv, the one the link port
- * carries. */
-static bool run_filetest()
+/* Steps until the soft CPU's stream, g_rv, the one the link port carries,
+ * holds want at or past from, which a program's stdout goes to. */
+static bool said(const std::string &want, long steps, size_t from = 0)
 {
-    const std::string again = "FILETEST AGAIN?";
-    for (long i = 0; i < 600000000L && g_rv.find(again) == std::string::npos; i++)
+    for (long i = 0; i < steps && g_rv.find(want, from) == std::string::npos; i++)
         step();
-    if (g_rv.find(again) != std::string::npos)
+    if (g_rv.find(want, from) != std::string::npos)
         return true;
-    fprintf(stderr, "console: [%s] opens=%d reads=%d writes=%d\n",
-            g_rv.c_str(), g_card.opens, g_card.reads, g_card.writes);
+    fprintf(stderr, "stream: [%s] opens=%d reads=%d writes=%d\n", g_rv.c_str(),
+            g_card.opens, g_card.reads, g_card.writes);
     return false;
 }
 
-/* The console goes to filetest.log, which tests/filetest/run.py judges by
- * the table of the machine pocket-rtl. */
-UTEST(pfile, the_whole_drive_conforms)
+/* The frames the first write to SAVE: may take to fail on a card without
+ * the folder: two host commands, each well inside a frame, where the wait
+ * for pocket_file's timeout is about 100. */
+#define REFUSED_FRAMES 2
+
+/* storage.rp6502 (tests/host/fpga/storage.py) on a card without the
+ * /Saves folder: its first write to SAVE: fails promptly with EIO, and
+ * once the folder is there it makes the .sav and every file call, a file
+ * of many chunks written and read back among them, goes through. It
+ * removes what it made at its end, which cuts the .sav back, and the host
+ * saw one Get File, the start's, and no command it does not know.
+ * catches: a file call, a chunk or a missing folder that fs.c,
+ * pocket_file or the bridge mishandles, which test_psav's C cannot see. */
+UTEST(pfile, every_file_call_reaches_the_card)
 {
-    std::vector<uint8_t> rom = read_file(FILETEST_ROM);
+    std::vector<uint8_t> rom = read_file(STORAGE_ROM);
     ASSERT_GT(rom.size(), 0u);
-    boot(rom);
-    bool done = run_filetest();
-    FILE *log = fopen(TEST_SCRATCH "/filetest.log", "wb");
-    ASSERT_TRUE(log != NULL);
-    fwrite(g_rv.data(), 1, g_rv.size(), log);
-    fclose(log);
-    ASSERT_TRUE(done);
-    /* It removes what it made at its end, which cuts the .sav back. */
-    auto it = g_card.files.find(PFILE_SAV_PATH);
-    ASSERT_TRUE(it != g_card.files.end());
+    static const char *const saves[] = {"/Saves", "/Saves/rp6502",
+                                        "/Saves/rp6502/common"};
+    tb_apfcard card;
+    for (const char *d : saves)
+        card.dirs.erase(d);
+    boot(rom, card);
+    ASSERT_TRUE(said("STORAGE save.refused EIO frames=", 40000000L));
+    for (const char *d : saves)
+        g_card.dirs.insert(d);
+    size_t at = g_rv.find("frames=") + 7;
+    ASSERT_LE(atoi(g_rv.c_str() + at), REFUSED_FRAMES);
+    ASSERT_TRUE(said("STORAGE DONE", 120000000L));
+    ASSERT_TRUE(said("\n", 4000000L, g_rv.find("STORAGE DONE")));
+    if (g_rv.find(" fail=0 skip=0") == std::string::npos)
+        fprintf(stderr, "stream: [%s]\n", g_rv.c_str());
+    ASSERT_TRUE(g_rv.find(" fail=0 skip=0") != std::string::npos);
     sav_check(utest_result, g_card);
-    /* The one Get File is the start's, which names the ROM, and the host
-     * saw no command it does not know. */
     ASSERT_EQ(g_card.getfiles, 1);
     ASSERT_EQ(g_card.stray, 0);
-    static const char *const judge[] = {
-        FILETEST_JUDGE, "--machine", "pocket-rtl",
-        TEST_SCRATCH "/filetest.log", NULL};
-    ASSERT_EQ(tb_spawn(judge), 0);
     teardown();
 }
 
@@ -418,26 +411,6 @@ UTEST(pfile, the_get_file_names_the_program)
     ASSERT_TRUE(g_console.find(":pfile.rp6502|") != std::string::npos);
     ASSERT_GE(g_getfile_seen, 1);
     ASSERT_EQ(g_getfile_wrote, g_getfile_seen);
-    teardown();
-}
-
-/* The file program writes probe.dat, then reads it 16 bytes a call,
- * rewinding at its end, three times over in 1000 bytes of console, each
- * read starting where the last left off. */
-UTEST(pfile, a_file_written_reads_back_chunk_by_chunk)
-{
-    std::vector<uint8_t> rom = read_file(SLEEPFILE_ROM);
-    boot(rom);
-    for (long i = 0; i < 80000000L && g_console.size() < 1000; i++)
-        step();
-
-    if (g_console.find("CROOKED") != std::string::npos
-        || g_console.find("FAILED") != std::string::npos
-        || g_console.find("counting") == std::string::npos)
-        fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(g_console.find("counting") != std::string::npos);
-    ASSERT_TRUE(g_console.find("CROOKED") == std::string::npos);
-    ASSERT_TRUE(g_console.find("FAILED") == std::string::npos);
     teardown();
 }
 

@@ -83,10 +83,8 @@ ctest runs it in each build tree:
 - sokol: `script.filetest_save` and `script.filetest_fs`.
 - libretro: `filetest` writes the xram log to `filetest.log` and judges
   it by the `libretro` table.
-- rtl: `pfile.the_whole_drive_conforms` writes the Pocket model's console
-  to `filetest.log` and judges it by the `pocket-rtl` table, and
-  `mister.the_whole_drive_conforms` does the same with the MiSTer model's,
-  from its UART, by the `mister-rtl` table.
+- rtl: none. The FPGA machines' file path runs `storage.rp6502`
+  (`tests/host/fpga/storage.py`), each file call once, instead.
 
 A test runs the judge itself, `run.py judge` as `FILETEST_JUDGE` in the
 generated `filetest_judge.h` has it, so its result is its own.

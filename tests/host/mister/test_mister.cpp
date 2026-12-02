@@ -23,13 +23,11 @@
 #include "host/host.h"
 
 #include "mister_version.h"
-#include "filetest_judge.h"
 #include "tb_asm.h"
 #include "tb_mainsav.h"
 #include "tb_mainss.h"
 #include "tb_rom.h"
 #include "tb_snap.h"
-#include "tb_spawn.h"
 #include "tb_stage.h"
 #include "tb_shard.h"
 #include "utest.h"
@@ -1843,30 +1841,28 @@ UTEST_F(mister, the_first_write_makes_the_save)
     ASSERT_TRUE(sav_holds(SAVGROW_B, SAVGROW_B_BYTES));
 }
 
-/* filetest.rp6502 (tests/filetest) on SAVE:, the MiSTer's only drive,
- * run to its AGAIN prompt. What the console said goes to filetest.log,
- * which tests/filetest/run.py judges by the table of the machine
- * mister-rtl. It removes what it made at its end, and the .sav keeps to
- * the rules. */
-UTEST_F(mister, the_whole_drive_conforms)
+/* storage.rp6502 (tests/host/fpga/storage.py) on SAVE:, the MiSTer's only
+ * drive, with no .sav: its first write makes the .sav, and every file
+ * call, a file of many blocks a read written and read back among them,
+ * goes through. It removes what it made at its end, and the .sav keeps to
+ * the rules.
+ * catches: a file call, or a read of many blocks through the SD buffer,
+ * that sav.c, hps_io or mister_core mishandles. */
+UTEST_F(mister, every_file_call_reaches_the_sav)
 {
-    std::vector<uint8_t> rom = read_rom(FILETEST_ROM);
+    std::vector<uint8_t> rom = read_rom(STORAGE_ROM);
     ASSERT_FALSE(rom.empty());
     ASSERT_TRUE(booted(utest_result));
     tb.sav.none();
     size_t from = tb.said.size();
     ASSERT_TRUE(load_rom(rom).ended);
-    bool done = said_by("FILETEST AGAIN?", from, 6000);
-    FILE *log = fopen(TEST_SCRATCH "/filetest.log", "wb");
-    ASSERT_TRUE(log != NULL);
-    fwrite(tb.said.data() + from, 1, tb.said.size() - from, log);
-    fclose(log);
-    ASSERT_TRUE(done);
+    ASSERT_TRUE(said_by("STORAGE DONE", from, 120));
+    ASSERT_TRUE(said_by("\n", tb.said.find("STORAGE DONE", from), 10));
+    ASSERT_EQ(tb.said.find("save.refused", from), std::string::npos);
+    if (tb.said.find(" fail=0 skip=0", from) == std::string::npos)
+        fprintf(stderr, "said: [%s]\n", tb.said.substr(from).c_str());
+    ASSERT_NE(tb.said.find(" fail=0 skip=0", from), std::string::npos);
     sav_check(utest_result);
-    static const char *const judge[] = {
-        FILETEST_JUDGE, "--machine", "mister-rtl",
-        TEST_SCRATCH "/filetest.log", NULL};
-    ASSERT_EQ(tb_spawn(judge), 0);
 }
 
 /* The savestates in the OSD's four slots, in the DDR3 Main mirrors to the
