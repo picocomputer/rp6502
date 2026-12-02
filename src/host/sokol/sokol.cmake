@@ -45,6 +45,10 @@ function(rp6502_emu_debugger tgt)
     set(CPPDAP_BUILD_FUZZER OFF CACHE BOOL "" FORCE)
     add_subdirectory(${RP6502_VENDOR}/cppdap cppdap)
 
+    # cppdap goes only into the shipped emulator, so it is built as that is.
+    set_property(TARGET cppdap PROPERTY INTERPROCEDURAL_OPTIMIZATION
+        ${RP6502_EMU_IPO})
+
     # -Warray-bounds mis-reads cppdap's dap::any scalar storage
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(cppdap PRIVATE -Wno-array-bounds)

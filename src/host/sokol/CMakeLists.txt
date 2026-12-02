@@ -93,6 +93,7 @@ add_executable(rp6502-emu
     ${RP6502_SOKOL_OS}/audio.c
     ${RP6502_SRC}/host/sokol/app/gamepad.c)
 target_link_libraries(rp6502-emu PRIVATE emu_core)
+set_property(TARGET rp6502-emu PROPERTY INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
 target_compile_definitions(rp6502-emu PRIVATE SOKOL_NO_ENTRY RP6502_PAD_HOST)
 
 if(WIN32)

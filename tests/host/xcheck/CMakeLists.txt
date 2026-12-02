@@ -9,7 +9,6 @@ foreach(_kind text mode0)
         ${RP6502_SRC}/core/term/term.c ${RP6502_SRC}/core/term/grid.c
         ${RP6502_SRC}/core/term/screen.c ${RP6502_SRC}/core/term/vterm.c
         ${RP6502_SRC}/core/term/color.c ${RP6502_SRC}/core/term/cell_${_kind}.c)
-    set_property(TARGET ${_target} PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
     if(COMMAND rp6502_msvc_dialect)
         rp6502_msvc_dialect(${_target})
     endif()

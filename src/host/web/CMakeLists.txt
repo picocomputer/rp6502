@@ -67,6 +67,7 @@ add_executable(rp6502-emu
     ${CMAKE_CURRENT_LIST_DIR}/link.c
     ${CMAKE_CURRENT_LIST_DIR}/entry.c)
 target_link_libraries(rp6502-emu PRIVATE emu_core)
+set_property(TARGET rp6502-emu PROPERTY INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
 target_compile_definitions(rp6502-emu PRIVATE SOKOL_NO_ENTRY SOKOL_GLES3 RP6502_PAD_HOST)
 
 # A browser that backs growable wasm memory with a resizable ArrayBuffer may

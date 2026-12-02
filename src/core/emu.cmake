@@ -139,8 +139,11 @@ if(NOT MSVC)
     target_link_libraries(emu_core PUBLIC m)
 endif()
 
+# Link-time optimization is for what ships: emu_core here, and each host
+# gives RP6502_EMU_IPO to its own shipped target and the libraries only it
+# links. Nothing else in a tree, tests and the vendor libraries they link
+# among them, is compiled for it.
 set_property(TARGET emu_core PROPERTY INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
-set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
 
 # emu_core_test: emu_core as the tests link it, without link-time
 # optimization. An object built for LTO makes the link LTO whatever the
@@ -160,7 +163,6 @@ function(rp6502_emu_core_test)
         return()
     endif()
     add_library(emu_core_test STATIC $<TARGET_PROPERTY:emu_core,SOURCES>)
-    set_property(TARGET emu_core_test PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
     foreach(_what INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
         set_property(TARGET emu_core_test PROPERTY ${_what}
             $<TARGET_PROPERTY:emu_core,${_what}>)

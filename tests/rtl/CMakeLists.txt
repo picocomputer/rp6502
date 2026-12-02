@@ -52,7 +52,6 @@ include(${RP6502_SRC}/core/emu.cmake)
 set_property(TARGET emu_core PROPERTY EXCLUDE_FROM_ALL ON)
 # Nothing here ships, so nothing here links with LTO.
 set_property(TARGET emu_core PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
-set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 include(${RP6502_SRC}/osal/posix/posix.cmake)
 rp6502_osal_posix(emu_core TRANSPORT aio)
 target_sources(emu_core PRIVATE ${RP6502_OSAL}/os.c)

@@ -8,7 +8,6 @@ rp6502_submodule(vendor/utest SENTINEL utest.h
 
 rp6502_emu_core_test()
 add_executable(test_websav test_websav.c)
-set_property(TARGET test_websav PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
 target_include_directories(test_websav PRIVATE ${RP6502_VENDOR}/utest)
 target_link_libraries(test_websav PRIVATE emu_core_test)
 target_link_options(test_websav PRIVATE

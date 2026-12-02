@@ -16,8 +16,6 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     target_compile_definitions(test_keymap_layout PRIVATE
         PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN
         ${RP6502_OSAL_FAT_SAVE_DEFINITIONS})
-    set_property(TARGET test_keymap_layout
-        PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
     if(COMMAND rp6502_msvc_dialect)
         rp6502_msvc_dialect(test_keymap_layout)
     endif()
