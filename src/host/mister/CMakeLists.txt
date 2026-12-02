@@ -26,7 +26,8 @@ endif()
 
 # The tree is exported in Template_MiSTer's shape, as a MiSTer-devel
 # maintainer would check it out: sys/ as upstream has it, the hand-written
-# RP6502.qpf, .qsf, .sdc and .sv and the wizard's PLL from tree/, the RTL
+# RP6502.qpf, .qsf, .sdc and .sv, Template.srf as RP6502.srf (the messages
+# every Template core suppresses) and the wizard's PLL from tree/, the RTL
 # in one flat rtl/, and files.qip listing what the project reads.
 set(E ${CMAKE_BINARY_DIR}/RP6502_MiSTer)
 set(EXPORT_STAMP ${CMAKE_BINARY_DIR}/export.stamp)
