@@ -20,7 +20,7 @@ foreach(_kind text mode0)
         target_compile_definitions(${_target} PRIVATE TERM_JOB_ROWS=11)
     endif()
     rp6502_log_definitions(${_target} PRIVATE)
-    target_link_libraries(${_target} PRIVATE rp6502_bench)
+    target_link_libraries(${_target} PRIVATE rp6502_bench rp6502_bench_host)
 endforeach()
 
 # xcheck_test(<name> <arg>...): xcheck.py runs both builds with the args.

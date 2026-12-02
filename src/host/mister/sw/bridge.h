@@ -33,6 +33,7 @@
 #include "host/fpga/sw/mmio.h"
 #include "mister_version.h"
 
+#include <assert.h>
 #include <stdint.h>
 
 #define ROM_BRIDGE (MISTER_SLOT_BASE - MISTER_MEM_BASE)
@@ -45,8 +46,8 @@
 #define SST_SLOT_BRIDGE (MISTER_SS_BASE - MISTER_MEM_BASE)
 #define SST_SLOT(n) \
     ((uint8_t *)(uintptr_t)(STAGE + SST_SLOT_BRIDGE + (n) * MISTER_SS_SLOT))
-_Static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= SST_SLOT_BRIDGE,
-               "the savestate blob ends before the savestate slots");
+static_assert(SST_BLOB_BRIDGE + SST_BLOB_MAX <= SST_SLOT_BRIDGE,
+              "the savestate blob ends before the savestate slots");
 
 /* The console's UART, 115200 baud 8N1 on the core's UART pins, with no
  * flow control. A write of UART_TX queues its low byte to send, and

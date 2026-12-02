@@ -34,7 +34,6 @@
 #include "tb_shard.h"
 #include "utest.h"
 
-#include "tb_savvol.h"
 
 #include <algorithm>
 #include <cctype>
@@ -755,7 +754,6 @@ static void send_rtc()
     dut->timestamp = (uint64_t)main_clock.timestamp
                      | (~dut->timestamp & (1ull << 32));
 }
-
 
 static std::vector<uint8_t> boot_rom()
 {
@@ -1600,7 +1598,6 @@ static bool arm_atrig(uint8_t player, uint8_t lt, uint8_t rt)
     return arm_run(100000);
 }
 
-
 /* Keys, mouse and joysticks from hps_io's ports reach the XRAM blocks:
  * through mister_core's registers and its key queue, sw/hps.c and the HID
  * drivers. Keys that come faster than the firmware reads them wait in the
@@ -1726,84 +1723,13 @@ UTEST_F(mister, hps_io_input_reaches_xram)
  * zone's place among its region's. A change takes effect at once, with
  * no reset, as the Pocket's interact menu's does. */
 #define OSD_SETTINGS (0x7FFu << 5)
-#define OSD_KB(n) ((uint32_t)(n) << 5)
-#define OSD_KB_DE OSD_KB(2)
 #define OSD_REGION(n) ((uint32_t)(n) << 8)
 #define OSD_CITY(n) ((uint32_t)(n) << 11)
-#define OSD_REGIONS 7
-
-/* The Region and City the OSD lists a zone by. */
-static uint32_t osd_tz(const char *name)
-{
-    static const char *const zones[] = {
-#define X(zone, tz) zone,
-#include "core/def/tz.def"
-#undef X
-    };
-    std::vector<std::string> regions = {zones[0]};
-    uint32_t city = 0;
-    for (size_t i = 1; i < sizeof zones / sizeof zones[0]; i++)
-    {
-        std::string z = zones[i];
-        std::string region = z.substr(0, z.find('/'));
-        if (region != regions.back())
-        {
-            regions.push_back(region);
-            city = 0;
-        }
-        if (z == name)
-            return OSD_REGION(regions.size() - 1) | OSD_CITY(city);
-        city++;
-    }
-    return ~0u;
-}
 
 /* The OSD's settings changed to bits. */
 static void osd_set(uint32_t bits)
 {
     dut->status = (dut->status & ~OSD_SETTINGS) | bits;
-}
-
-/* The OSD's settings changed to bits, and a frame for the firmware to
- * follow them. */
-static void osd_settings(uint32_t bits)
-{
-    osd_set(bits);
-    cycles(840000);
-}
-
-/* A program that echoes what the console has typed back to it. */
-static std::vector<uint8_t> echoer()
-{
-    tb_asm p;
-    uint16_t top = p.here();
-    p.bit(TB_RIA_READY);
-    p.raw({0x50, 0xFB}); /* bvc -5, until a byte is ready */
-    p.lda_abs(TB_RIA_RX);
-    p.put_a();
-    p.jmp(top);
-    return tb_rom_image(TB_ORG, p.b);
-}
-
-/* What the key in US's Y place, PS/2 0x35, types as the program sees it. */
-static bool y_place_types(char want)
-{
-    size_t from = tb.said.size();
-    ps2_key(0x35, true);
-    ps2_key(0x35, false);
-    return said_by(std::string(1, want), from, 10);
-}
-
-UTEST_F(mister, the_osd_keyboard_setting_picks_the_layout)
-{
-    ASSERT_TRUE(booted(utest_result));
-    ASSERT_TRUE(load_rom(echoer()).ended);
-    cycles(20 * 840000L);
-    ASSERT_TRUE(y_place_types('y'));
-    osd_settings(OSD_KB_DE);
-    ASSERT_TRUE(y_place_types('z'));
-    osd_settings(0);
-    ASSERT_TRUE(y_place_types('y'));
 }
 
 #define AT_TIME 0xFE80u
@@ -1826,65 +1752,6 @@ static std::vector<uint8_t> time_teller()
     }
     p.jmp(top);
     return tb_rom_image(TB_ORG, p.b);
-}
-
-static uint32_t xram_time()
-{
-    return (uint32_t)xram_at(AT_TIME) | (uint32_t)xram_at(AT_TIME + 1) << 8
-           | (uint32_t)xram_at(AT_TIME + 2) << 16
-           | (uint32_t)xram_at(AT_TIME + 3) << 24;
-}
-
-/* Runs until the program's time is within a few seconds past want. */
-static bool time_near(uint32_t want)
-{
-    return until([want] { return xram_time() - want <= 5u; }, 20 * 840000L);
-}
-
-/* 2026-07-04 12:34:56, a Saturday in summer time, by the RTC, and the
- * TIMESTAMP a stock Main on a MiSTer in Los Angeles sends with it: its
- * local standard time, an hour behind. */
-#define SUMMER_LOCAL 1783168496u
-static const MainClock SUMMER_CLOCK = {0x04123456u, 0x40062607u,
-                                       SUMMER_LOCAL - 3600u};
-
-/* Main sends the MiSTer's local time, and the OSD's Time zone takes it to
- * UTC by that zone's rules, its summer time with them, at once. */
-UTEST_F(mister, the_osd_time_zone_sets_the_clock)
-{
-    uint32_t la = osd_tz("America/Los_Angeles");
-    ASSERT_EQ(la, OSD_REGION(2) | OSD_CITY(9));
-    ASSERT_EQ(osd_tz("Asia/Bangkok"), OSD_REGION(3));
-    ASSERT_TRUE(booted(utest_result));
-    ASSERT_TRUE(load_rom(time_teller()).ended);
-    ASSERT_TRUE(until([] { return xram_time() - RTC_LOCAL <= 600u; },
-                      20 * 840000L));
-    uint32_t t0 = xram_time();
-    osd_settings(la);
-    ASSERT_TRUE(time_near(t0 + 8u * 3600u));
-    osd_settings(osd_tz("Asia/Kathmandu"));
-    ASSERT_TRUE(time_near(t0 - (5u * 3600u + 45u * 60u)));
-    /* A City past its region's list, which Main shows as the region's
-     * first, is that first, Asia/Bangkok; a Region past the list is
-     * Etc/UTC, as is Etc/UTC's whatever the City. */
-    osd_settings(OSD_REGION(3) | OSD_CITY(31));
-    ASSERT_TRUE(time_near(t0 - 7u * 3600u));
-    osd_settings(OSD_REGION(OSD_REGIONS) | OSD_CITY(9));
-    ASSERT_TRUE(time_near(t0));
-    osd_settings(la);
-    ASSERT_TRUE(time_near(t0 + 8u * 3600u));
-    osd_settings(OSD_CITY(9));
-    ASSERT_TRUE(time_near(t0));
-
-    ASSERT_TRUE(booted(utest_result, SUMMER_CLOCK));
-    ASSERT_TRUE(load_rom(time_teller()).ended);
-    ASSERT_TRUE(until([] { return xram_time() - SUMMER_LOCAL <= 600u; },
-                      20 * 840000L));
-    t0 = xram_time();
-    osd_settings(la);
-    ASSERT_TRUE(time_near(t0 + 7u * 3600u));
-    osd_settings(0);
-    ASSERT_TRUE(time_near(t0));
 }
 
 /* The OSD's settings reach the firmware, and what it makes of them
@@ -1910,46 +1777,16 @@ UTEST_F(mister, osd_settings_reach_the_firmware)
                       4 * 840000L));
 }
 
-/* A Main that sends UTC on the TIMESTAMP, which is then neither the RTC's
- * local time nor an hour behind it: the clock is the TIMESTAMP, whatever
- * the OSD's zone, which only names the local time. */
-#define SUMMER_UTC (SUMMER_LOCAL + 7u * 3600u)
-static const MainClock UTC_CLOCK = {0x04123456u, 0x40062607u, SUMMER_UTC};
-
-UTEST_F(mister, a_utc_timestamp_is_used_over_the_rtc)
-{
-    ASSERT_TRUE(booted(utest_result, UTC_CLOCK));
-    ASSERT_TRUE(load_rom(time_teller()).ended);
-    ASSERT_TRUE(until([] { return xram_time() - SUMMER_UTC <= 600u; },
-                      20 * 840000L));
-    uint32_t t0 = xram_time();
-    osd_settings(osd_tz("America/Los_Angeles"));
-    cycles(4 * 840000L);
-    ASSERT_TRUE(time_near(t0));
-    osd_settings(osd_tz("Asia/Tokyo"));
-    cycles(4 * 840000L);
-    ASSERT_TRUE(time_near(t0));
-}
-
 /* SAVE: in the ROM's .sav on SD slot 0, which Main serves by its own
  * rules, tb_mainsav.h's, and sw/sav.c keeps to them: it grows the file
  * by 16 KiB appends from the block that holds its end, confirms each by a
  * marker read back, and never reads at or past the size it knows. */
 #define SAV_GROW 0x4000u
 #define SAV_BLOCK 512u
-#define MIB (1024u * 1024u)
 
 /* savgrow.py's bytes: B.TMP, written after A.TMP is removed. */
 #define SAVGROW_B 0x3C
 #define SAVGROW_B_BYTES (20u * 1024u)
-
-/* A file of bytes bytes holding a fresh volume. */
-static std::vector<uint8_t> fresh_volume(size_t bytes)
-{
-    std::vector<uint8_t> v(bytes, 0);
-    tb_savvol(v.data(), v.size());
-    return v;
-}
 
 static uint64_t core_sav_size()
 {
@@ -2006,112 +1843,6 @@ UTEST_F(mister, the_first_write_makes_the_save)
     ASSERT_TRUE(sav_holds(SAVGROW_B, SAVGROW_B_BYTES));
 }
 
-/* A .sav of any whole number of blocks grows from its last, the first
- * block Main takes a write of past it, and ends on a 16 KiB boundary. */
-UTEST_F(mister, a_save_of_any_block_count_grows_from_its_end)
-{
-    ASSERT_TRUE(booted(utest_result));
-    tb.sav.with(fresh_volume(SAV_GROW + SAV_BLOCK));
-    size_t from = tb.said.size();
-    ASSERT_TRUE(load_rom(read_rom(SAVGROW_ROM)).ended);
-    ASSERT_TRUE(said_by("SAVGROW DONE", from, 1200));
-    sav_check(utest_result);
-    ASSERT_EQ(tb.sav.first_append, (long)(SAV_GROW / SAV_BLOCK + 1));
-    ASSERT_EQ(tb.sav.file.size() % SAV_GROW, 0u);
-    ASSERT_TRUE(sav_holds(SAVGROW_B, SAVGROW_B_BYTES));
-}
-
-/* A .sav padded to the volume's 64 MiB is written where it is: nothing
- * grows it. */
-UTEST_F(mister, a_64_mib_save_is_written_without_growing)
-{
-    ASSERT_TRUE(booted(utest_result));
-    tb.sav.with(fresh_volume(64 * MIB));
-    size_t from = tb.said.size();
-    ASSERT_TRUE(load_rom(read_rom(SAVGROW_ROM)).ended);
-    ASSERT_TRUE(said_by("SAVGROW DONE", from, 1200));
-    sav_check(utest_result);
-    ASSERT_EQ(tb.sav.file.size(), (size_t)(64 * MIB));
-    ASSERT_EQ(tb.sav.appends, 0L);
-    ASSERT_TRUE(sav_holds(SAVGROW_B, SAVGROW_B_BYTES));
-}
-
-/* Main tells the core nothing of a write it kept less of, here on a card
- * that fills at 16 KiB: the create lands whole, and the growth past it
- * lands not at all, its first request cut to nothing and the rest of the
- * append, past what landed, dropped. Its marker reads back as zeros, so
- * the program is told, and the core's size stays at what landed, where
- * every later try starts again. */
-UTEST_F(mister, a_growth_the_card_dropped_is_caught_by_its_marker)
-{
-    ASSERT_TRUE(booted(utest_result));
-    tb.sav.none();
-    tb.sav.cap = SAV_GROW;
-    size_t from = tb.said.size();
-    ASSERT_TRUE(load_rom(read_rom(SAVFAR_ROM)).ended);
-    ASSERT_TRUE(said_by("SAVFAR FAILED e=", from, 1200));
-    ASSERT_TRUE(tb.sav.exists);
-    ASSERT_EQ(tb.sav.file.size(), (size_t)SAV_GROW);
-    ASSERT_GE(tb.sav.cut, 1L);
-    ASSERT_GE(tb.sav.past_end, 1L);
-    ASSERT_EQ(core_sav_size(), (uint64_t)SAV_GROW);
-    ASSERT_EQ(tb.said.find("SAVFAR DONE", from), std::string::npos);
-}
-
-/* A .sav of 31 blocks grows by appends from block 31, so the last request
- * of each is one block, the marker's alone, and the card fills partway
- * into it. The read that confirms it fills Main's buffer with the part
- * that landed, and the rest of the block is the buffer's from before,
- * which, read where the request wrote, is the rest of the same marker.
- * It is read from the block before, so the program is told, and the
- * core's size never passes the file's. */
-UTEST_F(mister, a_lone_marker_block_the_card_cut_is_caught)
-{
-    ASSERT_TRUE(booted(utest_result));
-    tb.sav.with(fresh_volume(SAV_GROW - SAV_BLOCK));
-    tb.sav.fill_in_lone = true;
-    size_t from = tb.said.size();
-    ASSERT_TRUE(load_rom(read_rom(SAVFAR_ROM)).ended);
-    ASSERT_TRUE(said_by("SAVFAR FAILED e=", from, 1200));
-    ASSERT_FALSE(tb.sav.fill_in_lone);
-    ASSERT_GE(tb.sav.cut, 1L);
-    ASSERT_EQ(tb.sav.file.size() % SAV_BLOCK, (size_t)tb_mainsav::FILL_IN_LONE);
-    ASSERT_EQ(core_sav_size(), (uint64_t)(SAV_GROW - SAV_BLOCK));
-    ASSERT_EQ(tb.said.find("SAVFAR DONE", from), std::string::npos);
-}
-
-/* A .sav Main could open only to read refuses the ROM at its launch, and
- * nothing is written. */
-UTEST_F(mister, a_read_only_save_refuses_the_rom)
-{
-    ASSERT_TRUE(booted(utest_result));
-    tb.sav.with(fresh_volume(SAV_GROW), true);
-    size_t from = tb.said.size();
-    ASSERT_TRUE(load_rom(read_rom(ARGV_ROM)).ended);
-    ASSERT_TRUE(said_by("?Save file read-only", from));
-    cycles(2 * 840000);
-    ASSERT_EQ(tb.said.find(ARGV_SAYS, from), std::string::npos);
-    ASSERT_TRUE(sixty_five_held());
-    ASSERT_EQ(tb.sav.writes, 0L);
-}
-
-/* A .sav that holds no volume refuses the ROM at its launch, and is left
- * as it was. */
-UTEST_F(mister, an_invalid_save_refuses_the_rom)
-{
-    ASSERT_TRUE(booted(utest_result));
-    std::vector<uint8_t> junk(4096, 0xA5);
-    tb.sav.with(junk);
-    size_t from = tb.said.size();
-    ASSERT_TRUE(load_rom(read_rom(ARGV_ROM)).ended);
-    ASSERT_TRUE(said_by("?Save file invalid", from));
-    cycles(2 * 840000);
-    ASSERT_EQ(tb.said.find(ARGV_SAYS, from), std::string::npos);
-    ASSERT_TRUE(sixty_five_held());
-    ASSERT_EQ(tb.sav.writes, 0L);
-    ASSERT_TRUE(tb.sav.file == junk);
-}
-
 /* filetest.rp6502 (tests/filetest) on SAVE:, the MiSTer's only drive,
  * run to its AGAIN prompt. What the console said goes to filetest.log,
  * which tests/filetest/run.py judges by the table of the machine
@@ -2149,12 +1880,10 @@ UTEST_F(mister, the_whole_drive_conforms)
 #define OSD_PULSE 200
 
 /* sw/bridge.h's popups. */
-#define INFO_SAVE_REFUSED 1u
 #define INFO_SLOT_EMPTY 2u
 #define INFO_LOAD_REFUSED 3u
 
 #define SLEEPFILE "sleepfile.rp6502"
-#define SLEEPHELD "sleepheld.rp6502"
 
 /* A pick of entry in the OSD with the Savestate Slot at slot, 0 to 3. */
 static void osd_pick(uint32_t entry, uint32_t slot)
@@ -2234,16 +1963,15 @@ static bool main_wrote(long before)
     return until([&] { return tb.ss.written > before; }, 60 * 840000L);
 }
 
-/* sleepfile, or another of its ROMs at path, loaded from the OSD as name
- * into the booted machine, counting. Gives where its counts start. */
-static bool sleepfile_runs(size_t *counting, const char *path = SLEEPFILE_ROM,
-                           const char *name = SLEEPFILE)
+/* sleepfile, loaded from the OSD into the booted machine, counting.
+ * Gives where its counts start. */
+static bool sleepfile_runs(size_t *counting)
 {
-    std::vector<uint8_t> rom = read_rom(path);
+    std::vector<uint8_t> rom = read_rom(SLEEPFILE_ROM);
     if (rom.empty())
         return false;
     size_t from = tb.said.size();
-    if (!load_rom(rom, LOAD_ROM, name).ended || !said_by("counting", from))
+    if (!load_rom(rom, LOAD_ROM, SLEEPFILE).ended || !said_by("counting", from))
         return false;
     *counting = tb.said.find("counting", from);
     return count_to(*counting, 20);
@@ -2470,44 +2198,6 @@ UTEST_F(mister, the_four_slots_are_independent)
     ASSERT_EQ(tb.ss.word0(2), 0u);
     ASSERT_TRUE(tb.ss.bytes(2, 0, slot3.size()) == slot3);
     ASSERT_TRUE(*tb.ss.file(tb_mainss::name_of(SLEEPFILE, 2)) == slot3);
-}
-
-/* A save picked while the program has a file open for writing, as
- * sleepheld keeps held.dat, is refused before the machine is held: the
- * popup says so, the slot's header is left as it was, so Main writes no
- * file, and the program counts on. */
-UTEST_F(mister, a_save_with_a_file_open_for_writing_is_refused)
-{
-    ASSERT_TRUE(booted(utest_result));
-    size_t counting;
-    ASSERT_TRUE(sleepfile_runs(&counting, SLEEPHELD_ROM, SLEEPHELD));
-    ASSERT_TRUE(dut->tb_mister_menumask & 1);
-    uint32_t count = tb.ss.word0(1);
-    uint32_t words = tb.ss.word1(1);
-    std::vector<uint8_t> slot = tb.ss.bytes(1, 0, tb_mainss::SLOT);
-    long written = tb.ss.written;
-    long infos = tb.infos;
-    long before = last_count(counting);
-    size_t at = tb.said.size();
-    osd_pick(OSD_SAVE, 1);
-    ASSERT_TRUE(until([&] { return tb.infos > infos; }, 20 * 840000L));
-    ASSERT_EQ(tb.infos, infos + 1);
-    ASSERT_EQ((uint32_t)tb.info, INFO_SAVE_REFUSED);
-    /* Long enough for Main to have looked at the slots several times. */
-    ASSERT_TRUE(count_to(counting, before + 60));
-    ASSERT_EQ(tb.ss.written, written);
-    ASSERT_EQ(tb.ss.word0(1), count);
-    ASSERT_EQ(tb.ss.word1(1), words);
-    ASSERT_TRUE(tb.ss.bytes(1, 0, tb_mainss::SLOT) == slot);
-    for (uint32_t n = 0; n < 4; n++)
-        ASSERT_TRUE(tb.ss.file(tb_mainss::name_of(SLEEPHELD, n)) == nullptr);
-    std::vector<long> c = counts_from(at);
-    for (size_t i = 1; i < c.size(); i++)
-        ASSERT_EQ(c[i], c[i - 1] + 1);
-    ASSERT_EQ(tb.said.find("FAILED", at), std::string::npos);
-    ASSERT_EQ(tb.said.find("?Savestate", at), std::string::npos);
-    ASSERT_FALSE(sixty_five_held());
-    ASSERT_EQ(tb.ss.outside, 0L);
 }
 
 /* F1 alone and Alt+F1 reach a program that maps the keyboard into XRAM,

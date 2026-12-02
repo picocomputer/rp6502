@@ -6,6 +6,31 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     rp6502_fpga_hid_test(hps
         SOURCES test_hps.c ${RP6502_SRC}/core/hid/ps2.c
         HOST mister)
+
+    # sw/sav.c on hps_io's SD slot as tb_mainsav.h's Main serves it, sw/ss.c
+    # on the savestate slots, and fpga_host.h's clock and OSD settings
+    # through time.c and cfg.c: the firmware's own C through mmio.h's seam,
+    # tests/host/fpga/mmio_test.h, in milliseconds, where test_mister ran
+    # each on the whole core.
+    set_source_files_properties(test_msav.cpp PROPERTIES
+        OBJECT_DEPENDS ${RP6502_SRC}/host/mister/tree/RP6502.sv)
+    rp6502_add_test(msav HOST
+        SOURCES test_msav.cpp
+            ${RP6502_SRC}/host/mister/sw/sav.c
+            ${RP6502_SRC}/host/mister/sw/ss.c
+            ${RP6502_SRC}/host/fpga/sw/time.c
+            ${RP6502_SRC}/host/fpga/sw/cfg.c
+            ${RP6502_SRC}/core/tim/tim.c
+            ${RP6502_SRC}/core/tim/tz.c
+            ${RP6502_SRC}/core/sys/div64.c
+            ${RP6502_SRC}/core/str/unicode.c ${RP6502_GEN}/unicode_oem.c
+            ${RP6502_ROOT}/tests/host/fpga/mmio_test.c
+        INCLUDES ${RP6502_SRC}/host/mister ${RP6502_GEN} ${RP6502_VENDOR}
+            ${RP6502_ROOT}/tests/host/fpga
+        DEFS RP6502_MMIO_TEST=1 PICO_PROGRAM_NAME="RP6502-FPGA"
+            RP6502_LOCALE=EN ${RP6502_OSAL_FAT_SAVE_DEFINITIONS}
+            RP6502_SV="${RP6502_SRC}/host/mister/tree/RP6502.sv")
+    add_dependencies(test_msav rp6502_gen_c)
     return()
 endif()
 
@@ -115,17 +140,14 @@ endif()
 # sys_top's handshake and hps_io's download and SD slot, with Main's save
 # on the slot as tb_mainsav.h serves it, and the DDR3, where everything of
 # the core's is, its port and Main's side of it as tb_mainss.h serves
-# them. The bench lays fresh volumes down from SAVE:'s template, so it
-# links sav_template.c with the MiSTer's machine.h and FatFs settings, in
-# tb_savvol.c. How the snapshots work is in tests/bench/tb_snap.h. The
+# them. How the snapshots work is in tests/bench/tb_snap.h. The
 # debug console's cases boot the same firmware built with it,
 # sw_bin_mister_dcon, and play the tool's part on its block in the DDR3.
 if(RP6502_SOFT_CPU)
     rp6502_mister_sw(mister_dcon CONSOLE_DEBUG)
-    set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
     rp6502_add_machine_test(mister FIRMWARE HOST mister SAVABLE SHARDS 8
         TOP tb_mister
-        SOURCES test_mister.cpp ${MISTER_TB}/tb_savvol.c ${RP6502_GEN}/sav_template.c
+        SOURCES test_mister.cpp
         RTL ${RP6502_ASSETS}/mister_version_pkg.sv
             ${RP6502_MISTER_CORE}/mister_uart.sv
             ${RP6502_MISTER_CORE}/mister_video.sv
@@ -133,13 +155,11 @@ if(RP6502_SOFT_CPU)
             ${RP6502_MISTER_CORE}/mister_mem.sv
             ${RP6502_MISTER_CORE}/mister_core.sv
             ${MISTER_TB}/tb_hps.sv ${MISTER_TB}/tb_mister.sv
-        INCLUDES ${RP6502_SRC}/host/mister ${RP6502_VENDOR}
+        INCLUDES ${RP6502_SRC}/host/mister
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}" ARGV_ROM="${ARGV_ROM}"
-            SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
-            FILETEST_ROM="${FILETEST_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
-            SLEEPHELD_ROM="${SLEEPHELD_ROM}" SLEEPASSET_ROM="${SLEEPASSET_ROM}"
+            SAVGROW_ROM="${SAVGROW_ROM}" FILETEST_ROM="${FILETEST_ROM}"
+            SLEEPFILE_ROM="${SLEEPFILE_ROM}" SLEEPASSET_ROM="${SLEEPASSET_ROM}"
             SW_BIN_DCON="${SW_BIN_MISTER_DCON}"
-            ${RP6502_OSAL_FAT_SAVE_DEFINITIONS}
         DEPENDS rp6502_test_corpus argv_roms savgrow_roms filetest_roms
             sleepfile_roms sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
         TIMEOUT 1800)

@@ -6,7 +6,8 @@ endif()
 
 add_executable(vtrun vtrun.c xmirror.c ${RP6502_SRC}/host/sokol/cli/png.c)
 target_include_directories(vtrun PRIVATE ${RP6502_SRC} ${RP6502_BENCH})
-target_link_libraries(vtrun PRIVATE emu_core_test rp6502_bench rp6502_bench_log util)
+target_link_libraries(vtrun PRIVATE emu_core_test rp6502_bench rp6502_bench_host
+    rp6502_bench_log util)
 
 # vttest's pauses, preloaded into it so they end as soon as vtrun has
 # answered what came before them.

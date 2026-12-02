@@ -32,12 +32,13 @@
  *   are what the buffer held before. A request that ends at the buffer's
  *   end refills it from the next block, as Main reads ahead. Every write,
  *   and every mount, forgets what the buffer holds, but not its bytes.
- * - Nothing truncates or removes the file. */
+ * - Nothing truncates or removes the file.
+ * test_msav serves sw/sav.c from it on the host, and test_mister the
+ * whole core, whose snapshots take its state with io (tests/bench
+ * tb_snap.h). */
 
 #ifndef _TESTS_HOST_MISTER_TB_MAINSAV_H_
 #define _TESTS_HOST_MISTER_TB_MAINSAV_H_
-
-#include "tb_snap.h"
 
 #include <algorithm>
 #include <cstdint>

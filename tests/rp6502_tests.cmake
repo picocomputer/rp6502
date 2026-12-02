@@ -142,8 +142,7 @@ rp6502_test_roms(bigfile_roms host/pocket/bigfile.py bigfile)
 rp6502_test_roms(probe_roms host/pocket/probe.py probe)
 rp6502_test_roms(wakeclk_roms host/pocket/wakeclk.py wakeclk)
 rp6502_test_roms(sleepasset_roms host/pocket/sleepasset.py sleepasset)
-rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp
-    sleepheld)
+rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp)
 rp6502_test_roms(savgrow_roms host/pocket/savgrow.py savgrow savfar savretry)
 
 # The emulator's machine as a test links it, with no LTO (emu.cmake).
@@ -151,20 +150,21 @@ if(TARGET emu_core)
     rp6502_emu_core_test()
 endif()
 
-# What every test executable links, compiled once for the tree: tb_seed.c,
-# the host's answers a test's machine asks for, tb_version.c, the version
-# it shows, the CRC, and tb_spawn.c, which runs another program.
-# rp6502_bench_log sends the machine's log to stderr, for every test but one
-# that takes the log itself (SINK). rp6502_bench_shard runs a shard of a
+# What every test executable links, compiled once for the tree:
+# tb_version.c, the version it shows, the CRC, and tb_spawn.c, which runs
+# another program. rp6502_bench_host, tb_seed.c, is the host's answers a
+# test's machine asks for, for every test but one that links a machine's
+# own (HOST). rp6502_bench_log sends the machine's log to stderr, for every
+# test but one that takes the log itself (SINK). rp6502_bench_shard runs a shard of a
 # utest executable's cases (tb_shard.h). Their objects go into each test
 # whole, wherever on the link line what calls them is.
-add_library(rp6502_bench OBJECT ${RP6502_BENCH}/tb_seed.c
-    ${RP6502_BENCH}/tb_version.c ${RP6502_SRC}/core/sys/crc32.c
-    ${RP6502_BENCH}/tb_spawn.c)
+add_library(rp6502_bench OBJECT ${RP6502_BENCH}/tb_version.c
+    ${RP6502_SRC}/core/sys/crc32.c ${RP6502_BENCH}/tb_spawn.c)
+add_library(rp6502_bench_host OBJECT ${RP6502_BENCH}/tb_seed.c)
 add_library(rp6502_bench_log OBJECT ${RP6502_BENCH}/tb_log.c)
 add_library(rp6502_bench_shard OBJECT ${RP6502_BENCH}/tb_shard.c)
 target_include_directories(rp6502_bench_shard PRIVATE ${RP6502_UTEST_DIR})
-foreach(_lib rp6502_bench rp6502_bench_log rp6502_bench_shard)
+foreach(_lib rp6502_bench rp6502_bench_host rp6502_bench_log rp6502_bench_shard)
     if(COMMAND rp6502_msvc_dialect)
         rp6502_msvc_dialect(${_lib})
     endif()
@@ -275,19 +275,20 @@ endfunction()
 
 # rp6502_add_test(<name> [SOURCES <file>...] [LIBS <lib>...] [INCLUDES <dir>...]
 #                 [DEFS <def>...] [LABELS <label>...] [DEPENDS <target>...]
-#                 [ROM <rom>] [TIMEOUT <seconds>] [SHARDS <n>] [SINK])
+#                 [ROM <rom>] [TIMEOUT <seconds>] [SHARDS <n>] [SINK] [HOST])
 # Adds test_<name>, test_<name>.c unless SOURCES names its files, and one
 # ctest entry, <name>, that runs it. SHARDS gives an executable whose cases
 # each want a process of their own n entries, <name>-<i>of<n> (or <name>
 # alone for 1), each of which runs every nth case in a process of its own
 # (tests/bench/tb_shard.h). TIMEOUT is an entry's. SINK leaves out
-# rp6502_bench_log, for a test that takes the machine's log itself. In the
+# rp6502_bench_log, for a test that takes the machine's log itself, and
+# HOST rp6502_bench_host, for one that links a machine's own host. In the
 # rtl tree, MACHINE (pocket, mister, or both for a sharded test, whose odd
 # shards are the Pocket's and even ones the MiSTer's) says whose test it is
 # when its folder's LABELS do not, and a test that is not this job's is not
 # made (rp6502_test_machine).
 function(rp6502_add_test name)
-    cmake_parse_arguments(T "SINK" "ROM;TIMEOUT;SHARDS;MACHINE"
+    cmake_parse_arguments(T "SINK;HOST" "ROM;TIMEOUT;SHARDS;MACHINE"
         "SOURCES;LIBS;INCLUDES;DEFS;LABELS;DEPENDS" ${ARGN})
 
     # The machine of each entry, one for each shard.
@@ -352,6 +353,9 @@ function(rp6502_add_test name)
     target_link_libraries(test_${name} PRIVATE rp6502_bench rp6502_bench_shard)
     if(NOT T_SINK)
         target_link_libraries(test_${name} PRIVATE rp6502_bench_log)
+    endif()
+    if(NOT T_HOST)
+        target_link_libraries(test_${name} PRIVATE rp6502_bench_host)
     endif()
     if(COMMAND rp6502_msvc_dialect)
         rp6502_msvc_dialect(test_${name})
