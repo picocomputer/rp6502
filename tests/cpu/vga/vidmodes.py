@@ -692,13 +692,18 @@ mode5c("mode5c_depths", 1, 0,
         (140, 100, 4, 0, 0), (230, 100, 6, 1, 0)],
        n_pals=2)
 
-# Every flag together on each depth, and each flag alone.
+# Every flag together on each depth, and each flag alone on each depth: a
+# row of the four flags for each image. The renderer has a copy of the blit
+# for each depth, flip and doubling, and the 8 bpp image on the builtin
+# palette is opaque throughout.
 mode5c_pair("mode5c_all4", 1, 0,
             [(24, 16, 4), (16, 24, 8), (12, 8, 1)],
             [(20, 20, 0, 0, MODE5_ALL4), (80, 20, 1, None, MODE5_ALL4),
-             (140, 20, 2, 0, MODE5_ALL4),
-             (20, 100, 0, 0, MODE5_HFLIP), (60, 100, 1, None, MODE5_VFLIP),
-             (100, 100, 2, 0, MODE5_HDBL), (140, 100, 0, 0, MODE5_VDBL)])
+             (140, 20, 2, 0, MODE5_ALL4)]
+            + [(20 + 60 * f, y, im, ps, flag)
+               for im, y, ps in ((0, 80, 0), (1, 120, None), (2, 180, 0))
+               for f, flag in enumerate((MODE5_HFLIP, MODE5_VFLIP,
+                                         MODE5_HDBL, MODE5_VDBL))])
 
 mode5c_pair("mode5c_clip", 1, 0, [(8, 8, 4), (12, 8, 1)], [
     (-5, 20, 0, 0, 0), (316, 20, 0, 0, 0),

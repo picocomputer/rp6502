@@ -1009,48 +1009,56 @@ UTEST(sst, a_row_refused_partway_leaves_a_machine_that_boots_again)
     const unsigned n = rows();
     ASSERT_LE(n, (unsigned)ROWS_MAX);
     ASSERT_EQ((unsigned)((clean[6] << 8) | clean[7]), n);
-    unsigned tried = 0, refused = 0;
-    size_t at = 18; /* the blob's header */
-    for (unsigned k = 0; k < n; k++)
+    /* Pass 0 fills the cut chunk with 0xA5, so a row refuses at a value
+     * check; pass 1 keeps the saved bytes, so it reads on to the end of
+     * its chunk and refuses at the read past it. */
+    for (int pass = 0; pass < 2; pass++)
     {
-        ASSERT_EQ(memcmp(clean + at, row_id[k], 4), 0);
-        const uint32_t used = get_u32(clean + at + 6); /* id 4, version 2 */
-        const size_t end = at + 10 + row_size[k];
-        if (used)
+        unsigned tried = 0, refused = 0;
+        size_t at = 18; /* the blob's header */
+        for (unsigned k = 0; k < n; k++)
         {
-            snprintf(label, sizeof label, "%s cut to %u of %u", row_id[k],
-                     (unsigned)(used / 2), (unsigned)used);
-            memcpy(blob, clean, total);
-            put_u32(blob + at + 6, used / 2);
-            memset(blob + at + 10, 0xA5, used / 2);
-            tried++;
-            if (!sst_load(blob, total, SST_TRUSTED))
-                ASSERT_EQ_MSG(sst_load(clean, total, SST_TRUSTED),
-                              (const char *)NULL, label);
-            else
+            ASSERT_EQ(memcmp(clean + at, row_id[k], 4), 0);
+            const uint32_t used = get_u32(clean + at + 6); /* id 4, version 2 */
+            const size_t end = at + 10 + row_size[k];
+            if (used)
             {
-                refused++;
-                ASSERT_FALSE_MSG(sys_active(), label);
-                ASSERT_EQ_MSG(take(), (const char *)NULL, label);
-                /* A row whose fields the reset takes into others, as the
-                 * VGA's canvas sizes the console, leaves another machine:
-                 * that one is booted, then put back. */
-                if (memcmp(blob, reset, at) ||
-                    memcmp(blob + end, reset + end, total - 8 - end))
+                snprintf(label, sizeof label, "%s cut to %u of %u%s", row_id[k],
+                         (unsigned)(used / 2), (unsigned)used,
+                         pass ? " as saved" : "");
+                memcpy(blob, clean, total);
+                put_u32(blob + at + 6, used / 2);
+                if (!pass)
+                    memset(blob + at + 10, 0xA5, used / 2);
+                tried++;
+                if (!sst_load(blob, total, SST_TRUSTED))
+                    ASSERT_EQ_MSG(sst_load(clean, total, SST_TRUSTED),
+                                  (const char *)NULL, label);
+                else
                 {
-                    ASSERT_TRUE_MSG(boot_fixture(&got), label);
-                    ASSERT_EQ_MSG(got.rows, ref.rows, label);
-                    for (int i = 0; i < ref.rows; i++)
-                        ASSERT_STREQ_MSG(got.row[i], ref.row[i], label);
-                    ASSERT_EQ(sst_load(clean, total, SST_TRUSTED), (const char *)NULL);
-                    sys_reset();
+                    refused++;
+                    ASSERT_FALSE_MSG(sys_active(), label);
+                    ASSERT_EQ_MSG(take(), (const char *)NULL, label);
+                    /* A row whose fields the reset takes into others, as the
+                     * VGA's canvas sizes the console, leaves another machine:
+                     * that one is booted, then put back. */
+                    if (memcmp(blob, reset, at) ||
+                        memcmp(blob + end, reset + end, total - 8 - end))
+                    {
+                        ASSERT_TRUE_MSG(boot_fixture(&got), label);
+                        ASSERT_EQ_MSG(got.rows, ref.rows, label);
+                        for (int i = 0; i < ref.rows; i++)
+                            ASSERT_STREQ_MSG(got.row[i], ref.row[i], label);
+                        ASSERT_EQ(sst_load(clean, total, SST_TRUSTED), (const char *)NULL);
+                        sys_reset();
+                    }
                 }
             }
+            at = end;
         }
-        at = end;
+        ASSERT_EQ(at, total - 8); /* the trailer */
+        ASSERT_GT(refused * 2, tried);
     }
-    ASSERT_EQ(at, total - 8); /* the trailer */
-    ASSERT_GT(refused * 2, tried);
     ASSERT_TRUE(boot_fixture(&got));
     ASSERT_EQ(got.rows, ref.rows);
     for (int i = 0; i < ref.rows; i++)

@@ -88,8 +88,8 @@ mode5_clip200 DB45E84B vsync=400
 mode5_offrow 25D8DF03 rtl vsync=480
 mode5_on32 4657EB9D rtl vsync=480
 mode5_same F439C3C2 vsync=480
-mode5c_all4 B56CE075 ref=mode5c_all4_ref rtl vsync=480
-mode5c_all4_ref B56CE075 vsync=480
+mode5c_all4 C22593E3 ref=mode5c_all4_ref rtl vsync=480
+mode5c_all4_ref C22593E3 vsync=480
 mode5c_clip B1434199 ref=mode5c_clip_ref rtl vsync=480
 mode5c_clip640 8860D382 ref=mode5c_clip640_ref rtl vsync=480
 mode5c_clip640_ref 8860D382 vsync=480

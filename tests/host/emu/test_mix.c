@@ -649,19 +649,25 @@ UTEST(mix, a_machine_slow_to_start_bends_back_the_wait)
 /* A host that stops the machine and not the device: the sound runs on over
  * the stall, and the frames the machine makes up after it are passed over.
  * The trim that took a stall for lateness to cover held more and more and
- * threw 68 ms away every 12 seconds from then on. */
+ * threw 68 ms away every 12 seconds from then on. A 300 ms stall with the
+ * device asking 480 frames at a time passes over less than is owed, and
+ * stops short at a sound change on the way. */
 UTEST(mix, a_machine_stalled_for_2_s_costs_the_stall)
 {
     mix_host_costs(utest_result,
                    (mix_host_t){.display = 1.0 / 60, .jitter = 0.002, .stall_at = 10, .stall = 2, .secs = 40},
                    0, 50, 67);
+    mix_host_costs(utest_result,
+                   (mix_host_t){.buf = 480, .display = 1.0 / 60, .stall_at = 10, .stall = 0.3, .secs = 15},
+                   0, 50, 67);
 }
 
-/* A host that stops both, as a browser does its page. */
+/* A host that stops both, as a browser does its page. Asked 480 frames at
+ * a time, the loop then wants the render faster than the trim may go. */
 UTEST(mix, a_host_stalled_for_500_ms_costs_the_stall)
 {
     mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1.0 / 60, .stall_at = 10, .stall = 0.5, .both = true, .secs = 40},
+                   (mix_host_t){.buf = 480, .display = 1.0 / 60, .stall_at = 30, .stall = 0.5, .both = true, .secs = 50},
                    0, 60, 84);
 }
 
