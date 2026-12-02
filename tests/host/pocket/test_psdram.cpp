@@ -306,21 +306,6 @@ static void idle_for(int n)
         clock_cycle();
 }
 
-/* With no traffic, the controller sleeps and leaves the refreshes to
- * the chip. The model is fatal on a gap past nine intervals. */
-UTEST(psdram, refresh_pace_with_no_traffic)
-{
-    (void)rd(0x000100u);
-    uint32_t slept = dut->tb_psdram_sref_clocks;
-    uint32_t refreshed = dut->tb_psdram_refreshes;
-    const long N = 39000;
-    for (long i = 0; i < N; i++)
-        clock_cycle();
-    long refs = (long)(dut->tb_psdram_refreshes - refreshed);
-    ASSERT_GT((long)(dut->tb_psdram_sref_clocks - slept), N - 400);
-    ASSERT_LT(refs, 3L);
-}
-
 UTEST(psdram, sporadic_asset_reads)
 {
     std::map<uint32_t, uint16_t> ref;

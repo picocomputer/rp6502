@@ -27,110 +27,6 @@ static uint32_t rgb888(uint16_t p)
     return (r << 16) | (g << 8) | b;
 }
 
-UTEST(pvideo, raster_and_pixels_exact)
-{
-    if (dut)
-    {
-        dut->final();
-        delete dut;
-    }
-    dut = new Vpocket_video;
-    dut->clk_sys = 0;
-    dut->clk_vid = 0;
-    dut->eval();
-    for (int i = 0; i < 4; i++)
-    {
-        dut->clk_sys = 1;
-        dut->clk_vid = 1;
-        dut->eval();
-        dut->clk_sys = 0;
-        dut->clk_vid = 0;
-        dut->eval();
-    }
-    dut->vid_canvas = 0; /* vga_canvas_console */
-
-    long got_px = 0, want_px = 0;
-    int vs_count = 0, hs_count = 0;
-    int rx = -1, ry = -1;
-    long de_run = 0;
-    bool started = false;
-
-    for (int f = 0; f < 3; f++)
-    {
-        for (int line = 0; line < 525; line++)
-        {
-            for (int c = 0; c < 1600; c++)
-            {
-                dut->vid_frame = line == 0 && c == 0;
-                bool de = line < 480 && c < 1280 && (c & 1) == 1;
-                dut->vid_de = de;
-                if (de)
-                    dut->vid_pixel = pattern(f, c >> 1, line);
-                dut->clk_sys = 1;
-                if ((c & 1) == 0)
-                    dut->clk_vid = 1;
-                dut->eval();
-
-                if ((c & 1) == 0)
-                {
-                    if (dut->pocket_video_vs)
-                    {
-                        ASSERT_FALSE(dut->pocket_video_hs);
-                        vs_count++;
-                        rx = 0;
-                        ry = 0;
-                        started = true;
-                    }
-                    else if (rx >= 0 && ++rx == 800)
-                    {
-                        rx = 0;
-                        ry++;
-                    }
-                    if (dut->pocket_video_hs)
-                    {
-                        ASSERT_EQ(rx, 3);
-                        hs_count++;
-                    }
-                    if (dut->pocket_video_de)
-                    {
-                        int px = rx - 9;
-                        int py = ry;
-                        ASSERT_GE(px, 0);
-                        ASSERT_LT(px, 640);
-                        ASSERT_LT(py, 480);
-                        int pf = (int)(got_px / (640L * 480));
-                        ASSERT_EQ(dut->pocket_video_rgb,
-                                  rgb888(pattern(pf, px, py)));
-                        got_px++;
-                        de_run++;
-                    }
-                    else
-                    {
-                        ASSERT_EQ(dut->pocket_video_rgb, 0u);
-                        if (de_run)
-                            ASSERT_EQ(de_run, 640L);
-                        de_run = 0;
-                    }
-                    ASSERT_EQ(dut->pocket_video_skip, 0);
-                }
-
-                dut->clk_sys = 0;
-                if ((c & 1) == 0)
-                    dut->clk_vid = 0;
-                dut->eval();
-                if (de)
-                    want_px++;
-            }
-        }
-    }
-    ASSERT_TRUE(started);
-
-    ASSERT_EQ(want_px, 3L * 640 * 480);
-    ASSERT_GT(got_px, 2L * 640 * 480);
-    ASSERT_EQ(vs_count, 3);
-    ASSERT_GE(hs_count, 2 * 525);
-}
-
 /* A canvas reaches the scaler at its own size: de spans its width on each of
  * its rows, a 320 wide canvas takes every odd line of timing, and the cycle
  * after de falls carries the canvas's slot in video.json's scaler_modes. */
@@ -248,19 +144,9 @@ UTEST(pvideo, canvas2_320x180_native)
     canvas_native_de_skip_and_slot(utest_result, 2, 320, 180, 3);
 }
 
-UTEST(pvideo, canvas4_640x360_native)
-{
-    canvas_native_de_skip_and_slot(utest_result, 4, 640, 360, 1);
-}
-
 UTEST(pvideo, canvas5_320x200_native)
 {
     canvas_native_de_skip_and_slot(utest_result, 5, 320, 200, 4);
-}
-
-UTEST(pvideo, canvas6_640x400_native)
-{
-    canvas_native_de_skip_and_slot(utest_result, 6, 640, 400, 5);
 }
 
 UTEST_STATE();

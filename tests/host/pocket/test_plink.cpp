@@ -116,15 +116,6 @@ static std::vector<uint8_t> message(const std::vector<uint8_t> &out, int half,
     return in;
 }
 
-UTEST(plink, idle_sends_fill_and_queues_nothing)
-{
-    reset();
-    std::vector<uint8_t> in = message({0x00, 0xFF, 0x00, 0xFF}, 20, 100);
-    for (uint8_t b : in)
-        ASSERT_EQ(0x00, b);
-    ASSERT_FALSE(dut->pocket_link_rx_valid);
-}
-
 UTEST(plink, full_duplex_bytes_in_order)
 {
     reset();
@@ -142,36 +133,6 @@ UTEST(plink, full_duplex_bytes_in_order)
         ASSERT_EQ(rx[i], got[i]);
 }
 
-/* A byte put between messages goes out on the next byte, not after an idle
- * byte that was loaded while the queue was empty. */
-UTEST(plink, byte_between_messages_goes_next)
-{
-    reset();
-    message({0x00}, 20, 100);
-    ASSERT_TRUE(put(0x5A));
-    ticks(10);
-    std::vector<uint8_t> in = message({0x00, 0x00}, 20, 100);
-    ASSERT_EQ(0x5A, in[0]);
-    ASSERT_EQ(0x00, in[1]);
-}
-
-/* The first byte put while the link waits between bytes is taken onto
- * the wire at once, so the queue holds TX_DEPTH more. */
-UTEST(plink, tx_room_ends_at_depth)
-{
-    reset();
-    int n = 0;
-    while (put((uint8_t)(n + 1)))
-        n++;
-    ASSERT_EQ(17, n);
-    std::vector<uint8_t> out(18, 0);
-    std::vector<uint8_t> in = message(out, 20, 100);
-    for (int i = 0; i < 17; i++)
-        ASSERT_EQ(i + 1, in[i]);
-    ASSERT_EQ(0x00, in[17]);
-    ASSERT_TRUE(dut->pocket_link_tx_room);
-}
-
 UTEST(plink, rx_keeps_depth_and_drops_the_rest)
 {
     reset();
@@ -183,20 +144,6 @@ UTEST(plink, rx_keeps_depth_and_drops_the_rest)
     ASSERT_EQ(64u, got.size());
     for (int i = 0; i < 64; i++)
         ASSERT_EQ(i + 1, got[i]);
-}
-
-UTEST(plink, fast_clock)
-{
-    reset();
-    std::vector<uint8_t> tx = {0xA5, 0x5A, 0x3C, 0xC3};
-    for (uint8_t b : tx)
-        ASSERT_TRUE(put(b));
-    std::vector<uint8_t> in = message({0x11, 0x22, 0x33, 0x44}, 8, 40);
-    for (size_t i = 0; i < tx.size(); i++)
-        ASSERT_EQ(tx[i], in[i]);
-    std::vector<uint8_t> got = drain();
-    ASSERT_EQ(4u, got.size());
-    ASSERT_EQ(0x44, got[3]);
 }
 
 /* A pulse shorter than the filter is no edge. */

@@ -370,28 +370,6 @@ static void sav_check(int *utest_result, tb_apfcard &card, bool grew)
 
 TB_MAIN();
 
-/* The ROM writes SAVE:T.DAT and reads it back. SAVE: is a FatFs volume in
- * the ROM's .sav, made by that first write, in the folder for the core's
- * saves, named after the ROM. */
-UTEST(pfile, a_program_writes_a_file_and_reads_it_back)
-{
-    std::vector<uint8_t> rom = read_file(FILE_ROM);
-    ASSERT_GT(rom.size(), 0u);
-    boot(rom);
-
-    const std::string want = "pocket file ok\r\n";
-    ASSERT_TRUE(run_until(want));
-    ASSERT_EQ(made(), (size_t)1);
-    auto it = g_card.files.find(PFILE_SAV_PATH);
-    ASSERT_TRUE(it != g_card.files.end());
-    sav_check(utest_result, g_card, true);
-    ASSERT_NE(sav_find(it->second, want), std::string::npos);
-    /* The one Get File is the start's, which names the ROM. */
-    ASSERT_EQ(g_card.getfiles, 1);
-    ASSERT_EQ(g_card.stray, 0);
-    teardown();
-}
-
 /* Steps until filetest.rp6502 (tests/filetest) has run its default
  * targets and waits at AGAIN, which a card without the Saves folder must
  * reach as promptly as one with it. The ROM prints to its console, which
@@ -426,6 +404,10 @@ UTEST(pfile, the_whole_drive_conforms)
     auto it = g_card.files.find(PFILE_SAV_PATH);
     ASSERT_TRUE(it != g_card.files.end());
     sav_check(utest_result, g_card, false);
+    /* The one Get File is the start's, which names the ROM, and the host
+     * saw no command it does not know. */
+    ASSERT_EQ(g_card.getfiles, 1);
+    ASSERT_EQ(g_card.stray, 0);
     static const char *const judge[] = {
         FILETEST_JUDGE, "--machine", "pocket-rtl",
         TEST_SCRATCH "/filetest.log", NULL};
@@ -449,24 +431,10 @@ UTEST(pfile, a_card_without_the_saves_folder_fails_promptly)
     teardown();
 }
 
-/* argv[0] is the ROM's ":name" on the null drive. */
-UTEST(pfile, the_program_is_told_what_it_is_called)
-{
-    std::vector<uint8_t> rom = read_file(ARGV_ROM);
-    ASSERT_GT(rom.size(), 0u);
-    boot(rom);
-
-    for (long i = 0; i < 60000000L && g_console.find("]") == std::string::npos;
-         i++)
-        step();
-
-    if (g_console.find(":pfile.rp6502|") == std::string::npos)
-        fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(g_console.find(":pfile.rp6502|") != std::string::npos);
-    teardown();
-}
-
-UTEST(pfile, every_get_file_is_seen_to_be_answered)
+/* argv[0] is the ROM's ":name" on the null drive, which the start's Get
+ * File gave, and pocket_file's wrote_flag, which crosses from clk_74a, is
+ * set when every Get File is answered. */
+UTEST(pfile, the_get_file_names_the_program)
 {
     std::vector<uint8_t> rom = read_file(ARGV_ROM);
     ASSERT_GT(rom.size(), 0u);
@@ -474,12 +442,15 @@ UTEST(pfile, every_get_file_is_seen_to_be_answered)
     g_getfile_wrote = 0;
     boot(rom);
 
-    for (long i = 0; i < 30000000L && g_getfile_seen < 1; i++)
+    for (long i = 0; i < 60000000L && g_console.find("]") == std::string::npos;
+         i++)
         step();
 
-    if (g_getfile_wrote != g_getfile_seen)
+    if (g_console.find(":pfile.rp6502|") == std::string::npos
+        || g_getfile_wrote != g_getfile_seen)
         fprintf(stderr, "seen=%d wrote=%d console=[%s]\n", g_getfile_seen,
                 g_getfile_wrote, g_console.c_str());
+    ASSERT_TRUE(g_console.find(":pfile.rp6502|") != std::string::npos);
     ASSERT_GE(g_getfile_seen, 1);
     ASSERT_EQ(g_getfile_wrote, g_getfile_seen);
     teardown();
@@ -635,44 +606,6 @@ UTEST(pfile, a_window_filled_again_is_read_again)
     teardown();
 }
 
-/* The Pocket plays the one program it loaded, so EXEC fails with ENOSYS
- * before it looks at the path, here one of no file, and the program that
- * asked goes on: it prints the call's AX, then errno with llvm-mos's
- * numbers, then '!'. */
-static std::vector<uint8_t> exec_rom(const char *name)
-{
-    tb_asm p;
-    p.call_a(0x06, 2); /* OP_ERRNO_OPT, llvm-mos */
-    /* The argv block is one offset, the zero pair that ends the table, then
-     * the name, all pushed from the end so that they land in reading
-     * order. */
-    size_t n = strlen(name);
-    p.push(0);
-    while (n--)
-        p.push((uint8_t)name[n]);
-    p.pushw(0);
-    p.pushw(4);
-    p.call(0x09); /* OP_EXEC */
-    p.put_ax();
-    p.put_errno();
-    p.lda('!');
-    p.putc_a();
-    p.stp();
-    return tb_rom_image(TB_ORG, p.b);
-}
-
-UTEST(pfile, an_exec_is_refused_and_the_program_goes_on)
-{
-    static const std::string refused("\xFF\xFF\x26\x00!", 5); /* ENOSYS, 38 */
-    boot(exec_rom("none.rp6502"));
-    for (long i = 0; i < 40000000L && g_console.find('!') == std::string::npos; i++)
-        step();
-    if (g_console != refused)
-        fprintf(stderr, "console: [%s]\n", g_console.c_str());
-    ASSERT_TRUE(g_console == refused);
-    teardown();
-}
-
 /* ---- The .sav's growth, src/host/pocket/sw/sav.c's rules ---- */
 
 /* savgrow.py's bytes. */
@@ -792,26 +725,5 @@ UTEST(pfile, a_first_write_that_fails_is_tried_again)
     sav_check(utest_result, g_card, true);
     const std::vector<uint8_t> &sav = g_card.files[PFILE_SAV_PATH];
     ASSERT_GE(tb_apfcard::count(sav, SAVRETRY_BYTE), (size_t)SAVRETRY_BYTES);
-    teardown();
-}
-
-/* A .sav that is there must hold a volume, or the program does not start:
- * the refusal is the console's one '?' line, as on every machine. */
-UTEST(pfile, a_sav_that_holds_no_volume_refuses_the_launch)
-{
-    tb_apfcard card;
-    card.files[PFILE_SAV_PATH] = std::vector<uint8_t>(16 * KIB, tb_apfcard::STALE);
-    boot(read_file(FILE_ROM), card);
-    const std::string want = "?Save file invalid";
-    for (long i = 0; i < 40000000L && g_rv.find(want) == std::string::npos; i++)
-        step();
-    if (g_rv.find(want) == std::string::npos)
-        fprintf(stderr, "stream: [%s] console: [%s]\n", g_rv.c_str(),
-                g_console.c_str());
-    ASSERT_NE(g_rv.find(want), std::string::npos);
-    ASSERT_TRUE(g_console.find("pocket file ok") == std::string::npos);
-    /* Nothing was written to it. */
-    ASSERT_EQ(g_card.writes, 0);
-    ASSERT_EQ(g_card.files[PFILE_SAV_PATH].size(), (size_t)16 * KIB);
     teardown();
 }

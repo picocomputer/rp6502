@@ -12,6 +12,10 @@
 # sleepcp does the same in code page 850, which it sets first, with a file
 # whose name has a byte that names another character in 437, the page the
 # machine starts in: a wake must take the name in 850 again to reopen it.
+# It also keeps its ROM's asset open on ROM: and reads a chunk of it after
+# each chunk of the file, so a wake must reopen both where they were. Its
+# file is 16 units long, so the reads after a wake still reach the end and
+# the rewind.
 #
 # sleepheld does the same as sleepfile, but first opens held.dat for writing
 # and keeps it open, so every save it is asked for is refused.
@@ -33,6 +37,9 @@ CHUNK = 16
 # byte.
 UNIT = b"0123456789ABCDEF"
 UNITS = 64
+CP_UNITS = 16
+ASSET = "unit"
+ASSET_UNITS = 4
 
 # core/api/std.c maps cc65's whence values 2, 0 and 1 to SEEK_SET, SEEK_CUR
 # and SEEK_END.
@@ -45,9 +52,12 @@ HEAD = 0x0203
 LEFT = 0x0204
 HELD = 0x0205
 HELD_NAME = "held.dat"
+# With the asset, the fd read next, which alternates between FD and AFD.
+AFD = 0x0206
+CUR = 0x0207
 
 
-def prog(name=NAME, cp=None, held=False):
+def prog(name=NAME, cp=None, held=False, units=UNITS, asset=False):
     p = Asm()
     p.jmp_abs("main")
     p.use(putc, putnib, puthex)
@@ -92,7 +102,7 @@ def prog(name=NAME, cp=None, held=False):
     with p.branch("bne"):
         p.jsr_abs("say_openfail")
         p.stp()
-    p.store(LEFT, UNITS)
+    p.store(LEFT, units)
     p.symbol("unit")
     for c in reversed(UNIT):
         p.push(c)
@@ -119,6 +129,20 @@ def prog(name=NAME, cp=None, held=False):
     p.stp()
 
     p.symbol("opened")
+    # The fd the loop reads. Without the asset it is always FD.
+    fd = FD
+    if asset:
+        p.push_str("ROM:" + ASSET)
+        p.store(API_A, O_RDONLY)
+        p.call(OP_OPEN)
+        p.sta_abs(AFD)
+        p.cmp_imm(0xFF)
+        with p.branch("bne"):
+            p.jsr_abs("say_openfail")
+            p.stp()
+        p.lda_abs(FD)
+        p.sta_abs(CUR)
+        fd = CUR
     p.store(LO, 0)
     p.store(HI, 0)
     p.say("counting, reading " + (f"in {cp}" if cp else name) + "\r\n")
@@ -126,7 +150,7 @@ def prog(name=NAME, cp=None, held=False):
     p.symbol("loop")
     p.push(0)
     p.push(CHUNK)
-    p.lda_abs(FD)
+    p.lda_abs(fd)
     p.sta_abs(API_A)
     p.call(OP_READ_XSTACK)
 
@@ -145,7 +169,7 @@ def prog(name=NAME, cp=None, held=False):
     for _ in range(4):
         p.push(0)
     p.push(SEEK_SET_CC65)
-    p.lda_abs(FD)
+    p.lda_abs(fd)
     p.sta_abs(API_A)
     p.call(OP_LSEEK)
     p.jmp_abs("loop")
@@ -180,10 +204,26 @@ def prog(name=NAME, cp=None, held=False):
     p.jsr_abs("puthex")
     p.lda_imm(ord(" "))
     p.jsr_abs("putc")
+    if asset:
+        p.lda_abs(CUR)
+        p.cmp_abs(FD)
+        p.bne("to_file")
+        p.lda_abs(AFD)
+        p.sta_abs(CUR)
+        p.jmp_abs("loop")
+        p.symbol("to_file")
+        p.lda_abs(FD)
+        p.sta_abs(CUR)
     p.jmp_abs("loop")
     return p
 
 
-ROMS = {"sleepfile": prog, "sleepcp": lambda: prog(CP_NAME, CP),
+def sleepcp():
+    p = prog(CP_NAME, CP, units=CP_UNITS, asset=True)
+    p.rom.add_asset(ASSET, UNIT * ASSET_UNITS)
+    return p
+
+
+ROMS = {"sleepfile": prog, "sleepcp": sleepcp,
         "sleepheld": lambda: prog(held=True)}
 main(globals())

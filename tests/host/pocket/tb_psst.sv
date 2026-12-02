@@ -73,9 +73,6 @@ module tb_psst (
     output logic tb_psst_load_busy,
     output logic tb_psst_load_ok,
     output logic tb_psst_load_err,
-    /* How many times each request line rose. */
-    output logic [7:0] tb_psst_starts,
-    output logic [7:0] tb_psst_loads,
 
     output logic tb_psst_sdram_ready
 );
@@ -83,20 +80,6 @@ module tb_psst (
     logic savestate_start, savestate_start_ack;
     logic savestate_load, savestate_load_ack;
     logic rd_sel;
-
-    logic start_q, load_q;
-    initial begin
-        start_q = 1'b0;
-        load_q = 1'b0;
-        tb_psst_starts = '0;
-        tb_psst_loads = '0;
-    end
-    always_ff @(posedge clk_74a) begin
-        start_q <= savestate_start;
-        load_q <= savestate_load;
-        if (savestate_start && !start_q) tb_psst_starts <= tb_psst_starts + 8'd1;
-        if (savestate_load && !load_q) tb_psst_loads <= tb_psst_loads + 8'd1;
-    end
 
     /* verilator lint_off PINCONNECTEMPTY */
     core_bridge_cmd cmd (

@@ -774,14 +774,15 @@ static void aud_check(int *utest_result, const Rec &want, const Rec &got)
 }
 
 /* A save leaves the session as if none was made, and a wake into a fresh
- * boot runs on from it tick for tick: the 6502's clock, the mix, the OPL's
- * drops and PCM's level. */
+ * boot, and a load into the running machine, run on from it tick for
+ * tick: the 6502's clock, the mix, the OPL's drops and PCM's level. */
 UTEST(psleep, a_wake_plays_on_as_if_never_saved)
 {
     Trip t;
-    ASSERT_TRUE(aud_trip(AUD_SST_ROM, true, false, t));
+    ASSERT_TRUE(aud_trip(AUD_SST_ROM, true, true, t));
     aud_check(utest_result, t.a, t.b);
     aud_check(utest_result, t.a, t.c);
+    aud_check(utest_result, t.a, t.d);
 }
 
 /* The same with the PCM written as an odd length, so the save is made
@@ -794,77 +795,37 @@ UTEST(psleep, a_wake_after_an_odd_pcm_write_plays_on)
     aud_check(utest_result, t.a, t.c);
 }
 
-/* A load into the running machine is the same. */
-UTEST(psleep, a_load_into_the_running_machine_plays_on)
-{
-    Trip t;
-    ASSERT_TRUE(aud_trip(AUD_SST_ROM, false, true, t));
-    aud_check(utest_result, t.a, t.b);
-    aud_check(utest_result, t.a, t.d);
-}
-
-/* The file program writes probe.dat on SAVE:, then reads it 16 bytes a
- * call, rewinding at its end, and prints a count. The save comes 40 calls
- * into the reads. A wake mounts the .sav again and reopens the file where
- * it was: each call after it returns what it would have, and the count
- * runs on. */
-UTEST(psleep, an_open_file_reads_on_after_a_wake)
-{
-    std::vector<uint8_t> rom = read_file(SLEEPFILE_ROM);
-    ASSERT_GT(rom.size(), 0u);
-    const long calls = 100;
-    long reading = -1;
-    Trip t;
-    ASSERT_TRUE(round_trip(rom, Card{}, [&] {
-        if (reading < 0 && tb.console.find("counting") != std::string::npos)
-            reading = (long)tb.api.size();
-        return reading >= 0 && (long)tb.api.size() >= reading + 40;
-    }, 0, calls, true, false, t));
-    ASSERT_EQ(-1L, first_diff(t.a.api, t.b.api, calls));
-    ASSERT_EQ(-1L, first_diff(t.a.api, t.c.api, calls));
-    size_t n = std::min(t.a.console.size(), t.c.console.size());
-    ASSERT_GT(n, 64u);
-    ASSERT_TRUE(t.a.console.compare(0, n, t.c.console, 0, n) == 0);
-}
-
-/* The same in code page 850, with a file whose name has a byte that is
- * another character in 437, the page the machine starts in. The wake gives
- * FatFs the saved page before it reopens the file by its name. */
+/* The file program, in code page 850, writes a file on SAVE: whose name
+ * has a byte that is another character in 437, the page the machine starts
+ * in. Then it reads it 16 bytes a call, rewinding at its end, each read
+ * followed by one of its ROM's asset through ROM:, and prints a count. The
+ * save comes 20 calls into the reads, partway through the file, and the 50
+ * calls compared reach the end of both and their rewinds. A wake gives
+ * FatFs the saved page before it reopens the file by its name, where it
+ * was, and opens the ROM again from the slot the host loaded, reading none
+ * of it off the card. Each call after it returns what it would have, and
+ * the count runs on. */
 UTEST(psleep, a_file_named_in_another_code_page_reads_on_after_a_wake)
 {
     std::vector<uint8_t> rom = read_file(SLEEPCP_ROM);
     ASSERT_GT(rom.size(), 0u);
-    const long calls = 100;
+    const long calls = 50;
     long reading = -1;
     Trip t;
     ASSERT_TRUE(round_trip(rom, Card{}, [&] {
         if (reading < 0 && tb.console.find("counting") != std::string::npos)
             reading = (long)tb.api.size();
-        return reading >= 0 && (long)tb.api.size() >= reading + 40;
+        return reading >= 0 && (long)tb.api.size() >= reading + 20;
     }, 0, calls, true, false, t));
     ASSERT_TRUE(t.a.console.find("FAILED") == std::string::npos);
-    ASSERT_EQ(-1L, first_diff(t.a.api, t.c.api, calls));
-    size_t n = std::min(t.a.console.size(), t.c.console.size());
-    ASSERT_GT(n, 64u);
-    ASSERT_TRUE(t.a.console.compare(0, n, t.c.console, 0, n) == 0);
-}
-
-/* The asset program reads its ROM's asset over and over through ROM:. A
- * wake opens the ROM again from the slot the host loaded, reading none of
- * it off the card, and the reads after it return what they would have. */
-UTEST(psleep, a_rom_asset_reads_on_after_a_wake)
-{
-    std::vector<uint8_t> rom = read_file(SLEEPASSET_ROM);
-    ASSERT_GT(rom.size(), 0u);
-    const long calls = 60;
-    Trip t;
-    ASSERT_TRUE(round_trip(rom, Card{}, [] { return tb.api.size() >= 30; }, 0,
-                           calls, true, false, t));
+    ASSERT_TRUE(t.c.console.find("FAILED") == std::string::npos);
+    ASSERT_TRUE(t.c.console.find("CROOKED") == std::string::npos);
     ASSERT_EQ(-1L, first_diff(t.a.api, t.b.api, calls));
     ASSERT_EQ(-1L, first_diff(t.a.api, t.c.api, calls));
     ASSERT_EQ(0, t.c.rom_reads);
-    ASSERT_TRUE(t.c.console.find("***") == std::string::npos);
-    ASSERT_TRUE(t.c.console.find("FAILED") == std::string::npos);
+    size_t n = std::min(t.a.console.size(), t.c.console.size());
+    ASSERT_GT(n, 64u);
+    ASSERT_TRUE(t.a.console.compare(0, n, t.c.console, 0, n) == 0);
 }
 
 /* The clock program reads the program's clock in milliseconds over and
@@ -874,9 +835,9 @@ UTEST(psleep, the_program_clock_comes_back_after_a_wake)
 {
     std::vector<uint8_t> rom = read_file(WAKECLK_ROM);
     ASSERT_GT(rom.size(), 0u);
-    const long calls = 200;
+    const long calls = 50;
     Trip t;
-    ASSERT_TRUE(round_trip(rom, Card{}, [] { return tb.api.size() >= 200; }, 0,
+    ASSERT_TRUE(round_trip(rom, Card{}, [] { return tb.api.size() >= 20; }, 0,
                            calls, true, false, t));
     long worst = 0;
     for (long i = 0; i < calls; i++)

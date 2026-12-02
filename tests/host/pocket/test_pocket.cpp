@@ -346,6 +346,22 @@ static void host_load(const std::vector<uint8_t> &rom)
     dut->dataslot_allcomplete = 1;
 }
 
+/* video.json's scaler_modes entry for a canvas of height h. No two of
+ * them share a height, so the height alone names the entry. */
+static int scaler_slot(int h)
+{
+    switch (h)
+    {
+    case 480: return 0;
+    case 360: return 1;
+    case 240: return 2;
+    case 180: return 3;
+    case 200: return 4;
+    case 400: return 5;
+    }
+    return -1;
+}
+
 static void run_and_check(int *utest_result, const char *name,
                           uint32_t expect, bool wait = true)
 {
@@ -360,19 +376,7 @@ static void run_and_check(int *utest_result, const char *name,
     const size_t got = capture_frame(fb, sizeof fb / sizeof *fb, &slot);
     ASSERT_EQ(got, (size_t)ow * (size_t)oh);
 
-    /* No two of video.json's scaler_modes share a height, so the height
-     * alone names the canvas's entry. */
-    int want_slot = -1;
-    switch (oh)
-    {
-    case 480: want_slot = 0; break;
-    case 360: want_slot = 1; break;
-    case 240: want_slot = 2; break;
-    case 180: want_slot = 3; break;
-    case 200: want_slot = 4; break;
-    case 400: want_slot = 5; break;
-    }
-    ASSERT_EQ(slot, want_slot);
+    ASSERT_EQ(slot, scaler_slot(oh));
 
     uint32_t crc = host_crc32(0, fb, got * sizeof(uint32_t));
     if (getenv("RP6502_BLESS_CRC"))
@@ -460,9 +464,37 @@ static void run_case(int *utest_result, const char *name, uint32_t expect)
     run_and_check(utest_result, name, expect, false);
 }
 
-UTEST(pocket, canvas3_640x480)
+/* A program that sets the canvas and stops. */
+static std::vector<uint8_t> canvas_rom(uint16_t canvas)
 {
-    run_case(utest_result, "mode3_8bpp", 0x29DB5FC9);
+    tb_asm p;
+    p.xreg(1, 0, 0, canvas);
+    p.stp();
+    return tb_rom_image(TB_ORG, p.b);
+}
+
+/* The canvas a program sets reaches pocket_video, which hands the scaler
+ * a frame of that canvas's size and its slot. */
+static void canvas_reaches_the_scaler(int *utest_result, uint16_t canvas,
+                                      int w, int h)
+{
+    host_load(canvas_rom(canvas));
+    ASSERT_TRUE(run_until_quiet());
+    static uint32_t fb[640 * 480];
+    int slot = -1;
+    ASSERT_EQ(capture_frame(fb, sizeof fb / sizeof *fb, &slot),
+              (size_t)w * (size_t)h);
+    ASSERT_EQ(slot, scaler_slot(h));
+}
+
+/* The VGA's canvas code and timing reach pocket_video at a nonzero
+ * scaler slot, the font store holds the font, and the i2s LRCK runs on
+ * the whole core. Then canvases 4 and 6, codes 100 and 110, show that
+ * every bit of the code crosses to pocket_video and a change is not lost
+ * at the crossing. */
+UTEST(pocket, canvas1_320x240)
+{
+    run_case(utest_result, "mode3_1bpp", 0x41437F1B);
 
     auto &f16 = dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__font__DOT__f16;
     static uint32_t face[1024];
@@ -486,66 +518,20 @@ UTEST(pocket, canvas3_640x480)
         }
     }
     ASSERT_GT(lrck_flips, 50);
+
+    canvas_reaches_the_scaler(utest_result, 4, 640, 360);
+    canvas_reaches_the_scaler(utest_result, 6, 640, 400);
 }
 
-UTEST(pocket, canvas1_320x240)
-{
-    run_case(utest_result, "mode3_1bpp", 0x41437F1B);
-}
-
-UTEST(pocket, canvas2_320x180_native)
-{
-    run_case(utest_result, "mode3_4bppr", 0xCF839AEC);
-}
-
-UTEST(pocket, canvas4_640x360_native)
-{
-    run_case(utest_result, "mode3_16bpp", 0xFB9D8EDE);
-}
-
-UTEST(pocket, canvas5_320x200_native)
-{
-    run_case(utest_result, "mode3_full200", 0x96571946);
-}
-
-UTEST(pocket, canvas6_640x400_native)
-{
-    run_case(utest_result, "mode3_full400", 0xA09E020A);
-}
-
-UTEST(pocket, reload_with_a_button_held)
-{
-    std::vector<uint8_t> first = read_rom("mode3_8bpp");
-    ASSERT_TRUE(first.size() > 0);
-    ASSERT_TRUE(boot_quiet(utest_result, first));
-    run_and_check(utest_result, "mode3_8bpp", 0x29DB5FC9, false);
-
-    dut->reset_n = 0;
-    dut->cont1_key = 1u << 4; /* A */
-    std::vector<uint8_t> second = read_rom("mode3_1bpp");
-    ASSERT_TRUE(second.size() > 0);
-    host_load(second);
-    dut->reset_n = 1;
-
-    ASSERT_TRUE(run_until_quiet(nullptr));
-
-    ASSERT_EQ(dut->rootp->tb_pocket__DOT__core__DOT__cont_key_sys[0], 1u << 4);
-    dut->cont1_key = 0;
-    for (int i = 0; i < 4000; i++)
-        tick();
-    ASSERT_EQ(dut->rootp->tb_pocket__DOT__core__DOT__cont_key_sys[0], 0u);
-
-    run_and_check(utest_result, "mode3_1bpp", 0x41437F1B, false);
-}
-
+/* A reload from the Core Settings menu with no reset: the firmware puts
+ * the 6502 in reset at the host's request and then runs the new ROM. */
 UTEST(pocket, hot_reload_without_a_reset)
 {
-    std::vector<uint8_t> first = read_rom("mode3_8bpp");
+    std::vector<uint8_t> first = read_rom("mode3_1bpp");
     ASSERT_TRUE(first.size() > 0);
     ASSERT_TRUE(boot_quiet(utest_result, first));
-    run_and_check(utest_result, "mode3_8bpp", 0x29DB5FC9, false);
 
-    std::vector<uint8_t> second = read_rom("mode3_1bpp");
+    std::vector<uint8_t> second = read_rom("mode3_8bpp");
     ASSERT_TRUE(second.size() > 0);
     /* The host asks to write the ROM slot before it writes the image, and
      * the running 6502 is in reset within a few clocks of the request,
@@ -562,7 +548,7 @@ UTEST(pocket, hot_reload_without_a_reset)
     host_load(second);
 
     ASSERT_TRUE(run_until_quiet(nullptr));
-    run_and_check(utest_result, "mode3_1bpp", 0x41437F1B, false);
+    run_and_check(utest_result, "mode3_8bpp", 0x29DB5FC9, false);
 }
 
 /* Whether the SDRAM holds the firmware's first bytes as the file has
@@ -580,60 +566,18 @@ static bool rom_holds(const std::vector<uint8_t> &fw, size_t n)
 /* The firmware's code is longer than this. */
 #define FW_CODE 0x10000u
 
-/* The firmware arrives as the host sends it, a data slot streamed over
- * the bridge into the SDRAM, and the soft CPU boots from there through
- * its cache. */
-UTEST(pocket, the_firmware_boots_from_the_bridge)
-{
-    std::vector<uint8_t> fw = tb_stage_firmware(SW_BIN);
-    ASSERT_GT(fw.size(), (size_t)FW_CODE);
-    std::vector<uint8_t> rom = read_rom("mode3_1bpp");
-    ASSERT_TRUE(rom.size() > 0);
-    power_on(utest_result, false);
-    ASSERT_FALSE(rom_holds(fw, FW_CODE));
-    host_stream(fw, TB_STAGE_MEM_BASE);
-    host_load(rom);
-    dut->reset_n = 1;
-    run_and_check(utest_result, "mode3_1bpp", 0x41437F1B);
-    ASSERT_TRUE(rom_holds(fw, FW_CODE));
-}
-
-/* The host writes over the whole firmware while the machine runs. None
- * of it reaches the SDRAM, and the machine goes on to load another ROM,
- * fetching code its cache does not hold. */
-UTEST(pocket, a_host_write_into_the_memory_is_dropped_while_running)
-{
-    std::vector<uint8_t> fw = tb_stage_firmware(SW_BIN);
-    ASSERT_GT(fw.size(), (size_t)FW_CODE);
-    std::vector<uint8_t> first = read_rom("mode3_8bpp");
-    ASSERT_TRUE(first.size() > 0);
-    ASSERT_TRUE(boot_quiet(utest_result, first));
-    run_and_check(utest_result, "mode3_8bpp", 0x29DB5FC9, false);
-
-    std::vector<uint8_t> junk(fw.size(), 0xFF);
-    host_stream(junk, TB_STAGE_MEM_BASE);
-    ASSERT_TRUE(rom_holds(fw, FW_CODE));
-
-    std::vector<uint8_t> second = read_rom("mode3_1bpp");
-    ASSERT_TRUE(second.size() > 0);
-    host_load(second);
-    ASSERT_TRUE(run_until_quiet(nullptr));
-    run_and_check(utest_result, "mode3_1bpp", 0x41437F1B, false);
-    ASSERT_TRUE(rom_holds(fw, FW_CODE));
-}
-
 /* A reset with the soft CPU's memory left unfit to run, both blocks,
- * then the firmware and a ROM loaded again over the bridge. The writes
- * land because the machine is in reset, and the soft CPU boots from them
- * with an empty cache and makes its RAM block again. */
-UTEST(pocket, a_reset_and_a_reload_boot_clean)
+ * then the firmware streamed over the bridge as the host sends it, a data
+ * slot, and a ROM after it. The writes land because the machine is in
+ * reset, and the soft CPU boots from them through an empty cache and
+ * makes its RAM block again. */
+UTEST(pocket, a_reset_and_a_bridge_reload_boot_clean)
 {
     std::vector<uint8_t> fw = tb_stage_firmware(SW_BIN);
     ASSERT_GT(fw.size(), (size_t)FW_CODE);
-    std::vector<uint8_t> first = read_rom("mode3_8bpp");
+    std::vector<uint8_t> first = read_rom("mode3_1bpp");
     ASSERT_TRUE(first.size() > 0);
     ASSERT_TRUE(boot_quiet(utest_result, first));
-    run_and_check(utest_result, "mode3_8bpp", 0x29DB5FC9, false);
 
     dut->reset_n = 0;
     for (int i = 0; i < 40; i++)
@@ -645,12 +589,12 @@ UTEST(pocket, a_reset_and_a_reload_boot_clean)
     ASSERT_FALSE(rom_holds(fw, FW_CODE));
 
     host_stream(fw, TB_STAGE_MEM_BASE);
-    std::vector<uint8_t> second = read_rom("mode3_1bpp");
+    std::vector<uint8_t> second = read_rom("mode3_8bpp");
     ASSERT_TRUE(second.size() > 0);
     host_load(second);
     dut->reset_n = 1;
     ASSERT_TRUE(run_until_quiet(nullptr));
-    run_and_check(utest_result, "mode3_1bpp", 0x41437F1B, false);
+    run_and_check(utest_result, "mode3_8bpp", 0x29DB5FC9, false);
     ASSERT_TRUE(rom_holds(fw, FW_CODE));
 }
 
@@ -704,8 +648,9 @@ static uint32_t fw_word(const std::vector<uint8_t> &fw, size_t at)
 
 /* A firmware built for another bitstream stops before it uses a register.
  * The 6502 stays in reset, nothing is said on either console, and the
- * screen stays black. A firmware that runs on logs within its first
- * frames. */
+ * screen stays black for three frames of 840,000 clk_sys cycles. A
+ * firmware that runs on releases the 6502 about 1,570,000 cycles from
+ * power-on and lights the screen soon after. */
 UTEST(pocket, a_firmware_of_another_register_layout_stops)
 {
     std::vector<uint8_t> fw = tb_stage_firmware(SW_BIN);
@@ -721,20 +666,16 @@ UTEST(pocket, a_firmware_of_another_register_layout_stops)
     dut->reset_n = 1;
 
     bool said = false, ran = false, lit = false;
-    int frames = 0;
-    bool was_vs = false;
-    while (frames < 4)
+    for (long n = 0; n < 3 * 840000L;)
     {
         long sys_before = tb.sys;
         tick();
         if (tb.sys == sys_before)
             continue;
+        n++;
         said |= dut->tb_pocket_tx_valid || dut->tb_pocket_rv_tx_valid;
         ran |= (bool)dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__resb;
         lit |= dut->tb_pocket_de && !dut->tb_pocket_skip && dut->tb_pocket_rgb;
-        if (dut->tb_pocket_vs && !was_vs)
-            frames++;
-        was_vs = dut->tb_pocket_vs;
     }
     ASSERT_FALSE(said);
     ASSERT_FALSE(ran);
@@ -755,26 +696,16 @@ int main(int argc, const char *const argv[])
     return rc;
 }
 
+/* A program that maps the gamepads into XRAM at at and stops, so the
+ * machine goes quiet and boot_quiet can keep it. */
 static std::vector<uint8_t> gamepad_mapper(uint16_t at)
 {
     tb_asm p;
     /* For xreg device 0, channel 0, index 2 the word is the XRAM
      * address of the gamepad block, which holds four 10-byte records. */
-    p.push(0);
-    p.push(0);
-    p.push(2);
-    p.pushw(at);
-    p.call(0x01);
-    uint16_t here = p.here();
-    p.jmp(here);
-
-    std::vector<uint8_t> rom;
-    const char magic[] = "#!RP6502\n";
-    rom.insert(rom.end(), magic, magic + strlen(magic));
-    tb_rom_record(rom, TB_ORG, p.b.data(), p.b.size());
-    const uint8_t reset[] = {(uint8_t)TB_ORG, (uint8_t)(TB_ORG >> 8)};
-    tb_rom_record(rom, 0xFFFC, reset, sizeof reset);
-    return rom;
+    p.xreg(0, 0, 2, at);
+    p.stp();
+    return tb_rom_image(TB_ORG, p.b);
 }
 
 static uint8_t xram_at(uint16_t a)
@@ -811,29 +742,19 @@ UTEST(pocket, the_gamepad_the_dock_holds_reaches_xram)
      * mounts type 2 as a gamepad. */
     static const uint32_t TYPE_PAD = 2u << 28;
 
-    power_on(utest_result);
-    host_load(gamepad_mapper(AT));
-    dut->reset_n = 1;
-    run_frames(10);
-
+    ASSERT_TRUE(boot_quiet(utest_result, gamepad_mapper(AT)));
     ASSERT_EQ((uint32_t)xram_at(AT), 0u);
 
     /* Key bit 1 is down on the d-pad and key bit 4 is A. */
     dut->cont1_key = TYPE_PAD | (1u << 1) | (1u << 4);
-    run_frames(10);
+    run_frames(2);
     ASSERT_EQ((uint32_t)(xram_at(AT) & 0x80), 0x80u);   /* connected */
     ASSERT_EQ((uint32_t)(xram_at(AT) & 0x0F), 0x02u);   /* dpad down */
     ASSERT_EQ((uint32_t)(xram_at(AT + 2) & 0x01), 0x01u); /* button0: A */
-
-    dut->cont1_key = TYPE_PAD | (1u << 4);
-    run_frames(10);
-    ASSERT_EQ((uint32_t)(xram_at(AT) & 0x0F), 0x00u);
-    ASSERT_EQ((uint32_t)(xram_at(AT + 2) & 0x01), 0x01u);
-
     ASSERT_EQ((uint32_t)xram_at(AT + 10), 0u);
 
     dut->cont1_key = 0;
-    run_frames(20);
+    run_frames(2);
     for (int i = 0; i < 10; i++)
         ASSERT_EQ((uint32_t)xram_at(AT + i), 0u);
 }

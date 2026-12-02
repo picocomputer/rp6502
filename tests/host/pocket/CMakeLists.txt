@@ -127,32 +127,35 @@ if(RP6502_SOFT_CPU)
         TOP tb_pocket
         RTL ${POCKET_STACK}
         DEFS FILE_ROM="${FILE_ROM}" AUD_SST_ROM="${AUD_SST_ROM}"
-            AUD_SST_ODD_ROM="${AUD_SST_ODD_ROM}"
-            SLEEPFILE_ROM="${SLEEPFILE_ROM}" SLEEPCP_ROM="${SLEEPCP_ROM}"
-            SLEEPASSET_ROM="${SLEEPASSET_ROM}" WAKECLK_ROM="${WAKECLK_ROM}"
-        DEPENDS file_roms aud_roms sleepfile_roms sleepasset_roms wakeclk_roms
+            AUD_SST_ODD_ROM="${AUD_SST_ODD_ROM}" SLEEPCP_ROM="${SLEEPCP_ROM}"
+            WAKECLK_ROM="${WAKECLK_ROM}"
+        DEPENDS file_roms aud_roms sleepfile_roms wakeclk_roms
         TIMEOUT 1200)
 
     rp6502_add_machine_test(pfile FIRMWARE SAVABLE SHARDS 3
         TOP tb_pocket
         RTL ${POCKET_STACK}
-        DEFS FILE_ROM="${FILE_ROM}" FILETEST_ROM="${FILETEST_ROM}"
+        DEFS FILETEST_ROM="${FILETEST_ROM}"
             ARGV_ROM="${ARGV_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
             SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
             SAVRETRY_ROM="${SAVRETRY_ROM}"
-        DEPENDS file_roms filetest_roms argv_roms sleepfile_roms savgrow_roms
+        DEPENDS filetest_roms argv_roms sleepfile_roms savgrow_roms
         TIMEOUT 1500)
 endif()
 
-# Every static and global of the firmware's units is in a row of its unit's
-# savestate table, and every table that saves state is in the Pocket's
-# driver list. src/host/fpga/sw.cmake writes sw_units_pocket.json.
+# Every static and global of the Pocket's own units, its firmware glue's
+# and the FPGA glue's, is in a row of its unit's savestate table, and every
+# table of theirs that saves state is in the Pocket's driver list, which
+# core/sys/sst.c holds, so a savestate leaves nothing out. The core's units
+# are the emu tree's sst_inventory's. src/host/fpga/sw.cmake writes
+# sw_units_pocket.json.
 if(RP6502_SOFT_CPU)
     add_test(NAME sst_inventory_pocket
         COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tests/sst_inventory.py
             ${CMAKE_BINARY_DIR}/sw_units_pocket.json ${RP6502_SRC} sw_units/)
     set_tests_properties(sst_inventory_pocket PROPERTIES
-        LABELS "gate;host.pocket")
+        LABELS "gate;host.pocket"
+        ENVIRONMENT "SST_UNITS=host/pocket/,host/fpga/,core/sys/sst.c")
 endif()
 
 add_test(NAME rbf_r
