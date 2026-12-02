@@ -30,11 +30,14 @@ so a tool that stops reading stops the reads of the ring, as one that
 stops clocking the Pocket's link does, rather than filling the pipes of ssh
 first, and a paced console lets it go after a second. The tool's words of
 the block are written only while the block is whole: until the RP6502
-core has run, the DDR3 there may be another core's. A reset loads the
-core again through Main's /dev/MiSTer_cmd, the .rbf or .mgl named on the
-command line, or else the one Main wrote to /tmp/STARTPATH, which it does
-with MiSTer.ini's log_file_entry=1. The DDR3 keeps the block through it,
-so a tool that asked for pacing captures the start.
+core has run, the DDR3 there may be another core's. No status line goes
+while it is not, so a tool finds no debug console; a release firmware
+clears the block's id at its start, so one an earlier boot left is not
+taken for the console. A reset loads the core again through Main's
+/dev/MiSTer_cmd, the .rbf or .mgl named on the command line, or else the
+one Main wrote to /tmp/STARTPATH, which it does with MiSTer.ini's
+log_file_entry=1. The DDR3 keeps the block through it, so a tool that
+asked for pacing captures the start.
 
     python3 dcon_remote.py BASE MAX [CORE]
 

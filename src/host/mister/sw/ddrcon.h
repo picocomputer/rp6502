@@ -11,23 +11,17 @@
  * through /dev/mem: src/core/dcon.py's mister transport runs
  * src/core/dcon_remote.py there over ssh. The DDR3 is kept through the
  * OSD's reset and a reload of the core, so a tool that asks for pacing and
- * then reloads the core captures the start from its first byte. Without
- * RP6502_CONSOLE_DEBUG none of it is built and DDRCON_MISTER_DRIVER is an
- * empty row. */
+ * then reloads the core captures the start from its first byte.
+ *
+ * It keeps a block a firmware with a debug console left there, too, so a
+ * firmware without one, a release, clears the block's id at its start: a
+ * tool then finds no debug console, rather than a block nobody runs. */
 
 #ifndef _HOST_MISTER_SW_DDRCON_H_
 #define _HOST_MISTER_SW_DDRCON_H_
 
-#if RP6502_CONSOLE_DEBUG
-
 void ddrcon_init(void);
 
 #define DDRCON_MISTER_DRIVER DRIVER(INIT(ddrcon_init))
-
-#else
-
-#define DDRCON_MISTER_DRIVER DRIVER()
-
-#endif
 
 #endif /* _HOST_MISTER_SW_DDRCON_H_ */

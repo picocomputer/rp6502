@@ -223,7 +223,9 @@ over ssh; `SSHPASS` set has `sshpass -e` give the password.
 
 A firmware configured with `-DRP6502_CONSOLE_DEBUG=ON` (a release has
 none) also puts the console in the DDR3's debug block, where Linux
-reaches it through `/dev/mem`. The bitstream is the same either way.
+reaches it through `/dev/mem`. The bitstream is the same either way. A
+release clears the block's id at its start, so the tools find no debug
+console rather than a block an earlier boot left.
 Bench firmware comes from such a tree, never from the tests'
 `mister_dcon`, whose version is a fixed 0.0. `src/core/dcon.py -d
 mister:HOST` runs `src/core/dcon_remote.py` on the MiSTer over ssh:

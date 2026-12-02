@@ -198,6 +198,10 @@ proc rp6502_dcon_word {addr value} {
             self.close()
             raise
 
+    # No status at open: find has found the block, so the probe could not
+    # read it.
+    ABSENT = "the block cannot be read"
+
     def find(self):
         """Searches the RAM for the block's id."""
         text = self.ocd.command("rp6502_dcon_find %d %d %d %d %d" % (
@@ -503,6 +507,8 @@ class StreamTransport:
     data), pump(), busy(), close(), sinks and enc, as Link has."""
 
     serial = None
+    # No status line at open: nothing at the far end has a block.
+    ABSENT = "no debug console: its firmware has none"
 
     def __init__(self):
         self.link = None
@@ -805,6 +811,11 @@ class MisterTransport(StreamTransport):
         self.got_said = 0
         self.got_at = 0.0
 
+    # dcon_remote.py sends no status line while the DDR3 has no whole
+    # block: a release clears its id at its start.
+    ABSENT = ("no debug console: the firmware running has none, or the core "
+              "has not run since the MiSTer started")
+
     def __str__(self):
         return f"mister:{self.host}" if self.host else "mister"
 
@@ -899,7 +910,7 @@ class Device:
                 self.status = got[2]
                 return got[2]
             time.sleep(0.01)
-        raise RuntimeError(f"{self.transport}: the block cannot be read")
+        raise RuntimeError(f"{self.transport}: {self.transport.ABSENT}")
 
     def say(self, text):
         if self.notice:
