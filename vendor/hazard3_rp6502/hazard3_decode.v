@@ -349,6 +349,63 @@ reg                  raw_sleep_unblock;
 reg                  raw_fence_i;
 reg                  raw_fence_d;
 
+// rp6502: decode by major opcode, each group checking its own funct fields,
+// in place of upstream's casez over every instruction. Quartus builds that
+// casez as a priority chain, and d_invalid_32bit, its default, came at the
+// end of it, on the path through the load-use stall to the bus. Every output
+// is upstream's for every instruction, for the extensions decoded here.
+generate
+if (|EXTENSION_E || |EXTENSION_ZBA || |EXTENSION_ZBB || |EXTENSION_ZBC ||
+	|EXTENSION_ZBKB || |EXTENSION_ZBKX || |EXTENSION_ZBS || |EXTENSION_ZILSD ||
+	|EXTENSION_XH3BEXTM || |EXTENSION_XH3POWER) begin: rp6502_decode_ext
+	initial $fatal("%m: rp6502 decode has no E, Zb*, Zilsd, Xh3bextm or Xh3power");
+end
+endgenerate
+
+wire [4:0] d_opc     = d_instr[6:2];
+wire [2:0] d_f3      = d_instr[14:12];
+wire       d_f7_0    = d_instr[31:25] == 7'b0000000;
+wire       d_f7_20   = d_instr[31:25] == 7'b0100000;
+wire       d_f7_01   = d_instr[31:25] == 7'b0000001;
+wire       d_no_regs = ~|{d_instr[19:15], d_instr[11:7]};
+wire       d_jump_invalid = DEBUG_SUPPORT && debug_mode;
+
+// The ALU op of OP and OP-IMM by funct3; funct7 picks SRA over SRL.
+reg [W_ALUOP-1:0] d_aluop_f3;
+always @ (*) begin
+	case (d_f3)
+	3'b000:  d_aluop_f3 = ALUOP_ADD;
+	3'b001:  d_aluop_f3 = ALUOP_SLL;
+	3'b010:  d_aluop_f3 = ALUOP_LT;
+	3'b011:  d_aluop_f3 = ALUOP_LTU;
+	3'b100:  d_aluop_f3 = ALUOP_XOR;
+	3'b101:  d_aluop_f3 = d_instr[30] ? ALUOP_SRA : ALUOP_SRL;
+	3'b110:  d_aluop_f3 = ALUOP_OR;
+	default: d_aluop_f3 = ALUOP_AND;
+	endcase
+end
+
+// The AMOs by funct5: which are valid, and their ALU op. LR.W needs rs2 = 0.
+reg               d_amo_ok;
+reg [W_ALUOP-1:0] d_amo_aluop;
+always @ (*) begin
+	d_amo_ok = 1'b1;
+	case (d_instr[31:27])
+	5'b00010: begin d_amo_aluop = ALUOP_ADD; d_amo_ok = ~|d_instr[24:20]; end // LR.W
+	5'b00011: d_amo_aluop = ALUOP_ADD;  // SC.W
+	5'b00001: d_amo_aluop = ALUOP_RS2;  // AMOSWAP.W
+	5'b00000: d_amo_aluop = ALUOP_ADD;
+	5'b00100: d_amo_aluop = ALUOP_XOR;
+	5'b01100: d_amo_aluop = ALUOP_AND;
+	5'b01000: d_amo_aluop = ALUOP_OR;
+	5'b10000: d_amo_aluop = ALUOP_MIN;
+	5'b10100: d_amo_aluop = ALUOP_MAX;
+	5'b11000: d_amo_aluop = ALUOP_MINU;
+	5'b11100: d_amo_aluop = ALUOP_MAXU;
+	default:  begin d_amo_aluop = ALUOP_ADD; d_amo_ok = 1'b0; end
+	endcase
+end
+
 always @ (*) begin
 	// Assign some defaults
 	raw_rs1 = d_instr[19:15];
@@ -377,158 +434,110 @@ always @ (*) begin
 	d_funct3_32b = fd_cir[14:12];
 	d_funct7_32b = fd_cir[31:25];
 
-	d_invalid_32bit = 1'b0;
+	// Anything not matched below is invalid, with the defaults above.
+	d_invalid_32bit = 1'b1;
 
-	casez (d_instr)
-	`RVOPC_BEQ:       begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_rd = X0; raw_aluop = ALUOP_SUB; raw_branchcond = BCOND_ZERO;  end
-	`RVOPC_BNE:       begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_rd = X0; raw_aluop = ALUOP_SUB; raw_branchcond = BCOND_NZERO; end
-	`RVOPC_BLT:       begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_rd = X0; raw_aluop = ALUOP_LT;  raw_branchcond = BCOND_NZERO; end
-	`RVOPC_BGE:       begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_rd = X0; raw_aluop = ALUOP_LT;  raw_branchcond = BCOND_ZERO;  end
-	`RVOPC_BLTU:      begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_rd = X0; raw_aluop = ALUOP_LTU; raw_branchcond = BCOND_NZERO; end
-	`RVOPC_BGEU:      begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_rd = X0; raw_aluop = ALUOP_LTU; raw_branchcond = BCOND_ZERO;  end
-	`RVOPC_JALR:      begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_branchcond = BCOND_ALWAYS; raw_addr_is_regoffs = 1'b1;
-	                        raw_rs2 = X0; raw_aluop = ALUOP_ADD; raw_alusrc_a = ALUSRCA_PC; raw_alusrc_b = ALUSRCB_IMM; raw_imm = fd_cir_is_32bit ? 32'd4 : 32'd2; end
-	`RVOPC_JAL:       begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_branchcond = BCOND_ALWAYS; raw_rs1 = X0;
-	                        raw_rs2 = X0; raw_aluop = ALUOP_ADD; raw_alusrc_a = ALUSRCA_PC; raw_alusrc_b = ALUSRCB_IMM; raw_imm = fd_cir_is_32bit ? 32'd4 : 32'd2; end
-	`RVOPC_LUI:       begin raw_aluop = ALUOP_RS2; raw_imm = d_imm_u; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; raw_rs1 = X0; end
-	`RVOPC_AUIPC:     begin d_invalid_32bit = DEBUG_SUPPORT && debug_mode; raw_aluop = ALUOP_ADD; raw_imm = d_imm_u; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; raw_alusrc_a = ALUSRCA_PC;  raw_rs1 = X0; end
-	`RVOPC_ADDI:      begin raw_aluop = ALUOP_ADD; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_SLLI:      begin raw_aluop = ALUOP_SLL; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_SLTI:      begin raw_aluop = ALUOP_LT;  raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_SLTIU:     begin raw_aluop = ALUOP_LTU; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_XORI:      begin raw_aluop = ALUOP_XOR; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_SRLI:      begin raw_aluop = ALUOP_SRL; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_SRAI:      begin raw_aluop = ALUOP_SRA; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_ORI:       begin raw_aluop = ALUOP_OR;  raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_ANDI:      begin raw_aluop = ALUOP_AND; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; end
-	`RVOPC_ADD:       begin raw_aluop = ALUOP_ADD; end
-	`RVOPC_SUB:       begin raw_aluop = ALUOP_SUB; end
-	`RVOPC_SLL:       begin raw_aluop = ALUOP_SLL; end
-	`RVOPC_SLTU:      begin raw_aluop = ALUOP_LTU; end
-	`RVOPC_XOR:       begin raw_aluop = ALUOP_XOR; end
-	`RVOPC_SRL:       begin raw_aluop = ALUOP_SRL; end
-	`RVOPC_SRA:       begin raw_aluop = ALUOP_SRA; end
-	`RVOPC_OR:        begin raw_aluop = ALUOP_OR;  end
-	`RVOPC_AND:       begin raw_aluop = ALUOP_AND; end
-	`RVOPC_LB:        begin raw_addr_is_regoffs = 1'b1; raw_rs2 = X0; raw_memop = MEMOP_LB;  end
-	`RVOPC_LH:        begin raw_addr_is_regoffs = 1'b1; raw_rs2 = X0; raw_memop = MEMOP_LH;  end
-	`RVOPC_LW:        begin raw_addr_is_regoffs = 1'b1; raw_rs2 = X0; raw_memop = MEMOP_LW;  end
-	`RVOPC_LBU:       begin raw_addr_is_regoffs = 1'b1; raw_rs2 = X0; raw_memop = MEMOP_LBU; end
-	`RVOPC_LHU:       begin raw_addr_is_regoffs = 1'b1; raw_rs2 = X0; raw_memop = MEMOP_LHU; end
-	`RVOPC_SB:        begin raw_addr_is_regoffs = 1'b1; raw_aluop = ALUOP_RS2; raw_memop = MEMOP_SB;  raw_rd = X0; end
-	`RVOPC_SH:        begin raw_addr_is_regoffs = 1'b1; raw_aluop = ALUOP_RS2; raw_memop = MEMOP_SH;  raw_rd = X0; end
-	`RVOPC_SW:        begin raw_addr_is_regoffs = 1'b1; raw_aluop = ALUOP_RS2; raw_memop = MEMOP_SW;  raw_rd = X0; end
-
-	`RVOPC_SLT:       begin
-		raw_aluop = ALUOP_LT;
-		if (|EXTENSION_XH3POWER && ~|raw_rd && ~|raw_rs1) begin
-			if (raw_rs2 == 5'h00) begin
-				// h3.block (power management hint)
-				d_invalid_32bit = trap_wfi;
-				raw_sleep_block = !trap_wfi;
-			end else if (raw_rs2 == 5'h01) begin
-				// h3.unblock (power management hint)
-				d_invalid_32bit = trap_wfi;
-				raw_sleep_unblock = !trap_wfi;
+	if (&d_instr[1:0]) case (d_opc)
+	5'b11000: if (d_f3[2:1] != 2'b01) begin // BEQ BNE BLT BGE BLTU BGEU
+		d_invalid_32bit = d_jump_invalid;
+		raw_rd = X0;
+		raw_aluop = !d_f3[2] ? ALUOP_SUB : d_f3[1] ? ALUOP_LTU : ALUOP_LT;
+		raw_branchcond = d_f3[2] ^ d_f3[0] ? BCOND_NZERO : BCOND_ZERO;
+	end
+	5'b11001: if (d_f3 == 3'b000) begin // JALR
+		d_invalid_32bit = d_jump_invalid;
+		raw_branchcond = BCOND_ALWAYS; raw_addr_is_regoffs = 1'b1;
+		raw_rs2 = X0; raw_aluop = ALUOP_ADD; raw_alusrc_a = ALUSRCA_PC; raw_alusrc_b = ALUSRCB_IMM; raw_imm = fd_cir_is_32bit ? 32'd4 : 32'd2;
+	end
+	5'b11011: begin // JAL
+		d_invalid_32bit = d_jump_invalid;
+		raw_branchcond = BCOND_ALWAYS; raw_rs1 = X0;
+		raw_rs2 = X0; raw_aluop = ALUOP_ADD; raw_alusrc_a = ALUSRCA_PC; raw_alusrc_b = ALUSRCB_IMM; raw_imm = fd_cir_is_32bit ? 32'd4 : 32'd2;
+	end
+	5'b01101: begin // LUI
+		d_invalid_32bit = 1'b0;
+		raw_aluop = ALUOP_RS2; raw_imm = d_imm_u; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; raw_rs1 = X0;
+	end
+	5'b00101: begin // AUIPC
+		d_invalid_32bit = d_jump_invalid;
+		raw_aluop = ALUOP_ADD; raw_imm = d_imm_u; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0; raw_alusrc_a = ALUSRCA_PC; raw_rs1 = X0;
+	end
+	5'b00100: if (d_f3 == 3'b001 ? d_f7_0 : d_f3 == 3'b101 ? d_f7_0 || d_f7_20 : 1'b1) begin // OP-IMM
+		d_invalid_32bit = 1'b0;
+		raw_aluop = d_aluop_f3; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; raw_rs2 = X0;
+	end
+	5'b01100: begin // OP
+		if (d_f7_0) begin
+			d_invalid_32bit = 1'b0;
+			raw_aluop = d_aluop_f3;
+		end else if (d_f7_20 && (d_f3 == 3'b000 || d_f3 == 3'b101)) begin
+			d_invalid_32bit = 1'b0;
+			raw_aluop = d_f3[2] ? ALUOP_SRA : ALUOP_SUB;
+		end else if (d_f7_01 && |EXTENSION_M) begin
+			d_invalid_32bit = 1'b0;
+			raw_aluop = ALUOP_MULDIV; raw_mulop = d_f3;
+		end
+	end
+	5'b00000: if (d_f3 != 3'b011 && d_f3 != 3'b110 && d_f3 != 3'b111) begin // Loads
+		d_invalid_32bit = 1'b0;
+		raw_addr_is_regoffs = 1'b1; raw_rs2 = X0;
+		case (d_f3)
+		3'b000:  raw_memop = MEMOP_LB;
+		3'b001:  raw_memop = MEMOP_LH;
+		3'b010:  raw_memop = MEMOP_LW;
+		3'b100:  raw_memop = MEMOP_LBU;
+		default: raw_memop = MEMOP_LHU;
+		endcase
+	end
+	5'b01000: if (!d_f3[2] && d_f3[1:0] != 2'b11) begin // Stores
+		d_invalid_32bit = 1'b0;
+		raw_addr_is_regoffs = 1'b1; raw_aluop = ALUOP_RS2; raw_rd = X0;
+		raw_memop = d_f3[1] ? MEMOP_SW : d_f3[0] ? MEMOP_SH : MEMOP_SB;
+	end
+	5'b01011: if (|EXTENSION_A && d_f3 == 3'b010 && d_amo_ok) begin // Atomics
+		d_invalid_32bit = 1'b0;
+		raw_addr_is_regoffs = 1'b1;
+		if (d_instr[31:27] == 5'b00010) begin
+			raw_memop = MEMOP_LR_W; raw_rs2 = X0;
+		end else if (d_instr[31:27] == 5'b00011) begin
+			raw_memop = MEMOP_SC_W; raw_aluop = ALUOP_RS2;
+		end else begin
+			raw_memop = MEMOP_AMO; raw_aluop = d_amo_aluop;
+		end
+	end
+	5'b00011: begin // FENCE, FENCE.I
+		if (d_f3 == 3'b000 && d_no_regs) begin
+			d_invalid_32bit = 1'b0;
+			raw_rs2 = X0; raw_fence_d = 1'b1; // Note rs1/rd are zero in instruction
+		end else if (|EXTENSION_ZIFENCEI && d_instr[31:7] == 25'h20) begin
+			d_invalid_32bit = 1'b0;
+			raw_except = debug_mode ? EXCEPT_NONE : EXCEPT_REFETCH; raw_fence_i = 1'b1;
+		end
+	end
+	5'b11100: if (HAVE_CSR) begin
+		if (d_f3[1:0] != 2'b00) begin // CSRRW CSRRS CSRRC CSRRWI CSRRSI CSRRCI
+			d_invalid_32bit = 1'b0;
+			raw_rs2 = X0; raw_imm = d_imm_i;
+			raw_csr_wen = d_f3[1:0] == 2'b01 ? 1'b1 : |raw_rs1;
+			raw_csr_ren = d_f3[1:0] == 2'b01 ? |raw_rd : 1'b1;
+			raw_csr_wtype = d_f3[1:0] == 2'b01 ? CSR_WTYPE_W :
+			                d_f3[1:0] == 2'b10 ? CSR_WTYPE_S : CSR_WTYPE_C;
+			raw_csr_w_imm = d_f3[2];
+		end else if (d_f3 == 3'b000 && d_no_regs) begin
+			case (d_instr[31:20])
+			12'h000: begin d_invalid_32bit = 1'b0; raw_except = m_mode || !U_MODE ? EXCEPT_ECALL_M : EXCEPT_ECALL_U; end // ECALL
+			12'h001: begin d_invalid_32bit = 1'b0; raw_except = EXCEPT_EBREAK; end // EBREAK
+			12'h302: if (m_mode)    begin d_invalid_32bit = 1'b0; raw_except = EXCEPT_MRET; end // MRET
+			12'h105: if (!trap_wfi) begin d_invalid_32bit = 1'b0; raw_sleep_wfi = 1'b1; end // WFI
+			default: ;
+			endcase
+			if (!d_invalid_32bit) begin
+				raw_rs2 = X0; raw_rs1 = X0; raw_rd = X0;
 			end
 		end
 	end
-
-	`RVOPC_MUL:       if (EXTENSION_M) begin raw_aluop = ALUOP_MULDIV; raw_mulop = M_OP_MUL;    end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_MULH:      if (EXTENSION_M) begin raw_aluop = ALUOP_MULDIV; raw_mulop = M_OP_MULH;   end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_MULHSU:    if (EXTENSION_M) begin raw_aluop = ALUOP_MULDIV; raw_mulop = M_OP_MULHSU; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_MULHU:     if (EXTENSION_M) begin raw_aluop = ALUOP_MULDIV; raw_mulop = M_OP_MULHU;  end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_DIV:       if (EXTENSION_M) begin raw_aluop = ALUOP_MULDIV; raw_mulop = M_OP_DIV;    end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_DIVU:      if (EXTENSION_M) begin raw_aluop = ALUOP_MULDIV; raw_mulop = M_OP_DIVU;   end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_REM:       if (EXTENSION_M) begin raw_aluop = ALUOP_MULDIV; raw_mulop = M_OP_REM;    end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_REMU:      if (EXTENSION_M) begin raw_aluop = ALUOP_MULDIV; raw_mulop = M_OP_REMU;   end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_LR_W:      if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_LR_W; raw_rs2 = X0;           end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_SC_W:      if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_SC_W; raw_aluop = ALUOP_RS2;  end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOSWAP_W: if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_RS2;  end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOADD_W:  if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_ADD;  end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOXOR_W:  if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_XOR;  end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOAND_W:  if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_AND;  end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOOR_W:   if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_OR;   end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOMIN_W:  if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_MIN;  end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOMAX_W:  if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_MAX;  end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOMINU_W: if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_MINU; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_AMOMAXU_W: if (EXTENSION_A) begin raw_addr_is_regoffs = 1'b1; raw_memop = MEMOP_AMO;  raw_aluop = ALUOP_MAXU; end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_LD:        if (EXTENSION_ZILSD) begin raw_addr_is_regoffs = 1'b1; raw_rs2 = X0; raw_memop = MEMOP_LW; raw_rd  = {d_instr[11: 8], d_lspair_reg_sel};                        end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_SD:        if (EXTENSION_ZILSD) begin raw_addr_is_regoffs = 1'b1; raw_rd  = X0; raw_memop = MEMOP_SW; raw_rs2 = {d_instr[24:21], d_lspair_reg_sel}; raw_aluop = ALUOP_RS2; end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_SH1ADD:    if (EXTENSION_ZBA)  begin raw_aluop = ALUOP_SHXADD;                                                              end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_SH2ADD:    if (EXTENSION_ZBA)  begin raw_aluop = ALUOP_SHXADD;                                                              end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_SH3ADD:    if (EXTENSION_ZBA)  begin raw_aluop = ALUOP_SHXADD;                                                              end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_ANDN:      if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_ANDN;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CLZ:       if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_CLZ;    raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CPOP:      if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_CPOP;   raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CTZ:       if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_CTZ;    raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_MAX:       if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_MAX;                                                                 end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_MAXU:      if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_MAXU;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_MIN:       if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_MIN;                                                                 end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_MINU:      if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_MINU;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_ORC_B:     if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_ORC_B;  raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_ORN:       if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_ORN;                                                                 end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_REV8:      if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_REV8;   raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_ROL:       if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_ROL;                                                                 end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_ROR:       if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_ROR;                                                                 end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_RORI:      if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_ROR;    raw_rs2 = X0; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_SEXT_B:    if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_SEXT_B; raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_SEXT_H:    if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_SEXT_H; raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_XNOR:      if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_XNOR;                                                                end else begin d_invalid_32bit = 1'b1; end
-	// Note: ZEXT_H is a subset of PACK from Zbkb. This is fine as long
-	// as this case appears first, since Zbkb implies Zbb on Hazard3.
-	`RVOPC_ZEXT_H:    if (EXTENSION_ZBB)  begin raw_aluop = ALUOP_ZEXT_H; raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_CLMUL:     if (EXTENSION_ZBC)  begin raw_aluop = ALUOP_CLMUL;                                                               end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CLMULH:    if (EXTENSION_ZBC)  begin raw_aluop = ALUOP_CLMUL;                                                               end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CLMULR:    if (EXTENSION_ZBC)  begin raw_aluop = ALUOP_CLMUL;                                                               end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_BCLR:      if (EXTENSION_ZBS)  begin raw_aluop = ALUOP_BCLR;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_BCLRI:     if (EXTENSION_ZBS)  begin raw_aluop = ALUOP_BCLR;   raw_rs2 = X0; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_BEXT:      if (EXTENSION_ZBS)  begin raw_aluop = ALUOP_BEXT;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_BEXTI:     if (EXTENSION_ZBS)  begin raw_aluop = ALUOP_BEXT;   raw_rs2 = X0; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_BINV:      if (EXTENSION_ZBS)  begin raw_aluop = ALUOP_BINV;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_BINVI:     if (EXTENSION_ZBS)  begin raw_aluop = ALUOP_BINV;   raw_rs2 = X0; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_BSET:      if (EXTENSION_ZBS)  begin raw_aluop = ALUOP_BSET;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_BSETI:     if (EXTENSION_ZBS)  begin raw_aluop = ALUOP_BSET;   raw_rs2 = X0; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_PACK:      if (EXTENSION_ZBKB) begin raw_aluop = ALUOP_PACK;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_PACKH:     if (EXTENSION_ZBKB) begin raw_aluop = ALUOP_PACKH;                                                               end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_BREV8:     if (EXTENSION_ZBKB) begin raw_aluop = ALUOP_BREV8;  raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_UNZIP:     if (EXTENSION_ZBKB) begin raw_aluop = ALUOP_UNZIP;  raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_ZIP:       if (EXTENSION_ZBKB) begin raw_aluop = ALUOP_ZIP;    raw_rs2 = X0;                                                end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_XPERM8:    if (EXTENSION_ZBKX) begin raw_aluop = ALUOP_XPERM;                                                               end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_XPERM4:    if (EXTENSION_ZBKX) begin raw_aluop = ALUOP_XPERM;                                                               end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_H3_BEXTM:  if (EXTENSION_XH3BEXTM) begin
-	                                           raw_aluop = ALUOP_BEXTM;                                                                end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_H3_BEXTMI: if (EXTENSION_XH3BEXTM) begin
-	                                           raw_aluop = ALUOP_BEXTM;   raw_rs2 = X0; raw_imm = d_imm_i; raw_alusrc_b = ALUSRCB_IMM; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CSRRW:     if (HAVE_CSR)              begin raw_rs2 = X0; raw_imm = d_imm_i; raw_csr_wen = 1'b1  ;   raw_csr_ren = |raw_rd; raw_csr_wtype = CSR_WTYPE_W;                       end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CSRRS:     if (HAVE_CSR)              begin raw_rs2 = X0; raw_imm = d_imm_i; raw_csr_wen = |raw_rs1; raw_csr_ren = 1'b1 ;   raw_csr_wtype = CSR_WTYPE_S;                       end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CSRRC:     if (HAVE_CSR)              begin raw_rs2 = X0; raw_imm = d_imm_i; raw_csr_wen = |raw_rs1; raw_csr_ren = 1'b1 ;   raw_csr_wtype = CSR_WTYPE_C;                       end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CSRRWI:    if (HAVE_CSR)              begin raw_rs2 = X0; raw_imm = d_imm_i; raw_csr_wen = 1'b1  ;   raw_csr_ren = |raw_rd; raw_csr_wtype = CSR_WTYPE_W; raw_csr_w_imm = 1'b1; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CSRRSI:    if (HAVE_CSR)              begin raw_rs2 = X0; raw_imm = d_imm_i; raw_csr_wen = |raw_rs1; raw_csr_ren = 1'b1 ;   raw_csr_wtype = CSR_WTYPE_S; raw_csr_w_imm = 1'b1; end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_CSRRCI:    if (HAVE_CSR)              begin raw_rs2 = X0; raw_imm = d_imm_i; raw_csr_wen = |raw_rs1; raw_csr_ren = 1'b1 ;   raw_csr_wtype = CSR_WTYPE_C; raw_csr_w_imm = 1'b1; end else begin d_invalid_32bit = 1'b1; end
-
-	`RVOPC_FENCE:     begin raw_rs2 = X0; raw_fence_d = 1'b1; end  // Note rs1/rd are zero in instruction
-	`RVOPC_FENCE_I:   if (EXTENSION_ZIFENCEI)    begin raw_except = debug_mode ? EXCEPT_NONE : EXCEPT_REFETCH; raw_fence_i = 1'b1;                                          end else begin d_invalid_32bit = 1'b1; end // note rs1/rs2/rd are zero in instruction
-	`RVOPC_ECALL:     if (HAVE_CSR)              begin raw_except = m_mode || !U_MODE ? EXCEPT_ECALL_M : EXCEPT_ECALL_U;  raw_rs2 = X0; raw_rs1 = X0; raw_rd = X0;          end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_EBREAK:    if (HAVE_CSR)              begin raw_except = EXCEPT_EBREAK; raw_rs2 = X0; raw_rs1 = X0; raw_rd = X0;                                                 end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_MRET:      if (HAVE_CSR && m_mode)    begin raw_except = EXCEPT_MRET;   raw_rs2 = X0; raw_rs1 = X0; raw_rd = X0;                                                 end else begin d_invalid_32bit = 1'b1; end
-	`RVOPC_WFI:       if (HAVE_CSR && !trap_wfi) begin raw_sleep_wfi = 1'b1;       raw_rs2 = X0; raw_rs1 = X0; raw_rd = X0;                                                 end else begin d_invalid_32bit = 1'b1; end
-
-	default:          begin d_invalid_32bit = 1'b1; end
+	default: ;
 	endcase
-
-	if (|EXTENSION_E && (raw_rd[4] || raw_rs1[4] || raw_rs2[4])) begin
-		d_invalid_32bit = 1'b1;
-	end
 end
 
 // Then gate key signals based on CIR fullness, fetch faults etc. The split
