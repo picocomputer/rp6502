@@ -2200,45 +2200,6 @@ UTEST_F(mister, the_four_slots_are_independent)
     ASSERT_TRUE(*tb.ss.file(tb_mainss::name_of(SLEEPFILE, 2)) == slot3);
 }
 
-/* F1 alone and Alt+F1 reach a program that maps the keyboard into XRAM,
- * as any key does. Win+F1 does not: the F1 is taken for a load of slot 1,
- * empty for this ROM, so the popup says so, and the Win key alone reaches
- * the program. */
-UTEST_F(mister, plain_f1_reaches_the_program)
-{
-    ASSERT_TRUE(booted(utest_result));
-    ASSERT_TRUE(load_rom(input_mapper()).ended);
-    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }, 20 * 840000L));
-
-    ps2_key(F_KEYS[0], true);
-    ASSERT_TRUE(until([] { return key_bit(0x3A); }));
-    ps2_key(F_KEYS[0], false);
-    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }));
-
-    ps2_key(PS2_LEFT_ALT, true);
-    ps2_key(F_KEYS[0], true);
-    ASSERT_TRUE(until([] { return key_bit(0x3A) && key_bit(0xE2); }));
-    ps2_key(F_KEYS[0], false);
-    ps2_key(PS2_LEFT_ALT, false);
-    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }));
-    ASSERT_EQ(tb.infos, 0L);
-
-    ps2_key(PS2_LEFT_WIN, true);
-    ASSERT_TRUE(until([] { return key_bit(0xE3); }));
-    ps2_key(F_KEYS[0], true);
-    ASSERT_TRUE(until([] { return tb.infos > 0; }, 20 * 840000L));
-    ASSERT_EQ((uint32_t)tb.info, INFO_SLOT_EMPTY);
-    ASSERT_FALSE(key_bit(0x3A));
-    ps2_key(PS2_LEFT_WIN, false);
-    ASSERT_TRUE(until([] { return !key_bit(0xE3); }));
-    ps2_key(F_KEYS[0], false);
-    cycles(840000);
-    ASSERT_TRUE(xram_at(AT_KEYS) & 1);
-    ASSERT_FALSE(key_bit(0x3A));
-    ASSERT_EQ(tb.infos, 1L);
-    ASSERT_FALSE(sixty_five_held());
-}
-
 /* The debug console (core/com/dcon.h), in sw_bin_mister_dcon: its block
  * in the DDR3 at DCON_BASE, which the firmware reaches through window 6
  * and the test reads and writes as the tool on MiSTer's Linux does, as

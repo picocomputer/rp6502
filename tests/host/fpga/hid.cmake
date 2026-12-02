@@ -3,7 +3,8 @@ include_guard(GLOBAL)
 # rp6502_fpga_hid_test(<name> SOURCES <file>... HOST <folder>)
 # Adds test_<name>: a host's input glue, its <file>s, into the real HID
 # drivers that every FPGA host builds, with tests/host/fpga/hid_host.c and
-# the machine.h of src/host/<folder>.
+# the machine.h of src/host/<folder>. The glue reaches its registers
+# through mmio.h's seam, tests/host/fpga/mmio_test.c's register file.
 # The host's drivers.h names osal/fat, so the test has FatFs as every FPGA
 # host's firmware has it, RP6502_OSAL_FAT_SAVE_DEFINITIONS.
 function(rp6502_fpga_hid_test name)
@@ -32,9 +33,10 @@ function(rp6502_fpga_hid_test name)
             ${RP6502_SRC}/core/sys/timer.c
             ${RP6502_GEN}/layout_db.c ${RP6502_GEN}/unicode_oem.c
             ${RP6502_ROOT}/tests/host/fpga/hid_host.c
+            ${RP6502_ROOT}/tests/host/fpga/mmio_test.c
         INCLUDES ${RP6502_SRC}/host/${H_HOST} ${RP6502_SRC} ${RP6502_GEN}
-            ${RP6502_VENDOR}
-        DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN
+            ${RP6502_VENDOR} ${RP6502_ROOT}/tests/host/fpga
+        DEFS PICO_PROGRAM_NAME="RP6502-FPGA" RP6502_LOCALE=EN RP6502_MMIO_TEST=1
             ${RP6502_OSAL_FAT_SAVE_DEFINITIONS})
     add_dependencies(test_${name} rp6502_gen_c)
 endfunction()

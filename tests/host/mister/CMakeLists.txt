@@ -4,7 +4,8 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     # has apf.c, with the MiSTer's machine.h.
     include(${RP6502_ROOT}/tests/host/fpga/hid.cmake)
     rp6502_fpga_hid_test(hps
-        SOURCES test_hps.c ${RP6502_SRC}/core/hid/ps2.c
+        SOURCES test_hps.c ${RP6502_SRC}/host/mister/sw/hps.c
+            ${RP6502_SRC}/core/hid/ps2.c
         HOST mister)
 
     # sw/sav.c on hps_io's SD slot as tb_mainsav.h's Main serves it, sw/ss.c

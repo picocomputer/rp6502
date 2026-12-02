@@ -187,8 +187,12 @@ void hps_refresh(void)
     hps_pads_stale = true;
 }
 
+/* Nothing is held, and nothing has been heard from any player. */
 void hps_init(void)
 {
+    memset(hps_keys, 0, sizeof hps_keys);
+    memset(hps_pads, 0, sizeof hps_pads);
+    hps_seen = 0;
     hps_keyboard_slot = (int8_t)hid_mount(&hps_keyboard_desc, NULL, NULL, NULL, 0, 0, 0);
     hps_mouse_slot = -1;
     hps_mouse_xy = PS2_MOUSE_XY;
