@@ -14,21 +14,21 @@
  * from the instruction's base register and immediate.
  */
 
-#include <stdint.h>
+#include "mmio.h"
 
-#define TRAP_CONSOLE (*(volatile uint32_t *)(uintptr_t)0xF0000000u)
+#include <stdint.h>
 
 static void trap_hex(uint32_t v)
 {
     static const char hex[] = "0123456789ABCDEF";
     for (int i = 28; i >= 0; i -= 4)
-        TRAP_CONSOLE = (uint8_t)hex[(v >> i) & 15];
-    TRAP_CONSOLE = '\n';
+        MMIO_CONSOLE = (uint8_t)hex[(v >> i) & 15];
+    MMIO_CONSOLE = '\n';
 }
 
 static void trap_spin(uint32_t cause, uint32_t epc, uint32_t addr)
 {
-    TRAP_CONSOLE = '!';
+    MMIO_CONSOLE = '!';
     trap_hex(cause);
     trap_hex(epc);
     trap_hex(addr);
@@ -41,10 +41,10 @@ void __assert_func(const char *file, int line, const char *func,
 {
     (void)func;
     (void)expr;
-    TRAP_CONSOLE = '!';
+    MMIO_CONSOLE = '!';
     for (const char *s = file; *s; s++)
-        TRAP_CONSOLE = (uint8_t)*s;
-    TRAP_CONSOLE = ':';
+        MMIO_CONSOLE = (uint8_t)*s;
+    MMIO_CONSOLE = ':';
     trap_hex((uint32_t)line);
     for (;;)
         ;
