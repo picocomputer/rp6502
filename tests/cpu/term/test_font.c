@@ -4,10 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-extern "C"
-{
 #include "core/sys/sys.h"
-}
 
 #include "utest.h"
 
