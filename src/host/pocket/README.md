@@ -321,8 +321,10 @@ first slot record. The ROM slot is not a deferload slot,
 and the host sends `0x008A` only for one, so a hot reload of the ROM is
 a request write, the image, its data table entry and a second `0x008F`,
 access all complete. When this `0x008F` arrives while the core is
-running, the new size is posted to the firmware, which stops the
-program and loads the new image.
+running, the new size is posted to the firmware with one more on its
+count of ROMs, and the firmware stops the program and loads the new
+image. The count is what tells it of an empty file, whose size of 0
+it refuses as at boot.
 
 ## The dock
 

@@ -44,14 +44,13 @@ set_multicycle_path -setup -from [get_ports {dram_dq[*]}] \
 # flops within a period of each other. The cut leaves set_net_delay in
 # force, and it bounds each bit's net from its register to the first flop
 # to 0.8 of the faster of the two clocks: the pointers of the bridge's and
-# the audio's queues in pocket_fifo, and pocket_bridge's count of slot
-# updates. The video's queue goes from clk_sys to clk_vid, which the PLL
-# makes at half clk_sys, so the analyzer times it as any path and it has
-# no synchronizer.
+# the audio's queues in pocket_fifo. The video's queue goes from clk_sys
+# to clk_vid, which the PLL makes at half clk_sys, so the analyzer times
+# it as any path and it has no synchronizer.
 set_net_delay -max -get_value_from_clock_period min_clock_period \
     -value_multiplier 0.8 \
     -from [get_registers {*|pocket_fifo:*|*wr_gray[*] \
-        *|pocket_fifo:*|*rd_gray[*] *|pocket_bridge:*|upd_g_74[*]}] \
+        *|pocket_fifo:*|*rd_gray[*]}] \
     -to [get_registers {*|sync:*|stage[0][*]}]
 
 # pocket_word passes a word whole: hold changes only on the clk_74a edge

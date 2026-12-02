@@ -442,7 +442,6 @@ pocket_core core (
     .bridge_rd            ( bridge_rd ),
     .bridge_wr_data       ( bridge_wr_data ),
     .dataslot_allcomplete ( dataslot_allcomplete ),
-    .dataslot_update      ( dataslot_update ),
     .dataslot_requestwrite    ( dataslot_requestwrite ),
     .dataslot_requestwrite_id ( dataslot_requestwrite_id ),
     .reset_n              ( reset_n ),

@@ -35,7 +35,6 @@ module pocket_bridge
     input logic [31:0] bridge_addr,
     input logic [31:0] bridge_wr_data,
     input logic dataslot_allcomplete,
-    input logic dataslot_update,
     input logic dataslot_requestwrite,
     input logic [15:0] dataslot_requestwrite_id,
     input logic reset_n,
@@ -56,6 +55,9 @@ module pocket_bridge
     output logic pocket_bridge_run,
     output logic pocket_bridge_slot_set,
     output logic [31:0] pocket_bridge_slot_len,
+    /* One more at each pocket_bridge_slot_set: the count of the ROMs
+     * posted, by which the firmware knows a new one has landed, an empty
+     * one too, whose size of 0 alone would say nothing. */
     output logic [7:0] pocket_bridge_upd_n,
     /* A new ROM is on its way: the host asked to write the ROM slot while
      * the machine runs, and has not finished. It stops the 6502 at once,
@@ -98,37 +100,6 @@ module pocket_bridge
                 && dataslot_requestwrite_id == 16'd0 && reset_n)
                 rom_t <= !rom_t;
         end
-
-    logic upd_t;
-    logic [7:0] upd_n, upd_g_74;
-    always_ff @(posedge clk_74a or negedge arst_n) begin
-        if (!arst_n) begin
-            upd_t <= 1'b0;
-            upd_n <= '0;
-            upd_g_74 <= '0;
-        end else if (dataslot_update) begin
-            upd_t <= !upd_t;
-            upd_n <= upd_n + 8'd1;
-            /* The Gray value is registered on clk_74a so that only one
-             * bit changes per increment at the synchroniser's input, and
-             * a sample taken during an increment holds either the old
-             * count or the new one. If the conversion were done on
-             * clk_sys, the synchroniser would sample the binary counter
-             * instead. */
-            upd_g_74 <= b2g(upd_n + 8'd1);
-        end
-    end
-
-    function automatic logic [7:0] b2g(input logic [7:0] b);
-        return b ^ (b >> 1);
-    endfunction
-    function automatic logic [7:0] g2b(input logic [7:0] g);
-        logic [7:0] b;
-        b[7] = g[7];
-        for (int i = 6; i >= 0; i--)
-            b[i] = b[i+1] ^ g[i];
-        return b;
-    endfunction
 
     logic [31:0] utz_74, utzm_74, utzs_74;
     logic [31:0] kb_74;
@@ -269,21 +240,16 @@ module pocket_bridge
     end
 
     logic settle_s, settle_q, rom_s, rom_q, reset_n_s;
-    logic [7:0] upd_g_s;
     sync settle_sync (.clk(clk_sys), .d(settle_t), .q(settle_s));
     sync rom_sync (.clk(clk_sys), .d(rom_t), .q(rom_s));
-    /* upd_g_74 is Gray-coded, so a sample holds the old count or the new
-     * one; pocket.sdc keeps its bits' skew under a period. */
-    sync #(.WIDTH(8)) upd_sync (.clk(clk_sys), .d(upd_g_74), .q(upd_g_s));
     sync reset_n_sync (.clk(clk_sys), .d(reset_n), .q(reset_n_s));
-    logic [7:0] upd_n_sys;
     logic settled;
     logic run_q;
     logic [3:0] post;
     initial begin
         settle_q = 1'b0;
         rom_q = 1'b0;
-        upd_n_sys = '0;
+        pocket_bridge_upd_n = '0;
         settled = 1'b0;
         pocket_bridge_run = 1'b0;
         run_q = 1'b0;
@@ -301,7 +267,6 @@ module pocket_bridge
             pocket_bridge_rom_coming <= 1'b1;
         else if (pocket_bridge_slot_set)
             pocket_bridge_rom_coming <= 1'b0;
-        upd_n_sys <= g2b(upd_g_s);
         run_q <= pocket_bridge_run;
         pocket_bridge_slot_set <= 1'b0;
         post <= {post[2:0], 1'b0};
@@ -312,8 +277,10 @@ module pocket_bridge
         if ((pocket_bridge_run && !run_q)
             || (settle_s != settle_q && pocket_bridge_run))
             post[0] <= 1'b1;
-        if (post[3])
+        if (post[3]) begin
             pocket_bridge_slot_set <= 1'b1;
+            pocket_bridge_upd_n <= pocket_bridge_upd_n + 8'd1;
+        end
         /* The machine leaves reset once the queue of writes is empty,
          * so the firmware and the other slots are in the SDRAM, or in
          * the one write the controller has in hand, before the soft CPU
@@ -324,8 +291,6 @@ module pocket_bridge
         else if (settled && sdram_ready && wf_empty)
             pocket_bridge_run <= 1'b1;
     end
-
-    always_comb pocket_bridge_upd_n = upd_n_sys;
 
     /* The levels the host and the pads set on clk_74a cross as one word,
      * so each lands whole, and rtc_valid with the epoch it marks. */

@@ -247,32 +247,28 @@ UTEST(pocket, a_reset_and_a_bridge_reload_boot_clean)
     ASSERT_TRUE(rom_holds(fw, FW_CODE));
 }
 
-/* An empty card file in the ROM slot is a ROM of 0 bytes, which the
- * loader refuses on the console as it refuses an empty .rp6502 on every
- * machine, and the 6502 never runs. The machine boots with it: a reload of
- * an empty file into a running machine posts a size of 0, which the
- * firmware does not take as a load. */
+/* An empty card file picked for the ROM slot from the menu is a ROM of 0
+ * bytes, which the loader refuses on the console as it refuses an empty
+ * .rp6502 on every machine, and the 6502 never runs. Its size of 0 alone
+ * would say nothing to the running firmware: the bridge's count of the ROMs
+ * it has posted is what tells it one came. */
 UTEST(pocket, an_empty_rom_is_refused)
 {
     static const char refusal[] = "?ROM data invalid";
-    ASSERT_TRUE(boot_held({}));
-    release_reset();
+    hot_load({});
 
-    bool ran = false, said = false;
-    for (int frame = 0; frame < 60 && !said; frame++)
+    bool ran = false;
+    for (long n = 0; n < 20 * 840000L
+                     && tb.rv.find(refusal) == std::string::npos;)
     {
-        for (long n = 0; n < 840000L;)
-        {
-            long sys_before = tb.sys;
-            step();
-            if (tb.sys == sys_before)
-                continue;
-            n++;
-            ran |= (bool)MEM(resb);
-        }
-        said = screen().find(refusal) != std::string::npos;
+        long sys_before = tb.sys;
+        step();
+        if (tb.sys == sys_before)
+            continue;
+        n++;
+        ran |= (bool)MEM(resb);
     }
-    ASSERT_TRUE(said);
+    ASSERT_NE(tb.rv.find(refusal), std::string::npos);
     ASSERT_FALSE(ran);
 }
 
