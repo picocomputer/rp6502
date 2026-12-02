@@ -233,29 +233,49 @@ UTEST(keymap, caps_lock_shifts_only_the_keys_it_affects)
     ASSERT_STREQ(typed(), "Aa1!'");
 }
 
-/* NumLock starts on, where the keypad types digits; off, the digits are
- * the navigation keys they share. */
-UTEST(keymap, num_lock_picks_digits_or_navigation_on_the_keypad)
-{
-    start("US");
-    tap(0, HID_KEY_KEYPAD_1);
-    tap(0, HID_KEY_KEYPAD_8);
-    tap(0, HID_KEY_KEYPAD_0);
-    ASSERT_STREQ(typed(), "180");
-    tap(0, HID_KEY_NUM_LOCK);
-    tap(0, HID_KEY_KEYPAD_1);
-    tap(0, HID_KEY_KEYPAD_8);
-    tap(0, HID_KEY_KEYPAD_0);
-    ASSERT_STREQ(typed(), "\33[F\33[A\33[2~");
-}
+/* What a key typed, ASSERT_TYPES pressing it with its modifiers already
+ * down and letting it go: every byte, NULs and all. */
+#define ASSERT_TYPES(mod, usage, want)                       \
+    do                                                       \
+    {                                                        \
+        char typed_[TYPED_QUEUE_SIZE];                       \
+        keys(mod, 0);                                        \
+        keys(mod, usage);                                    \
+        keys(mod, 0);                                        \
+        size_t n_ = typed_read(typed_, sizeof typed_);       \
+        ASSERT_EQ(n_, sizeof(want) - 1);                     \
+        ASSERT_EQ(memcmp(typed_, want, n_), 0);              \
+    } while (0)
 
-/* Shift over the keypad with NumLock on is NumLock off, with the Shift
- * used up. */
-UTEST(keymap, shift_over_the_keypad_navigates)
+/* NumLock starts on, where the keypad types the layout's digits, and
+ * Shift over it navigates with the Shift used up; off, the digits are the
+ * navigation keys they share. A keypad key's character is typed whatever
+ * Ctrl or Alt says. */
+UTEST(keymap, the_keypad_follows_num_lock)
 {
     start("US");
-    tap(LSHIFT, HID_KEY_KEYPAD_8);
-    ASSERT_STREQ(typed(), "\33[A");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_8, "8");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_DECIMAL, ".");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_ADD, "+");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_COMMA, ",");
+    ASSERT_TYPES(LSHIFT, HID_KEY_KEYPAD_8, "\x1B[A");
+    ASSERT_TYPES(LSHIFT, HID_KEY_KEYPAD_5, "\x1B[E");
+    ASSERT_TYPES(LCTRL, HID_KEY_KEYPAD_DIVIDE, "/");
+    ASSERT_TYPES(LCTRL, HID_KEY_KEYPAD_8, "8");
+
+    ASSERT_TYPES(0, HID_KEY_NUM_LOCK, "");
+    ASSERT_EQ(keyboard_get_locks() & KEYBOARD_LED_NUMLOCK, 0);
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_8, "\x1B[A");
+    ASSERT_TYPES(LSHIFT, HID_KEY_KEYPAD_8, "\x1B[1;2A");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_1, "\x1B[F");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_0, "\x1B[2~");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_DECIMAL, "\x1B[3~");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_5, "\x1B[E");
+    ASSERT_TYPES(LALT, HID_KEY_KEYPAD_ADD, "+");
+    ASSERT_TYPES(LALT, HID_KEY_KEYPAD_ENTER, "\r");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_ADD, "+");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_COMMA, ",");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_ENTER, "\r");
 }
 
 /* Right Alt is AltGr on US-INTL: e acute and, with Shift, E acute, which
@@ -364,6 +384,13 @@ UTEST(keymap, keys_inside_an_alt_code_type_nothing)
     tap(LALT, HID_KEY_ENTER);
     keys(0, 0);
     ASSERT_STREQ(typed(), "");
+    /* Enter inside a code sends nothing, and the code is typed. */
+    keys(LALT, 0);
+    tap(LALT, HID_KEY_KEYPAD_6);
+    tap(LALT, HID_KEY_ENTER);
+    ASSERT_STREQ(typed(), "");
+    keys(0, 0);
+    ASSERT_STREQ(typed(), "\x06");
 }
 
 /* With NumLock off the keypad is navigation, and Alt is a modifier of it. */
@@ -442,6 +469,153 @@ UTEST(keymap, gui_space_cycles_the_layout_list)
     tap(0, KEY_Y);
     ASSERT_STREQ(typed(), "yzy");
     ASSERT_TRUE(layout_set_list("US"));
+}
+
+/* Ctrl with 2 and with Space types a zero byte, and Ctrl with 3 an ESC, as
+ * xterm and the Linux console do, and a peek at the queue takes nothing. */
+UTEST(keymap, ctrl_types_what_xterm_types)
+{
+    start("US");
+    ASSERT_TYPES(LCTRL, KEY_1 + 1, "\0");
+    ASSERT_TYPES(LCTRL, HID_KEY_SPACE, "\0");
+    keys(LCTRL, KEY_1 + 2);
+    keys(LCTRL, 0);
+    keys(LCTRL, HID_KEY_SPACE);
+    keys(0, 0);
+    ASSERT_EQ(typed_peek(0), 0x1B);
+    ASSERT_EQ(typed_peek(1), 0);
+    ASSERT_EQ(typed_peek(2), -1);
+    char buf[8];
+    ASSERT_EQ(typed_read(buf, sizeof buf), (size_t)2);
+    ASSERT_EQ(memcmp(buf, "\x1B\0", 2), 0);
+}
+
+/* A dead key composes in the code page that runs: a with tilde is 0xC6
+ * in CP850 and is not in CP437. */
+UTEST(keymap, dead_keys_follow_a_code_page_change)
+{
+    start("US-INTL");
+    oem_set_code_page_run(437);
+    tap(LSHIFT, 0x35); /* the tilde, a dead key */
+    tap(0, HID_KEY_A);
+    ASSERT_STREQ(typed(), "~a");
+    oem_set_code_page_run(850);
+    tap(LSHIFT, 0x35);
+    tap(0, HID_KEY_A);
+    ASSERT_STREQ(typed(), "\xC6");
+    oem_set_code_page_run(437);
+}
+
+/* Enter, Tab, Escape and Backspace type what they type on every layout,
+ * the GUI key changes nothing but its own chords, and Ctrl and Alt over
+ * them type xterm's. GUI-Space goes on to DE, the list's next. */
+UTEST(keymap, enter_tab_escape_and_backspace_ask_no_layout)
+{
+    start("US");
+    ASSERT_TRUE(layout_set_list("US DE"));
+    for (int layout = 0; layout < 2; layout++)
+    {
+        ASSERT_TYPES(0, HID_KEY_ENTER, "\r");
+        ASSERT_TYPES(0, HID_KEY_KEYPAD_ENTER, "\r");
+        ASSERT_TYPES(0, HID_KEY_TAB, "\t");
+        ASSERT_TYPES(0, HID_KEY_ESCAPE, "\x1B");
+        ASSERT_TYPES(0, HID_KEY_BACKSPACE, "\x7F");
+        ASSERT_TYPES(LSHIFT, HID_KEY_TAB, "\x1B[Z");
+        ASSERT_TYPES(LGUI, HID_KEY_ENTER, "\r");
+        ASSERT_TYPES(LGUI, HID_KEY_ARROW_UP, "\x1B[A");
+        ASSERT_TYPES(LGUI, 0x10, "m");
+        ASSERT_TYPES(LGUI | LCTRL, 0x10, "\r");
+        /* Ctrl types a character it has no control byte for. */
+        ASSERT_TYPES(LCTRL, KEY_1, "1");
+        ASSERT_TYPES(LCTRL, HID_KEY_ENTER, "\r");
+        ASSERT_TYPES(LCTRL, HID_KEY_BACKSPACE, "\b");
+        ASSERT_TYPES(LALT, HID_KEY_ENTER, "\x1B\r");
+        ASSERT_TYPES(RALT, HID_KEY_TAB, "\x1B\t");
+        ASSERT_TYPES(LALT, HID_KEY_BACKSPACE, "\x1B\x7F");
+        ASSERT_TYPES(LCTRL | LALT, HID_KEY_BACKSPACE, "\x1B\b");
+        ASSERT_TYPES(LGUI, HID_KEY_SPACE, "");
+    }
+    ASSERT_TYPES(0, KEY_Y, "y");
+    ASSERT_TRUE(layout_set_list("US"));
+}
+
+UTEST(keymap, function_and_navigation_keys_send_their_sequences)
+{
+    start("US");
+    ASSERT_TYPES(0, HID_KEY_ARROW_UP, "\x1B[A");
+    ASSERT_TYPES(LSHIFT, HID_KEY_ARROW_UP, "\x1B[1;2A");
+    ASSERT_TYPES(0, HID_KEY_F1, "\x1BOP");
+    ASSERT_TYPES(LCTRL | LALT, HID_KEY_F12, "\x1B[24;7~");
+    ASSERT_TYPES(0, HID_KEY_DELETE, "\x1B[3~");
+    ASSERT_TYPES(0, HID_KEY_SCROLL_LOCK, "");
+}
+
+/* The terminal's key modes reach the keys through the encoder: cursor
+ * keys, newline mode, the application keypad, which waits for NumLock to
+ * go off or for Shift, and VT52 mode, which changes only a VT52's keys. */
+UTEST(keymap, the_keys_follow_the_terminal_modes)
+{
+    start("US");
+    vterm.app_cursor = true;
+    ASSERT_TYPES(0, HID_KEY_ARROW_UP, "\x1BOA");
+    ASSERT_TYPES(LSHIFT, HID_KEY_ARROW_UP, "\x1B[1;2A");
+    ASSERT_TYPES(LSHIFT, HID_KEY_KEYPAD_8, "\x1BOA");
+    vterm.app_cursor = false;
+
+    vterm.newline_mode = true;
+    ASSERT_TYPES(0, HID_KEY_ENTER, "\r\n");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_ENTER, "\r\n");
+    ASSERT_TYPES(LALT, HID_KEY_ENTER, "\x1B\r\n");
+    /* Ctrl-M is a character, not the Return key. */
+    ASSERT_TYPES(LCTRL, 0x10, "\r");
+    vterm.newline_mode = false;
+
+    vterm.app_keypad = true;
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_8, "8");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_ADD, "+");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_ENTER, "\r");
+    ASSERT_TYPES(LSHIFT, HID_KEY_KEYPAD_8, "\x1BOx");
+    ASSERT_TYPES(LSHIFT, HID_KEY_KEYPAD_ADD, "\x1BOk");
+    ASSERT_TYPES(0, HID_KEY_NUM_LOCK, "");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_8, "\x1BOx");
+    ASSERT_TYPES(LSHIFT, HID_KEY_KEYPAD_5, "\x1BO2u");
+    /* Plus is xterm's, and a keypad that has a comma sends a VT100's. */
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_ADD, "\x1BOk");
+    ASSERT_TYPES(LCTRL, HID_KEY_KEYPAD_ADD, "\x1BO5k");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_COMMA, "\x1BOl");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_SUBTRACT, "\x1BOm");
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_ENTER, "\x1BOM");
+    vterm.vt52 = true;
+    ASSERT_TYPES(0, HID_KEY_KEYPAD_8, "\x1B?x");
+    ASSERT_TYPES(LCTRL, HID_KEY_KEYPAD_ADD, "\x1B?k");
+    ASSERT_TYPES(0, HID_KEY_ARROW_UP, "\x1B" "A");
+    ASSERT_TYPES(LCTRL, HID_KEY_ARROW_UP, "\x1B" "A");
+    ASSERT_TYPES(0, HID_KEY_F1, "\x1BP");
+    ASSERT_TYPES(LCTRL, HID_KEY_DELETE, "\x1B[3~");
+    ASSERT_TYPES(LALT, HID_KEY_A, "\x1B" "a");
+    ASSERT_TYPES(LSHIFT, HID_KEY_TAB, "\x1B[Z");
+    vterm.vt52 = false;
+    vterm.app_keypad = false;
+}
+
+/* A dead key waiting is typed before a key the layout does not type: Enter,
+ * Tab and their Alt chords, and Enter in newline mode. */
+UTEST(keymap, a_dead_key_ends_at_a_key_the_layout_does_not_type)
+{
+    start("US-INTL");
+    ASSERT_TYPES(0, KEY_APOSTROPHE, "");
+    ASSERT_TYPES(0, HID_KEY_ENTER, "'\r");
+    ASSERT_TYPES(0, KEY_APOSTROPHE, "");
+    ASSERT_TYPES(0, HID_KEY_TAB, "'\t");
+    ASSERT_TYPES(0, KEY_APOSTROPHE, "");
+    ASSERT_TYPES(LALT, HID_KEY_ENTER, "'\x1B\r");
+    ASSERT_TYPES(0, KEY_APOSTROPHE, "");
+    ASSERT_TYPES(LALT, HID_KEY_BACKSPACE, "'\x1B\x7F");
+    ASSERT_TYPES(0, KEY_APOSTROPHE, "");
+    vterm.newline_mode = true;
+    ASSERT_TYPES(0, HID_KEY_ENTER, "'\r\n");
+    vterm.newline_mode = false;
+    ASSERT_TYPES(0, KEY_E, "e");
 }
 
 UTEST_MAIN_EMU()

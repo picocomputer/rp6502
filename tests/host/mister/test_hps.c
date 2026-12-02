@@ -22,6 +22,7 @@
 #include "core/sys/config.h"
 #include "core/sys/event.h"
 #include "core/sys/xram.h"
+#include "core/term/vterm.h"
 
 #include "sw/bridge.h"
 #include "sw/hps.h"
@@ -48,6 +49,7 @@
 #define GAMEPAD_RT 9
 
 extern uint64_t hid_host_ns;
+extern int hid_host_chords;
 
 /* sw/ss.c's, which the savestate hotkeys call: each call, slot and save,
  * in the order made. */
@@ -261,22 +263,129 @@ UTEST(hps, pause_comes_up_by_itself)
     ASSERT_EQ(xram[AT_KEYBOARD] & 1, 1);
 }
 
-/* Main sends no repeats: a held key repeats by core/hid's clock, until it
- * goes up. */
+/* Main sends no repeats: a held key repeats by core/hid's clock, after
+ * half a second and then every 30 ms, until it goes up or another key
+ * goes down, Shift included. A key with a sequence repeats it whole.
+ * keymap.c's rules, here because this harness has the clock test_keymap's
+ * machine has not got. */
 UTEST(hps, a_held_key_repeats_until_it_goes_up)
 {
     start("US");
     char buf[8];
-    key(0x1C, true);
+    key(0x1C, true); /* a */
     ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
-    hid_host_ns += 500 * 1000000ull;
+    hid_host_ns += 499 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    hid_host_ns += 1000000ull;
     keymap_task();
     keymap_task();
     ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
     ASSERT_EQ(buf[0], 'a');
-    key(0x1C, false);
+    hid_host_ns += 30 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+
+    key(0x12, true); /* left Shift */
+    typed(buf, sizeof buf);
     hid_host_ns += 1000 * 1000000ull;
     keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    key(0x12, false);
+    key(0x1C, false);
+
+    key(PS2_E0 | 0x75, true); /* up */
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    hid_host_ns += 500 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    ASSERT_EQ(memcmp(buf, "\x1B[A", 3), 0);
+    key(PS2_E0 | 0x75, false);
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+}
+
+/* DECARM off: the first press is typed and nothing follows it, and
+ * turning it back on does not start a key already held. Turned off while
+ * a key repeats, the repeat ends. */
+UTEST(hps, nothing_repeats_with_autorepeat_off)
+{
+    start("US");
+    char buf[8];
+    vterm.autorepeat = false;
+    key(0x1C, true);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    vterm.autorepeat = true;
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    key(0x1C, false);
+
+    key(PS2_E0 | 0x75, true);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    hid_host_ns += 500 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    vterm.autorepeat = false;
+    hid_host_ns += 30 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    vterm.autorepeat = true;
+    key(PS2_E0 | 0x75, false);
+}
+
+/* A lock key, GUI-Space and Ctrl-Alt-Delete each act once however long
+ * they are held, and Ctrl-Alt-Delete takes the keypad's Delete too,
+ * wherever NumLock is. */
+UTEST(hps, lock_keys_and_chords_act_once)
+{
+    start("US DE");
+    hid_host_chords = 0;
+    char buf[8];
+    key(0x58, true); /* CapsLock */
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(xram[AT_KEYBOARD] & 4, 4);
+    key(0x58, false);
+    tap(0x1C);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], 'A');
+
+    /* GUI-Space goes to the next layout of the list, where the key in
+     * US's Y place, 0x35, types z. */
+    key(PS2_E0 | 0x1F, true);
+    key(0x29, true);
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    key(0x29, false);
+    key(PS2_E0 | 0x1F, false);
+    tap(0x35);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], 'Z');
+
+    key(0x14, true); /* left Ctrl */
+    key(0x11, true); /* left Alt */
+    key(PS2_E0 | 0x71, true); /* Delete */
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(hid_host_chords, 1);
+    key(PS2_E0 | 0x71, false);
+    tap(0x71); /* the keypad's Delete, NumLock on */
+    ASSERT_EQ(hid_host_chords, 2);
+    key(0x11, false);
+    key(0x14, false);
+    tap(0x77); /* NumLock */
+    key(0x14, true);
+    key(0x11, true);
+    tap(0x71);
+    ASSERT_EQ(hid_host_chords, 3);
+    key(0x11, false);
+    key(0x14, false);
     ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
 }
 

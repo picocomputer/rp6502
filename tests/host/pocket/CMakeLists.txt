@@ -3,7 +3,7 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     # sw/apf.c into the real HID drivers, with the Pocket's machine.h.
     include(${RP6502_ROOT}/tests/host/fpga/hid.cmake)
     rp6502_fpga_hid_test(apf
-        SOURCES test_apf.c
+        SOURCES test_apf.c ${RP6502_SRC}/host/pocket/sw/apf.c
         HOST pocket)
 
     rp6502_add_test(pproc
