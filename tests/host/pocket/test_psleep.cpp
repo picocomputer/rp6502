@@ -879,7 +879,7 @@ static std::string screen()
 {
     std::string s;
     for (size_t i = 0; i < 7440; i++)
-        s += (char)MEM(mode0__DOT__cell0)[i];
+        s += (char)MEM(vga__DOT__mode0__DOT__cell0)[i];
     return s;
 }
 
