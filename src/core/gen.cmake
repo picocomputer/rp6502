@@ -46,8 +46,11 @@ function(rp6502_gen_list gen kind ins outs)
         string(STRIP "${lines}" lines)
         string(REGEX REPLACE "\r?\n" ";" lines "${lines}")
         set_property(GLOBAL PROPERTY RP6502_GEN_LIST_${gen} "${lines}")
+        # The list is the generator's and build.py's generate(); the
+        # libraries the other scripts import change no list, and the build
+        # rules below depend on them.
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-            ${gen} ${RP6502_PYTHON_LIBS})
+            ${gen} ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/build.py)
     endif()
     set(i)
     set(o)

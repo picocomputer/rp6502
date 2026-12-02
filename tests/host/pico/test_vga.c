@@ -352,7 +352,7 @@ bool xreg0(uint8_t channel, uint8_t index, uint16_t word)
 
 /* The RIA boots with the fake VGA as given, and the code page is asked for
  * as oem_init asks for it, after vga_init. Each case is a process of its own
- * (SPLIT), so each boots once from nothing. */
+ * (SHARDS, tb_shard.h), so each boots once from nothing. */
 static void boot(bool present, bool old)
 {
     fake.present = present;

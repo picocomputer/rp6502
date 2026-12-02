@@ -54,11 +54,23 @@ set_tests_properties(script.stuck PROPERTIES PASS_REGULAR_EXPRESSION
 # The symbols tests use copies of adventure, each with a hand-written .sym
 # file, so a script can load another copy and check that the symbols change.
 # old.sym has the name and value lines of older tools. A script loads them
-# by their paths from its own folder, script.<name> beside symbols.
+# by their paths from its own folder, script.<name> beside symbols. The
+# build copies them, with the test ROMs, so an edit to one is no reason to
+# configure again.
+set(_symbols_out)
 foreach(_rom adventure other old)
-    configure_file(${ADVENTURE_ROM} ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom}.rp6502 COPYONLY)
-    configure_file(symbols/${_rom}.sym ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom}.sym COPYONLY)
+    set(_out ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom})
+    add_custom_command(OUTPUT ${_out}.rp6502 ${_out}.sym
+        COMMAND ${CMAKE_COMMAND} -E copy ${ADVENTURE_ROM} ${_out}.rp6502
+        COMMAND ${CMAKE_COMMAND} -E copy
+            ${CMAKE_CURRENT_LIST_DIR}/symbols/${_rom}.sym ${_out}.sym
+        DEPENDS ${ADVENTURE_ROM} ${CMAKE_CURRENT_LIST_DIR}/symbols/${_rom}.sym
+        COMMENT "Copying the symbols test's ${_rom}"
+        VERBATIM)
+    list(APPEND _symbols_out ${_out}.rp6502 ${_out}.sym)
 endforeach()
+add_custom_target(symbols_roms DEPENDS ${_symbols_out})
+add_dependencies(rp6502_test_roms symbols_roms)
 set(_symbols ${CMAKE_CURRENT_BINARY_DIR}/symbols/adventure.rp6502)
 rp6502_add_script_test(NAME symbols COMMAND symbols.txt ${_symbols})
 rp6502_add_script_test(NAME symbols_fail COMMAND symbols_fail.py ${_symbols})

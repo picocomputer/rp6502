@@ -161,6 +161,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         COMMAND ${CMAKE_COMMAND} -E touch ${POCKET_DIR}/package.stamp
         DEPENDS ${POCKET_DIR}/core.bin ${SW_BIN_POCKET} ${PKG_DIST_FILES}
             ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake ${RP6502_STAMP_SCRIPT}
+            ${CMAKE_CURRENT_LIST_DIR}/credits.txt
         COMMENT "Assembling the Pocket core package"
         VERBATIM)
     # The one Pocket target, which always ends with the package. There is no
