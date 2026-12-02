@@ -55,7 +55,7 @@ elseif(APPLE)
 else()
     set(RP6502_OSAL ${RP6502_SRC}/osal/linux)
 endif()
-# The desktop's machine in C, which test_fontstore holds the font store to.
+# The desktop's machine in C, which test_vidregs holds the font store to.
 # Nothing else here links it, so it is built only with that test.
 include(${RP6502_SRC}/core/emu.cmake)
 set_property(TARGET emu_core PROPERTY EXCLUDE_FROM_ALL ON)

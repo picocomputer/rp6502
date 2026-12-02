@@ -10,24 +10,17 @@ rp6502_add_module_test(pixtail MACHINE mister
     DEPENDS rp6502_gen_assets rp6502_gen_c
     TIMEOUT 120)
 
-rp6502_add_machine_test(vidregs FIRMWARE MACHINE pocket
+# The VGA's cases that need the firmware and the fabric together: the
+# sprite overrun pins, the terminal's latch and blink, and the font store
+# held to font.c in emu_core. One boot, each case in a fork.
+rp6502_add_machine_test(vidregs FIRMWARE MACHINE pocket JOBS 2
     SOURCES test_vidregs.cpp
     DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
     DEPENDS rp6502_test_corpus
-    TIMEOUT 900)
-
-rp6502_add_machine_test(fontstore FIRMWARE MACHINE pocket
-    SOURCES test_fontstore.cpp
-    TIMEOUT 900)
-if(TARGET test_fontstore)
-    target_link_libraries(test_fontstore PRIVATE emu_core_test)
+    TIMEOUT 360)
+if(TARGET test_vidregs)
+    target_link_libraries(test_vidregs PRIVATE emu_core_test)
 endif()
-
-rp6502_add_machine_test(blink FIRMWARE MACHINE pocket
-    SOURCES test_blink.cpp
-    DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
-    DEPENDS rp6502_test_corpus
-    TIMEOUT 900)
 
 # tb_vga: vga.sv on the beam with XRAM, each corpus fixture's frame diffed
 # line by line against the C renderer's in the same process (the
