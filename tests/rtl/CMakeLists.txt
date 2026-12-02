@@ -21,6 +21,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Verilator writes every C++ file of a model anew at each run, so a change
+# to one module recompiles the whole model; ccache, where there is one,
+# compiles only the files whose text changed.
+find_program(RP6502_CCACHE ccache)
+if(RP6502_CCACHE)
+    set(CMAKE_C_COMPILER_LAUNCHER ${RP6502_CCACHE})
+    set(CMAKE_CXX_COMPILER_LAUNCHER ${RP6502_CCACHE})
+endif()
+
 include(${CMAKE_CURRENT_LIST_DIR}/../../src/core/build.cmake)
 
 include(${RP6502_ROOT}/version.cmake)
