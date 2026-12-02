@@ -135,9 +135,10 @@ struct Bench
      * asked hps_io for: the last, and how many. sys_reset is sys_top's
      * RESET. we_q and held_q are the port's write and the soft CPU's
      * reset a clock before, since the port shows a request a clock after
-     * it is taken: victims counts line writes begun on the port that were
-     * taken while the soft CPU was held, and slot_writes the core's
-     * writes into the ROM slot, which only Main writes. */
+     * it is taken: victims counts line writes begun on the port, the only
+     * writes of every byte, that were taken while the soft CPU was held,
+     * and slot_writes the core's writes into the ROM slot, which only
+     * Main writes. */
     tb_mainss ss;
     bool sys_reset = false;
     bool we_q = false, held_q = false;
@@ -408,7 +409,7 @@ static void ddr_step()
     p.rd = dut->tb_mister_ddr_rd;
     p.we = dut->tb_mister_ddr_we;
     bool begun = p.we && !tb.we_q;
-    tb.victims += begun && p.burstcnt > 1 && tb.held_q;
+    tb.victims += begun && p.be == 0xFF && tb.held_q;
     tb.slot_writes += begun && (uint64_t)p.addr * 8 >= MISTER_SLOT_BASE;
     tb.ss.step(p, tb.sys_reset);
     tb.we_q = p.we;
@@ -987,7 +988,7 @@ UTEST_F_TEARDOWN(mister)
 {
     (void)utest_fixture;
     ASSERT_EQ(tb.ss.outside, 0L);
-    ASSERT_EQ(tb.ss.in_flight_at_reset, 0L);
+    ASSERT_EQ(tb.ss.cut, 0L);
     ASSERT_EQ(tb.ss.while_reset, 0L);
 }
 
@@ -1436,16 +1437,18 @@ UTEST_F(mister, an_empty_rom_is_refused)
 }
 
 /* sys_top's RESET, as Main's app_restart pulses it with the core loaded,
- * on a read's way through the DDR3's port: RESET alone resets the machine
- * through mister_core's synchronizer, the terminator holds the port,
- * nothing is asked of it meanwhile but what it may swallow, and the port
- * goes on to the next read, so the boot.rom Main sends next lands and
- * boots, and runs the ROM again. The read is sleepasset's, which reads
- * its asset through ROM: over and over, each pass from the slot in the
- * DDR3; the firmware's idle loop fits the cache and asks for none. RESET
- * is held 256 clocks, far longer than a read, as mister_ddr.sv rests on.
- * mddr sweeps RESET over every clock of a read, with the terminator
- * seeing it before the core, with it and after. */
+ * on a line write's way through the DDR3's port, the DDR3 holding the
+ * write's last word, so RESET is inside the write whatever the
+ * firmware's timing: RESET alone resets the machine through mister_core's
+ * synchronizer, the terminator holds the port, nothing is asked of it
+ * meanwhile but what it may swallow, the DDR3 is left no write half done,
+ * and the port goes on to the next read, so the boot.rom Main sends next
+ * lands and boots, and runs the ROM again. The write is a line the cache
+ * gives up as sleepasset reads its asset through ROM: over and over, each
+ * pass from the slot in the DDR3. RESET is held 256 clocks, far longer
+ * than a read, as mister_ddr.sv rests on. mddr sweeps RESET over every
+ * clock of a read and every word of a write, with the terminator seeing
+ * it before the core, with it and after. */
 UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
 {
     std::vector<uint8_t> fw = boot_rom();
@@ -1455,17 +1458,23 @@ UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
     size_t from = tb.said.size();
     ASSERT_TRUE(load_rom(rom).ended);
     ASSERT_TRUE(said_by("reading ROM:", from));
+    /* A line write's first clock on the port, before the DDR3 sees it. */
     long guard = 0;
-    while (!dut->tb_mister_ddr_rd && guard++ < 10000000L)
+    while (!(dut->tb_mister_ddr_we && dut->tb_mister_ddr_be == 0xFF)
+           && guard++ < 10000000L)
         cycle();
-    ASSERT_TRUE(dut->tb_mister_ddr_rd);
+    ASSERT_TRUE(dut->tb_mister_ddr_we && dut->tb_mister_ddr_be == 0xFF);
+    tb.ss.slow_at = dut->tb_mister_ddr_addr + dut->tb_mister_ddr_burstcnt - 1;
+    tb.ss.slow_wait = 64;
     tb.sys_reset = true;
     cycles(256);
     tb.sys_reset = false;
+    tb.ss.slow_at = UINT32_MAX;
     guard = 0;
     while (!dut->rootp->tb_mister__DOT__core__DOT__ddr_idle && guard++ < 10000)
         cycle();
     ASSERT_LT(guard, 10000L);
+    ASSERT_EQ(tb.ss.wr_left, 0);
     /* The port goes on: the next read is asked for. */
     guard = 0;
     while (!dut->tb_mister_ddr_rd && guard++ < 10000000L)

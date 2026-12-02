@@ -33,8 +33,15 @@
  * and the soft CPU's accesses reach the DDR3 in its order. mister_mem
  * goes first when both ask, which only the boot loader can make happen,
  * while the soft CPU is held, since the soft CPU waits on each of its
- * accesses. A write's words go out back to back, write high on each
- * until the DDR3 takes the last, so a burst is never broken off.
+ * accesses. A write of several words goes out as that many writes of
+ * one word, back to back at consecutive addresses, write high throughout
+ * until the DDR3 takes the last, each after the first issued as any
+ * request is, so the hold below drops those still to go. The port never
+ * writes a burst, because of the terminator below: it ends a write burst
+ * it carries on once the burst's last word is on the port, taken or not,
+ * so a burst whose last word the DDR3 holds as RESET comes is left a
+ * word short, and the port is wedged until the HPS's next cold reset. A
+ * read is a burst, as the terminator only ever passes a read on whole.
  *
  * Nothing resets this module. A request the DDR3 has is seen through,
  * whatever resets meanwhile, since an Avalon master may not take one back
@@ -43,9 +50,11 @@
  * sys_top's RESET reaches sysmem's f2sdram_safe_terminator through two
  * flops of clk_sys, and here through mister_core's synchronizer,
  * sys_reset_s. A clock after the terminator's flops show RESET high, it
- * takes the port: a read or a burst of writes it finds under way, waiting
- * or not, it carries on to its end, and from then on it passes nothing
- * new to the DDR3, though the port still takes each request, as its
+ * takes the port: a read it finds waiting it keeps asked for until the
+ * DDR3 takes it, and a write it finds waiting it either asks for one clock
+ * with every byte enable low or drops. Either way the write is lost, and
+ * the DDR3 has no command half done. From then on it passes nothing new
+ * to the DDR3, though the port still takes each request, as its
  * waitrequest is the DDR3's. A clock after its flops show RESET low it
  * lets the port go. ddr_hold stops issue from sys_reset_s's rise until a
  * clock after its fall, so with the two sets of flops in step the hold
@@ -130,9 +139,10 @@ module mister_ddr
     end
 
     /* The port: a request is held on it until the DDR3 takes it. wr_left
-     * counts the words of a write still to go, the one on the port among
-     * them, and wbuf holds those after it; rd_left counts a read's words
-     * still to come, and dc_own says the read is window 6's. */
+     * counts the words of a write still to go, each a write of its own,
+     * the one on the port among them, and wbuf holds those after it;
+     * rd_left counts a read's words still to come, and dc_own says the
+     * read is window 6's. */
     logic [7:0] wr_left, rd_left;
     logic [$bits(mem_wdata)-1:0] wbuf;
     logic port_free, issue, dc_own;
@@ -186,12 +196,17 @@ module mister_ddr
     always_ff @(posedge clk) begin
         if (mister_ddr_rd && !ddr_busy)
             mister_ddr_rd <= 1'b0;
+        /* A write's next word is a request of its own, so the hold drops
+         * the words still to go, as RESET is resetting what wrote them. */
         if (mister_ddr_we && !ddr_busy) begin
-            if (wr_left == 8'd1)
+            if (wr_left == 8'd1 || ddr_hold) begin
                 mister_ddr_we <= 1'b0;
+                wr_left <= '0;
+            end else
+                wr_left <= wr_left - 8'd1;
+            mister_ddr_addr <= mister_ddr_addr + 29'd1;
             mister_ddr_din <= wbuf[63:0];
             wbuf <= wbuf >> 64;
-            wr_left <= wr_left - 8'd1;
         end
         if (rd_left != '0 && ddr_dout_ready) begin
             rd_left <= rd_left - 8'd1;
@@ -204,7 +219,7 @@ module mister_ddr
         /* The port's next request. */
         if (mister_ddr_mem_take) begin
             mister_ddr_addr <= mem_addr;
-            mister_ddr_burstcnt <= mem_beats;
+            mister_ddr_burstcnt <= mem_we ? 8'd1 : mem_beats;
             mister_ddr_be <= mem_be;
             mister_ddr_din <= mem_wdata[63:0];
             wbuf <= mem_wdata >> 64;

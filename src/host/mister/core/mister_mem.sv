@@ -10,7 +10,7 @@
  * The soft CPU's memory is the start of its block in the DDR3, MEM_BASE
  * of mister_version_pkg, so the cache's line n, of LINE_WORDS words, is
  * the DDR3's LINE_BEATS words from MEM_BASE + n * 4 * LINE_WORDS, one
- * burst. A write is posted: it is done for the cache once mister_ddr has
+ * request. A write is posted: it is done for the cache once mister_ddr has
  * it. A read is done once all its words are in, word 0 of the line in
  * the first's low half.
  *
@@ -90,8 +90,8 @@ module mister_mem
     input logic [63:0] ddr_rdata
 );
 
-    /* A line, the cache's and the look-ahead's, is a burst of the DDR3's
-     * words, as many as the line port's width holds. LINE_AB counts the
+    /* A line, the cache's and the look-ahead's, is a request of the
+     * DDR3's words, as many as the line port's width holds. LINE_AB counts the
      * address bits of a byte in its line, BEAT_AB those of a DDR3 word in
      * it. */
     localparam int LINE_W = $bits(line_wdata);

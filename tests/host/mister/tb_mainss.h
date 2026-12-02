@@ -51,9 +51,10 @@
  * which a bench has unless a case turns it off, each command is held 0 to JITTER_WAIT_MAX clocks, a write's later words
  * find waitrequest high one clock in four, a read's first word comes
  * JITTER_LAG_MIN to JITTER_LAG_MAX clocks after it is taken, the bench's
- * p99 to its worst, and its later words have gaps. A write at the word
- * address slow_at is held slow_wait clocks, which keeps it on the port as
- * long as a test needs.
+ * p99 to its worst, and its later words have gaps. A write's word at the
+ * word address slow_at, a burst's first or a later one, is held slow_wait
+ * clocks, which keeps it on the port as long as a test needs. A command
+ * taken back before the DDR3 takes it, as the terminator may, is gone.
  *
  * In front of the port is sysmem's f2sdram_safe_terminator, as the sys/
  * that src/host/mister/sys.pin pins has it: RESET, sys_top's reset_out,
@@ -64,8 +65,10 @@
  * DDR3 takes it, and gives the DDR3 nothing the core asks for meanwhile;
  * waitrequest, readdatavalid and the word come to the core as ever. It
  * counts a burst's words by the clocks waitrequest is low, so a core that
- * left write low between them would lose its count. Once RESET is low it
- * lets the core have the port again, after the write it is finishing.
+ * left write low between them would lose its count, and it ends the write
+ * once its count reaches the last word, taken or not: a last word the
+ * DDR3 holds is never given it. Once RESET is low it lets the core have
+ * the port again, after the write it is finishing.
  * RESET is not of clk_sys, and the terminator's two flops are not the
  * core's, so on any edge of RESET they may see it a clock before or after
  * the core's do: with reset_skew -1 the terminator takes RESET through
@@ -77,9 +80,9 @@
  * Guards, which every test expects to stay 0:
  * - outside counts commands at an address outside DDR_BASE to DDR_END, or
  *   of a burst count of 0 or past BURST_MAX.
- * - in_flight_at_reset counts the core's writes cut short: those the
- *   terminator finished, whose bytes never landed, and a write burst the
- *   core left for a read before its last word.
+ * - cut counts write bursts the DDR3 was left before their last word, by
+ *   the core or the terminator, which wedges the real port. A write the
+ *   terminator meets is lost, which the design allows, but never cut.
  * - while_reset counts commands the core asks for while the terminator
  *   holds the port, none of which reach the DDR3, but those swallowed_rd
  *   and swallowed_wr count. One asked for on the clock it takes the port
@@ -197,7 +200,7 @@ struct tb_mainss
     /* What the core and Main did. */
     long written = 0;    /* files Main wrote */
     long outside = 0;
-    long in_flight_at_reset = 0;
+    long cut = 0;
     long while_reset = 0;
     long swallowed_rd = 0, swallowed_wr = 0;
     long reads = 0, writes = 0;           /* words, but the console's */
@@ -430,19 +433,33 @@ struct tb_mainss
     {
         if (wr_left > 0 && m.rd)
         {
-            in_flight_at_reset++;
+            cut++;
             wr_left = 0;
         }
         if (wr_left > 0)
         {
-            if (!m.we || (jitter && draw(4) == 0))
-                return m.we;
+            if (!m.we)
+                return false;
+            if (wr_at == slow_at)
+            {
+                if (held < slow_wait)
+                {
+                    held++;
+                    return true;
+                }
+                held = 0;
+            }
+            else if (jitter && draw(4) == 0)
+                return true;
             store(wr_at++, m.din, m.be);
             wr_left--;
             return false;
         }
         if (!m.rd && !m.we)
+        {
+            held = 0;
             return false;
+        }
         if (held == 0)
             hold = m.we && m.addr == slow_at ? slow_wait
                    : jitter                  ? (int)draw(JITTER_WAIT_MAX + 1)
@@ -572,13 +589,11 @@ struct tb_mainss
                         n.write_terminate_counter =
                             waitrequest ? t.write_burstcounter
                                         : t.write_burstcounter + 1;
-                        in_flight_at_reset++;
                     }
                     else if (on_start_write_transaction)
                     {
                         n.write_terminating = true;
                         n.write_terminate_counter = waitrequest ? 0 : 1;
-                        in_flight_at_reset++;
                     }
                     else if (s.rd && waitrequest)
                         n.read_terminating = true;

@@ -55,7 +55,7 @@ rp6502_add_module_test(mvideo
 
 # mister_mem in front of mister_ddr, the DDR3's port, as mister_core wires
 # them (tb_mddr.sv), against tb_mainss.h's model of the Avalon slave and
-# the terminator in front of it: the cache's line bursts, the staging
+# the terminator in front of it: the cache's lines, the staging
 # store and its look-ahead, the boot loader's halfwords, window 6's reads
 # and writes, and the port's order through the soft CPU's reset and
 # sys_top's RESET, which reaches mister_ddr through mister_core's
