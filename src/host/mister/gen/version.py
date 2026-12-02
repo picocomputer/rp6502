@@ -66,19 +66,16 @@
 # whole and cuts the entry's label to make room, so a name of TZ_NAME_MAX,
 # which leaves the label its first column and a colon, shows whole.
 #
-# TITLE_CONF and DOCS_CONF are the OSD's root page's first and third
-# lines, above Load ROM: the machine's name, OSD_TITLE, and the docs'
-# address, OSD_DOCS. Between them is VERSION_CONF, the build's version,
-# which gen/stamp.py writes into mister_stamp_pkg through osd_text here,
-# and a blank line follows the three. A text line is a - entry, which Main
-# draws as a space and the text, and never selects. The text has the
-# row's 28 columns but the space, OSD_TEXT_WIDTH, and none of a comma or
-# semicolon, which end a CONF_STR field or entry, or a quote or backslash,
-# which a Verilog string would take for its own. The welcome screen's
+# TITLE_CONF and DOCS_CONF are the OSD's root page's first two lines,
+# above Load ROM: the machine's name, OSD_TITLE, and the docs' address,
+# OSD_DOCS, and a blank line follows them. A text line is a - entry,
+# which Main draws as a space and the text, and never selects. The text
+# has the row's 28 columns but the space, OSD_TEXT_WIDTH, and none of a
+# comma or semicolon, which end a CONF_STR field or entry, or a quote or
+# backslash, which a Verilog string would take for its own. The welcome screen's
 # https://picocomputer.github.io/ is 31 columns, so the OSD gives the
-# address without its scheme and slash. The generated entries, with a
-# version line of the full width, must leave the rest of CONF_STR room in
-# Main's 10240 bytes, CONF_MAX.
+# address without its scheme and slash. The generated entries must leave
+# the rest of CONF_STR room in Main's 10240 bytes, CONF_MAX.
 
 import re
 
@@ -229,9 +226,7 @@ def osd_text(text, what):
 
 TITLE_CONF = osd_text(OSD_TITLE, "the OSD's title")
 DOCS_CONF = osd_text(OSD_DOCS, "the OSD's docs address")
-VERSION_CONF_MAX = len(osd_text("-" * OSD_TEXT_WIDTH, "the widest version"))
-CONF_GENERATED = (len(TZ_CONF) + len(TITLE_CONF) + len(DOCS_CONF)
-                  + VERSION_CONF_MAX)
+CONF_GENERATED = len(TZ_CONF) + len(TITLE_CONF) + len(DOCS_CONF)
 if CONF_GENERATED >= CONF_MAX:
     raise SystemExit(f"version.py: the OSD's generated entries are up to "
                      f"{CONF_GENERATED} bytes, and Main holds "

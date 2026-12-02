@@ -183,11 +183,10 @@ Template_MiSTer, <https://github.com/MiSTer-devel/Template_MiSTer>, to
 | `sys/` | upstream, the tree pinned in `sys.pin`, never edited |
 | `RP6502.qpf`, `.qsf`, `.sdc`, `.sv` | `tree/`, written by hand |
 | `rtl/pll.v`, `pll.qip`, `pll/` | `tree/rtl/`, the PLL wizard's output |
-| `rtl/*` | the machine's RTL, the soft CPU's hazard3 modules and the MiSTer glue, in one folder, and `mister_stamp_pkg.sv`, the OSD's version line (The top, below) |
+| `rtl/*` | the machine's RTL, the soft CPU's hazard3 modules and the MiSTer glue, in one folder |
 | `rtl/wiring.sdc`, `rtl/sync.sdc` | `src/core/sys/`, the machine's multicycles and its synchronizer's cut |
 | `files.qip` | generated: the RTL and includes in `rtl/`, then `rtl/wiring.sdc`, `rtl/sync.sdc`, `RP6502.sdc` and `RP6502.sv`; the PLL comes in through `sys.qip` |
 | `releases/RP6502_<date>.rbf`, `releases/boot.rom` | the package step |
-| `credits.txt` | the package step, from this folder |
 | `README.md`, `clean.bat`, `.gitignore`, `LICENSE.GPL-3.0-or-later`, `LICENSE.GCC-exception-3.1`, `COPYING.picolibc` | the package step, from `release/branch/`, for the branch `mister` |
 | `LICENSE.BSD-3-Clause`, `LICENSE.Apache-2.0`, `LICENSE.LicenseRef-FatFs` | the package step, from the vendored sources `release/licenses.cmake` names |
 
@@ -213,7 +212,7 @@ are no MiSTer targets, and tests/rtl skips `sys_sdc_names`.
 | `mister_export` | writes the tree; `sdc_gate.py` checks its SDC |
 | `mister_elab` | analysis and elaboration of a copy of the tree, in `build/mister/elab`; seconds, worth running after every RTL edit |
 | `rbf` | the stock flow's steps, as `quartus_sh --flow compile RP6502` runs them, one by one in `build/mister/bitstream`, with the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
-| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf`, `games/RP6502/boot.rom` and `games/RP6502/credits.txt`, zipped in `RP6502_MiSTer.zip`; the rbf and `boot.rom` copied into the tree's `releases/`, and `credits.txt`, the branch's files and license files into the tree |
+| `package` | `build/mister/package/_Computer/RP6502_<date>.rbf` and `games/RP6502/boot.rom`, zipped in `RP6502_MiSTer.zip`; the rbf and `boot.rom` copied into the tree's `releases/`, and the branch's files and license files into the tree |
 | `mister` (all) | the elaboration, `rbf` and `package` |
 
 The core is built with Quartus 17.0.2 Lite, as MiSTer's maintainers build
@@ -275,12 +274,12 @@ the toolchain's; and, from the vendored sources, the license files
 picolibc's notices, and the branch's README lists each part with its
 SPDX id and its file.
 
-`credits.txt` is the core's credits: who made each part of the rbf and
-of `boot.rom`, and the SPDX id of its license. Each host keeps its own,
-as it lists its own drivers; this one is written by hand and changes with
-what the rbf and `boot.rom` are built from. The package step ships it as
-a plain file, as the Pocket ships its own: in the zip beside `boot.rom`,
-as `games/RP6502/credits.txt`, and at the root of the branch's tree.
+The Credits section of the branch's README, `release/branch/README.md`,
+is the core's credits: who made each part of the rbf and of `boot.rom`,
+and the SPDX id of its license. Each host keeps its own, as it lists its
+own drivers; this one is written by hand and changes with what the rbf
+and `boot.rom` are built from. MiSTer users read a core's README on its
+branch, so the release ships no other copy.
 
 A release is two commits: the tree, then the database, whose files are
 fetched from the commit before it, by URLs that never change. CI makes
@@ -326,9 +325,6 @@ together.
   firmware and `mister_version_pkg.sv` for the RTL. Raise `HOST_VERSION`
   when the host window or `fpga_host.h` changes in a way the firmware
   sees.
-- `gen/stamp.py`: the OSD's version line, `VERSION_CONF`, in
-  `mister_stamp_pkg.sv`, from the version CMake gives it (The top,
-  below).
 - `machine.h`, `drivers.h`: the Pocket's driver list with `hps.c` in
   place of its APF. The one drive is `FAT_SAVE_DRIVER`, `SAVE:`
   (`src/osal/fat/save.h`), the last STD row, so the boot drive, with
@@ -626,28 +622,16 @@ window, the console's UART (`core/mister_uart.sv`) and `mister_video`.
 F12KEYMOD), the PLL, `mister_core` and the board's pins.
 
 - **The OSD.** `CONF_STR` is `RP6502;`, then `SS_CONF`
-  (`SS30200000:80000`), then the root page's three text lines and a
-  blank: `-,Picocomputer 6502;`, the version and
-  `-,picocomputer.github.io;`, then `-;`. A `-,<text>;` entry is a line
-  Main draws after a space and never selects. The name and the address
-  are `gen/version.py`'s `TITLE_CONF` and `DOCS_CONF`. The version is
-  `VERSION_CONF`, in `mister_stamp_pkg.sv`, which `gen/stamp.py` writes
-  from what CMake gives it, since a generator takes nothing from CMake:
-  `version.cmake`'s stamp, the version the welcome screen shows, for a
-  release (`Version X.Y`), a CI build (`CI <id>`) and a build given a
-  commit (`GIT <hash>`), and `Development build` for any other, whose
-  stamp is only the time of its configure, a new one at each, so the
-  line would bring a fit with every configure; the welcome screen gives
-  its firmware's time and the V line its fit's date. The file is written
-  only when it changes, and the export carries it in `rtl/`, so the
-  branch `mister` holds the release's version line and a rebuild with
-  Quartus alone shows it. `version.py` fails the build for a text past
-  the 27 columns Main shows after its space, an empty one, or one with a
-  comma, semicolon, quote, backslash or a character outside printable
-  ASCII, and for generated entries, with a version of the full width,
-  past Main's 10239 bytes for the whole string. The welcome screen's
-  `https://picocomputer.github.io/` is 31 columns, so the OSD drops its
-  scheme and slash. Then `FS1,RP*,Load ROM,` with `SLOT_CONF`
+  (`SS30200000:80000`), then the root page's two text lines and a
+  blank: `-,Picocomputer 6502;` and `-,picocomputer.github.io;`, then
+  `-;`. A `-,<text>;` entry is a line Main draws after a space and never
+  selects. They are `gen/version.py`'s `TITLE_CONF` and `DOCS_CONF`.
+  `version.py` fails the build for a text past the 27 columns Main shows
+  after its space, an empty one, or one with a comma, semicolon, quote,
+  backslash or a character outside printable ASCII, and for generated
+  entries past Main's 10239 bytes for the whole string. The welcome
+  screen's `https://picocomputer.github.io/` is 31 columns, so the OSD
+  drops its scheme and slash. Then `FS1,RP*,Load ROM,` with `SLOT_CONF`
   (`38000000`), the Savestate Slot (`O[2:1]`, 1 to 4), Save state and
   Load state (`d0R[3]` and `d0R[4]`, greyed by `status_menumask` bit 0
   until a Load ROM), `P1,Settings;`, a page (Main's `P1` prefix) that
@@ -678,9 +662,9 @@ F12KEYMOD), the PLL, `mister_core` and the board's pins.
   `J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;`, the popups `I,Save state
   refused,Savestate slot empty,Load state refused;` and the build date.
   With blanks after the text lines, Load ROM and the savestates, and
-  before Reset, the root page is 13 rows. `menu.cpp` sets
+  before Reset, the root page is 12 rows. `menu.cpp` sets
   `OsdSetSize(16)` as the menu opens and puts Exit in the last row, so
-  the page holds two more entries before it scrolls. `mister_osd`
+  the page holds three more entries before it scrolls. `mister_osd`
   draws the page as Main does and holds it to that. The savestate keys
   are the firmware's, not Main's (`sw/hps.c`): Win+F1 to F4, either Win
   key, loads slot 1 to 4 and Win+Alt+F1 to F4 saves to it, each naming
@@ -938,9 +922,9 @@ sees RESET first.
   that depends on it: `mmio.h`, `CONF_STR` in `RP6502.sv`, `mister_mem`
   and the firmware (`gen/mister_map_gate.py`).
 - `mister_osd`: the OSD's root page, `CONF_STR` drawn as `menu.cpp`
-  draws it, opens with the machine's name, the version, the docs'
-  address and a blank, fits the 15 rows above Exit, and every text line
-  fits its row (`gen/osd_gate.py`).
+  draws it, opens with the machine's name, the docs' address and a
+  blank, fits the 15 rows above Exit, and every text line fits its
+  row (`gen/osd_gate.py`).
 - `sdc_filters_mister`: `RP6502.sdc`, `wiring.sdc` and `sync.sdc` name
   only what the MiSTer RTL has.
 - `sys_sdc_names`: none of `sys_top.sdc`'s bare name patterns can match

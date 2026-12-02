@@ -76,14 +76,12 @@ module emu
      * ROM's savestate files at each Load ROM and writes back as they
      * change. It has no UART field, so the OSD has no UART mode and Main
      * leaves the console's serial line to MiSTer's Linux, which has it as
-     * /dev/ttyS1. The root page opens with three text lines, - entries,
+     * /dev/ttyS1. The root page opens with two text lines, - entries,
      * which Main draws after a space and never selects, and a blank: the
-     * machine's name, TITLE_CONF from mister_version_pkg, the build's
-     * version, VERSION_CONF from mister_stamp_pkg, and the docs' address,
-     * DOCS_CONF from mister_version_pkg. With Load ROM, the savestates,
-     * Settings, Reset and the blanks between them the page is 13 of the
-     * menu's 16 rows, the last of which is Main's Exit, so it never
-     * scrolls. FS1 is Load ROM, a file at ioctl index 1 with its save, S,
+     * machine's name, TITLE_CONF, and the docs' address, DOCS_CONF, both
+     * from mister_version_pkg. With Load ROM, the savestates, Settings,
+     * Reset and the blanks between them the page is 12 of the menu's 16
+     * rows, the last of which is Main's Exit, so it never scrolls. FS1 is Load ROM, a file at ioctl index 1 with its save, S,
      * mounted on SD slot 0, which Main copies into the DDR3 itself at the
      * ROM slot, SLOT_CONF from mister_version_pkg, and tells the core
      * only its size, up to 128 MB less a byte. Status bits 2:1 are the
@@ -107,7 +105,6 @@ module emu
     localparam CONF_STR = {
         "RP6502;", mister_version_pkg::SS_CONF, ";",
         mister_version_pkg::TITLE_CONF,
-        mister_stamp_pkg::VERSION_CONF,
         mister_version_pkg::DOCS_CONF,
         "-;",
         "FS1,RP*,Load ROM,", mister_version_pkg::SLOT_CONF, ";",

@@ -5,13 +5,12 @@
 
 """The OSD's root page, RP6502.sv's CONF_STR as Main draws it, checked
 whole. CONF_STR is joined from string literals, gen/version.py's
-mister_version_pkg entries, gen/stamp.py's VERSION_CONF, taken at the full
-width osd_text allows, and BUILD_DATE, taken at its six digits. The gate
+mister_version_pkg entries and BUILD_DATE, taken at its six digits. The gate
 draws the root page as Main's menu.cpp does (MENU_GENERIC_MAIN2) and
 checks:
 
-- the page opens with the machine's name, the version and the docs'
-  address, each a text line, and a blank line after them;
+- the page opens with the machine's name and the docs' address, each a
+  text line, and a blank line after them;
 - the page fits the menu's 16 rows less Main's Exit, so it never scrolls;
 - every hand-written text line is one osd_text would make;
 - the whole string, at its widest, fits Main's CONF_MAX.
@@ -53,8 +52,6 @@ def conf_str(top: str, v) -> str:
         elif pkg == "mister_version_pkg" and isinstance(getattr(v, name, None),
                                                         str):
             out.append(getattr(v, name))
-        elif (pkg, name) == ("mister_stamp_pkg", "VERSION_CONF"):
-            out.append(v.osd_text("-" * v.OSD_TEXT_WIDTH, "the widest version"))
         elif macro == "BUILD_DATE":
             out.append(BUILD_DATE)
         else:
@@ -87,12 +84,10 @@ def main() -> int:
     rows = root_page(conf)
     bad = []
 
-    widest = v.osd_text("-" * v.OSD_TEXT_WIDTH, "the widest version")
-    head = [v.TITLE_CONF[:-1], widest[:-1], v.DOCS_CONF[:-1], "-"]
-    if rows[:4] != head:
+    head = [v.TITLE_CONF[:-1], v.DOCS_CONF[:-1], "-"]
+    if rows[:3] != head:
         bad.append("the root page does not open with the machine's name, "
-                   "the version, the docs' address and a blank line: "
-                   f"{rows[:4]}")
+                   f"the docs' address and a blank line: {rows[:3]}")
     if len(rows) > ROWS:
         bad.append(f"the root page is {len(rows)} rows, and the OSD shows "
                    f"{ROWS} above Exit")
