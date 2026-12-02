@@ -72,11 +72,11 @@ static uint32_t os_read(uint8_t word)
     return v;
 }
 
-static void os_write(uint8_t word, uint32_t v)
+static void os_write(uint8_t word, uint32_t v, uint8_t strb = 0xF)
 {
     dut->b_we = 1;
     dut->b_word = word;
-    dut->b_wstrb = 0xF;
+    dut->b_wstrb = strb;
     dut->b_wdata = v;
     tick();
 }
@@ -166,6 +166,27 @@ UTEST(opregs, an_rw_refill_waits_for_a_calm_clock)
     tick();
     ASSERT_EQ(dut->rootp->regs__DOT__regs[4], 0x33);
     ASSERT_EQ(dut->rootp->regs__DOT__regs[8], 0x33);
+}
+
+/* The xstack's guard word takes the soft CPU's stores of a byte or a half
+ * as it takes a word's: each byte lane its strobe says, and no other.
+ * catches: a guard byte written by another lane's strobe, or not by its
+ * own. */
+UTEST(opregs, the_guard_takes_each_byte_lane_alone)
+{
+    power_on();
+    os_write(W_GUARD, 0x00000000u);
+    static const uint32_t steps[][2] = {
+        {0x2, 0x0000BB00u}, {0x8, 0xDD00BB00u},
+        {0x1, 0xDD00BB11u}, {0x4, 0xDDCCBB11u}};
+    for (auto &st : steps)
+    {
+        os_write(W_GUARD, 0xDDCCBB11u, (uint8_t)st[0]);
+        ASSERT_EQ(st[1], os_read(W_GUARD));
+    }
+    os_write(W_GUARD, 0x5Au, 0x1);
+    cpu_write(RS_OP, 0x00);
+    ASSERT_EQ(0x5A, cpu_read(RS_XSTACK));
 }
 
 UTEST_MAIN()

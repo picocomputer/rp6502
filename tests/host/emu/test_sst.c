@@ -30,6 +30,7 @@
 #include "emu_boot.h"
 #include "stdsys.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define O_WR 0x02
@@ -823,6 +824,39 @@ UTEST(sst, a_console_no_host_gives_is_refused)
     c = (sst_cursor_t){row, row + canvas_sst.size, false, NULL};
     ASSERT_TRUE(canvas_sst.load(&c, 0));
     ASSERT_TRUE(on_console(640, 480, 30));
+}
+
+/* A state names the running program, whose image the load reopens by that
+ * name. When the file there now is another image, as when a program is
+ * replaced by another of the same name, the load is refused, and says so.
+ * catches: a state loaded over an image it was not made from. */
+UTEST(sst, a_state_of_another_image_is_refused)
+{
+    static uint8_t image[1 << 20];
+    const char *path = TEST_SCRATCH "/another.rp6502";
+    FILE *f = fopen(TEST_FIXTURE, "rb");
+    ASSERT_TRUE(f != NULL);
+    size_t n = fread(image, 1, sizeof image, f);
+    fclose(f);
+    ASSERT_GT(n, (size_t)0);
+    ASSERT_LT(n, sizeof image);
+    f = fopen(path, "wb");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(fwrite(image, 1, n, f), n);
+    fclose(f);
+
+    ASSERT_TRUE(emu_restart(path));
+    emu_frames(5);
+    ASSERT_EQ(take(), (const char *)NULL);
+    f = fopen(path, "ab");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(fwrite(image, 1, 16, f), (size_t)16);
+    fclose(f);
+    const char *why = sst_load(blob, sst_size(), 0);
+    ASSERT_TRUE(why != NULL);
+    ASSERT_TRUE(strstr(why, "image has changed") != NULL);
+    ASSERT_TRUE(emu_restart(TEST_FIXTURE));
+    remove(path);
 }
 
 /* Every row's id and slot size, in the order its chunk lies in the blob, from

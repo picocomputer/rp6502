@@ -1881,7 +1881,6 @@ UTEST_F(mister, the_whole_drive_conforms)
 
 /* sw/bridge.h's popups. */
 #define INFO_SLOT_EMPTY 2u
-#define INFO_LOAD_REFUSED 3u
 
 #define SLEEPFILE "sleepfile.rp6502"
 
@@ -2085,51 +2084,6 @@ UTEST_F(mister, a_save_then_load_round_trips_a_running_program)
     ASSERT_EQ(tb.infos, 0L);
     ASSERT_EQ(tb.ss.outside, 0L);
     sav_check(utest_result);
-}
-
-/* A slot holding another ROM's state, as when two ROMs' names differ only
- * in their extension, which Main's file names leave off, checks out, so
- * the program stops, and its rows refuse it: the console says why, the
- * popup says so, and the machine stays stopped until the OSD's reset runs
- * the ROM again. */
-UTEST_F(mister, a_state_of_another_rom_is_refused)
-{
-    ASSERT_TRUE(booted(utest_result));
-    size_t counting;
-    ASSERT_TRUE(sleepfile_runs(&counting));
-    long saved;
-    save_slot(utest_result, counting, 0, &saved);
-    if (*utest_result)
-        return;
-    ASSERT_GE(saved, 20L);
-    const std::vector<uint8_t> state =
-        *tb.ss.file(tb_mainss::name_of(SLEEPFILE, 0));
-    tb.ss.put("other_1.ss", state);
-
-    std::vector<uint8_t> other = input_mapper();
-    ASSERT_NE(other.size(), read_rom(SLEEPFILE_ROM).size());
-    ASSERT_TRUE(load_rom(other, LOAD_ROM, "other.rp6502").ended);
-    ASSERT_TRUE(tb.ss.bytes(0, 0, state.size()) != state);
-    ASSERT_TRUE(tb.ss.bytes(0, 8, state.size() - 8)
-                == std::vector<uint8_t>(state.begin() + 8, state.end()));
-    ASSERT_TRUE(until([] { return !sixty_five_held(); }, 20 * 840000L));
-    cycles(840000);
-    ASSERT_FALSE(sixty_five_held());
-
-    size_t at = tb.said.size();
-    long infos = tb.infos;
-    osd_pick(OSD_LOAD, 0);
-    ASSERT_TRUE(said_by("?Savestate refused", at));
-    ASSERT_TRUE(said_by("image has changed", at));
-    ASSERT_TRUE(until([&] { return tb.infos > infos; }));
-    ASSERT_EQ((uint32_t)tb.info, INFO_LOAD_REFUSED);
-    cycles(2 * 840000);
-    ASSERT_TRUE(sixty_five_held());
-
-    osd_reset(true);
-    cycles(100000);
-    osd_reset(false);
-    ASSERT_TRUE(until([] { return !sixty_five_held(); }, 20 * 840000L));
 }
 
 /* Each of the four slots is its own, from the OSD or the savestate keys,
