@@ -10,6 +10,9 @@
 #include "utest.h"
 #include "verilated.h"
 
+#include <string>
+#include <vector>
+
 static const int TB_PX = 2;
 static const int TB_H_TOTAL = 800;
 static const int TB_V_TOTAL = 525;
@@ -86,6 +89,109 @@ UTEST(rtl, the_screen_trails_the_beam_by_a_line)
     ASSERT_EQ(pulses, 1);
     ASSERT_EQ(raster_scanline(), 0);
     ASSERT_EQ(raster_h(), 0);
+    raster_free();
+}
+
+/* catches: a vsync line the program moves taking effect mid-frame, rather
+ * than as the next frame starts. The line moves after the beam has passed
+ * its new place, so this frame still pulses on the old line and the next on
+ * the new, once each. */
+UTEST(rtl, a_moved_vsync_line_takes_effect_at_the_next_frame)
+{
+    raster_init();
+    auto *r = dut->rootp;
+    while (raster_scanline() != 300)
+        raster_clocks(1);
+    r->wiring__DOT__vga__DOT__prog__DOT__vsync_shadow = 240;
+    std::vector<int> lines;
+    for (int frame = 0; frame < 2; frame++)
+    {
+        while (raster_scanline() != 0)
+        {
+            if (raster_vsync())
+                lines.push_back(raster_scanline());
+            raster_clocks(1);
+        }
+        while (raster_scanline() == 0)
+            raster_clocks(1);
+    }
+    ASSERT_EQ(lines.size(), (size_t)2);
+    ASSERT_EQ(lines[0], 479);
+    ASSERT_EQ(lines[1], 239);
+    raster_free();
+}
+
+/* $FFE3 steps once a vsync pulse, and with bit 7 of $FFF0 set the pulse
+ * interrupts the 6502, which a read of $FFF0 acknowledges. No firmware:
+ * the program is put in SRAM and the beam is held near the vsync line, so a
+ * pulse comes every few lines rather than every frame. */
+UTEST(rtl, ffe3_counts_pulses_and_fff0_acknowledges_the_interrupt)
+{
+    /* ldy #4; ldx $FFE3; w: cpx $FFE3; beq w; ldx $FFE3; stx $FFE1; dey;
+     * bne w; lda #$80; sta $FFF0; cli; wai; lda #'Q'; sta $FFE1; stp;
+     * irq: pha; lda $FFF0; sta $FFE1; pla; rti */
+    static const uint8_t prog[] = {
+        0xA0, 0x04,
+        0xAE, 0xE3, 0xFF,
+        0xEC, 0xE3, 0xFF, /* w at $0205 */
+        0xF0, 0xFB,
+        0xAE, 0xE3, 0xFF,
+        0x8E, 0xE1, 0xFF,
+        0x88,
+        0xD0, 0xF2,
+        0xA9, 0x80,
+        0x8D, 0xF0, 0xFF,
+        0x58,
+        0xCB,
+        0xA9, 0x51,
+        0x8D, 0xE1, 0xFF,
+        0xDB,
+        0x48,             /* irq at $0220 */
+        0xAD, 0xF0, 0xFF,
+        0x8D, 0xE1, 0xFF,
+        0x68,
+        0x40,
+    };
+    raster_init();
+    tb_clock(dut);
+    tb_clock(dut);
+    dut->rst_n = 1;
+    auto *r = dut->rootp;
+    for (size_t i = 0; i < 0x10000; i++)
+        r->wiring__DOT__sram__DOT__mem[i] = 0;
+    for (size_t i = 0; i < sizeof prog; i++)
+        r->wiring__DOT__sram__DOT__mem[0x0200 + i] = prog[i];
+    r->wiring__DOT__ria__DOT__regs[0x1C] = 0x00;
+    r->wiring__DOT__ria__DOT__regs[0x1D] = 0x02;
+    r->wiring__DOT__ria__DOT__regs[0x1E] = 0x20;
+    r->wiring__DOT__ria__DOT__regs[0x1F] = 0x02;
+    r->wiring__DOT__resb = 1;
+
+    std::string out;
+    std::vector<int> pulses_before;
+    int pulses = 0;
+    for (int i = 0; i < 2000000 && !r->wiring__DOT__cpu__DOT__stop_flag; i++)
+    {
+        if (raster_scanline() < 476)
+        {
+            r->wiring__DOT__vid_v = 476;
+            r->wiring__DOT__vid_h = 0;
+        }
+        pulses += raster_vsync();
+        tb_clock(dut);
+        if (dut->wiring_tx_valid)
+        {
+            out.push_back((char)dut->wiring_tx_data);
+            pulses_before.push_back(pulses);
+        }
+    }
+    ASSERT_TRUE(r->wiring__DOT__cpu__DOT__stop_flag);
+    ASSERT_EQ(out.size(), (size_t)6);
+    for (int i = 1; i < 4; i++)
+        ASSERT_EQ((uint8_t)(out[i] - out[i - 1]),
+                  (uint8_t)(pulses_before[i] - pulses_before[i - 1]));
+    ASSERT_EQ((uint8_t)out[4], 0x80);
+    ASSERT_EQ((uint8_t)out[5], 'Q');
     raster_free();
 }
 

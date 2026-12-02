@@ -1,7 +1,6 @@
-rp6502_add_machine_test(raster MACHINE mister)
-
-rp6502_add_machine_test(vsync_rtl SOURCES test_vsync_rtl.cpp TIMEOUT 120
-    MACHINE pocket)
+# The beam, the screen's line behind it and the vsync pulse, and what a 6502
+# on the machine sees of the pulse: $FFE3 and the interrupt. No firmware.
+rp6502_add_machine_test(raster MACHINE mister TIMEOUT 120)
 
 rp6502_add_module_test(pixtail MACHINE mister
     TOP pixtail
