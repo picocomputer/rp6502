@@ -367,32 +367,22 @@ static const char *script_free(opl_script_t *s, uint8_t page, uint32_t jitter = 
 UTEST(opl, power_on) { SCRIPT(opl_script_power_on(&s), 0x12); }
 UTEST(opl, levels) { SCRIPT(opl_script_levels(&s), 0xF0); }
 
-/* The envelope timer's wrap, which comes once in 2^19 samples: eg_wrap's
- * notes, the timer moved on to where the script has it some 28000 samples
- * before its end, and those samples, when the wrap comes amid its fastest
- * re-keys. test_opl.c holds the whole script to the die. */
+/* The envelope timer's wrap amid eg_wrap's fastest re-keys. The script
+ * starts the timer at eg_t, whole 2^13 steps, which leave the low bits the
+ * envelopes read as they were, so it is moved on by eg_t at sample 4000: at
+ * sample 0 its value, 0, is too common to find in opl.c's state. test_opl.c
+ * holds the script to the die. */
 UTEST(opl, eg_wrap)
 {
     opl_script_t s = {};
     opl_script_eg_wrap(&s);
-    const uint32_t lead = 4000;
-    eg_skip = 31 * 0x2000;
-    const uint32_t gone = 2 * eg_skip, from = lead + gone;
-    evs.clear();
-    ev_map(0, 0x1212);
-    for (size_t i = 0; i < s.count; i++)
-        if (s.w[i].n < lead)
-            ev_write(s.w[i].n, (uint16_t)(0x1212 + s.w[i].reg), s.w[i].val);
-    evs.push_back({lead, EV_EG_SKIP, 0, 0, -1});
-    for (size_t i = 0; i < s.count; i++)
-        if (s.w[i].n >= from)
-            ev_write(s.w[i].n - gone, (uint16_t)(0x1212 + s.w[i].reg), s.w[i].val);
-    const uint32_t samples = s.samples - gone;
-    opl_script_free(&s);
-    for (uint32_t n = 999; n < samples; n += 1000)
-        ev_drops(n);
+    eg_skip = s.eg_t;
+    ev_script(&s, 0x12);
+    evs.push_back({4000, EV_EG_SKIP, 0, 0, -1});
     std::stable_sort(evs.begin(), evs.end(),
                      [](const opl_ev &a, const opl_ev &b) { return a.n < b.n; });
+    const uint32_t samples = s.samples;
+    opl_script_free(&s);
     ASSERT_OK(compare(samples));
     /* The timer started past eg_skip, so it wrapped if it ends below. */
     ASSERT_LT((uint32_t)dut->rootp->opl__DOT__egt, eg_skip);

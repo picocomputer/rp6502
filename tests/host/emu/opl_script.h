@@ -27,6 +27,8 @@ typedef struct
     opl_write_t *w;
     size_t count, cap;
     uint32_t samples;
+    /* The envelope timer at sample 0, which a reset leaves at 0. */
+    uint32_t eg_t;
 } opl_script_t;
 
 /* Where a pushed write went: the sample it was applied before, or one of

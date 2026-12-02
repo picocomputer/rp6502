@@ -35,7 +35,16 @@ static fmopl2_t lle;
 static int lle_sy, lle_sh;
 static uint32_t lle_sr;
 static int16_t *lle_out;
-static uint32_t lle_falls, lle_samples;
+static uint32_t lle_falls, lle_samples, lle_eg_t;
+
+/* The envelope timer is an 18-bit shift register, one bit a cycle, LSB
+ * first; when SH falls its bit 0 is at bit 4. Its masked copy holds the bits
+ * up to the lowest set one. */
+static int lle_eg_rotated(uint32_t t)
+{
+    t &= 0x3FFFF;
+    return (int)((t << 4 | t >> 14) & 0x3FFFF);
+}
 
 static void lle_half(int level)
 {
@@ -48,6 +57,11 @@ static void lle_half(int level)
     if (!lle.o_sh && lle_sh)
     {
         uint32_t k = lle_falls++;
+        if (lle_out && k == 0)
+        {
+            lle.eg_timer[0] = lle.eg_timer[1] = lle_eg_rotated(lle_eg_t);
+            lle.eg_timer_masked[0] = lle.eg_timer_masked[1] = lle_eg_rotated(lle_eg_t & (0u - lle_eg_t));
+        }
         if (lle_out && k >= LLE_LAG && k - LLE_LAG < lle_samples)
         {
             int m = (int)(lle_sr & 0x3FF) - 512;
@@ -110,6 +124,7 @@ const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *o
 
     lle_out = out;
     lle_samples = schedule->samples;
+    lle_eg_t = schedule->eg_t;
     lle_falls = 0;
     size_t i = 0;
     bool data = false;

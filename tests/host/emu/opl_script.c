@@ -85,6 +85,7 @@ uint32_t opl_pace(const opl_script_t *pushes, uint32_t *at, opl_script_t *schedu
     bool half = false;
     schedule->count = 0;
     schedule->samples = pushes->samples;
+    schedule->eg_t = pushes->eg_t;
     for (uint32_t n = 0; n < pushes->samples; n++)
     {
         for (; i < pushes->count && pushes->w[i].n == n; i++)
@@ -173,6 +174,7 @@ static void opl_begin(opl_script_t *s, uint32_t seed, uint32_t samples)
 {
     s->count = 0;
     s->samples = samples;
+    s->eg_t = 0;
     opl_s = s;
     opl_seed = seed * 2654435761u + 0x9E3779B9u;
     opl_jitter = 0;
@@ -526,6 +528,7 @@ void opl_script_holes(opl_script_t *s, const opl_script_t *src, uint32_t seed)
     opl_seed = seed * 2654435761u + 0x9E3779B9u;
     s->count = 0;
     s->samples = src->samples;
+    s->eg_t = src->eg_t;
     for (size_t i = 0; i < src->count; i++)
     {
         opl_write_t w = src->w[i];
@@ -864,9 +867,14 @@ void opl_script_test_bits(opl_script_t *s, uint32_t seed)
     opl_w(0x01, 0x20);
 }
 
-/* Slow envelopes across the envelope timer's wrap at 2^19 samples. */
+/* Slow envelopes across the envelope timer's wrap, which comes once in
+ * 2^19 samples. The notes are keyed in the first 4000 samples; the timer
+ * starts 31 * 2^13 steps on, and the 2 * 31 * 2^13 samples those take are
+ * cut out of the re-keys after, so the wrap comes at sample 16384, amid the
+ * fastest of them. */
 void opl_script_eg_wrap(opl_script_t *s)
 {
+    const uint32_t lead = 4000, skip = 31 * 0x2000, gone = 2 * skip;
     opl_begin(s, 11, 540000);
     opl_w(0x01, 0x20);
     for (int c = 0; c < 9; c++)
@@ -883,6 +891,18 @@ void opl_script_eg_wrap(opl_script_t *s)
         opl_w(0xB0 + c, (1 + c % 7) << 2 | 1);
         opl_w(0xB0 + c, 0x20 | (1 + c % 7) << 2 | 1);
     }
+    size_t k = 0;
+    for (size_t i = 0; i < s->count; i++)
+        if (s->w[i].n < lead || s->w[i].n >= lead + gone)
+        {
+            s->w[k] = s->w[i];
+            if (s->w[k].n >= lead)
+                s->w[k].n -= gone;
+            k++;
+        }
+    s->count = k;
+    s->samples -= gone;
+    s->eg_t = skip;
 }
 
 #define D(reg, val) opl_dense(reg, val, 0)

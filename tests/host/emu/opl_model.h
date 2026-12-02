@@ -12,7 +12,8 @@
 
 #include <stdint.h>
 
-void model_reset(void);
+/* From reset, with the envelope timer at eg_t. */
+void model_reset(uint32_t eg_t);
 /* Applies a write before the next sample. */
 void model_write(uint8_t reg, uint8_t val);
 /* Renders one chip sample and returns its YM3014B word. */

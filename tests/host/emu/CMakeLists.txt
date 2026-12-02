@@ -156,9 +156,6 @@ if(RP6502_HAVE_LLE)
         set_source_files_properties(${_lle}/fmopl2.c PROPERTIES
             COMPILE_OPTIONS "-O2;-w")
     endif()
-    # opl.lle_eg_wrap plays about 11 s of audio across the envelope
-    # timer's wrap.
-    set_property(TEST opl APPEND PROPERTY LABELS slow)
 else()
     message(WARNING "YM3812-LLE absent — the OPL2 test skipped.")
 endif()

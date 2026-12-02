@@ -44,11 +44,14 @@ int opl_forced_slots(void);
 
 static char why[640];
 
+static void engine_start(uint32_t eg_t);
+static uint32_t engine_eg_t(void);
+
 /* Fed as the firmware feeds it: a sample's writes are pushed, then the
  * sample is rendered. */
 static void engine_run(const opl_script_t *pushes, int16_t *out)
 {
-    opl_reset();
+    engine_start(pushes->eg_t);
     applied.count = 0;
     size_t i = 0;
     for (now = 0; now < pushes->samples; now++)
@@ -96,7 +99,7 @@ static const char *none_forced(const opl_script_t *pushes)
 
 static void model_run(const opl_script_t *schedule, int16_t *out)
 {
-    model_reset();
+    model_reset(schedule->eg_t);
     size_t i = 0;
     for (uint32_t n = 0; n < schedule->samples; n++)
     {
@@ -416,12 +419,14 @@ UTEST(opl, lle_decay_sl0)
     ASSERT_OK(lle_settled_free(&s));
 }
 
-/* About 11 s, across the envelope timer's wrap. */
 UTEST(opl, lle_eg_wrap)
 {
     opl_script_t s = {0};
     opl_script_eg_wrap(&s);
+    const uint32_t from = s.eg_t;
     ASSERT_OK(lle_free(&s));
+    /* The timer started at from, so it wrapped if it ends below. */
+    ASSERT_LT(engine_eg_t(), from);
 }
 
 /* ---------------- pacing ---------------- */
@@ -639,10 +644,28 @@ static uint32_t engine_credit(void)
     return blob[SST_CREDIT];
 }
 
+/* The engine's envelope timer, from a saved state. */
+static uint32_t engine_eg_t(void)
+{
+    save();
+    return get_be(blob + SST_T, 4);
+}
+
 static void put_be(uint8_t *p, unsigned len, uint32_t v)
 {
     for (unsigned k = 0; k < len; k++)
         p[k] = (uint8_t)(v >> 8 * (len - 1 - k));
+}
+
+/* The engine from reset, its envelope timer at eg_t. */
+static void engine_start(uint32_t eg_t)
+{
+    opl_reset();
+    if (!eg_t)
+        return;
+    save();
+    put_be(blob + SST_T, 4, eg_t);
+    load(opl_sst.size);
 }
 
 /* The engine from the state in start, or from reset. */
