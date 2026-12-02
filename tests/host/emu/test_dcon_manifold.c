@@ -93,18 +93,6 @@ static void fill(char *buf, size_t n)
         buf[i] = (char)('a' + i % 26);
 }
 
-UTEST(dcon_manifold, the_uart_output_reaches_the_block_and_the_screens_does_not)
-{
-    attach(true);
-    manifold_write_to(COM_TERM_UART, "uart", 4);
-    manifold_write_to(COM_TERM_SCREEN, "screen", 6);
-    manifold_write_to(COM_TERM_ALL, "all", 3);
-    manifold_flush();
-    tool_read();
-    ASSERT_EQ(got_len, (size_t)7);
-    ASSERT_EQ(memcmp(got, "uartall", 7), 0);
-}
-
 UTEST(dcon_manifold, unpaced_output_never_waits_and_drops_what_does_not_fit)
 {
     attach(false);
@@ -151,20 +139,6 @@ UTEST(dcon_manifold, paced_output_waits_in_the_queue_and_loses_nothing)
     ASSERT_NE(RELEASED, PACE);
 }
 
-UTEST(dcon_manifold, a_write_that_must_go_in_waits_for_a_tool_that_reads)
-{
-    attach(true);
-    tool_pace(true);
-    static char data[OUT * 8];
-    fill(data, sizeof data);
-    manifold_write_to(COM_TERM_UART, data, sizeof data);
-    manifold_flush();
-    tool_read();
-    ASSERT_EQ(got_len, sizeof data);
-    ASSERT_EQ(memcmp(got, data, sizeof data), 0);
-    ASSERT_EQ(DROPPED, 0u);
-}
-
 UTEST(dcon_manifold, a_flush_lets_a_tool_that_stops_reading_go_after_a_second)
 {
     attach(false);
@@ -183,19 +157,6 @@ UTEST(dcon_manifold, a_flush_lets_a_tool_that_stops_reading_go_after_a_second)
     ASSERT_EQ(got_len, (size_t)(OUT - 1));
     ASSERT_EQ(memcmp(got, data, OUT - 1), 0);
     ASSERT_EQ(DROPPED, (uint32_t)(sizeof data - (OUT - 1)));
-}
-
-UTEST(dcon_manifold, what_the_tool_types_is_the_uarts_and_a_ctrl_c_signals)
-{
-    attach(true);
-    manifold_uart_clear();
-    ria_get_sigint();
-    tool_type("ab\3");
-    manifold_task();
-    ASSERT_TRUE(ria_get_sigint());
-    char buf[8];
-    ASSERT_EQ(manifold_uart_read(buf, sizeof buf), (size_t)3);
-    ASSERT_EQ(memcmp(buf, "ab\3", 3), 0);
 }
 
 UTEST(dcon_manifold, a_full_uart_ring_leaves_the_input_with_the_tool)

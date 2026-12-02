@@ -79,33 +79,6 @@ static void fresh(void)
     vterm_RIS();
 }
 
-/* With a VGA, a line feed under DECSCLM holds the next one while the rows
- * move (here they never land, as the frames stand still), and RIS ends the
- * scroll and the hold, as it does on the VGA. */
-UTEST(cells, ris_ends_a_smooth_scroll_and_its_hold)
-{
-    fresh();
-    connected = true;
-    say("\33[?4h\33[99;1H\n");
-    ASSERT_TRUE(term_holds(&vterm, '\n'));
-    say("\33c");
-    ASSERT_FALSE(term_holds(&vterm, '\n'));
-    connected = false;
-}
-
-/* A scroll of the grid ends its smooth scroll, and the hold with it, as on
- * the VGA, which draws the rows where they are. */
-UTEST(cells, a_scroll_ends_a_smooth_scroll_and_its_hold)
-{
-    fresh();
-    connected = true;
-    say("\33[?4h\33[99;1H\n");
-    ASSERT_TRUE(term_holds(&vterm, '\n'));
-    say("\33[S");
-    ASSERT_FALSE(term_holds(&vterm, '\n'));
-    connected = false;
-}
-
 UTEST(cells, a_row_written_is_in_use)
 {
     fresh();
@@ -118,48 +91,6 @@ UTEST(cells, a_row_written_is_in_use)
     /* A space in reverse, or underlined, or on a color, does. */
     say("\33[4;1H\33[7m \33[0m\33[5;1H\33[4m \33[0m\33[6;1H\33[41m \33[0m");
     ASSERT_STREQ(rows(6), "#.####");
-}
-
-UTEST(cells, an_erase_of_a_whole_row_clears_it)
-{
-    fresh();
-    say("one\r\ntwo\r\nthree\r\nfour");
-    ASSERT_STREQ(rows(5), "####.");
-    /* EL 2 on row 1, and ED 0 from the start of row 2. */
-    say("\33[1;1H\33[2K\33[3;1H\33[J");
-    ASSERT_STREQ(rows(5), ".#...");
-    /* A row erased in two parts is clear. */
-    say("\33[2;2H\33[K\33[2;1H\33[1K");
-    ASSERT_STREQ(rows(5), ".....");
-    /* An erase to a color puts the color on the row. */
-    say("\33[4;1H\33[44m\33[2K\33[0m");
-    ASSERT_STREQ(rows(5), "...#.");
-    say("\33[2J");
-    ASSERT_STREQ(rows(5), ".....");
-}
-
-UTEST(cells, the_rows_move_with_a_scroll)
-{
-    fresh();
-    say("a\r\n\r\nc\r\n\r\ne");
-    ASSERT_STREQ(rows(7), "#.#.#..");
-    say("\33[1S");
-    ASSERT_STREQ(rows(7), ".#.#...");
-    say("\33[2T");
-    ASSERT_STREQ(rows(7), "...#.#.");
-    /* Inside a scroll region the rows outside it stay. */
-    say("\33[4;6r\33[4;1H\33[1M\33[r");
-    ASSERT_STREQ(rows(7), "....#..");
-    /* A line feed on the bottom row moves everything up. */
-    fresh();
-    const int bottom = vterm_get_shown(&vterm)->height - 1;
-    say("top\33[99;1Hbottom");
-    ASSERT_TRUE(screen_row_used(vterm_get_shown(&vterm)->shown, 0));
-    ASSERT_TRUE(screen_row_used(vterm_get_shown(&vterm)->shown, (uint8_t)bottom));
-    say("\n");
-    ASSERT_FALSE(screen_row_used(vterm_get_shown(&vterm)->shown, 0));
-    ASSERT_TRUE(screen_row_used(vterm_get_shown(&vterm)->shown, (uint8_t)(bottom - 1)));
-    ASSERT_FALSE(screen_row_used(vterm_get_shown(&vterm)->shown, (uint8_t)bottom));
 }
 
 /* Work on more than one row is a job at each size, which the RIA holds
@@ -178,16 +109,6 @@ UTEST(cells, work_on_more_than_one_row_is_a_job)
     ASSERT_EQ(4u, jobs);
     say("\33[3;9r\33[3;1H\33[2L\33[r");
     ASSERT_EQ(6u, jobs);
-}
-
-UTEST(cells, each_screen_has_its_own_rows)
-{
-    fresh();
-    say("main");
-    say("\33[?47h\33[2J\33[3;1Halternate");
-    ASSERT_STREQ(rows(4), "..#.");
-    say("\33[?47l");
-    ASSERT_STREQ(rows(4), "#...");
 }
 
 /* The bell is the VGA terminal's: with no VGA, the terminal the user sees

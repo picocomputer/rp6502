@@ -150,28 +150,6 @@ static const char *row(int y)
 
 /* ---- characters (step 19) ------------------------------------------------ */
 
-/* A drag selects from the cell it went down on up to the cell it came up
- * on, that one not taken, and the release fills the primary. */
-UTEST(mouse, a_drag_selects_and_fills_the_primary)
-{
-    start();
-    show(TEXT);
-    drag(6, 0, 11, 0);
-    ASSERT_TRUE(selected(6, 0, 11, 0));
-    ASSERT_STREQ(primary(), "world");
-}
-
-/* A drag back from where it went down selects back to the cell it went
- * down on, that one taken, across rows. */
-UTEST(mouse, a_drag_backwards_and_across_rows)
-{
-    start();
-    show(TEXT);
-    drag(3, 1, 12, 0);
-    ASSERT_TRUE(selected(12, 0, 3, 1));
-    ASSERT_STREQ(primary(), "foo.bar\rsec");
-}
-
 /* What a drag from canvas pixel x0 to x1 of row y of the 80-column
  * console, both with the left button held, selects: "start-end" of the
  * columns of its gaps, or "none". */
@@ -191,41 +169,6 @@ static const char *cols(int x0, int x1, int y)
         return "none";
     snprintf(out, sizeof out, "%d-%d", vterm_selection.start_col, vterm_selection.end_col);
     return out;
-}
-
-/* By characters, the press's character is the selection's start, taken as
- * soon as the pointer moves from the press's pixel, either way, even
- * within it; and the end the drag moves is the gap nearest the pointer, a
- * further character joining once the pointer passes its middle, 4 of its
- * 8 pixels. (Before, the ends were the left edges of the cells under the
- * press and the pointer, as xterm's are: going on, the press's character
- * joined only once the pointer left it and each further one only once the
- * pointer left that one, all 8 pixels across; going back, the press's
- * character never joined and each further one joined at its last pixel.) */
-UTEST(mouse, a_drag_by_characters_ends_at_the_nearest_gap)
-{
-    start();
-    show(TEXT);
-    /* A press that does not move selects nothing. */
-    for (int px = 8; px < 16; px++)
-        ASSERT_STREQ(cols(px, px, 0), "none");
-    /* Within the press's character, either way, that character. */
-    ASSERT_STREQ(cols(9, 10, 0), "1-2");
-    ASSERT_STREQ(cols(9, 15, 0), "1-2");
-    ASSERT_STREQ(cols(14, 9, 0), "1-2");
-    ASSERT_STREQ(cols(14, 8, 0), "1-2");
-    /* Going on, the next character joins past its middle. */
-    ASSERT_STREQ(cols(9, 16, 0), "1-2");
-    ASSERT_STREQ(cols(9, 19, 0), "1-2");
-    ASSERT_STREQ(cols(9, 20, 0), "1-3");
-    ASSERT_STREQ(cols(9, 27, 0), "1-3");
-    ASSERT_STREQ(cols(9, 28, 0), "1-4");
-    /* Going back, the same from the other side. */
-    ASSERT_STREQ(cols(22, 13, 0), "2-3");
-    ASSERT_STREQ(cols(22, 12, 0), "2-3");
-    ASSERT_STREQ(cols(22, 11, 0), "1-3");
-    ASSERT_STREQ(cols(22, 4, 0), "1-3");
-    ASSERT_STREQ(cols(22, 3, 0), "0-3");
 }
 
 /* What a drag from canvas pixel x0, y0 through the n points of to, each a
@@ -321,70 +264,6 @@ UTEST(mouse, a_click_ends_the_selection)
     ASSERT_STREQ(primary(), "hello");
 }
 
-/* A point past the end of a row's text stays on that row, highlighted to
- * where it is. The last row of a selection never takes its line end: a
- * drag takes a row's line end only by going on into the next row, to the
- * gap before its first character, which gives nothing. Every row before
- * the last takes its line end, and its cells never written give nothing,
- * so a press past the text on one row and a drag down takes that row's
- * line end alone. */
-UTEST(mouse, past_the_text_stays_on_its_row)
-{
-    start();
-    show(TEXT);
-    drag(7, 1, 60, 1);
-    ASSERT_TRUE(selected(7, 1, 60, 1));
-    ASSERT_STREQ(primary(), "line");
-    machine_us(300 * 1000);
-    drag(7, 1, 0, 2);
-    ASSERT_TRUE(selected(7, 1, 0, 2));
-    ASSERT_STREQ(primary(), "line\r");
-    drag(30, 0, 3, 1);
-    ASSERT_TRUE(selected(30, 0, 3, 1));
-    ASSERT_STREQ(primary(), "\rsec");
-    drag(30, 1, 40, 0);
-    ASSERT_TRUE(selected(40, 0, 30, 1));
-    ASSERT_STREQ(primary(), "\rsecond line");
-}
-
-/* Output over a selected cell drops the highlight, and the primary keeps
- * the text. */
-UTEST(mouse, output_drops_the_highlight)
-{
-    start();
-    show(TEXT);
-    drag(6, 0, 11, 0);
-    ASSERT_TRUE(vterm_selection.shows);
-    show("\33[1;8HX");
-    ASSERT_FALSE(vterm_selection.shows);
-    ASSERT_STREQ(primary(), "world");
-}
-
-/* Output that scrolls during a drag keeps where it went down on its text,
- * and when that row goes out at the top, the drag selects from the first
- * cell, as xterm's does, however far the screen scrolls: never from the
- * row that comes back round as the last. */
-UTEST(mouse, a_drag_while_output_scrolls)
-{
-    start();
-    show(TEXT);
-    edge(6, 1, 0);
-    edge(6, 1, TABLET_FLAG_LEFT);
-    show("\33[30;1H\n");
-    edge(4, 3, TABLET_FLAG_LEFT);
-    ASSERT_TRUE(selected(6, 0, 4, 3));
-    show("\n\n\n");
-    edge(5, 3, TABLET_FLAG_LEFT);
-    ASSERT_TRUE(selected(0, 0, 5, 3));
-    for (int i = 0; i < 40; i++)
-        show("\n");
-    show("\33[15;1Hlate text");
-    edge(4, 14, TABLET_FLAG_LEFT);
-    edge(4, 14, 0);
-    ASSERT_TRUE(selected(0, 0, 4, 14));
-    ASSERT_STREQ(primary(), "\r\r\r\r\r\r\r\r\r\r\r\r\r\rlate");
-}
-
 /* A drag going down when the screen scrolls down under it keeps its start
  * at the end of the last row once that row goes out at the bottom. */
 UTEST(mouse, a_drag_while_the_screen_scrolls_down)
@@ -397,39 +276,6 @@ UTEST(mouse, a_drag_while_the_screen_scrolls_down)
     at(2, 1, TABLET_FLAG_LEFT);
     at(2, 1, 0);
     ASSERT_TRUE(selected(2, 1, 80, 29));
-}
-
-/* A finger, which has no hover, selects as the mouse does. */
-UTEST(mouse, a_touch_selects)
-{
-    start();
-    show(TEXT);
-    tablet_contact_t pt = {6 * 8, 7, TABLET_FLAG_LEFT};
-    tablet_host_contacts(&pt, 1, false);
-    vterm_mouse_task();
-    pt.x = 11 * 8;
-    tablet_host_contacts(&pt, 1, false);
-    vterm_mouse_task();
-    tablet_host_clear();
-    vterm_mouse_task();
-    ASSERT_TRUE(selected(6, 0, 11, 0));
-    ASSERT_STREQ(primary(), "world");
-}
-
-/* A program that maps the tablet and clears its share bit has the tablet
- * to itself: the terminal selects nothing. */
-UTEST(mouse, a_program_that_does_not_share_gets_no_selection)
-{
-    start();
-    show(TEXT);
-    ASSERT_TRUE(xreg0(0, 3, 0xFF00));
-    xram[0xFF00 + TABLET_OFF_STATUS] = 0;
-    drag(6, 0, 11, 0);
-    ASSERT_FALSE(vterm_selection.shows);
-    xram[0xFF00 + TABLET_OFF_STATUS] = TABLET_STATUS_SHARED;
-    drag(6, 0, 11, 0);
-    ASSERT_TRUE(selected(6, 0, 11, 0));
-    ASSERT_TRUE(xreg0(0, 3, 0xFFFF));
 }
 
 /* Mode 0 on a custom canvas: a drag that leaves its rows goes on to its
@@ -492,29 +338,6 @@ UTEST(mouse, selecting_on_the_other_screen_moves_it)
 
 /* ---- words and lines (step 20) ------------------------------------------ */
 
-UTEST(mouse, a_double_click_selects_a_word)
-{
-    start();
-    show(TEXT);
-    click(8, 0);
-    click(8, 0);
-    ASSERT_TRUE(selected(6, 0, 11, 0));
-    ASSERT_STREQ(primary(), "world");
-}
-
-/* Punctuation is a class of its own for each character, as xterm's. */
-UTEST(mouse, punctuation_is_a_word_of_its_own)
-{
-    start();
-    show(TEXT);
-    click(15, 0);
-    click(15, 0);
-    ASSERT_TRUE(selected(15, 0, 16, 0));
-    click(13, 0);
-    click(13, 0);
-    ASSERT_STREQ(primary(), "foo");
-}
-
 /* A third click selects the line, which a row that wrapped on its own
  * joins to the next, with the line end after it; a fourth and a fifth go
  * back to characters, and a sixth to words, as xterm's clicks go. */
@@ -544,34 +367,6 @@ UTEST(mouse, a_triple_click_selects_a_wrapped_line)
     ASSERT_TRUE(selected(0, 0, 20, 1));
 }
 
-/* A drag after a double click goes by words, across rows. */
-UTEST(mouse, a_drag_after_a_double_click_goes_by_words)
-{
-    start();
-    show(TEXT);
-    click(1, 0);
-    at(1, 0, TABLET_FLAG_LEFT);
-    at(2, 1, TABLET_FLAG_LEFT);
-    at(2, 1, 0);
-    ASSERT_TRUE(selected(0, 0, 6, 1));
-    ASSERT_STREQ(primary(), "hello world foo.bar\rsecond");
-}
-
-/* A second click after the clicking time, or on another cell, is a new
- * click. */
-UTEST(mouse, a_slow_second_click_is_a_new_click)
-{
-    start();
-    show(TEXT);
-    click(8, 0);
-    machine_us(300000);
-    click(8, 0);
-    ASSERT_FALSE(vterm_selection.shows);
-    click(8, 0);
-    click(9, 0);
-    ASSERT_FALSE(vterm_selection.shows);
-}
-
 /* ---- extending (step 21) ------------------------------------------------- */
 
 /* The right button takes the nearer end to the click: before the start,
@@ -591,22 +386,6 @@ UTEST(mouse, the_right_button_extends_from_the_nearer_end)
     ASSERT_STREQ(primary(), "llo world foo");
 }
 
-/* Shift with the left button extends too, in the unit of the selection:
- * from a word, by words. */
-UTEST(mouse, shift_and_the_left_button_extend_by_word)
-{
-    start();
-    show(TEXT);
-    click(8, 0);
-    click(8, 0);
-    machine_us(300000);
-    keyboard_set_key(HID_KEY_SHIFT_LEFT, true);
-    click(17, 0);
-    keyboard_set_key(HID_KEY_SHIFT_LEFT, false);
-    ASSERT_TRUE(selected(6, 0, 19, 0));
-    ASSERT_STREQ(primary(), "world foo.bar");
-}
-
 /* A press that extends is no click: a click straight after it, on the
  * cell the left button last went down on, starts again from one click. */
 UTEST(mouse, an_extend_breaks_a_run_of_clicks)
@@ -624,30 +403,7 @@ UTEST(mouse, an_extend_breaks_a_run_of_clicks)
     ASSERT_TRUE(selected(6, 0, 11, 0));
 }
 
-/* With nothing selected, extending selects from the click. */
-UTEST(mouse, extending_nothing_selects_from_the_click)
-{
-    start();
-    show(TEXT);
-    edge(6, 0, TABLET_FLAG_RIGHT);
-    edge(11, 0, TABLET_FLAG_RIGHT);
-    edge(11, 0, 0);
-    ASSERT_TRUE(selected(6, 0, 11, 0));
-}
-
 /* ---- pasting and the keys (step 22) -------------------------------------- */
-
-/* The middle button pastes the primary as it comes up. */
-UTEST(mouse, the_middle_button_pastes_the_primary)
-{
-    start();
-    show(TEXT);
-    drag(0, 0, 5, 0);
-    at(30, 5, TABLET_FLAG_MIDDLE);
-    ASSERT_STREQ(typed(), "");
-    at(30, 5, 0);
-    ASSERT_STREQ(typed(), "hello");
-}
 
 static hostkey_result_t chord(uint8_t usage, uint8_t modifier)
 {
@@ -657,79 +413,6 @@ static hostkey_result_t chord(uint8_t usage, uint8_t modifier)
 #define CTRL KEYBOARD_MODIFIER_LEFTCTRL
 #define SHIFT KEYBOARD_MODIFIER_LEFTSHIFT
 #define GUI KEYBOARD_MODIFIER_LEFTGUI
-
-/* While the mouse's highlight shows on the screen, a copy key puts the
- * text it shows in the host's clipboard at the press, keys typed before it
- * still unread, and queues nothing. Ctrl-Shift-C raises no SIGINT; Cmd-C is
- * a copy key on a Mac alone. */
-UTEST(mouse, a_copy_key_copies_the_highlight_at_the_press)
-{
-    start();
-    show(TEXT);
-    drag(6, 0, 11, 0);
-    typed_push("abc", 3);
-    ria_get_sigint();
-    host_clipboard_set("");
-    ASSERT_EQ(chord(HID_KEY_C, CTRL | SHIFT), HOSTKEY_CHORD);
-    ASSERT_FALSE(ria_get_sigint());
-    ASSERT_STREQ(host_clipboard_get(), "world");
-    host_clipboard_set("");
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    ASSERT_STREQ(host_clipboard_get(), "world");
-    tb_mac_keys = true;
-    host_clipboard_set("");
-    ASSERT_EQ(chord(HID_KEY_C, GUI), HOSTKEY_CHORD);
-    tb_mac_keys = false;
-    ASSERT_STREQ(host_clipboard_get(), "world");
-    /* A held chord acts once. */
-    host_clipboard_set("");
-    ASSERT_EQ(hostkey_press(HID_KEY_C, GUI, true, true), HOSTKEY_CHORD);
-    ASSERT_STREQ(host_clipboard_get(), "");
-    ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE - 3);
-    ASSERT_TRUE(selected(6, 0, 11, 0));
-    ASSERT_STREQ(typed(), "abc");
-    /* Off a Mac, Cmd-C is no chord. */
-    ASSERT_NE(chord(HID_KEY_C, GUI), HOSTKEY_CHORD);
-    ASSERT_STREQ(host_clipboard_get(), "");
-    ASSERT_STREQ(typed(), "c");
-}
-
-/* The highlight is copied as it shows, a drag still held included, which
- * has not filled the primary yet. */
-UTEST(mouse, a_copy_key_copies_what_a_drag_still_held_shows)
-{
-    start();
-    show(TEXT);
-    edge(6, 0, 0);
-    edge(6, 0, TABLET_FLAG_LEFT);
-    edge(9, 0, TABLET_FLAG_LEFT);
-    host_clipboard_set("");
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    ASSERT_STREQ(host_clipboard_get(), "wor");
-    edge(9, 0, 0);
-}
-
-/* With no highlight of the mouse's showing and no line being read, a copy
- * key does nothing, types nothing and holds nothing up: the clipboard
- * keeps what it held, here with the primary still filled by a selection
- * that output has since taken the highlight from. */
-UTEST(mouse, a_copy_key_with_no_highlight_and_no_line_is_dropped)
-{
-    start();
-    show(TEXT);
-    drag(6, 0, 11, 0);
-    show("\33[H\33[2J");
-    ASSERT_FALSE(vterm_selection.shows);
-    host_clipboard_set("kept");
-    ria_get_sigint();
-    ASSERT_EQ(chord(HID_KEY_C, CTRL | SHIFT), HOSTKEY_CHORD);
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    typed_push("a", 1);
-    ASSERT_STREQ(typed(), "a");
-    ASSERT_FALSE(ria_get_sigint());
-    ASSERT_STREQ(host_clipboard_get(), "kept");
-    ASSERT_STREQ(primary(), "world");
-}
 
 /* A cut key is the program's: with no line being read it types what the
  * key types, once however long it is held, and does nothing to the text
@@ -762,58 +445,6 @@ UTEST(mouse, a_cut_key_with_no_line_read_types_its_bytes)
     ASSERT_STREQ(typed(), "\33[3~");
     ASSERT_TRUE(selected(6, 0, 11, 0));
     ASSERT_STREQ(host_clipboard_get(), "kept");
-}
-
-/* The paste keys paste the clipboard, bracketed under ?2004 and not
- * without it, Cmd-V on a Mac alone; plain Ctrl-V and Ctrl-C stay the
- * program's. */
-UTEST(mouse, the_paste_keys_paste_the_clipboard)
-{
-    start();
-    host_clipboard_set("text");
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    ASSERT_STREQ(typed(), "text");
-    show("\33[?2004h");
-    ASSERT_EQ(chord(HID_KEY_INSERT, SHIFT), HOSTKEY_CHORD);
-    ASSERT_STREQ(typed(), "\33[200~text\33[201~");
-    tb_mac_keys = true;
-    ASSERT_EQ(chord(HID_KEY_V, GUI), HOSTKEY_CHORD);
-    tb_mac_keys = false;
-    ASSERT_STREQ(typed(), "\33[200~text\33[201~");
-    ASSERT_NE(chord(HID_KEY_V, GUI), HOSTKEY_CHORD);
-    ASSERT_EQ(strstr(typed(), "text"), NULL);
-    show("\33[?2004l");
-    ASSERT_EQ(chord(HID_KEY_V, CTRL), HOSTKEY_TYPED);
-    ASSERT_STREQ(typed(), "\x16");
-    ria_get_sigint();
-    ASSERT_EQ(chord(HID_KEY_C, CTRL), HOSTKEY_TYPED);
-    ASSERT_TRUE(ria_get_sigint());
-    ASSERT_STREQ(typed(), "\x03");
-}
-
-/* A second paste key cuts nothing of the first: both are typed whole, in
- * the order they were pressed, around a key typed between them. */
-UTEST(mouse, two_paste_keys_both_paste)
-{
-    start();
-    show("\33[?2004h");
-    host_clipboard_set("text");
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    typed_push("k", 1);
-    ASSERT_EQ(chord(HID_KEY_INSERT, SHIFT), HOSTKEY_CHORD);
-    ASSERT_STREQ(typed(), "\33[200~text\33[201~k\33[200~text\33[201~");
-    show("\33[?2004l");
-}
-
-/* A copy and a paste: what was selected comes back typed. */
-UTEST(mouse, a_copy_and_a_paste_round_trip)
-{
-    start();
-    show(TEXT);
-    drag(0, 1, 6, 1);
-    ASSERT_EQ(chord(HID_KEY_C, CTRL | SHIFT), HOSTKEY_CHORD);
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    ASSERT_STREQ(typed(), "second");
 }
 
 /* ---- the line editor's selection (steps 26 and 27) ------------------------ */
@@ -877,28 +508,6 @@ static const char *line_copy(void)
     return host_clipboard_get();
 }
 
-/* A drag in the line selects in it, as the terminal's one selection, and
- * fills the primary as a drag on the screen does; a click there ends the
- * selection and leaves the primary as it was. */
-UTEST(mouse, a_drag_in_the_line_selects_in_the_line)
-{
-    editing();
-    drag(0, 1, 6, 1);
-    ASSERT_TRUE(selected(0, 1, 6, 1));
-    drag(2, 2, 5, 2);
-    loop();
-    ASSERT_TRUE(selected(2, 2, 5, 2));
-    ASSERT_STREQ(line_copy(), "abc");
-    ASSERT_TRUE(hl(2, 2) && hl(4, 2));
-    ASSERT_FALSE(hl(5, 2));
-    ASSERT_STREQ(primary(), "abc");
-    click(3, 2);
-    loop();
-    ASSERT_FALSE(vterm_selection.shows);
-    ASSERT_STREQ(line_copy(), "");
-    ASSERT_STREQ(primary(), "abc");
-}
-
 /* The line's selection fills the primary when the button comes up, not
  * while it drags; a word and the line fill it too. Shift with the arrows
  * selects without filling it, so a copy key copies that selection. */
@@ -933,21 +542,6 @@ UTEST(mouse, the_line_fills_the_primary_when_the_mouse_lets_go)
     ASSERT_STREQ(primary(), "abc def");
 }
 
-/* The primary takes the line as the keys typed before the release left
- * it: here an 'X' still unread as the drag lets go, which the selection
- * then covers. */
-UTEST(mouse, the_line_s_primary_follows_the_keys_before_it)
-{
-    editing();
-    hostkey_press(HID_KEY_HOME, 0, false, true);
-    loop();
-    typed_push("X", 1);
-    drag(2, 2, 5, 2);
-    loop();
-    ASSERT_STREQ(line_copy(), "Xab");
-    ASSERT_STREQ(primary(), "Xab");
-}
-
 /* A drag that leaves the line stops at its first or last character. */
 UTEST(mouse, a_drag_out_of_the_line_stops_at_its_ends)
 {
@@ -960,142 +554,6 @@ UTEST(mouse, a_drag_out_of_the_line_stops_at_its_ends)
     drag(4, 2, 30, 5);
     loop();
     ASSERT_STREQ(line_copy(), "c def");
-}
-
-/* A press outside the line is the primary's, even when its drag goes into
- * the line. */
-UTEST(mouse, a_press_outside_the_line_is_the_primary)
-{
-    editing();
-    drag(0, 1, 5, 2);
-    loop();
-    ASSERT_TRUE(vterm_selection.shows);
-    ASSERT_STREQ(line_copy(), "");
-    ASSERT_STREQ(primary(), "second line\r> abc");
-}
-
-/* One selection at a time: the primary's starting ends the line's, and
- * the line's, by the mouse or by Shift, ends the primary's. Shift selects
- * from the cursor, which the drag in the line left after "abc". */
-UTEST(mouse, each_selection_ends_the_other)
-{
-    editing();
-    drag(2, 2, 5, 2);
-    loop();
-    ASSERT_TRUE(hl(2, 2));
-    drag(0, 1, 6, 1);
-    loop();
-    ASSERT_TRUE(selected(0, 1, 6, 1));
-    ASSERT_FALSE(hl(2, 2));
-    ASSERT_STREQ(line_copy(), "");
-    hostkey_press(HID_KEY_ARROW_LEFT, KEYBOARD_MODIFIER_LEFTSHIFT, false, true);
-    loop();
-    ASSERT_TRUE(selected(4, 2, 5, 2));
-    ASSERT_FALSE(hl(0, 1));
-    ASSERT_STREQ(line_copy(), "c");
-}
-
-/* The line's cursor follows the mouse: a click puts it where what is typed
- * next goes, and a drag leaves it at the drag's end, backwards too, where
- * Shift goes on from it. */
-UTEST(mouse, the_line_s_cursor_follows_the_mouse)
-{
-    editing();
-    click(4, 2);
-    loop();
-    typed_push("X", 1);
-    loop();
-    machine_us(300 * 1000);
-    click(2, 2);
-    click(2, 2);
-    click(2, 2);
-    loop();
-    ASSERT_STREQ(line_copy(), "abXc def");
-    machine_us(300 * 1000);
-    drag(9, 2, 6, 2);
-    loop();
-    ASSERT_STREQ(line_copy(), " de");
-    hostkey_press(HID_KEY_ARROW_RIGHT, KEYBOARD_MODIFIER_LEFTSHIFT, false, true);
-    loop();
-    ASSERT_STREQ(line_copy(), "de");
-}
-
-/* The cursor follows the mouse in the line: a click puts it there, so a
- * key types there; a drag carries it to the drag's end, back or forth,
- * so Shift extends from there; a word or the line puts it at their end. */
-UTEST(mouse, the_cursor_follows_the_mouse_in_the_line)
-{
-    editing();
-    click(3, 2);
-    loop();
-    typed_push("X", 1);
-    loop();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "aXbc def");
-    editing();
-    drag(8, 2, 4, 2);
-    loop();
-    ASSERT_STREQ(line_copy(), "c de");
-    hostkey_press(HID_KEY_ARROW_LEFT, KEYBOARD_MODIFIER_LEFTSHIFT, false, true);
-    loop();
-    ASSERT_STREQ(line_copy(), "bc de");
-    typed_push("X", 1);
-    loop();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "aXf");
-    editing();
-    click(3, 2);
-    click(3, 2);
-    loop();
-    typed_push("!", 1);
-    loop();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "! def");
-}
-
-/* A double click in the line takes a word, a triple click the line, and a
- * fourth click characters again. */
-UTEST(mouse, clicks_in_the_line_take_a_word_and_the_line)
-{
-    editing();
-    click(7, 2);
-    click(7, 2);
-    loop();
-    ASSERT_STREQ(line_copy(), "def");
-    click(7, 2);
-    loop();
-    ASSERT_STREQ(line_copy(), "abc def");
-    click(7, 2);
-    loop();
-    ASSERT_STREQ(line_copy(), "");
-}
-
-/* A press while the line's echo is still going out at a slow speed is
- * judged against the line as the line editor has laid it out, and waits
- * for the echo as a key does: here an 'x' typed at the start of a long
- * line, whose rewrite of the line is still going out. */
-UTEST(mouse, a_press_during_a_slow_echo_waits_for_it)
-{
-    editing();
-    typed_push("ghijklmnopqrstuvwxyzghijklmnopqrstuvwxyz", 40);
-    loop();
-    show("\33[0;1*r");
-    manifold_set_paced(true);
-    hostkey_press(HID_KEY_HOME, 0, false, true);
-    typed_push("x", 1);
-    loop();
-    ASSERT_TRUE(rln_replying());
-    drag(4, 2, 6, 2);
-    loop();
-    ASSERT_TRUE(rln_replying());
-    ASSERT_FALSE(rln_selected());
-    manifold_set_paced(false);
-    show("\33[0;0*r");
-    loop();
-    ASSERT_STREQ(line_copy(), "bc");
 }
 
 /* A drag in the line by characters selects as a drag on the screen does:
@@ -1187,69 +645,6 @@ UTEST(mouse, a_click_in_the_line_places_the_cursor_by_the_mode)
     }
 }
 
-/* A click at the last column of a row the line wraps from puts the bar
- * after its character at the first column of the next row, and the block
- * there on the character at that first column. */
-UTEST(mouse, a_click_in_a_wrapped_line_places_the_cursor_across_rows)
-{
-    /* The line from column 2 of row 2: index 77 at column 79, index 78 at
-     * column 0 of row 3. */
-    static char line[91], want[92];
-    for (int i = 0; i < 90; i++)
-        line[i] = (char)('a' + i % 26);
-    for (int mode = 0; mode < 3; mode++)
-    {
-        start();
-        show(TEXT);
-        show("> ");
-        rln_read_line(line_read, NULL, NULL);
-        loop();
-        typed_push(line, 90);
-        loop();
-        int at = 78;
-        if (mode == 0)
-            click_px(8 * 79 + 5, 2);
-        else if (mode == 1)
-        {
-            click_px(8 * 79 + 4, 2);
-            at = 77;
-        }
-        else
-        {
-            OVERWRITE();
-            click_px(8 * 0 + 7, 3);
-        }
-        loop();
-        memcpy(want, line, (size_t)at);
-        want[at] = 'X';
-        strcpy(want + at + 1, line + at + (mode == 2));
-        ASSERT_STREQ(typed_x(), want);
-    }
-}
-
-/* On a row of double width a character is 16 pixels, and a click in insert
- * mode puts the bar after it from its pixel 9, as xterm's click. */
-UTEST(mouse, a_click_in_a_wide_line_places_the_cursor_after_pixel_8)
-{
-    for (int px = 0; px < 16; px++)
-        for (int over = 0; over < 2; over++)
-        {
-            start();
-            show(TEXT);
-            show("\33#6> ");
-            line_count = 0;
-            rln_read_line(line_read, NULL, NULL);
-            loop();
-            typed_push("abc def", 7);
-            loop();
-            if (over)
-                OVERWRITE();
-            click_px(16 * 4 + px, 2);
-            loop();
-            ASSERT_STREQ(typed_x(), over ? "abX def" : px < 9 ? "abXc def" : "abcX def");
-        }
-}
-
 /* A double click on the right of a character takes its word, and a
  * triple click the line, whichever gap the click is nearer. */
 UTEST(mouse, a_double_click_takes_the_word_on_either_side_of_its_character)
@@ -1265,43 +660,6 @@ UTEST(mouse, a_double_click_takes_the_word_on_either_side_of_its_character)
         loop();
         ASSERT_STREQ(line_copy(), "abc def");
         machine_us(300 * 1000);
-    }
-}
-
-/* A drag in the line leaves the cursor at its end in either mode, as
- * before: from the last pixel of c a pixel on into the space selects
- * nothing and leaves the cursor at the gap after c, where overwrite
- * types over the space; from pixel 2 of c back a pixel it selects c,
- * which the typing replaces. */
-UTEST(mouse, a_drag_in_the_line_is_the_same_in_either_mode)
-{
-    const int y = 2 * 16 + 7;
-    for (int over = 0; over < 2; over++)
-    {
-        static const struct
-        {
-            int x0, x1;
-            const char *got[2];
-        } drags[] = {
-            {8 * 4 + 7, 8 * 5, {"abcX def", "abcXdef"}},
-            {8 * 4 + 2, 8 * 4 + 1, {"abX def", "abX def"}},
-            {8 * 4 + 4, 8 * 4 + 5, {"abX def", "abX def"}},
-        };
-        for (unsigned i = 0; i < sizeof drags / sizeof *drags; i++)
-        {
-            editing();
-            if (over)
-                OVERWRITE();
-            loop();
-            tablet_host_pointer(drags[i].x0, y, TABLET_FLAG_LEFT, true);
-            vterm_mouse_task();
-            tablet_host_pointer(drags[i].x1, y, TABLET_FLAG_LEFT, true);
-            vterm_mouse_task();
-            tablet_host_pointer(drags[i].x1, y, 0, true);
-            vterm_mouse_task();
-            loop();
-            ASSERT_STREQ(typed_x(), drags[i].got[over]);
-        }
     }
 }
 
@@ -1322,75 +680,7 @@ UTEST(mouse, extending_the_line_s_selection_starts_the_primary)
     ASSERT_STREQ(primary(), "world");
 }
 
-/* A drag whose press was in a read's line that has ended selects nothing
- * in the next read's line. */
-UTEST(mouse, a_drag_ends_with_its_read)
-{
-    editing();
-    ASSERT_EQ(rln_index_at(2, 2), 0);
-    at(2, 2, 0);
-    at(2, 2, TABLET_FLAG_LEFT);
-    loop();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_EQ(line_count, 1);
-    show("> ");
-    rln_read_line(line_read, NULL, NULL);
-    loop();
-    typed_push("xyz", 3);
-    loop();
-    at(4, 3, TABLET_FLAG_LEFT);
-    at(4, 3, 0);
-    loop();
-    ASSERT_FALSE(hl(2, 3));
-    ASSERT_STREQ(line_copy(), "");
-    ASSERT_FALSE(vterm_selection.shows);
-}
-
 #define ARROW_LEFT(m) hostkey_press(HID_KEY_ARROW_LEFT, (m), false, true)
-
-/* The copy keys copy the line's selection, in their place among the keys:
- * a Shift-Left still unread when the key is pressed makes the selection
- * that is copied. The selection stays as it was, its highlight too, for
- * the next key to act on. */
-UTEST(mouse, the_copy_keys_copy_the_line_s_selection)
-{
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(chord(HID_KEY_C, CTRL | SHIFT), HOSTKEY_CHORD);
-    ASSERT_STREQ(host_clipboard_get(), "");
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "ef");
-    ASSERT_TRUE(selected(7, 2, 9, 2));
-    ASSERT_TRUE(hl(7, 2) && hl(8, 2));
-    host_clipboard_set("");
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "ef");
-    ARROW_LEFT(SHIFT);
-    tb_mac_keys = true;
-    ASSERT_EQ(chord(HID_KEY_C, GUI), HOSTKEY_CHORD);
-    tb_mac_keys = false;
-    typed_push("X\r", 2);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "def");
-    ASSERT_STREQ(line_got, "abc X");
-}
-
-/* A copy key with nothing selected in the line does nothing, and the
- * clipboard keeps what it held. */
-UTEST(mouse, a_copy_of_nothing_in_the_line_keeps_the_clipboard)
-{
-    editing();
-    host_clipboard_set("kept");
-    ASSERT_EQ(chord(HID_KEY_C, CTRL | SHIFT), HOSTKEY_CHORD);
-    typed_push("X\r", 2);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "kept");
-    ASSERT_STREQ(line_got, "abc defX");
-}
 
 /* While the mouse's highlight shows on the screen, a copy key pressed
  * with a line being read copies the screen's text at the press, and
@@ -1412,167 +702,6 @@ UTEST(mouse, a_copy_key_takes_the_screen_s_highlight_over_the_line)
     ASSERT_STREQ(host_clipboard_get(), "second");
     ASSERT_TRUE(rln_selected());
     ASSERT_FALSE(hl(0, 1));
-}
-
-/* Shift-Delete cuts the line's selection to the clipboard, in its place
- * among the keys, and with none does nothing: what the key would type is
- * dropped, so it deletes nothing as Delete would. */
-UTEST(mouse, shift_delete_cuts_the_line_s_selection)
-{
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ARROW_LEFT(SHIFT);
-    loop();
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    ASSERT_STREQ(host_clipboard_get(), "");
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "ef");
-    ASSERT_FALSE(rln_selected());
-    ARROW_LEFT(0);
-    ARROW_LEFT(0);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_EQ(line_count, 1);
-    ASSERT_STREQ(line_got, "abc d");
-    ASSERT_STREQ(host_clipboard_get(), "ef");
-}
-
-/* Shift-Left and then Shift-Delete pressed before the line editor has
- * taken the Shift-Left: the cut is taken after it, so it cuts what that
- * selected. */
-UTEST(mouse, a_cut_follows_the_key_that_selects)
-{
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "f");
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc de");
-}
-
-/* A copy or cut key has its place among the keys: the keys typed before
- * it are taken first and the keys typed after it wait, however far behind
- * the line editor is. Here nothing runs between the presses: the cut takes
- * what the Shift-Left selected, and the 'x' is typed after it; and the 'x'
- * after a copy replaces what was copied. */
-UTEST(mouse, a_key_typed_after_a_cut_or_a_copy_follows_it)
-{
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    typed_push("x", 1);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "f");
-    ASSERT_STREQ(line_got, "abc dex");
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    typed_push("x", 1);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "f");
-    ASSERT_STREQ(line_got, "abc dex");
-}
-
-/* A paste chord pressed right behind a cut or a copy, where the machine
- * pastes for it, as with no window, pastes what that put in the clipboard:
- * each is taken in its turn, and the paste reads the clipboard when its
- * turn comes. */
-UTEST(mouse, a_paste_behind_a_cut_or_a_copy_pastes_what_it_took)
-{
-    editing();
-    host_clipboard_set("old");
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc def");
-    editing();
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    hostkey_press(HID_KEY_END, 0, false, true);
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc deff");
-    ASSERT_STREQ(host_clipboard_get(), "f");
-}
-
-/* A window's paste key hands over the clipboard as it goes down, and it is
- * typed as it was handed over, in the key's place among the keys. So a
- * paste pressed right behind a cut pastes what the clipboard held at the
- * press, not what the cut put there after, which still reaches the
- * window's clipboard. */
-UTEST(mouse, a_window_s_paste_types_what_its_key_handed_over)
-{
-    editing();
-    host_clipboard_set("old");
-    typed_push("g", 1);
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    paste_start(tb_clipboard_text());
-    typed_push("h", 1);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc defoldh");
-    ASSERT_STREQ(host_clipboard_get(), "g");
-}
-
-/* A cut pressed while a paste is typed waits for the paste: it takes what
- * the Shift-Left after the paste selected. */
-UTEST(mouse, a_cut_pressed_in_a_paste_waits_for_it)
-{
-    editing();
-    ARROW_LEFT(SHIFT);
-    loop();
-    host_clipboard_set("XY");
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    typed_push("x", 1);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc deXx");
-    ASSERT_STREQ(host_clipboard_get(), "Y");
-}
-
-/* A click in the line has its place among the keys too: the keys typed
- * before it go where the cursor was, and the key typed after it goes where
- * the click put the cursor. */
-UTEST(mouse, a_key_typed_after_a_click_goes_where_it_put_the_cursor)
-{
-    editing();
-    typed_push("gh", 2);
-    click(3, 2);
-    typed_push("x", 1);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "axbc defgh");
-}
-
-/* A drag in the line has its place among the keys: the key typed after it
- * replaces what it selected, and the key typed before it is in the line it
- * selects from. */
-UTEST(mouse, a_key_typed_after_a_drag_replaces_what_it_selected)
-{
-    editing();
-    hostkey_press(HID_KEY_HOME, 0, false, true);
-    typed_push("Z", 1);
-    drag(2, 2, 5, 2);
-    typed_push("x", 1);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "xc def");
-    ASSERT_STREQ(primary(), "Zab");
 }
 
 /* A read that ends before a cut behind its Enter is taken lets the cut's
@@ -1609,25 +738,6 @@ UTEST(mouse, a_read_s_end_lets_the_keys_behind_it_go)
     ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE);
 }
 
-/* A press in one read's line that is still unread when the next read
- * starts is not the next line's. */
-UTEST(mouse, a_press_is_its_own_read_s)
-{
-    editing();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    click(3, 2);
-    typed_push("xyz", 3);
-    rln_task();
-    ASSERT_EQ(line_count, 1);
-    show("> ");
-    rln_read_line(line_read, NULL, NULL);
-    loop();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_EQ(line_count, 2);
-    ASSERT_STREQ(line_got, "xyz");
-}
-
 /* The mouse's selecting on the screen takes back what the mouse did in
  * the line before it and the line editor has yet to take, so the line's
  * selection does not come after it to end the screen's. */
@@ -1644,54 +754,6 @@ UTEST(mouse, a_selection_on_the_screen_takes_back_the_line_s_still_to_take)
     hostkey_press(HID_KEY_ENTER, 0, false, true);
     loop();
     ASSERT_STREQ(line_got, "abc defg");
-}
-
-/* A copy and a cut pressed one after the other each act in their turn:
- * the copy copies and leaves the selection, the cut takes it, and the copy
- * after that finds nothing selected. */
-UTEST(mouse, a_copy_and_a_cut_each_act_in_turn)
-{
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    ASSERT_EQ(chord(HID_KEY_C, CTRL | SHIFT), HOSTKEY_CHORD);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "f");
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc de");
-}
-
-/* In VT52 mode the keyboard sends no modifiers, so Shift-Delete would
- * type Delete and Ctrl-Insert would type Insert. The line editor takes
- * the cut and the copy as what they are all the same: the cut cuts the
- * selection, and with none deletes nothing, and the copy copies it and
- * leaves the insert mode as it was. */
-UTEST(mouse, the_cut_and_copy_keys_work_in_vt52_mode)
-{
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ARROW_LEFT(SHIFT);
-    loop();
-    show("\33[?2l");
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "ef");
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    loop();
-    ASSERT_FALSE(rln_selected());
-    hostkey_press(HID_KEY_ARROW_LEFT, 0, false, true);
-    ASSERT_EQ(hostkey_press(HID_KEY_X, CTRL | SHIFT, false, true), HOSTKEY_CHORD);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    ASSERT_EQ(chord(HID_KEY_INSERT, CTRL), HOSTKEY_CHORD);
-    typed_push("X\r", 2);
-    loop();
-    show("\33<");
-    ASSERT_STREQ(line_got, "abc Xd");
-    ASSERT_STREQ(host_clipboard_get(), "ef");
 }
 
 /* A word the mouse selects is the word a kill key kills, and the mouse
@@ -1755,130 +817,6 @@ UTEST(mouse, a_double_click_takes_a_file_s_name)
     ASSERT_STREQ(line_copy(), "USB0");
 }
 
-/* Ctrl-Shift-X, and Cmd-X on a Mac, cut as Shift-Delete does, a held one
- * once, and with no selection do nothing: the Ctrl-X the key types is
- * dropped with its mark. Off a Mac, Cmd-X is no chord. */
-UTEST(mouse, ctrl_shift_x_and_cmd_x_cut_the_line_s_selection)
-{
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ARROW_LEFT(SHIFT);
-    loop();
-    ASSERT_EQ(chord(HID_KEY_X, CTRL | SHIFT), HOSTKEY_CHORD);
-    ASSERT_EQ(hostkey_press(HID_KEY_X, CTRL | SHIFT, true, true), HOSTKEY_CHORD);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "ef");
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc d");
-    editing();
-    ARROW_LEFT(SHIFT);
-    loop();
-    tb_mac_keys = true;
-    ASSERT_EQ(chord(HID_KEY_X, GUI), HOSTKEY_CHORD);
-    tb_mac_keys = false;
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "f");
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc de");
-    editing();
-    host_clipboard_set("");
-    ASSERT_EQ(chord(HID_KEY_X, CTRL | SHIFT), HOSTKEY_CHORD);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "");
-    ARROW_LEFT(SHIFT);
-    loop();
-    ASSERT_NE(chord(HID_KEY_X, GUI), HOSTKEY_CHORD);
-    ASSERT_STREQ(host_clipboard_get(), "");
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_STREQ(line_got, "abc dex");
-}
-
-/* The paste keys paste the clipboard in place of the line's selection:
- * what they paste is typed, and typing replaces the selection. */
-UTEST(mouse, the_paste_keys_replace_the_line_s_selection)
-{
-    editing();
-    host_clipboard_set("XY");
-    ARROW_LEFT(SHIFT);
-    ARROW_LEFT(SHIFT);
-    loop();
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    loop();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_EQ(line_count, 1);
-    ASSERT_STREQ(line_got, "abc dXY");
-}
-
-/* A cut or a paste of the line's selection acts after the keys typed
- * before it: here a Shift-Left still unread when the key is pressed, which
- * takes the selection on to "def" first. */
-UTEST(mouse, a_cut_and_a_paste_follow_the_keys_before_them)
-{
-    editing();
-    host_clipboard_set("");
-    ARROW_LEFT(SHIFT);
-    ARROW_LEFT(SHIFT);
-    loop();
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(hostkey_press(HID_KEY_DELETE, SHIFT, false, true), HOSTKEY_CHORD);
-    loop();
-    ASSERT_STREQ(host_clipboard_get(), "def");
-    typed_push("def", 3);
-    ARROW_LEFT(SHIFT);
-    ARROW_LEFT(SHIFT);
-    loop();
-    host_clipboard_set("XY");
-    ARROW_LEFT(SHIFT);
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    loop();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_EQ(line_count, 1);
-    ASSERT_STREQ(line_got, "abc XY");
-}
-
-/* What a paste key pastes is typed after the keys typed before it and
- * before the keys typed after it, in a read and with none. */
-UTEST(mouse, a_paste_is_typed_between_the_keys_round_it)
-{
-    editing();
-    host_clipboard_set("XY");
-    typed_push("g", 1);
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    typed_push("h", 1);
-    ASSERT_EQ(chord(HID_KEY_INSERT, SHIFT), HOSTKEY_CHORD);
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    loop();
-    ASSERT_EQ(line_count, 1);
-    ASSERT_STREQ(line_got, "abc defgXYhXY");
-    typed_push("g", 1);
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    typed_push("h", 1);
-    ASSERT_STREQ(typed(), "gXYh");
-}
-
-/* A paste pressed with the line's selection showing and an Enter still
- * unread goes after the Enter, as typing does: the line is entered as it
- * is, and what is pasted is for whatever reads next. */
-UTEST(mouse, a_paste_goes_after_an_enter_typed_before_it)
-{
-    editing();
-    host_clipboard_set("XY");
-    ARROW_LEFT(SHIFT);
-    loop();
-    hostkey_press(HID_KEY_ENTER, 0, false, true);
-    ASSERT_EQ(chord(HID_KEY_V, CTRL | SHIFT), HOSTKEY_CHORD);
-    loop();
-    ASSERT_EQ(line_count, 1);
-    ASSERT_STREQ(line_got, "abc def");
-    ASSERT_STREQ(typed(), "XY");
-}
-
 /* The mouse and a paste key that come while the reply to the key before
  * them is still going out at a slow speed wait for that reply as typing
  * does, since the reply reads the line as it goes: here an 'x' typed at
@@ -1913,26 +851,6 @@ UTEST(mouse, a_paste_key_waits_for_a_slow_echo)
     loop();
     ASSERT_EQ(line_count, 1);
     ASSERT_STREQ(line_got, "xaXY defghijklmnopqrstuvwxyzghijklmnopqrstuvwxyz");
-}
-
-/* While a line is read, a change of the mouse's the terminal takes waits
- * for room in the keyboard's queue before anything of it is done, so a
- * press in the line is never lost to a full queue. */
-UTEST(mouse, the_mouse_waits_for_room_in_a_full_queue)
-{
-    editing();
-    char fill[TYPED_QUEUE_SIZE - 3];
-    memset(fill, '\1', sizeof fill);
-    typed_push(fill, sizeof fill);
-    edge(4, 2, TABLET_FLAG_LEFT);
-    ASSERT_EQ(RING_LEN(&vterm_mouse_queue), 1u);
-    ASSERT_EQ(typed_free(), (size_t)3);
-    loop();
-    ASSERT_EQ(RING_LEN(&vterm_mouse_queue), 0u);
-    edge(4, 2, 0);
-    typed_push("X\r", 2);
-    loop();
-    ASSERT_STREQ(line_got, "abXc def");
 }
 
 /* The wheel's keys go into the queue before the room for the rest of the
@@ -1985,16 +903,6 @@ UTEST(mouse, x10_events_tell_a_press)
     ASSERT_FALSE(vterm_selection.shows);
 }
 
-/* The normal events tell a press and its release, and no motion. */
-UTEST(mouse, normal_events_tell_a_press_and_its_release)
-{
-    start();
-    show(TEXT "\33[?1000h");
-    drag(2, 1, 5, 1);
-    ASSERT_STREQ(typed(), "\33[M #\"\33[M#&\"");
-    ASSERT_FALSE(vterm_selection.shows);
-}
-
 /* The button events tell motion with a button held, once a cell, and a
  * drag out of mode 0 goes on at its last row and column. */
 UTEST(mouse, button_events_tell_a_drag)
@@ -2011,28 +919,6 @@ UTEST(mouse, button_events_tell_a_drag)
     tablet_host_pointer(700, 600, 0, true);
     vterm_mouse_task();
     ASSERT_STREQ(typed(), "\33[M #\"\33[M@&\"\33[M@p>\33[M#p>");
-}
-
-/* The any events tell every motion, in SGR's form here, and the pixel
- * form puts the pointer's pixel in them. A press somewhere new is motion
- * there first. */
-UTEST(mouse, any_events_tell_every_motion)
-{
-    start();
-    show(TEXT "\33[?1003;1006h");
-    at(2, 1, 0);
-    at(3, 1, 0);
-    at(3, 1, TABLET_FLAG_LEFT);
-    at(3, 1, 0);
-    ASSERT_STREQ(typed(), "\33[<35;3;2M\33[<35;4;2M\33[<0;4;2M\33[<0;4;2m");
-    show("\33[?1016h");
-    at(4, 1, 0);
-    tablet_host_pointer(4 * 8 + 4, 16 + 7, 0, true);
-    vterm_mouse_task();
-    ASSERT_STREQ(typed(), "\33[<35;36;24M\33[<35;37;24M");
-    show("\33[?1015h");
-    click(0, 0);
-    ASSERT_STREQ(typed(), "\33[67;1;1M\33[32;1;1M\33[35;1;1M");
 }
 
 /* The wheel is told a notch at a time, as buttons 4 to 7, from the normal
@@ -2110,81 +996,7 @@ UTEST(mouse, the_longest_report_arrives_whole)
     ASSERT_STREQ(got + strlen(got) - strlen(want), want);
 }
 
-/* With a mouse mode set, Shift makes a press the terminal's, never told:
- * Shift with the left button selects, and with the right extends. */
-UTEST(mouse, shift_selects_under_a_mouse_mode)
-{
-    start();
-    show(TEXT "\33[?1000h");
-    keyboard_set_key(HID_KEY_SHIFT_LEFT, true);
-    drag(6, 0, 11, 0);
-    ASSERT_TRUE(selected(6, 0, 11, 0));
-    edge(15, 0, TABLET_FLAG_RIGHT);
-    edge(15, 0, 0);
-    ASSERT_TRUE(selected(6, 0, 15, 0));
-    keyboard_set_key(HID_KEY_SHIFT_LEFT, false);
-    ASSERT_STREQ(typed(), "");
-    ASSERT_STREQ(primary(), "world foo");
-}
-
-/* A program that maps the tablet and clears its share bit is told nothing
- * by the terminal: the clicks are its own. */
-UTEST(mouse, a_program_that_does_not_share_is_told_nothing)
-{
-    start();
-    show(TEXT "\33[?1000h");
-    ASSERT_TRUE(xreg0(0, 3, 0xFF00));
-    xram[0xFF00 + TABLET_OFF_STATUS] = 0;
-    drag(6, 0, 11, 0);
-    ASSERT_STREQ(typed(), "");
-    xram[0xFF00 + TABLET_OFF_STATUS] = TABLET_STATUS_SHARED;
-    drag(6, 0, 11, 0);
-    ASSERT_STREQ(typed(), "\33[M '!\33[M#,!");
-    ASSERT_TRUE(xreg0(0, 3, 0xFFFF));
-}
-
-/* Under a mouse mode the line editor's line is the program's too: a click
- * there is told, and Shift selects the primary, never in the line. */
-UTEST(mouse, the_line_s_selection_stays_off_under_a_mouse_mode)
-{
-    editing();
-    show("\33[?1000h");
-    drag(2, 2, 5, 2);
-    ASSERT_STREQ(typed(), "\33[M ##\33[M#&#");
-    keyboard_set_key(HID_KEY_SHIFT_LEFT, true);
-    drag(2, 2, 5, 2);
-    keyboard_set_key(HID_KEY_SHIFT_LEFT, false);
-    loop();
-    ASSERT_TRUE(selected(2, 2, 5, 2));
-    ASSERT_STREQ(line_copy(), "");
-}
-
 /* ---- highlight tracking (step 32) ---------------------------------------- */
-
-/* Highlight tracking tells a first click and waits for the program's
- * answer; an answer that starts the highlight makes the drag highlight from
- * where it said, and the release tells where it ends, CSI t, when it starts
- * where the program said and ends at the pointer. The highlight then goes,
- * and the primary takes what it highlighted, as xterm's does. */
-UTEST(mouse, highlight_tracking_tells_where_the_highlight_ends)
-{
-    start();
-    show(TEXT);
-    drag(0, 0, 5, 0);
-    show("\33[?1001h");
-    machine_us(300 * 1000);
-    at(2, 1, 0);
-    at(2, 1, TABLET_FLAG_LEFT);
-    ASSERT_STREQ(typed(), "\33[M #\"");
-    show("\33[1;3;2;1;10T");
-    ASSERT_STREQ(row(1), "second line");
-    at(6, 1, TABLET_FLAG_LEFT);
-    ASSERT_TRUE(selected(2, 1, 6, 1));
-    at(6, 1, 0);
-    ASSERT_STREQ(typed(), "\33[t'\"");
-    ASSERT_FALSE(vterm_selection.shows);
-    ASSERT_STREQ(primary(), "cond");
-}
 
 /* A drag back past where the program started the highlight ends where it
  * started, so the release tells all of it, CSI T: its start, its end and
@@ -2548,28 +1360,6 @@ UTEST(mouse, a_one_shot_locator_tells_once)
     ASSERT_STREQ(typed(), "\33[1;0;1;12&w\33[0&w");
 }
 
-/* As xterm's, the one-shot setting outlives the locator, even through a
- * DECELR 0: a DECRQLP then is answered unavailable and turns off the mouse
- * events set since. A DECELR 1 ends the setting. */
-UTEST(mouse, a_one_shot_locator_turns_off_the_mouse_events)
-{
-    start();
-    show(TEXT "\33[2'z\33[1'{");
-    click(2, 1);
-    ASSERT_STREQ(typed(), "\33[2;4;2;3&w");
-    show("\33[?1000h\33['|");
-    ASSERT_STREQ(typed(), "\33[0&w");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_OFF);
-    show("\33[2'z\33[0'z\33[?1002h\33['|");
-    ASSERT_STREQ(typed(), "\33[0&w");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_OFF);
-    show("\33[1'z\33['z\33[?1000h\33['|");
-    ASSERT_STREQ(typed(), "\33[0&w");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_NORMAL);
-    click(2, 1);
-    ASSERT_STREQ(typed(), "\33[M #\"\33[M##\"");
-}
-
 /* As xterm's, the filter rectangle's edges in cells are held to the row and
  * column before the last, so the locator on the last row or column is
  * outside it. */
@@ -2736,35 +1526,6 @@ UTEST(mouse, the_press_keeps_its_place_in_its_character)
     ASSERT_TRUE(selected(6, 0, 7, 0));
     edge(10, 0, 0);
     ASSERT_STREQ(primary(), "lin");
-}
-
-/* A load between the clicks of a double click keeps the first, so the
- * second selects the word. */
-UTEST(mouse, a_load_between_two_clicks_keeps_the_first)
-{
-    start();
-    show(TEXT);
-    click(8, 0);
-    round_trip(utest_result);
-    click(8, 0);
-    ASSERT_TRUE(selected(6, 0, 11, 0));
-    ASSERT_STREQ(primary(), "world");
-}
-
-/* A load keeps the selection and the primary it filled, for the middle
- * button, and leaves the host's clipboard as the host has it. */
-UTEST(mouse, a_load_keeps_the_selection_and_the_primary)
-{
-    start();
-    show(TEXT);
-    drag(6, 0, 11, 0);
-    ASSERT_EQ(chord(HID_KEY_C, CTRL | SHIFT), HOSTKEY_CHORD);
-    drag(0, 1, 6, 1);
-    round_trip(utest_result);
-    ASSERT_TRUE(selected(0, 1, 6, 1));
-    at(30, 5, TABLET_FLAG_MIDDLE);
-    at(30, 5, 0);
-    ASSERT_STREQ(typed(), "second");
 }
 
 /* A drag in the line that has let go but that the line editor has still

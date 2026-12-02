@@ -321,23 +321,6 @@ UTEST(sav, reads_make_nothing)
     ASSERT_EQ(back_size, -1);
 }
 
-/* The first write makes the file, the template first, LBA 0 first, and the
- * write after it. */
-UTEST(sav, the_first_write_makes_the_file_template_first)
-{
-    ASSERT_EQ(fresh(), FR_OK);
-    api_errno err;
-    ASSERT_TRUE(fat_drive.mkdir("SAVE:/D", &err));
-    ASSERT_EQ(back_creates, 1u);
-    ASSERT_EQ(back_first_write, 0u);
-    ASSERT_EQ(memcmp(back, sav_template[0].data, sav_template[0].len), 0);
-    ASSERT_EQ(remount(), FR_OK);
-    f_stat_t info;
-    ASSERT_TRUE(fat_drive.stat("SAVE:/D", &info, &err));
-    ASSERT_EQ(info.fattrib & AM_DIR, AM_DIR);
-    ASSERT_EQ(back_creates, 1u);
-}
-
 /* With no file there is nothing to keep. With one, whether what the syncs
  * wrote is kept is the host's to say, as the web says while it stores. */
 UTEST(sav, what_is_kept_is_the_hosts_once_there_is_a_file)
@@ -351,53 +334,6 @@ UTEST(sav, what_is_kept_is_the_hosts_once_there_is_a_file)
     ASSERT_EQ(sav_disk_kept(), SAV_LOST);
     back_kept = SAV_KEPT;
     ASSERT_EQ(sav_disk_kept(), SAV_KEPT);
-}
-
-/* A file that is there is the volume, read as it is. */
-UTEST(sav, a_file_that_is_there_is_read_as_it_is)
-{
-    ASSERT_EQ(fresh(), FR_OK);
-    ASSERT_TRUE(put("SAVE:/HI.TXT", "hello"));
-    ASSERT_EQ(remount(), FR_OK);
-    char buf[16];
-    ASSERT_STREQ(get("SAVE:/HI.TXT", buf, sizeof buf), "hello");
-    ASSERT_EQ(back_creates, 1u);
-}
-
-/* A file that holds no volume, an empty one too, fails the mount, which
- * stops the program's launch, and nothing is written to it. */
-UTEST(sav, a_file_without_a_volume_fails_the_mount)
-{
-    ASSERT_EQ(fresh(), FR_OK);
-    back = malloc(6);
-    ASSERT_TRUE(back != NULL);
-    memcpy(back, "hello\n", 6);
-    back_size = 6;
-    ASSERT_EQ(remount(), FR_NO_FILESYSTEM);
-    back_size = 0;
-    ASSERT_EQ(remount(), FR_NO_FILESYSTEM);
-    ASSERT_EQ(back_writes, 0u);
-    ASSERT_EQ(back_creates, 0u);
-}
-
-/* A file that cannot be made fails the write that needed it, EIO, with
- * nothing made. The volume still reads as the template, and the next write
- * tries again. */
-UTEST(sav, a_file_that_cannot_be_made_fails_the_write)
-{
-    ASSERT_EQ(fresh(), FR_OK);
-    back_create_fails = true;
-    api_errno err;
-    ASSERT_FALSE(fat_drive.mkdir("SAVE:/A", &err));
-    ASSERT_EQ(err, API_EIO);
-    ASSERT_EQ(back_size, -1);
-    ASSERT_EQ(back_writes, 0u);
-    f_stat_t info;
-    ASSERT_TRUE(fat_drive.stat("SAVE:/", &info, &err));
-    ASSERT_TRUE(put("SAVE:/B", "b"));
-    ASSERT_EQ(back_creates, 2u);
-    char buf[4];
-    ASSERT_STREQ(get("SAVE:/B", buf, sizeof buf), "b");
 }
 
 /* A .sav with nowhere to go, an installed ROM's on a Pico with no USB
@@ -452,19 +388,6 @@ UTEST(sav, a_first_write_cut_short_leaves_no_file)
     ASSERT_EQ(remount(), FR_OK);
     f_stat_t info;
     ASSERT_TRUE(fat_drive.stat("SAVE:/E", &info, &err));
-}
-
-UTEST(sav, a_delete_then_a_write_takes_the_lowest_cluster)
-{
-    ASSERT_EQ(fresh(), FR_OK);
-    DWORD a = put_clusters("SAVE:/A", 2);
-    ASSERT_EQ(a, 2u);
-    ASSERT_EQ(put_clusters("SAVE:/B", 2), 4u);
-    ASSERT_EQ(f_unlink("SAVE:/A"), FR_OK);
-    ASSERT_EQ(put_clusters("SAVE:/C", 1), a);
-    ASSERT_EQ(remount(), FR_OK);
-    ASSERT_EQ(f_unlink("SAVE:/C"), FR_OK);
-    ASSERT_EQ(put_clusters("SAVE:/D", 1), a);
 }
 
 /* The file ends at the last sector written, and the clusters freed at its

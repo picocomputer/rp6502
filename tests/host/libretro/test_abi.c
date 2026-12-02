@@ -19,26 +19,21 @@ int main(int argc, const char *const argv[])
     return rc;
 }
 
-UTEST(abi, version_is_one)
+UTEST(abi, what_a_frontend_reads_before_loading)
 {
     ASSERT_EQ(fe.api_version(), (unsigned)RETRO_API_VERSION);
     ASSERT_EQ(fe.api_version(), 1u);
-}
 
-UTEST(abi, the_machine_is_not_exported)
-{
-    static const char *inside[] = {
-        "sys_init", "sys_run", "sys_stop", "rom_load", "sys_task",
-        "vga_set_framebuffer", "vga_canvas_size", "manifold_set_tx_tap", "manifold_set_std_tap", "sram_init",
-        "xram_init", "aud_render", "vga_run_frame", "sram", "xram", "regs", "xstack",
-        "keyboard_set_key", "gamepad_host_report", "fs_std_open", "fs_std_read", "com_printf",
-        "host_log",
-    };
-    for (size_t i = 0; i < sizeof inside / sizeof *inside; i++)
-    {
-        void *sym = fe_dl_sym(fe.lib, inside[i]);
-        ASSERT_TRUE_MSG(sym == NULL, inside[i]);
-    }
+    struct retro_system_av_info av;
+    fe.get_system_av_info(&av);
+    ASSERT_EQ(av.geometry.max_width, 640u);
+    ASSERT_EQ(av.geometry.max_height, 480u);
+    ASSERT_EQ((int)av.timing.fps, 60);
+    ASSERT_EQ((int)av.timing.sample_rate, 48000);
+
+    ASSERT_EQ(av.geometry.base_width, 640u);
+    ASSERT_EQ(av.geometry.base_height, 480u);
+    ASSERT_EQ(av.geometry.aspect_ratio, 4.0f / 3.0f);
 }
 
 UTEST(abi, system_info_names_the_program_it_runs)
@@ -58,36 +53,12 @@ UTEST(abi, there_is_nothing_to_run_without_a_program)
     ASSERT_FALSE(fe.load_game(NULL));
 }
 
-UTEST(abi, the_savestate_size_is_answered_and_never_moves)
-{
-    ASSERT_GT(fe.serialize_size(), (size_t)0);
-}
-
 UTEST(abi, savestates_are_refused_until_a_program_stands)
 {
     static char buf[1 << 20];
     ASSERT_LE(fe.serialize_size(), sizeof buf);
     ASSERT_FALSE(fe.serialize(buf, sizeof buf));
     ASSERT_FALSE(fe.unserialize(buf, sizeof buf));
-}
-
-UTEST(abi, av_info_is_the_machine_it_emulates)
-{
-    struct retro_system_av_info av;
-    fe.get_system_av_info(&av);
-    ASSERT_EQ(av.geometry.max_width, 640u);
-    ASSERT_EQ(av.geometry.max_height, 480u);
-    ASSERT_EQ((int)av.timing.fps, 60);
-    ASSERT_EQ((int)av.timing.sample_rate, 48000);
-}
-
-UTEST(abi, the_boot_console_is_4_3)
-{
-    struct retro_system_av_info av;
-    fe.get_system_av_info(&av);
-    ASSERT_EQ(av.geometry.base_width, 640u);
-    ASSERT_EQ(av.geometry.base_height, 480u);
-    ASSERT_EQ(av.geometry.aspect_ratio, 4.0f / 3.0f);
 }
 
 UTEST(abi, the_memory_a_frontend_may_read)

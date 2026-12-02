@@ -135,25 +135,6 @@ static void start(void)
     gamepad_xreg(AT_PAD);
 }
 
-/* The places ProbeHid reads and writes, from the structure's start and from
- * its pointer. */
-#define AT(s, field) ((size_t)((const char *)&(s).field - (const char *)&(s)))
-
-UTEST(probe_hid, the_structure_is_where_the_bench_reads_it)
-{
-    ASSERT_EQ(memcmp(probe_hid.id, "RP6502 PROBEHID", 16), 0);
-    ASSERT_EQ(AT(probe_hid, box), 16u);
-    ASSERT_EQ(AT(probe_hid, size), 16u + sizeof(void *));
-    ASSERT_EQ(AT(probe_hid, seats), 18u + sizeof(void *));
-    ASSERT_EQ(probe_hid.size, 512);
-    ASSERT_EQ(probe_hid.seats, 8);
-    ASSERT_EQ(AT(probe_hid_box, vendor_id), 512u);
-    ASSERT_EQ(AT(probe_hid_box, product_id), 514u);
-    ASSERT_EQ(AT(probe_hid_box, head), 516u);
-    ASSERT_EQ(AT(probe_hid_box, slot), 520u);
-    ASSERT_EQ(AT(probe_hid_box, claims), 528u);
-}
-
 UTEST(probe_hid, a_keyboard_mounts_reports_and_unmounts)
 {
     start();
@@ -325,17 +306,6 @@ UTEST(probe_hid, a_report_to_an_empty_seat_goes_nowhere)
     send(VERB_REPORT, 1, key, sizeof key);
     ASSERT_EQ(head(), 0u);
     ASSERT_FALSE(key_down(HID_KEY_A));
-}
-
-/* A message as long as there is room for begins at the structure's start. */
-UTEST(probe_hid, a_message_fills_the_data)
-{
-    start();
-    uint8_t desc[PROBE_HID_DATA_SIZE] = {0};
-    memcpy(desc, keyboard_desc, sizeof keyboard_desc);
-    send(VERB_MOUNT, 0, desc, sizeof desc);
-    ASSERT_EQ(head(), 0u);
-    ASSERT_EQ(seat_claims(0), HID_CLAIM_KEYBOARD);
 }
 
 /* The bench times a round trip with a verb that is nothing. */

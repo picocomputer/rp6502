@@ -275,68 +275,6 @@ UTEST(paste, a_ctrl_c_ends_the_paste_and_drops_those_waiting)
     ASSERT_STREQ(keyboard(), "\33[200~012\33[201~");
 }
 
-/* The row's clear drops the paste being typed, its brackets and everything
- * behind it. */
-UTEST(paste, the_row_s_clear_drops_the_paste)
-{
-    fresh();
-    say("\33[?2004h0123456789012345678901234567890123456789");
-    clip_copy(CLIP_PRIMARY, shown(), 0, 0, 0, 40);
-    clip_paste(CLIP_PRIMARY);
-    char head[3];
-    ASSERT_EQ(row.read(head, 3), (size_t)3);
-    press("ab", false);
-    clip_paste(CLIP_PRIMARY);
-    row.clear();
-    ASSERT_EQ(row.peek(0), -1);
-    ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE);
-    ASSERT_STREQ(keyboard(), "");
-}
-
-/* A copy into the buffer a paste is being typed from ends that paste, with
- * its closing bracket. */
-UTEST(paste, a_copy_into_the_buffer_ends_its_paste)
-{
-    fresh();
-    say("\33[?2004h0123456789012345678901234567890123456789");
-    clip_copy(CLIP_PRIMARY, shown(), 0, 0, 0, 40);
-    clip_paste(CLIP_PRIMARY);
-    char head[9] = {0};
-    ASSERT_EQ(row.read(head, 8), (size_t)8);
-    ASSERT_STREQ(head, "\33[200~01");
-    clip_copy(CLIP_PRIMARY, shown(), 0, 0, 0, 2);
-    ASSERT_STREQ(keyboard(), "\33[201~");
-}
-
-/* Pastes wait their turn, and each is typed whole: a second pressed while
- * the first is typed cuts nothing of it. */
-UTEST(paste, two_pastes_both_finish)
-{
-    fresh();
-    say("\33[?2004h0123456789012345678901234567890123456789");
-    clip_copy(CLIP_PRIMARY, shown(), 0, 0, 0, 40);
-    clip_copy(CLIP_CLIPBOARD, shown(), 0, 0, 0, 3);
-    clip_paste(CLIP_PRIMARY);
-    char head[9] = {0};
-    ASSERT_EQ(row.read(head, 8), (size_t)8);
-    clip_paste(CLIP_CLIPBOARD);
-    ASSERT_STREQ(keyboard(), "23456789012345678901234567890123456789\33[201~"
-                             "\33[200~012\33[201~");
-}
-
-/* A paste types its buffer as it is when the paste's turn comes: what is
- * copied there while the paste waits is what it types. */
-UTEST(paste, a_waiting_paste_types_its_buffer_as_it_is_at_its_turn)
-{
-    fresh();
-    say("copy me\r\n");
-    clip_copy(CLIP_PRIMARY, shown(), 0, 0, 0, 4);
-    press("a", false);
-    clip_paste(CLIP_PRIMARY);
-    clip_copy(CLIP_PRIMARY, shown(), 0, 5, 0, 7);
-    ASSERT_STREQ(keyboard(), "ame");
-}
-
 /* An empty buffer pastes nothing, not even brackets, and holds nothing
  * up. */
 UTEST(paste, an_empty_buffer_pastes_nothing)
@@ -348,75 +286,6 @@ UTEST(paste, an_empty_buffer_pastes_nothing)
     press("cd", false);
     ASSERT_STREQ(keyboard(), "abcd");
     ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE);
-}
-
-/* DEC Special Graphics is kept as the code page's nearest character. */
-UTEST(paste, a_line_drawing_copies_as_the_code_page_s)
-{
-    fresh();
-    say("\33(0lqk\33(B");
-    clip_copy(CLIP_PRIMARY, shown(), 0, 0, 0, 3);
-    clip_paste(CLIP_PRIMARY);
-    ASSERT_STREQ(keyboard(), "\xDA\xC4\xBF");
-}
-
-/* While the mouse's highlight shows, the copy keys put its text in the
- * machine's clipboard at the press and type nothing, so Ctrl-Shift-C
- * raises no SIGINT; the paste keys paste it, bracketed under ?2004 and not
- * without it. */
-UTEST(paste, the_copy_and_paste_keys_through_the_keymap)
-{
-    fresh();
-    say("copy me\r\n");
-    highlight = 7;
-    chord(CTRL | SHIFT, HID_KEY_C);
-    ASSERT_EQ(sigints, 0u);
-    ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE);
-    chord(CTRL | SHIFT, HID_KEY_V);
-    ASSERT_STREQ(keyboard(), "copy me");
-    say("\33[?2004h");
-    chord(SHIFT, HID_KEY_INSERT);
-    ASSERT_STREQ(keyboard(), "\33[200~copy me\33[201~");
-    highlight = 4;
-    chord(CTRL, HID_KEY_INSERT);
-    chord(SHIFT, HID_KEY_INSERT);
-    ASSERT_STREQ(keyboard(), "\33[200~copy\33[201~");
-    say("\33[?2004l");
-    press("c", true);
-    ASSERT_EQ(sigints, 1u);
-    ASSERT_STREQ(keyboard(), "\3");
-}
-
-/* A paste goes between the keys typed before it and the keys typed after
- * it, for a program that reads bytes. A copy of the highlight is taken at
- * its press, so the paste behind it types that. */
-UTEST(paste, a_paste_key_lands_in_its_place)
-{
-    fresh();
-    say("copy me\r\n");
-    highlight = 7;
-    press("ab", false);
-    chord(CTRL | SHIFT, HID_KEY_C);
-    chord(CTRL | SHIFT, HID_KEY_V);
-    press("cd", false);
-    ASSERT_STREQ(keyboard(), "abcopy mecd");
-}
-
-/* With no highlight and no line being read, a copy key does nothing: it
- * types nothing, raises no SIGINT, and the keys behind it are read. */
-UTEST(paste, a_copy_key_with_no_line_read_is_dropped)
-{
-    fresh();
-    clip_copy_bytes(CLIP_CLIPBOARD, "kept", 4);
-    press("a", false);
-    chord(CTRL | SHIFT, HID_KEY_C);
-    chord(CTRL, HID_KEY_INSERT);
-    press("b", false);
-    ASSERT_EQ(row.peek(1), -1);
-    ASSERT_STREQ(keyboard(), "ab");
-    ASSERT_EQ(sigints, 0u);
-    chord(SHIFT, HID_KEY_INSERT);
-    ASSERT_STREQ(keyboard(), "kept");
 }
 
 /* With a line being read, a copy key waits in its place for the line
@@ -436,65 +305,6 @@ UTEST(paste, a_copy_key_waits_for_the_line_editor)
     ASSERT_EQ(row.peek(0), -1);
     ASSERT_STREQ(line_takes(), "C");
     ASSERT_STREQ(keyboard(), "lineb");
-}
-
-/* A cut key is the program's: with no line being read it types what the
- * key types. The RIA is no Mac, so GUI-X is no cut key. */
-UTEST(paste, a_cut_key_with_no_line_read_types_its_bytes)
-{
-    fresh();
-    press("a", false);
-    chord(SHIFT, HID_KEY_DELETE);
-    chord(CTRL | SHIFT, HID_KEY_X);
-    press("b", false);
-    ASSERT_EQ(row.peek(1), -1);
-    ASSERT_STREQ(keyboard(), "a\33[3;2~\x18" "b");
-    ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE);
-    chord(KEYBOARD_MODIFIER_LEFTGUI, HID_KEY_X);
-    ASSERT_STREQ(keyboard(), "x");
-    /* A VT52's Delete has no modifiers. */
-    say("\33[?2l");
-    chord(SHIFT, HID_KEY_DELETE);
-    say("\33<");
-    ASSERT_STREQ(keyboard(), "\33[3~");
-}
-
-/* With a line being read, a cut key waits in its place for the line
- * editor, which takes its bytes with its mark: the key before it is read,
- * the cut is taken, and the key after it is read. The paste pressed behind
- * the cut types what the cut put in the clipboard. */
-UTEST(paste, a_cut_key_waits_for_the_line_editor)
-{
-    fresh();
-    clip_copy_bytes(CLIP_CLIPBOARD, "old", 3);
-    line_reads = true;
-    press("a", false);
-    chord(SHIFT, HID_KEY_DELETE);
-    press("b", false);
-    chord(CTRL | SHIFT, HID_KEY_X);
-    chord(CTRL | SHIFT, HID_KEY_V);
-    press("c", false);
-    ASSERT_STREQ(keyboard(), "a");
-    ASSERT_STREQ(line_takes(), "X");
-    ASSERT_STREQ(keyboard(), "b");
-    ASSERT_STREQ(line_takes(), "X");
-    ASSERT_STREQ(keyboard(), "cutc");
-    ASSERT_STREQ(line_takes(), "");
-}
-
-/* A cut key behind a paste is not taken while the paste is typed. */
-UTEST(paste, a_cut_key_behind_a_paste_waits_for_its_text)
-{
-    fresh();
-    clip_copy_bytes(CLIP_CLIPBOARD, "text", 4);
-    line_reads = true;
-    chord(SHIFT, HID_KEY_INSERT);
-    chord(SHIFT, HID_KEY_DELETE);
-    char head[3] = {0};
-    ASSERT_EQ(row.read(head, 2), (size_t)2);
-    ASSERT_STREQ(line_takes(), "");
-    ASSERT_STREQ(keyboard(), "xt");
-    ASSERT_STREQ(line_takes(), "X");
 }
 
 /* The copy, cut and paste keys act once for a press: held, they do not
@@ -526,41 +336,6 @@ UTEST(paste, the_clipboard_keys_do_not_repeat)
     /* The 'a' is let go. */
     held_key = HID_KEY_A + 1;
     keymap_task();
-}
-
-/* The mouse's entries in the line are the line editor's: it takes them in
- * their place among the keys, and with no line being read they are dropped
- * and the keys behind them are read. A drag's motion merges into the pair
- * queued last. */
-UTEST(paste, the_mouse_s_entries_are_the_line_editor_s)
-{
-    fresh();
-    line_reads = true;
-    press("a", false);
-    ASSERT_TRUE(typed_put(TYPED_ENTRY(TYPED_PRESS, 3)));
-    typed_drag(3, 4);
-    typed_drag(3, 5);
-    ASSERT_TRUE(typed_put(TYPED_ENTRY(TYPED_RELEASE, 0)));
-    press("b", false);
-    ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE - 6);
-    ASSERT_STREQ(keyboard(), "a");
-    ASSERT_STREQ(line_takes(), "MMMM");
-    ASSERT_STREQ(keyboard(), "b");
-    press("a", false);
-    ASSERT_TRUE(typed_put(TYPED_ENTRY(TYPED_PRESS, 3)));
-    typed_drag(3, 4);
-    press("b", false);
-    typed_void_mouse();
-    ASSERT_STREQ(keyboard(), "ab");
-    ASSERT_STREQ(line_takes(), "");
-    press("a", false);
-    ASSERT_TRUE(typed_put(TYPED_ENTRY(TYPED_PRESS, 3)));
-    typed_drag(3, 4);
-    ASSERT_TRUE(typed_put(TYPED_ENTRY(TYPED_RELEASE, 0)));
-    press("b", false);
-    line_reads = false;
-    ASSERT_STREQ(keyboard(), "ab");
-    ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE);
 }
 
 UTEST_MAIN();

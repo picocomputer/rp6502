@@ -36,6 +36,4 @@ endfunction()
 # shifts, the inserts and deletes, the rectangles, the guards and the
 # selective erases, REP, the alternate screen, smooth scroll, line sizes
 # and changes of height.
-foreach(_seed 1 2 3 4)
-    xcheck_test(fuzz_${_seed} fuzz ${_seed} 50000)
-endforeach()
+xcheck_test(fuzz fuzz 1 200000)

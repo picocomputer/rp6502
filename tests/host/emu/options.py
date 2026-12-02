@@ -147,5 +147,11 @@ def test_options_run():
     assert memseed == 1234, f"MEMSEED={memseed}"
 
 
-TESTS = {"options": test_options, "options_run": test_options_run}
+def test_both():
+    """options_run first: test_options gives the test arguments of its own."""
+    test_options_run()
+    test_options()
+
+
+TESTS = {"options": test_both}
 main(globals())

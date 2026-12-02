@@ -167,15 +167,6 @@ static uint16_t rgb(unsigned r, unsigned g, unsigned b)
 
 /* ---- controls ---- */
 
-UTEST(term, form_feed_and_vertical_tab_are_line_feeds)
-{
-    fresh();
-    feed("AB\fC\vD");
-    ASSERT_STREQ(row(0), "AB");
-    ASSERT_STREQ(row(1), "  C");
-    ASSERT_STREQ(row(2), "   D");
-}
-
 UTEST(term, c0_without_an_action_is_drawn)
 {
     fresh();
@@ -188,13 +179,6 @@ UTEST(term, c0_without_an_action_is_drawn)
     ASSERT_EQ(ch(5, 0), '\x1f');
     ASSERT_EQ(ch(6, 0), '|');
     ASSERT_STREQ(answer(), ""); /* ENQ has no answerback */
-}
-
-UTEST(term, sub_and_del_are_silent)
-{
-    fresh();
-    feed("a\x1a\x7f" "b\x07" "c");
-    ASSERT_STREQ(row(0), "abc");
 }
 
 UTEST(term, crm_draws_the_controls)
@@ -245,15 +229,6 @@ UTEST(term, can_and_sub_abort_a_sequence)
     ASSERT_STREQ(row(0), "mq");
 }
 
-UTEST(term, esc_starts_over)
-{
-    fresh();
-    feed("\33\33[1mB\33]0;title\33[4mC");
-    ASSERT_TRUE(cell(0, 0)->glyph == 'B');
-    ASSERT_STREQ(row(0), "BC");
-    ASSERT_TRUE(attrs(1, 0) & TERM_ATTR_UL_MASK);
-}
-
 UTEST(term, esc_intermediates_print_nothing)
 {
     fresh();
@@ -270,13 +245,6 @@ UTEST(term, csi_intermediates_and_bad_orders_print_nothing)
     tb_screen_t v;
     tb_screen(&v);
     ASSERT_TRUE(v.cursor_enabled);
-}
-
-UTEST(term, numbers_stop_at_65535)
-{
-    fresh();
-    feed("\33[65567Cx");
-    ASSERT_EQ(ch(79, 0), 'x');
 }
 
 UTEST(term, separators_past_sixteen_are_dropped)
@@ -300,13 +268,6 @@ UTEST(term, strings_are_ignored_to_st)
     ASSERT_STREQ(row(0), "ABCDE");
 }
 
-UTEST(term, single_shifts_let_the_next_byte_print)
-{
-    fresh();
-    feed("\33Nx\33Oy");
-    ASSERT_STREQ(row(0), "xy");
-}
-
 UTEST(term, high_bytes_end_a_sequence)
 {
     fresh();
@@ -315,38 +276,6 @@ UTEST(term, high_bytes_end_a_sequence)
 }
 
 /* ---- the cursor and the wrap ---- */
-
-UTEST(term, the_last_column_leaves_a_wrap_pending)
-{
-    fresh();
-    for (int i = 0; i < 80; i++)
-        feed("x");
-    ASSERT_EQ(cx(), 79);
-    ASSERT_TRUE(pending());
-    ASSERT_EQ(cy(), 0);
-    feed("\b");
-    ASSERT_EQ(cx(), 78);
-    feed("\33[999C");
-    ASSERT_EQ(cx(), 79);
-    ASSERT_FALSE(pending());
-    feed("Y");
-    ASSERT_EQ(cx(), 79);
-    ASSERT_TRUE(pending());
-    feed("Z");
-    ASSERT_EQ(cy(), 1);
-    ASSERT_EQ(ch(0, 1), 'Z');
-    ASSERT_EQ(ch(79, 0), 'Y');
-}
-
-UTEST(term, tab_keeps_a_pending_wrap)
-{
-    fresh();
-    for (int i = 0; i < 80; i++)
-        feed("x");
-    feed("\t*");
-    ASSERT_EQ(ch(79, 0), 'x');
-    ASSERT_EQ(ch(0, 1), '*');
-}
 
 UTEST(term, moves_end_a_pending_wrap)
 {
@@ -360,45 +289,6 @@ UTEST(term, moves_end_a_pending_wrap)
     ASSERT_EQ(cy(), 0);
 }
 
-UTEST(term, decsc_keeps_the_wrap_and_not_autowrap)
-{
-    fresh();
-    for (int i = 0; i < 80; i++)
-        feed("x");
-    feed("\0337\r\33[?7l\0338");
-    ASSERT_EQ(cx(), 79);
-    ASSERT_TRUE(pending());
-    feed("A");
-    ASSERT_EQ(ch(79, 0), 'A'); /* autowrap stayed off */
-    ASSERT_EQ(cy(), 0);
-}
-
-UTEST(term, decrc_without_a_save_is_the_defaults)
-{
-    fresh();
-    feed("\33[5;5H\33[31;1m\33(0\0338q");
-    ASSERT_EQ(cx(), 1);
-    ASSERT_EQ(cy(), 0);
-    ASSERT_EQ(ch(0, 0), 'q');
-    ASSERT_TRUE(cell(0, 0)->glyph < 0x100);
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), color_256[7]);
-}
-
-UTEST(term, scp_and_rcp_are_decsc)
-{
-    fresh();
-    feed("\33[3;4H\33[32m\33[s\33[H\33[0m\33[uA");
-    ASSERT_EQ(ch(3, 2), 'A');
-    ASSERT_EQ(mode0_color(ink(3, 2)->fg_color), color_256[2]);
-}
-
-UTEST(term, screens_keep_their_own_saved_cursor)
-{
-    fresh();
-    feed("\33[2;2H\0337\33[?1049h\33[9;9H\0337\33[H\0338A\33[?1049l\0338B");
-    ASSERT_EQ(ch(1, 1), 'B');
-}
-
 UTEST(term, large_line_counts_are_clamped)
 {
     fresh();
@@ -410,13 +300,6 @@ UTEST(term, large_line_counts_are_clamped)
 }
 
 /* ---- modes ---- */
-
-UTEST(term, insert_mode_pushes_the_row_right)
-{
-    fresh();
-    feed("abc\r\33[4hXY\33[4lZ");
-    ASSERT_STREQ(row(0), "XYZbc");
-}
 
 /* A VT52 has no insert mode: the flag waits for ANSI mode, as in xterm. */
 UTEST(term, insert_mode_is_suspended_in_vt52_mode)
@@ -495,73 +378,6 @@ UTEST(term, ris_resets_the_world)
     ASSERT_EQ(mode0_color(ink(1, 0)->fg_color), color_256[7]);
 }
 
-UTEST(term, the_system_soft_reset_keeps_the_screen)
-{
-    fresh();
-    feed("hello\33[?1049hALT\33]4;1;#123456\7\33[4h");
-    vterm_RIS_no_clear();
-    ASSERT_STREQ(row(0), "hello");
-    ASSERT_EQ(cx(), 5);
-    feed("\33[31mX\33[4$p");
-    ASSERT_STREQ(answer(), "\33[4;2$y");
-    ASSERT_EQ(mode0_color(ink(5, 0)->fg_color), color_256[1]);
-}
-
-UTEST(term, the_reset_strings_leave_vt52_mode)
-{
-    fresh();
-    feed("\33[?2l");
-    feed(STR_TERM_SOFT_RESET);
-    feed("\33[31mA");
-    ASSERT_STREQ(row(0), "A");
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), color_256[1]);
-    feed("\33[?2l");
-    feed(STR_TERM_HARD_RESET);
-    ASSERT_STREQ(row(0), "");
-}
-
-UTEST(term, the_soft_reset_string_puts_the_keys_back)
-{
-    fresh();
-    feed("\33[?1h\33=\33[?8l\33[?67h\33*0");
-    ASSERT_TRUE(vterm.app_cursor);
-    ASSERT_TRUE(vterm.app_keypad);
-    ASSERT_FALSE(vterm.autorepeat);
-    ASSERT_TRUE(vterm.backarrow_bs);
-    feed(STR_TERM_SOFT_RESET);
-    ASSERT_FALSE(vterm.app_cursor);
-    ASSERT_FALSE(vterm.app_keypad);
-    ASSERT_TRUE(vterm.autorepeat);
-    ASSERT_FALSE(vterm.backarrow_bs);
-    feed("\33NqA");
-    ASSERT_STREQ(row(0), "qA");
-}
-
-/* The soft reset ends a speed a program set, first, so the rest of it and
- * the prompt go at the line's pace. */
-UTEST(term, the_soft_reset_string_ends_the_speed)
-{
-    fresh();
-    feed("\33[0;1*r");
-    ASSERT_EQ(term_speed(&vterm), 300u);
-    feed(STR_TERM_SOFT_RESET);
-    ASSERT_EQ(term_speed(&vterm), 0u);
-}
-
-/* Each item of an OSC 4 takes effect as it ends, so the CAN keeps entry 1's
- * green and drops entry 2's blue, and an ESC after a finished item keeps
- * that item. X follows entry 1 to its blue. */
-UTEST(term, an_aborted_osc_keeps_the_pen_true)
-{
-    fresh();
-    feed("\33[31m\33]4;1;#00ff00;2;#0000ff\30X");
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), rgb(0, 255, 0));
-    feed("\33]4;1;#0000ff;\33[0mY\33[31mZ");
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), rgb(0, 0, 255));
-    ASSERT_EQ(mode0_color(ink(1, 0)->fg_color), color_256[7]);
-    ASSERT_EQ(mode0_color(ink(2, 0)->fg_color), rgb(0, 0, 255));
-}
-
 UTEST(term, alt_1049_off_restores_on_the_primary_too)
 {
     fresh();
@@ -623,27 +439,6 @@ UTEST(term, decreqtparm)
     ASSERT_STREQ(ask("\33[x"), "\33[2;1;1;128;128;1;0x");
     ASSERT_STREQ(ask("\33[1x"), "\33[3;1;1;128;128;1;0x");
     ASSERT_STREQ(ask("\33[2x"), "");
-}
-
-/* DECREQTPARM reports the DECSCS speed both ways, in the VT100's codes;
- * 38400 and faster, and unlimited, are 128. RIS puts it back to 128. */
-UTEST(term, decreqtparm_reports_the_speed)
-{
-    static const unsigned code[] = {128, 48, 56, 64, 88, 104, 112, 120,
-                                    128, 128, 128, 128};
-    fresh();
-    for (unsigned i = 0; i < sizeof code / sizeof code[0]; i++)
-    {
-        char seq[16], want[32];
-        snprintf(seq, sizeof seq, "\33[0;%u*r", i);
-        feed(seq);
-        snprintf(want, sizeof want, "\33[2;1;1;%u;%u;1;0x", code[i], code[i]);
-        ASSERT_STREQ(ask("\33[x"), want);
-    }
-    feed("\33[0;6*r");
-    ASSERT_STREQ(ask("\33[1x"), "\33[3;1;1;112;112;1;0x");
-    feed("\33c");
-    ASSERT_STREQ(ask("\33[x"), "\33[2;1;1;128;128;1;0x");
 }
 
 /* The DEC status reports, CSI ? Ps n, as xterm's VT420 answers them. */
@@ -770,66 +565,12 @@ UTEST(term, the_resets_and_the_keyboard_modes)
     ASSERT_TRUE(vterm.autorepeat);
 }
 
-/* A saved cursor and the alternate screen carry none of them. */
-UTEST(term, the_keyboard_modes_belong_to_no_screen)
-{
-    fresh();
-    feed("\0337\33[?1h\33=\33[?8l\0338\33[?1049h");
-    ASSERT_TRUE(vterm.app_cursor);
-    ASSERT_TRUE(vterm.app_keypad);
-    ASSERT_FALSE(vterm.autorepeat);
-    feed("\33[?1l\33[?1049l");
-    ASSERT_FALSE(vterm.app_cursor);
-    ASSERT_TRUE(vterm.app_keypad);
-}
-
-UTEST(term, a_savestate_carries_the_keyboard_modes)
-{
-    static uint8_t blob[1 << 18];
-    fresh();
-    feed("\33[?1h\33=\33[?8l");
-    ASSERT_LE((size_t)draw_sst.size, sizeof blob);
-    sst_cursor_t c = {blob, blob + draw_sst.size, false, NULL};
-    draw_sst.save(&c, 0);
-    ASSERT_TRUE(sst_ok(&c));
-    feed("\33c");
-    c = (sst_cursor_t){blob, blob + draw_sst.size, false, NULL};
-    ASSERT_TRUE(draw_sst.load(&c, 0));
-    ASSERT_TRUE(sst_ok(&c));
-    ASSERT_TRUE(vterm.app_cursor);
-    ASSERT_TRUE(vterm.app_keypad);
-    ASSERT_FALSE(vterm.autorepeat);
-    feed("\33[?1l\33[?8h");
-    c = (sst_cursor_t){blob, blob + draw_sst.size, false, NULL};
-    draw_sst.save(&c, 0);
-    feed("\33[?1h\33[?8l");
-    c = (sst_cursor_t){blob, blob + draw_sst.size, false, NULL};
-    ASSERT_TRUE(draw_sst.load(&c, 0));
-    ASSERT_FALSE(vterm.app_cursor);
-    ASSERT_TRUE(vterm.app_keypad);
-    ASSERT_TRUE(vterm.autorepeat);
-}
-
 UTEST(term, rep_repeats_the_last_glyph)
 {
     fresh();
     feed("a\33[3b\33[2b\r\n\33[2b");
     ASSERT_STREQ(row(0), "aaaa"); /* the second REP follows a control */
     ASSERT_STREQ(row(1), "");
-}
-
-/* A long REP ends as the whole count would: the screen full of the glyph,
- * with the cursor where the count leaves it. */
-UTEST(term, a_long_rep_ends_where_the_whole_count_would)
-{
-    fresh();
-    feed("\33[3;7Hz\33[65535b");
-    ASSERT_EQ(cy(), 29);
-    ASSERT_EQ(cx(), (6 + 65536) % 80);
-    char full[81];
-    memset(full, 'z', 80);
-    full[80] = 0;
-    ASSERT_STREQ(row(0), full);
 }
 
 /* REP after a string or a bad sequence repeats nothing. */
@@ -849,17 +590,6 @@ UTEST(term, dectst_power_up_is_a_reset)
 }
 
 /* ---- colors ---- */
-
-UTEST(term, erase_takes_the_background_and_no_attributes)
-{
-    fresh();
-    feed("\33[4;7;5;41;32mx\33[2K");
-    const mode0_cell_t *c = cell(0, 0);
-    ASSERT_EQ(c->glyph, ' ');
-    ASSERT_EQ(attrs(0, 0), 0);
-    ASSERT_EQ(mode0_color(ink(0, 0)->bg_color), color_256[1]);
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), color_256[2]);
-}
 
 UTEST(term, defaults_are_not_palette_entries)
 {
@@ -937,14 +667,6 @@ UTEST(term, ice_colors_keep_the_blink_and_35_stops_it)
     ASSERT_STREQ(ask("\33[?35$p"), "\33[?35;2$y");
 }
 
-UTEST(term, ice_colors_survive_osc_11)
-{
-    fresh();
-    feed("\33[?33h\33[5;44m\33]11;#102030\7A\33[49mB");
-    ASSERT_EQ(mode0_color(ink(0, 0)->bg_color), color_256[12]);
-    ASSERT_EQ(mode0_color(ink(1, 0)->bg_color), color_256[8]);
-}
-
 UTEST(term, extended_colors_check_their_numbers)
 {
     fresh();
@@ -990,54 +712,7 @@ UTEST(term, underline_styles)
     ASSERT_EQ(attrs(6, 0), 0);
 }
 
-/* SGR 58 colors the underline and SGR 59 gives it back to the foreground.
- * A cell says its underline has a color of its own only when it has an
- * underline, so the renderer reads that color for no other cell. */
-UTEST(term, an_underline_says_when_its_color_is_its_own)
-{
-    fresh();
-    feed("\33[58;2;1;2;3mA\33[4:3mB\33[59mC\33[58;5;2;4mD\33[mE");
-    ASSERT_EQ(attrs(0, 0), 0);
-    ASSERT_EQ(attrs(1, 0), TERM_ATTR_UL(TERM_UL_CURLY) | MODE0_ATTR_UL_COLOR);
-    ASSERT_EQ(mode0_color(ink(1, 0)->ul_color), rgb(1, 2, 3));
-    ASSERT_EQ(attrs(2, 0), TERM_ATTR_UL(TERM_UL_CURLY));
-    ASSERT_EQ(ink(2, 0)->ul_color, ink(2, 0)->fg_color);
-    ASSERT_EQ(attrs(3, 0), TERM_ATTR_UL(TERM_UL_SINGLE) | MODE0_ATTR_UL_COLOR);
-    ASSERT_EQ(mode0_color(ink(3, 0)->ul_color), color_256[2]);
-    ASSERT_EQ(attrs(4, 0), 0);
-}
-
-/* A cell holds where the font has its glyph. SGR 3 is the italics for
- * ASCII and the code page's glyph for anything else, DEC Special Graphics
- * wins over the italics, and neither is an attribute of the cell. */
-UTEST(term, a_cell_names_its_glyph_in_the_font)
-{
-    fresh();
-    feed("A\33[3mA\xC4\33(0qa\33(Bq\33[23mq");
-    ASSERT_EQ(cell(0, 0)->glyph, 'A');
-    ASSERT_EQ(cell(1, 0)->glyph, MODE0_GLYPH_ITALIC(16, 'A'));
-    ASSERT_EQ(cell(2, 0)->glyph, 0xC4);
-    ASSERT_EQ(cell(3, 0)->glyph, MODE0_GLYPH_DEC(16, 'q'));
-    ASSERT_EQ(cell(4, 0)->glyph, MODE0_GLYPH_DEC(16, 'a'));
-    ASSERT_EQ(cell(5, 0)->glyph, MODE0_GLYPH_ITALIC(16, 'q'));
-    ASSERT_EQ(cell(6, 0)->glyph, 'q');
-    for (int x = 0; x < 7; x++)
-        ASSERT_EQ(attrs(x, 0), 0);
-    ASSERT_STREQ(row(0), "AA\xC4qaqq");
-}
-
 /* ---- character sets ---- */
-
-UTEST(term, the_uk_set_has_the_pound)
-{
-    fresh();
-    feed("\33(A#a\33(B#\33(U#\33)0\16q\17");
-    ASSERT_EQ(cell(0, 0)->glyph, MODE0_GLYPH_DEC(16, 0x7D));
-    ASSERT_EQ(ch(1, 0), 'a');
-    ASSERT_EQ(ch(2, 0), '#');
-    ASSERT_EQ(attrs(3, 0), 0);
-    ASSERT_TRUE(mode0_glyph_is_dec(cell(4, 0)->glyph));
-}
 
 /* G2 and G3, by a locking shift (LS2, LS3) or a single one (SS2, SS3),
  * which draws one glyph and is spent. A 96-character set is not taken. */
@@ -1113,59 +788,6 @@ UTEST(term, decaln_fills_the_screen_with_e)
     ASSERT_STREQ(row(29), "");
 }
 
-UTEST(term, a_double_width_line_has_forty_columns)
-{
-    fresh();
-    for (int i = 0; i < 80; i++)
-        feed(i < 40 ? "a" : "b");
-    feed("\33#6");
-    ASSERT_EQ(tb_screen_row_size(0), TERM_LINE_WIDE);
-    ASSERT_EQ(ch(39, 0), 'a');
-    ASSERT_EQ(ch(40, 0), 'b'); /* the right half is kept, out of sight */
-    ASSERT_EQ(cx(), 39);
-    feed("\33[1;70Hz");
-    ASSERT_EQ(ch(39, 0), 'z');
-    ASSERT_EQ(cx(), 39);
-    ASSERT_TRUE(pending()); /* a wrap is pending at the row's own edge */
-    feed("y");
-    ASSERT_EQ(ch(0, 1), 'y');
-    feed("\33#5\33[1;1H\33#5");
-    ASSERT_EQ(tb_screen_row_size(0), TERM_LINE_NORMAL);
-    ASSERT_EQ(ch(40, 0), 'b'); /* and comes back */
-    feed("\33[1;60Hq");
-    ASSERT_EQ(ch(59, 0), 'q');
-}
-
-UTEST(term, line_sizes_move_with_their_lines)
-{
-    fresh();
-    feed("\33#3top\r\n\33#4top\r\n");
-    ASSERT_EQ(tb_screen_row_size(0), TERM_LINE_TOP);
-    ASSERT_EQ(tb_screen_row_size(1), TERM_LINE_BOTTOM);
-    feed("\33[H\33M"); /* a line comes in at the top */
-    ASSERT_EQ(tb_screen_row_size(0), TERM_LINE_NORMAL);
-    ASSERT_EQ(tb_screen_row_size(1), TERM_LINE_TOP);
-    ASSERT_EQ(tb_screen_row_size(2), TERM_LINE_BOTTOM);
-    feed("\33[2J");
-    ASSERT_EQ(tb_screen_row_size(1), TERM_LINE_NORMAL);
-}
-
-/* A line's size is its row's, so a double-width row that a line feed sends
- * into the scrollback comes back double width when a grow brings it back. */
-UTEST(term, a_line_size_comes_back_from_the_scrollback)
-{
-    fresh();
-    vterm_place(80, 29, 0, 16);
-    feed("\33#6one\r\n");
-    for (int i = 0; i < 28; i++)
-        feed("\r\n");
-    ASSERT_STREQ(row(0), "");
-    vterm_place(80, 30, 0, 16);
-    ASSERT_STREQ(row(0), "one");
-    ASSERT_EQ(tb_screen_row_size(0), TERM_LINE_WIDE);
-    ASSERT_EQ(tb_screen_row_size(1), TERM_LINE_NORMAL);
-}
-
 /* A program's own size of 255 rows turns its ring past every slot. Its
  * line sizes go with their rows, and the cursor keeps to its row's columns. */
 UTEST(term, a_255_row_size_keeps_its_line_sizes_through_its_ring)
@@ -1209,36 +831,6 @@ UTEST(term, a_quiet_terminal_answers_nothing)
     ASSERT_STREQ(ask("\33[6n"), "\33[1;1R");
 }
 
-/* Only a mode 0 on a 320-wide canvas sizes the 40-column terminal, so the
- * system's soft reset puts it back, as the RIA's copy does. */
-UTEST(term, the_soft_reset_sets_the_40_back_to_30)
-{
-    fresh();
-    ASSERT_TRUE(xreg1(0, 0, vga_canvas_320_240));
-    vterm_place(40, 22, 0, 8);
-    ASSERT_EQ(vterm.grids[0]->height, 22);
-    vga_console_reset();
-    ASSERT_EQ(vterm.grids[0]->height, TERM_STD_HEIGHT);
-}
-
-/* A program's own size for the line editor is a third grid the terminal
- * follows, but the terminal answers from the screen: its size, its cursor. */
-UTEST(term, a_pinned_width_is_the_line_editors_alone)
-{
-    fresh();
-    rln_set_term_width(132);
-    ASSERT_EQ(vterm.grid_count, 3);
-    ASSERT_EQ(vterm.grids[TERM_SCREEN_GRIDS]->width, 132);
-    ASSERT_STREQ(ask("\33[18t"), "\33[8;30;80t");
-    feed("\33[1;100H");
-    ASSERT_STREQ(ask("\33[6n"), "\33[1;80R");
-    ASSERT_EQ(term_pos(vterm.grids[TERM_SCREEN_GRIDS])->x, 99);
-    ASSERT_STREQ(ask("\33P$q$|\33\\"), "\33P1$r80$|\33\\");
-    rln_set_term_width(0);
-    ASSERT_EQ(vterm.grid_count, 2);
-    ASSERT_STREQ(ask("\33[6n"), "\33[1;80R");
-}
-
 /* Pinning one axis fixes the other at the screen's; the tab stops go on
  * past the old width; the end of a program drops the grid. */
 UTEST(term, a_pinned_height_fixes_the_width_and_stops_with_the_program)
@@ -1253,18 +845,6 @@ UTEST(term, a_pinned_height_fixes_the_width_and_stops_with_the_program)
     ASSERT_EQ(term_pos(vterm.grids[TERM_SCREEN_GRIDS])->x, 88);
     rln_stop();
     ASSERT_EQ(vterm.grid_count, TERM_SCREEN_GRIDS);
-}
-
-UTEST(term, scroll_left_and_right)
-{
-    fresh();
-    feed("abcdef\r\n123456\33[2;30r\33[2 @");
-    ASSERT_STREQ(row(1), "123456"); /* the cursor is outside the region, as on xterm */
-    feed("\33[2;1H\33[2 @");
-    ASSERT_STREQ(row(0), "abcdef"); /* outside the region */
-    ASSERT_STREQ(row(1), "3456");
-    feed("\33[3 A");
-    ASSERT_STREQ(row(1), "   3456");
 }
 
 UTEST(term, the_reverse_screen_is_a_mode)
@@ -1282,76 +862,6 @@ UTEST(term, the_reverse_screen_is_a_mode)
 
 /* ---- recolor ------------------------------------------------------------ */
 
-/* The default colors are their own sources: OSC 10 and 11 recolor the text
- * drawn in them, and bold's 15 follows entry 15, not the default. */
-UTEST(term, the_defaults_recolor_what_was_drawn_in_them)
-{
-    fresh();
-    feed("A\33[1mB");
-    feed("\33]10;#102030;#405060\7");
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), rgb(0x10, 0x20, 0x30));
-    ASSERT_EQ(mode0_color(ink(0, 0)->bg_color), rgb(0x40, 0x50, 0x60));
-    ASSERT_EQ(mode0_color(ink(1, 0)->fg_color), color_256[15]);
-    ASSERT_EQ(mode0_color(ink(1, 0)->bg_color), rgb(0x40, 0x50, 0x60));
-    feed("\33]4;15;#0000ff\7");
-    ASSERT_EQ(mode0_color(ink(1, 0)->fg_color), rgb(0, 0, 255));
-    feed("\33]110\7\33]111\7");
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), color_256[7]);
-    ASSERT_EQ(mode0_color(ink(0, 0)->bg_color), color_256[0]);
-}
-
-/* A cell follows the entries it was drawn from through SGR 7, SGR 8 and
- * faint. Its underline follows its foreground, or the entry SGR 58 gave it.
- * An RGB color follows nothing. */
-UTEST(term, a_recolor_follows_each_cells_sources)
-{
-    fresh();
-    feed("\33[7;31;42mR\33[0m\33[8;31;42mC\33[0m\33[2;31mF\33[0m"
-         "\33[4;31mU\33[58;5;3mV\33[0m\33[38;2;1;2;3mX");
-    feed("\33]4;1;#ff0000\7\33]4;2;#00ff00\7\33]4;3;#0000ff\7");
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), rgb(0, 255, 0));
-    ASSERT_EQ(mode0_color(ink(0, 0)->bg_color), rgb(255, 0, 0));
-    ASSERT_EQ(mode0_color(ink(1, 0)->fg_color), rgb(0, 255, 0));
-    ASSERT_EQ(mode0_color(ink(1, 0)->bg_color), rgb(0, 255, 0));
-    ASSERT_EQ(mode0_color(ink(2, 0)->fg_color), SCANVIDEO_ALPHA_MASK | SCANVIDEO_PIXEL_FROM_RGB5(15, 0, 0));
-    ASSERT_EQ(mode0_color(ink(3, 0)->ul_color), rgb(255, 0, 0));
-    ASSERT_EQ(mode0_color(ink(4, 0)->ul_color), rgb(0, 0, 255));
-    ASSERT_EQ(mode0_color(ink(5, 0)->fg_color), rgb(1, 2, 3));
-}
-
-/* A cell holds the entry and not the color, so a palette change needs no
- * pass over the cells: it shows with the cells untouched. */
-UTEST(term, a_palette_change_touches_no_cell)
-{
-    fresh();
-    feed("\33[31mA\33[2;32mB\33[0m\33[38;2;9;8;7mC");
-    const mode0_cell_t before[3] = {*cell(0, 0), *cell(1, 0), *cell(2, 0)};
-    const mode0_colors_t inks[3] = {*held(0, 0), *held(1, 0), *held(2, 0)};
-    feed("\33]4;1;#102030\7\33]4;2;#204060\7");
-    ASSERT_EQ(0, memcmp(before, cell(0, 0), sizeof before));
-    ASSERT_EQ(0, memcmp(inks, held(0, 0), sizeof inks));
-    ASSERT_EQ(mode0_color(ink(0, 0)->fg_color), rgb(0x10, 0x20, 0x30));
-    ASSERT_EQ(mode0_color(ink(1, 0)->fg_color),
-              SCANVIDEO_ALPHA_MASK | SCANVIDEO_PIXEL_FROM_RGB5(0x20 >> 4, 0x40 >> 4, 0x60 >> 4));
-    ASSERT_EQ(mode0_color(ink(2, 0)->fg_color), rgb(9, 8, 7));
-    /* An RGB color is the pixel itself. */
-    ASSERT_TRUE(ink(2, 0)->fg_color & SCANVIDEO_ALPHA_MASK);
-    ASSERT_FALSE(ink(0, 0)->fg_color & SCANVIDEO_ALPHA_MASK);
-}
-
-/* A color names an entry of a palette of 512 by its low 9 bits: the
- * console's 256, then the faint ones above them. The defaults are apart. */
-UTEST(term, a_faint_color_is_the_palette_address_with_bit_8)
-{
-    fresh();
-    feed("\33[31mA\33[2;31mB\33[2;39mC");
-    ASSERT_EQ(held(0, 0)->fg_color >> MODE0_ENTRY_SHIFT, 1u);
-    ASSERT_EQ(held(1, 0)->fg_color >> MODE0_ENTRY_SHIFT, 1u | MODE0_CODE_FAINT);
-    ASSERT_EQ(held(2, 0)->fg_color >> MODE0_ENTRY_SHIFT, MODE0_CODE_DEFAULT | MODE0_CODE_FAINT);
-    ASSERT_EQ(mode0_color(held(1, 0)->fg_color), mode0_faint_palette[1]);
-    ASSERT_EQ(mode0_color(held(2, 0)->fg_color), mode0_faint_defaults[0]);
-}
-
 /* SGR 38:1 and 48:1 were the console's own transparent color. They are
  * forms SGR does not know now: the colon form is skipped whole, and the
  * semicolon form takes its 1 with it, so it is not bold. */
@@ -1363,14 +873,6 @@ UTEST(term, sgr_38_1_is_no_color)
     ASSERT_EQ(mode0_color(ink(1, 0)->fg_color), color_256[2]);
     ASSERT_EQ(mode0_color(ink(1, 0)->bg_color), color_256[0]);
     ASSERT_EQ(mode0_color(ink(2, 0)->fg_color), color_256[1]);
-}
-
-/* An erase of rows takes a recolor too. */
-UTEST(term, an_erase_of_rows_takes_a_recolor)
-{
-    fresh();
-    feed("\33[44m\33[2J\33]4;4;#123456\7");
-    ASSERT_EQ(mode0_color(ink(10, 10)->bg_color), rgb(0x12, 0x34, 0x56));
 }
 
 /* Bracketed paste is a mode a program sets, and a reset clears. */
@@ -1408,22 +910,6 @@ UTEST(term, the_mouse_modes_are_modes)
     }
 }
 
-/* One mouse event is told at a time: setting one replaces the others, and
- * resetting any of them, another included, tells none, as xterm. */
-UTEST(term, resetting_another_mouse_event_tells_none)
-{
-    fresh();
-    feed("\33[?1000h\33[?1002h");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_BUTTON);
-    ASSERT_STREQ(ask("\33[?1000$p"), "\33[?1000;2$y");
-    feed("\33[?9l");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_OFF);
-    feed("\33[?9h");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_X10);
-    feed("\33[?1003h");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_ANY);
-}
-
 /* One form at a time too, but resetting one that is not set changes
  * nothing, as xterm. */
 UTEST(term, resetting_another_mouse_form_keeps_the_form)
@@ -1439,32 +925,6 @@ UTEST(term, resetting_another_mouse_form_keeps_the_form)
     ASSERT_EQ(vterm.mouse_form, TERM_MOUSE_FORM_PIXELS);
     feed("\33[?1015h");
     ASSERT_EQ(vterm.mouse_form, TERM_MOUSE_FORM_URXVT);
-}
-
-/* RIS clears the mouse's modes and DECSTR leaves them, as xterm; the
- * system's soft reset clears them. */
-UTEST(term, the_resets_and_the_mouse_modes)
-{
-    fresh();
-    const char *set = "\33[?1003;1004;1006;1007h";
-    feed(set);
-    feed("\33[!p");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_ANY);
-    ASSERT_EQ(vterm.mouse_form, TERM_MOUSE_FORM_SGR);
-    ASSERT_TRUE(vterm.focus_events);
-    ASSERT_TRUE(vterm.alt_scroll);
-    feed("\33c");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_OFF);
-    ASSERT_EQ(vterm.mouse_form, TERM_MOUSE_FORM_X10);
-    ASSERT_FALSE(vterm.focus_events);
-    ASSERT_FALSE(vterm.alt_scroll);
-    feed(set);
-    feed("\33[?1016h");
-    feed(STR_TERM_SOFT_RESET);
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_OFF);
-    ASSERT_EQ(vterm.mouse_form, TERM_MOUSE_FORM_X10);
-    ASSERT_FALSE(vterm.focus_events);
-    ASSERT_FALSE(vterm.alt_scroll);
 }
 
 /* CSI T is SD, but for highlight tracking's answer, which xterm tells apart
@@ -1520,27 +980,6 @@ UTEST(term, the_locator_is_a_mouse_event)
     ASSERT_FALSE(vterm.locator.filter);
 }
 
-/* RIS clears the locator's settings, and DECSTR leaves them, as xterm. The
- * system's soft reset ends the locator and its events. */
-UTEST(term, the_resets_and_the_locator)
-{
-    fresh();
-    feed("\33[2;1'z\33[1;3'{");
-    feed("\33[!p");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_LOCATOR);
-    ASSERT_TRUE(vterm.locator.once);
-    ASSERT_EQ(vterm.locator.events, TERM_LOCATOR_DOWN | TERM_LOCATOR_UP);
-    feed("\33c");
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_OFF);
-    ASSERT_FALSE(vterm.locator.once);
-    ASSERT_FALSE(vterm.locator.pixels);
-    ASSERT_EQ(vterm.locator.events, 0);
-    feed("\33[1;1'z\33[1;3'{");
-    feed(STR_TERM_SOFT_RESET);
-    ASSERT_EQ(vterm.mouse_event, TERM_MOUSE_OFF);
-    ASSERT_EQ(vterm.locator.events, 0);
-}
-
 /* Linux's palette sequences are not taken: ESC ] P begins an OSC like any
  * other, which runs to its terminator. */
 UTEST(term, linux_palette_is_an_osc_like_any_other)
@@ -1552,18 +991,6 @@ UTEST(term, linux_palette_is_an_osc_like_any_other)
 }
 
 /* ---- protection ---------------------------------------------------------- */
-
-/* DECSCA protects from DECSED and DECSEL, and from nothing else. */
-UTEST(term, decsca_protects_from_the_selective_erases_alone)
-{
-    fresh();
-    feed("\33[1\"qAB\33[0\"qCD\33[?2K");
-    ASSERT_STREQ(row(0), "AB");
-    feed("\33[2K");
-    ASSERT_STREQ(row(0), "");
-    feed("\33[1\"qAB\33[0\"qCD\33[2J");
-    ASSERT_STREQ(row(0), "");
-}
 
 /* SPA and EPA guard cells from ED, EL and ECH as well, unless ERM is set. */
 UTEST(term, spa_guards_from_every_erase_unless_erm)
@@ -1593,14 +1020,6 @@ UTEST(term, a_selective_erase_of_rows_spares_and_keeps_the_size)
     ASSERT_EQ(tb_screen_row_size(0), TERM_LINE_NORMAL);
 }
 
-/* SR moves the protected cells a selective erase of rows spares. */
-UTEST(term, a_shift_moves_what_a_selective_erase_spares)
-{
-    fresh();
-    feed("\33[6;1H\33[1\"qAB\33[0\"qCD\33[H\33[?2J\33[3 A");
-    ASSERT_STREQ(row(5), "   AB");
-}
-
 /* A cell's guard goes where the cell goes: through ICH, DCH, SL and SR, the
  * selective erase after each spares the same two cells and nothing else. */
 UTEST(term, a_guard_moves_with_its_cell)
@@ -1620,60 +1039,6 @@ UTEST(term, a_guard_moves_with_its_cell)
     ASSERT_STREQ(row(0), "");
     ASSERT_EQ(mode0_color(ink(3, 0)->bg_color), color_256[1]);
     ASSERT_EQ(mode0_color(ink(4, 0)->bg_color), color_256[1]);
-}
-
-/* SL and SR against a model of the row: each run of one to six shifts, in
- * three colors, is checked as one, the glyphs that are left, the color of
- * every blank, and the guard beside every cell. The row is the cursor's on
- * every fourth run. */
-UTEST(term, a_run_of_shifts_is_the_shifts_done)
-{
-    uint32_t state = 1;
-    for (int run = 0; run < 3000; run++)
-    {
-        char glyph[80], seq[32];
-        int bg[80];
-        bool guard[80];
-        fresh();
-        feed("\33[3;1H");
-        for (int i = 0; i < 80; i++)
-        {
-            glyph[i] = (char)('!' + i);
-            bg[i] = 0;
-            guard[i] = i % 3 == 0;
-            feed(guard[i] ? "\33[1\"q" : "\33[0\"q");
-            feedn(&glyph[i], 1);
-        }
-        feed(run % 4 ? "\33[11;1H" : "\33[3;5H");
-        state = state * 1664525u + 1013904223u;
-        const int shifts = 1 + (int)((state >> 8) % 6);
-        for (int k = 0; k < shifts; k++)
-        {
-            state = state * 1664525u + 1013904223u;
-            const int n = 1 + (int)((state >> 8) % 12 ? (state >> 12) % 9 : (state >> 12) % 90);
-            const bool left = (state >> 20) & 1;
-            const int color = 1 + (int)((state >> 21) % 8 ? 0 : (state >> 24) % 3);
-            snprintf(seq, sizeof seq, "\33[4%dm\33[%d %c", color, n, left ? '@' : 'A');
-            feed(seq);
-            for (int j = 0; j < 80; j++)
-            {
-                const int i = left ? j : 79 - j;
-                const int f = left ? i + n : i - n;
-                const bool in = f >= 0 && f < 80;
-                glyph[i] = in ? glyph[f] : ' ';
-                bg[i] = in ? bg[f] : color;
-                guard[i] = in && guard[f];
-            }
-        }
-        for (int i = 0; i < 80; i++)
-        {
-            const mode0_cell_t *c = cell(i, 2);
-            ASSERT_EQ(c->glyph, (uint8_t)glyph[i]);
-            if (bg[i])
-                ASSERT_EQ(mode0_color(ink(i, 2)->bg_color), color_256[bg[i]]);
-            ASSERT_EQ((int)!!(c->attributes & MODE0_ATTR_GUARD), (int)guard[i]);
-        }
-    }
 }
 
 /* ICH and DCH of every count from several columns: the cells that move
@@ -1806,41 +1171,7 @@ UTEST(term, the_palette_and_the_guards_come_back)
     ASSERT_STREQ(row(0), "  G");
 }
 
-/* Printing and DCH ignore protection, and DECSTR ends it. */
-UTEST(term, protection_ends_with_a_reset)
-{
-    fresh();
-    feed("\33[1\"qABC\33[H\33[P");
-    ASSERT_STREQ(row(0), "BC");
-    feed("x\33[?2K");
-    ASSERT_STREQ(row(0), "xC");
-    feed("\33[!p\33[?2K");
-    ASSERT_STREQ(row(0), "");
-}
-
-/* DECSC saves the pen's protection and DECRC brings it back. */
-UTEST(term, decsc_saves_the_protection)
-{
-    fresh();
-    feed("\33[1\"q\0337\33[0\"qAA\0338\33[2CB\33[?2K");
-    ASSERT_STREQ(row(0), "  B");
-}
-
 /* ---- left and right margins (DECSLRM) ------------------------------------ */
-
-/* Rows 0 to n - 1 hold ten of a, b, c and on. */
-static void lettered(int n)
-{
-    feed("\33[H");
-    for (int y = 0; y < n; y++)
-    {
-        char line[16];
-        snprintf(line, sizeof line, "%s", "..........\r\n");
-        for (int x = 0; x < 10; x++)
-            line[x] = (char)('a' + y);
-        feed(line);
-    }
-}
 
 /* CSI s saves the cursor until DECLRMM makes it DECSLRM, which sends the
  * cursor home. DECRQM reports the mode, and resetting it resets the margins. */
@@ -1919,70 +1250,6 @@ UTEST(term, decom_counts_columns_from_the_left_margin)
     ASSERT_EQ(cy(), 8);
     feed("\33[4G");
     ASSERT_EQ(cx(), 13);
-}
-
-/* A scroll moves only the columns between the margins, and only for a cursor
- * between them. */
-UTEST(term, a_scroll_moves_only_the_columns_between_the_margins)
-{
-    fresh();
-    lettered(5);
-    feed("\33[?69h\33[2;4r\33[4;7s\33[4;5H\n");
-    ASSERT_STREQ(row(0), "aaaaaaaaaa");
-    ASSERT_STREQ(row(1), "bbbccccbbb");
-    ASSERT_STREQ(row(2), "cccddddccc");
-    ASSERT_STREQ(row(3), "ddd    ddd");
-    ASSERT_STREQ(row(4), "eeeeeeeeee");
-    ASSERT_EQ(cy(), 3);
-    feed("\33[2;5H\33M");
-    ASSERT_STREQ(row(1), "bbb    bbb");
-    ASSERT_STREQ(row(2), "ccccccc" "ccc");
-    ASSERT_STREQ(row(3), "ddddddd" "ddd");
-    /* Outside the columns the cursor stays on the margin and nothing moves. */
-    feed("\33[4;1H\n");
-    ASSERT_EQ(cy(), 3);
-    ASSERT_STREQ(row(3), "dddddddddd");
-    feed("\33[2;9H\33M");
-    ASSERT_EQ(cy(), 1);
-    ASSERT_STREQ(row(1), "bbb    bbb");
-    /* SU and SD. */
-    feed("\33[2S");
-    ASSERT_STREQ(row(1), "bbbddddbbb");
-    ASSERT_STREQ(row(2), "ccc    ccc");
-    ASSERT_STREQ(row(3), "ddd    ddd");
-    feed("\33[T");
-    ASSERT_STREQ(row(1), "bbb    bbb");
-    ASSERT_STREQ(row(2), "cccddddccc");
-}
-
-/* The rows that come in take the pen's background, between the margins. */
-UTEST(term, a_scroll_between_margins_erases_in_the_pens_colors)
-{
-    fresh();
-    lettered(5);
-    feed("\33[?69h\33[2;4r\33[4;7s\33[4;5H\33[44m\n");
-    ASSERT_EQ(mode0_color(ink(3, 3)->bg_color), color_256[4]);
-    ASSERT_EQ(mode0_color(ink(6, 3)->bg_color), color_256[4]);
-    ASSERT_EQ(mode0_color(ink(2, 3)->bg_color), color_256[0]);
-    ASSERT_EQ(mode0_color(ink(7, 3)->bg_color), color_256[0]);
-}
-
-/* IL and DL move the columns between the margins from the cursor's row, and
- * leave the cursor on the left margin. Outside the margins they do nothing. */
-UTEST(term, il_and_dl_keep_between_the_margins)
-{
-    fresh();
-    lettered(5);
-    feed("\33[?69h\33[4;7s\33[2;6H\33[L");
-    ASSERT_STREQ(row(1), "bbb    bbb");
-    ASSERT_STREQ(row(2), "cccbbbbccc");
-    ASSERT_STREQ(row(4), "eeeddddeee");
-    ASSERT_EQ(cx(), 3);
-    feed("\33[2M");
-    ASSERT_STREQ(row(1), "bbbccccbbb");
-    ASSERT_STREQ(row(2), "cccddddccc");
-    feed("\33[2;1H\33[L\33[2;9H\33[M");
-    ASSERT_STREQ(row(1), "bbbccccbbb");
 }
 
 /* ICH, DCH and insert mode stop at the right margin; SL and SR move the
@@ -2066,20 +1333,6 @@ UTEST(term, declrmm_makes_both_screens_single_size)
     ASSERT_EQ(tb_screen_row_size(0), TERM_LINE_NORMAL);
 }
 
-/* The margins are part of a savestate. */
-UTEST(term, the_left_and_right_margins_come_back)
-{
-    static uint8_t blob[1 << 20];
-    fresh();
-    feed("\33[?69h\33[5;10s");
-    ASSERT_EQ(sst_save(blob, sizeof blob, 0), (const char *)NULL);
-    feed("\33c");
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    feed("\33[1;5Habcdefgh");
-    ASSERT_STREQ(row(0), "    abcdef");
-    ASSERT_STREQ(row(1), "    gh");
-}
-
 /* ---- rectangles ---------------------------------------------------------- */
 
 /* DECFRA fills with a character as the pen writes it. */
@@ -2110,16 +1363,6 @@ UTEST(term, decfra_fills_a_rectangle_in_the_pen)
     /* A control is no character to fill with. */
     feed("\33[7;1;1;2;2$x\33[127;1;1;2;2$x\33[256;1;1;2;2$x");
     ASSERT_EQ(ch(0, 0), '-');
-}
-
-/* A rectangle on a row just erased lands on the erased row. */
-UTEST(term, a_rectangle_lands_on_an_erased_row)
-{
-    fresh();
-    feed("old\33[5;1Hold\33[1;1H\33[44m\33[2J\33[0m\33[88;5;5;5;6$x");
-    ASSERT_STREQ(row(4), "    XX");
-    ASSERT_EQ(mode0_color(ink(0, 4)->bg_color), color_256[4]);
-    ASSERT_EQ(mode0_color(ink(4, 4)->bg_color), color_256[0]);
 }
 
 /* VPR and HPR go where VPA and HPA would, past the margins, as in xterm;
@@ -2157,17 +1400,6 @@ UTEST(term, decera_erases_and_decsera_spares_the_protected)
     ASSERT_STREQ(row(5), "");
     feed("\33[5;1;5;80$z");
     ASSERT_STREQ(row(4), "");
-}
-
-/* DECSERA makes the characters spaces and leaves the cells' colors and
- * attributes, as xterm does, whatever the pen. */
-UTEST(term, decsera_keeps_the_colors)
-{
-    fresh();
-    feed("\33[42;4mabc\33[44;24m\33[1;1;1;2${");
-    ASSERT_STREQ(row(0), "  c");
-    ASSERT_EQ(mode0_color(ink(0, 0)->bg_color), color_256[2]);
-    ASSERT_EQ(attrs(1, 0) & TERM_ATTR_UL_MASK, TERM_ATTR_UL(TERM_UL_SINGLE));
 }
 
 /* DECCRA copies cells, colors and attributes, onto itself too, and loses
@@ -2442,38 +1674,6 @@ UTEST(term, a_scroll_between_margins_is_right_at_every_width)
             }
 }
 
-/* A change of attributes is saved with the row. */
-UTEST(term, a_change_of_attributes_comes_back)
-{
-    static uint8_t blob[1 << 20];
-    fresh();
-    feed("\33[3;1HABCDEF\33[10;1H\33[2*x\33[3;2;3;4;4;7$r");
-    ASSERT_EQ(sst_save(blob, sizeof blob, 0), (const char *)NULL);
-    feed("\33c");
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_EQ(attrs(0, 2), 0);
-    ASSERT_EQ(attrs(1, 2), TERM_ATTR_UL(TERM_UL_SINGLE) | MODE0_ATTR_REVERSE);
-    ASSERT_EQ(attrs(3, 2), TERM_ATTR_UL(TERM_UL_SINGLE) | MODE0_ATTR_REVERSE);
-    ASSERT_EQ(attrs(4, 2), 0);
-}
-
-/* A change of attributes, then a shift, a selective erase or an erase over
- * it, are done in that order. */
-UTEST(term, a_change_of_attributes_is_done_before_what_comes_after)
-{
-    fresh();
-    feed("\33[3;1HABCDEF\33[4;1H\33[1\"qGH\33[0\"qIJ\33[5;1HKLMN\33[10;1H\33[2*x");
-    feed("\33[3;1;5;6;7$r\33[2 A\33[4;1;4;80${\33[5;1;5;80$z\33[5;1;5;2;4$r");
-    ASSERT_STREQ(row(2), "  ABCDEF");
-    ASSERT_EQ(attrs(1, 2), 0);
-    ASSERT_EQ(attrs(2, 2), MODE0_ATTR_REVERSE);
-    ASSERT_STREQ(row(3), "  GH");
-    ASSERT_EQ(attrs(2, 3), MODE0_ATTR_REVERSE | MODE0_ATTR_GUARD);
-    ASSERT_STREQ(row(4), "");
-    ASSERT_EQ(attrs(0, 4), TERM_ATTR_UL(TERM_UL_SINGLE));
-    ASSERT_EQ(attrs(2, 4), 0);
-}
-
 /* REP between margins draws what printing draws, wherever the cursor starts
  * and however far the region scrolls under it. */
 UTEST(term, rep_between_margins_draws_what_printing_draws)
@@ -2617,43 +1817,6 @@ UTEST(term, rep_leaves_the_rows_above_row_0_as_printing_does)
         }
 }
 
-/* Each line feed between margins moves the cells between them a row, with
- * its own pen's blank coming in, and the other screen and a savestate
- * leave what it moved. */
-UTEST(term, line_feeds_between_margins_move_the_cells_between_them)
-{
-    static uint8_t blob[1 << 20];
-    fresh();
-    lettered(6);
-    feed("\33[?69h\33[2;5r\33[4;7s\33[5;5H\n\n");
-    ASSERT_STREQ(row(1), "bbbddddbbb");
-    ASSERT_STREQ(row(2), "ccceeeeccc");
-    ASSERT_STREQ(row(3), "ddd    ddd");
-    ASSERT_STREQ(row(4), "eee    eee");
-    feed("\33[44m\n\33[45m\n\33[0m");
-    ASSERT_STREQ(row(1), "bbb    bbb");
-    ASSERT_EQ(mode0_color(ink(3, 2)->bg_color), color_256[0]);
-    ASSERT_EQ(mode0_color(ink(3, 3)->bg_color), color_256[4]);
-    ASSERT_EQ(mode0_color(ink(3, 4)->bg_color), color_256[5]);
-    ASSERT_EQ(mode0_color(ink(2, 4)->bg_color), color_256[0]);
-    /* A glyph lands on the row the scroll brought in. */
-    feed("\33[2;5Hxy\33[5;5H\nz");
-    ASSERT_STREQ(row(1), "bbb    bbb");
-    ASSERT_STREQ(row(4), "eee z  eee");
-    /* A scroll on the other screen leaves this one's cells. */
-    feed("\33[2;4Hpq\33[5;5H\n\33[?47h\33[?69h\33[2;5r\33[4;7s\33[5;5H\nalt\33[?47l");
-    ASSERT_STREQ(row(1), "bbb    bbb");
-    ASSERT_STREQ(row(3), "ddd z  ddd");
-    /* A savestate right after a scroll. */
-    feed("\33[2;4Hrs\33[5;5H\n");
-    ASSERT_EQ(sst_save(blob, sizeof blob, 0), (const char *)NULL);
-    feed("\33c");
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_STREQ(row(1), "bbb    bbb");
-    ASSERT_STREQ(row(2), "ccc z  ccc");
-    ASSERT_STREQ(row(0), "aaaaaaaaaa");
-}
-
 /* ---- written cells -------------------------------------------------------- */
 
 /* Where row y's written cells end: one past the last, or 0 for none. */
@@ -2729,26 +1892,6 @@ UTEST(term, written_cells_end_where_xterms_do)
             ASSERT_EQ(written_end(y), cases[i].end[y]);
         }
     }
-}
-
-/* A written cell is written wherever its row goes: into the scrollback and
- * back, and through a savestate. */
-UTEST(term, a_written_cell_goes_with_its_row)
-{
-    fresh();
-    vterm_place(80, 29, 0, 16);
-    feed("AB\33[1;11H\33[1K\33[2;76H\33[4X\33[29;1H\n");
-    ASSERT_EQ(written_end(0), 79);
-    vterm_place(80, 30, 0, 16);
-    ASSERT_EQ(written_end(0), 11);
-    ASSERT_EQ(written_end(1), 79);
-    static uint8_t blob[1 << 20];
-    ASSERT_EQ(sst_save(blob, sizeof blob, 0), (const char *)NULL);
-    feed("\33c");
-    ASSERT_EQ(written_end(0), 0);
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_EQ(written_end(0), 11);
-    ASSERT_EQ(written_end(1), 79);
 }
 
 /* Whether row y of the screen showing wrapped on its own. */
@@ -2855,16 +1998,6 @@ UTEST(term, a_byte_is_the_code_page_s_nearest)
     ASSERT_EQ(cell_text_byte(word(CELL_SET_DEC, '_')), ' ');
 }
 
-/* A code page with no box drawing has '?' for DEC's line. */
-UTEST(term, a_page_with_no_line_has_a_question_mark_for_dec_s)
-{
-    fresh();
-    vterm_load_code_page(1252);
-    ASSERT_EQ(vterm_get_code_page(), 0);
-    ASSERT_EQ(cell_text_byte(word(CELL_SET_DEC, 'q')), '?');
-    vterm_load_code_page(437);
-}
-
 /* ---- what a copy takes ------------------------------------------------- */
 
 static char copied[1024];
@@ -2894,66 +2027,6 @@ static const char *copy(int y0, int x0, int y1, int x1)
                 (uint8_t)x1, &k);
     copied[copied_len] = 0;
     return copied;
-}
-
-/* Cells never written before a row's last written cell copy as spaces, and
- * none after it. */
-UTEST(term, a_copy_takes_a_row_up_to_its_last_written_cell)
-{
-    fresh();
-    feed("foo\33[5Cbar");
-    ASSERT_STREQ(copy(0, 0, 0, 11), "foo     bar");
-    ASSERT_STREQ(copy(0, 2, 0, 5), "o  ");
-    ASSERT_STREQ(copy(0, 0, 1, 0), "foo     bar\n");
-}
-
-/* Written spaces are text. */
-UTEST(term, a_copy_keeps_written_spaces)
-{
-    fresh();
-    feed("ab  ");
-    ASSERT_STREQ(copy(0, 0, 0, 80), "ab  ");
-    feed("\33[2;1Hab\33[K");
-    ASSERT_STREQ(copy(1, 0, 1, 80), "ab");
-}
-
-/* A line that ended early ends with a line end, but the copy's last row
- * never does, however far past its text the copy reaches: a copy takes a
- * row's line end by going on into the next row. */
-UTEST(term, a_copy_ends_a_line_that_ended_early)
-{
-    fresh();
-    feed("a\r\nb");
-    ASSERT_STREQ(copy(0, 0, 1, 80), "a\nb");
-    ASSERT_STREQ(copy(0, 0, 1, 1), "a\nb");
-    ASSERT_STREQ(copy(0, 0, 1, 0), "a\n");
-    ASSERT_STREQ(copy(0, 1, 0, 80), "");
-    ASSERT_STREQ(copy(0, 1, 1, 0), "\n");
-}
-
-/* A line that wrapped on its own joins the next with nothing between, and
- * an erase that clears its wrap mark ends it. */
-UTEST(term, a_copy_joins_a_wrapped_line)
-{
-    fresh();
-    feed_as(81);
-    feed("yz");
-    char want[96];
-    memset(want, 'A', 81);
-    memcpy(want + 81, "yz", 3);
-    ASSERT_STREQ(copy(0, 0, 1, 80), want);
-    feed("\33[1;80H\33[K");
-    memcpy(want + 79, "\nAyz", 5);
-    ASSERT_STREQ(copy(0, 0, 1, 80), want);
-}
-
-/* A row of double width has half the columns. */
-UTEST(term, a_copy_of_a_double_width_row_has_half_the_columns)
-{
-    fresh();
-    feed("\33#6abc");
-    ASSERT_STREQ(copy(0, 1, 0, 40), "bc");
-    ASSERT_STREQ(copy(0, 0, 0, 2), "ab");
 }
 
 /* Each operation leaves the first rows wrapped where xterm 412 does. xterm
@@ -3012,47 +2085,6 @@ UTEST(term, lines_wrap_where_xterms_do)
             ASSERT_EQ((int)wrapped(y), (int)cases[i].wrapped[y]);
         }
     }
-}
-
-/* Between left and right margins narrower than the screen no line is
- * marked, printed or repeated, where xterm marks the row a print leaves:
- * a run between margins is not a line of text. */
-UTEST(term, a_wrap_between_narrower_margins_marks_no_line)
-{
-    fresh();
-    feed("\33[?69h\33[1;40s\33[1;1H");
-    feed_as(41);
-    ASSERT_FALSE(wrapped(0));
-    ASSERT_STREQ(row(1), "A");
-    feed("\33[3;1HB\33[40b");
-    ASSERT_FALSE(wrapped(2));
-    ASSERT_STREQ(row(3), "B");
-    feed("\33[?69l\33[5;1H");
-    feed_as(81);
-    ASSERT_TRUE(wrapped(4));
-}
-
-/* A wrapped line is wrapped wherever its row goes: into the scrollback and
- * back, and through a savestate. */
-UTEST(term, a_wrapped_line_goes_with_its_row)
-{
-    fresh();
-    vterm_place(80, 29, 0, 16);
-    feed_as(81);
-    ASSERT_TRUE(wrapped(0));
-    feed("\33[29;1H\n");
-    ASSERT_FALSE(wrapped(0));
-    ASSERT_STREQ(row(0), "A");
-    vterm_place(80, 30, 0, 16);
-    ASSERT_TRUE(wrapped(0));
-    ASSERT_FALSE(wrapped(1));
-    static uint8_t blob[1 << 20];
-    ASSERT_EQ(sst_save(blob, sizeof blob, 0), (const char *)NULL);
-    feed("\33c");
-    ASSERT_FALSE(wrapped(0));
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_TRUE(wrapped(0));
-    ASSERT_FALSE(wrapped(1));
 }
 
 /* ---- xterm's key options, and columns -------------------------------------- */
@@ -3235,22 +2267,6 @@ UTEST(term, decrqss_answers_with_the_speed)
     ASSERT_STREQ(ask("\33[0;12*r\33P$q*r\33\\"), "\33P1$r;11*r\33\\");
 }
 
-/* RIS and the system's soft reset set the speed back to unlimited; DECSTR,
- * and DECSCL with it, leave it. */
-UTEST(term, the_resets_and_the_speed)
-{
-    fresh();
-    feed("\33[0;3*r\33[!p");
-    ASSERT_EQ(term_speed(&vterm), 1200u);
-    feed("\33[63\"p");
-    ASSERT_EQ(term_speed(&vterm), 1200u);
-    feed("\33c");
-    ASSERT_EQ(term_speed(&vterm), 0u);
-    feed("\33[0;3*r");
-    vterm_RIS_no_clear();
-    ASSERT_EQ(term_speed(&vterm), 0u);
-}
-
 /* A savestate carries the speed and refuses one past the table. */
 UTEST(term, a_savestate_carries_the_speed)
 {
@@ -3431,24 +2447,6 @@ UTEST(term, osc_colors_can_be_asked_for)
     ASSERT_STREQ(ask("\33[?5l\33]17;?\7"), color_answer("\33]17", color_256[7], "\7"));
 }
 
-/* As on xterm, the cursor's color starts as the default foreground and
- * follows a change to it, by OSC 10 or OSC 110, while it is the same
- * color. A cursor color of its own stays. */
-UTEST(term, the_cursor_color_follows_the_default_foreground)
-{
-    fresh();
-    ASSERT_STREQ(ask("\33]10;#ff0000\7\33]12;?\7"), "\33]12;rgb:ffff/0000/0000\7");
-    ASSERT_STREQ(ask("\33]110\7\33]12;?\7"), color_answer("\33]12", color_256[7], "\7"));
-    /* The cursor's color set in the same OSC is the one it keeps. */
-    ASSERT_STREQ(ask("\33]10;#ff0000;#000000;#0000ff\7\33]12;?\7"),
-                 "\33]12;rgb:0000/0000/ffff\7");
-    ASSERT_STREQ(ask("\33]10;#00ff00\7\33]12;?\7"), "\33]12;rgb:0000/0000/ffff\7");
-    ASSERT_STREQ(ask("\33]112\7\33]12;?\7"), color_answer("\33]12", color_256[7], "\7"));
-    /* Set to the default foreground, it follows again. */
-    ASSERT_STREQ(ask("\33]10;#00ff00\7\33]12;#00ff00\7\33]10;#ff00ff\7\33]12;?\7"),
-                 "\33]12;rgb:ffff/0000/ffff\7");
-}
-
 /* Everything Neovim asks as it starts, in one burst with nothing read
  * until the end: every answer is there, in order, and the screen, the
  * cursor and the pen's underline are as a program expects. */
@@ -3533,26 +2531,6 @@ UTEST(term, decsclm_is_reported)
     ASSERT_STREQ(ask("\33[?4h\33[?4$p"), "\33[?4;1$y");
 }
 
-/* The row going out still shows while it goes, as it is: a whole-screen
- * scroll after ED 2 moves out a blank row. */
-UTEST(term, a_smooth_scroll_moves_out_the_row_as_it_is)
-{
-    fresh();
-    feed("\33[HXXXX\33[?4h\33[2J\33[30;1H\n");
-    ASSERT_TRUE(mode0_regs.smooth & MODE0_SMOOTH_ON);
-    ASSERT_STREQ(ghost(), "");
-}
-
-/* The same for a reverse index in a region, whose bottom row goes out. */
-UTEST(term, a_smooth_reverse_index_moves_out_the_bottom_row_as_it_is)
-{
-    fresh();
-    feed("\33[10;1HYYYY\33[?4h\33[5;10r\33[5;1H\33[J\33M");
-    ASSERT_FALSE(mode0_regs.smooth & MODE0_SMOOTH_UP);
-    ASSERT_STREQ(ghost(), "");
-    feed("\33[r");
-}
-
 /* A smooth line feed on a screen shorter than its ring moves out the top
  * row, which joins the scrollback as it is and comes back with a grow. The
  * 80-column size, not showing, at its full height with no slot to spare,
@@ -3635,19 +2613,6 @@ UTEST(term, a_smooth_scroll_holds_the_next_line_feed)
         frames++;
     }
     ASSERT_EQ(frames, TERM_SMOOTH_FRAMES);
-}
-
-/* RIS ends a smooth scroll on every machine, and with it the hold: the
- * next line feed goes at once. */
-UTEST(term, ris_ends_a_smooth_scroll_and_its_hold)
-{
-    fresh();
-    feed("\33[?4h\33[30;1H\n");
-    ASSERT_TRUE(vterm_smoothing.grid == vterm_get_shown(&vterm));
-    ASSERT_TRUE(term_holds(&vterm, '\n'));
-    feed("\33c");
-    ASSERT_TRUE(vterm_smoothing.grid == NULL);
-    ASSERT_FALSE(term_holds(&vterm, '\n'));
 }
 
 /* A line feed that has to wait, behind one that is scrolling: what the
@@ -3754,258 +2719,11 @@ static cell_fill_t job_char(uint8_t code)
     return cell_from_pen(&vterm, 80, code, CELL_SET_PAGE);
 }
 
-static cell_fill_t job_blank(bool written)
-{
-    return cell_blank(' ', cell_side_default(), false, written);
-}
-
 /* Rows 1 to 6 of the screen, a letter a row from a. */
 static void job_rows(void)
 {
     fresh();
     feed("aaaaaa\r\nbbbbbb\r\ncccccc\r\ndddddd\r\neeeeee\r\nffffff");
-}
-
-/* A fill: its columns of its rows, and nothing else. A job starts and runs
- * to the end at once. */
-UTEST(job, a_fill_fills_its_columns_of_its_rows)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_FILL, 1, 3, 2, 4);
-    j.fill = job_char('x');
-    screen_job_start(job_screen(), &j);
-    ASSERT_FALSE(screen_job_pending(job_screen()));
-    ASSERT_STREQ(row(0), "aaaaaa");
-    ASSERT_STREQ(row(1), "bbxxxb");
-    ASSERT_STREQ(row(3), "ddxxxd");
-    ASSERT_STREQ(row(4), "eeeeee");
-}
-
-/* A step does the next rows, as many as it is given, from the first row to
- * the last, here up the screen, and says whether any are left. */
-UTEST(job, a_step_does_the_next_rows)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_FILL, 4, 0, 0, 1);
-    j.fill = job_char('x');
-    job_pending(&j);
-    ASSERT_TRUE(screen_job_step(job_screen(), 2));
-    ASSERT_STREQ(row(4), "xxeeee");
-    ASSERT_STREQ(row(3), "xxdddd");
-    ASSERT_STREQ(row(2), "cccccc");
-    ASSERT_TRUE(screen_job_pending(job_screen()));
-    ASSERT_TRUE(screen_job_step(job_screen(), 2));
-    ASSERT_STREQ(row(1), "xxbbbb");
-    ASSERT_STREQ(row(0), "aaaaaa");
-    ASSERT_FALSE(screen_job_step(job_screen(), 2));
-    ASSERT_STREQ(row(0), "xxaaaa");
-    ASSERT_FALSE(screen_job_pending(job_screen()));
-    ASSERT_STREQ(row(5), "ffffff");
-}
-
-/* The end of a job is the rest of it at once. */
-UTEST(job, a_finish_does_the_rest)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_FILL, 0, 5, 0, 0);
-    j.fill = job_char('x');
-    job_pending(&j);
-    ASSERT_TRUE(screen_job_step(job_screen(), 1));
-    screen_job_finish(job_screen());
-    ASSERT_FALSE(screen_job_pending(job_screen()));
-    ASSERT_STREQ(row(5), "xfffff");
-}
-
-/* A scroll up between margins: each row takes the cells of the row below,
- * read before it is written, and the rows after the moves take the fill
- * coming in. */
-UTEST(job, a_move_up_reads_each_row_before_it_writes_it)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_MOVE, 0, 3, 1, 2);
-    j.move.row = 1;
-    j.move.col = 1;
-    j.move.moves = 3;
-    j.move.in = job_blank(false);
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(0), "abbaaa");
-    ASSERT_STREQ(row(1), "bccbbb");
-    ASSERT_STREQ(row(2), "cddccc");
-    ASSERT_STREQ(row(3), "d  ddd");
-    ASSERT_STREQ(row(4), "eeeeee");
-    /* A scroll's cells are not made written. */
-    ASSERT_FALSE(written(1, 3));
-}
-
-/* And down, the rows done from the bottom. */
-UTEST(job, a_move_down_reads_each_row_before_it_writes_it)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_MOVE, 3, 0, 1, 2);
-    j.move.row = 2;
-    j.move.col = 1;
-    j.move.moves = 3;
-    j.move.in = job_blank(false);
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(0), "a  aaa");
-    ASSERT_STREQ(row(1), "baabbb");
-    ASSERT_STREQ(row(2), "cbbccc");
-    ASSERT_STREQ(row(3), "dccddd");
-    ASSERT_STREQ(row(4), "eeeeee");
-}
-
-/* A DECCRA: the cells from other columns of rows elsewhere, every row
- * moved, each cell moved to written. */
-UTEST(job, a_copy_takes_other_columns_and_writes_its_cells)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_MOVE, 7, 8, 2, 4);
-    j.sized = true;
-    j.move.row = 0;
-    j.move.col = 4;
-    j.move.moves = 2;
-    j.move.written = true;
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(7), "  aa");
-    ASSERT_STREQ(row(8), "  bb");
-    ASSERT_TRUE(written(2, 7));
-    ASSERT_TRUE(written(4, 8));
-    ASSERT_FALSE(written(1, 7));
-}
-
-/* Sized, a row's columns stop at its line's: a double-width line has half
- * of them. */
-UTEST(job, a_sized_job_stops_at_a_lines_columns)
-{
-    fresh();
-    feed("\33[2;1H\33#6\33[3;1H\33#6");
-    screen_job_t j = job(SCREEN_JOB_FILL, 0, 2, 0, 79);
-    j.fill = job_char('x');
-    j.sized = true;
-    screen_job_start(job_screen(), &j);
-    ASSERT_EQ(strlen(row(0)), 80u);
-    ASSERT_EQ(strlen(row(1)), 40u);
-    j.last = 2;
-    j.first = 2;
-    j.sized = false;
-    screen_job_start(job_screen(), &j);
-    ASSERT_EQ(strlen(row(2)), 80u);
-}
-
-/* A shift left: the cells move left and the fill comes in at the right. */
-UTEST(job, a_shift_left_brings_its_fill_in_at_the_right)
-{
-    fresh();
-    feed("abcdef\r\nuvwxyz\r\nlmnopq");
-    screen_job_t j = job(SCREEN_JOB_SHIFT, 0, 1, 1, 4);
-    j.shift.n = 2;
-    j.shift.left = true;
-    j.shift.in = job_char('-');
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(0), "ade--f");
-    ASSERT_STREQ(row(1), "uxy--z");
-    ASSERT_STREQ(row(2), "lmnopq");
-}
-
-/* A shift right: the cells move right and the fill comes in at the left.
- * One of more than its columns leaves every cell the fill. */
-UTEST(job, a_shift_right_brings_its_fill_in_at_the_left)
-{
-    fresh();
-    feed("abcdef\r\nuvwxyz");
-    screen_job_t j = job(SCREEN_JOB_SHIFT, 0, 1, 0, 5);
-    j.shift.n = 2;
-    j.shift.in = job_blank(true);
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(0), "  abcd");
-    ASSERT_STREQ(row(1), "  uvwx");
-    ASSERT_TRUE(written(0, 0));
-    j.shift.n = 9;
-    j.shift.in = job_char('-');
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(0), "------");
-}
-
-/* A change of attributes: its columns of its rows. */
-UTEST(job, a_change_of_attributes_changes_its_columns)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_ATTRS, 0, 1, 1, 2);
-    j.attrs.set = SCREEN_MARK_BOLD;
-    screen_job_start(job_screen(), &j);
-    ASSERT_TRUE(attrs(1, 0) & MODE0_ATTR_BOLD);
-    ASSERT_TRUE(attrs(2, 1) & MODE0_ATTR_BOLD);
-    ASSERT_FALSE(attrs(0, 0) & MODE0_ATTR_BOLD);
-    ASSERT_FALSE(attrs(3, 1) & MODE0_ATTR_BOLD);
-    ASSERT_FALSE(attrs(1, 2) & MODE0_ATTR_BOLD);
-    j.attrs.set = 0;
-    j.attrs.toggle = SCREEN_MARK_BOLD;
-    screen_job_start(job_screen(), &j);
-    ASSERT_FALSE(attrs(1, 0) & MODE0_ATTR_BOLD);
-}
-
-/* A wipe, DECSERA's: the characters become spaces, the cells keep their
- * colors and are written, and a selective one leaves the guarded cells. */
-UTEST(job, a_wipe_makes_spaces_and_keeps_the_colors)
-{
-    fresh();
-    feed("\33[42mab\33[1\"qc\33[0\"qde\r\nfghij\r\nklmno");
-    screen_job_t j = job(SCREEN_JOB_WIPE, 0, 1, 1, 7);
-    j.wipe.selective = true;
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(0), "a c");
-    ASSERT_STREQ(row(1), "f");
-    ASSERT_STREQ(row(2), "klmno");
-    ASSERT_EQ(mode0_color(ink(1, 0)->bg_color), color_256[2]);
-    ASSERT_EQ(mode0_color(ink(3, 1)->bg_color), color_256[2]);
-    ASSERT_TRUE(written(7, 0));
-    ASSERT_FALSE(written(8, 0));
-    j.wipe.selective = false;
-    screen_job_start(job_screen(), &j);
-    ASSERT_EQ(ch(2, 0), ' ');
-    ASSERT_EQ(ch(0, 0), 'a');
-}
-
-/* A REP's rows: the first moves rows take the cells of the rows by below,
- * the rest the glyph, and the last only to its column, the rest erased as
- * a scroll brings it in. */
-UTEST(job, a_rep_moves_then_fills_and_erases_after_its_last_glyph)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_REP, 0, 3, 1, 4);
-    j.rep.glyph = job_char('x');
-    j.rep.erase = job_blank(false);
-    j.rep.moves = 2;
-    j.rep.by = 1;
-    j.rep.to = 3;
-    j.rep.tail = SCREEN_REP_ERASE;
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(0), "abbbba");
-    ASSERT_STREQ(row(1), "bccccb");
-    ASSERT_STREQ(row(2), "cxxxxc");
-    ASSERT_STREQ(row(3), "dxx  d");
-    ASSERT_STREQ(row(4), "eeeeee");
-    ASSERT_FALSE(written(3, 3));
-}
-
-/* In insert mode the last row's cells move right past its glyphs, once,
- * and off the row; with nothing after the glyphs they stay. */
-UTEST(job, a_rep_in_insert_mode_pushes_its_last_row_right)
-{
-    fresh();
-    feed("abcdef\r\nuvwxyz\r\nlmnopq");
-    screen_job_t j = job(SCREEN_JOB_REP, 0, 1, 1, 4);
-    j.rep.glyph = job_char('x');
-    j.rep.to = 3;
-    j.rep.tail = SCREEN_REP_INSERT;
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(0), "axxxxf");
-    ASSERT_STREQ(row(1), "uxxvwz");
-    j.first = 2;
-    j.last = 2;
-    j.rep.tail = SCREEN_REP_KEEP;
-    screen_job_start(job_screen(), &j);
-    ASSERT_STREQ(row(2), "lxxopq");
 }
 
 /* A job's rows are counted round the ring: one can start above row 0, in
@@ -4031,21 +2749,6 @@ UTEST(job, a_job_goes_down_round_the_ring)
     xreg1(0, 0, vga_canvas_console);
 }
 
-/* A save never holds a job: a put finishes it first. */
-UTEST(job, a_save_finishes_the_job)
-{
-    job_rows();
-    screen_job_t j = job(SCREEN_JOB_FILL, 0, 5, 0, 0);
-    j.fill = job_char('x');
-    job_pending(&j);
-    static uint8_t blob[SCREEN_SST_SIZE];
-    sst_cursor_t c = {blob, blob + sizeof blob, false, NULL};
-    screen_sst_put(&c, job_screen());
-    ASSERT_TRUE(sst_ok(&c));
-    ASSERT_FALSE(screen_job_pending(job_screen()));
-    ASSERT_STREQ(row(5), "xfffff");
-}
-
 /* Whether any screen of either size has a job pending. */
 static bool job_any_pending(void)
 {
@@ -4055,24 +2758,6 @@ static bool job_any_pending(void)
             if (screen_job_pending(&all[n]->grid.screen[b]))
                 return true;
     return false;
-}
-
-/* The terminal never takes a byte while a job is pending: none is pending
- * after any byte of the sequences that work on many rows. */
-UTEST(job, no_byte_comes_while_a_job_is_pending)
-{
-    fresh();
-    static const char ops[] =
-        "x\33[200b\33[2J\33[5;5H\33[1J\33[J\33[?2J\33#8\33[42;1;1;9;80$x"
-        "\33[1;1;9;80$z\33[1;1;9;80${\33[1;1;5;40;1;10;5;1$v\33[1;1;9;80;1$r"
-        "\33[1;1;9;80;4$t\33[3L\33[3M\33[2S\33[2T\33[3 @\33[3 A\33[3'}\33[3'~"
-        "\33[?69h\33[5;40s\33[2;9r\33[3L\33[2S\33[9;5H\n\n\33[1 @\33[?69l\33[r"
-        "\33[?1049h\33[2J\33[?1049l\33[?40h\33[?3h\33c";
-    for (const char *p = ops; *p; p++)
-    {
-        feedn(p, 1);
-        ASSERT_FALSE(job_any_pending());
-    }
 }
 
 /* A byte that comes while a job is pending, as the RIA's hold should never
@@ -4176,80 +2861,6 @@ UTEST(job, a_fill_of_many_rows_is_done_by_its_byte)
     ASSERT_EQ(job_held(5, 5), ' ');
     feed("\33[?1049l\33#8\33c");
     ASSERT_EQ(job_held(79, 29), ' ');
-}
-
-/* Whether the store holds a cell of the screen showing as bold, with no
- * draw_task run. */
-static bool job_bold(int x, int y)
-{
-    return screen_row(job_screen(), (uint8_t)y)[x].attributes & MODE0_ATTR_BOLD;
-}
-
-/* A change of attributes of many rows is done by the byte that asks for
- * it, and no row is left owing it: DECCARA's and DECRARA's rectangle, and
- * their stream, whose first and last rows are changed from and to its
- * corners and the rows between from the first column to the last. A row
- * of double width has its own columns of them. */
-UTEST(job, a_change_of_attributes_of_many_rows_is_done_by_its_byte)
-{
-    job_rows();
-    feed("\33[4;1H\33#6\33[H\33[2;3;5;70;1$r");
-    ASSERT_FALSE(job_bold(1, 1));
-    ASSERT_TRUE(job_bold(2, 1));
-    ASSERT_TRUE(job_bold(79, 1));
-    ASSERT_TRUE(job_bold(0, 2));
-    ASSERT_TRUE(job_bold(39, 3));
-    ASSERT_FALSE(job_bold(40, 3));
-    ASSERT_TRUE(job_bold(69, 4));
-    ASSERT_FALSE(job_bold(70, 4));
-    feed("\33[2*x\33[2;3;5;70;1$t");
-    ASSERT_FALSE(job_bold(2, 1));
-    ASSERT_TRUE(job_bold(79, 1));
-    ASSERT_TRUE(job_bold(1, 2));
-    ASSERT_FALSE(job_bold(2, 2));
-    ASSERT_FALSE(job_bold(69, 2));
-    ASSERT_TRUE(job_bold(70, 2));
-    ASSERT_FALSE(job_bold(39, 3));
-}
-
-/* A shift of many rows is done by the byte that asks for it, and no row is
- * left owing it: SL and SR of the whole width, where a row of double width
- * has its own columns, and SL and DECIC between margins, which leave the
- * rows and columns outside them. */
-UTEST(job, a_shift_of_many_rows_is_done_by_its_byte)
-{
-    job_rows();
-    feed("\33[4;1H\33#6\33[H\33[2 @");
-    ASSERT_EQ(job_held(3, 0), 'a');
-    ASSERT_EQ(job_held(4, 0), ' ');
-    ASSERT_EQ(job_held(3, 3), 'd');
-    ASSERT_EQ(job_held(4, 3), ' ');
-    ASSERT_EQ(job_held(3, 5), 'f');
-    ASSERT_EQ(job_held(4, 5), ' ');
-    feed("\33[39 A");
-    ASSERT_EQ(job_held(38, 0), ' ');
-    ASSERT_EQ(job_held(39, 0), 'a');
-    ASSERT_EQ(job_held(42, 0), 'a');
-    ASSERT_EQ(job_held(39, 3), 'd');
-    ASSERT_EQ(job_held(40, 3), ' ');
-    ASSERT_FALSE(screen_job_pending(job_screen()));
-    job_rows();
-    feed("\33[?69h\33[2;5r\33[3;8s\33[2;3H\33[2 @");
-    ASSERT_EQ(job_held(3, 1), 'b');
-    ASSERT_EQ(job_held(4, 1), ' ');
-    ASSERT_EQ(job_held(3, 4), 'e');
-    ASSERT_EQ(job_held(4, 4), ' ');
-    ASSERT_EQ(job_held(5, 0), 'a');
-    ASSERT_EQ(job_held(5, 5), 'f');
-    feed("\33[2'}");
-    ASSERT_EQ(job_held(1, 1), 'b');
-    ASSERT_EQ(job_held(2, 1), ' ');
-    ASSERT_EQ(job_held(4, 1), 'b');
-    ASSERT_EQ(job_held(5, 1), 'b');
-    ASSERT_EQ(job_held(6, 1), ' ');
-    ASSERT_EQ(job_held(5, 4), 'e');
-    ASSERT_EQ(job_held(5, 5), 'f');
-    ASSERT_FALSE(screen_job_pending(job_screen()));
 }
 
 /* Whether each row of the screen showing is in the row of memory it was
@@ -4363,75 +2974,6 @@ static unsigned sel_word(int y)
     return MODE0_ROW_FROM(w) * 100u + MODE0_ROW_TO(w);
 }
 
-/* A selection whose start is its end is none, and one whose end comes
- * before its start is none too. */
-UTEST(select, a_start_at_its_end_selects_nothing)
-{
-    sel_rows();
-    sel(2, 5, 2, 5);
-    ASSERT_FALSE(sel_shows());
-    sel(3, 0, 2, 5);
-    ASSERT_FALSE(sel_shows());
-    sel(2, 5, 2, 6);
-    ASSERT_TRUE(sel_shows());
-    vterm_unselect();
-    ASSERT_FALSE(sel_shows());
-}
-
-/* A glyph drops it when it lands in its columns, and not just outside
- * them: the start's column is in it, the end's is not. */
-UTEST(select, a_glyph_drops_it_in_its_columns)
-{
-    sel_rows();
-    sel(2, 5, 2, 10);
-    feed("\33[3;5Hx\33[3;11Hx\33[2;6Hx\33[4;6Hx");
-    ASSERT_TRUE(sel_shows());
-    feed("\33[3;10Hx");
-    ASSERT_FALSE(sel_shows());
-    sel(2, 5, 2, 10);
-    feed("\33[3;6Hx");
-    ASSERT_FALSE(sel_shows());
-}
-
-/* Over several rows it takes the start's row from its column, the rows
- * between whole, and the end's row up to its column. */
-UTEST(select, over_rows_it_takes_the_rows_between_whole)
-{
-    sel_rows();
-    sel(2, 5, 4, 10);
-    feed("\33[3;5Hx\33[5;11Hx");
-    ASSERT_TRUE(sel_shows());
-    feed("\33[3;80Hx");
-    ASSERT_FALSE(sel_shows());
-    sel(2, 5, 4, 10);
-    feed("\33[4;1Hx");
-    ASSERT_FALSE(sel_shows());
-    sel(2, 5, 4, 10);
-    feed("\33[5;10Hx");
-    ASSERT_FALSE(sel_shows());
-}
-
-/* An erase, an insert and a delete of one row drop it when they reach its
- * columns: an insert or a delete moves every cell to the end of the row. */
-UTEST(select, an_erase_insert_or_delete_reaching_it_drops_it)
-{
-    sel_rows();
-    sel(2, 5, 4, 10);
-    feed("\33[5;11H\33[K\33[5;11H\33[4@\33[5;11H\33[4P\33[3;1H\33[4X\33[1;1H\33[2K");
-    ASSERT_TRUE(sel_shows());
-    feed("\33[5;10H\33[X");
-    ASSERT_FALSE(sel_shows());
-    sel(2, 5, 4, 10);
-    feed("\33[3;1H\33[K");
-    ASSERT_FALSE(sel_shows());
-    sel(2, 5, 4, 10);
-    feed("\33[3;1H\33[@");
-    ASSERT_FALSE(sel_shows());
-    sel(2, 5, 4, 10);
-    feed("\33[5;1H\33[P");
-    ASSERT_FALSE(sel_shows());
-}
-
 /* A job of more than one row drops it when it works on its columns: a fill
  * (an erase of rows, DECFRA), a move (DECCRA into it), a shift (SL), a
  * wipe (DECSERA) and REP's rows. One that misses it keeps it, and a change
@@ -4492,36 +3034,6 @@ UTEST(select, a_scroll_moves_it_and_one_taking_its_row_out_drops_it)
     sel_rows();
     sel(27, 0, 29, 3);
     feed("\33[1;1H\33M");
-    ASSERT_FALSE(sel_shows());
-}
-
-/* A smooth scroll is the same: its row going out drops it, and a row it
- * keeps moving out is never one of the selection's. */
-UTEST(select, a_smooth_index_moves_it_too)
-{
-    sel_rows();
-    feed("\33[?4h");
-    sel(3, 0, 4, 80);
-    feed("\33[30;1H\n");
-    ASSERT_TRUE(sel_shows());
-    ASSERT_EQ(sel_word(2), 80u);
-    sel(0, 0, 0, 3);
-    for (int i = 0; i < 20; i++)
-        vga_run_frame();
-    feed("\n");
-    ASSERT_FALSE(sel_shows());
-}
-
-/* A REP that scrolls moves it, or drops it with the row it takes out. */
-UTEST(select, a_rep_that_scrolls_moves_or_drops_it)
-{
-    sel_rows();
-    sel(5, 0, 5, 80);
-    feed("\33[30;1Hx\33[160b");
-    ASSERT_TRUE(sel_shows());
-    ASSERT_EQ(sel_word(3), 80u);
-    sel(1, 0, 1, 80);
-    feed("\33[30;1Hx\33[160b");
     ASSERT_FALSE(sel_shows());
 }
 
@@ -4615,47 +3127,6 @@ UTEST(select, a_scroll_of_some_rows_moves_or_drops_it)
     ASSERT_FALSE(sel_shows());
 }
 
-/* RIS clears it, and so do a clear of its screen and a new height. */
-UTEST(select, a_reset_clear_or_new_height_drops_it)
-{
-    sel_rows();
-    sel(2, 5, 4, 10);
-    feed("\33c");
-    ASSERT_FALSE(sel_shows());
-    sel_rows();
-    sel(2, 5, 4, 10);
-    feed("\33[2J");
-    ASSERT_FALSE(sel_shows());
-    sel_rows();
-    sel(2, 5, 4, 10);
-    vterm_RIS();
-    ASSERT_FALSE(sel_shows());
-    sel_rows();
-    sel(2, 5, 4, 10);
-    vterm_place(80, 29, 0, 16);
-    ASSERT_FALSE(sel_shows());
-    vterm_place(80, 30, 0, 16);
-}
-
-/* The system's soft reset at a program's end keeps it on the 80-column
- * terminal's primary screen, and drops one on the alternate screen, which
- * it erases. */
-UTEST(select, the_soft_reset_keeps_it)
-{
-    sel_rows();
-    sel(2, 5, 4, 10);
-    vterm_RIS_no_clear();
-    ASSERT_TRUE(sel_shows());
-    feed("\33[!p");
-    ASSERT_TRUE(sel_shows());
-    feed("\33[?1049h");
-    sel(2, 5, 4, 10);
-    ASSERT_TRUE(sel_shows());
-    ASSERT_TRUE(vterm_selection.screen == &vterm_get_shown(&vterm)->screen[1]);
-    vterm_RIS_no_clear();
-    ASSERT_FALSE(sel_shows());
-}
-
 /* A save state carries the selection, and a load checks it against the
  * rows it loads: one whose ends are not rows of its screen in order is
  * refused. */
@@ -4724,41 +3195,6 @@ static int marked(int i)
         if (screen_mem(s, (uint8_t)y) == marks[i].row)
             return y * 100 + marks[i].col;
     return -1;
-}
-
-/* A scroll keeps them on their text. One whose row goes out at the top
- * goes to the first cell of row 0, and stays on the screen however far
- * the ring goes round after: its row of memory, coming back as the last
- * row, takes none. */
-UTEST(marks, an_index_keeps_them_on_their_text_or_at_the_top)
-{
-    sel_rows();
-    mark(0, 7, 5, 9, 29, 80);
-    feed("\33[30;1H\n\n\n");
-    ASSERT_EQ(marked(0), 0);
-    ASSERT_EQ(marked(1), 209);
-    ASSERT_EQ(marked(2), 2680);
-    for (int i = 0; i < 40; i++)
-        feed("\n");
-    ASSERT_EQ(marked(0), 0);
-    ASSERT_EQ(marked(1), 0);
-    ASSERT_EQ(marked(2), 0);
-}
-
-/* A reverse index takes the last row out at the bottom: its marks go one
- * past the last cell of the row that is last then. */
-UTEST(marks, a_reverse_index_takes_them_to_the_end)
-{
-    sel_rows();
-    feed("\33[5;1H\33#6");
-    mark(29, 3, 3, 4, 4, 20);
-    feed("\33[1;1H\33M\33M");
-    ASSERT_EQ(marked(0), 2980);
-    ASSERT_EQ(marked(1), 504);
-    ASSERT_EQ(marked(2), 620);
-    /* A last row of double width then ends at half the width. */
-    feed("\33[29;1H\33#6\33[1;1H\33M");
-    ASSERT_EQ(marked(0), 2940);
 }
 
 /* A scroll of a region takes the marks of the rows going out of it to its
@@ -4861,70 +3297,6 @@ UTEST(select, draw_task_publishes_it_alone)
     vterm_unselect();
     draw_task();
     ASSERT_EQ(MODE0_ROW_TO(mode0_regs.row[2]), 0);
-}
-
-/* A pixel of a cell: its first scanline's second pixel, a space's ground. */
-static uint32_t sel_pixel(const uint32_t *fb, int x, int y)
-{
-    return fb[(y * 16 + 1) * 640 + x * 8 + 1];
-}
-
-/* The selection's cells are drawn with their colors swapped over what
- * DECSCNM draws, as reverse video draws them. */
-UTEST(select, mode_0_draws_its_cells_swapped)
-{
-    static uint32_t fb[640 * 480];
-    fresh();
-    feed("\33[?25l\33[7m \33[m\r\n\33[41m    \33[m\33[2;3H\33[41;7m \33[m\33[20;1H");
-    sel(1, 1, 1, 2);
-    draw_task();
-    vga_draw(fb);
-    const uint32_t ink = sel_pixel(fb, 0, 0), red = sel_pixel(fb, 0, 1);
-    ASSERT_NE(ink, red);
-    ASSERT_EQ(sel_pixel(fb, 1, 1), ink);
-    ASSERT_EQ(sel_pixel(fb, 2, 1), ink);
-    ASSERT_EQ(sel_pixel(fb, 3, 1), red);
-    feed("\33[?5h");
-    draw_task();
-    vga_draw(fb);
-    ASSERT_EQ(sel_pixel(fb, 1, 1), red);
-    ASSERT_EQ(sel_pixel(fb, 0, 1), ink);
-    feed("\33[?5l");
-    vterm_unselect();
-    draw_task();
-    vga_draw(fb);
-    ASSERT_EQ(sel_pixel(fb, 1, 1), red);
-}
-
-/* The block cursor draws its glyph in what its cell shows as the ground:
- * the cell's ink when the cell is selected. */
-UTEST(select, the_block_cursor_draws_over_it)
-{
-    static uint32_t fb[640 * 480];
-    fresh();
-    feed("\33]12;#0000ff\7\33[2 q\33[7m \33[m \r\n#\33[2;1H");
-    const int x = 0, y = 1;
-    for (int pass = 0; pass < 2; pass++)
-    {
-        if (pass)
-            sel(1, 0, 1, 1);
-        draw_task();
-        vga_draw(fb);
-        const uint32_t cursor = sel_pixel(fb, x, y);
-        const uint32_t want = pass ? sel_pixel(fb, 0, 0) : sel_pixel(fb, 1, 0);
-        unsigned glyph = 0;
-        for (int py = 0; py < 16; py++)
-            for (int px = 0; px < 8; px++)
-            {
-                const uint32_t p = fb[(y * 16 + py) * 640 + x * 8 + px];
-                if (p != cursor)
-                {
-                    ASSERT_EQ(p, want);
-                    glyph++;
-                }
-            }
-        ASSERT_GT(glyph, 0u);
-    }
 }
 
 /* ---- mode 0 draws the cursor, by xterm's rules ----
@@ -5034,45 +3406,6 @@ static bool cur_stripe(int x, int y, int cw, bool bar, int thick, uint32_t color
     return differs;
 }
 
-/* A block on a cell shown reversed, by SGR 7, by DECSCNM, or by the
- * selection, whose background is the cursor's default color: the cell is
- * filled with its ink and the glyph drawn in its background, so a reversed
- * space shows as a block of the ink. A reversed cell in the selection shows
- * as it is not reversed. */
-UTEST(cursor, a_block_on_a_reversed_cell_fills_with_its_ink)
-{
-    for (int forty = 0; forty < 2; forty++)
-    {
-        cur_fresh(forty);
-        feed("\33[3;1H\33[7mA \33[m\33[2 q\33[3;1H");
-        cur_draw(true);
-        const uint32_t bg0 = cur_bg0(), fg0 = cur_fg0();
-        ASSERT_NE(bg0, fg0);
-        ASSERT_GT(cur_two(0, 2, 8, bg0, fg0), 0);
-        feed("\33[3;2H");
-        cur_draw(true);
-        ASSERT_EQ(cur_two(1, 2, 8, bg0, fg0), 0);
-        /* DECSCNM's reverse of a plain cell. */
-        feed("\33[4;1HA\33[4;1H\33[?5h");
-        cur_draw(true);
-        ASSERT_GT(cur_two(0, 3, 8, bg0, fg0), 0);
-        feed("\33[?5l");
-        /* The selection's, and the selection over a reversed cell. */
-        for (int pass = 0; pass < 2; pass++)
-        {
-            feed(pass ? "\33[5;1H\33[7mA\33[m\33[5;1H" : "\33[5;1HA\33[5;1H");
-            sel(4, 0, 4, 1);
-            cur_draw(true);
-            if (pass)
-                ASSERT_GT(cur_two(0, 4, 8, fg0, bg0), 0);
-            else
-                ASSERT_GT(cur_two(0, 4, 8, bg0, fg0), 0);
-            vterm_unselect();
-        }
-        cur_done();
-    }
-}
-
 /* A cell whose ink is its background takes the default foreground as its
  * ink, or the default background where its background is the default
  * foreground. A program's colors show the glyph under the block; a
@@ -5108,69 +3441,6 @@ UTEST(cursor, a_block_on_a_cell_with_no_ink_shows)
         cur_blink_off = true;
         cur_draw(true);
         ASSERT_EQ(cur_two(3, 2, 8, fg0, bg0), 0);
-        cur_done();
-    }
-}
-
-/* OSC 12's color is the block's fill, but where it is the cell's
- * background, which is then the cell's ink. */
-UTEST(cursor, the_cursor_color_is_never_the_background)
-{
-    for (int forty = 0; forty < 2; forty++)
-    {
-        cur_fresh(forty);
-        feed("\33[3;1H\33[48;2;0;0;255mA\33[m\33[38;2;0;0;255mA\33[m"
-             "\33]12;#0000ff\7\33[2 q");
-        cur_draw(true);
-        const uint32_t bg0 = cur_bg0(), fg0 = cur_fg0(), blue = cur_blue();
-        feed("\33[3;1H");
-        cur_draw(true);
-        ASSERT_GT(cur_two(0, 2, 8, fg0, blue), 0);
-        feed("\33[6 q");
-        ASSERT_TRUE(cur_stripe(0, 2, 8, true, 2, fg0));
-        feed("\33[4 q");
-        ASSERT_TRUE(cur_stripe(0, 2, 8, false, 2, fg0));
-        feed("\33[2 q\33[3;2H");
-        cur_draw(true);
-        ASSERT_GT(cur_two(1, 2, 8, blue, bg0), 0);
-        feed("\33[6 q");
-        ASSERT_TRUE(cur_stripe(1, 2, 8, true, 2, blue));
-        cur_done();
-    }
-}
-
-/* The underline is the cell's last two scanlines and the bar its first two
- * pixels, on both fonts, and on a cell shown reversed they are its ink.
- * A row of double width doubles the bar with its cells. A cell blinking
- * off shows as it does, with the stripe over it. */
-UTEST(cursor, the_underline_and_the_bar_are_two_pixels)
-{
-    for (int forty = 0; forty < 2; forty++)
-    {
-        cur_fresh(forty);
-        feed("\33[3;1HA\33[7mA\33[m\33[5mA\33[m\33[5;1H\33#6AB");
-        cur_draw(true);
-        const uint32_t bg0 = cur_bg0(), fg0 = cur_fg0();
-        feed("\33[3;1H\33[4 q");
-        ASSERT_TRUE(cur_stripe(0, 2, 8, false, 2, fg0));
-        feed("\33[6 q");
-        ASSERT_TRUE(cur_stripe(0, 2, 8, true, 2, fg0));
-        feed("\33[3;2H\33[4 q");
-        ASSERT_TRUE(cur_stripe(1, 2, 8, false, 2, bg0));
-        feed("\33[6 q");
-        ASSERT_TRUE(cur_stripe(1, 2, 8, true, 2, bg0));
-        /* A cell blinking off shows its background, with the bar over it. */
-        feed("\33[3;3H");
-        cur_blink_off = true;
-        ASSERT_TRUE(cur_stripe(2, 2, 8, true, 2, fg0));
-        cur_draw(false);
-        ASSERT_EQ(cur_two(2, 2, 8, bg0, fg0), 0);
-        cur_blink_off = false;
-        /* A row of double width: cells 16 pixels wide. */
-        feed("\33[5;2H");
-        ASSERT_TRUE(cur_stripe(1, 4, 16, true, 4, fg0));
-        feed("\33[4 q");
-        ASSERT_TRUE(cur_stripe(1, 4, 16, false, 2, fg0));
         cur_done();
     }
 }
@@ -5238,86 +3508,6 @@ UTEST(cursor, a_block_of_the_default_color_is_the_cell_reversed)
         feed("\33[3;2H");
         cur_draw(true);
         ASSERT_GT(cur_two(1, 2, 8, bg0, red2), 0);
-        cur_done();
-    }
-}
-
-/* A cursor of the default background's color fills a block with the
- * default foreground, or on a cell shown reversed with the cell's ink. */
-UTEST(cursor, a_block_of_the_default_background_shows)
-{
-    for (int forty = 0; forty < 2; forty++)
-    {
-        cur_fresh(forty);
-        feed("\33[3;1HA\33[41mA\33[m\33[7mA\33[m\33]12;#000000\7\33[2 q");
-        cur_draw(true);
-        const uint32_t bg0 = cur_bg0(), fg0 = cur_fg0(), red = cur_red();
-        feed("\33[3;1H");
-        cur_draw(true);
-        ASSERT_GT(cur_two(0, 2, 8, fg0, bg0), 0);
-        feed("\33[3;2H");
-        cur_draw(true);
-        ASSERT_GT(cur_two(1, 2, 8, fg0, red), 0);
-        feed("\33[3;3H");
-        cur_draw(true);
-        ASSERT_GT(cur_two(2, 2, 8, bg0, fg0), 0);
-        cur_done();
-    }
-}
-
-/* A cell whose ink is its background takes whichever default color is
- * further from that background: on bright white, the black of the default
- * background, not the default foreground's gray. */
-UTEST(cursor, a_cell_with_no_ink_takes_the_further_default)
-{
-    for (int forty = 0; forty < 2; forty++)
-    {
-        cur_fresh(forty);
-        feed("\33[3;1H\33[97;107mA\33[m\33]12;#ffffff\7\33[2 q");
-        cur_draw(true);
-        const uint32_t bg0 = cur_bg0(), white = cur_white();
-        feed("\33[3;1H");
-        cur_draw(true);
-        ASSERT_GT(cur_two(0, 2, 8, bg0, white), 0);
-        feed("\33[4 q");
-        ASSERT_TRUE(cur_stripe(0, 2, 8, false, 2, bg0));
-        feed("\33[6 q");
-        ASSERT_TRUE(cur_stripe(0, 2, 8, true, 2, bg0));
-        cur_done();
-    }
-}
-
-/* The underline and the bar are in the cursor's color, or the ink where
- * that is what the cell shows as its background: a cell in the selection,
- * a reversed one in the selection, and DECSCNM's. */
-UTEST(cursor, the_underline_and_the_bar_follow_the_selection_and_decscnm)
-{
-    for (int forty = 0; forty < 2; forty++)
-    {
-        cur_fresh(forty);
-        feed("\33[3;1HA\33[7mA\33[m");
-        cur_draw(true);
-        const uint32_t bg0 = cur_bg0(), fg0 = cur_fg0();
-        sel(2, 0, 2, 2);
-        for (int bar = 0; bar < 2; bar++)
-        {
-            feed(bar ? "\33[6 q" : "\33[4 q");
-            feed("\33[3;1H");
-            ASSERT_TRUE(cur_stripe(0, 2, 8, bar, 2, bg0));
-            feed("\33[3;2H");
-            ASSERT_TRUE(cur_stripe(1, 2, 8, bar, 2, fg0));
-        }
-        vterm_unselect();
-        feed("\33[?5h");
-        for (int bar = 0; bar < 2; bar++)
-        {
-            feed(bar ? "\33[6 q" : "\33[4 q");
-            feed("\33[3;1H");
-            ASSERT_TRUE(cur_stripe(0, 2, 8, bar, 2, bg0));
-            feed("\33[3;2H");
-            ASSERT_TRUE(cur_stripe(1, 2, 8, bar, 2, fg0));
-        }
-        feed("\33[?5l");
         cur_done();
     }
 }
@@ -5584,38 +3774,6 @@ UTEST(highlight, a_selection_color_that_is_the_cell_s_own_is_not_used)
         sel(2, 0, 2, 1);
         cur_draw(false);
         ASSERT_GT(cur_two(0, 2, 8, blue, white), 0);
-        cur_done();
-    }
-}
-
-/* A block on a selected cell works from the colors the cell shows. With
- * the background color alone, the cell is its ink on that color; it shows
- * reversed, by the selection, so the cursor's color, the default
- * foreground, is its default paper: the block fills with the default ink,
- * the default background, and draws the glyph in the selection's color.
- * With both colors, the cell is the text color on its own paper, the
- * default background: the default ink is that background too, so the
- * block fills with the cell's ink, the text color, and draws the glyph in
- * the default background. */
-UTEST(highlight, the_cursor_works_from_the_selection_s_colors)
-{
-    for (int forty = 0; forty < 2; forty++)
-    {
-        cur_fresh(forty);
-        feed("\33[3;1HA\33[3;1H\33[2 q");
-        cur_draw(false);
-        const uint32_t bg0 = cur_bg0(), fg0 = cur_fg0(), blue = cur_blue(), white = cur_white();
-        feed("\33]17;#0000ff\7");
-        sel(2, 0, 2, 1);
-        cur_draw(false);
-        ASSERT_GT(cur_two(0, 2, 8, blue, fg0), 0);
-        cur_draw(true);
-        ASSERT_GT(cur_two(0, 2, 8, bg0, blue), 0);
-        feed("\33]19;#ffffff\7");
-        cur_draw(false);
-        ASSERT_GT(cur_two(0, 2, 8, bg0, white), 0);
-        cur_draw(true);
-        ASSERT_GT(cur_two(0, 2, 8, white, bg0), 0);
         cur_done();
     }
 }

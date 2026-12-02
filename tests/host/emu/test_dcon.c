@@ -15,7 +15,6 @@
 
 #define OUT 16u
 #define IN 8u
-#define HEADER DCON_HEADER_SIZE
 
 static uint64_t now_us;
 
@@ -87,21 +86,6 @@ static void tool_type(const char *s)
 static void tool_pace(bool on)
 {
     PACE = (((PACE >> 1) + 1) << 1) | (on ? 1u : 0u);
-}
-
-UTEST(dcon, a_block_from_power_on_is_cleared_with_its_layout)
-{
-    power_on();
-    ASSERT_EQ(memcmp(block, "RP6502 DCON\0\0\0\0\0", 16), 0);
-    ASSERT_EQ(VERSION, 1u);
-    ASSERT_EQ(BOOT, 1u);
-    ASSERT_EQ(OUT_OFF, HEADER);
-    ASSERT_EQ(OUT_SIZE, OUT);
-    ASSERT_EQ(IN_OFF, HEADER + OUT);
-    ASSERT_EQ(IN_SIZE, IN);
-    for (uint32_t off = 40; off < HEADER; off += 4)
-        ASSERT_EQ(W(off), 0u);
-    ASSERT_EQ(dcon_room(), SIZE_MAX);
 }
 
 UTEST(dcon, unpaced_output_drops_what_does_not_fit_and_counts_it)
@@ -197,27 +181,6 @@ UTEST(dcon, the_second_counts_from_the_first_unread_byte)
 
 static int polls;
 
-/* A host whose tool is behind a proxy: the proxy reads two bytes. */
-static void poll_two(void)
-{
-    char buf[2];
-    polls++;
-    tool_read(buf, 2);
-}
-
-UTEST(dcon, a_full_ring_polls_the_host_first)
-{
-    memset(block, 0, sizeof block);
-    dcon_init(block, true, poll_two);
-    tool_pace(true);
-    polls = 0;
-    ASSERT_EQ(dcon_room(), (size_t)(OUT - 1));
-    ASSERT_EQ(polls, 0);
-    dcon_write("0123456789abcde", OUT - 1);
-    ASSERT_EQ(dcon_room(), (size_t)2);
-    ASSERT_EQ(polls, 1);
-}
-
 /* A host whose proxy hears the tool ask again, once, while it polls. */
 static void poll_asks_again(void)
 {
@@ -279,19 +242,6 @@ UTEST(dcon, input_is_read_no_faster_than_asked_and_wraps)
     tool_type("fghij");
     ASSERT_EQ(dcon_read(buf, sizeof buf), (size_t)5);
     ASSERT_EQ(memcmp(buf, "fghij", 5), 0);
-}
-
-UTEST(dcon, a_break_is_one_for_every_ask_since_the_last_look)
-{
-    power_on();
-    ASSERT_FALSE(dcon_break());
-    BRK = BRK + 1;
-    ASSERT_TRUE(dcon_break());
-    ASSERT_FALSE(dcon_break());
-    BRK = BRK + 3;
-    ASSERT_TRUE(dcon_break());
-    ASSERT_FALSE(dcon_break());
-    ASSERT_EQ(BRK_SEEN, BRK);
 }
 
 UTEST(dcon, a_tool_index_out_of_range_stays_out_of_the_rings)

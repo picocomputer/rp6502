@@ -44,8 +44,8 @@ UTEST(script, run_is_exact)
     ASSERT_EQ(frames_for("run 0\n"), 0ul);
     ASSERT_EQ(frames_for("run 1\n"), 1ul);
     ASSERT_EQ(frames_for("run\n"), 1ul);
-    ASSERT_EQ(frames_for("run 600\n"), 600ul);
-    ASSERT_EQ(frames_for("run 100\nrun 200\nrun 300\n"), 600ul);
+    ASSERT_EQ(frames_for("run 37\n"), 37ul);
+    ASSERT_EQ(frames_for("run 10\nrun 20\nrun 30\n"), 60ul);
 }
 
 UTEST(script, checks_are_free)

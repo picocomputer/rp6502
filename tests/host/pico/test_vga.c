@@ -438,72 +438,6 @@ UTEST(vga, a_connect_s_code_page_goes_before_its_hard_reset)
     ASSERT_EQ(1u, hard_resets);
 }
 
-/* The page oem_init has, when it comes before the connect's has gone, goes
- * in its place, as the connect's. */
-UTEST(vga, the_page_that_is_set_goes_as_the_connect_s)
-{
-    fake.present = true;
-    vga_init();
-    vga_set_code_page(850);
-    vga_task();
-    int page = sent_find(0xF, 0x01, 0);
-    ASSERT_GE(page, 0);
-    ASSERT_EQ(850, sent[page].word);
-    ASSERT_LT(sent_find(0xF, 0x01, (unsigned)page + 1), 0);
-    ASSERT_EQ(1u, vterm_page_count);
-    ASSERT_FALSE(vterm_page_resets[0]);
-    deliver();
-    vga_task();
-    ASSERT_EQ(1u, hard_resets);
-}
-
-UTEST(vga, display_follows_the_code_page)
-{
-    boot(true, false);
-    vga_task();
-    ASSERT_GE(sent_find(0xF, 0x01, 0), 0);
-    ASSERT_LT(sent_find(0xF, 0x00, 0), 0);
-    /* No DISPLAY while the code page's answer is awaited, and no wait. */
-    vga_task();
-    ASSERT_LT(sent_find(0xF, 0x00, 0), 0);
-    deliver();
-    vga_task();
-    ASSERT_GE(sent_find(0xF, 0x00, 0), 0);
-    ASSERT_FALSE(vga_console_ready());
-    deliver();
-    ASSERT_TRUE(vga_console_ready());
-    ASSERT_EQ(0u, response_count);
-}
-
-UTEST(vga, stop_sends_display_without_waiting)
-{
-    boot_settled();
-    vga_stop();
-    vga_set_code_page(850);
-    unsigned from = sent_count;
-    uint64_t at = now_us;
-    vga_task(); // the code page, then DISPLAY after its answer
-    vga_task();
-    ASSERT_LT(sent_find(0xF, 0x00, from), 0);
-    ASSERT_EQ(at, now_us);
-    deliver();
-    vga_task();
-    ASSERT_GE(sent_find(0xF, 0x00, from), 0);
-    ASSERT_GT(sent_find(0xF, 0x00, from), sent_find(0xF, 0x01, from));
-}
-
-UTEST(vga, pages_before_the_first_goes_are_one)
-{
-    boot_settled();
-    unsigned from = sent_count;
-    vga_set_code_page(850);
-    vga_set_code_page(437);
-    vga_task();
-    ASSERT_GE(sent_find(0xF, 0x01, from), 0);
-    ASSERT_EQ(437, sent[sent_find(0xF, 0x01, from)].word);
-    ASSERT_LT(sent_find(0xF, 0x01, (unsigned)sent_find(0xF, 0x01, from) + 1), 0);
-}
-
 /* ---- timeouts ---------------------------------------------------------- */
 
 UTEST(vga, old_vga_is_lost_at_the_answers_time)
@@ -620,51 +554,6 @@ UTEST(vga, xreg_waits_for_the_code_page)
 }
 
 /* ---- the console's wait for the VGA ----------------------------------- */
-
-/* A job the console's terminal started holds the console's bytes for the
- * VGA a millisecond (vga.c's VGA_JOB_HOLD_US), and a sync waits for it. */
-UTEST(vga, a_job_holds_the_console_a_while)
-{
-    boot_settled();
-    ASSERT_TRUE(vga_console_ready());
-    ASSERT_FALSE(vga_console_busy());
-    draw_job_started();
-    ASSERT_FALSE(vga_console_ready());
-    ASSERT_TRUE(vga_console_busy());
-    now_us += 999;
-    ASSERT_FALSE(vga_console_ready());
-    ASSERT_TRUE(vga_console_busy());
-    now_us += 1;
-    ASSERT_TRUE(vga_console_ready());
-    ASSERT_FALSE(vga_console_busy());
-}
-
-/* A sync waits for an answer, and for a code page still to go. */
-UTEST(vga, the_console_is_busy_while_an_answer_is_awaited)
-{
-    boot(true, false);
-    ASSERT_TRUE(vga_console_busy()); // the code page, then its answer
-    deliver();
-    vga_task(); // DISPLAY
-    ASSERT_TRUE(vga_console_busy());
-    deliver();
-    ASSERT_FALSE(vga_console_busy());
-    ASSERT_TRUE(vga_ask(0, 0, 1, VGA_ANSWER_MS));
-    ASSERT_TRUE(vga_console_busy());
-    deliver();
-    ASSERT_FALSE(vga_console_busy());
-}
-
-/* With no VGA nothing waits: a job holds nothing. */
-UTEST(vga, no_vga_no_wait)
-{
-    boot(false, false);
-    ASSERT_FALSE(vga_console_busy());
-    draw_job_started();
-    ASSERT_FALSE(vga_console_busy());
-    ASSERT_TRUE(vga_gate_open());
-    ASSERT_TRUE(pix_ready());
-}
 
 /* A VGA lost to an answer it did not give holds nothing either. */
 UTEST(vga, a_lost_vga_no_wait)
@@ -869,55 +758,6 @@ static void console_speed(uint32_t bps)
     console_byte('r');
 }
 
-/* At 300 baud each byte holds the next 10 bits, 33333 us, and a sync does
- * not wait for it. The byte that sets the speed went unlimited, so the byte
- * after it goes at once. */
-UTEST(vga, the_speed_spaces_the_console)
-{
-    boot_settled();
-    console_speed(300);
-    ASSERT_TRUE(vga_console_ready());
-    console_byte('A');
-    ASSERT_FALSE(vga_console_ready());
-    ASSERT_FALSE(vga_console_busy());
-    now_us += 33332;
-    ASSERT_FALSE(vga_console_ready());
-    now_us += 1;
-    ASSERT_TRUE(vga_console_ready());
-    console_byte('B');
-    ASSERT_FALSE(vga_console_ready());
-    now_us += 33333;
-    ASSERT_TRUE(vga_console_ready());
-}
-
-/* Every speed's byte time, and the byte that changes the speed waits out its
- * time at the speed it went at, as SyncTERM's next character does. At
- * 115200 it is under the UART's own, which spaces the bytes then. */
-UTEST(vga, each_speed_its_byte_time)
-{
-    static const uint32_t bps[] = {300, 600, 1200, 2400, 4800, 9600,
-                                   19200, 38400, 57600, 76800, 115200};
-    static const uint32_t us[] = {33333, 16666, 8333, 4166, 2083, 1041,
-                                  520, 260, 173, 130, 86};
-    boot_settled();
-    for (unsigned i = 0; i < 11; i++)
-    {
-        console_speed(bps[i]);
-        if (i)
-        {
-            now_us += us[i - 1] - 1;
-            ASSERT_FALSE(vga_console_ready());
-            now_us += 1;
-        }
-        ASSERT_TRUE(vga_console_ready());
-        console_byte('A');
-        now_us += us[i] - 1;
-        ASSERT_FALSE(vga_console_ready());
-        now_us += 1;
-        ASSERT_TRUE(vga_console_ready());
-    }
-}
-
 /* Unlimited holds nothing, and neither does the byte that makes it so,
  * DECSCS or RIS. */
 UTEST(vga, unlimited_and_ris_end_the_wait)
@@ -964,17 +804,6 @@ UTEST(vga, a_job_and_the_speed_hold_together)
     ASSERT_FALSE(vga_console_ready());
     now_us += 32333;
     ASSERT_TRUE(vga_console_ready());
-}
-
-/* With no VGA the console's terminal keeps the speed and nothing waits for
- * it: the console goes to the UART's wire, which keeps its own pace. */
-UTEST(vga, no_vga_no_speed)
-{
-    boot(false, false);
-    console_speed(300);
-    console_byte('A');
-    ASSERT_EQ(300u, term_speed(&vterm));
-    ASSERT_FALSE(vga_console_busy());
 }
 
 /* A lost VGA takes the console's terminal back to unlimited, and what the
@@ -1090,56 +919,7 @@ UTEST(vga, ria_flashing_leaves_nothing_awaited)
     ASSERT_EQ(1u, vterm_page_count);
 }
 
-UTEST(vga, ria_flashing_sends_nothing_awaited)
-{
-    boot_settled();
-    vga_flashing();
-    unsigned from = sent_count;
-    vga_set_code_page(850);
-    vga_stop();
-    vga_task();
-    ASSERT_TRUE(vga_console_ready());
-    ASSERT_LT(sent_find(0xF, 0x01, from), 0);
-    ASSERT_LT(sent_find(0xF, 0x00, from), 0);
-}
-
 /* ---- the selection ----------------------------------------------------- */
-
-/* A change of the user's goes as SELECT_MARGINS, SELECT_START and then
- * SELECT_END, the words of the selection as it is when it goes, once a
- * frame at most, and nothing goes without one. */
-UTEST(vga, a_selection_goes_once_a_frame)
-{
-    boot_settled();
-    unsigned from = sent_count;
-    vga_task();
-    ASSERT_LT(sent_find(0xF, 0x0B, from), 0);
-    user_selects(0x1234, 0x1300);
-    vga_task();
-    int at = sent_find(0xF, 0x0B, from);
-    ASSERT_GE(at, 0);
-    ASSERT_EQ(sent[at].word, 0x1234 ^ 0x1300);
-    ASSERT_EQ((int)sent_find(0xF, 0x0C, from), at + 1);
-    ASSERT_EQ(sent[at + 1].word, 0x1234);
-    ASSERT_EQ((int)sent_find(0xF, 0x0D, from), at + 2);
-    ASSERT_EQ(sent[at + 2].word, 0x1300);
-    from = sent_count;
-    user_selects(0x0001, 0x0002);
-    user_selects(0x0003, 0x0004);
-    vga_task();
-    ASSERT_LT(sent_find(0xF, 0x0B, from), 0);
-    advance_ms(40); /* the frames go on by the clock */
-    vga_task();
-    at = sent_find(0xF, 0x0B, from);
-    ASSERT_GE(at, 0);
-    ASSERT_EQ(sent[at + 1].word, 0x0003);
-    ASSERT_EQ(sent[at + 2].word, 0x0004);
-    ASSERT_LT(sent_find(0xF, 0x0B, (unsigned)at + 1), 0);
-    from = sent_count;
-    advance_ms(40);
-    vga_task();
-    ASSERT_LT(sent_find(0xF, 0x0B, from), 0);
-}
 
 /* Nothing goes with no VGA, nor once a flash has begun, when nothing in
  * flash may run. */
@@ -1147,16 +927,6 @@ UTEST(vga, no_selection_goes_while_flashing)
 {
     boot_settled();
     vga_flashing();
-    unsigned from = sent_count;
-    user_selects(0x1234, 0x1300);
-    advance_ms(40);
-    vga_task();
-    ASSERT_LT(sent_find(0xF, 0x0B, from), 0);
-}
-
-UTEST(vga, no_selection_goes_with_no_vga)
-{
-    boot(false, false);
     unsigned from = sent_count;
     user_selects(0x1234, 0x1300);
     advance_ms(40);

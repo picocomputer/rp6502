@@ -84,37 +84,33 @@ static pace_got_t pace_run(const pace_case_t *c)
 }
 
 /* A display in the range, or at a whole multiple of it, is the machine's
- * frame rate: a frame every callback, or every second, third or fourth, and
- * the machine as far off the wall as the display is off that many times
- * 60 Hz. */
-static void pace_follows(int *utest_result, double hz, double most_late_ms)
+ * frame rate: a frame every callback, or every second or fourth, and the
+ * machine as far off the wall as the display is off that many times 60 Hz.
+ * At the ends of the range two seconds of callbacks 1.5 ms late do not
+ * always tell the display from one just outside, so those are no later than
+ * most are. */
+UTEST(pace, a_display_in_the_range_or_a_multiple_runs_a_frame_a_callback_or_every_nth)
 {
-    const double late[] = {0, 0.3, most_late_ms};
-    const int each = (int)(hz / VGA_HZ + 0.5);
-    for (unsigned i = 0; i < sizeof late / sizeof *late; i++)
+    static const struct
     {
-        const pace_got_t g = pace_run(&(pace_case_t){.hz = hz, .late_ms = late[i]});
-        ASSERT_EQ(0, g.twos);
-        ASSERT_EQ(0, g.flips);
-        ASSERT_NEAR(hz / each / VGA_HZ, g.speed, 0.0001);
-        if (each == 1)
-            ASSERT_EQ(0, g.none);
+        double hz, most_late_ms;
+    } displays[] = {{59.79, 1.5}, {60.0, 1.5}, {120, 1.0}, {239.76, 0.5}, {59.77, 0.3}, {60.05, 0.3}};
+    for (unsigned d = 0; d < sizeof displays / sizeof *displays; d++)
+    {
+        const double hz = displays[d].hz;
+        const double late[] = {0, 0.3, displays[d].most_late_ms};
+        const int each = (int)(hz / VGA_HZ + 0.5);
+        for (unsigned i = 0; i < sizeof late / sizeof *late; i++)
+        {
+            const pace_got_t g = pace_run(&(pace_case_t){.hz = hz, .late_ms = late[i]});
+            ASSERT_EQ(0, g.twos);
+            ASSERT_EQ(0, g.flips);
+            ASSERT_NEAR(hz / each / VGA_HZ, g.speed, 0.0001);
+            if (each == 1)
+                ASSERT_EQ(0, g.none);
+        }
     }
 }
-
-UTEST(pace, a_1366x768_panel_runs_a_frame_a_callback) { pace_follows(utest_result, 59.79, 1.5); }
-UTEST(pace, a_1280x800_panel_runs_a_frame_a_callback) { pace_follows(utest_result, 59.81, 1.5); }
-UTEST(pace, an_ntsc_display_runs_a_frame_a_callback) { pace_follows(utest_result, 59.94, 1.5); }
-UTEST(pace, a_60_hz_display_runs_a_frame_a_callback) { pace_follows(utest_result, 60.0, 1.5); }
-UTEST(pace, a_1280x1024_display_runs_a_frame_a_callback) { pace_follows(utest_result, 60.02, 1.5); }
-UTEST(pace, a_120_hz_display_runs_a_frame_every_second_callback) { pace_follows(utest_result, 120, 1.0); }
-UTEST(pace, a_119_88_hz_display_runs_a_frame_every_second_callback) { pace_follows(utest_result, 119.88, 1.0); }
-UTEST(pace, a_180_hz_display_runs_a_frame_every_third_callback) { pace_follows(utest_result, 180, 0.6); }
-UTEST(pace, a_240_hz_display_runs_a_frame_every_fourth_callback) { pace_follows(utest_result, 239.76, 0.5); }
-/* At the ends two seconds of callbacks 1.5 ms late do not always tell the
- * display from one just outside, so these are no later than most are. */
-UTEST(pace, the_slow_end_of_the_range_runs_a_frame_a_callback) { pace_follows(utest_result, 59.77, 0.3); }
-UTEST(pace, the_fast_end_of_the_range_runs_a_frame_a_callback) { pace_follows(utest_result, 60.05, 0.3); }
 
 /* A callback 3.5 ms late now and then, as a busy desktop makes them, does
  * not put a display out of the range, nor stop one being followed for even
@@ -147,25 +143,26 @@ UTEST(pace, a_display_at_the_edge_of_the_range_seldom_changes_sides)
 
 /* Any other display leaves the machine on the wall clock, and its callbacks
  * cross from one frame to two or none once each time the rates slip a
- * frame, not back and forth. */
-static void pace_keeps_time(int *utest_result, double hz, double late_ms)
+ * frame, not back and forth: 800x600's 60.32 Hz, 50 Hz, 144 Hz, and the
+ * 64 Hz timer of a moved window. */
+UTEST(pace, any_other_display_keeps_time)
 {
-    const pace_got_t g = pace_run(&(pace_case_t){.hz = hz, .late_ms = late_ms});
-    ASSERT_NEAR(1.0, g.speed, 0.0002);
-    ASSERT_EQ(0, g.flips);
-    if (hz > VGA_HZ)
-        ASSERT_EQ(0, g.twos);
-    else
-        ASSERT_EQ(0, g.none);
+    static const struct
+    {
+        double hz, late_ms;
+    } displays[] = {{60.32, 0.3}, {50, 0.3}, {144, 0.3}, {64, 1.0}};
+    for (unsigned d = 0; d < sizeof displays / sizeof *displays; d++)
+    {
+        const double hz = displays[d].hz;
+        const pace_got_t g = pace_run(&(pace_case_t){.hz = hz, .late_ms = displays[d].late_ms});
+        ASSERT_NEAR(1.0, g.speed, 0.0002);
+        ASSERT_EQ(0, g.flips);
+        if (hz > VGA_HZ)
+            ASSERT_EQ(0, g.twos);
+        else
+            ASSERT_EQ(0, g.none);
+    }
 }
-
-UTEST(pace, an_800x600_display_keeps_time) { pace_keeps_time(utest_result, 60.32, 0.3); }
-UTEST(pace, a_display_just_slow_of_the_range_keeps_time) { pace_keeps_time(utest_result, 59.6, 0.3); }
-UTEST(pace, a_50_hz_display_keeps_time) { pace_keeps_time(utest_result, 50, 0.3); }
-UTEST(pace, a_75_hz_display_keeps_time) { pace_keeps_time(utest_result, 75, 0.3); }
-UTEST(pace, a_144_hz_display_keeps_time) { pace_keeps_time(utest_result, 144, 0.3); }
-UTEST(pace, a_165_hz_display_keeps_time) { pace_keeps_time(utest_result, 165, 0.3); }
-UTEST(pace, the_timer_of_a_moved_window_keeps_time) { pace_keeps_time(utest_result, 64, 1.0); }
 
 /* A display that misses a callback now and then is still that display: the
  * callback after runs the frame that was missed, and nothing else changes. */

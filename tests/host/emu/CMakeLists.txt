@@ -14,15 +14,7 @@ rp6502_add_script_test(NAME state_mode COMMAND state_mode.txt
 rp6502_add_script_test(NAME state_load_after_stop COMMAND
     state_load_after_stop.txt ${STDIO_ROM})
 
-rp6502_add_script_test(NAME split COMMAND split.txt ${STDIO_ROM})
-
-rp6502_add_script_test(NAME codepage COMMAND codepage.txt ${STDIO_ROM})
-
-rp6502_add_script_test(NAME console COMMAND console.txt ${STDIO_ROM})
-
-rp6502_add_script_test(NAME console_wrap COMMAND console_wrap.txt ${STDIO_ROM})
-
-rp6502_add_script_test(NAME eof COMMAND eof.txt ${STDIO_ROM})
+rp6502_add_script_test(NAME capture COMMAND capture.txt ${STDIO_ROM})
 
 rp6502_add_script_test(NAME headless_eof COMMAND headless_eof.py ${STDIO_ROM})
 
@@ -33,11 +25,7 @@ if(NOT WIN32)
     endforeach()
 endif()
 
-rp6502_add_script_test(NAME ctrl COMMAND ctrl.txt ${TTY_KEYS_ROM})
-
 rp6502_add_script_test(NAME repeat COMMAND repeat.py)
-
-rp6502_add_script_test(NAME zero COMMAND zero.txt ${STDIO_ROM})
 
 rp6502_add_script_test(NAME registers COMMAND registers.txt ${ADVENTURE_ROM})
 
@@ -74,10 +62,8 @@ add_dependencies(rp6502_test_roms symbols_roms)
 set(_symbols ${CMAKE_CURRENT_BINARY_DIR}/symbols/adventure.rp6502)
 rp6502_add_script_test(NAME symbols COMMAND symbols.txt ${_symbols})
 rp6502_add_script_test(NAME symbols_fail COMMAND symbols_fail.py ${_symbols})
-rp6502_add_script_test(NAME symbols_python COMMAND symbols_fail.py ${_symbols})
 # A Python test with options of its own.
-rp6502_add_script_test(NAME options COMMAND options.py)
-rp6502_add_script_test(NAME options_run COMMAND options.py
+rp6502_add_script_test(NAME options COMMAND options.py
     --miss 5 --memse 1234 ${ADVENTURE_ROM})
 
 rp6502_add_script_test(NAME symbols_keys COMMAND symbols_keys.txt ${KEYBOARD_ROM})

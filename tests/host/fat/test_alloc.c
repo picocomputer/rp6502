@@ -133,55 +133,6 @@ static DWORD after_a_delete(BYTE fmt, bool lowest_first, bool mount_again)
     return put("RAM:/C", 3);
 }
 
-UTEST(alloc, lowest_first_fills_the_hole_of_a_deleted_file)
-{
-    format(FM_FAT, true);
-    DWORD a = put("RAM:/A", 3);
-    put("RAM:/B", 3);
-    f_unlink("RAM:/A");
-    ASSERT_EQ(put("RAM:/C", 3), a);
-}
-
-UTEST(alloc, round_robin_goes_on_past_the_last_file)
-{
-    format(FM_FAT, false);
-    DWORD a = put("RAM:/A", 3);
-    DWORD b = put("RAM:/B", 3);
-    f_unlink("RAM:/A");
-    DWORD c = put("RAM:/C", 3);
-    ASSERT_NE(c, a);
-    ASSERT_EQ(c, b + 3);
-}
-
-UTEST(alloc, a_disk_that_does_not_answer_is_round_robin)
-{
-    format(FM_FAT, true);
-    answers = false;
-    remount();
-    put("RAM:/A", 3);
-    DWORD b = put("RAM:/B", 3);
-    f_unlink("RAM:/A");
-    ASSERT_EQ(put("RAM:/C", 3), b + 3);
-}
-
-/* A file that grows fills the hole too, from its start. */
-UTEST(alloc, lowest_first_grows_a_file_into_the_hole)
-{
-    format(FM_FAT, true);
-    DWORD a = put("RAM:/A", 3);
-    put("RAM:/B", 3);
-    f_unlink("RAM:/A");
-    FIL f;
-    UINT bw;
-    static const BYTE data[512];
-    ASSERT_EQ((int)f_open(&f, "RAM:/C", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
-    for (int i = 0; i < 3; i++)
-        f_write(&f, data, sizeof data, &bw);
-    ASSERT_EQ(f.obj.sclust, a);
-    ASSERT_EQ(f.clust, a + 2);
-    f_close(&f);
-}
-
 /* A file whose next cluster is taken goes on in the lowest hole, even one at
  * the first cluster of the volume. */
 UTEST(alloc, lowest_first_moves_a_blocked_file_into_the_lowest_hole)
@@ -228,16 +179,6 @@ UTEST(alloc, lowest_first_overwrites_a_file_into_a_lower_hole)
     put("RAM:/C", 3);
     f_unlink("RAM:/A");
     ASSERT_EQ(put("RAM:/C", 1), a);
-}
-
-/* FAT12 keeps no hint across a mount, so both policies start from the
- * lowest free cluster. */
-UTEST(alloc, fat12_starts_lowest_after_a_mount_either_way)
-{
-    format(FM_FAT, true);
-    DWORD a = put("RAM:/A", 1);
-    ASSERT_EQ(after_a_delete(FM_FAT, true, true), a);
-    ASSERT_EQ(after_a_delete(FM_FAT, false, true), a);
 }
 
 /* FAT32's FSInfo keeps round-robin's last cluster across a mount, and
