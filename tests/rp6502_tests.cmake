@@ -139,7 +139,6 @@ rp6502_test_roms(tty_keys_roms cpu/ria/tty_keys.py tty_keys)
 rp6502_test_roms(smooth_roms cpu/term/smooth.py
     smooth_full smooth_box smooth_snow smooth_split smooth_forty)
 rp6502_test_roms(zeroread_roms cpu/ria/zeroread.py zeroread)
-rp6502_test_roms(vsync_roms cpu/vga/vsync.py vsync)
 rp6502_test_roms(bigfile_roms host/pocket/bigfile.py bigfile)
 rp6502_test_roms(probe_roms host/pocket/probe.py probe)
 rp6502_test_roms(wakeclk_roms host/pocket/wakeclk.py wakeclk)

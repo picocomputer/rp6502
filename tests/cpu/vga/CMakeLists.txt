@@ -27,15 +27,6 @@ elseif(RP6502_TEST_TREE STREQUAL "sokol")
         TIMEOUT 60)
 endif()
 
-# On the fabric, vsync_rtl in tests/rtl/vga checks $FFE3 and the interrupt.
-if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(vsync LIBS mut_emu
-        SOURCES test_vsync.cpp
-        DEFS VSYNC_ROM="${VSYNC_ROM}"
-        DEPENDS vsync_roms
-        TIMEOUT 60)
-endif()
-
 if(RP6502_TEST_TREE STREQUAL "sokol")
     rp6502_add_test(progmap LIBS emu_core_test SOURCES test_progmap.c TIMEOUT 60)
 endif()
