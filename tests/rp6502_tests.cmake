@@ -116,7 +116,7 @@ endfunction()
 
 rp6502_test_roms(aud_roms cpu/aud/aud.py
     psg psg_pre opl opl_exit opl_init opl_spread opl_flat aud_counts bel_off
-    opl_bel pcm pcm_rules pcm_order aud_sst aud_sst_odd)
+    opl_bel pcm pcm_rules pcm_order aud_sst)
 rp6502_test_roms(dir_roms cpu/fs/dir.py dir)
 rp6502_test_roms(execrel_roms cpu/fs/execrel.py execrel)
 rp6502_test_roms(file_roms cpu/fs/file.py file)

@@ -144,7 +144,7 @@ if(RP6502_SOFT_CPU)
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
             STORAGE_ROM="${STORAGE_ROM}" ARGV_ROM="${ARGV_ROM}"
             FILE_ROM="${FILE_ROM}" AUD_SST_ROM="${AUD_SST_ROM}"
-            AUD_SST_ODD_ROM="${AUD_SST_ODD_ROM}" SLEEPCP_ROM="${SLEEPCP_ROM}"
+            SLEEPCP_ROM="${SLEEPCP_ROM}"
             WAKECLK_ROM="${WAKECLK_ROM}"
         DEPENDS rp6502_test_corpus storage_roms argv_roms file_roms aud_roms
             sleepfile_roms wakeclk_roms

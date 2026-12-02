@@ -434,18 +434,6 @@ static bool round_trip(const std::vector<uint8_t> &rom, At at, long ticks,
  * window is 1,200 ticks, 25 ms. */
 #define AUD_WINDOW 1200L
 
-static bool aud_trip(const char *path, bool wake, bool running, Trip &t)
-{
-    std::vector<uint8_t> rom = read_file(path);
-    long after = -1;
-    return !rom.empty()
-           && round_trip(rom, [&] {
-                  if (after < 0 && tb.console.find('W') != std::string::npos)
-                      after = (long)tb.mix.size();
-                  return after >= 0 && (long)tb.mix.size() >= after + 100;
-              }, AUD_WINDOW, 0, wake, running, t);
-}
-
 static void aud_check(int *utest_result, const Rec &want, const Rec &got)
 {
     long nz = 0;
@@ -463,21 +451,18 @@ static void aud_check(int *utest_result, const Rec &want, const Rec &got)
  * tick: the 6502's clock, the mix, the OPL's drops and PCM's level. */
 UTEST(psleep, a_wake_plays_on_as_if_never_saved)
 {
+    std::vector<uint8_t> rom = read_file(AUD_SST_ROM);
+    ASSERT_GT(rom.size(), 0u);
+    long after = -1;
     Trip t;
-    ASSERT_TRUE(aud_trip(AUD_SST_ROM, true, true, t));
+    ASSERT_TRUE(round_trip(rom, [&] {
+        if (after < 0 && tb.console.find('W') != std::string::npos)
+            after = (long)tb.mix.size();
+        return after >= 0 && (long)tb.mix.size() >= after + 100;
+    }, AUD_WINDOW, 0, true, true, t));
     aud_check(utest_result, t.a, t.b);
     aud_check(utest_result, t.a, t.c);
     aud_check(utest_result, t.a, t.d);
-}
-
-/* The same with the PCM written as an odd length, so the save is made
- * partway into a word of the FIFO. */
-UTEST(psleep, a_wake_after_an_odd_pcm_write_plays_on)
-{
-    Trip t;
-    ASSERT_TRUE(aud_trip(AUD_SST_ODD_ROM, true, false, t));
-    aud_check(utest_result, t.a, t.b);
-    aud_check(utest_result, t.a, t.c);
 }
 
 /* The file program, in code page 850, writes a file on SAVE: whose name

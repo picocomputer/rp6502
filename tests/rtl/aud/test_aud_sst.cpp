@@ -226,6 +226,9 @@ struct Case
     bool reopen_after = false; // both opened again after the restore
     bool starve = false;  // A's FIFO cleared before the request and no
                           // bytes after it, so it plays dry
+    bool odd = false;     // A's last write is one byte short of a word,
+                          // committed, then two bytes: a save partway into
+                          // a word
 };
 
 static unsigned g_rst_pend, g_level;
@@ -268,6 +271,21 @@ static long run_case(const Case &c, bool check_image = true)
     {
         a->clear_we = 1;
         edge(a);
+    }
+    if (c.odd)
+    {
+        auto byte = [&] {
+            a->byte_we = 1;
+            a->wdata = (uint32_t)rr();
+            edge(a);
+        };
+        while ((a->rootp->tb_aud__DOT__pcm__DOT__stage & 3) != 3)
+            byte();
+        a->commit_we = 1;
+        edge(a);
+        byte();
+        byte();
+        sa.staged = 2;
     }
     if (c.reopen)
     {
@@ -342,12 +360,15 @@ static long run_case(const Case &c, bool check_image = true)
     return bad;
 }
 
+/* catches: a restore that puts the staging pointer back on a word, which
+ * only a save partway into one shows. */
 UTEST(aud_sst, a_save_mid_stream_comes_back)
 {
     Case c;
     c.seed = 11;
     c.offset = 300;
     c.under = 0x5A5A5A5;
+    c.odd = true;
     ASSERT_EQ(-1L, run_case(c));
     ASSERT_GT(g_level, 2048u);
 }
