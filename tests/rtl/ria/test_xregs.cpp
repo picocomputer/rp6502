@@ -7,8 +7,8 @@
 #include "Vwiring.h"
 #include "Vwiring___024root.h"
 
+#include "tb_fork.h"
 #include "tb_machine.h"
-#include "utest.h"
 #include "xreg_prog.h"
 
 #include <cstring>
@@ -25,7 +25,7 @@ UTEST(xregs, the_program_reaches_the_devices)
     int strikes = 0;
     bool bel_gate_prev = false;
     std::string console;
-    ASSERT_TRUE(tb_boot_each(dut, rom, nullptr, [&] {
+    ASSERT_TRUE(tb_load_each(dut, rom, nullptr, [&] {
         const bool bg = dut->rootp->wiring__DOT__psg__DOT__ch_adsr[8] != 0;
         if (!bel_gate_prev && bg)
             strikes++;
@@ -34,9 +34,12 @@ UTEST(xregs, the_program_reaches_the_devices)
             console.push_back((char)dut->wiring_rv_tx_data);
     }));
 
-    /* What the program prints, as the emulator prints it. */
-    ASSERT_EQ(console.size(), sizeof xreg_console);
-    ASSERT_EQ(memcmp(console.data(), xreg_console, sizeof xreg_console), 0);
+    /* What the program prints, as the emulator prints it, after the
+     * terminal's reset, which a start after another program sends first. */
+    ASSERT_GE(console.size(), sizeof xreg_console);
+    ASSERT_EQ(memcmp(console.data() + console.size() - sizeof xreg_console,
+                     xreg_console, sizeof xreg_console),
+              0);
 
     /* The program sends BEL twice, first with the bell muted and then
      * unmuted, so the bell strikes once. */
@@ -73,13 +76,10 @@ UTEST(xregs, the_program_reaches_the_devices)
               (2u << 16) | 0x3000u);
 }
 
-UTEST_STATE();
-
-int main(int argc, const char *const argv[])
+static bool boot()
 {
-    Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vwiring;
-    int rc = utest_main(argc, argv);
-    tb_free(dut);
-    return rc;
+    return tb_boot_idle(dut);
 }
+
+TB_FORK_MAIN(boot)

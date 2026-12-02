@@ -7,9 +7,9 @@
 #include "Vwiring.h"
 #include "Vwiring___024root.h"
 
+#include "tb_fork.h"
 #include "tb_machine.h"
 #include "tb_rom.h"
-#include "utest.h"
 
 #include <cstdio>
 #include <cstring>
@@ -42,15 +42,13 @@ static std::vector<uint8_t> make_rom()
     return rom;
 }
 
-/* The ROM is posted by the port, and the host holds each staging request
+/* The ROM is posted by the port to the running firmware, and the host holds each staging request
  * for 12 clocks before it answers. */
 UTEST(rom, staging_waits_on_stall)
 {
     const int stall_cycles = 12;
-    ASSERT_TRUE(tb_firmware(SW_BIN));
     std::vector<uint8_t> rom = make_rom();
 
-    tb_reset(dut);
     dut->rom_len = (uint32_t)rom.size();
     dut->rom_set = 1;
     tb_clock(dut);
@@ -97,13 +95,10 @@ UTEST(rom, staging_waits_on_stall)
     ASSERT_STREQ(cpu_out.c_str(), "RP");
 }
 
-UTEST_STATE();
-
-int main(int argc, const char *const argv[])
+static bool boot()
 {
-    Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vwiring;
-    int rc = utest_main(argc, argv);
-    tb_free(dut);
-    return rc;
+    return tb_boot_idle(dut);
 }
+
+TB_FORK_MAIN(boot)

@@ -13,7 +13,9 @@
  * given to the FST file that RP6502_RTL_TRACE names in the environment.
  * The trace reads the model, so tb_trace_close(dut) closes it before that
  * model is deleted (tb_free in tb_machine.h), and a later model in the same
- * process is not traced. Built without it, both are nothing. */
+ * process is not traced. While RP6502_TRACE_HELD is in the environment,
+ * which tb_fork.h's boot has, the trace waits, so a forked case's trace
+ * starts at its fork. Built without it, both are nothing. */
 
 #ifdef RP6502_RTL_TRACE
 
@@ -53,6 +55,8 @@ template <typename Dut> static void tb_trace(Dut *dut)
     tb_trace_file &file = tb_trace_state();
     if (!file.taken)
     {
+        if (getenv("RP6502_TRACE_HELD"))
+            return;
         file.taken = true;
         const char *path = getenv("RP6502_RTL_TRACE");
         if (!path)

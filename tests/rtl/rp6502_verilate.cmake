@@ -33,6 +33,11 @@ if(RP6502_RTL_TRACE)
     target_link_libraries(verilator_runtime PUBLIC ZLIB::ZLIB)
 endif()
 
+# A machine executable boots once and forks each case from it
+# (tests/bench/tb_fork.h): rp6502_add_test's JOBS.
+add_library(rp6502_bench_fork OBJECT ${RP6502_BENCH}/tb_fork.cpp)
+target_include_directories(rp6502_bench_fork PRIVATE ${RP6502_UTEST_DIR})
+
 # rp6502_model(<out> TOP <module> RTL <file>... [PREFIX <class>]
 #              [ARGS <verilator arg>...] [INCLUDE_DIRS <dir>...]
 #              [DEPENDS <target>...])
@@ -105,13 +110,13 @@ function(rp6502_model_bench target)
 endfunction()
 
 function(rp6502_add_module_test name)
-    cmake_parse_arguments(U "" "TOP;PREFIX;TIMEOUT;SHARDS;MACHINE"
+    cmake_parse_arguments(U "" "TOP;PREFIX;TIMEOUT;SHARDS;MACHINE;JOBS"
         "RTL;SOURCES;INCLUDES;DEFS;LIBS;DEPENDS;ARGS" ${ARGN})
     if(NOT U_SOURCES)
         set(U_SOURCES test_${name}.cpp)
     endif()
     set(_args SOURCES ${U_SOURCES} LABELS sim module)
-    foreach(kw INCLUDES DEFS LIBS TIMEOUT SHARDS MACHINE)
+    foreach(kw INCLUDES DEFS LIBS TIMEOUT SHARDS MACHINE JOBS)
         if(U_${kw})
             list(APPEND _args ${kw} ${U_${kw}})
         endif()
@@ -161,7 +166,7 @@ endfunction()
 # INCLUDES are the bench's own folders, after the shared ones.
 function(rp6502_add_machine_test name)
     cmake_parse_arguments(M "FIRMWARE;SAVABLE;MUT"
-        "TOP;PREFIX;TIMEOUT;HOST;SHARDS;MACHINE"
+        "TOP;PREFIX;TIMEOUT;HOST;SHARDS;MACHINE;JOBS"
         "SOURCES;DEFS;RTL;DEPENDS;INCLUDES"
         ${ARGN})
     if(NOT M_SOURCES)
@@ -177,7 +182,7 @@ function(rp6502_add_machine_test name)
     endif()
     set(_args SOURCES ${M_SOURCES} LABELS ${_labels}
         INCLUDES ${RP6502_BENCH} ${RP6502_GEN} ${RP6502_SRC} ${M_INCLUDES})
-    foreach(kw SHARDS MACHINE)
+    foreach(kw SHARDS MACHINE JOBS)
         if(M_${kw})
             list(APPEND _args ${kw} ${M_${kw}})
         endif()

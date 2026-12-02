@@ -264,12 +264,15 @@ endfunction()
 
 # rp6502_add_test(<name> [SOURCES <file>...] [LIBS <lib>...] [INCLUDES <dir>...]
 #                 [DEFS <def>...] [LABELS <label>...] [DEPENDS <target>...]
-#                 [ROM <rom>] [TIMEOUT <seconds>] [SHARDS <n>] [SINK] [HOST])
+#                 [ROM <rom>] [TIMEOUT <seconds>] [SHARDS <n>] [JOBS <n>]
+#                 [SINK] [HOST])
 # Adds test_<name>, test_<name>.c unless SOURCES names its files, and one
 # ctest entry, <name>, that runs it. SHARDS gives an executable whose cases
 # each want a process of their own n entries, <name>-<i>of<n> (or <name>
 # alone for 1), each of which runs every nth case in a process of its own
-# (tests/bench/tb_shard.h). TIMEOUT is an entry's. SINK leaves out
+# (tests/bench/tb_shard.h). JOBS is an rtl executable that boots once and
+# forks each case (tests/bench/tb_fork.h), n at a time, which its entry
+# reserves n processors for. TIMEOUT is an entry's. SINK leaves out
 # rp6502_bench_log, for a test that takes the machine's log itself, and
 # HOST rp6502_bench_host, for one that links a machine's own host. In the
 # rtl tree, MACHINE (pocket, mister, or both for a sharded test, whose odd
@@ -277,7 +280,7 @@ endfunction()
 # when its folder's LABELS do not, and a test that is not this job's is not
 # made (rp6502_test_machine).
 function(rp6502_add_test name)
-    cmake_parse_arguments(T "SINK;HOST" "ROM;TIMEOUT;SHARDS;MACHINE"
+    cmake_parse_arguments(T "SINK;HOST" "ROM;TIMEOUT;SHARDS;MACHINE;JOBS"
         "SOURCES;LIBS;INCLUDES;DEFS;LABELS;DEPENDS" ${ARGN})
 
     # The machine of each entry, one for each shard.
@@ -355,6 +358,9 @@ function(rp6502_add_test name)
     if(T_LIBS)
         target_link_libraries(test_${name} PRIVATE ${T_LIBS})
     endif()
+    if(T_JOBS)
+        target_link_libraries(test_${name} PRIVATE rp6502_bench_fork)
+    endif()
     list(APPEND T_DEFS TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}")
     if(T_ROM)
         if(NOT IS_ABSOLUTE ${T_ROM})
@@ -373,7 +379,14 @@ function(rp6502_add_test name)
         add_dependencies(test_${name} ${T_DEPENDS})
     endif()
 
-    if(NOT T_SHARDS)
+    if(T_JOBS)
+        add_test(NAME ${name} COMMAND test_${name} --jobs=${T_JOBS})
+        set_tests_properties(${name} PROPERTIES PROCESSORS ${T_JOBS})
+        set(_entries ${name})
+        if(_machines)
+            set_tests_properties(${name} PROPERTIES LABELS "${_machines}")
+        endif()
+    elseif(NOT T_SHARDS)
         add_test(NAME ${name} COMMAND test_${name})
         set(_entries ${name})
         if(_machines)

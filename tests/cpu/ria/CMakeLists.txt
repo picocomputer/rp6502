@@ -55,7 +55,7 @@ if(RP6502_TEST_TREE STREQUAL "rtl")
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
-    rp6502_add_machine_test(rom FIRMWARE TIMEOUT 900 MACHINE pocket)
+    rp6502_add_machine_test(rom FIRMWARE TIMEOUT 900 MACHINE pocket JOBS 1)
 endif()
 
 if(TARGET rp6502-emu)

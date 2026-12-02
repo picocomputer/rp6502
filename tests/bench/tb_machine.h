@@ -64,6 +64,7 @@ template <typename Dut> static void tb_reset(Dut *dut)
 #ifdef SW_BIN
 #include "tb_host.h"
 #include "tb_quiet.h"
+#include "tb_rom.h"
 #include "tb_stage.h"
 
 template <typename Dut>
@@ -87,6 +88,25 @@ static bool tb_run(Dut *dut, const std::vector<uint8_t> &rom,
     });
 }
 
+/* rom loaded into the running machine as the host loads one: its size in
+ * the staging length, which the firmware takes as a request to start it,
+ * and then run until the machine is quiet. rom stays the staging store's
+ * until the next load. */
+template <typename Dut, typename Each>
+static bool tb_load_each(Dut *dut, const std::vector<uint8_t> &rom,
+                         std::string *console, Each each)
+{
+    dut->rootp->wiring__DOT__soc__DOT__mmio_rom_len = (uint32_t)rom.size();
+    return tb_run(dut, rom, console, each);
+}
+
+template <typename Dut>
+static bool tb_load(Dut *dut, const std::vector<uint8_t> &rom,
+                    std::string *console = nullptr)
+{
+    return tb_load_each(dut, rom, console, [] {});
+}
+
 template <typename Dut, typename Each>
 static bool tb_boot_each(Dut *dut, const std::vector<uint8_t> &rom,
                          std::string *console, Each each)
@@ -94,8 +114,7 @@ static bool tb_boot_each(Dut *dut, const std::vector<uint8_t> &rom,
     if (!tb_firmware(SW_BIN))
         return false;
     tb_reset(dut);
-    dut->rootp->wiring__DOT__soc__DOT__mmio_rom_len = (uint32_t)rom.size();
-    return tb_run(dut, rom, console, each);
+    return tb_load_each(dut, rom, console, each);
 }
 
 template <typename Dut>
@@ -103,6 +122,16 @@ static bool tb_boot(Dut *dut, const std::vector<uint8_t> &rom,
                     std::string *console = nullptr)
 {
     return tb_boot_each(dut, rom, console, [] {});
+}
+
+/* The machine a forked case starts from (tb_fork.h): the firmware booted
+ * with a program that stops at once, so each case loads its own ROM into
+ * it with tb_load. */
+template <typename Dut> static bool tb_boot_idle(Dut *dut)
+{
+    static const uint8_t stp = 0xDB;
+    static const std::vector<uint8_t> rom = tb_rom_image(0x0200, &stp, 1);
+    return tb_boot(dut, rom);
 }
 
 /* A frame is watched on the same clock as the boot, the host and the

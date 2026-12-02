@@ -7,9 +7,9 @@
 #include "Vwiring.h"
 #include "Vwiring___024root.h"
 
+#include "tb_fork.h"
 #include "tb_machine.h"
 #include "tb_rom.h"
-#include "utest.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -68,14 +68,12 @@ static void run_frame()
         aud_clock();
 }
 
+/* path loaded into the running machine, its counts from nothing. */
 static bool load_rom(const char *path)
 {
     rom.clear();
     if (!tb_rom_read(path, rom))
         return false;
-    if (!tb_firmware(SW_BIN))
-        return false;
-    tb_reset(dut);
     dut->rootp->wiring__DOT__soc__DOT__mmio_rom_len = (uint32_t)rom.size();
     g_valids = g_energy = 0;
     g_peak = 0;
@@ -228,9 +226,7 @@ enum
 
 /* The fabric takes each open's step and format, and each close comes only
  * once the buffer has played. The exit with half a second waiting takes it
- * along: the 6502 is in reset within two frames, and silent after. The
- * counts case leaves PCM open, so the first open is seen only if aud_init
- * closed it. */
+ * along: the 6502 is in reset within two frames, and silent after. */
 UTEST(aud, pcm_keeps_the_rules)
 {
     ASSERT_TRUE(load_rom(AUD_ROM_PCM_RULES));
@@ -379,16 +375,12 @@ UTEST(aud, pcm_writes_land_in_order)
     ASSERT_EQ(bad, 0);
 }
 
-UTEST_STATE();
-
-int main(int argc, const char *const argv[])
+/* The firmware up with a program that has stopped, which each case's ROM
+ * replaces as the host loads one. */
+static bool boot()
 {
-    Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vwiring;
-    dut->clk_sys = 0;
-    dut->rst_n = 0;
-    dut->eval();
-    int rc = utest_main(argc, argv);
-    tb_free(dut);
-    return rc;
+    return tb_boot_idle(dut);
 }
+
+TB_FORK_MAIN(boot)
