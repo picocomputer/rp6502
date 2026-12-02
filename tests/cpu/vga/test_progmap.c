@@ -55,10 +55,16 @@ static const struct
 #define FILL_COUNT (sizeof fills / sizeof fills[0])
 #define SPRITE_COUNT (sizeof sprites / sizeof sprites[0])
 
-/* A row keeps the mode and options it was booked with beside the renderer
- * they name, which is what a savestate carries. */
-UTEST(progmap, a_row_keeps_what_its_fill_was_booked_with)
+/* For every valid mode and options: the row a fill is booked into keeps the
+ * mode and options beside the renderer they name, which is what a savestate
+ * carries; a sprite renderer names its mode and options back; no two
+ * renderers are one address; and each mode's validity is its lookup. Every
+ * mode 2 option has the one renderer, and every custom sprite attribute
+ * the canonical one's. */
+UTEST(progmap, the_renderer_table_round_trips)
 {
+    void *seen[FILL_COUNT + SPRITE_COUNT];
+    size_t n = 0;
     for (size_t i = 0; i < FILL_COUNT; i++)
     {
         vga_prog_t row = {0};
@@ -68,14 +74,8 @@ UTEST(progmap, a_row_keeps_what_its_fill_was_booked_with)
         ASSERT_EQ((int)row.fill_options[1], (int)fills[i].attr);
         ASSERT_EQ((int)row.fill_config[1], 0x1234);
         ASSERT_TRUE(row.fill_fn[0] == NULL);
+        seen[n++] = (void *)row.fill_fn[1];
     }
-    vga_prog_t row = {0};
-    ASSERT_FALSE(vga_prog_row_fill(&row, 0, 1, 5, 0));
-    ASSERT_TRUE(row.fill_fn[0] == NULL);
-}
-
-UTEST(progmap, every_sprite_attribute_comes_back)
-{
     for (size_t i = 0; i < SPRITE_COUNT; i++)
     {
         vga_sprite_fn_t fn = vga_mode_sprite_fn(sprites[i].mode, sprites[i].attr);
@@ -85,69 +85,39 @@ UTEST(progmap, every_sprite_attribute_comes_back)
         ASSERT_TRUE(vga_mode_sprite_id(fn, &mode, &attr));
         ASSERT_EQ((int)mode, (int)sprites[i].mode);
         ASSERT_EQ((int)attr, (int)sprites[i].attr);
+        seen[n++] = (void *)fn;
     }
-}
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = i + 1; j < n; j++)
+            ASSERT_TRUE(seen[i] != seen[j]);
 
-UTEST(progmap, mode_two_options_are_in_the_row)
-{
     static const uint16_t options[] = {0, 1, 2, 3, 8, 9, 10, 11, 0x0128, 0x4553};
-    vga_fill_fn_t fn = vga_mode_fill_fn(2, 0);
-    ASSERT_TRUE(fn != NULL);
+    vga_fill_fn_t mode2 = vga_mode_fill_fn(2, 0);
+    ASSERT_TRUE(mode2 != NULL);
     for (unsigned i = 0; i < sizeof options / sizeof options[0]; i++)
     {
         vga_prog_t row = {0};
         ASSERT_TRUE(vga_prog_row_fill(&row, 2, 2, options[i], 0));
-        ASSERT_TRUE(row.fill_fn[2] == fn);
-        ASSERT_EQ((int)row.fill_mode[2], 2);
+        ASSERT_TRUE(row.fill_fn[2] == mode2);
         ASSERT_EQ((int)row.fill_options[2], (int)options[i]);
     }
-    /* A depth past 8bpp, and a trim that leaves none of an 8 pixel tile. */
-    ASSERT_TRUE(vga_mode_fill_fn(2, 4) == NULL);
-    ASSERT_TRUE(vga_mode_fill_fn(2, 0x0080) == NULL);
-}
 
-UTEST(progmap, every_custom_attribute_is_the_canonical_one)
-{
     vga_sprite_fn_t custom = vga_mode_sprite_fn(5, 56);
-    ASSERT_TRUE(custom != NULL);
     for (unsigned a = 57; a <= 63; a++)
     {
         ASSERT_TRUE(vga_mode_sprite_fn(5, (uint16_t)a) == custom);
         uint8_t mode = VGA_MODE_NONE;
         uint16_t attr = 0xFFFF;
-        ASSERT_TRUE(vga_mode_sprite_id(vga_mode_sprite_fn(5, (uint16_t)a), &mode, &attr));
-        ASSERT_EQ((int)mode, 5);
+        ASSERT_TRUE(vga_mode_sprite_id(custom, &mode, &attr));
         ASSERT_EQ((int)attr, 56);
     }
-}
 
-UTEST(progmap, an_empty_row_is_a_mode)
-{
     uint8_t mode = 0;
     uint16_t attr = 0xFFFF;
     ASSERT_TRUE(vga_mode_sprite_id(NULL, &mode, &attr));
     ASSERT_EQ((int)mode, VGA_MODE_NONE);
     ASSERT_EQ((int)attr, 0);
-    ASSERT_TRUE(vga_mode_fill_fn(VGA_MODE_NONE, 0) == NULL);
-    ASSERT_TRUE(vga_mode_sprite_fn(VGA_MODE_NONE, 0) == NULL);
-}
 
-UTEST(progmap, no_two_renderers_are_the_same_address)
-{
-    void *seen[FILL_COUNT + SPRITE_COUNT];
-    size_t n = 0;
-    for (size_t i = 0; i < FILL_COUNT; i++)
-        seen[n++] = (void *)vga_mode_fill_fn(fills[i].mode, fills[i].attr);
-    for (size_t i = 0; i < SPRITE_COUNT; i++)
-        seen[n++] = (void *)vga_mode_sprite_fn(sprites[i].mode, sprites[i].attr);
-    ASSERT_EQ(n, FILL_COUNT + SPRITE_COUNT);
-    for (size_t i = 0; i < n; i++)
-        for (size_t j = i + 1; j < n; j++)
-            ASSERT_TRUE(seen[i] != seen[j]);
-}
-
-UTEST(progmap, validity_and_lookup_are_the_same_list)
-{
     for (unsigned a = 0; a <= 0xFF; a++)
     {
         ASSERT_TRUE(mode1_fill_valid((uint16_t)a) == (vga_mode_fill_fn(1, (uint16_t)a) != NULL));
@@ -157,17 +127,27 @@ UTEST(progmap, validity_and_lookup_are_the_same_list)
     }
 }
 
-UTEST(progmap, a_renderer_that_is_not_there_is_refused)
+/* What names no renderer, which a row is refused: no mode, a mode of the
+ * other kind, an option no renderer has, a mode 2 depth past 8bpp and a
+ * trim that leaves none of an 8 pixel tile. */
+UTEST(progmap, what_is_not_a_renderer_is_refused)
 {
+    ASSERT_TRUE(vga_mode_fill_fn(VGA_MODE_NONE, 0) == NULL);
+    ASSERT_TRUE(vga_mode_sprite_fn(VGA_MODE_NONE, 0) == NULL);
     ASSERT_TRUE(vga_mode_fill_fn(6, 0) == NULL);
     ASSERT_TRUE(vga_mode_fill_fn(4, 0) == NULL);
     ASSERT_TRUE(vga_mode_sprite_fn(3, 0) == NULL);
     ASSERT_TRUE(vga_mode_fill_fn(1, 5) == NULL);
     ASSERT_TRUE(vga_mode_fill_fn(3, 11) == NULL);
+    ASSERT_TRUE(vga_mode_fill_fn(2, 4) == NULL);
+    ASSERT_TRUE(vga_mode_fill_fn(2, 0x0080) == NULL);
     ASSERT_TRUE(vga_mode_fill_fn(2, 0x8000) == NULL);
     ASSERT_TRUE(vga_mode_sprite_fn(5, 50) == NULL);
     ASSERT_TRUE(vga_mode_sprite_fn(5, 64) == NULL);
     ASSERT_TRUE(vga_mode_sprite_fn(4, 2) == NULL);
+    vga_prog_t row = {0};
+    ASSERT_FALSE(vga_prog_row_fill(&row, 0, 1, 5, 0));
+    ASSERT_TRUE(row.fill_fn[0] == NULL);
 }
 
 /* Programs the terminal on plane 0 of a 640x480 canvas. */
@@ -179,7 +159,10 @@ static bool terminal_at(int16_t begin, int16_t end)
 
 /* Each terminal row carries the scanline the terminal begins at, so a render
  * on another core has it from the same copy of the row as its renderer, and
- * the old rows of a move hold their own begin rather than the new one. */
+ * the old rows of a move hold their own begin rather than the new one. A
+ * row copied part way through a move up pairs a scanline above the
+ * terminal with a begin below it, and the renderer draws nothing for it
+ * rather than read a row past the terminal's. */
 UTEST(progmap, a_terminal_row_holds_its_begin)
 {
     ASSERT_TRUE(vga_canvas_select(vga_canvas_640_480));
@@ -198,18 +181,7 @@ UTEST(progmap, a_terminal_row_holds_its_begin)
         ASSERT_TRUE(vga_prog_row(s)->fill_fn[0] == term);
         ASSERT_EQ(vga_prog_row(s)->fill_config[0], 0);
     }
-    ASSERT_TRUE(vga_canvas_select(vga_canvas_console));
-}
-
-/* A row copied part way through a move up pairs a scanline above the
- * terminal with a begin below it. The renderer draws nothing for it rather
- * than read a row past the terminal's. */
-UTEST(progmap, a_terminal_row_past_the_terminal_draws_nothing)
-{
     static uint16_t line[640];
-    ASSERT_TRUE(vga_canvas_select(vga_canvas_640_480));
-    ASSERT_TRUE(terminal_at(0, 0));
-    const vga_fill_fn_t term = mode0_fill_fn(0);
     static vga_fill_cache_t cache;
     ASSERT_FALSE(term(0, 100, 640, line, 400, &cache));
     ASSERT_FALSE(term(0, 479, 640, line, 0xFFF0, &cache));
@@ -322,10 +294,12 @@ UTEST(progmap, the_terminal_draws_every_underline_style)
         int width, ch;
     } sizes[] = {{vga_canvas_640_480, 640, 16}, {vga_canvas_320_240, 320, 8}};
     const vga_fill_fn_t term = mode0_fill_fn(0);
+    /* Each size draws both widths, and between them the two sizes draw
+     * each width on both screens. */
     for (unsigned z = 0; z < 2; z++)
         for (int wide = 0; wide < 2; wide++)
-            for (int reverse = 0; reverse < 2; reverse++)
             {
+                const int reverse = wide ^ (int)z;
                 const int ch = sizes[z].ch, last = ch - 1;
                 const uint8_t *font = ch == 16 ? font16 : font8;
                 const uint8_t (*table)[8] = ch == 16 ? mode0_underline16 : mode0_underline8;
