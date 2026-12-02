@@ -11,18 +11,17 @@
 #
 #         481  pocket_word   hold, the pads', the host's words' and the
 #                            RTC's levels, into copy
-#         152  pocket_file   the command parameters, which are
+#         127  pocket_file   the command parameters, which are
 #                            pocket_file_id, _slotoffset, _bridgeaddr and
 #                            _length; r_op; result_q, err_q, tmo_q and
 #                            wrote_q
 #          58  pocket_sst    ask; word, save_err and load_err
-#          32  pocket_bridge slot_size
 #
 #       Each is read in the receiving clock domain only after its toggle
 #       has passed through a synchronizer: pocket_word's req, settle_t,
 #       go_t, ret_t, ask_t, got_t, save_ans_t or load_ans_t, and
 #       pocket.sdc bounds each path to one clk_74a period.
-D101 723
+D101 666
 #
 # D102  Each finding is a multi-bit crossing that is synchronized but
 #       may land misaligned:
