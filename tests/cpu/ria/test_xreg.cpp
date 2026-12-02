@@ -6,22 +6,16 @@
 
 #include "mut.h"
 #include "utest.h"
-#include "xreg_prog.h"
+#include "xreg_console.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <vector>
 
 UTEST(xreg, dispatch_and_attributes)
 {
-    std::vector<uint8_t> rom;
-    xreg_rom(rom);
-    const char *path = TEST_SCRATCH "/test_xreg.rp6502";
-    ASSERT_TRUE(tb_rom_write(path, rom));
-
     mut_console_start();
-    ASSERT_TRUE(mut_boot(path));
+    ASSERT_TRUE(mut_boot(XREG_ROM));
 
     size_t len;
     const char *out = mut_console(&len);

@@ -5,8 +5,8 @@
  */
 
 #include "retro_fe.h"
-#include "tb_asm.h"
 #include "tb_rom.h"
+#include "tb_sym.h"
 #include "utest.h"
 
 #include <cstring>
@@ -173,53 +173,30 @@ UTEST(load, reset_settles_where_a_fresh_load_does)
     fe.unload_game();
 }
 
-/* Copies the argv block, an offset table and then argv[0], to XRAM $0100. */
-static std::vector<uint8_t> argv_rom()
+/* A ROM of load.py. */
+static std::vector<uint8_t> load_rom(const char *path)
 {
-    tb_asm a;
-    a.call(0x08); /* ARGV */
-    a.store(TB_RW0_ADDR, 0x00);
-    a.store(TB_RW0_ADDR + 1, 0x01);
-    a.ldx(0);
-    uint16_t top = a.here();
-    a.lda_abs(TB_XSTACK);
-    a.sta(TB_RW0_DATA);
-    a.inx();
-    a.raw({0xD0, (uint8_t)(top - (a.here() + 2))}); /* bne top */
-    a.stp();
-    return tb_rom_image(TB_ORG, a.b);
+    std::vector<uint8_t> rom;
+    tb_rom_read(path, rom);
+    return rom;
 }
 
+/* Where load.py's ROMs leave what they found in XRAM. */
+static const uint16_t XRAM_OUT = (uint16_t)tb_sym(LOAD_ARGV_ROM, "XRAM_OUT");
+
+/* load_argv copies the argv block, an offset table and then argv[0], to
+ * XRAM_OUT. */
 static std::string argv0_in_xram()
 {
     const uint8_t *xram = (const uint8_t *)fe.get_memory_data(RETRO_MEMORY_VIDEO_RAM);
     if (!xram)
         return "";
-    const uint8_t *argv = xram + 0x0100;
+    const uint8_t *argv = xram + XRAM_OUT;
     unsigned at = argv[0] | (argv[1] << 8);
     if (at >= 0x100)
         return "";
     const char *argv0 = (const char *)argv + at;
     return std::string(argv0, strnlen(argv0, 0x100 - at));
-}
-
-/* Writes "ok" to SAVE:fe.sav. */
-static std::vector<uint8_t> save_rom()
-{
-    tb_asm a;
-    a.push_str("SAVE:fe.sav");
-    a.call_a(0x14, 0x02 | 0x10 | 0x20); /* OPEN, O_WRONLY | O_CREAT | O_TRUNC */
-    a.sta(0x0200);
-    a.push('k');
-    a.push('o');
-    a.lda_abs(0x0200);
-    a.sta(TB_API_A);
-    a.call(0x18); /* WRITE_XSTACK */
-    a.lda_abs(0x0200);
-    a.sta(TB_API_A);
-    a.call(0x15); /* CLOSE */
-    a.stp();
-    return tb_rom_image(TB_ORG, a.b);
 }
 
 /* NULL stands for a frontend with no save folder. */
@@ -241,7 +218,7 @@ static std::string file_text(const std::filesystem::path &p)
  * drive. */
 UTEST(load, argv0_is_the_content_on_no_drive)
 {
-    const char *path = write_rom("argv0.rp6502", argv_rom());
+    const char *path = write_rom("argv0.rp6502", load_rom(LOAD_ARGV_ROM));
     ASSERT_TRUE(path != NULL);
     ASSERT_TRUE(fe_load(path));
     fe_run(10);
@@ -270,7 +247,7 @@ static bool write_host(const std::filesystem::path &p, const std::vector<uint8_t
 UTEST(load, a_path_the_code_page_cannot_hold_boots_on_no_drive)
 {
     std::filesystem::path rom = unnamed_dir() / "argv1.rp6502";
-    ASSERT_TRUE(write_host(rom, argv_rom()));
+    ASSERT_TRUE(write_host(rom, load_rom(LOAD_ARGV_ROM)));
     ASSERT_TRUE(fe_load(rom.u8string().c_str()));
     fe_run(10);
     std::string got = argv0_in_xram();
@@ -289,7 +266,7 @@ UTEST(load, a_path_too_long_to_name_boots_on_no_drive)
         dir /= std::string(40, 'd');
     std::filesystem::create_directories(dir);
     std::filesystem::path rom = dir / "argv2.rp6502";
-    ASSERT_TRUE(write_host(rom, argv_rom()));
+    ASSERT_TRUE(write_host(rom, load_rom(LOAD_ARGV_ROM)));
     ASSERT_TRUE(fe_load(rom.c_str()));
     fe_run(10);
     std::string got = argv0_in_xram();
@@ -298,21 +275,6 @@ UTEST(load, a_path_too_long_to_name_boots_on_no_drive)
 }
 #endif
 
-/* Writes 0xEE to XRAM $0100, then EXECs argv0, then writes 0x77 to $0101,
- * which only a refused EXEC returns to. */
-static std::vector<uint8_t> exec_rom(const char *argv0)
-{
-    tb_asm a;
-    a.poke(0x0100, 0xEE);
-    a.push_str(argv0);
-    a.pushw(0); /* the zero pair that ends the offset table */
-    a.pushw(4); /* the offset of argv[0] */
-    a.call(0x09); /* EXEC */
-    a.poke(0x0101, 0x77);
-    a.stp();
-    return tb_rom_image(TB_ORG, a.b);
-}
-
 static uint8_t xram_at(uint16_t addr)
 {
     const uint8_t *xram = (const uint8_t *)fe.get_memory_data(RETRO_MEMORY_VIDEO_RAM);
@@ -320,42 +282,24 @@ static uint8_t xram_at(uint16_t addr)
 }
 
 /* A game player plays the one program it loaded, so EXEC fails and the
- * program goes on, whatever it names. A file that is not a program does not
+ * program goes on, though the program load_exec names (load.py's
+ * EXEC_TARGET) is right beside it. A file that is not a program does not
  * load. */
 UTEST(load, exec_is_refused)
 {
-    const char *path = write_rom("exec_target.rp6502", argv_rom());
-    ASSERT_TRUE(path != NULL);
-    const std::string target = path; /* write_rom reuses its buffer */
-    const char *launcher = write_rom("exec_path.rp6502", exec_rom(target.c_str()));
+    ASSERT_TRUE(write_rom("exec_target.rp6502", load_rom(LOAD_ARGV_ROM)) != NULL);
+    const char *launcher = write_rom("exec_path.rp6502", load_rom(LOAD_EXEC_ROM));
     ASSERT_TRUE(launcher != NULL);
     ASSERT_TRUE(fe_load(launcher));
     fe_run(30);
-    ASSERT_EQ(xram_at(0x0100), (uint8_t)0xEE);
-    ASSERT_EQ(xram_at(0x0101), (uint8_t)0x77);
+    ASSERT_EQ(xram_at(XRAM_OUT), (uint8_t)0xEE);
+    ASSERT_EQ(xram_at(XRAM_OUT + 1), (uint8_t)0x77);
     fe.unload_game();
 
     std::filesystem::path gone = unnamed_dir() / "gone.rp6502";
     const char junk[] = "this is not a program\n";
     ASSERT_TRUE(write_host(gone, std::vector<uint8_t>(junk, junk + strlen(junk))));
     ASSERT_FALSE(fe_load(gone.u8string().c_str()));
-}
-
-/* Makes the folder SAVE:sub and moves into it, with each result at XRAM
- * $0100 and $0101: 0 for a call that worked. */
-static std::vector<uint8_t> chdir_rom()
-{
-    tb_asm a;
-    a.store(TB_RW0_ADDR, 0x00);
-    a.store(TB_RW0_ADDR + 1, 0x01);
-    a.push_str("SAVE:sub");
-    a.call(0x28); /* MKDIR */
-    a.sta(TB_RW0_DATA);
-    a.push_str("SAVE:sub");
-    a.call(0x29); /* CHDIR */
-    a.sta(TB_RW0_DATA);
-    a.stp();
-    return tb_rom_image(TB_ORG, a.b);
 }
 
 /* A program's CHDIR moves SAVE:'s folder, which is the volume's own, and
@@ -368,7 +312,7 @@ UTEST(load, a_chdir_leaves_the_frontends_working_directory_alone)
     std::filesystem::path away = std::filesystem::path(TEST_SCRATCH) / "away";
     std::filesystem::remove_all(saves);
     std::filesystem::create_directories(away);
-    const char *path = write_rom("cwd.rp6502", chdir_rom());
+    const char *path = write_rom("cwd.rp6502", load_rom(LOAD_CHDIR_ROM));
     ASSERT_TRUE(path != NULL);
     std::filesystem::current_path(away);
     std::filesystem::path here = std::filesystem::current_path();
@@ -376,8 +320,8 @@ UTEST(load, a_chdir_leaves_the_frontends_working_directory_alone)
     fe_save_dir(saves.string().c_str());
     ASSERT_TRUE(fe_load(path));
     fe_run(10);
-    ASSERT_EQ(xram_at(0x0100), (uint8_t)0);
-    ASSERT_EQ(xram_at(0x0101), (uint8_t)0);
+    ASSERT_EQ(xram_at(XRAM_OUT), (uint8_t)0);
+    ASSERT_EQ(xram_at(XRAM_OUT + 1), (uint8_t)0);
     ASSERT_TRUE(std::filesystem::current_path() == here);
     fe.reset();
     fe_run(10);
@@ -405,7 +349,7 @@ UTEST(load, a_save_goes_to_the_frontend_save_folder_named_for_the_content)
     fe.unload_game();
     ASSERT_FALSE(std::filesystem::exists(saves));
 
-    const char *saver = write_rom("saver.rp6502", save_rom());
+    const char *saver = write_rom("saver.rp6502", load_rom(LOAD_SAVE_ROM));
     ASSERT_TRUE(saver != NULL);
     ASSERT_TRUE(fe_load(saver));
     fe_run(10);
@@ -448,7 +392,7 @@ UTEST(load, with_no_frontend_save_folder_a_save_goes_beside_the_content)
     std::filesystem::path here = std::filesystem::path(TEST_SCRATCH) / "cwd_not_save";
     std::filesystem::remove_all(here);
     std::filesystem::create_directories(here);
-    const char *saver = write_rom("beside.rp6502", save_rom());
+    const char *saver = write_rom("beside.rp6502", load_rom(LOAD_SAVE_ROM));
     ASSERT_TRUE(saver != NULL);
     std::filesystem::path sav = std::filesystem::path(saver).parent_path() / "beside.sav";
     std::filesystem::remove(sav);

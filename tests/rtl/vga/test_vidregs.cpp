@@ -18,7 +18,6 @@ extern "C"
 #include "core/term/font.h"
 }
 #include "host/host.h"
-#include "tb_asm.h"
 #include "tb_fork.h"
 #include "tb_machine.h"
 #include "tb_rom.h"
@@ -176,33 +175,6 @@ UTEST(blink, off_phase_blanks_the_glyph)
     ASSERT_TRUE(changed);
 }
 
-/* Code page cp asked for with the code page call, whose answer is the page
- * in force; then, through the attribute, each of sets, and the page read
- * back. Every answer is printed. */
-static std::vector<uint8_t> rom_code_pages(const std::vector<uint16_t> &calls,
-                                           const std::vector<uint16_t> &sets)
-{
-    const uint8_t ATTR_CODE_PAGE = 0x02;
-    tb_asm a;
-    for (uint16_t cp : calls)
-    {
-        a.store(TB_API_A, (uint8_t)cp);
-        a.store(TB_API_X, (uint8_t)(cp >> 8));
-        a.call(0x03);
-        a.put_ax();
-    }
-    for (uint16_t cp : sets)
-    {
-        a.pushl(cp);
-        a.call_a(0x0B, ATTR_CODE_PAGE);
-        a.put_ax();
-    }
-    a.call_a(0x0A, ATTR_CODE_PAGE);
-    a.put_ax();
-    a.stp();
-    return tb_rom_image(TB_ORG, a.b);
-}
-
 template <typename Face>
 static uint8_t face_byte(Face &face, size_t at)
 {
@@ -226,11 +198,18 @@ static void store_holds(int *utest_result, uint16_t cp)
         ASSERT_EQ(face_byte(r->wiring__DOT__vga__DOT__font__DOT__f8, i), font8[i]);
 }
 
+/* A ROM of codepage.py, loaded, and what it printed. */
+static bool code_pages(const char *rom_path, std::string *out)
+{
+    std::vector<uint8_t> rom;
+    return tb_rom_read(rom_path, rom) && tb_load(dut, rom, out);
+}
+
 /* The boot image is code page 437, and the attribute reads it back. */
 UTEST(fontstore, boot_image_matches_font_init)
 {
     std::string out;
-    ASSERT_TRUE(tb_load(dut, rom_code_pages({}, {}), &out));
+    ASSERT_TRUE(code_pages(CODEPAGE_BOOT_ROM, &out));
     ASSERT_EQ(out.size(), (size_t)2);
     ASSERT_EQ(reported(out, 0), (uint16_t)437);
     store_holds(utest_result, 437);
@@ -242,7 +221,7 @@ UTEST(fontstore, boot_image_matches_font_init)
 UTEST(fontstore, a_code_page_set_stays_through_unknown_ones)
 {
     std::string out;
-    ASSERT_TRUE(tb_load(dut, rom_code_pages({866, 999}, {866, 1252}), &out));
+    ASSERT_TRUE(code_pages(CODEPAGE_KEPT_ROM, &out));
     ASSERT_EQ(out.size(), (size_t)10);
     ASSERT_EQ(reported(out, 0), (uint16_t)866);
     ASSERT_EQ(reported(out, 2), (uint16_t)866);

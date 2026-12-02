@@ -9,7 +9,8 @@
 
 #include "tb_fork.h"
 #include "tb_machine.h"
-#include "xreg_prog.h"
+#include "tb_rom.h"
+#include "xreg_console.h"
 
 #include <cstring>
 #include <string>
@@ -20,7 +21,7 @@ static Vwiring *dut;
 UTEST(xregs, the_program_reaches_the_devices)
 {
     std::vector<uint8_t> rom;
-    xreg_rom(rom);
+    ASSERT_TRUE(tb_rom_read(XREG_ROM, rom));
 
     int strikes = 0;
     bool bel_gate_prev = false;

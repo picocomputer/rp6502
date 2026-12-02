@@ -43,10 +43,14 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
 
     rp6502_add_test(xreg LIBS mut_emu
         SOURCES test_xreg.cpp
+        DEFS XREG_ROM="${XREG_ROM}"
+        DEPENDS xreg_roms
         TIMEOUT 60)
 
     rp6502_add_test(exitop LIBS mut_emu
         SOURCES test_exitop.cpp
+        DEFS EXITOP_ROM="${EXITOP_ROM}"
+        DEPENDS xreg_roms
         TIMEOUT 60)
 endif()
 

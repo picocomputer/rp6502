@@ -146,8 +146,10 @@ if(RP6502_SOFT_CPU)
             FILE_ROM="${FILE_ROM}" AUD_SST_ROM="${AUD_SST_ROM}"
             SLEEPCP_ROM="${SLEEPCP_ROM}"
             WAKECLK_ROM="${WAKECLK_ROM}"
+            CANVAS4_ROM="${CANVAS4_ROM}" CANVAS6_ROM="${CANVAS6_ROM}"
+            INPUTMAP_ROM="${INPUTMAP_ROM}" TWICE_ROM="${TWICE_ROM}"
         DEPENDS rp6502_test_corpus storage_roms argv_roms file_roms aud_roms
-            sleepfile_roms wakeclk_roms
+            sleepfile_roms wakeclk_roms canvas_roms inputmap_roms twice_roms
         TIMEOUT 1500)
 endif()
 

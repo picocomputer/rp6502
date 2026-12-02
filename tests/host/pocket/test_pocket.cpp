@@ -14,10 +14,9 @@
 #include "host/host.h"
 #include "pocket_version.h"
 
-#include "tb_asm.h"
 #include "tb_fork.h"
 #include "tb_pocket.h"
-#include "tb_rom.h"
+#include "tb_sym.h"
 
 #include <cstdio>
 #include <cstring>
@@ -124,21 +123,12 @@ static bool boot_once()
     return run_until_quiet();
 }
 
-/* A program that sets the canvas and stops. */
-static std::vector<uint8_t> canvas_rom(uint16_t canvas)
-{
-    tb_asm p;
-    p.xreg(1, 0, 0, canvas);
-    p.stp();
-    return tb_rom_image(TB_ORG, p.b);
-}
-
-/* The canvas a program sets reaches pocket_video, which hands the scaler
- * a frame of that canvas's size and its slot. */
-static void canvas_reaches_the_scaler(int *utest_result, uint16_t canvas,
+/* The canvas canvas.py's ROM rom sets reaches pocket_video, which hands
+ * the scaler a frame of that canvas's size and its slot. */
+static void canvas_reaches_the_scaler(int *utest_result, const char *rom,
                                       int w, int h)
 {
-    hot_load(canvas_rom(canvas));
+    hot_load(read_file(rom));
     ASSERT_TRUE(run_until_quiet());
     static uint32_t fb[640 * 480];
     int slot = -1;
@@ -179,8 +169,8 @@ UTEST(pocket, canvas1_320x240)
     }
     ASSERT_GT(lrck_flips, 50);
 
-    canvas_reaches_the_scaler(utest_result, 4, 640, 360);
-    canvas_reaches_the_scaler(utest_result, 6, 640, 400);
+    canvas_reaches_the_scaler(utest_result, CANVAS4_ROM, 640, 360);
+    canvas_reaches_the_scaler(utest_result, CANVAS6_ROM, 640, 400);
 }
 
 /* A reload from the Core Settings menu with no reset: the firmware puts
@@ -317,17 +307,6 @@ UTEST(pocket, a_firmware_of_another_register_layout_stops)
     ASSERT_FALSE(lit);
 }
 
-/* A program that maps the gamepads into XRAM at at and stops. */
-static std::vector<uint8_t> gamepad_mapper(uint16_t at)
-{
-    tb_asm p;
-    /* For xreg device 0, channel 0, index 2 the word is the XRAM
-     * address of the gamepad block, which holds four 10-byte records. */
-    p.xreg(0, 0, 2, at);
-    p.stp();
-    return tb_rom_image(TB_ORG, p.b);
-}
-
 static uint8_t xram_at(uint16_t a)
 {
     size_t w = a >> 2;
@@ -356,12 +335,12 @@ static void run_frames(int n)
 
 UTEST(pocket, the_gamepad_the_dock_holds_reaches_xram)
 {
-    static const uint16_t AT = 0xFF00;
+    const uint16_t AT = (uint16_t)tb_sym(INPUTMAP_ROM, "AT_PADS");
     /* Bits 31:28 of a controller's key word are its type, and apf.c
      * mounts type 2 as a gamepad. */
     static const uint32_t TYPE_PAD = 2u << 28;
 
-    hot_load(gamepad_mapper(AT));
+    hot_load(read_file(INPUTMAP_ROM));
     ASSERT_TRUE(run_until_quiet());
     ASSERT_EQ((uint32_t)xram_at(AT), 0u);
 

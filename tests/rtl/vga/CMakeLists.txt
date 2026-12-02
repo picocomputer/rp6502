@@ -16,7 +16,9 @@ rp6502_add_module_test(pixtail MACHINE mister
 rp6502_add_machine_test(vidregs FIRMWARE MACHINE pocket JOBS 2
     SOURCES test_vidregs.cpp
     DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
-    DEPENDS rp6502_test_corpus
+        CODEPAGE_BOOT_ROM="${CODEPAGE_BOOT_ROM}"
+        CODEPAGE_KEPT_ROM="${CODEPAGE_KEPT_ROM}"
+    DEPENDS rp6502_test_corpus codepage_roms
     TIMEOUT 360)
 if(TARGET test_vidregs)
     target_link_libraries(test_vidregs PRIVATE emu_core_test)

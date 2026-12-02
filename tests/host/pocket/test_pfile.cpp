@@ -8,9 +8,7 @@
  * tb_pocket.h serves.
  */
 
-#include "tb_asm.h"
 #include "tb_pocket.h"
-#include "tb_rom.h"
 #include "utest.h"
 
 #include <cstdio>
@@ -100,74 +98,16 @@ UTEST(pfile, the_get_file_names_the_program)
     ASSERT_EQ(tb.getfile_wrote, tb.getfile_seen);
 }
 
-#define PFILE_FD 0x0200
-
-static void pfile_fd_call(tb_asm &p, uint8_t op)
-{
-    p.lda_abs(PFILE_FD);
-    p.sta(TB_API_A);
-    p.call(op);
-}
-
-/* The ROM writes old! at the start of a file and new! at TWICE_AT, then
- * reads four bytes at the start, four at TWICE_AT, and the first four
+/* twice.py's ROM writes old! at the start of a file and new! further on,
+ * then reads four bytes at the start, four further on, and the first four
  * again. Every read of a sector has the host fill the .sav's window from
  * its start, so the three reads are of the same four bytes of the SDRAM
- * with a host write between them. */
-#define TWICE_AT 0x2000u
-
-static std::vector<uint8_t> twice_rom(void)
-{
-    tb_asm p;
-    p.push_str("twice.dat");
-    p.store(TB_API_A, 0x02 | 0x10 | 0x20); /* O_WRONLY | O_CREAT | O_TRUNC */
-    p.call(0x14);                           /* OP_OPEN */
-    p.sta(PFILE_FD);
-    for (const char *c = "!dlo"; *c; c++)
-        p.push((uint8_t)*c);
-    pfile_fd_call(p, 0x18); /* OP_WRITE_XSTACK */
-    p.pushl(TWICE_AT);
-    p.push(2);              /* SEEK_SET in cc65's numbering */
-    pfile_fd_call(p, 0x1A); /* OP_LSEEK */
-    for (const char *c = "!wen"; *c; c++)
-        p.push((uint8_t)*c);
-    pfile_fd_call(p, 0x18); /* OP_WRITE_XSTACK */
-    pfile_fd_call(p, 0x15); /* OP_CLOSE */
-    p.push_str("twice.dat");
-    p.store(TB_API_A, 0x01); /* O_RDONLY */
-    p.call(0x14);            /* OP_OPEN */
-    p.sta(PFILE_FD);
-    for (int pass = 0; pass < 3; pass++)
-    {
-        if (pass)
-        {
-            p.pushl(pass == 1 ? TWICE_AT : 0);
-            p.push(2);              /* SEEK_SET in cc65's numbering */
-            pfile_fd_call(p, 0x1A); /* OP_LSEEK */
-        }
-        p.pushw(4);
-        pfile_fd_call(p, 0x16); /* OP_READ_XSTACK */
-        for (int i = 0; i < 4; i++)
-        {
-            p.lda_abs(TB_XSTACK);
-            p.putc_a();
-        }
-    }
-    for (const char *c = "\r\n"; *c; c++)
-    {
-        p.lda((uint8_t)*c);
-        p.putc_a();
-    }
-    p.stp();
-    return tb_rom_image(TB_ORG, p.b);
-}
-
-/* The look-ahead holds the line of the first read when the host writes
- * the window again. The write throws the line away, so the second read
- * is of the bytes the host just wrote. */
+ * with a host write between them. The look-ahead holds the line of the
+ * first read when the host writes the window again. The write throws the
+ * line away, so the second read is of the bytes the host just wrote. */
 UTEST(pfile, a_window_filled_again_is_read_again)
 {
-    hot_load(twice_rom());
+    hot_load(read_file(TWICE_ROM));
     for (long i = 0; i < 40000000L && tb.console.find('\n') == std::string::npos;
          i++)
         step();

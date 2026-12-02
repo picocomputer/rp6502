@@ -23,10 +23,9 @@
 #include "host/host.h"
 
 #include "mister_version.h"
-#include "tb_asm.h"
 #include "tb_mainsav.h"
 #include "tb_mainss.h"
-#include "tb_rom.h"
+#include "tb_sym.h"
 #include "tb_stage.h"
 #include "tb_fork.h"
 
@@ -1477,21 +1476,11 @@ UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
     ASSERT_TRUE(said_by("reading ROM:", from));
 }
 
-/* Main's input, as hps_io gives it: a program that maps the keyboard's,
- * the mouse's and the gamepads' blocks into XRAM, and then waits. */
-#define AT_KEYS 0xFE00u
-#define AT_MOUSE 0xFE40u
-#define AT_PADS 0xFF00u
-
-static std::vector<uint8_t> input_mapper()
-{
-    tb_asm p;
-    p.xreg(0, 0, 0, AT_KEYS);
-    p.xreg(0, 0, 1, AT_MOUSE);
-    p.xreg(0, 0, 2, AT_PADS);
-    p.jmp(p.here());
-    return tb_rom_image(TB_ORG, p.b);
-}
+/* Main's input, as hps_io gives it, in the keyboard's, the mouse's and
+ * the gamepads' blocks where inputmap.py's ROM maps them in XRAM. */
+static const uint16_t AT_KEYS = (uint16_t)tb_sym(INPUTMAP_ROM, "AT_KEYS");
+static const uint16_t AT_MOUSE = (uint16_t)tb_sym(INPUTMAP_ROM, "AT_MOUSE");
+static const uint16_t AT_PADS = (uint16_t)tb_sym(INPUTMAP_ROM, "AT_PADS");
 
 static uint8_t xram_at(uint16_t a)
 {
@@ -1569,7 +1558,7 @@ static bool arm_atrig(uint8_t player, uint8_t lt, uint8_t rt)
 UTEST_F(mister, hps_io_input_reaches_xram)
 {
     ASSERT_TRUE(booted(utest_result));
-    ASSERT_TRUE(load_rom(input_mapper()).ended);
+    ASSERT_TRUE(load_rom(read_rom(INPUTMAP_ROM)).ended);
     ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }, 20 * 840000L));
     auto *r = dut->rootp;
 
@@ -1690,28 +1679,6 @@ static void osd_set(uint32_t bits)
     dut->status = (dut->status & ~OSD_SETTINGS) | bits;
 }
 
-#define AT_TIME 0xFE80u
-
-/* A program that writes the low word of the API's time, UTC seconds since
- * 1970, to XRAM at AT_TIME, again and again. */
-static std::vector<uint8_t> time_teller()
-{
-    tb_asm p;
-    p.store(TB_RW0_DATA + 1, 1); /* STEP0 */
-    uint16_t top = p.here();
-    p.store(TB_RW0_ADDR, (uint8_t)AT_TIME);
-    p.store(TB_RW0_ADDR + 1, (uint8_t)(AT_TIME >> 8));
-    p.call(0x3F);
-    for (int i = 0; i < 8; i++)
-    {
-        p.lda_abs(TB_XSTACK);
-        if (i < 4)
-            p.sta(TB_RW0_DATA);
-    }
-    p.jmp(top);
-    return tb_rom_image(TB_ORG, p.b);
-}
-
 /* The OSD's settings reach the firmware, and what it makes of them
  * reaches Main: the OSD shows the one City of the Region picked, as the
  * firmware sets status_menumask bit n for region n, which Main reads again
@@ -1728,7 +1695,7 @@ UTEST_F(mister, osd_settings_reach_the_firmware)
     ASSERT_TRUE(until([] { return (dut->tb_mister_menumask & ~1u) == 4u; },
                       4 * 840000L));
     ASSERT_FALSE(dut->tb_mister_menumask & 1);
-    ASSERT_TRUE(load_rom(time_teller()).ended);
+    ASSERT_TRUE(load_rom(read_rom(TIMETELLER_ROM)).ended);
     ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 5u; }));
     osd_set(0);
     ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 1u; },

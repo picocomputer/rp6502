@@ -139,12 +139,21 @@ rp6502_test_roms(tty_keys_roms cpu/ria/tty_keys.py tty_keys)
 rp6502_test_roms(smooth_roms cpu/term/smooth.py
     smooth_full smooth_box smooth_snow smooth_split smooth_forty)
 rp6502_test_roms(zeroread_roms cpu/ria/zeroread.py zeroread)
+rp6502_test_roms(xreg_roms cpu/ria/xreg.py xreg exitop)
+rp6502_test_roms(codepage_roms rtl/vga/codepage.py
+    codepage_boot codepage_kept)
 rp6502_test_roms(storage_roms host/fpga/storage.py storage)
+rp6502_test_roms(inputmap_roms host/fpga/inputmap.py inputmap)
 rp6502_test_roms(probe_roms host/pocket/probe.py probe)
 rp6502_test_roms(wakeclk_roms host/pocket/wakeclk.py wakeclk)
+rp6502_test_roms(canvas_roms host/pocket/canvas.py canvas4 canvas6)
+rp6502_test_roms(twice_roms host/pocket/twice.py twice)
 rp6502_test_roms(sleepasset_roms host/pocket/sleepasset.py sleepasset)
 rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp)
+rp6502_test_roms(load_roms host/libretro/load.py
+    load_argv load_save load_exec load_chdir)
 rp6502_test_roms(savgrow_roms host/mister/savgrow.py savgrow)
+rp6502_test_roms(timeteller_roms host/mister/timeteller.py timeteller)
 
 # The emulator's machine as a test links it, with no LTO (emu.cmake).
 if(TARGET emu_core)
