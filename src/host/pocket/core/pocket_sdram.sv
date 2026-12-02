@@ -13,7 +13,7 @@
  * 8192 rows of 1024 columns, CL2 and a burst length of one, clocked by
  * this clock inverted: a mobile part, with an extended mode register and
  * self refresh. A word address is {bank, row, column}, 2, 13 and 10
- * bits, AW = 25.
+ * bits, AW = 25, pocket_version_pkg's SDRAM_AW.
  *
  * DQM is high through the power-up pause, and the PRECHARGE ALL that
  * ends it clears it.
@@ -47,7 +47,9 @@
  * read until the next line is taken.
  */
 
-module pocket_sdram #(
+module pocket_sdram
+    import pocket_version_pkg::*;
+#(
     parameter int CLK_KHZ = 50400
 ) (
     input logic clk,
@@ -88,7 +90,7 @@ module pocket_sdram #(
     input logic [15:0] dram_dq_in
 );
 
-    localparam int AW = 25;
+    localparam int AW = SDRAM_AW;
 
     /* The chip's 200 us of power-up wait. */
     localparam int INIT_WAIT = CLK_KHZ / 5;

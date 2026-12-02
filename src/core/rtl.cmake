@@ -43,7 +43,7 @@ set(RP6502_RTL_SOURCES
     ${RP6502_VENDOR}/hazard3_rp6502/hazard3_regfile_1w2r.v
     ${RP6502_ASSETS}/cpu_rom_pkg.sv
     ${RP6502_RTL_VGA}
-    ${RP6502_SRC}/core/riscv/mem_pkg.sv
+    ${RP6502_ASSETS}/mem_pkg.sv
     ${RP6502_SRC}/core/sys/sync.sv
     ${RP6502_SRC}/core/wdc/cpu.sv
     ${RP6502_SRC}/core/wdc/bus.sv

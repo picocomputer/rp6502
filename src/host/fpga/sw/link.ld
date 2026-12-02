@@ -10,8 +10,8 @@
  * nothing writes. RAM is the RAM block. The firmware image (the Pocket's
  * boot.bin, the MiSTer's boot.rom) is everything
  * placed in ROM: the code, the constants and the first values of .data,
- * which crt0.S copies to RAM. host/fpga/gen/mem_map_gate.py checks both
- * regions against mmio.h.
+ * which crt0.S copies to RAM. Both regions are the soft CPU's memory,
+ * which host/fpga/gen/version.py writes into fpga_mem.ld.
  *
  * VIDCELLS, VIDCOLORS and VIDPALETTE are the memories of mode0.sv and
  * VIDREGS its registers. core/vga/mode/mode0.c's cells, colors, palette
@@ -31,8 +31,7 @@
 
 MEMORY
 {
-    ROM (rx) : ORIGIN = 0x00000000, LENGTH = 384K
-    RAM (rw) : ORIGIN = 0x00060000, LENGTH = 64K
+    INCLUDE fpga_mem.ld
     VIDCELLS (rw) : ORIGIN = 0x50000000, LENGTH = 29760
     VIDREGS (rw) : ORIGIN = 0x50010000, LENGTH = 168
     VIDFONT (rw) : ORIGIN = 0x50040000, LENGTH = 16K

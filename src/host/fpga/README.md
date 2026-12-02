@@ -5,10 +5,10 @@ parts, and `src/core/rtl.cmake` lists its sources and its SDC. An FPGA
 host such as `src/host/pocket` puts a board around it. This folder holds
 what every FPGA host needs and no board decides:
 
-- `gen/`: the Quartus gates, `mem_map_gate.py`, which checks the soft
-  CPU's memory map in `sw/mmio.h` against `sw/link.ld` and the cache's
-  `mem_pkg.sv`, and `version.py`, the machine's half of the register
-  layout version. The gates fail the build on an SDC filter that matches
+- `gen/`: the Quartus gates, and `version.py`, the machine's half of the
+  register layout version and the soft CPU's memory, which it writes
+  for `sw/mmio.h` (`fpga_mem.h`), `sw/link.ld` (`fpga_mem.ld`) and the
+  cache (`mem_pkg.sv`). The gates fail the build on an SDC filter that matches
   no RTL, before a fit, and on a timing, resource, design-rule or
   dropped-constraint problem in a fit's reports, on a net longer than its
   `set_net_delay`, on a synchronizer of `src/core/sys/sync.sv`'s that the
@@ -157,7 +157,7 @@ a bitstream and its firmware share. It has three fields, which
 | bits | field | written in |
 | --- | --- | --- |
 | 31-24 | the host's id, the initial of its name | `gen/version.py` here |
-| 23-12 | `MACHINE_VERSION`: wiring's decode, soc's 0xF map, `mem_pkg.sv`, `sw/mmio.h` and `sw/link.ld` | `gen/version.py` here |
+| 23-12 | `MACHINE_VERSION`: wiring's decode, soc's 0xF map, the soft CPU's memory and `sw/mmio.h` | `gen/version.py` here |
 | 11-0 | the host's own: its host window, its bridge registers and its staging layout | the host's `gen/version.py` |
 
 The host's `gen/version.py` composes the value and makes a package for

@@ -433,7 +433,7 @@ inline void stage(const std::vector<uint8_t> &rom)
 {
     tb.card.files[TB_POCKET_ROM_PATH] = rom;
     tb.card.bind(0, TB_POCKET_ROM_PATH);
-    host_put_bytes(TB_STAGE_ROM_BASE, rom.data(), rom.size());
+    host_put_bytes(POCKET_ROM_BRIDGE, rom.data(), rom.size());
     dt_set(0, (uint32_t)rom.size());
 }
 

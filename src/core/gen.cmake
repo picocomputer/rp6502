@@ -15,6 +15,9 @@ set(RP6502_GENERATORS
     vga/mode/mode6.py
     wdc/cpu.py)
 list(TRANSFORM RP6502_GENERATORS PREPEND ${CMAKE_CURRENT_LIST_DIR}/)
+# The soft CPU's memory, the cache's package and what the FPGA hosts'
+# firmware and benches state of it.
+list(APPEND RP6502_GENERATORS ${RP6502_SRC}/host/fpga/gen/version.py)
 
 # A generator outside core joins the list before anything makes the targets.
 function(rp6502_add_generator gen)

@@ -66,13 +66,13 @@
  *   any order.
  */
 
-module pocket_sst #(
-    /* BLOB_BASE and BLOB_WINDOW are core_top's savestate_addr and
-     * savestate_maxloadsize. The window is the last thing in the bottom
-     * 2 MB of the SDRAM and runs to the ROM slot's start. */
-    parameter logic [31:0] BLOB_BASE = 32'h0009_1000,
-    parameter logic [31:0] BLOB_WINDOW = 32'h0016_F000
-) (
+/* The blob window, SST_BLOB_MAX bytes at SST_BLOB_BRIDGE
+ * (pocket_version_pkg), is core_top's savestate_maxloadsize bytes at
+ * savestate_addr. It is the last thing in the bottom 2 MB of the SDRAM
+ * and runs to the ROM slot's start. */
+module pocket_sst
+    import pocket_version_pkg::*;
+(
     input logic clk_sys,
     input logic stb,
     input logic we,
@@ -118,11 +118,11 @@ module pocket_sst #(
     localparam logic [2:0] CODE_LOAD_ERR = 3'd4;
 
     /* A read is fetched from the SDRAM word at its own address. */
-    localparam logic [31:0] BLOB_END = BLOB_BASE + BLOB_WINDOW;
+    localparam logic [31:0] BLOB_END = SST_BLOB_BRIDGE + SST_BLOB_MAX;
     logic in_window, rd_edge, blob_hit;
     logic [23:0] rd_idx;
     always_comb begin
-        in_window = bridge_addr >= BLOB_BASE && bridge_addr < BLOB_END;
+        in_window = bridge_addr >= SST_BLOB_BRIDGE && bridge_addr < BLOB_END;
         blob_hit = bridge_wr && in_window;
         rd_idx = bridge_addr[25:2];
         rd_edge = bridge_rd && !bridge_rd_q && in_window;

@@ -152,6 +152,8 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
             "-DSTAMP_CI=${RP6502_CI_VALUE}"
             "-DSTAMP_GIT=${RP6502_GIT_VALUE}"
             -P ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake
+        COMMAND ${CMAKE_COMMAND} -E copy ${RP6502_GEN}/pocket_data.json
+            ${PKG_DIR}/Cores/Rumbledethumps.RP6502/data.json
         COMMAND ${CMAKE_COMMAND} -E make_directory
             ${PKG_DIR}/Assets/rp6502/common
         COMMAND ${CMAKE_COMMAND} -E copy ${SW_BIN_POCKET}
@@ -160,6 +162,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
             ${PKG_DIR}/Cores/Rumbledethumps.RP6502/core.bin
         COMMAND ${CMAKE_COMMAND} -E touch ${POCKET_DIR}/package.stamp
         DEPENDS ${POCKET_DIR}/core.bin ${SW_BIN_POCKET} ${PKG_DIST_FILES}
+            ${RP6502_GEN}/pocket_data.json
             ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake ${RP6502_STAMP_SCRIPT}
             ${CMAKE_CURRENT_LIST_DIR}/credits.txt
         COMMENT "Assembling the Pocket core package"

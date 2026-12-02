@@ -69,7 +69,7 @@ UTEST(rom, staging_waits_on_stall)
             {
                 dut->stage_stall = 0;
                 tb_host_tick(dut, rom);
-                dut->stage_word = tb_stage_word(rom, a);
+                dut->stage_word = tb_stage_word(a);
             }
         }
         else

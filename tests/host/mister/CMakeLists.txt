@@ -63,13 +63,12 @@ rp6502_add_module_test(mvideo
 # synchronizer.
 rp6502_add_module_test(mddr
     TOP tb_mddr
-    RTL ${RP6502_SRC}/core/riscv/mem_pkg.sv
+    RTL ${RP6502_ASSETS}/mem_pkg.sv
         ${RP6502_ASSETS}/mister_version_pkg.sv
         ${RP6502_SRC}/core/sys/sync.sv
         ${RP6502_MISTER_CORE}/mister_ddr.sv
         ${RP6502_MISTER_CORE}/mister_mem.sv
         ${MISTER_TB}/tb_mddr.sv
-    ARGS ${MISTER_TB}/mddr.vlt
     INCLUDES ${RP6502_GEN}
     DEPENDS rp6502_gen_c
     TIMEOUT 120)
@@ -94,17 +93,6 @@ add_test(NAME mister_tree
     COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/mister/gen/tree_gate.py
         --tree ${RP6502_MISTER_TREE} --pin ${RP6502_SRC}/host/mister/sys.pin)
 set_tests_properties(mister_tree PROPERTIES LABELS "gate;host.mister")
-
-# The DDR3's map in gen/version.py against the soft CPU's memory, CONF_STR,
-# mister_mem and the firmware.
-add_test(NAME mister_map
-    COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/mister/gen/mister_map_gate.py
-        --version ${RP6502_SRC}/host/mister/gen/version.py
-        --mmio ${RP6502_SRC}/host/fpga/sw/mmio.h
-        --top ${RP6502_MISTER_TREE}/RP6502.sv
-        --mem ${RP6502_MISTER_CORE}/mister_mem.sv
-        --sw ${RP6502_SRC}/host/mister/sw)
-set_tests_properties(mister_map PROPERTIES LABELS "gate;host.mister")
 
 # The OSD's root page, CONF_STR as Main draws it: its opening lines, its
 # rows within the menu's and every text line within a row.

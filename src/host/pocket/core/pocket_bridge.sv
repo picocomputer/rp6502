@@ -24,11 +24,11 @@
  * - That the host rewrites the firmware slot on a reload: not known.
  */
 
-module pocket_bridge #(
-    /* The soft CPU's ROM block and RAM block, which its cache holds:
-     * the first MEM_BYTES of the SDRAM. pocket_core sets it. */
-    parameter logic [31:0] MEM_BYTES = 32'h0007_0000
-) (
+/* The soft CPU's ROM block and RAM block, which its cache holds, are the
+ * first MEM_BYTES of the SDRAM (pocket_version_pkg). */
+module pocket_bridge
+    import pocket_version_pkg::*;
+(
     input logic clk_74a,
     input logic arst_n,
     input logic bridge_wr,

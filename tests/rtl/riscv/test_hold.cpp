@@ -27,8 +27,7 @@ static Vwiring *dut;
  * words it read for the test. */
 static void tick()
 {
-    static const std::vector<uint8_t> none;
-    tb_stage_tick(dut, none);
+    tb_stage_tick(dut);
     tb_clock(dut);
 }
 
@@ -37,7 +36,7 @@ static void tick()
 static const uint32_t OUT = 0x60000000u;
 static uint32_t out_word(int k)
 {
-    return tb_stage_word({}, (uint32_t)k * 4);
+    return tb_stage_word((uint32_t)k * 4);
 }
 
 /* The RAM block's table that B takes A's words from. */

@@ -96,13 +96,11 @@ module pocket_core
      * boot.bin as a data slot, and the RAM block after it, MEM_BYTES
      * in all. They are the only SDRAM its cache holds. The file windows
      * and the Get File scratch follow them, and the savestate window,
-     * SST_WINDOW bytes at SST_BASE, is last in the bottom 2 MB, where the
-     * ROM slot starts. The soft CPU reaches all three through the staging
-     * store. stage_map_gate.py checks these against data.json,
-     * src/host/fpga/sw/mmio.h and sw/bridge.h. */
-    localparam logic [31:0] MEM_BYTES = 32'h0007_0000;
-    localparam logic [31:0] SST_BASE = 32'h0009_1000;
-    localparam logic [31:0] SST_WINDOW = 32'h0016_F000;
+     * SST_BLOB_MAX bytes at SST_BLOB_BRIDGE, is last in the bottom 2 MB,
+     * where the ROM slot starts. The soft CPU reaches all three through
+     * the staging store. gen/version.py's map places them, and
+     * pocket_bridge, pocket_stage and pocket_sst take their places from
+     * it, pocket_version_pkg. */
 
     logic run;
 
@@ -137,9 +135,7 @@ module pocket_core
     always_comb pocket_core_dt_addr = file_dt_req && !dt_busy
         ? file_dt_addr : bridge_dt_addr;
 
-    pocket_bridge #(
-        .MEM_BYTES(MEM_BYTES)
-    ) bridge (
+    pocket_bridge bridge (
         .clk_74a(clk_74a),
         .arst_n(arst_n),
         .bridge_wr(bridge_wr),
@@ -208,9 +204,7 @@ module pocket_core
     logic [21:0] sd_line_addr;
     logic [127:0] sd_line_wdata, sd_line_rdata;
 
-    pocket_stage #(
-        .AW(25)
-    ) stage (
+    pocket_stage stage (
         .clk(clk_sys),
         .stage_pend(stage_pend),
         .stage_we(stage_we),
@@ -457,10 +451,7 @@ module pocket_core
         .target_dataslot_err(target_dataslot_err)
     );
 
-    pocket_sst #(
-        .BLOB_BASE(SST_BASE),
-        .BLOB_WINDOW(SST_WINDOW)
-    ) sst (
+    pocket_sst sst (
         .clk_sys(clk_sys),
         .stb(host_stb && host_addr[17:16] == 2'd2),
         .we(host_we),

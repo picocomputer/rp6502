@@ -74,7 +74,8 @@ set(POCKET_STACK
 # sleeps.
 rp6502_add_module_test(psdram
     TOP tb_psdram
-    RTL ${RP6502_POCKET_CORE}/pocket_sdram.sv
+    RTL ${RP6502_ASSETS}/pocket_version_pkg.sv
+        ${RP6502_POCKET_CORE}/pocket_sdram.sv
         ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_psdram.sv
     TIMEOUT 300)
 
@@ -123,7 +124,8 @@ rp6502_add_module_test(pi2s
 
 rp6502_add_module_test(pbridge
     TOP tb_pbridge
-    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_fifo.sv
+    RTL ${RP6502_ASSETS}/pocket_version_pkg.sv
+        ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_fifo.sv
         ${RP6502_POCKET_CORE}/pocket_word.sv
         ${RP6502_POCKET_CORE}/pocket_sdram.sv
         ${RP6502_POCKET_CORE}/pocket_bridge.sv
@@ -174,21 +176,6 @@ add_test(NAME layout_json
     COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/core/hid/layout.py
         --check-interact ${POCKET_CORE_JSON}/interact.json)
 set_tests_properties(layout_json PROPERTIES LABELS "gate;host.pocket")
-add_test(NAME stage_map
-    COMMAND ${RP6502_PYTHON}
-        ${RP6502_SRC}/host/pocket/gen/stage_map_gate.py
-        --data ${POCKET_CORE_JSON}/data.json
-        --mmio ${RP6502_SRC}/host/fpga/sw/mmio.h
-        --mmio ${RP6502_SRC}/host/pocket/sw/bridge.h
-        --bench ${RP6502_ROOT}/tests/bench/tb_stage.h
-        --sst ${RP6502_POCKET_CORE}/pocket_sst.sv
-        --top ${RP6502_SRC}/host/pocket/core/core_top.sv
-        --core ${RP6502_POCKET_CORE}/pocket_core.sv
-        --bridge ${RP6502_POCKET_CORE}/pocket_bridge.sv
-        --stage ${RP6502_POCKET_CORE}/pocket_stage.sv
-        --sdram ${RP6502_POCKET_CORE}/pocket_sdram.sv
-        --version ${RP6502_SRC}/host/pocket/gen/version.py)
-set_tests_properties(stage_map PROPERTIES LABELS "gate;host.pocket")
 
 rp6502_submodule(vendor/openfpga SENTINEL src/fpga/ap_core.qsf
     WANTS "the timing constraint gate" OPTIONAL RESULT RP6502_HAVE_APF_RTL)

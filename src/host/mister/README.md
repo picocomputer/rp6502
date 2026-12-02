@@ -496,15 +496,17 @@ fails the build for a map whose regions overlap or leave that part:
 | the debug console's block, `DCON_BASE` | 0x30400000 | 64 KB | the core and the tool on Linux |
 | the ROM slot, `SLOT_BASE` | 0x38000000 | 128 MB | Main, at a Load ROM |
 
-The soft CPU's block starts with its memory, `mmio.h`'s `MEM_MAX`
-bytes, the cache's window, where `boot.rom` lands, and has the
+The soft CPU's block starts with its memory, `MEM_MAX`
+bytes (`src/host/fpga/gen/version.py`), the cache's window, where `boot.rom` lands, and has the
 savestate blob past it. Nothing the ARM writes shares a byte with
 either, so the cache never holds a line the ARM has changed. The ROM
 slot is the top 128 MB, a byte more than the largest size hps_io's
 27-bit `ioctl_addr` reports, and Main copies a file into the DDR3 only
 when it ends at or below the top, so a file too large for the slot never
-reaches the regions below it. `mister_map` checks every place that
-depends on the map (`gen/mister_map_gate.py`).
+reaches the regions below it. `gen/version.py` checks the map as it
+loads, and every place that depends on it takes it from there:
+`mister_version.h` for the firmware and the benches, and
+`mister_version_pkg` for `CONF_STR` and `mister_mem`.
 
 The port is `sys_top.v`'s `DDRAM`, an Avalon slave on the HPS's bridge,
 clocked by clk_sys: a 64-bit word at each address, bursts, byte
@@ -919,9 +921,6 @@ sees RESET first.
   wheel, and the joysticks' records.
 - `ps2` (under `cpu.hid`): every key Main sends is its usage, and
   nothing else is a key.
-- `mister_map`: the DDR3's map in `gen/version.py` against every place
-  that depends on it: `mmio.h`, `CONF_STR` in `RP6502.sv`, `mister_mem`
-  and the firmware (`gen/mister_map_gate.py`).
 - `mister_osd`: the OSD's root page, `CONF_STR` drawn as `menu.cpp`
   draws it, opens with the machine's name, the docs' address and a
   blank, fits the 15 rows above Exit, and every text line fits its

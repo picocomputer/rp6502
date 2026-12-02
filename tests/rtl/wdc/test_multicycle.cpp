@@ -72,8 +72,7 @@ static void watch_names()
 
 static void tick()
 {
-    static const std::vector<uint8_t> none;
-    tb_stage_tick(dut, none);
+    tb_stage_tick(dut);
     tb_clock(dut);
     mon.step(sample_of(dut));
 }
@@ -148,7 +147,7 @@ static void power_on(const prog_t &p, const std::vector<uint8_t> &loop,
     dut->rootp->wiring__DOT__resb = resb;
 }
 
-static uint32_t turns() { return tb_stage_word({}, 0); }
+static uint32_t turns() { return tb_stage_word(0); }
 
 /* Runs clocks and asks for no violation, the 6502 captures and at least
  * min_turns of the soft CPU's loop. */

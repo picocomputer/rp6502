@@ -177,11 +177,12 @@ function(rp6502_fpga_sw)
             -P ${RP6502_GEN_VERSION_SCRIPT}
         COMMAND ${RISCV_GCC} ${SW_CFLAGS}
             -nostartfiles -Wl,--gc-sections
-            -T ${_sw}/link.ld
+            -L ${RP6502_GEN} -T ${_sw}/link.ld
             -o ${_out}/sw.elf
             ${SW_SOURCES}
         COMMAND ${RISCV_OBJCOPY} -O binary ${_out}/sw.elf ${SW_BIN}
         DEPENDS ${SW_SOURCES} ${SW_HEADERS} ${_sw}/link.ld
+            ${RP6502_GEN}/fpga_mem.h ${RP6502_GEN}/fpga_mem.ld
             ${RP6502_GEN}/rsmp_half.h
             ${RP6502_GEN}/mode6_shapes.h
             ${F_DEPENDS}

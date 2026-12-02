@@ -208,17 +208,14 @@ assign aux_scl = 1'bZ;
 assign vpll_feed = 1'bZ;
 
 
-// The first pattern is the bottom 2 MB of the SDRAM, where the blob window,
-// savestate_maxloadsize bytes at savestate_addr, is last. For reads
-// inside the window pocket_core returns pocket_sst's data on
-// file_bridge_rd_data.
+// The bottom of the SDRAM, LOW_BYTES, ends with the blob window,
+// savestate_maxloadsize bytes at savestate_addr. For reads inside the
+// window pocket_core returns pocket_sst's data on file_bridge_rd_data.
 always @(*) begin
     casex(bridge_addr)
     default: begin
-        bridge_rd_data <= 0;
-    end
-    32'b0000_0000_000x_xxxx_xxxx_xxxx_xxxx_xxxx: begin
-        bridge_rd_data <= file_bridge_rd_data;
+        bridge_rd_data <= bridge_addr < pocket_version_pkg::LOW_BYTES
+            ? file_bridge_rd_data : 32'd0;
     end
     32'h20xxxxxx: begin
         bridge_rd_data <= file_bridge_rd_data;
@@ -263,12 +260,12 @@ end
     // savestate's size. A load writes the savestate at savestate_addr with
     // nothing in front (measured on a Pocket). The Memories file on the
     // card has a header and a thumbnail around it, which do not come to
-    // the core. stage_map_gate.py checks the address and the load size
-    // against sw/bridge.h, and that the size fits in the window.
+    // the core. gen/version.py places the window and checks that the
+    // size fits in it.
     wire            savestate_supported = 1'b1;
-    wire    [31:0]  savestate_addr = 32'h0009_1000;
+    wire    [31:0]  savestate_addr = pocket_version_pkg::SST_BLOB_BRIDGE;
     wire    [31:0]  savestate_size = pocket_version_pkg::SST_BYTES;
-    wire    [31:0]  savestate_maxloadsize = 32'd1503232;
+    wire    [31:0]  savestate_maxloadsize = pocket_version_pkg::SST_BLOB_MAX;
 
     wire            savestate_start;
     wire            savestate_start_ack;

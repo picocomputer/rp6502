@@ -209,7 +209,7 @@ static bool rom_holds(const std::vector<uint8_t> &fw, size_t n)
 {
     auto &chip = dut->rootp->tb_pocket__DOT__chip__DOT__mem;
     for (size_t i = 0; i + 1 < n && i + 1 < fw.size(); i += 2)
-        if (chip[(TB_STAGE_MEM_BASE + i) >> 1]
+        if (chip[(POCKET_MEM_BRIDGE + i) >> 1]
             != (uint16_t)(fw[i] | (fw[i + 1] << 8)))
             return false;
     return true;
@@ -233,11 +233,11 @@ UTEST(pocket, a_reset_and_a_bridge_reload_boot_clean)
         a_edge();
     ASSERT_EQ((int)dut->rootp->tb_pocket__DOT__core__DOT__run, 0);
     tb_stage_poke(dut->rootp->tb_pocket__DOT__chip__DOT__mem,
-                  TB_STAGE_MEM_BASE,
-                  std::vector<uint8_t>(TB_STAGE_MEM_SIZE, 0xFF));
+                  POCKET_MEM_BRIDGE,
+                  std::vector<uint8_t>(MEM_MAX, 0xFF));
     ASSERT_FALSE(rom_holds(fw, FW_CODE));
 
-    host_put_bytes(TB_STAGE_MEM_BASE, fw.data(), fw.size());
+    host_put_bytes(POCKET_MEM_BRIDGE, fw.data(), fw.size());
     std::vector<uint8_t> second = read_rom(SECOND_ROM);
     ASSERT_TRUE(second.size() > 0);
     host_load(second);
@@ -300,7 +300,7 @@ UTEST(pocket, a_firmware_of_another_register_layout_stops)
     ASSERT_TRUE(rom.size() > 0);
     ASSERT_TRUE(power_on(tb_apfcard{}, false));
     tb_stage_poke(dut->rootp->tb_pocket__DOT__chip__DOT__mem,
-                  TB_STAGE_MEM_BASE, fw);
+                  POCKET_MEM_BRIDGE, fw);
     stage(rom);
     release_reset();
 

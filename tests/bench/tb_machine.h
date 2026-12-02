@@ -72,7 +72,7 @@ static void tb_platform_clock(Dut *dut, const std::vector<uint8_t> &rom,
                               std::string *console)
 {
     tb_host_tick(dut, rom);
-    tb_stage_tick(dut, rom);
+    tb_stage_tick(dut);
     tb_clock(dut);
     if (console && dut->wiring_tx_valid)
         console->push_back((char)dut->wiring_tx_data);

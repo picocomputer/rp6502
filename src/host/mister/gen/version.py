@@ -22,10 +22,11 @@
 # there, in four regions, DDR_MAP, each on 4 KB boundaries, which Main's
 # maps of /dev/mem need, and no two sharing a byte:
 #
-# - The soft CPU's block, MEM_BLOCK bytes at MEM_BASE: its memory, mmio.h's
-#   MEM_MAX bytes, the cache's window, at the start, where boot.rom goes,
-#   and past it the savestate blob of sw/bridge.h. Only the core writes it,
-#   so the cache never holds a line the ARM has changed.
+# - The soft CPU's block, MEM_BLOCK bytes at MEM_BASE: its memory,
+#   src/host/fpga/gen/version.py's MEM_MAX bytes, the cache's window, at
+#   the start, where boot.rom goes, and past it the savestate blob of
+#   sw/bridge.h, a slot's bytes less its 8-byte header. Only the core
+#   writes it, so the cache never holds a line the ARM has changed.
 # - The savestates' four slots, SS_SLOT bytes each at SS_BASE, which
 #   CONF_STR gives Main as SS<base>:<size> (SS_CONF) and Main mirrors to
 #   their files: slot n at SS_BASE + n * SS_SLOT. Main zeroes them and
@@ -121,6 +122,9 @@ def ddr_map_fits():
     if DCON_BASE % DCON_MAX:
         raise SystemExit("version.py: the debug console's block is not "
                          "aligned to its size")
+    if fpga.MEM_MAX + SS_SLOT - 8 > MEM_BLOCK:
+        raise SystemExit("version.py: the soft CPU's memory and the "
+                         "savestate blob are past its block")
     if SLOT_MAX != 1 << IOCTL_ADDR_BITS or SLOT_BASE + SLOT_MAX != DDR_END:
         raise SystemExit(f"version.py: the ROM slot is not the "
                          f"{1 << IOCTL_ADDR_BITS:#x} bytes below "

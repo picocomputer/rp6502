@@ -33,17 +33,16 @@ static void run_program(const uint32_t *prog, unsigned words)
     for (unsigned i = 0; i < words; i++)
         tb_ram_put(i, prog[i]);
     dut->rst_n = 1;
-    static const std::vector<uint8_t> none;
     for (int i = 0; i < 2000; i++)
     {
-        tb_stage_tick(dut, none);
+        tb_stage_tick(dut);
         tb_clock(dut);
     }
 }
 
 /* The programs below work in the RAM block, which follows the ROM block
  * in the soft CPU's memory. LUI_A5_RAM is lui a5 with its address. */
-#define RAM_BLOCK (TB_STAGE_MEM_BASE + TB_STAGE_MEM_ROM_SIZE)
+#define RAM_BLOCK MEM_RAM
 static_assert((RAM_BLOCK & 0xFFFu) == 0, "lui reaches the RAM block");
 #define LUI_A5_RAM (RAM_BLOCK | 0x7B7u)
 
@@ -51,7 +50,7 @@ static_assert((RAM_BLOCK & 0xFFFu) == 0, "lui reaches the RAM block");
  * cache. */
 static uint32_t result()
 {
-    return tb_stage_word({}, 0);
+    return tb_stage_word(0);
 }
 
 /* The first store fetches the line, so the second finds it in the cache

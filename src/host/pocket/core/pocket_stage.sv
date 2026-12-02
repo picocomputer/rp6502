@@ -9,7 +9,7 @@
  * The soft CPU's memory is the bottom of the SDRAM, so its cache's
  * line port goes to the line client with the line address
  * zero-extended. AW is the SDRAM's word address width, pocket_sdram's
- * AW.
+ * AW, pocket_version_pkg's SDRAM_AW.
  *
  * The staging store is the soft CPU's window on the rest of the SDRAM,
  * at its byte address. Its reads go to the read client, and so do the
@@ -29,9 +29,9 @@
  */
 
 module pocket_stage
-    import mem_pkg::*;
+    import mem_pkg::*, pocket_version_pkg::*;
 #(
-    parameter int AW = 25
+    parameter int AW = SDRAM_AW
 ) (
     input logic clk,
 

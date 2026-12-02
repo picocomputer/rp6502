@@ -1050,7 +1050,7 @@ UTEST_F(mister, a_boot_rom_of_no_or_too_many_words_never_runs)
     ASSERT_TRUE(tb.said.empty());
 
     std::vector<uint8_t> fw = boot_rom();
-    fw.resize(TB_STAGE_MEM_ROM_SIZE + 2, 0);
+    fw.resize(MEM_ROM_MAX + 2, 0);
     osd_reset(true);
     arm_send(fw, 0x00, "ROM\0");
     ASSERT_TRUE(arm_run(20000000));
@@ -1094,7 +1094,7 @@ UTEST_F(mister, a_reset_and_a_reload_boot_clean)
             cycles(64);
             ASSERT_TRUE(soft_cpu_held());
             tb.ss.write(MISTER_MEM_BASE,
-                        std::vector<uint8_t>(TB_STAGE_MEM_SIZE, 0xA5));
+                        std::vector<uint8_t>(MEM_MAX, 0xA5));
             ASSERT_FALSE(ddr_holds(fw));
         }
         from = tb.said.size();
