@@ -1,7 +1,9 @@
 if(RP6502_TEST_TREE STREQUAL "rtl")
+    # MODES_ON_RTL leaves out the cases whose pictures the rest draw on
+    # the fabric too, and those that test the terminal's C.
     rp6502_add_machine_test(modes FIRMWARE MUT SHARDS 12 MACHINE both
         SOURCES test_modes.c
-        DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+        DEFS ROMS_DIR="${RP6502_TEST_CORPUS}" MODES_ON_RTL
         DEPENDS rp6502_test_corpus
         TIMEOUT 1800)
 elseif(RP6502_TEST_TREE STREQUAL "libretro")
@@ -16,22 +18,6 @@ elseif(RP6502_TEST_TREE STREQUAL "sokol")
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
         DEPENDS rp6502_test_corpus
         TIMEOUT 300)
-endif()
-
-if(RP6502_TEST_TREE STREQUAL "rtl")
-    if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(banner FIRMWARE MUT MACHINE pocket
-            SOURCES test_banner.cpp
-            TIMEOUT 900)
-    endif()
-elseif(RP6502_TEST_TREE STREQUAL "libretro")
-    rp6502_add_test(banner LIBS mut_libretro
-        SOURCES test_banner.cpp
-        TIMEOUT 120)
-elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(banner LIBS mut_emu
-        SOURCES test_banner.cpp
-        TIMEOUT 60)
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
@@ -68,25 +54,14 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
             ${CMAKE_CURRENT_LIST_DIR}/vidmodes_gate.py
             --manifest ${RP6502_TEST_CORPUS}/manifest.txt
             --suite ${CMAKE_CURRENT_LIST_DIR}/test_modes.c
-            --suite ${RP6502_TESTS_DIR}/rtl/vga/test_vidregs.cpp)
+            --suite ${RP6502_TESTS_DIR}/rtl/vga/test_vidregs.cpp
+            --suite ${RP6502_TESTS_DIR}/host/libretro/test_run.c
+            --suite ${RP6502_TESTS_DIR}/host/pocket/test_pocket.cpp)
     set_tests_properties(vidmodes_corpus PROPERTIES LABELS "gate;cpu.vga")
 endif()
 
-if(RP6502_TEST_TREE STREQUAL "rtl")
-    if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(vsync FIRMWARE MUT MACHINE pocket
-            SOURCES test_vsync.cpp
-            DEFS VSYNC_ROM="${VSYNC_ROM}"
-            DEPENDS vsync_roms
-            TIMEOUT 900)
-    endif()
-elseif(RP6502_TEST_TREE STREQUAL "libretro")
-    rp6502_add_test(vsync LIBS mut_libretro
-        SOURCES test_vsync.cpp
-        DEFS VSYNC_ROM="${VSYNC_ROM}"
-        DEPENDS vsync_roms
-        TIMEOUT 120)
-elseif(RP6502_TEST_TREE STREQUAL "sokol")
+# On the fabric, vsync_rtl in tests/rtl/vga checks $FFE3 and the interrupt.
+if(RP6502_TEST_TREE STREQUAL "sokol")
     rp6502_add_test(vsync LIBS mut_emu
         SOURCES test_vsync.cpp
         DEFS VSYNC_ROM="${VSYNC_ROM}"

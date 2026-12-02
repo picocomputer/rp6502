@@ -29,6 +29,8 @@ static bool session_rom(std::vector<uint8_t> &rom)
               "\33[7mreverse\33[0m \33[4;58;5;196mulcolor\33[0m "
               "\33[3mitalic\33[0m \33(0lqqk\33(B";
     script += "\33[16;1Hpartial line\33[8G\33[K";
+    script += "\33[17;1H\33[31mred\33[32m green \33[1;34mbold blue\33[0m"
+              "\33[18;1H\33[7mreverse\33[0m \33[4munderline\33[0m plain";
     script += "\33[?1049h\33[2J\33[HALT SCREEN\33[?1049l";
     script += "\33[20;5H\33[2 q\33[?25h";
 

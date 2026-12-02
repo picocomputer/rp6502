@@ -33,7 +33,7 @@ UTEST(session, scripted_terminal_frame_640x480)
     if (getenv("RP6502_BLESS_CRC"))
         fprintf(stderr, "session frame 0x%08X\n", got);
     else
-        ASSERT_EQ(got, 0x1059759Eu);
+        ASSERT_EQ(got, 0x00F60527u);
 }
 
 MUT_MAIN()

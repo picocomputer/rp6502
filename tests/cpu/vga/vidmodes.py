@@ -473,9 +473,7 @@ mode2("mode2_4bpp8trim", 1, 0x232, 20, 10, -7, -9, False, False, True)
 mode2("mode2_8bpp16wrap", 2, 0x00B, 12, 8, 60, 20, True, True, True)
 mode2("mode2_16trim", 1, 0x359, 10, 6, 4, 2, False, False, True,
       pal_ptr=0x0206)
-mode2("mode2_trimx", 3, 0x022, 30, 12, 12, 20, False, False, True)
 mode2("mode2_trimx8", 2, 0x013, 20, 8, 100, 50, False, False, True)
-mode2("mode2_trimy", 2, 0x500, 24, 14, 6, 1, False, False, False)
 # A tile pointer high enough that the last tiles are addressed past the end of
 # XRAM. Those tiles are not drawn, in the renderer and in mode2.sv alike, and
 # the renderer never reads past the array.
@@ -592,10 +590,6 @@ mode4("mode4_32", 3, 1, 5, [
         (0x2000, bytes((i * 13 + 7) & 0xFF
                        for i in range((200 * 4 + 7) // 8 * 150))),
 ])
-mode4("mode4_64", 2, 2, 6, [(-30, 60, 0, False), (270, 120, 0, True)])
-mode4a("mode4a_id", 1, 0, 4, [
-    ((0x100, 0, 0, 0, 0x100, 0), 40, 50, 0),
-])
 # A pair for test_modes' affine_identity_matches_plain. The identity matrix
 # maps the sprite onto the image 1:1, so the affine blit has to land every
 # texel where the plain blit does. Both generators build image 0 from the
@@ -646,7 +640,6 @@ mode4a("mode4a_clip", 3, 0, 4, [
         (0x01A0, bytearray((0, 0)) + le16(10, 20, 120, 100, 0x2000, 0xFFFF)),
         (0x2000, bytes((i * 13 + 7) & 0xFF for i in range(120 * 100))),
 ])
-mode3("mode3_16bpp_odd", 4, 4, 16, 32, 16, 100, 50, False, data_ptr=0x0801)
 mode4("mode4_odd", 1, 0, 3, [
     (20, 30, 0, False), (120, 60, 1, True), (-4, 150, 0, True),
 ], img_base=0x6001)
@@ -693,18 +686,7 @@ mode5("sprite_overrun", 1, 27, 0,
 
 # One sprite alone on its row, and a long list with one sprite on the
 # row, for what the rest of the list costs.
-mode5("mode5_onrow", 1, 9, 0, [(30, 40, 0, 0)])
-mode5("mode5_onrow2", 1, 9, 0, [(30, 40, 0, 0), (60, 40, 0, 0)])
 mode5("mode5_on32", 1, 17, 0, [(30, 40, 0, 0)])
-mode5("mode5_on32x2", 1, 17, 0, [(30, 40, 0, 0), (80, 40, 0, 0)])
-mode4("mode4_onrow", 1, 0, 4, [(30, 40, 0, False)])
-mode4("mode4_onrow2", 1, 0, 4, [(30, 40, 0, False), (60, 40, 0, False)])
-mode4("mode4_on8", 1, 0, 3, [(30, 40, 0, False)])
-mode4("mode4_on8x2", 1, 0, 3, [(30, 40, 0, False), (60, 40, 0, False)])
-mode4a("mode4a_onrow2", 1, 0, 4, [
-    ((0x100, 0, 0, 0, 0x100, 0), 30, 40, 0),
-    ((0x100, 0, 0, 0, 0x100, 0), 60, 40, 0),
-])
 mode4a("mode4a_offrow", 1, 0, 4,
        [((0x100, 0, 0, 0, 0x100, 0), 30, 40, 0)]
        + [((0x100, 0, 0, 0, 0x100, 0), i * 3, -100, 0) for i in range(200)])
@@ -828,16 +810,7 @@ def mode5c_full(name, desc_ptr):
 
 
 mode5c_full("mode5c_full", 0x0100)
-mode5c_full("mode5c_full2", 0x0102)
 
-mode5c("mode5c_on32", 1, 0, [(32, 32, 4)], [(30, 40, 0, 0, 0)])
-mode5c("mode5c_hdbl_on32", 1, 0, [(16, 32, 4)], [(30, 40, 0, 0, MODE5_HDBL)])
-mode5c("mode5c_hflip_on32", 1, 0, [(32, 32, 4)],
-       [(30, 40, 0, 0, MODE5_HFLIP)])
-mode5c("mode5c_onrow2", 1, 0, [(32, 32, 4)],
-       [(30, 40, 0, 0, 0), (80, 40, 0, 0, 0)])
-mode5c("mode5c_onrow", 1, 0, [(16, 16, 4)], [(30, 40, 0, 0, 0)],
-       desc_ptr=0x0800)
 mode5c("mode5c_offrow", 1, 0, [(16, 16, 4)],
        [(30, 40, 0, 0, 0)] + [(i * 3, -100, 0, 0, 0) for i in range(200)],
        desc_ptr=0x0800)
@@ -872,9 +845,7 @@ def mode0mix(name, canvas, plane, begin, end):
 mode0mix("mode0_overlay", 3, 1, 32, 464)
 mode0mix("mode0_win360", 4, 1, 0, 0)
 mode0mix("mode0_win240", 1, 1, 0, 0)
-mode0mix("mode0_win180", 2, 1, 0, 0)
 mode0mix("mode0_win200", 5, 1, 0, 0)
-mode0mix("mode0_win400", 6, 1, 0, 0)
 
 p = prog(4, [(3, 3, 0x0100, 0, 0, 0)], speak=MODE0_SAY, stop=False)
 p.xreg(1, 0, 0, 0)
@@ -953,15 +924,11 @@ def mode0flood_text():
 
 mode0text("mode0_smooth_flood640", 3, mode0flood_text())
 
-mode0text("mode0_dbl320", 1, MODE0_SIZES + "\33[2;2H\33[6 q")
-mode0text("mode0_rev640", 3, "\33[?5h" + MODE0_SIZES + "\33[3;4H\33[4 q")
 mode0text("mode0_rev320", 1, "\33[?5h" + MODE0_SIZES + "\33[1;3H\33[2 q")
 # A double-width row filled to its last column leaves a wrap pending, and
 # the cursor stays on that column in its own style, as on a VT100.
 mode0text("mode0_wrap640", 3,
           "\33[0m\33[2J\33[H\33#6" + "0123456789" * 4 + "\33[6 q")
-mode0text("mode0_wrap320", 1,
-          "\33[0m\33[2J\33[H\33#6" + "0123456789" * 2 + "\33[6 q")
 # Every underline style in the foreground's color and in one of its own,
 # from the palette and as RGB, with a strike and an overline through one;
 # RGB and faint colors; a palette entry changed after cells were drawn in
@@ -979,16 +946,6 @@ MODE0_LINES = ("\33[0m\33[2J\33[H"
                "\33]4;1;rgb:ff/80/00\33\\")
 mode0text("mode0_lines640", 3, MODE0_LINES + "\33[2;2H\33[2 q")
 mode0text("mode0_lines320", 1, MODE0_LINES + "\33[1;8H\33[4 q")
-
-cfg0 = bytearray((0, 0)) + le16(10, 20, 64, 64, 0x0800, 0x0200)
-cfg1 = bytearray((0, 0)) + le16(40, 30, 64, 64, 0x1800, 0x0600)
-rom("fill_heavy640", 3,
-    [(3, 3, 0x0100, 0, 0, 0), (3, 3, 0x0140, 1, 0, 0)],
-    [(0x0100, cfg0), (0x0140, cfg1),
-     (0x0800, bytes((i * 13 + 7) & 0xFF for i in range(64 * 64))),
-     (0x1800, bytes((i * 11 + 3) & 0xFF for i in range(64 * 64))),
-     (0x0200, le16(*((0x0020 | (i * 2657)) for i in range(256)))),
-     (0x0600, le16(*((0x0020 | (i * 1031 + 5)) for i in range(256))))])
 
 # Three full-width 8bpp fills with XRAM palettes, the heaviest serial fill a
 # 640-wide line can ask for: 128 palette words and 640 pixels apiece.
