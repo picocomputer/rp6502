@@ -5,7 +5,6 @@
  */
 
 #include "opl_script.h"
-#include "opl_lle.h"
 #include "core/sys/ring.h"
 
 #include <stdlib.h>
@@ -25,6 +24,33 @@ void opl_script_add(opl_script_t *s, uint32_t n, uint8_t reg, uint8_t val)
         s->w = realloc(s->w, s->cap * sizeof *s->w);
     }
     s->w[s->count++] = (opl_write_t){n, reg, val};
+}
+
+static bool opl_bus_global(uint8_t reg)
+{
+    return reg < 0x20 || reg == 0xBD;
+}
+
+/* Operator registers at the latch of sample n - 2, channel registers in
+ * sample n - 1, globals at cycle 0 of sample n. */
+static int opl_bus_phase(uint8_t reg)
+{
+    if (opl_bus_global(reg))
+        return 0;
+    if (reg >= 0xA0 && reg < 0xD0)
+        return -10;
+    return -19;
+}
+
+int64_t opl_bus_write1(const opl_write_t *w)
+{
+    return (int64_t)w->n * 18 + opl_bus_phase(w->reg);
+}
+
+bool opl_bus_takes(const opl_write_t *prev, const opl_write_t *w)
+{
+    return opl_bus_write1(w) - OPL_BUS_ADDR_LEAD >=
+           opl_bus_write1(prev) + (opl_bus_global(prev->reg) ? 4 : 19);
 }
 
 bool opl_is_reg(uint8_t reg)
@@ -306,7 +332,7 @@ static void opl_dense(int reg, int val, uint32_t gap)
         for (; credit < 96; credit += 72)
             a++;
         opl_write_t w = {a, (uint8_t)reg, (uint8_t)val};
-        if (a >= opl_last.n + 1 + gap && lle_takes(&opl_last, &w))
+        if (a >= opl_last.n + 1 + gap && opl_bus_takes(&opl_last, &w))
         {
             opl_script_add(opl_s, p, w.reg, w.val);
             opl_last = w;
@@ -511,7 +537,7 @@ void opl_script_holes(opl_script_t *s, const opl_script_t *src, uint32_t seed)
             for (uint32_t m = last.n; m <= w.n; m++)
             {
                 const opl_write_t h = {m, holes[k % nh], (uint8_t)opl_rand()};
-                if (lle_takes(&last, &h) && lle_takes(&h, &w))
+                if (opl_bus_takes(&last, &h) && opl_bus_takes(&h, &w))
                 {
                     opl_script_add(s, h.n, h.reg, h.val);
                     last = h;

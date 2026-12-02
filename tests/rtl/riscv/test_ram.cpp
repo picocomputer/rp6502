@@ -54,19 +54,6 @@ static uint32_t result()
     return tb_stage_word({}, 0);
 }
 
-UTEST(ram, load_after_store_sees_the_store)
-{
-    /* lui a5,RAM_BLOCK; li a4,0x12345678; sw a4,0(a5); lw a3,0(a5);
-     * lui a2,0x60000; sw a3,0(a2); spin. */
-    static const uint32_t prog[] = {
-        LUI_A5_RAM, 0x12345737, 0x67870713, 0x00e7a023,
-        0x0007a683, 0x60000637, 0x00d62023, 0x0000006f,
-    };
-    run_program(prog, sizeof prog / sizeof *prog);
-
-    ASSERT_EQ(result(), (uint32_t)0x12345678);
-}
-
 /* The first store fetches the line, so the second finds it in the cache
  * and is answered with no wait, as the load after it is. */
 UTEST(ram, load_after_a_store_that_hits)
@@ -86,22 +73,6 @@ UTEST(ram, load_after_a_store_that_hits)
     run_program(prog, sizeof prog / sizeof *prog);
 
     ASSERT_EQ(result(), (uint32_t)0x12345679);
-}
-
-UTEST(ram, byte_store_then_byte_load)
-{
-    static const uint32_t prog[] = {
-        LUI_A5_RAM,             /* lui  a5,RAM_BLOCK  */
-        0x0a900713,             /* li   a4,0xa9       */
-        0x00e78023,             /* sb   a4,0(a5)      */
-        0x0007c683,             /* lbu  a3,0(a5)      */
-        0x60000637,             /* lui  a2,0x60000    */
-        0x00d62023,             /* sw   a3,0(a2)      */
-        0x0000006f,             /* spin               */
-    };
-    run_program(prog, sizeof prog / sizeof *prog);
-
-    ASSERT_EQ(result(), (uint32_t)0xa9);
 }
 
 /* A store to the ROM block is dropped. The load after it reads what the

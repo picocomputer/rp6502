@@ -234,8 +234,9 @@ static void restore(Vopl *d, const std::vector<uint32_t> &img, int skip,
         edge(d);
 }
 
-/* What the last stop held, for the sweep's report. */
+/* What the last stop held, and whether its request waited for quiet. */
 static unsigned g_q_len, g_rst_pend;
+static bool g_waited;
 
 /* Flop states a stop seldom finds: the tremolo's step taken with test bit
  * 3 clear, the tremolo falling, and the EG timer's carry. */
@@ -317,6 +318,7 @@ static long run_case(const Case &c, bool check_image = true)
         sa.drive(a);
         edge(a);
     }
+    g_waited = !a->opl_quiet;
     while (!a->opl_quiet)
     {
         sa.drive(a);
@@ -411,14 +413,6 @@ static long run_case(const Case &c, bool check_image = true)
     return bad;
 }
 
-UTEST(opl_sst, a_save_with_the_queue_full_comes_back)
-{
-    Case c;
-    c.seed = 11;
-    c.offset = 400;
-    ASSERT_EQ(-1L, run_case(c));
-}
-
 UTEST(opl_sst, a_save_across_the_reset_comes_back)
 {
     Case c;
@@ -428,13 +422,17 @@ UTEST(opl_sst, a_save_across_the_reset_comes_back)
     ASSERT_EQ(-1L, run_case(c));
 }
 
-/* 64 request points across one frame, the reset's half the time, each
- * stopped at quiet plus 0, 4 or 23 clocks. */
+/* Request points across one frame, the reset's half the time, each
+ * stopped at quiet plus 0, 4 or 23 clocks, until each lag has stopped
+ * both on a request that waited for quiet and on one that did not, and
+ * stops have found the queue full and the reset pending. */
 UTEST(opl_sst, every_save_point_in_a_frame_comes_back)
 {
     static const int lags[] = {0, 4, 23};
     int full = 0, queued = 0, reset = 0;
-    for (int i = 0; i < 64; i++)
+    bool seen[2][3] = {};
+    int left = 6, i;
+    for (i = 0; i < 64 && (left || !full || !reset); i++)
     {
         Case c;
         c.seed = 100 + (unsigned)i;
@@ -450,9 +448,17 @@ UTEST(opl_sst, every_save_point_in_a_frame_comes_back)
         full += g_q_len == 256;
         queued += g_q_len != 0;
         reset += g_rst_pend != 0;
+        if (!seen[g_waited][i % 3])
+        {
+            seen[g_waited][i % 3] = true;
+            left--;
+        }
     }
-    fprintf(stderr, "  64 stops: %d with the queue full, %d with writes queued, "
-                    "%d with the reset pending\n", full, queued, reset);
+    fprintf(stderr, "  %d stops: %d with the queue full, %d with writes queued, "
+                    "%d with the reset pending\n", i, full, queued, reset);
+    ASSERT_EQ(0, left);
+    ASSERT_GT(full, 0);
+    ASSERT_GT(reset, 0);
 }
 
 /* Stops on each rare flop state come back, and the state, cleared in B,

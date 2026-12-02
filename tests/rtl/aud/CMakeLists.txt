@@ -16,19 +16,13 @@ rp6502_add_module_test(psg SHARDS 1 MACHINE pocket
 set(AUD_BENCH_RTL ${RP6502_ASSETS}/rsmp_coef_pkg.sv
     ${RP6502_SRC}/core/aud/pcm.sv ${CMAKE_CURRENT_LIST_DIR}/tb_aud.sv)
 
-rp6502_add_module_test(rsmp_rtl MACHINE pocket
-    TOP tb_aud
-    RTL ${AUD_BENCH_RTL}
-    SOURCES test_rsmp_rtl.cpp ${RP6502_SRC}/core/aud/rsmp.c
-    INCLUDES ${RP6502_SRC} ${RP6502_GEN}
-    DEPENDS rp6502_gen_assets rp6502_gen_c
-    TIMEOUT 300)
-
-# PCM against pcm.c, and the savestate port of the filter and PCM.
+# PCM against pcm.c, the OPL2's resampler against rsmp.c, and the
+# savestate port of the filter and PCM.
 rp6502_add_module_test(pcm_rtl SHARDS 1 MACHINE pocket
     TOP tb_aud
     RTL ${AUD_BENCH_RTL}
-    SOURCES test_pcm_rtl.cpp test_aud_sst.cpp pcm_shim.c ${RP6502_SRC}/core/aud/rsmp.c
+    SOURCES test_pcm_rtl.cpp test_rsmp_rtl.cpp test_aud_sst.cpp pcm_shim.c
+        ${RP6502_SRC}/core/aud/rsmp.c
         ${RP6502_SRC}/core/sys/div64.c ${RP6502_SRC}/core/sys/ring.c
     INCLUDES ${CMAKE_CURRENT_LIST_DIR} ${RP6502_SRC} ${RP6502_GEN}
         ${RP6502_SRC}/host/pocket
@@ -36,25 +30,14 @@ rp6502_add_module_test(pcm_rtl SHARDS 1 MACHINE pocket
     DEPENDS rp6502_gen_assets rp6502_gen_c
     TIMEOUT 600)
 
-# YM3812-LLE, nukeykt's die model, is the oracle opl.sv is held to, as opl.c
-# is. It is GPL-2 and is compiled into this test only. The test also holds
-# opl.sv's savestate port.
-rp6502_submodule(vendor/YM3812-LLE SENTINEL fmopl2.c
-    WANTS "the OPL2 test" OPTIONAL RESULT RP6502_HAVE_LLE)
-if(RP6502_HAVE_LLE)
-    set(_emu ${RP6502_ROOT}/tests/host/emu)
-    set(_lle ${RP6502_VENDOR}/YM3812-LLE)
-    rp6502_add_module_test(opl SHARDS 1 MACHINE pocket
-        TOP opl
-        RTL ${RP6502_ASSETS}/opl_rom_pkg.sv ${RP6502_SRC}/core/aud/opl.sv
-        SOURCES test_opl.cpp test_opl_sst.cpp ${RP6502_SRC}/core/aud/opl.c
-            ${_emu}/opl_script.c ${_emu}/opl_lle.c ${_lle}/fmopl2.c
-        INCLUDES ${RP6502_GEN} ${_emu} ${_lle} ${RP6502_SRC}/host/pocket
-        DEPENDS rp6502_gen_assets rp6502_gen_c
-        TIMEOUT 900)
-    set_source_files_properties(${_lle}/fmopl2.c PROPERTIES
-        COMPILE_OPTIONS "-O2;-w")
-else()
-    message(WARNING
-        "YM3812-LLE absent -- the OPL2 RTL test and its savestate cases skipped.")
-endif()
+# opl.sv against opl.c, and its savestate port. test_opl.c in the
+# emulator's tree holds opl.c to the die.
+set(_emu ${RP6502_ROOT}/tests/host/emu)
+rp6502_add_module_test(opl SHARDS 1 MACHINE pocket
+    TOP opl
+    RTL ${RP6502_ASSETS}/opl_rom_pkg.sv ${RP6502_SRC}/core/aud/opl.sv
+    SOURCES test_opl.cpp test_opl_sst.cpp ${RP6502_SRC}/core/aud/opl.c
+        ${_emu}/opl_script.c
+    INCLUDES ${RP6502_GEN} ${_emu} ${RP6502_SRC}/host/pocket
+    DEPENDS rp6502_gen_assets rp6502_gen_c
+    TIMEOUT 900)

@@ -20,16 +20,26 @@ static Vwiring *dut;
 
 static uint32_t fb[640 * 480];
 
-static bool boot(const char *name, size_t px)
+/* A ROM of the corpus booted, and its first frame captured. A boot
+ * returns once the machine has been quiet for two frames. */
+static bool boot_capture(const char *name, size_t px, std::vector<uint8_t> &rom)
 {
-    std::vector<uint8_t> rom;
     std::string path = std::string(ROMS_DIR "/") + name + ".rp6502";
     if (!tb_rom_read(path.c_str(), rom) || !tb_boot(dut, rom))
         return false;
-    static uint32_t once[640 * 480];
-    tb_capture(dut, rom, once, px);
     tb_capture(dut, rom, fb, px);
-    return memcmp(once, fb, px * sizeof(uint32_t)) == 0;
+    return true;
+}
+
+/* As boot_capture, and the next frame the same. */
+static bool boot(const char *name, size_t px)
+{
+    std::vector<uint8_t> rom;
+    if (!boot_capture(name, px, rom))
+        return false;
+    static uint32_t again[640 * 480];
+    tb_capture(dut, rom, again, px);
+    return memcmp(again, fb, px * sizeof(uint32_t)) == 0;
 }
 
 UTEST(vidregs, console_return_restores_vsync_line)
@@ -65,7 +75,8 @@ UTEST(vidregs, a_16_10_canvas_puts_the_vsync_line_at_400)
  * clock claims on sprite_pair and mode5c_pair say, in the mode suites. */
 UTEST(vidregs, sprite_overrun_cuts_the_row)
 {
-    ASSERT_TRUE(boot("sprite_overrun", 320 * 240));
+    std::vector<uint8_t> rom;
+    ASSERT_TRUE(boot_capture("sprite_overrun", 320 * 240, rom));
     /* What was painted before the row ran out: a 320 wide row has two lines
      * of timing, so the cut lands a line later than it would on one. */
     ASSERT_EQ(host_crc32(0, fb, 320 * 240 * sizeof(uint32_t)), 0xD1033AE3u);
@@ -76,7 +87,8 @@ UTEST(vidregs, sprite_overrun_cuts_the_row)
  * picture alone. */
 UTEST(vidregs, custom_sprite_overrun_cuts_the_row)
 {
-    ASSERT_TRUE(boot("mode5c_overrun", 320 * 240));
+    std::vector<uint8_t> rom;
+    ASSERT_TRUE(boot_capture("mode5c_overrun", 320 * 240, rom));
     ASSERT_EQ(host_crc32(0, fb, 320 * 240 * sizeof(uint32_t)), 0xDF872245u);
 }
 

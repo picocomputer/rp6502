@@ -11,6 +11,8 @@
 #include "utest.h"
 #include "xreg_prog.h"
 
+#include <cstring>
+#include <string>
 #include <vector>
 
 static Vwiring *dut;
@@ -22,12 +24,19 @@ UTEST(xregs, the_program_reaches_the_devices)
 
     int strikes = 0;
     bool bel_gate_prev = false;
+    std::string console;
     ASSERT_TRUE(tb_boot_each(dut, rom, nullptr, [&] {
         const bool bg = dut->rootp->wiring__DOT__psg__DOT__ch_adsr[8] != 0;
         if (!bel_gate_prev && bg)
             strikes++;
         bel_gate_prev = bg;
+        if (dut->wiring_rv_tx_valid)
+            console.push_back((char)dut->wiring_rv_tx_data);
     }));
+
+    /* What the program prints, as the emulator prints it. */
+    ASSERT_EQ(console.size(), sizeof xreg_console);
+    ASSERT_EQ(memcmp(console.data(), xreg_console, sizeof xreg_console), 0);
 
     /* The program sends BEL twice, first with the bell muted and then
      * unmuted, so the bell strikes once. */

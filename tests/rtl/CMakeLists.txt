@@ -89,12 +89,6 @@ endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/rp6502_verilate.cmake)
 
-if(_mister)
-    add_test(NAME w65c02_gen
-        COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/core/wdc/cpu.py --report)
-    set_tests_properties(w65c02_gen PROPERTIES LABELS "gate;rtl;mister")
-endif()
-
 # tests/cpu registers its simulator tests with the helpers that
 # rp6502_verilate.cmake defines, so that file has to be included first.
 add_subdirectory(${RP6502_ROOT}/tests/cpu cpu)

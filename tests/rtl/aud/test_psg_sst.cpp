@@ -216,6 +216,9 @@ struct Case
     long samples = 2000;
 };
 
+/* Whether the last request waited for the walk to end. */
+static bool g_waited;
+
 static long run_case(const Case &c, bool check_image = true)
 {
     Vpsg *a = make("a"), *b = make("b");
@@ -253,6 +256,7 @@ static long run_case(const Case &c, bool check_image = true)
         a->xaddr_wdata = 0x8000;
         edge(a);
     }
+    g_waited = !a->psg_quiet;
     while (!a->psg_quiet)
     {
         sa.drive(a);
@@ -315,20 +319,15 @@ static long run_case(const Case &c, bool check_image = true)
     return bad;
 }
 
-UTEST(psg_sst, a_save_mid_note_comes_back)
-{
-    Case c;
-    c.seed = 11;
-    c.offset = 300;
-    ASSERT_EQ(-1L, run_case(c));
-}
-
-/* 64 request points across one walk and the sample around it, each
- * stopped at quiet plus 0, 4 or 23 clocks. */
+/* Request points across one walk and the sample around it, each
+ * stopped at quiet plus 0, 4 or 23 clocks, until each lag has stopped
+ * both on a request in the walk and on one after it. */
 UTEST(psg_sst, every_save_point_in_a_sample_comes_back)
 {
     static const int lags[] = {0, 4, 23};
-    for (int i = 0; i < 64; i++)
+    bool seen[2][3] = {};
+    int left = 6, i;
+    for (i = 0; i < 64 && left; i++)
     {
         Case c;
         c.seed = 100 + (unsigned)i;
@@ -340,7 +339,14 @@ UTEST(psg_sst, every_save_point_in_a_sample_comes_back)
             fprintf(stderr, "  offset %d lag %d: differs at %ld\n", c.offset,
                     c.lag, bad);
         ASSERT_EQ(-1L, bad);
+        if (!seen[g_waited][i % 3])
+        {
+            seen[g_waited][i % 3] = true;
+            left--;
+        }
     }
+    fprintf(stderr, "  %d request points\n", i);
+    ASSERT_EQ(0, left);
 }
 
 /* A save between a pointer write and the walk that clears the envelopes

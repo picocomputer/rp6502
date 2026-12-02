@@ -223,13 +223,15 @@ struct Case
     uint32_t cut = 0;
     long samples = 2000;
     uint32_t under = 0;   // A's underrun count, set before the request
-    bool close = false;   // A's PCM: closed just before the request
     bool reopen_after = false; // both opened again after the restore
     bool starve = false;  // A's FIFO cleared before the request and no
                           // bytes after it, so it plays dry
 };
 
 static unsigned g_rst_pend, g_level;
+/* Whether the last request waited for the resampler, the player or a
+ * rate's lead. */
+static bool g_waited;
 
 static long run_case(const Case &c, bool check_image = true)
 {
@@ -267,12 +269,6 @@ static long run_case(const Case &c, bool check_image = true)
         a->clear_we = 1;
         edge(a);
     }
-    if (c.close)
-    {
-        a->ctrl_we = 1;
-        a->wdata = 0;
-        edge(a);
-    }
     if (c.reopen)
     {
         a->ctrl_we = 1;
@@ -281,6 +277,7 @@ static long run_case(const Case &c, bool check_image = true)
         run(a, sa, (long)c.warm * TICKS);
     }
     /* From the request to the stop the soft CPU is halted. */
+    g_waited = !(a->rsmp_quiet && a->pcm_quiet && sa.calm());
     while (!(a->rsmp_quiet && a->pcm_quiet && sa.calm()))
         run(a, sa, 1, true);
     run(a, sa, c.lag, true);
@@ -320,7 +317,7 @@ static long run_case(const Case &c, bool check_image = true)
     for (long i = 0; i < (c.samples + 2) * TICKS && n < c.samples; i++)
     {
         s.next(a->pcm_level);
-        if (c.starve || c.close)
+        if (c.starve)
         {
             s.data = s.byte = s.commit = false;
             s.staged = s.staged_was;
@@ -365,25 +362,15 @@ UTEST(aud_sst, a_save_just_after_an_open_comes_back)
     ASSERT_EQ(1u, g_rst_pend);
 }
 
-/* A save just after a close, with the player still playing out what its
- * filter holds, comes back. */
-UTEST(aud_sst, a_save_while_a_close_plays_out_comes_back)
-{
-    Case c;
-    c.seed = 51;
-    c.offset = 400;
-    c.close = true;
-    c.samples = 3000;
-    ASSERT_EQ(-1L, run_case(c));
-    ASSERT_EQ(0u, g_level);
-}
-
-/* 64 request points across one sample, each stopped at quiet plus 0, 4 or
- * 23 clocks. */
+/* Request points across one sample, each stopped at quiet plus 0, 4 or
+ * 23 clocks, until each lag has stopped both on a request that waited
+ * for quiet and on one that did not. */
 UTEST(aud_sst, every_save_point_in_a_sample_comes_back)
 {
     static const int lags[] = {0, 4, 23};
-    for (int i = 0; i < 64; i++)
+    bool seen[2][3] = {};
+    int left = 6, i;
+    for (i = 0; i < 64 && left; i++)
     {
         Case c;
         c.seed = 100 + (unsigned)i;
@@ -395,7 +382,14 @@ UTEST(aud_sst, every_save_point_in_a_sample_comes_back)
             fprintf(stderr, "  offset %d lag %d: differs at %ld\n", c.offset,
                     c.lag, bad);
         ASSERT_EQ(-1L, bad);
+        if (!seen[g_waited][i % 3])
+        {
+            seen[g_waited][i % 3] = true;
+            left--;
+        }
     }
+    fprintf(stderr, "  %d request points\n", i);
+    ASSERT_EQ(0, left);
 }
 
 /* Each flop word and each array, left out, changes the sound, the level

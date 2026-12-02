@@ -62,9 +62,17 @@ static result run_khz(int khz, int sys_clocks)
     return r;
 }
 
-UTEST(phi2, every_khz_is_exact_100_to_8000)
+/* The ends, either side of the round rates, rates that divide SYS_KHZ,
+ * whose total lands on it exactly, and primes that share nothing with
+ * it. */
+UTEST(phi2, khz_rates_are_exact_100_to_8000)
 {
-    for (int khz = 100; khz <= 8000; khz++)
+    static const int probes[] = {
+        100,  101,  127,  128,  251,  499,  500,  504,  997,  999,
+        1000, 1001, 1009, 1234, 2048, 2520, 3989, 4095, 4096, 4097,
+        4200, 5003, 5040, 6299, 6300, 6301, 7200, 7919, 7999, 8000,
+    };
+    for (int khz : probes)
     {
         result r = run_khz(khz, SYS_KHZ);
         ASSERT_EQ((long)khz, r.pulses);

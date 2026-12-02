@@ -323,9 +323,10 @@ UTEST(multicycle, rw)
     }
 }
 
-/* vsync: the frame count, the pending bit and $FFF0's mirror. The video
- * runs at its own pace, so each frame's vsync falls where it falls
- * against the enable. */
+/* vsync: the frame count, the pending bit and $FFF0's mirror. From the
+ * start and once each vsync is past, the beam is put a line or two before
+ * the next at a random pixel, so the vsyncs come some 4000 clocks apart and each falls
+ * on its own clock of the enable's pattern. */
 UTEST(multicycle, vsync)
 {
     for (int khz : RATES)
@@ -333,12 +334,25 @@ UTEST(multicycle, vsync)
         prog_t p = soft_loop(khz, 0x56789ABu + (uint32_t)khz,
                              [](prog_t &q) { q.wait_random(S0, T1, 15); });
         power_on(p, loop_6502({}));
-        uint8_t frames = dut->rootp->wiring__DOT__ria__DOT__regs[3];
-        /* The machine's frame is 840000 clocks; four vsyncs, the first a
-         * share of a frame in. */
-        RUN_CHECKED(4L * 840000L, 1000);
-        ASSERT_GE((uint8_t)(dut->rootp->wiring__DOT__ria__DOT__regs[3]
-                            - frames), 3);
+        auto *r = dut->rootp;
+        uint8_t frames = r->wiring__DOT__ria__DOT__regs[3];
+        uint32_t s = 0x9E3779B9u + (uint32_t)khz;
+        for (long i = 0; i < 200000; i++)
+        {
+            tick();
+            if (i == 0 || r->wiring__DOT__vid_v == 480)
+            {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                r->wiring__DOT__vid_v = 477;
+                r->wiring__DOT__vid_h = (uint16_t)(s % 800);
+            }
+        }
+        ASSERT_EQ(mon.violations, 0L);
+        ASSERT_GT(mon.captures, 100L);
+        ASSERT_GE(turns(), (uint32_t)1000);
+        ASSERT_GE((uint8_t)(r->wiring__DOT__ria__DOT__regs[3] - frames), 40);
     }
 }
 

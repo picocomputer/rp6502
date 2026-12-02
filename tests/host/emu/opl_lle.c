@@ -25,10 +25,8 @@ void FMOPL2_Clock(fmopl2_t *chip);
 #define LLE_RELEASE 15
 
 /* A one-clock WR pulse in the first master clock of cycle C raises the die's
- * internal write strobe from cycle C + 2. The address pulse goes 5 cycles
- * before the data pulse. */
+ * internal write strobe from cycle C + 2. */
 #define LLE_SYNC 2
-#define LLE_ADDR_LEAD 5
 
 /* The word latched at SH fall k after the release is sample k - LLE_LAG. */
 #define LLE_LAG 1
@@ -78,34 +76,6 @@ static void lle_pulse(int a0, uint8_t data)
     lle.input.wr = 1;
 }
 
-static bool lle_global(uint8_t reg)
-{
-    return reg < 0x20 || reg == 0xBD;
-}
-
-/* The cycle of write1, relative to sample n's cycle 0, that makes the die
- * take the write as the engine applies it before sample n: operator
- * registers at the latch of sample n - 2, channel registers in sample n - 1,
- * globals at cycle 0 of sample n. */
-static int lle_phase(uint8_t reg)
-{
-    if (lle_global(reg))
-        return 0;
-    if (reg >= 0xA0 && reg < 0xD0)
-        return -10;
-    return -19;
-}
-
-static int64_t lle_write1(const opl_write_t *w)
-{
-    return (int64_t)w->n * 18 + lle_phase(w->reg);
-}
-
-bool lle_takes(const opl_write_t *prev, const opl_write_t *w)
-{
-    return lle_write1(w) - LLE_ADDR_LEAD >= lle_write1(prev) + (lle_global(prev->reg) ? 4 : 19);
-}
-
 const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *out)
 {
     static char why[96];
@@ -114,7 +84,7 @@ const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *o
 
     /* Nothing goes on the bus before the release. */
     for (size_t i = 0; i < count; i++)
-        if (!(i ? lle_takes(&w[i - 1], &w[i]) : lle_write1(&w[i]) - LLE_ADDR_LEAD >= LLE_SYNC))
+        if (!(i ? opl_bus_takes(&w[i - 1], &w[i]) : opl_bus_write1(&w[i]) - OPL_BUS_ADDR_LEAD >= LLE_SYNC))
         {
             snprintf(why, sizeof why, "write %zu (%02X=%02X at sample %u) is too soon for the bus",
                      i, w[i].reg, w[i].val, (unsigned)w[i].n);
@@ -147,7 +117,7 @@ const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *o
     {
         if (i < count)
         {
-            int64_t at = (lle_write1(&w[i]) - LLE_SYNC - (data ? 0 : LLE_ADDR_LEAD)) * LLE_CYCLE;
+            int64_t at = (opl_bus_write1(&w[i]) - LLE_SYNC - (data ? 0 : OPL_BUS_ADDR_LEAD)) * LLE_CYCLE;
             if (t == at)
             {
                 lle_pulse(data, data ? w[i].val : w[i].reg);

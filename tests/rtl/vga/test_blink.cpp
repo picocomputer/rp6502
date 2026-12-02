@@ -16,7 +16,6 @@
 #include "session_prog.h"
 #include "tb_machine.h"
 #include "tb_rom.h"
-#include "tb_term.h"
 #include "utest.h"
 
 #include <cstdio>
@@ -25,28 +24,44 @@
 
 static Vwiring *dut;
 
-/* The firmware writes its own blink phase to screen_shadow as it ticks, so a
- * pinned phase is written again before every clock rather than once. */
-static int pinned_blink = -1;
+/* A cell of mode0's cell memory, a byte lane at a time. */
+static void term_cell_set(size_t i, uint32_t v)
+{
+    auto *r = dut->rootp;
+    r->wiring__DOT__mode0__DOT__cell0[i] = (uint8_t)v;
+    r->wiring__DOT__mode0__DOT__cell1[i] = (uint8_t)(v >> 8);
+    r->wiring__DOT__mode0__DOT__cell2[i] = (uint8_t)(v >> 16);
+    r->wiring__DOT__mode0__DOT__cell3[i] = (uint8_t)(v >> 24);
+}
 
-static void capture_frame(const std::vector<uint8_t> &rom, uint32_t *fb)
+/* Lines 400 to 415, the terminal's row 25, of the frame after a whole
+ * one in blink phase, which the row has then taken up. The firmware writes
+ * its own phase to screen_shadow as it ticks, so the phase is written
+ * again before every clock rather than once. */
+static void capture_row25(const std::vector<uint8_t> &rom, int blink,
+                          uint32_t *fb)
 {
     auto ck = [&] {
-        if (pinned_blink >= 0)
-            dut->rootp->wiring__DOT__mode0__DOT__screen_shadow =
-                (uint8_t)pinned_blink;
+        dut->rootp->wiring__DOT__mode0__DOT__screen_shadow = (uint8_t)blink;
         tb_platform_clock(dut, rom, nullptr);
     };
-    while (dut->wiring_scanline != 524)
-        ck();
-    while (dut->wiring_scanline != 0)
-        ck();
+    for (int frame = 0; frame < 2; frame++)
+    {
+        while (dut->wiring_scanline != 524)
+            ck();
+        while (dut->wiring_scanline != 0)
+            ck();
+    }
     size_t at = 0;
-    while (at < 640 * 480)
+    while (at < 416 * 640)
     {
         ck();
         if (dut->wiring_vid_de)
-            fb[at++] = tb_rgba8(dut->wiring_vid_pixel);
+        {
+            if (at >= 400 * 640)
+                fb[at - 400 * 640] = tb_rgba8(dut->wiring_vid_pixel);
+            at++;
+        }
     }
 }
 
@@ -69,19 +84,14 @@ UTEST(blink, off_phase_blanks_the_glyph)
         return (uint32_t)r->wiring__DOT__mode0__DOT__row_mem[2 * i + slot]
                & 0x1FFFu;
     };
-    term_cell_set(r, row_word(25), (0x0002u << 16) | 'B');
+    term_cell_set(row_word(25), (0x0002u << 16) | 'B');
 
-    static uint32_t on[640 * 480], off[640 * 480];
-    pinned_blink = 0;
-    capture_frame(rom, on);
-    capture_frame(rom, on);
-    pinned_blink = 2;
-    capture_frame(rom, off);
-    capture_frame(rom, off);
-    pinned_blink = -1;
+    static uint32_t on[16 * 640], off[16 * 640];
+    capture_row25(rom, 0, on);
+    capture_row25(rom, 2, off);
 
     bool changed = false;
-    for (int y = 25 * 16; y < 26 * 16 && !changed; y++)
+    for (int y = 0; y < 16 && !changed; y++)
         for (int x = 0; x < 8; x++)
             if (on[y * 640 + x] != off[y * 640 + x])
             {

@@ -27,21 +27,21 @@ extern "C" {
 
 static Vwiring *dut;
 
-static std::vector<uint8_t> rom_code_page(uint16_t cp)
-{
-    tb_asm a;
-    a.store(TB_API_A, (uint8_t)cp);
-    a.store(TB_API_X, (uint8_t)(cp >> 8));
-    a.call(0x03);
-    a.put_ax();
-    a.stp();
-    return tb_rom_image(TB_ORG, a.b);
-}
-
-static std::vector<uint8_t> rom_attr_code_page(const std::vector<uint16_t> &sets)
+/* Code page cp asked for with the code page call, whose answer is the page
+ * in force; then, through the attribute, each of sets, and the page read
+ * back. Every answer is printed. */
+static std::vector<uint8_t> rom_code_pages(const std::vector<uint16_t> &calls,
+                                           const std::vector<uint16_t> &sets)
 {
     const uint8_t ATTR_CODE_PAGE = 0x02;
     tb_asm a;
+    for (uint16_t cp : calls)
+    {
+        a.store(TB_API_A, (uint8_t)cp);
+        a.store(TB_API_X, (uint8_t)(cp >> 8));
+        a.call(0x03);
+        a.put_ax();
+    }
     for (uint16_t cp : sets)
     {
         a.pushl(cp);
@@ -65,23 +65,9 @@ static uint16_t reported(const std::string &out, size_t at)
     return (uint16_t)((uint8_t)out[at] | ((uint8_t)out[at + 1] << 8));
 }
 
-UTEST(fontstore, boot_image_matches_font_init)
+/* The font store holds what font.c makes for code page cp. */
+static void store_holds(int *utest_result, uint16_t cp)
 {
-    ASSERT_TRUE(tb_boot(dut, rom_code_page(437)));
-    font_init();
-    auto *r = dut->rootp;
-    for (size_t i = 0; i < sizeof(font16); i++)
-        ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f16, i), font16[i]);
-    for (size_t i = 0; i < sizeof(font8); i++)
-        ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f8, i), font8[i]);
-}
-
-static void one_page(int *utest_result, uint16_t cp)
-{
-    std::string out;
-    ASSERT_TRUE(tb_boot(dut, rom_code_page(cp), &out));
-    ASSERT_EQ(out.size(), (size_t)2);
-    ASSERT_EQ(reported(out, 0), cp);
     font_init();
     font_set_code_page(cp);
     auto *r = dut->rootp;
@@ -91,50 +77,30 @@ static void one_page(int *utest_result, uint16_t cp)
         ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f8, i), font8[i]);
 }
 
-UTEST(fontstore, code_page_720) { one_page(utest_result, 720); }
-UTEST(fontstore, code_page_775) { one_page(utest_result, 775); }
-UTEST(fontstore, code_page_866) { one_page(utest_result, 866); }
-UTEST(fontstore, code_page_869) { one_page(utest_result, 869); }
-
-UTEST(fontstore, unknown_code_page_keeps_the_one_in_force)
+/* The boot image is code page 437, and the attribute reads it back. */
+UTEST(fontstore, boot_image_matches_font_init)
 {
     std::string out;
-    ASSERT_TRUE(tb_boot(dut, rom_code_page(999), &out));
+    ASSERT_TRUE(tb_boot(dut, rom_code_pages({}, {}), &out));
     ASSERT_EQ(out.size(), (size_t)2);
     ASSERT_EQ(reported(out, 0), (uint16_t)437);
-    font_init();
-    auto *r = dut->rootp;
-    for (size_t i = 0; i < sizeof(font16); i++)
-        ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f16, i), font16[i]);
-    for (size_t i = 0; i < sizeof(font8); i++)
-        ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f8, i), font8[i]);
+    store_holds(utest_result, 437);
 }
 
-UTEST(fontstore, attribute_get_reports_the_boot_default)
+/* Code page 866, set with the call and again through the attribute, stays
+ * in force through the call for 999 and the attribute's set of 1252,
+ * pages the fonts do not have. */
+UTEST(fontstore, a_code_page_set_stays_through_unknown_ones)
 {
     std::string out;
-    ASSERT_TRUE(tb_boot(dut, rom_attr_code_page({}), &out));
-    ASSERT_EQ(out.size(), (size_t)2);
-    ASSERT_EQ(reported(out, 0), (uint16_t)437);
-}
-
-/* The fonts have no code page 1252, so the second set fails and 850
- * stays. */
-UTEST(fontstore, attribute_set_of_an_unknown_page_keeps_the_one_in_force)
-{
-    std::string out;
-    ASSERT_TRUE(tb_boot(dut, rom_attr_code_page({850, 1252}), &out));
-    ASSERT_EQ(out.size(), (size_t)6);
-    ASSERT_EQ(reported(out, 0), (uint16_t)0);
-    ASSERT_EQ(reported(out, 2), (uint16_t)0xFFFF);
-    ASSERT_EQ(reported(out, 4), (uint16_t)850);
-    font_init();
-    font_set_code_page(850);
-    auto *r = dut->rootp;
-    for (size_t i = 0; i < sizeof(font16); i++)
-        ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f16, i), font16[i]);
-    for (size_t i = 0; i < sizeof(font8); i++)
-        ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f8, i), font8[i]);
+    ASSERT_TRUE(tb_boot(dut, rom_code_pages({866, 999}, {866, 1252}), &out));
+    ASSERT_EQ(out.size(), (size_t)10);
+    ASSERT_EQ(reported(out, 0), (uint16_t)866);
+    ASSERT_EQ(reported(out, 2), (uint16_t)866);
+    ASSERT_EQ(reported(out, 4), (uint16_t)0);
+    ASSERT_EQ(reported(out, 6), (uint16_t)0xFFFF);
+    ASSERT_EQ(reported(out, 8), (uint16_t)866);
+    store_holds(utest_result, 866);
 }
 
 UTEST_STATE();

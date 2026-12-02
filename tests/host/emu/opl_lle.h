@@ -18,8 +18,4 @@
  * sample 0 starts. Returns NULL, or why a write cannot go on the bus there. */
 const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *out);
 
-/* Whether the bus can take w after prev: its address write waits 19 cycles
- * after an operator or channel write strobe and 4 after a global one. */
-bool lle_takes(const opl_write_t *prev, const opl_write_t *w);
-
 #endif /* _TESTS_HOST_EMU_OPL_LLE_H_ */
