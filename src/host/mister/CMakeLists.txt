@@ -84,8 +84,9 @@ add_custom_command(OUTPUT ${EXPORT_STAMP}
     VERBATIM)
 add_custom_target(mister_export DEPENDS ${EXPORT_STAMP})
 
-# mister_elab analyses and elaborates the exported tree, which takes
-# seconds, in a fresh copy. Quartus rewrites a project it opens, so the
+# mister_elab analyses and elaborates the exported tree in a fresh copy,
+# a quick check after an RTL edit. The release build does not wait on it:
+# its own synthesis of the same tree begins with the same elaboration. Quartus rewrites a project it opens, so the
 # copy is not the export. build_id.v, which RP6502.sv includes, is written
 # by the flow's pre-flow script, run here by hand.
 if(NOT (QUARTUS_MAP AND QUARTUS_SH))
@@ -151,7 +152,7 @@ rp6502_quartus_gates(NAME "MiSTer" DIR ${FIT_DIR}
         COMMAND ${QUARTUS_ASM} --read_settings_files=off
             --write_settings_files=off RP6502 -c RP6502
         COMMAND ${QUARTUS_STA} RP6502 -c RP6502
-    DEPENDS ${EXPORT_STAMP} ${ELAB_DIR}.stamp)
+    DEPENDS ${EXPORT_STAMP})
 add_custom_target(rbf DEPENDS ${FIT_DIR}/signoff.stamp)
 
 # The release: _Computer/RP6502_<date>.rbf and games/RP6502/boot.rom, the
@@ -188,7 +189,6 @@ else()
         COMMENT "Assembling the MiSTer release"
         VERBATIM)
     add_custom_target(package DEPENDS ${PACKAGE_STAMP})
-    # The one target a plain build makes: the elaboration, the fit and its
-    # release.
-    add_custom_target(mister ALL DEPENDS ${ELAB_DIR}.stamp ${PACKAGE_STAMP})
+    # The one target a plain build makes: the fit and its release.
+    add_custom_target(mister ALL DEPENDS ${PACKAGE_STAMP})
 endif()

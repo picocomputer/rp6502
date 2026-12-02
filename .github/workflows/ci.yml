@@ -860,8 +860,10 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       # Every FPGA core is fit with 17.0.2 Lite, as it is locally; the
-      # mister tag is that Quartus with Cyclone V.
-      QUARTUS_IMAGE: raetro/quartus:mister
+      # mister tag is that Quartus with Cyclone V. GitHub's registry holds
+      # the same image as Docker Hub, inside GitHub's network, pinned by
+      # digest so the Quartus a fit runs on cannot change under it.
+      QUARTUS_IMAGE: ghcr.io/raetro/quartus:mister@sha256:55442b161163dc7723e3d4917ce046fcb682478365fe9320756c9a4ae7d7d4ce
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-pocket.zip
     steps:
       - uses: actions/checkout@v7
@@ -947,7 +949,7 @@ jobs:
     needs: [version]
     runs-on: ubuntu-24.04
     env:
-      QUARTUS_IMAGE: raetro/quartus:mister
+      QUARTUS_IMAGE: ghcr.io/raetro/quartus:mister@sha256:55442b161163dc7723e3d4917ce046fcb682478365fe9320756c9a4ae7d7d4ce
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-mister.zip
     steps:
       - uses: actions/checkout@v7

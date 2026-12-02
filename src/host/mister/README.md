@@ -210,7 +210,7 @@ are no MiSTer targets, and tests/rtl skips `sys_sdc_names`.
 | target | does |
 | --- | --- |
 | `mister_export` | writes the tree; `sdc_gate.py` checks its SDC |
-| `mister_elab` | analysis and elaboration of a copy of the tree, in `build/mister/elab`; seconds, worth running after every RTL edit |
+| `mister_elab` | analysis and elaboration of a copy of the tree, in `build/mister/elab`; a quick check after an RTL edit, which the release build does not wait on |
 | `rbf` | the stock flow's steps, as `quartus_sh --flow compile RP6502` runs them, one by one in `build/mister/bitstream`, with the gates every FPGA host's fit passes (`src/host/fpga/README.md`) |
 | `package` | `build/mister/package/_Computer/RP6502_<date>.rbf` and `games/RP6502/boot.rom`, zipped in `RP6502_MiSTer.zip`; the rbf and `boot.rom` copied into the tree's `releases/`, and the branch's files and license files into the tree |
 | `mister` (all) | the elaboration, `rbf` and `package` |
