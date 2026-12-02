@@ -22,8 +22,9 @@ MiSTer's side behind its host seam (`src/host/fpga/README.md`).
 ## Changes to propose to Main
 
 The core runs on stock Main. These small changes to Main_MiSTer would
-make it better, and are small enough to be likely accepted. Add to this
-list as more come up.
+make it better, and are small enough to be likely accepted. They are
+proposed upstream together, in one batch. Networking needs no change:
+it is PPP over the UART on stock Main (Decisions, below).
 
 - **A shared folder. High priority.** A core can write only inside an
   image Main opened and named; the one file it can make and grow is its
@@ -47,38 +48,13 @@ list as more come up.
   block, so that 8 KB page moves out of the way (The DDR3, below).
   Pretending to be an x86 core is not an option: `is_x86()` turns on all
   of Main's PC support.
-- **Ethernet. High priority.** The machine's only link off the MiSTer is
-  the UART, so it cannot fetch a ROM, set its clock over NTP, or reach
-  what the RIA-W reaches over Wi-Fi. Main already bridges Ethernet
-  frames through DDR3 for about ten cores. Sun, HP 9000, DEC Alpha and
-  IBM RS/6000 share one mailbox protocol in which Main is the wire: the
-  core writes frames into TX slots and Main sends them on a raw socket,
-  and Main writes received frames into RX slots, with a write and read
-  index each way, a generation word for core resets and a MAC word.
-  `support/decalpha/decalpha_enet.cpp` is the cleanest copy, switched on
-  by `is_decalpha()`, over the host layer every bridge uses
-  (`support/minimig/minimig_a2065_ethernet.cpp`): eth0 or eth1
-  promiscuous with a filter on the guest's MAC, a macvlan child of eth0,
-  or tap0. The proposal is decalpha_enet.cpp's own code, polled for
-  RP6502 too, with two changes:
-  - **Our own base.** Every bridge maps 0x1FF00000, outside the part of
-    the DDR3 a core keeps to. Ours is 64 KB at 0x30410000, just past the
-    debug console's block (The DDR3, below). Better still, one module
-    could serve all five cores, given each one's base, magic, status
-    field and MAC prefix, instead of a fifth copy.
-  - **Our own MAC.** A locally administered one, 02 then eth0's low
-    bytes, in place of a vendor OUI.
 
-  No NIC is emulated: the firmware runs lwIP over the slots, as the
-  RIA-W runs it over Wi-Fi, and does its own DHCP. The core needs only
-  the block, reached uncached as the debug console's is, and a Network
-  option in the OSD. On a wired MiSTer the default, eth0, needs no setup:
-  the machine gets its own lease from the LAN. A Wi-Fi station cannot
-  send a second MAC, so over Wi-Fi only tap0 works, and Main has no NAT:
-  today the user routes it by hand. The ask includes that: with no wired
-  link, Main forwards and NATs tap0 out through Wi-Fi and gives the
-  machine an address on it, so outbound connections work with no setup.
-  Inbound ones through the NAT are nice to have, not needed.
+  It should also give the core the loaded ROM's name, to be solved with
+  the folder since both are about Main's files: today Main tells the core
+  a loaded file's extension and never its name, so argv[0] is always
+  `:MiSTer.rp6502` and savestates tell ROMs apart by their length.
+  Knowing the name, and the folder it came from, would give programs
+  their real argv[0] and a current directory beside their ROM.
 - **UTC.** `user_io.cpp`'s `rtc_is_utc()` names the cores (NeXT, HP
   9000, XL1200) whose timestamp, hps_io's `TIMESTAMP`, is UTC; every
   other core gets the MiSTer's local time on the RTC and its local
@@ -95,21 +71,6 @@ list as more come up.
   through the OSD's zone, the same time when that zone is the MiSTer's.
   On a stock Main the OSD's time zone must be the MiSTer's own
   (`/media/fat/linux/timezone`).
-- **The ROM's name.** Main tells the core a loaded file's extension and
-  never its name, so argv[0] is always `:MiSTer.rp6502` and the core
-  tells ROMs apart by their length. Sending the name would give programs
-  their real argv[0].
-- **Settings that save themselves.** The core's options, Keyboard,
-  Region, City and the savestate slot, are kept only when the user picks
-  Save settings, which trips people up on every core. Main could save
-  the status for RP6502 as the OSD closes (`user_io_status_save`, which
-  Save settings calls in `menu.cpp`), a core-name check like the
-  others, and then leave out Save settings for it, as it already leaves
-  them out for Minimig and ST (`if (!is_minimig() && !is_st())`).
-- **The F12 modifier at run time.** Main reads `F12KEYMOD`
-  (`UIO_GET_F12_MOD`) once at core start (`user_io.cpp:1689`). Reading
-  it again would let a core switch between F12 and Win+F12. Low
-  priority: the core keeps Win+F12 for the OSD.
 
 ## Decisions
 
