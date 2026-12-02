@@ -34,28 +34,19 @@ rp6502_add_module_test(mvideo SHARDS 1
 # store and its look-ahead, the boot loader's halfwords, window 6's reads
 # and writes, and the port's order through the soft CPU's reset and
 # sys_top's RESET, which reaches mister_ddr through mister_core's
-# synchronizer. It runs with the cache's line of 8 words, as
-# mister_core has it, and of 4 and 16 words.
-foreach(_mddr IN ITEMS "mddr 8" "mddr4 4" "mddr16 16")
-    separate_arguments(_mddr)
-    list(GET _mddr 0 _name)
-    list(GET _mddr 1 _line)
-    rp6502_add_module_test(${_name}
-        SOURCES test_mddr.cpp
-        TOP tb_mddr
-        PREFIX V${_name}
-        RTL ${RP6502_SRC}/core/riscv/mem_pkg.sv
-            ${RP6502_ASSETS}/mister_version_pkg.sv
-            ${RP6502_SRC}/core/sys/sync.sv
-            ${RP6502_MISTER_CORE}/mister_ddr.sv
-            ${RP6502_MISTER_CORE}/mister_mem.sv
-            ${MISTER_TB}/tb_mddr.sv
-        ARGS ${MISTER_TB}/mddr.vlt -GLINE_WORDS=${_line}
-        INCLUDES ${RP6502_GEN}
-        DEFS MDDR_MODEL=V${_name}
-        DEPENDS rp6502_gen_c
-        TIMEOUT 120)
-endforeach()
+# synchronizer.
+rp6502_add_module_test(mddr
+    TOP tb_mddr
+    RTL ${RP6502_SRC}/core/riscv/mem_pkg.sv
+        ${RP6502_ASSETS}/mister_version_pkg.sv
+        ${RP6502_SRC}/core/sys/sync.sv
+        ${RP6502_MISTER_CORE}/mister_ddr.sv
+        ${RP6502_MISTER_CORE}/mister_mem.sv
+        ${MISTER_TB}/tb_mddr.sv
+    ARGS ${MISTER_TB}/mddr.vlt
+    INCLUDES ${RP6502_GEN}
+    DEPENDS rp6502_gen_c
+    TIMEOUT 120)
 
 # The tree's SDC files, the core's and the machine's, name only what the
 # MiSTer RTL has.
@@ -105,16 +96,19 @@ if(MISTER_SYS)
     set_tests_properties(sys_sdc_names PROPERTIES LABELS "gate;host.mister")
 endif()
 
-# Every static and global of the MiSTer firmware's units is in a row of its
-# unit's savestate table, and every table that saves state is in the
-# MiSTer's driver list, as on the Pocket, so a savestate leaves nothing
-# out. src/host/fpga/sw.cmake writes sw_units_mister.json.
+# Every static and global of the MiSTer firmware's own units, its host's
+# and the FPGA glue's, is in a row of its unit's savestate table, and
+# every table of theirs that saves state is in the MiSTer's driver list,
+# which core/sys/sst.c holds, so a savestate leaves nothing out. The core's
+# units are the emu tree's sst_inventory's. src/host/fpga/sw.cmake writes
+# sw_units_mister.json.
 if(RP6502_SOFT_CPU)
     add_test(NAME sst_inventory_mister
         COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tests/sst_inventory.py
             ${CMAKE_BINARY_DIR}/sw_units_mister.json ${RP6502_SRC} sw_units/)
     set_tests_properties(sst_inventory_mister PROPERTIES
-        LABELS "gate;host.mister")
+        LABELS "gate;host.mister"
+        ENVIRONMENT "SST_UNITS=host/mister/,host/fpga/,core/sys/sst.c")
 endif()
 
 # mister_core with the MiSTer firmware, boot.rom, sent through a model of

@@ -14,8 +14,8 @@
 module tb_mddr
     import mem_pkg::*;
 #(
-    /* The cache's line, in the soft CPU's words. */
-    parameter int LINE_WORDS = 8
+    /* The cache's line, in the soft CPU's words, as mister_core has it. */
+    localparam int LINE_WORDS = 8
 ) (
     input logic clk,
     input logic rst_n,

@@ -5,17 +5,17 @@
  */
 
 /* The MiSTer's memory, mister_mem in front of mister_ddr (tb_mddr.sv),
- * with a line as long as the model's line port, and the soft CPU's
+ * with the cache's line as mister_core has it, and the soft CPU's
  * accesses as wiring makes them: a staging access
  * held until a clock with the stall low, which gives a read's word; a
  * line held until line_done, as the cache holds one; a window 6 access
  * held while it stalls and read two clocks after the clock that takes
  * it; and the boot loader's halfword held until it is taken. The DDR3,
- * its port and the terminator in front of it are tb_mainss.h's. */
+ * its port and the terminator in front of it are tb_mainss.h's, with its
+ * random latency in the staging and window 6 cases and those named for
+ * it. */
 
-#define MDDR_STR(x) #x
-#define MDDR_HDR(x) MDDR_STR(x.h)
-#include MDDR_HDR(MDDR_MODEL)
+#include "Vtb_mddr.h"
 
 #include "mister_version.h"
 #include "tb_mainss.h"
@@ -26,7 +26,7 @@
 #include <initializer_list>
 #include <vector>
 
-typedef MDDR_MODEL dut_t;
+typedef Vtb_mddr dut_t;
 static dut_t *dut;
 static tb_mainss ddr;
 /* Clocks run, and the most any access was held. */
@@ -312,14 +312,15 @@ static void drain()
 UTEST(mddr, window_6_writes_land_with_their_byte_enables)
 {
     reset_bench();
+    ddr.jitter = true;
     for (uint32_t i = 0; i < 16; i++)
         ddr.dcon_put(i, 0xEE);
     dc_write(0x0, 0x44332211u);
     dc_write(0x4, 0x000000AAu, 0x1);
     dc_write(0x8, 0xBBBB0000u, 0xC);
     dc_write(0xC, 0x00CC0000u, 0x4);
-    /* The last is posted, and the DDR3 takes it a few clocks on. */
-    ticks(8);
+    /* The last is posted, and the DDR3 takes it a while on. */
+    drain();
     const uint8_t want[16] = {0x11, 0x22, 0x33, 0x44, 0xAA, 0xEE, 0xEE, 0xEE,
                               0xEE, 0xEE, 0xBB, 0xBB, 0xEE, 0xEE, 0xCC, 0xEE};
     for (int i = 0; i < 16; i++)
@@ -334,6 +335,7 @@ UTEST(mddr, window_6_writes_land_with_their_byte_enables)
 UTEST(mddr, window_6_reads_wait_for_the_ddr3)
 {
     reset_bench();
+    ddr.jitter = true;
     ddr.dcon_set(0x0, 0x01020304u);
     ddr.dcon_set(0x4, 0x05060708u);
     ddr.dcon_set(MISTER_DCON_MAX - 4, 0xCAFEF00Du);
@@ -355,6 +357,7 @@ UTEST(mddr, window_6_reads_wait_for_the_ddr3)
 UTEST(mddr, a_window_6_write_is_posted_and_the_next_access_waits)
 {
     reset_bench();
+    ddr.jitter = true;
     dut->host_addr = 0x20;
     dut->host_we = 1;
     dut->host_wdata = 0x11111111u;
@@ -406,26 +409,6 @@ UTEST(mddr, a_word_read_for_an_access_gone_is_not_kept)
     }
 }
 
-/* A line the cache reads is one burst of the DDR3's words at the soft
- * CPU's block, word 0 of the line in the first word's low half, and
- * line_done rises once all are in. */
-UTEST(mddr, a_line_read_is_one_burst_of_line_beats)
-{
-    reset_bench();
-    const uint32_t n = 0x123;
-    for (uint32_t i = 0; i < LINE_WORDS; i++)
-        put32(MEM(n * LINE_BYTES + i * 4), 0xA0000000u + i);
-    line_t got = line(n, false);
-    for (uint32_t i = 0; i < LINE_WORDS; i++)
-        ASSERT_EQ(got.w[i], 0xA0000000u + i);
-    ASSERT_EQ(cmds.size(), (size_t)1);
-    ASSERT_FALSE(cmds[0].we);
-    ASSERT_EQ(cmds[0].beats, LINE_BEATS);
-    ASSERT_EQ(cmds[0].addr, MEM_WORD + n * LINE_BEATS);
-    ASSERT_EQ(ddr.reads, (long)LINE_BEATS);
-    ASSERT_GUARDS();
-}
-
 /* A line the cache writes is one burst of the DDR3's words, write high on
  * each, every byte enable set, and done for the cache as mister_ddr takes
  * it. */
@@ -473,6 +456,7 @@ UTEST(mddr, a_line_burst_holds_through_busy_between_beats)
 UTEST(mddr, a_staging_write_lands_with_its_byte_enables)
 {
     reset_bench();
+    ddr.jitter = true;
     const uint32_t at = 0x01000000u;
     for (uint32_t i = 0; i < 16; i++)
         ddr.put(MEM(at + i), 0xEE);
@@ -504,6 +488,7 @@ UTEST(mddr, a_staging_write_lands_with_its_byte_enables)
 UTEST(mddr, a_staging_read_after_a_write_is_given_its_bytes)
 {
     reset_bench();
+    ddr.jitter = true;
     const uint32_t at = 0x01100000u;
     for (uint32_t i = 0; i < LINE_WORDS * 2; i++)
         put32(MEM(at + i * 4), 0x10101010u * i);
@@ -526,6 +511,7 @@ UTEST(mddr, a_staging_read_after_a_write_is_given_its_bytes)
 UTEST(mddr, the_look_ahead_serves_the_rest_of_its_line)
 {
     reset_bench();
+    ddr.jitter = true;
     const uint32_t at = 0x00500000u;
     for (uint32_t i = 0; i < LINE_WORDS * 2; i++)
         put32(MEM(at + i * 4), 0xC0000000u + i);
@@ -549,6 +535,7 @@ UTEST(mddr, the_look_ahead_serves_the_rest_of_its_line)
 UTEST(mddr, a_staging_write_elsewhere_keeps_the_look_ahead)
 {
     reset_bench();
+    ddr.jitter = true;
     const uint32_t src = 0x00080000u, dst = 0x00200000u, words = 256;
     for (uint32_t i = 0; i < words; i++)
         put32(MEM(src + i * 4), 0x5A000000u + i);

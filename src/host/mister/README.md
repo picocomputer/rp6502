@@ -818,8 +818,9 @@ hardware: the fitter sets the PLL's counters for the qsf's device.
 In tests/rtl, under the label `host.mister`. The whole-core cases and
 `mddr` run against `tests/host/mister/tb_mainss.h`, the bench's model of
 the DDR3: its port as sys_top's `DDRAM` has it, with the first word of a
-read 14 clocks after the command, the bench's median, or in the cases
-named for it at random from its p99 to its worst; Main's side of it, the
+read 14 clocks after the command, the bench's median, or in the boot,
+the savestate round trip and `mddr`'s staging and window 6 cases at
+random from its p99 to its worst; Main's side of it, the
 savestate slots and the copy of a Load ROM's file; and sysmem's
 terminator in front of it, which holds the port while RESET is high.
 Every case checks that no command leaves the DDR3's part, none is cut
@@ -829,14 +830,13 @@ sees RESET first.
 
 - `mvideo`: `mister_bars` into `mister_video`. Every clock against a
   model of the table above, and `hps_io.sv`'s `video_calc` copied into
-  the test to measure it as `sys/` does: every canvas, a change of
-  canvas, and the same canvas selected again, which may change only
-  the colour.
-- `mddr`, `mddr4` and `mddr16`: `mister_mem` in front of `mister_ddr`,
-  as `mister_core` wires them (`tb_mddr.sv`), with the cache's line of 8
-  words, as the core has it, and of 4 and 16: a line read or written is
-  one burst, write high on every word and held through waitrequest
-  between them; a staging write lands with its byte enables, a read
+  the test to measure it as `sys/` does: the 320x180 and 320x200
+  canvases, each locked and then unchanged in all Main measures, frame
+  after frame.
+- `mddr`: `mister_mem` in front of `mister_ddr`, as `mister_core` wires
+  them (`tb_mddr.sv`), with the cache's line of 8 words, as the core has
+  it: a line read or written is one burst, write high on every word and
+  held through waitrequest between them; a staging write lands with its byte enables, a read
   after it is given its bytes, the look-ahead serves the rest of its
   line, a write elsewhere keeps it and a Load ROM drops it; the boot
   loader writes halfwords and holds `ioctl_wait` until each is taken; a
@@ -854,12 +854,13 @@ sees RESET first.
   has Main copy the file into the ROM slot and mount the save, and the
   ARM serves the slot's requests from `tb_mainsav.h`, Main's rules of
   The save above.
-  - Boot: to the terminal, checked by frame CRC, with the ARM acting 0
-    and 20 clocks after what it reads, and with random DDR3 latency; an
-    OSD reset and a second download boot clean; an empty, an oversized
-    and an index 0x40 file never run; the firmware runs only once the
-    DDR3 has taken its last word; and a dirty cache line at the reset
-    never overwrites a new `boot.rom`. The UART carries what the
+  - Boot, in Main's order: `boot1.rom` at index 0x40 is ignored, and
+    `boot.rom` boots to the terminal, checked by frame CRC, with random
+    DDR3 latency, the firmware running only once the DDR3 has taken its
+    last word; a download lands with the ARM acting 20 clocks after
+    what it reads; an empty and an oversized file never run; and an OSD
+    reset and a second download boot clean, a dirty cache line at the
+    reset never overwriting the new `boot.rom`. The UART carries what the
     firmware prints, every edge where 115200 puts it, and what is typed
     reaches the console.
   - Load ROM: a ROM runs with `:MiSTer.rp6502` as argv[0], on the
@@ -869,9 +870,9 @@ sees RESET first.
     drops the look-ahead on the slot; a ROM too large for the slot, and
     one of exactly 128 MB, writes nothing in the DDR3, is refused on the
     console, and the next ROM runs; an empty file is refused by the
-    loader; and RESET alone, on every clock of a read's way through the
-    port and with the terminator seeing it a clock before the core, with
-    it and after, resets the machine and hangs nothing.
+    loader; and RESET alone, on a read's way through the port, resets
+    the machine and hangs nothing (`mddr` has it on every clock of a
+    read).
   - Input: keys, an E0 key, keys faster than the firmware reads them,
     the mouse's motion, buttons and wheel, and two joysticks' records
     and triggers, a third left unplugged, reach a program's XRAM. The
@@ -879,7 +880,7 @@ sees RESET first.
     (`the_osd_keyboard_setting_picks_the_layout`); the Region and City
     take Main's local time to UTC by the zone's rules
     (`the_osd_time_zone_sets_the_clock`); `status_menumask` bit n
-    follows Region n (`the_osd_shows_the_cities_of_the_region`); and a
+    follows Region n (`osd_settings_reach_the_firmware`); and a
     timestamp that is UTC is used over the RTC
     (`a_utc_timestamp_is_used_over_the_rtc`).
   - `SAVE:`: the first write makes the `.sav`, appends grow it to 16 KiB
@@ -895,23 +896,23 @@ sees RESET first.
     `sleepfile.rp6502` (tests/host/pocket) is saved to a slot, which
     Main writes to its file, and a load takes it back to the save with
     its file reopened, from the slot and, after a Load ROM has Main fill
-    the slot from the file, from there, also with random DDR3 latency;
+    the slot from the file, from there, with random DDR3 latency;
     another ROM's state is refused by its rows, and the machine stays
-    stopped until the OSD's reset; the four slots are each their own; a
-    save while `sleepheld.rp6502` keeps a file open for writing is
-    refused and leaves the slot as it was; and the savestate keys load
-    and save the slot they name (`win_f2_loads_slot_2`,
-    `win_alt_f3_saves_to_slot_3`), while F1 and Alt+F1 without Win reach
-    the program (`plain_f1_reaches_the_program`).
+    stopped until the OSD's reset; the four slots are each their own,
+    from the OSD and from the savestate keys, which load and save the
+    slot they name (`the_four_slots_are_independent`); a save while
+    `sleepheld.rp6502` keeps a file open for writing is refused and
+    leaves the slot as it was; and F1 and Alt+F1 without Win reach the
+    program (`plain_f1_reaches_the_program`).
   - The debug console, with `sw_bin_mister_dcon`, the same firmware
     built with it, and the test as the tool on its block in the DDR3:
     the block is made at the start, and a tool polling from power on
-    reads the title screen byte for byte as the UART says it, and what
-    it types the firmware takes; unpaced, the console never waits for
-    the tool; paced, it keeps the tool's pace and loses nothing; a paced
-    tool that stops is let go after a second; a savestate round trips
-    while a paced tool reads; and a paced tool captures the start from
-    its first byte across the OSD's reset and a reload of the core.
+    reads the title screen byte for byte as the UART says it, what it
+    types the firmware takes, and a paced tool captures the start from
+    its first byte across a reload of the core; and paced, the console
+    keeps the tool's pace and loses nothing while a savestate round
+    trips. Unpaced output and the release of a tool that stops are
+    `dcon`'s and `dcon_manifold`'s, in the emu tree.
 - `hps`: `sw/hps.c` fed the window's values into the real HID drivers:
   keys in the bitmap and what they type through a layout, F12 and the E0
   keys' sequences, Pause, key repeat, the mouse's motion, buttons and

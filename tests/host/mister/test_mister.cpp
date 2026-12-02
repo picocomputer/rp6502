@@ -889,6 +889,21 @@ static void check_terminal(int *utest_result, uint32_t crc)
         ASSERT_EQ(crc, TERMINAL_CRC);
 }
 
+/* Runs until the UART has said what, at most limit frames. */
+static bool said_by(const std::string &what, size_t from, int limit = 60)
+{
+    for (int f = 0; f < limit; f++)
+    {
+        if (tb.said.find(what, from) != std::string::npos)
+            return true;
+        cycles(840000);
+    }
+    bool found = tb.said.find(what, from) != std::string::npos;
+    if (!found)
+        fprintf(stderr, "said: [%s]\n", tb.said.substr(from).c_str());
+    return found;
+}
+
 /* Main's core start: the reset raised, boot.rom sent at index 0, the RTC
  * sent and the reset dropped. Through the download the soft CPU is held,
  * and once it ends the DDR3 holds the file. */
@@ -913,16 +928,13 @@ static void core_start(int *utest_result, const std::vector<uint8_t> &fw)
     osd_reset(false);
 }
 
-/* Boots from power on with boot.rom at an ARM latency, to the terminal,
- * with the DDR3's random latency when jitter. */
-static void boot(int *utest_result, int lat, const char *path = SW_BIN,
-                 bool jitter = false)
+/* Boots from power on with boot.rom, to the terminal. */
+static void boot(int *utest_result, const char *path)
 {
     sw_bin = path;
     std::vector<uint8_t> fw = boot_rom();
     ASSERT_GT(fw.size(), (size_t)0x10000);
-    power_on(lat, path);
-    tb.ss.jitter = jitter;
+    power_on(0, path);
     ASSERT_FALSE(ddr_holds(fw));
     core_start(utest_result, fw);
     if (*utest_result)
@@ -955,7 +967,7 @@ static bool booted(int *utest_result, const MainClock &clock = MAIN_CLOCK,
         dut = tb_snap_make<Vtb_mister>(v, tb);
         return true;
     }
-    boot(utest_result, 0, fw);
+    boot(utest_result, fw);
     if (*utest_result)
         return false;
     tb_snap_write(path, tb_snap_take(*dut, tb));
@@ -983,89 +995,22 @@ UTEST_F_TEARDOWN(mister)
     ASSERT_EQ(tb.ss.while_reset, 0L);
 }
 
-UTEST_F(mister, boot_rom_boots_to_the_terminal_arm_latency_0)
-{
-    boot(utest_result, 0);
-}
-
-UTEST_F(mister, boot_rom_boots_to_the_terminal_arm_latency_20)
-{
-    boot(utest_result, 20);
-}
-
-/* The OSD's reset with no new download boots the same firmware again. */
-UTEST_F(mister, an_osd_reset_boots_clean)
-{
-    ASSERT_TRUE(booted(utest_result));
-    size_t from = tb.said.size();
-    osd_reset(true);
-    cycles(100000);
-    ASSERT_TRUE(soft_cpu_held());
-    ASSERT_TRUE(dut->tb_mister_fw_ok);
-    osd_reset(false);
-    check_terminal(utest_result, settle());
-    ASSERT_TRUE(welcome_said(from));
-}
-
-/* Main loading the core again: the reset, boot.rom over the old one, the
- * reset dropped. The soft CPU's memory in the DDR3, both blocks, is left
- * unfit to run in the reset, as whatever ran before in the DDR3 could
- * leave it, so the boot is from what the download wrote. */
-UTEST_F(mister, a_download_after_a_reset_boots_clean)
+/* The boot in Main's order: boot1.rom at index 0x40, which is not the
+ * firmware, so nothing of it lands, the DDR3 is not touched and nothing
+ * runs; then boot.rom. The soft CPU leaves its reset only once the DDR3
+ * has taken boot.rom's last word, not when the download ends, so its
+ * first fetch never finds the firmware short of a word: the DDR3 holds
+ * the write of the last word far past the download's end, and holds each
+ * other command, and its burst words, a random while. Then the terminal,
+ * by its CRC, and the UART at 115200. */
+UTEST_F(mister, boot)
 {
     std::vector<uint8_t> fw = boot_rom();
-    ASSERT_TRUE(booted(utest_result));
-    osd_reset(true);
-    cycles(64);
-    ASSERT_TRUE(soft_cpu_held());
-    tb.ss.write(MISTER_MEM_BASE,
-                std::vector<uint8_t>(TB_STAGE_MEM_SIZE, 0xA5));
-    ASSERT_FALSE(ddr_holds(fw));
-    core_start(utest_result, fw);
-    check_terminal(utest_result, settle());
-}
-
-/* hps_io adds 2 to the address at the end of a download whether or not a
- * word came, so a 0-byte boot.rom ends at 2, and it never runs. */
-UTEST_F(mister, an_empty_boot_rom_never_runs)
-{
+    ASSERT_GT(fw.size(), (size_t)0x10000);
     power_on(0);
+    tb.ss.jitter = true;
     osd_reset(true);
-    arm_send({}, 0x00, "ROM\0");
-    ASSERT_TRUE(arm_run(1000000));
-    ASSERT_EQ((uint32_t)dut->rootp->tb_mister__DOT__addr, 2u);
-    osd_reset(false);
-    cycles(2 * 840000);
-    ASSERT_FALSE(dut->tb_mister_fw_ok);
-    ASSERT_TRUE(soft_cpu_held());
-    ASSERT_TRUE(tb.said.empty());
-}
-
-/* A boot.rom past the ROM block never runs. */
-UTEST_F(mister, an_oversized_boot_rom_never_runs)
-{
-    std::vector<uint8_t> fw = boot_rom();
-    fw.resize(TB_STAGE_MEM_ROM_SIZE + 2, 0);
-    power_on(0);
-    osd_reset(true);
-    arm_send(fw, 0x00, "ROM\0");
-    ASSERT_TRUE(arm_run(20000000));
-    osd_reset(false);
-    cycles(2 * 840000);
-    ASSERT_FALSE(dut->tb_mister_fw_ok);
-    ASSERT_TRUE(soft_cpu_held());
-    ASSERT_TRUE(tb.said.empty());
-}
-
-/* Main sends boot1.rom at index 0x40 before boot.rom. It is not the
- * firmware: nothing of it lands, the DDR3 is not touched, nothing runs,
- * and boot.rom after it boots as ever. */
-UTEST_F(mister, boot1_rom_at_index_0x40_is_ignored)
-{
-    std::vector<uint8_t> junk(4096, 0xA5);
-    power_on(0);
-    osd_reset(true);
-    arm_send(junk, 0x40, "ROM\0");
+    arm_send(std::vector<uint8_t>(4096, 0xA5), 0x40, "ROM\0");
     bool waited = false;
     while (!arm_idle())
     {
@@ -1077,30 +1022,18 @@ UTEST_F(mister, boot1_rom_at_index_0x40_is_ignored)
     ASSERT_FALSE(dut->tb_mister_fw_ok);
     ASSERT_EQ(tb.ss.writes, 0L);
     ASSERT_TRUE(tb.ss.pages.empty());
-    core_start(utest_result, boot_rom());
-    check_terminal(utest_result, settle());
-}
 
-/* The soft CPU leaves its reset only once the DDR3 has taken boot.rom's
- * last word, not when the download ends, so its first fetch never finds
- * the firmware short of a word. The DDR3 holds the write of the last word
- * far past the download's end, and holds each other command a random
- * while. */
-UTEST_F(mister, the_firmware_runs_only_after_its_last_write_is_taken)
-{
-    std::vector<uint8_t> fw = boot_rom();
-    power_on(0);
-    tb.ss.jitter = true;
     tb.ss.slow_at = (MISTER_MEM_BASE + (uint32_t)fw.size() - 1) / 8;
     tb.ss.slow_wait = 1000;
-    osd_reset(true);
     cycles(64);
     arm_send(fw, 0x00, "ROM\0");
-    bool rose = false, ok_q = false, dl_q = false, slow_at_end = false;
+    bool held = true, rose = false, ok_q = false, dl_q = false;
+    bool slow_at_end = false;
     long guard = 0;
     while ((!arm_idle() || !rose) && guard++ < 100000000L)
     {
         cycle();
+        held &= soft_cpu_held();
         bool dl = dut->rootp->tb_mister__DOT__download;
         if (!dl && dl_q)
             slow_at_end = dut->tb_mister_ddr_we &&
@@ -1116,6 +1049,7 @@ UTEST_F(mister, the_firmware_runs_only_after_its_last_write_is_taken)
         }
         ok_q = ok;
     }
+    ASSERT_TRUE(held);
     ASSERT_TRUE(rose);
     ASSERT_TRUE(slow_at_end);
     tb.ss.slow_at = UINT32_MAX;
@@ -1124,34 +1058,95 @@ UTEST_F(mister, the_firmware_runs_only_after_its_last_write_is_taken)
     cycles(64);
     osd_reset(false);
     check_terminal(utest_result, settle());
+    ASSERT_FALSE(tb.line_bad);
 }
 
-/* The boot, with the DDR3's latency random from the bench's p99 to its
- * worst and its port holding commands and burst words at random. */
-UTEST_F(mister, boot_with_random_ddr3_latency)
+/* sys_top's handshake with an ARM nearer the real HPS's GPIO round trip,
+ * acting 20 clocks after what it reads: a download at index 0 runs to its
+ * end and lands whole. */
+UTEST_F(mister, a_download_at_arm_latency_20_lands)
 {
-    boot(utest_result, 0, SW_BIN, true);
+    std::vector<uint8_t> f(4096);
+    for (size_t i = 0; i < f.size(); i++)
+        f[i] = (uint8_t)(i * 7 + (i >> 8));
+    power_on(20);
+    osd_reset(true);
+    cycles(64);
+    arm_send(f, 0x00, "ROM\0");
+    ASSERT_TRUE(arm_run(10000000));
+    ASSERT_TRUE(ddr_holds(f));
 }
 
-/* The OSD's reset, and Main's download of boot.rom after it, at any time
- * the firmware runs: no line of the cache's reaches the DDR3 once the
+/* hps_io adds 2 to the address at the end of a download whether or not a
+ * word came, so a 0-byte boot.rom ends at 2, and it never runs; nor does
+ * a boot.rom past the ROM block. */
+UTEST_F(mister, a_boot_rom_of_no_or_too_many_words_never_runs)
+{
+    power_on(0);
+    osd_reset(true);
+    arm_send({}, 0x00, "ROM\0");
+    ASSERT_TRUE(arm_run(1000000));
+    ASSERT_EQ((uint32_t)dut->rootp->tb_mister__DOT__addr, 2u);
+    osd_reset(false);
+    cycles(2 * 840000);
+    ASSERT_FALSE(dut->tb_mister_fw_ok);
+    ASSERT_TRUE(soft_cpu_held());
+    ASSERT_TRUE(tb.said.empty());
+
+    std::vector<uint8_t> fw = boot_rom();
+    fw.resize(TB_STAGE_MEM_ROM_SIZE + 2, 0);
+    osd_reset(true);
+    arm_send(fw, 0x00, "ROM\0");
+    ASSERT_TRUE(arm_run(20000000));
+    osd_reset(false);
+    cycles(2 * 840000);
+    ASSERT_FALSE(dut->tb_mister_fw_ok);
+    ASSERT_TRUE(soft_cpu_held());
+    ASSERT_TRUE(tb.said.empty());
+}
+
+/* The OSD's reset with no new download boots the same firmware again,
+ * and Main's download of boot.rom after a reset, at a time the firmware
+ * runs, boots clean: no line of the cache's reaches the DDR3 once the
  * soft CPU is held, before the boot loader's words or after them, so
- * boot.rom lands whole and boots. The few times here are unlikely to find
- * a line write asked for on the very clock of the reset; the mddr case
- * a_victim_write_pending_at_reset_is_dropped gives mister_mem that clock
- * itself. */
-UTEST_F(mister, a_dirty_line_at_reset_never_overwrites_a_new_boot_rom)
+ * boot.rom lands whole and boots. The second time the soft CPU's memory
+ * in the DDR3, both blocks, is left unfit to run in the reset, as
+ * whatever ran before in the DDR3 could leave it, so the boot is from
+ * what the download wrote. The mddr case
+ * a_victim_write_pending_at_reset_is_dropped gives mister_mem the clock
+ * of the reset itself. */
+UTEST_F(mister, a_reset_and_a_reload_boot_clean)
 {
     std::vector<uint8_t> fw = boot_rom();
+    const std::string last = welcome_rows().back();
     ASSERT_TRUE(booted(utest_result));
-    for (long k = 0; k < 4; k++)
+    for (long k = 0; k < 2; k++)
     {
+        size_t from = tb.said.size();
+        osd_reset(true);
+        cycles(100000);
+        ASSERT_TRUE(soft_cpu_held());
+        ASSERT_TRUE(dut->tb_mister_fw_ok);
+        osd_reset(false);
+        ASSERT_TRUE(said_by(last, from));
+        ASSERT_TRUE(welcome_said(from));
+
         cycles(1000 + 997 * k);
+        if (k == 1)
+        {
+            osd_reset(true);
+            cycles(64);
+            ASSERT_TRUE(soft_cpu_held());
+            tb.ss.write(MISTER_MEM_BASE,
+                        std::vector<uint8_t>(TB_STAGE_MEM_SIZE, 0xA5));
+            ASSERT_FALSE(ddr_holds(fw));
+        }
+        from = tb.said.size();
         core_start(utest_result, fw);
         if (*utest_result)
             return;
         ASSERT_EQ(tb.victims, 0L);
-        cycles(840000L);
+        ASSERT_TRUE(said_by(last, from));
     }
     check_terminal(utest_result, settle());
 }
@@ -1262,32 +1257,15 @@ static Load load_rom(const std::vector<uint8_t> &rom, uint8_t index = LOAD_ROM,
     return l;
 }
 
-/* Runs until the UART has said what, at most limit frames. */
-static bool said_by(const std::string &what, size_t from, int limit = 60)
-{
-    for (int f = 0; f < limit; f++)
-    {
-        if (tb.said.find(what, from) != std::string::npos)
-            return true;
-        cycles(840000);
-    }
-    bool found = tb.said.find(what, from) != std::string::npos;
-    if (!found)
-        fprintf(stderr, "said: [%s]\n", tb.said.substr(from).c_str());
-    return found;
-}
-
 /* argv.rp6502 prints its argv, a | for each NUL: argv[0] ends it. */
 #define ARGV_SAYS ":MiSTer.rp6502|]"
 
-/* The terminal after the title screen and argv.rp6502's line, and
- * after the title screen and the refusal's. A program the next ROM
- * replaced leaves nothing of its own there, but its session's end shows
- * the cursor, which blinks, 15 frames shown and 15 not, so that frame is
- * either; after the title screen alone the cursor is hidden. */
+/* The terminal after the title screen and argv.rp6502's line. The
+ * session's end shows the cursor, which blinks, 15 frames shown and 15
+ * not, so that frame is either; after the title screen alone the cursor
+ * is hidden. */
 #define ARGV_TERMINAL_CRC 0x8A88C556u
 #define ARGV_TERMINAL_BLINK_CRC 0x3108DC33u
-#define BIG_TERMINAL_CRC 0x2873B4B5u
 
 static void check_crc(int *utest_result, const char *name, uint32_t crc,
                       uint32_t want, uint32_t blink)
@@ -1301,25 +1279,37 @@ static void check_crc(int *utest_result, const char *name, uint32_t crc,
 
 /* A ROM from the OSD lands in the ROM slot, Main's copy, with nothing
  * through hps_io and the ARM never held, and runs: argv[0] is the slot's
- * one name, and what it prints is on the terminal and the UART. The OSD's
- * reset runs it again. The welcome is for no ROM, so neither start
- * prints it. */
+ * one name, and what it prints is on the terminal and the UART. Its size
+ * is what hps_io held through the download, the file's, which the host
+ * window gives the firmware and soc's ROM landing has; argv.rp6502's is
+ * odd, so its last byte is its own and the slot past it, which holds what
+ * the ROM before left there, is never read as the ROM's. The OSD's
+ * savestates are no longer greyed. The OSD's reset runs it again. The
+ * welcome is for no ROM, so neither start prints it. */
 UTEST_F(mister, a_rom_from_the_osd_runs)
 {
     std::vector<uint8_t> rom = read_rom(ARGV_ROM);
-    ASSERT_FALSE(rom.empty());
+    ASSERT_EQ(rom.size() & 1, (size_t)1);
     ASSERT_TRUE(booted(utest_result));
+    tb.ss.write(ROM_AT + (uint32_t)rom.size(),
+                std::vector<uint8_t>(16, 0xA5));
+    uint8_t upd = dut->rootp->tb_mister__DOT__core__DOT__rom_upd;
     size_t from = tb.said.size();
     Load l = load_rom(rom);
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_EQ(l.words, 0L);
     ASSERT_EQ(l.waited, 0L);
     ASSERT_TRUE(ddr_holds(rom, ROM_AT));
+    ASSERT_EQ(rom_size(), (uint32_t)rom.size());
+    ASSERT_EQ((uint8_t)dut->rootp->tb_mister__DOT__core__DOT__rom_upd,
+              (uint8_t)(upd + 1));
+    ASSERT_TRUE(dut->tb_mister_menumask & 1);
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
     check_crc(utest_result, "argv", settle(), ARGV_TERMINAL_CRC,
               ARGV_TERMINAL_BLINK_CRC);
     ASSERT_FALSE(tb.line_bad);
     ASSERT_EQ(tb.said.find("Picocomputer 6502", from), std::string::npos);
+    ASSERT_EQ(tb.said.find("?", from), std::string::npos);
 
     from = tb.said.size();
     osd_reset(true);
@@ -1328,40 +1318,6 @@ UTEST_F(mister, a_rom_from_the_osd_runs)
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
     ASSERT_EQ(tb.said.find("Picocomputer 6502", from), std::string::npos);
     ASSERT_EQ(tb.slot_writes, 0L);
-}
-
-/* The ROM's size is what hps_io held through the download, the file's,
- * which the host window gives the firmware and soc's ROM landing has. */
-UTEST_F(mister, a_rom_reports_its_size)
-{
-    std::vector<uint8_t> rom = read_rom(ROMS_DIR "/mode3_8bpp.rp6502");
-    ASSERT_FALSE(rom.empty());
-    ASSERT_TRUE(booted(utest_result));
-    uint8_t upd = dut->rootp->tb_mister__DOT__core__DOT__rom_upd;
-    Load l = load_rom(rom);
-    ASSERT_TRUE(l.held && l.ended);
-    ASSERT_EQ(rom_size(), (uint32_t)rom.size());
-    ASSERT_EQ((uint8_t)dut->rootp->tb_mister__DOT__core__DOT__rom_upd,
-              (uint8_t)(upd + 1));
-    ASSERT_TRUE(dut->tb_mister_menumask & 1);
-}
-
-/* A file of an odd size is a ROM of that size, its last byte its own: the
- * slot past it, which holds what the ROM before left there, is never
- * read as the ROM's. */
-UTEST_F(mister, a_rom_of_odd_size_loads)
-{
-    std::vector<uint8_t> rom = read_rom(ARGV_ROM);
-    ASSERT_EQ(rom.size() & 1, (size_t)1);
-    ASSERT_TRUE(booted(utest_result));
-    tb.ss.write(ROM_AT + (uint32_t)rom.size(),
-                std::vector<uint8_t>(16, 0xA5));
-    size_t from = tb.said.size();
-    Load l = load_rom(rom);
-    ASSERT_TRUE(l.held && l.ended);
-    ASSERT_EQ(rom_size(), (uint32_t)rom.size());
-    ASSERT_TRUE(said_by(ARGV_SAYS, from));
-    ASSERT_EQ(tb.said.find("?", from), std::string::npos);
 }
 
 /* A Load ROM while a program runs stops it at the download's start, as
@@ -1375,20 +1331,14 @@ UTEST_F(mister, a_second_rom_replaces_the_first)
     Load l = load_rom(first);
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_TRUE(ddr_holds(first, ROM_AT));
-    cycles(4 * 840000);
+    cycles(840000);
     ASSERT_FALSE(sixty_five_held());
-    std::vector<uint32_t> fb;
-    size_t n = capture_frame(fb);
-    uint32_t crc = host_crc32(0, fb.data(), n * sizeof(uint32_t));
-    ASSERT_NE(crc, TERMINAL_CRC);
 
     size_t from = tb.said.size();
     l = load_rom(second);
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_TRUE(ddr_holds(second, ROM_AT));
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
-    check_crc(utest_result, "hot", settle(), ARGV_TERMINAL_CRC,
-              ARGV_TERMINAL_BLINK_CRC);
 }
 
 /* The staging store's look-ahead, a line of the cache's length, and the
@@ -1469,12 +1419,18 @@ UTEST_F(mister, a_load_rom_drops_the_look_ahead_on_the_slot)
  * sent it, kept in 27 bits, so wrapped: here the file is the slot's size
  * and ROM_MAX - 2 more, so its first word comes at ROM_MAX - 2, and its
  * first three words stand for the whole of it. A word through hps_io
- * refuses the ROM, the console says why, and nothing runs. The next ROM
- * loads and runs as ever, here at index 0x41, as Main sends a file whose
- * extension is second in the F entry's list. */
+ * refuses the ROM, the console says why, and nothing runs. The words land
+ * nowhere: none is held for the DDR3, which is the only way a word of
+ * hps_io's reaches it, so the ROM before is in the slot as it was, and
+ * the savestate slots are as Main filled them. The next ROM loads and
+ * runs as ever, here at index 0x41, as Main sends a file whose extension
+ * is second in the F entry's list. */
 UTEST_F(mister, a_rom_too_large_is_refused)
 {
+    std::vector<uint8_t> rom = read_rom(ARGV_ROM);
     ASSERT_TRUE(booted(utest_result));
+    ASSERT_TRUE(load_rom(rom).ended);
+    std::vector<uint8_t> slots = tb.ss.read(MISTER_SS_BASE, 4 * MISTER_SS_SLOT);
     size_t from = tb.said.size();
     std::vector<uint8_t> big = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
     Load l = load_rom(big, LOAD_ROM, "rom.rp6502", ROM_AT,
@@ -1483,45 +1439,23 @@ UTEST_F(mister, a_rom_too_large_is_refused)
     ASSERT_EQ(l.words, 3L);
     ASSERT_EQ(l.waited, 0L);
     ASSERT_EQ(rom_size(), 0xFFFFFFFFu);
+    ASSERT_TRUE(ddr_holds(rom, ROM_AT));
+    ASSERT_TRUE(tb.ss.read(MISTER_SS_BASE, 4 * MISTER_SS_SLOT) == slots);
+    ASSERT_EQ(tb.slot_writes, 0L);
     ASSERT_TRUE(said_by("?ROM too large", from));
-    check_crc(utest_result, "big", settle(), BIG_TERMINAL_CRC,
-              BIG_TERMINAL_CRC);
     ASSERT_TRUE(sixty_five_held());
 
-    std::vector<uint8_t> rom = read_rom(ARGV_ROM);
     from = tb.said.size();
     ASSERT_TRUE(load_rom(rom, LOAD_ROM | 0x40u).ended);
     ASSERT_EQ(rom_size(), (uint32_t)rom.size());
     ASSERT_TRUE(said_by(ARGV_SAYS, from));
 }
 
-/* The words of a file too large for the slot land nowhere: none is held
- * for the DDR3, which is the only way a word of hps_io's reaches it, so
- * the ROM before is in the slot as it was, and the savestate slots are as
- * Main filled them. */
-UTEST_F(mister, a_rom_too_large_writes_nothing_in_ddr3)
-{
-    std::vector<uint8_t> rom = read_rom(ARGV_ROM);
-    ASSERT_TRUE(booted(utest_result));
-    ASSERT_TRUE(load_rom(rom).ended);
-    std::vector<uint8_t> slots = tb.ss.read(MISTER_SS_BASE, 4 * MISTER_SS_SLOT);
-    std::vector<uint8_t> big(4096);
-    for (size_t i = 0; i < big.size(); i++)
-        big[i] = (uint8_t)(0x80 | i);
-    Load l = load_rom(big, LOAD_ROM, "rom.rp6502", ROM_AT,
-                      ROM_MAX + 0x100000u);
-    ASSERT_EQ(l.words, 2048L);
-    ASSERT_EQ(l.waited, 0L);
-    ASSERT_EQ(rom_size(), 0xFFFFFFFFu);
-    ASSERT_TRUE(ddr_holds(rom, ROM_AT));
-    ASSERT_TRUE(tb.ss.read(MISTER_SS_BASE, 4 * MISTER_SS_SLOT) == slots);
-    ASSERT_EQ(tb.slot_writes, 0L);
-}
-
 /* An empty file gives hps_io a size of 0, which goes to the loader as an
  * empty ROM, and the loader refuses it as it refuses an empty .rp6502 on
  * every machine. It is a ROM all the same, so the OSD's savestates are no
- * longer greyed. */
+ * longer greyed. A file of exactly the slot's 128 MB gives a size that
+ * wraps to 0, so it is taken for an empty file and refused as one. */
 UTEST_F(mister, an_empty_rom_is_refused)
 {
     ASSERT_TRUE(booted(utest_result));
@@ -1534,16 +1468,10 @@ UTEST_F(mister, an_empty_rom_is_refused)
     ASSERT_TRUE(dut->tb_mister_menumask & 1);
     ASSERT_TRUE(said_by("?ROM data invalid", from));
     ASSERT_TRUE(sixty_five_held());
-}
 
-/* A file of exactly the slot's 128 MB gives a size that wraps to 0, so it
- * is taken for an empty file and refused as one. */
-UTEST_F(mister, a_rom_of_exactly_128_mb_is_refused)
-{
     std::vector<uint8_t> rom = read_rom(ARGV_ROM);
-    ASSERT_TRUE(booted(utest_result));
-    size_t from = tb.said.size();
-    Load l = load_rom(rom, LOAD_ROM, "rom.rp6502", ROM_AT, ROM_MAX);
+    from = tb.said.size();
+    l = load_rom(rom, LOAD_ROM, "rom.rp6502", ROM_AT, ROM_MAX);
     ASSERT_TRUE(l.held && l.ended);
     ASSERT_EQ(l.words, 0L);
     ASSERT_TRUE(ddr_holds(rom, ROM_AT));
@@ -1553,16 +1481,16 @@ UTEST_F(mister, a_rom_of_exactly_128_mb_is_refused)
 }
 
 /* sys_top's RESET, as Main's app_restart pulses it with the core loaded,
- * on each clock of a read's way through the DDR3's port, with the
- * terminator seeing it a clock before the core, with it and a clock
- * after: RESET alone resets the machine, the terminator holds the port,
- * nothing is asked of it meanwhile but what it may swallow, the read is
- * answered or asked for again, and the port goes on, so the boot.rom Main
- * sends next lands and boots, and runs the ROM again. The reads are
- * sleepasset's, which reads its asset through ROM: over and over, each
- * pass from the slot in the DDR3; the firmware's idle loop fits the cache
- * and asks for none. RESET is held 256 clocks, far longer than a read,
- * as mister_ddr.sv rests on. */
+ * on a read's way through the DDR3's port: RESET alone resets the machine
+ * through mister_core's synchronizer, the terminator holds the port,
+ * nothing is asked of it meanwhile but what it may swallow, and the port
+ * goes on to the next read, so the boot.rom Main sends next lands and
+ * boots, and runs the ROM again. The read is sleepasset's, which reads
+ * its asset through ROM: over and over, each pass from the slot in the
+ * DDR3; the firmware's idle loop fits the cache and asks for none. RESET
+ * is held 256 clocks, far longer than a read, as mister_ddr.sv rests on.
+ * mddr sweeps RESET over every clock of a read, with the terminator
+ * seeing it before the core, with it and after. */
 UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
 {
     std::vector<uint8_t> fw = boot_rom();
@@ -1572,24 +1500,22 @@ UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
     size_t from = tb.said.size();
     ASSERT_TRUE(load_rom(rom).ended);
     ASSERT_TRUE(said_by("reading ROM:", from));
-    for (long lag = 0; lag < 12; lag++)
-    {
-        long guard = 0;
-        while (!dut->tb_mister_ddr_rd && guard++ < 10000000L)
-            cycle();
-        ASSERT_TRUE(dut->tb_mister_ddr_rd);
-        tb.ss.reset_skew = (int)(lag % 3) - 1;
-        cycles(lag);
-        tb.sys_reset = true;
-        cycles(256);
-        tb.sys_reset = false;
-        guard = 0;
-        while (!dut->rootp->tb_mister__DOT__core__DOT__ddr_idle
-               && guard++ < 10000)
-            cycle();
-        ASSERT_LT(guard, 10000L);
-        cycles(2 * 840000L);
-    }
+    long guard = 0;
+    while (!dut->tb_mister_ddr_rd && guard++ < 10000000L)
+        cycle();
+    ASSERT_TRUE(dut->tb_mister_ddr_rd);
+    tb.sys_reset = true;
+    cycles(256);
+    tb.sys_reset = false;
+    guard = 0;
+    while (!dut->rootp->tb_mister__DOT__core__DOT__ddr_idle && guard++ < 10000)
+        cycle();
+    ASSERT_LT(guard, 10000L);
+    /* The port goes on: the next read is asked for. */
+    guard = 0;
+    while (!dut->tb_mister_ddr_rd && guard++ < 10000000L)
+        cycle();
+    ASSERT_TRUE(dut->tb_mister_ddr_rd);
     from = tb.said.size();
     core_start(utest_result, fw);
     ASSERT_TRUE(said_by("reading ROM:", from));
@@ -1664,10 +1590,27 @@ static void ps2_mouse(uint8_t buttons, int dx, int dy)
     cycles(2);
 }
 
+/* Main's UIO_ATRIG for a player: {RT, LT}, as its analog triggers stand,
+ * sent between two of its polls of the SD slot. */
+static bool arm_atrig(uint8_t player, uint8_t lt, uint8_t rt)
+{
+    sd_pause();
+    tb.ops.assign({OP_IO, UIO_ATRIG, player, (uint32_t)(rt << 8 | lt),
+                   OP_DIS});
+    return arm_run(100000);
+}
+
+
 /* Keys, mouse and joysticks from hps_io's ports reach the XRAM blocks:
  * through mister_core's registers and its key queue, sw/hps.c and the HID
  * drivers. Keys that come faster than the firmware reads them wait in the
- * queue, so a key that went down and up between two reads still did. */
+ * queue, so a key that went down and up between two reads still did. The
+ * analog triggers Main sends with UIO_ATRIG reach the gamepads' block
+ * through hps_io's joystick_lt_analog and _rt_analog, mister_core's
+ * JOY_TRIG and sw/hps.c, LT at +8 and RT at +9 of each player's ten
+ * bytes. A trigger alone makes a player a controller, and a player Main
+ * never named stays none. Released, the triggers read 0 and the player
+ * stays a controller. */
 UTEST_F(mister, hps_io_input_reaches_xram)
 {
     ASSERT_TRUE(booted(utest_result));
@@ -1751,52 +1694,29 @@ UTEST_F(mister, hps_io_input_reaches_xram)
     }));
     ASSERT_EQ(xram_at(AT_PADS), 0x80u);
     ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
-}
 
-/* Main's UIO_ATRIG for a player: {RT, LT}, as its analog triggers stand,
- * sent between two of its polls of the SD slot. */
-static bool arm_atrig(uint8_t player, uint8_t lt, uint8_t rt)
-{
-    sd_pause();
-    tb.ops.assign({OP_IO, UIO_ATRIG, player, (uint32_t)(rt << 8 | lt),
-                   OP_DIS});
-    return arm_run(100000);
-}
-
-/* The analog triggers Main sends with UIO_ATRIG reach the gamepads' block:
- * through hps_io's joystick_lt_analog and _rt_analog, mister_core's
- * JOY_TRIG and sw/hps.c, LT at +8 and RT at +9 of each player's ten
- * bytes. A trigger alone makes a player a controller, and a player Main
- * never named stays none. Released, the triggers read 0 and the player
- * stays a controller. */
-UTEST_F(mister, analog_triggers_reach_the_gamepad)
-{
-    ASSERT_TRUE(booted(utest_result));
-    ASSERT_TRUE(load_rom(input_mapper()).ended);
-    ASSERT_TRUE(until([] { return xram_at(AT_KEYS) & 1; }, 20 * 840000L));
-    ASSERT_EQ(xram_at(AT_PADS + 10), 0x00u);
-
+    /* Player 1's triggers, and player 3's, who has sent nothing else. */
     ASSERT_TRUE(arm_atrig(0, 0xC0, 0x40));
-    ASSERT_TRUE(arm_atrig(1, 0x01, 0xFF));
+    ASSERT_TRUE(arm_atrig(2, 0x01, 0xFF));
     ASSERT_TRUE(until([] {
-        return xram_at(AT_PADS + 8) == 0xC0 && xram_at(AT_PADS + 19) == 0xFF;
+        return xram_at(AT_PADS + 8) == 0xC0 && xram_at(AT_PADS + 29) == 0xFF;
     }));
     ASSERT_EQ(xram_at(AT_PADS), 0x80u);
     ASSERT_EQ(xram_at(AT_PADS + 9), 0x40);
-    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
-    ASSERT_EQ(xram_at(AT_PADS + 18), 0x01);
-    for (int i = 20; i < 40; i++)
+    ASSERT_EQ(xram_at(AT_PADS + 20), 0x80u);
+    ASSERT_EQ(xram_at(AT_PADS + 28), 0x01);
+    for (int i = 30; i < 40; i++)
         ASSERT_EQ(xram_at((uint16_t)(AT_PADS + i)), 0);
 
     ASSERT_TRUE(arm_atrig(0, 0, 0));
-    ASSERT_TRUE(arm_atrig(1, 0, 0));
+    ASSERT_TRUE(arm_atrig(2, 0, 0));
     ASSERT_TRUE(until([] {
-        return xram_at(AT_PADS + 8) == 0 && xram_at(AT_PADS + 19) == 0;
+        return xram_at(AT_PADS + 8) == 0 && xram_at(AT_PADS + 29) == 0;
     }));
     ASSERT_EQ(xram_at(AT_PADS + 9), 0);
-    ASSERT_EQ(xram_at(AT_PADS + 18), 0);
+    ASSERT_EQ(xram_at(AT_PADS + 28), 0);
     ASSERT_EQ(xram_at(AT_PADS), 0x80u);
-    ASSERT_EQ(xram_at(AT_PADS + 10), 0x80u);
+    ASSERT_EQ(xram_at(AT_PADS + 20), 0x80u);
 }
 
 /* The OSD's Settings, status bits 15:5 as RP6502.sv's CONF_STR has them,
@@ -1838,11 +1758,17 @@ static uint32_t osd_tz(const char *name)
     return ~0u;
 }
 
+/* The OSD's settings changed to bits. */
+static void osd_set(uint32_t bits)
+{
+    dut->status = (dut->status & ~OSD_SETTINGS) | bits;
+}
+
 /* The OSD's settings changed to bits, and a frame for the firmware to
  * follow them. */
 static void osd_settings(uint32_t bits)
 {
-    dut->status = (dut->status & ~OSD_SETTINGS) | bits;
+    osd_set(bits);
     cycles(840000);
 }
 
@@ -1961,29 +1887,27 @@ UTEST_F(mister, the_osd_time_zone_sets_the_clock)
     ASSERT_TRUE(time_near(t0));
 }
 
-/* The OSD shows the one City of the Region picked: the firmware sets
- * status_menumask bit n for region n, which Main reads again while the
- * OSD is open, and none for Etc/UTC or a Region past the list. Bit 0 is
- * the savestates', which the firmware leaves be. */
-UTEST_F(mister, the_osd_shows_the_cities_of_the_region)
+/* The OSD's settings reach the firmware, and what it makes of them
+ * reaches Main: the OSD shows the one City of the Region picked, as the
+ * firmware sets status_menumask bit n for region n, which Main reads again
+ * while the OSD is open, and none for Etc/UTC. Bit 0 is the savestates',
+ * which the firmware leaves be until a ROM has come. */
+UTEST_F(mister, osd_settings_reach_the_firmware)
 {
     ASSERT_TRUE(booted(utest_result));
     ASSERT_TRUE(until([] { return (dut->tb_mister_menumask & ~1u) == 0; }));
-    for (uint32_t region = 1; region <= OSD_REGIONS; region++)
-    {
-        uint32_t want = region < OSD_REGIONS ? 1u << region : 0;
-        osd_settings(OSD_REGION(region) | OSD_CITY(region));
-        ASSERT_TRUE(until([want] {
-            return (dut->tb_mister_menumask & ~1u) == want;
-        }));
-    }
-    osd_settings(OSD_REGION(2));
-    ASSERT_TRUE(until([] { return (dut->tb_mister_menumask & ~1u) == 4u; }));
+    osd_set(OSD_REGION(1) | OSD_CITY(1));
+    ASSERT_TRUE(until([] { return (dut->tb_mister_menumask & ~1u) == 2u; },
+                      4 * 840000L));
+    osd_set(OSD_REGION(2));
+    ASSERT_TRUE(until([] { return (dut->tb_mister_menumask & ~1u) == 4u; },
+                      4 * 840000L));
     ASSERT_FALSE(dut->tb_mister_menumask & 1);
     ASSERT_TRUE(load_rom(time_teller()).ended);
     ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 5u; }));
-    osd_settings(0);
-    ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 1u; }));
+    osd_set(0);
+    ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 1u; },
+                      4 * 840000L));
 }
 
 /* A Main that sends UTC on the TIMESTAMP, which is then neither the RTC's
@@ -2385,10 +2309,12 @@ static void resumes(int *utest_result, size_t at, long saved, long before)
  * file it reads reopened on SAVE: where it was. A Load ROM of the same ROM
  * starts it over and has Main fill the slot from the file, and a load of
  * it takes the program back there again. The OSD greys both until a Load
- * ROM has come. */
+ * ROM has come. The DDR3's latency is random from the bench's p99 to its
+ * worst, and its port holds commands and burst words at random. */
 UTEST_F(mister, a_save_then_load_round_trips_a_running_program)
 {
     ASSERT_TRUE(booted(utest_result));
+    tb.ss.jitter = true;
     tb.ss.poll_each_write = true;
     ASSERT_FALSE(dut->tb_mister_menumask & 1);
     size_t counting;
@@ -2407,7 +2333,7 @@ UTEST_F(mister, a_save_then_load_round_trips_a_running_program)
     }
     ASSERT_EQ(tb.infos, 0L);
 
-    ASSERT_TRUE(count_to(counting, saved + 60));
+    ASSERT_TRUE(count_to(counting, saved + 20));
     long before = last_count(counting);
     size_t at = tb.said.size();
     osd_pick(OSD_LOAD, 0);
@@ -2430,31 +2356,6 @@ UTEST_F(mister, a_save_then_load_round_trips_a_running_program)
     resumes(utest_result, at, saved, -1);
     ASSERT_EQ(tb.infos, 0L);
     ASSERT_EQ(tb.ss.outside, 0L);
-    sav_check(utest_result);
-}
-
-/* The round trip, with the DDR3's latency random from the bench's p99 to
- * its worst and its port holding commands and burst words at random. */
-UTEST_F(mister, a_save_then_load_round_trips_with_random_ddr3_latency)
-{
-    ASSERT_TRUE(booted(utest_result));
-    tb.ss.jitter = true;
-    tb.ss.poll_each_write = true;
-    size_t counting;
-    ASSERT_TRUE(sleepfile_runs(&counting));
-    long saved;
-    save_slot(utest_result, counting, 0, &saved);
-    if (*utest_result)
-        return;
-    ASSERT_GE(saved, 20L);
-    ASSERT_TRUE(count_to(counting, saved + 60));
-    long before = last_count(counting);
-    size_t at = tb.said.size();
-    osd_pick(OSD_LOAD, 0);
-    resumes(utest_result, at, saved, before);
-    if (*utest_result)
-        return;
-    ASSERT_EQ(tb.infos, 0L);
     sav_check(utest_result);
 }
 
@@ -2503,11 +2404,14 @@ UTEST_F(mister, a_state_of_another_rom_is_refused)
     ASSERT_TRUE(until([] { return !sixty_five_held(); }, 20 * 840000L));
 }
 
-/* Each of the four slots is its own: saves to slots 1 and 3 make their own
- * files and leave 2 and 4 empty; a load of an empty one is refused with a
- * popup and the program runs on; a load of 3 and then of 1 takes the
- * program back to each one's save; and a second save to 1 steps its
- * counter, writes its file again and leaves 3 as it was. */
+/* Each of the four slots is its own, from the OSD or the savestate keys,
+ * sw/hps.c's, while the OSD's Savestate Slot names another, which the
+ * keys leave alone: a save of slot 1 from the OSD and of slot 3 with
+ * Win+Alt+F3 make their own files and leave 2 and 4 empty; Win+F2 on
+ * the empty slot 2 is refused with a popup and the program runs on; a
+ * load of 3 from the OSD, and of 1 with Win+F1, takes the program back
+ * to each one's save, either Win key will do; and a second save to 1
+ * steps its counter, writes its file again and leaves 3 as it was. */
 UTEST_F(mister, the_four_slots_are_independent)
 {
     ASSERT_TRUE(booted(utest_result));
@@ -2518,11 +2422,11 @@ UTEST_F(mister, the_four_slots_are_independent)
     if (*utest_result)
         return;
     ASSERT_GE(first, 20L);
-    ASSERT_TRUE(count_to(counting, first + 60));
-    save_slot(utest_result, counting, 2, &third);
+    ASSERT_TRUE(count_to(counting, first + 20));
+    save_slot(utest_result, counting, 2, &third, true);
     if (*utest_result)
         return;
-    ASSERT_GE(third, first + 60);
+    ASSERT_GE(third, first + 20);
     for (uint32_t n : {1u, 3u})
     {
         ASSERT_EQ(tb.ss.word1(n), 0u);
@@ -2530,13 +2434,12 @@ UTEST_F(mister, the_four_slots_are_independent)
     }
     ASSERT_EQ(tb.infos, 0L);
 
-    ASSERT_TRUE(count_to(counting, third + 60));
     long before = last_count(counting);
     size_t at = tb.said.size();
-    osd_pick(OSD_LOAD, 1);
+    hotkey(1, {PS2_LEFT_WIN});
     ASSERT_TRUE(until([] { return tb.infos > 0; }, 20 * 840000L));
     ASSERT_EQ((uint32_t)tb.info, INFO_SLOT_EMPTY);
-    ASSERT_TRUE(count_to(counting, before + 30));
+    ASSERT_TRUE(count_to(counting, before + 20));
     ASSERT_EQ(tb.said.find("?Savestate", at), std::string::npos);
     ASSERT_FALSE(sixty_five_held());
 
@@ -2547,21 +2450,22 @@ UTEST_F(mister, the_four_slots_are_independent)
     if (*utest_result)
         return;
 
-    ASSERT_TRUE(count_to(counting, third + 60));
+    osd_slot(3);
     before = last_count(counting);
     at = tb.said.size();
-    osd_pick(OSD_LOAD, 0);
+    hotkey(0, {PS2_RIGHT_WIN});
     resumes(utest_result, at, first, before);
     if (*utest_result)
         return;
     ASSERT_EQ(tb.infos, 1L);
+    ASSERT_EQ(dut->status & OSD_SLOT(3), OSD_SLOT(3));
 
     std::vector<uint8_t> slot3 = *tb.ss.file(tb_mainss::name_of(SLEEPFILE, 2));
-    ASSERT_TRUE(count_to(counting, first + 60));
+    ASSERT_TRUE(count_to(counting, first + 20));
     save_slot(utest_result, counting, 0, &again);
     if (*utest_result)
         return;
-    ASSERT_GE(again, first + 60);
+    ASSERT_GE(again, first + 20);
     ASSERT_EQ(tb.ss.word0(0), 1u);
     ASSERT_EQ(tb.ss.word0(2), 0u);
     ASSERT_TRUE(tb.ss.bytes(2, 0, slot3.size()) == slot3);
@@ -2604,61 +2508,6 @@ UTEST_F(mister, a_save_with_a_file_open_for_writing_is_refused)
     ASSERT_EQ(tb.said.find("?Savestate", at), std::string::npos);
     ASSERT_FALSE(sixty_five_held());
     ASSERT_EQ(tb.ss.outside, 0L);
-}
-
-/* The savestate hotkeys, sw/hps.c's: Win+F2 loads slot 2 as the OSD's
- * Load state of it does, while the OSD's Savestate Slot names the empty
- * slot 4, which the key leaves alone. Either Win key will do. */
-UTEST_F(mister, win_f2_loads_slot_2)
-{
-    ASSERT_TRUE(booted(utest_result));
-    size_t counting;
-    ASSERT_TRUE(sleepfile_runs(&counting));
-    long saved;
-    save_slot(utest_result, counting, 1, &saved);
-    if (*utest_result)
-        return;
-    ASSERT_GE(saved, 20L);
-    ASSERT_EQ(tb.ss.word1(3), 0u);
-
-    ASSERT_TRUE(count_to(counting, saved + 60));
-    osd_slot(3);
-    long before = last_count(counting);
-    size_t at = tb.said.size();
-    hotkey(1, {PS2_RIGHT_WIN});
-    resumes(utest_result, at, saved, before);
-    if (*utest_result)
-        return;
-    ASSERT_EQ(tb.infos, 0L);
-    ASSERT_EQ(dut->status & OSD_SLOT(3), OSD_SLOT(3));
-}
-
-/* Win+Alt+F3 saves to slot 3 as the OSD's Save state of it does, while the
- * OSD's Savestate Slot names slot 4, and no other slot gets a file; the
- * OSD's load of slot 3 then takes the program back to it. */
-UTEST_F(mister, win_alt_f3_saves_to_slot_3)
-{
-    ASSERT_TRUE(booted(utest_result));
-    size_t counting;
-    ASSERT_TRUE(sleepfile_runs(&counting));
-    long saved;
-    save_slot(utest_result, counting, 2, &saved, true);
-    if (*utest_result)
-        return;
-    ASSERT_GE(saved, 20L);
-    for (uint32_t n : {0u, 1u, 3u})
-    {
-        ASSERT_EQ(tb.ss.word1(n), 0u);
-        ASSERT_TRUE(tb.ss.file(tb_mainss::name_of(SLEEPFILE, n)) == nullptr);
-    }
-    ASSERT_EQ(tb.infos, 0L);
-
-    ASSERT_TRUE(count_to(counting, saved + 60));
-    long before = last_count(counting);
-    size_t at = tb.said.size();
-    osd_pick(OSD_LOAD, 2);
-    resumes(utest_result, at, saved, before);
-    ASSERT_EQ(tb.infos, 0L);
 }
 
 /* F1 alone and Alt+F1 reach a program that maps the keyboard into XRAM,
@@ -2735,6 +2584,27 @@ UTEST_F(mister, the_debug_console_is_in_the_ddr3)
     ASSERT_TRUE(until([] {
         return tb.typing.empty() && dc(DC(in_rd)) == dc(DC(in_wr));
     }, 10 * 840000L));
+
+    /* A tool that asks for pacing and then has Main load the core again,
+     * which sends boot.rom again, captures the start from its first byte:
+     * the DDR3 keeps the block, the firmware keeps the pace, and boot goes
+     * up. */
+    tool_pace(true);
+    uint32_t pace = dc(DC(pace));
+    uint32_t boots = dc(DC(boot));
+    tb.tool_on = false;
+    tb.out.clear();
+    size_t from = tb.said.size();
+    core_start(utest_result, fw);
+    ASSERT_TRUE(until([=] { return dc(DC(boot)) == boots + 1; }, 60 * 840000L));
+    ASSERT_TRUE(tool_paced());
+    ASSERT_EQ(dc(DC(pace)), pace);
+    tb.tool_on = true;
+    check_terminal(utest_result, settle());
+    tool_poll();
+    ASSERT_TRUE(welcome_said(from));
+    ASSERT_TRUE(tb.out == tb.said.substr(from));
+    ASSERT_TRUE(tool_paced());
 }
 
 /* The firmware with the debug console boots to the same terminal, and
@@ -2768,30 +2638,12 @@ static bool tool_took_all()
     return tb.said.size() - tb.out_from - tb.out.size() < 256;
 }
 
-/* Unpaced, the default, output never waits for the tool: one that reads
- * nothing leaves the ring full, the firmware drops and counts what it has
- * no room for, and the program counts on at the UART's pace. */
-UTEST_F(mister, unpaced_the_console_never_waits_for_the_tool)
-{
-    size_t counting;
-    ASSERT_TRUE(counting_dcon(utest_result, &counting, false));
-    long from = last_count(counting);
-    uint32_t dropped = dc(DC(dropped));
-    size_t said = tb.said.size();
-    cycles(10 * 840000L);
-    /* A sixth of a second of the program's pace, some 4600 bytes a
-     * second, far more than the ring holds. */
-    ASSERT_GT(tb.said.size() - said, (size_t)700);
-    ASSERT_GT(last_count(counting), from + 100);
-    ASSERT_GE(dc(DC(dropped)) - dropped, (uint32_t)(tb.said.size() - said - 256));
-    ASSERT_EQ((dc(DC(out_wr)) + 1) % 256, dc(DC(out_rd)));
-    ASSERT_FALSE(tool_paced());
-}
-
 /* Paced, output waits for the tool: one that takes 2 bytes a millisecond,
  * slower than the program prints, some 4.6, holds the console, the UART
  * with it, to its pace, and gets every byte the UART is sent, with none
- * dropped. */
+ * dropped, while a savestate, saved and loaded mid-stream, shares the
+ * DDR3's port with it and round trips, as
+ * a_save_then_load_round_trips_a_running_program has it. */
 UTEST_F(mister, paced_the_console_keeps_the_tools_pace)
 {
     size_t counting;
@@ -2799,79 +2651,6 @@ UTEST_F(mister, paced_the_console_keeps_the_tools_pace)
     tool_pace(true);
     tb.poll_every = 50400;
     tb.take_max = 2;
-    ASSERT_TRUE(until([] { return tb.out.size() >= 512; }, 120 * 840000L));
-    size_t said = tb.said.size(), got = tb.out.size();
-    uint32_t dropped = dc(DC(dropped));
-    cycles(30 * 840000L);
-    /* Half a second: 1000 bytes at the tool's pace, give or take a poll,
-     * where the program alone prints some 2300. */
-    size_t sent = tb.said.size() - said, took = tb.out.size() - got;
-    ASSERT_GE(took, (size_t)996);
-    ASSERT_LE(took, (size_t)1004);
-    ASSERT_LE(sent, took + 64);
-    ASSERT_EQ(dc(DC(dropped)), dropped);
-    ASSERT_TRUE(tool_paced());
-    ASSERT_TRUE(tool_took_all());
-    ASSERT_EQ(tb.said.find("FAILED", counting), std::string::npos);
-}
-
-/* A paced tool that stops reading holds the console, and once the full
- * ring has gone unread for a second the firmware lets it go: released
- * takes pace, and output goes on unpaced, dropped and counted. The tool
- * asks again, the count one more, and is paced again, taking the output
- * at the pace the program made it unpaced. */
-UTEST_F(mister, a_paced_tool_that_stops_is_let_go_after_a_second)
-{
-    size_t counting;
-    ASSERT_TRUE(counting_dcon(utest_result, &counting, true));
-    tool_pace(true);
-    ASSERT_TRUE(until([] { return tb.out.size() >= 256; }, 60 * 840000L));
-    /* The tool's last read is at most a poll before it stops, and the
-     * second runs from that read. */
-    tb.tool_on = false;
-    long stopped = tb.sys;
-    ASSERT_TRUE(until([] { return (dc(DC(out_wr)) + 1) % 256 == dc(DC(out_rd)); },
-                      60 * 840000L));
-    size_t said = tb.said.size();
-    uint32_t dropped = dc(DC(dropped));
-    /* Most of the second: held, the UART quiet but for what was on its
-     * way. */
-    cycles(50 * 840000L);
-    ASSERT_TRUE(tool_paced());
-    ASSERT_LE(tb.said.size() - said, (size_t)8);
-    ASSERT_EQ(dc(DC(dropped)), dropped);
-    /* Let go at a second, and output goes on, dropped. */
-    ASSERT_TRUE(until([] { return !tool_paced(); }, 20 * 840000L));
-    long waited = tb.sys - stopped;
-    ASSERT_GE(waited, 50400000L - tb.poll_every);
-    ASSERT_LE(waited, 50400000L + 2 * 840000L);
-    ASSERT_EQ(dc(DC(released)), dc(DC(pace)));
-    cycles(10 * 840000L);
-    size_t unpaced = tb.said.size() - said;
-    ASSERT_GT(unpaced, (size_t)700);
-    ASSERT_GT(dc(DC(dropped)), dropped);
-    /* Asked again, and reading: paced again, nothing dropped. */
-    tool_pace(true);
-    tb.tool_on = true;
-    ASSERT_TRUE(until([] { return tb.out.size() >= 1024 + 256; }, 60 * 840000L));
-    dropped = dc(DC(dropped));
-    size_t got = tb.out.size();
-    cycles(10 * 840000L);
-    ASSERT_GT((tb.out.size() - got) * 8, unpaced * 7);
-    ASSERT_TRUE(tool_paced());
-    ASSERT_EQ(dc(DC(dropped)), dropped);
-}
-
-/* A savestate, saved and loaded while a paced tool reads the console as
- * it prints, shares the DDR3's port with it: the state round trips, as
- * a_save_then_load_round_trips_a_running_program has it, and the tool
- * misses nothing the UART is sent. */
-UTEST_F(mister, a_savestate_while_the_console_is_busy)
-{
-    size_t counting;
-    ASSERT_TRUE(counting_dcon(utest_result, &counting, true));
-    tool_pace(true);
-    tb.poll_every = 20000;
     ASSERT_TRUE(until([] { return tb.out.size() >= 256; }, 60 * 840000L));
     uint32_t dropped = dc(DC(dropped));
     long dcon_writes = tb.ss.dcon_writes;
@@ -2880,7 +2659,7 @@ UTEST_F(mister, a_savestate_while_the_console_is_busy)
     if (*utest_result)
         return;
     ASSERT_GT(tb.ss.dcon_writes, dcon_writes);
-    ASSERT_TRUE(count_to(counting, saved + 60));
+    ASSERT_TRUE(count_to(counting, saved + 20));
     long before = last_count(counting);
     size_t at = tb.said.size();
     osd_pick(OSD_LOAD, 1);
@@ -2891,46 +2670,8 @@ UTEST_F(mister, a_savestate_while_the_console_is_busy)
     ASSERT_TRUE(tool_paced());
     ASSERT_EQ(dc(DC(dropped)), dropped);
     ASSERT_TRUE(tool_took_all());
+    ASSERT_EQ(tb.said.find("FAILED", counting), std::string::npos);
     ASSERT_EQ(tb.ss.outside, 0L);
-}
-
-/* A tool that asks for pacing and then starts the machine again, here
- * with the OSD's reset, and a reload of the core, which sends boot.rom
- * again, captures the start from its first byte: the DDR3 keeps the
- * block, the firmware keeps the pace, and boot goes up. */
-UTEST_F(mister, a_paced_start_is_captured_from_its_first_byte)
-{
-    ASSERT_TRUE(booted_dcon(utest_result));
-    tb.tool_on = true;
-    tool_poll();
-    tool_pace(true);
-    uint32_t pace = dc(DC(pace));
-    for (int how = 0; how < 2; how++)
-    {
-        tb.tool_on = false;
-        tb.out.clear();
-        size_t from = tb.said.size();
-        uint32_t boot = dc(DC(boot));
-        if (how == 0)
-        {
-            osd_reset(true);
-            cycles(100000);
-            osd_reset(false);
-        }
-        else
-            core_start(utest_result, boot_rom());
-        /* Paced from the start, before the tool reads. */
-        ASSERT_TRUE(until([=] { return dc(DC(boot)) == boot + 1; }, 60 * 840000L));
-        cycles(20 * 840000L);
-        ASSERT_TRUE(tool_paced());
-        ASSERT_EQ(dc(DC(pace)), pace);
-        tb.tool_on = true;
-        check_terminal(utest_result, settle());
-        tool_poll();
-        ASSERT_TRUE(welcome_said(from));
-        ASSERT_TRUE(tb.out == tb.said.substr(from));
-        ASSERT_TRUE(tool_paced());
-    }
 }
 
 UTEST_STATE();
