@@ -81,12 +81,13 @@ is `SAVE:/`, so each gives one run there.
 ctest runs it in each build tree:
 
 - sokol: `script.filetest_save` and `script.filetest_fs`.
-- libretro: `filetest` writes the xram log to `filetest.log` and
-  `filetest.libretro` judges it.
-- rtl: `pfile.the_whole_drive_conforms` writes the Pocket model's console
-  to `filetest.log` and `filetest.pocket-rtl` judges it, and
-  `mister.the_whole_drive_conforms` the MiSTer model's, from its UART,
-  which `filetest.mister-rtl` judges.
+- libretro: `filetest` writes the xram log to `filetest.log` and judges
+  it by the `libretro` table.
+- rtl: none. The FPGA machines' file path runs `storage.rp6502`
+  (`tests/host/fpga/storage.py`), each file call once, instead.
+
+A test runs the judge itself, `run.py judge` as `FILETEST_JUDGE` in the
+generated `filetest_judge.h` has it, so its result is its own.
 
 ## Reading the report
 

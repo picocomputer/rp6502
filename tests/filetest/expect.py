@@ -46,8 +46,6 @@ MACHINES = {
     "pocket": {"exec": False, "drives": {"SAVE:": "fat"}},
     "mister": {"exec": False, "drives": {"SAVE:": "fat"}},
 }
-MACHINES["pocket-rtl"] = MACHINES["pocket"]
-MACHINES["mister-rtl"] = MACHINES["mister"]
 
 
 def kind_of(machine, drive):

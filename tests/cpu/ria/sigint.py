@@ -6,10 +6,9 @@
 # The results stay in RAM, where the script reads them while it types each
 # Ctrl-C.
 
-from rp6502_asm import OP_ATTR_GET, Asm
+from rp6502_asm import OP_ATTR_GET, RIA_VSYNC, Asm
 from rp6502_rom import main, rom, script
 
-RIA_VSYNC = 0xFFE3
 RIA_IRQ = 0xFFF0
 IRQ_SIGINT = 0x40
 ATTR_SIGINT = 0x08

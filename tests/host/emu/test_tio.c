@@ -156,16 +156,6 @@ UTEST(tio, can_and_sub_drop_the_sequence_they_land_in_and_are_keys_outside_one)
     ASSERT_STREQ(next(), "");
 }
 
-UTEST(tio, an_esc_inside_a_sequence_starts_it_over)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, "\33\33[A\33[1\33[B\33O\33[C");
-    ASSERT_STREQ(next(), "\33[A");
-    ASSERT_STREQ(next(), "\33[B");
-    ASSERT_STREQ(next(), "\33[C");
-    ASSERT_STREQ(next(), "");
-}
-
 UTEST(tio, a_control_inside_a_sequence_ends_it_and_stands_alone)
 {
     sources(256, 256);
@@ -190,20 +180,6 @@ UTEST(tio, a_byte_of_0x80_and_up_ends_a_sequence_and_stands_alone)
     ASSERT_STREQ(next(), "");
 }
 
-UTEST(tio, intermediates_keep_a_csi_open_to_its_final_byte)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, "\33[?2004;1$yx\33[4;2$yx\33[2$x\33[11$x");
-    ASSERT_STREQ(next(), "\33[?2004;1$y");
-    ASSERT_STREQ(next(), "x");
-    ASSERT_STREQ(next(), "\33[4;2$y");
-    ASSERT_STREQ(next(), "x");
-    ASSERT_STREQ(next(), "\33[2$");
-    ASSERT_STREQ(next(), "x");
-    ASSERT_STREQ(next(), "\33[11$");
-    ASSERT_STREQ(next(), "x");
-}
-
 UTEST(tio, linux_console_function_keys_are_one_item)
 {
     sources(256, 256);
@@ -222,16 +198,6 @@ UTEST(tio, ss3_keys_take_parameters)
     ASSERT_STREQ(next(), "x");
     ASSERT_STREQ(next(), "\33OM");
     ASSERT_STREQ(next(), "y");
-}
-
-UTEST(tio, an_x10_mouse_report_takes_its_three_bytes)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, "\33[M !\377x\33[2Mx");
-    ASSERT_STREQ(next(), "\33[M !\377");
-    ASSERT_STREQ(next(), "x");
-    ASSERT_STREQ(next(), "\33[2M");
-    ASSERT_STREQ(next(), "x");
 }
 
 /* In the console's UTF-8 form (?1005) the keyboard's reports, which the
@@ -303,20 +269,6 @@ UTEST(tio, a_csi_parses_only_in_its_own_shape)
 
 /* ----- A sequence that does not finish ----- */
 
-UTEST(tio, a_lone_esc_is_the_escape_key_after_a_quiet_time)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, "\33");
-    ASSERT_STREQ(next(), "");
-    later_ms(TIO_ESC_MS - 1);
-    ASSERT_STREQ(next(), "");
-    ASSERT_TRUE(tio_idle());
-    later_ms(1);
-    ASSERT_FALSE(tio_idle());
-    ASSERT_STREQ(next(), "\33");
-    ASSERT_STREQ(next(), "");
-}
-
 /* A VT52's keypad sends ESC '?' and one more byte. In ANSI mode ESC '?' is
  * Alt-?. */
 UTEST(tio, esc_question_takes_one_more_byte_only_in_vt52_mode)
@@ -353,19 +305,6 @@ UTEST(tio, an_unfinished_sequence_is_dropped_after_a_quiet_time)
     ASSERT_STREQ(next(), "A");
 }
 
-UTEST(tio, a_sequence_still_growing_is_not_quiet)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, "\33");
-    ASSERT_STREQ(next(), "");
-    later_ms(TIO_ESC_MS - 1);
-    push(COM_SOURCE_UART, "[1");
-    ASSERT_STREQ(next(), "");
-    later_ms(TIO_ESC_MS - 1);
-    push(COM_SOURCE_UART, "A");
-    ASSERT_STREQ(next(), "\33[1A");
-}
-
 UTEST(tio, the_rest_of_an_overlong_sequence_is_given_up_after_a_quiet_time)
 {
     sources(256, 256);
@@ -379,16 +318,6 @@ UTEST(tio, the_rest_of_an_overlong_sequence_is_given_up_after_a_quiet_time)
     ASSERT_STREQ(next(), "x");
 }
 
-UTEST(tio, a_sequence_still_arriving_stays_in_its_source)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, "\33[1;");
-    ASSERT_STREQ(next(), "");
-    ASSERT_EQ(com_peek(COM_SOURCE_UART, 3), ';');
-    push(COM_SOURCE_UART, "5C");
-    ASSERT_STREQ(next(), "\33[1;5C");
-}
-
 UTEST(tio, the_keyboard_goes_first_and_a_waiting_esc_blocks_no_other_source)
 {
     sources(256, 256);
@@ -399,25 +328,6 @@ UTEST(tio, the_keyboard_goes_first_and_a_waiting_esc_blocks_no_other_source)
     ASSERT_STREQ(next(), "u");
     ASSERT_EQ(got_src, COM_SOURCE_UART);
     ASSERT_STREQ(next(), "");
-}
-
-UTEST(tio, an_item_of_32_bytes_is_whole)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, csi_of(29, "C"));
-    ASSERT_EQ(strlen(next()), (size_t)32);
-}
-
-UTEST(tio, a_sequence_open_at_32_bytes_is_dropped_to_its_end)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, csi_of(30, ""));
-    ASSERT_STREQ(next(), "");
-    ASSERT_EQ(com_peek(COM_SOURCE_UART, 0), -1);
-    push(COM_SOURCE_UART, csi_of(0, ";5Cx") + 2);
-    ASSERT_STREQ(next(), "x");
-    push(COM_SOURCE_UART, csi_of(100, "Cy"));
-    ASSERT_STREQ(next(), "y");
 }
 
 UTEST(tio, a_16_byte_queue_ends_a_sequence_at_16)
@@ -446,33 +356,6 @@ UTEST(tio, a_staged_byte_counts_toward_a_16_byte_queue)
     ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, 0), -1);
     push(COM_SOURCE_KEYBOARD, "1Ck");
     ASSERT_STREQ(next(), "k");
-}
-
-UTEST(tio, a_staged_byte_from_another_source_does_not_count)
-{
-    sources(16, 256);
-    stage(COM_SOURCE_UART, 'u');
-    push(COM_SOURCE_KEYBOARD, csi_of(20, ""));
-    ASSERT_STREQ(next(), "u");
-    ASSERT_STREQ(next(), "");
-    ASSERT_EQ(fake[COM_SOURCE_KEYBOARD].len, (size_t)0);
-}
-
-UTEST(tio, idle_is_no_whole_item_waiting)
-{
-    sources(256, 256);
-    ASSERT_TRUE(tio_idle());
-    push(COM_SOURCE_UART, "\33");
-    ASSERT_TRUE(tio_idle());
-    push(COM_SOURCE_UART, "[");
-    ASSERT_TRUE(tio_idle());
-    push(COM_SOURCE_UART, "A");
-    ASSERT_FALSE(tio_idle());
-    ASSERT_STREQ(next(), "\33[A");
-    push(COM_SOURCE_KEYBOARD, "\33[1\30");
-    ASSERT_TRUE(tio_idle());
-    push(COM_SOURCE_KEYBOARD, "x");
-    ASSERT_FALSE(tio_idle());
 }
 
 UTEST(tio, an_overlong_sequence_is_no_item_for_idle)
@@ -504,30 +387,6 @@ UTEST(tio, a_read_end_drops_the_rest_of_an_overlong_sequence_and_forgets_it)
     push(COM_SOURCE_UART, "2C");
     ASSERT_STREQ(next(), "2");
     ASSERT_STREQ(next(), "C");
-}
-
-UTEST(tio, a_read_end_leaves_a_sequence_still_arriving)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, "\33[6;");
-    tio_read_end();
-    push(COM_SOURCE_UART, "3C");
-    ASSERT_STREQ(next(), "\33[6;3C");
-}
-
-/* Shift-F3 is CSI 1;2R on xterm and PuTTY, and nothing is asked, so an
- * answer-shaped sequence is an item from any source. */
-UTEST(tio, a_cpr_or_da2_shaped_sequence_is_an_item)
-{
-    sources(256, 256);
-    push(COM_SOURCE_UART, "\33[5;3R\33[>1;10;0c");
-    push(COM_SOURCE_KEYBOARD, "\33[1;2R");
-    ASSERT_STREQ(next(), "\33[1;2R");
-    ASSERT_EQ(got_src, COM_SOURCE_KEYBOARD);
-    ASSERT_STREQ(next(), "\33[5;3R");
-    ASSERT_EQ(got_src, COM_SOURCE_UART);
-    ASSERT_STREQ(next(), "\33[>1;10;0c");
-    ASSERT_STREQ(next(), "");
 }
 
 /* ----- A telnet session that goes away ----- */

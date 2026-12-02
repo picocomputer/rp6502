@@ -10,6 +10,8 @@
 
 #include <assert.h>
 
+#if RP6502_CONSOLE_DEBUG
+
 static_assert(DCON_SIZE <= DCON_MAX,
               "the debug console's rings fit the DDR3's window 6");
 
@@ -19,3 +21,13 @@ void ddrcon_init(void)
 {
     dcon_init(DCON_BLOCK, true, NULL);
 }
+
+#else
+
+/* A tool finds the block by its whole id, so its first word is enough. */
+void ddrcon_init(void)
+{
+    ((volatile dcon_header_t *)DCON_BLOCK)->id[0] = 0;
+}
+
+#endif

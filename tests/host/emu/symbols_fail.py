@@ -163,6 +163,10 @@ def test_symbols_python():
     assert not errors, "\n".join(errors)
 
 
-TESTS = {"symbols_fail": test_symbols_fail,
-         "symbols_python": test_symbols_python}
+def test_both():
+    test_symbols_fail()
+    test_symbols_python()
+
+
+TESTS = {"symbols_fail": test_both}
 main(globals())

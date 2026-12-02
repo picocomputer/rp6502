@@ -93,7 +93,8 @@ add_library(rp6502_libretro SHARED
     ${CMAKE_CURRENT_LIST_DIR}/input.c
     ${RP6502_SRC}/core/sys/crc32.c
     ${RP6502_SRC}/core/sys/version.c)
-set_target_properties(rp6502_libretro PROPERTIES PREFIX "")
+set_target_properties(rp6502_libretro PROPERTIES PREFIX ""
+    INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
 target_link_libraries(rp6502_libretro PRIVATE emu_core)
 target_include_directories(rp6502_libretro PRIVATE ${RP6502_LIBRETRO_INCLUDE})
 target_include_directories(emu_core PUBLIC ${RP6502_LIBRETRO_INCLUDE})
@@ -131,6 +132,7 @@ rp6502_use_version_header(rp6502_libretro ${RP6502_SRC}/core/sys/version.c emu_c
 option(RP6502_TESTS "Build the test suite" ON)
 if(RP6502_TESTS)
     enable_testing()
+    set(RP6502_TEST_TREE libretro)
     include(${RP6502_ROOT}/tests/rp6502_tests.cmake)
     add_subdirectory(${RP6502_ROOT}/tests/host/libretro tests/host/libretro)
     add_subdirectory(${RP6502_ROOT}/tests/cpu tests/cpu)

@@ -32,6 +32,7 @@ static uint32_t version_asked_us;
 static spin_lock_t *ria_lock;
 static uint32_t ria_vsync_us;
 static bool ria_vsync_seen;
+static uint32_t ria_frame_no;
 // The ack or nak owed the RIA, 0 for none. ria_task sends it (ria.h).
 static uint8_t ria_reply;
 
@@ -50,6 +51,13 @@ static bool ria_locked_out(void)
 
 void ria_init(void)
 {
+    // All ria.c holds starts here, so an init is a boot.
+    version_pos = version_tail = NULL;
+    version_asked_us = 0;
+    ria_vsync_us = 0;
+    ria_vsync_seen = false;
+    ria_frame_no = 0;
+    ria_reply = 0;
     ria_lock = spin_lock_init(spin_lock_claim_unused(true));
     gpio_pull_up(RIA_BACKCHAN_PIN);
     pio_sm_set_pins_with_mask(RIA_BACKCHAN_PIO, RIA_BACKCHAN_SM, 1u << RIA_BACKCHAN_PIN, 1u << RIA_BACKCHAN_PIN);
@@ -137,9 +145,8 @@ void ria_backchan(uint16_t word)
 
 void ria_vsync(void)
 {
-    static uint32_t frame_no;
     uint32_t save = spin_lock_blocking(ria_lock);
-    pio_sm_put(RIA_BACKCHAN_PIO, RIA_BACKCHAN_SM, (++frame_no & 0xF) | 0x80);
+    pio_sm_put(RIA_BACKCHAN_PIO, RIA_BACKCHAN_SM, (++ria_frame_no & 0xF) | 0x80);
     ria_vsync_us = time_us_32();
     ria_vsync_seen = true;
     spin_unlock(ria_lock, save);

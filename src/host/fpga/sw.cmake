@@ -146,12 +146,13 @@ function(rp6502_fpga_sw)
     rp6502_log_flags(SW_LOG_FLAGS)
     # AUD_NATIVE_RATE is the 48 kHz the fabric mixes at, which pcm_step
     # divides by.
-    set(SW_CFLAGS -march=rv32imac_zicsr_zifencei -mabi=ilp32
+    set(SW_CFLAGS -march=rv32imac_zicsr -mabi=ilp32
         -msave-restore
         -Os -ffreestanding
         --specs=picolibc.specs -DPICOLIBC_INTEGER_PRINTF_SCANF
         -ffunction-sections -fdata-sections -flto=auto
         -Werror=implicit-function-declaration
+        ${RP6502_MACRO_PREFIX_MAP}
         -I ${F_DIR}
         -I ${_out}
         -I ${RP6502_SRC}
@@ -177,11 +178,12 @@ function(rp6502_fpga_sw)
             -P ${RP6502_GEN_VERSION_SCRIPT}
         COMMAND ${RISCV_GCC} ${SW_CFLAGS}
             -nostartfiles -Wl,--gc-sections
-            -T ${_sw}/link.ld
+            -L ${RP6502_GEN} -T ${_sw}/link.ld
             -o ${_out}/sw.elf
             ${SW_SOURCES}
         COMMAND ${RISCV_OBJCOPY} -O binary ${_out}/sw.elf ${SW_BIN}
         DEPENDS ${SW_SOURCES} ${SW_HEADERS} ${_sw}/link.ld
+            ${RP6502_GEN}/fpga_mem.h ${RP6502_GEN}/fpga_mem.ld
             ${RP6502_GEN}/rsmp_half.h
             ${RP6502_GEN}/mode6_shapes.h
             ${F_DEPENDS}

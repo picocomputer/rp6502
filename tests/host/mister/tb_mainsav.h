@@ -32,12 +32,12 @@
  *   are what the buffer held before. A request that ends at the buffer's
  *   end refills it from the next block, as Main reads ahead. Every write,
  *   and every mount, forgets what the buffer holds, but not its bytes.
- * - Nothing truncates or removes the file. */
+ * - Nothing truncates or removes the file.
+ * test_msav serves sw/sav.c from it on the host, and test_mister the
+ * whole core. */
 
 #ifndef _TESTS_HOST_MISTER_TB_MAINSAV_H_
 #define _TESTS_HOST_MISTER_TB_MAINSAV_H_
-
-#include "tb_snap.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -72,27 +72,6 @@ struct tb_mainsav
     long past_end = 0;     /* reads that start at or past the end */
     long first_append = -1; /* the block of the first write that grew it */
     long max_blocks = 0;
-
-    template <typename S> void io(S &s)
-    {
-        tb_snap_io(s, exists);
-        tb_snap_io(s, to_make);
-        tb_snap_io(s, readonly);
-        tb_snap_io(s, file);
-        tb_snap_io(s, cap);
-        tb_snap_io(s, fill_in_lone);
-        tb_snap_io(s, create_fails);
-        tb_snap_io(s, buf);
-        tb_snap_io(s, buf_lba);
-        tb_snap_io(s, writes);
-        tb_snap_io(s, reads);
-        tb_snap_io(s, dropped);
-        tb_snap_io(s, cut);
-        tb_snap_io(s, appends);
-        tb_snap_io(s, past_end);
-        tb_snap_io(s, first_append);
-        tb_snap_io(s, max_blocks);
-    }
 
     /* The slot as a mount finds it: no file, to be made at the first
      * write. */

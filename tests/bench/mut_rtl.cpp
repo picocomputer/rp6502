@@ -26,9 +26,9 @@ static std::string mut_tap;
 /* Whether the dock has the bench's mouse in it, which a boot takes out. */
 static bool mut_mouse_on;
 
-#define FILL_STATE dut->rootp->wiring__DOT__fill__DOT__state
-#define SCHED_STATE dut->rootp->wiring__DOT__sched__DOT__state
-#define SCHED_PENDING dut->rootp->wiring__DOT__sched__DOT__plane_pending
+#define FILL_STATE dut->rootp->wiring__DOT__vga__DOT__fill__DOT__state
+#define SCHED_STATE dut->rootp->wiring__DOT__vga__DOT__sched__DOT__state
+#define SCHED_PENDING dut->rootp->wiring__DOT__vga__DOT__sched__DOT__plane_pending
 
 /* A scanline is 800 pixels of two clocks each. The sprite stage drops any
  * line it has not finished when the pixel counter h is 799, so the deadline
@@ -40,8 +40,8 @@ static bool mut_mouse_on;
  * which is what the fabric enforces. */
 static const long LINE_CLOCKS = 1600;
 static const long LINE_DEADLINE = 2 * 799;
-#define SCHED_T dut->rootp->wiring__DOT__sched__DOT__t
-#define VID_CW dut->rootp->wiring__DOT__vid_cw
+#define SCHED_T dut->rootp->wiring__DOT__vga__DOT__sched__DOT__t
+#define VID_CW dut->rootp->wiring__DOT__vga__DOT__vid_cw
 
 struct budget_t
 {
@@ -64,7 +64,7 @@ struct budget_t
 static bool render_idle()
 {
     return SCHED_STATE == 0 && FILL_STATE == 0
-           && dut->rootp->wiring__DOT__sprite__DOT__state == 0;
+           && dut->rootp->wiring__DOT__vga__DOT__sprite__DOT__state == 0;
 }
 
 static void measure_frame(budget_t *b)
@@ -141,13 +141,13 @@ static void measure_frame(budget_t *b)
             if (SCHED_PENDING & 1) pdone[0] = clocks;
             if (SCHED_PENDING & 2) pdone[1] = clocks;
             if (SCHED_PENDING & 4) pdone[2] = clocks;
-            if (dut->rootp->wiring__DOT__sprite__DOT__state != 0)
+            if (dut->rootp->wiring__DOT__vga__DOT__sprite__DOT__state != 0)
                 sprite_until = clocks;
-            spst[dut->rootp->wiring__DOT__sprite__DOT__state & 3]++;
-            if (dut->rootp->wiring__DOT__mode0__DOT__run)
+            spst[dut->rootp->wiring__DOT__vga__DOT__sprite__DOT__state & 3]++;
+            if (dut->rootp->wiring__DOT__vga__DOT__mode0__DOT__run)
                 term_until = clocks;
             {
-                unsigned req = dut->rootp->wiring__DOT__ma_req;
+                unsigned req = dut->rootp->wiring__DOT__vga__DOT__ma_req;
                 if (req & 1)
                     g_planes++;
                 if (req & 2)
@@ -217,8 +217,7 @@ void mut_init(int argc, const char *const argv[])
 
 void mut_free(void)
 {
-    dut->final();
-    delete dut;
+    tb_free(dut);
     dut = nullptr;
 }
 
@@ -242,8 +241,7 @@ bool mut_boot(const char *rom)
      * resb. After a reset pulse resb would still be set from the previous
      * boot, and ever_ran would be set on the first clock whether or not the
      * new image loads. */
-    dut->final();
-    delete dut;
+    tb_free(dut);
     dut = new Vwiring;
     mut_mouse_on = false;
     tb_host_get().set_cont(0, 0, 0, 0);
@@ -343,6 +341,12 @@ void mut_pointer_gone(void)
         tb_frame_start(dut, mut_rom);
         tb_platform_clock(dut, mut_rom, nullptr);
     }
+}
+
+/* prog.sv's, as the firmware last wrote it. */
+int mut_vsync_line(void)
+{
+    return dut->rootp->wiring__DOT__vga__DOT__prog__DOT__vsync_shadow;
 }
 
 mut_budget_t mut_measure(const char *name)

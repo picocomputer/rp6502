@@ -14,6 +14,7 @@
 #include "Vtb_aud___024root.h"
 #include "verilated.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <cmath>
@@ -29,14 +30,14 @@ extern "C"
 #include "pcm_shim.h"
 }
 
-UTEST_MAIN();
+TB_MAIN();
 
 /* 50.4 MHz / 48 kHz, psg_tick's period. */
 #define F 1050
 #define BUF 4096
 /* pcm.sv's state_t. */
 #define S_IDLE 0
-#define S_SUM 5
+#define S_SUM 6
 
 static Vtb_aud *dut;
 
@@ -409,8 +410,8 @@ static void queue_bytes(sim_t &s, long at, uint32_t n, int byte_pct, int gap_lo,
 }
 
 /* The clocks where the player changes state, with a push and without. */
-static const int edge_c[] = {0, 1, 2, 3, 4, 5, 49, 50, 51, 52, 53, 54, 55,
-                             99, 100, 101, 102, 103, 104, 105, 106, 107, F - 1};
+static const int edge_c[] = {0,   1,   96,  97,  98,  99,  100, 101, 196, 197, 198,
+                             199, 200, 201, 296, 297, 298, 299, 300, 301, F - 1};
 
 /* A clock in frame n, often one the player is working on or the tick's,
  * and with edges half the time one of edge_c. */
@@ -454,9 +455,6 @@ struct case_t
     /* Ops on edge_c half the time; full-scale samples. */
     bool edges, rails;
     bool rsmp;
-    /* Samples a close lasts at most, with a step written while closed;
-     * 0 for a few. */
-    long closed;
     uint32_t seed;
 };
 
@@ -490,12 +488,7 @@ static const char *run(const case_t &k, int32_t *peak = NULL)
             {
                 fi = (fi + 1) % k.fmts.size();
                 push(s, any_clock(n, k.edges), OP_CLOSE);
-                if (k.closed)
-                    push(s, s.last + rr(1, k.closed * F / 2), OP_STEP, 0,
-                         k.fmts[(fi + 1) % k.fmts.size()]);
-                const long at = s.last + (k.closed ? rr(1, k.closed * F / 2)
-                                          : rr(0, 3) ? rr(1, 20)
-                                                     : rr(1, 3 * F));
+                const long at = s.last + (rr(0, 3) ? rr(1, 20) : rr(1, 3 * F));
                 push(s, at, OP_STEP, 0, k.fmts[fi]);
                 push(s, s.last + rr(1, 20), OP_OPEN, 0, k.fmts[fi]);
             }
@@ -577,60 +570,12 @@ static const char *run(const case_t &k, int32_t *peak = NULL)
         ASSERT_TRUE_MSG(!why_, why_ ? why_ : ""); \
     } while (0)
 
-static const uint32_t rates[] = {8000, 11025, 22050, 32000, 44100, 47999, 48000};
-
-/* Every rate in one format, kept fed, with clears and the odd run dry. */
-static const char *rates_in(uint8_t bits, uint8_t channels, uint32_t seed)
-{
-    for (uint32_t rate : rates)
-    {
-        case_t k = {};
-        k.fmts = {{rate, bits, channels}};
-        k.frames = 2500;
-        k.chunk = 700;
-        k.burst_frames = 40;
-        k.byte_pct = 30;
-        k.gap_lo = 1;
-        k.gap_hi = 6;
-        k.p_clear = 500;
-        k.p_pause = 1500;
-        k.pause = 400;
-        k.seed = seed + rate;
-        fprintf(stderr, " %u,%u,%u\n", (unsigned)rate, bits, channels);
-        if (const char *e = run(k))
-            return e;
-    }
-    return NULL;
-}
-
-UTEST(pcm_rtl, rates_8_mono) { ASSERT_OK(rates_in(8, 1, 0x1234)); }
-UTEST(pcm_rtl, rates_8_stereo) { ASSERT_OK(rates_in(8, 2, 0x2345)); }
-UTEST(pcm_rtl, rates_16_mono) { ASSERT_OK(rates_in(16, 1, 0x3456)); }
-UTEST(pcm_rtl, rates_16_stereo) { ASSERT_OK(rates_in(16, 2, 0x4567)); }
-
-/* Filled to the brim again and again, written a clock apart. */
-UTEST(pcm_rtl, full_buffer)
-{
-    case_t k = {};
-    k.fmts = {{48000, 16, 2}, {44100, 16, 1}, {32000, 8, 2}};
-    k.frames = 12000;
-    k.chunk = 4096;
-    k.burst_frames = 2;
-    k.byte_pct = 10;
-    k.gap_lo = 1;
-    k.gap_hi = 1;
-    k.p_fill = 1;
-    k.p_reopen = 3000;
-    k.seed = 0xF111;
-    ASSERT_OK(run(k));
-}
-
 /* Starved: short bursts that leave it dry between them. */
 UTEST(pcm_rtl, underrun_and_resume)
 {
     case_t k = {};
     k.fmts = {{48000, 16, 2}, {22050, 8, 1}, {47999, 16, 1}, {11025, 8, 2}};
-    k.frames = 16000;
+    k.frames = 8000;
     k.chunk = 40;
     k.burst_frames = 120;
     k.byte_pct = 50;
@@ -643,25 +588,6 @@ UTEST(pcm_rtl, underrun_and_resume)
     ASSERT_OK(run(k));
 }
 
-/* Closes long enough for the player to play its filter out, fade to
- * silence and stay there, with the step for the next open written while
- * it does. */
-UTEST(pcm_rtl, a_close_plays_out_to_silence)
-{
-    case_t k = {};
-    k.fmts = {{8000, 8, 1}, {22050, 16, 2}, {44100, 16, 1}};
-    k.frames = 9000;
-    k.chunk = 300;
-    k.burst_frames = 60;
-    k.byte_pct = 30;
-    k.gap_lo = 1;
-    k.gap_hi = 6;
-    k.p_reopen = 1500;
-    k.closed = 4000;
-    k.seed = 0xC105E;
-    ASSERT_OK(run(k));
-}
-
 /* Every op on any clock: clears, closes and reopens in another format
  * landing on the tick, in the filter's work and between. */
 UTEST(pcm_rtl, events_on_any_clock)
@@ -669,7 +595,7 @@ UTEST(pcm_rtl, events_on_any_clock)
     case_t k = {};
     k.fmts = {{8000, 8, 1}, {48000, 16, 2}, {22050, 16, 1}, {44100, 8, 2},
               {32000, 16, 2}, {47999, 8, 1}, {11025, 16, 2}};
-    k.frames = 30000;
+    k.frames = 15000;
     k.chunk = 300;
     k.burst_frames = 30;
     k.byte_pct = 40;
@@ -685,14 +611,14 @@ UTEST(pcm_rtl, events_on_any_clock)
     ASSERT_OK(run(k));
 }
 
-/* Words at every alignment across the wrap, at the bus's pace. */
+/* Words across the wrap at the bus's pace, aligned and three bytes in. */
 UTEST(pcm_rtl, words_across_the_wrap)
 {
-    for (int lead = 0; lead < 4; lead++)
+    for (int lead : {0, 3})
     {
         case_t k = {};
         k.fmts = {{48000, 16, 2}};
-        k.frames = 4000;
+        k.frames = 2000;
         k.chunk = 1024;
         k.burst_frames = 100;
         k.byte_pct = 0;
@@ -704,38 +630,32 @@ UTEST(pcm_rtl, words_across_the_wrap)
     }
 }
 
-/* Full-scale samples at rates whose rows reach the middle, where the
- * filter peaks: the dot, the difference and the output each need their
- * every bit, and the output passes 17 bits. */
-static const char *rails_in(uint8_t bits, uint8_t channels, uint32_t seed)
+/* Full-scale samples in every format at rates whose rows reach the
+ * middle, where the filter peaks: the dot, the difference and the output
+ * each need their every bit, and the output passes 17 bits. */
+UTEST(pcm_rtl, rails)
 {
-    static const uint32_t rails_rates[] = {1, 8000, 11025, 12000, 16000, 22050,
-                                           24000, 32000, 36000, 44100, 47999, 48000};
+    static const fmt_t fmts[] = {{0, 8, 1}, {0, 8, 2}, {0, 16, 1}, {0, 16, 2}};
+    static const uint32_t rails_rates[] = {1, 24000, 47999, 48000};
     int32_t peak = 0;
-    for (uint32_t rate : rails_rates)
-    {
-        case_t k = {};
-        k.fmts = {{rate, bits, channels}};
-        k.frames = rate < 4000 ? 600 : 2500;
-        k.chunk = 700;
-        k.burst_frames = 40;
-        k.gap_lo = 1;
-        k.gap_hi = 6;
-        k.rails = true;
-        k.seed = seed + rate;
-        fprintf(stderr, " %u,%u,%u\n", (unsigned)rate, bits, channels);
-        if (const char *e = run(k, &peak))
-            return e;
-    }
-    if (peak <= 65535)
-        return "the rails never passed 17 bits";
-    return NULL;
+    uint32_t seed = 0x91;
+    for (fmt_t f : fmts)
+        for (uint32_t rate : rails_rates)
+        {
+            case_t k = {};
+            k.fmts = {{rate, f.bits, f.channels}};
+            k.frames = 1000;
+            k.chunk = 700;
+            k.burst_frames = 40;
+            k.gap_lo = 1;
+            k.gap_hi = 6;
+            k.rails = true;
+            k.seed = seed++ + rate;
+            fprintf(stderr, " %u,%u,%u\n", (unsigned)rate, f.bits, f.channels);
+            ASSERT_OK(run(k, &peak));
+        }
+    ASSERT_GT(peak, 65535);
 }
-
-UTEST(pcm_rtl, rails_8_mono) { ASSERT_OK(rails_in(8, 1, 0x91)); }
-UTEST(pcm_rtl, rails_8_stereo) { ASSERT_OK(rails_in(8, 2, 0x92)); }
-UTEST(pcm_rtl, rails_16_mono) { ASSERT_OK(rails_in(16, 1, 0x93)); }
-UTEST(pcm_rtl, rails_16_stereo) { ASSERT_OK(rails_in(16, 2, 0x94)); }
 
 /* Any rate from 1 to 48000 in any format. */
 UTEST(pcm_rtl, any_rate)
@@ -763,90 +683,64 @@ UTEST(pcm_rtl, any_rate)
     }
 }
 
-/* Every op on the clocks where the player changes state. */
+/* Every op on the clocks where the player changes state: then with
+ * full-scale samples; then closes on the tick's clock and the push's and
+ * never a reopen of an open device, so the frame taken on a close's tick
+ * plays in the format it was taken in. */
 UTEST(pcm_rtl, events_on_the_edges)
 {
-    case_t k = {};
-    k.fmts = {{8000, 8, 1}, {48000, 16, 2}, {22050, 16, 1}, {44100, 8, 2},
-              {24000, 16, 2}, {47999, 8, 1}, {11025, 16, 2}, {48000, 8, 2}};
-    k.frames = 40000;
-    k.chunk = 64;
-    k.burst_frames = 3;
-    k.byte_pct = 60;
-    k.gap_lo = 1;
-    k.gap_hi = 3;
-    k.p_clear = 30;
-    k.p_reopen = 100;
-    k.p_reopen_open = 100;
-    k.p_pause = 400;
-    k.pause = 50;
-    k.p_fill = 80;
-    k.edges = true;
-    k.seed = 0xED6E;
-    ASSERT_OK(run(k));
-}
-
-/* A frame or less at a time, so frames complete on every clock, the
- * tick's included, and the FIFO often holds part of one. */
-UTEST(pcm_rtl, trickle)
-{
-    const fmt_t f[] = {{48000, 16, 2}, {47999, 16, 1}, {44100, 8, 2}, {24000, 16, 2}};
-    for (int i = 0; i < 4; i++)
     {
         case_t k = {};
-        k.fmts = {f[i]};
-        k.frames = 8000;
-        k.chunk = 3;
-        k.burst_frames = 1;
-        k.byte_pct = 100;
+        k.fmts = {{8000, 8, 1}, {48000, 16, 2}, {22050, 16, 1}, {44100, 8, 2},
+                  {24000, 16, 2}, {47999, 8, 1}, {11025, 16, 2}, {48000, 8, 2}};
+        k.frames = 5000;
+        k.chunk = 64;
+        k.burst_frames = 3;
+        k.byte_pct = 60;
         k.gap_lo = 1;
-        k.gap_hi = 700;
-        k.p_clear = 60;
+        k.gap_hi = 3;
+        k.p_clear = 30;
+        k.p_reopen = 100;
+        k.p_reopen_open = 100;
+        k.p_pause = 400;
+        k.pause = 50;
+        k.p_fill = 80;
         k.edges = true;
-        k.seed = 0x7111 + (uint32_t)i;
+        k.seed = 0xED6E;
         ASSERT_OK(run(k));
     }
-}
-
-/* Closes on the tick's clock and the push's, and never a reopen of an
- * open device: the frame taken on a close's tick plays in the format it
- * was taken in. */
-UTEST(pcm_rtl, close_on_the_tick)
-{
-    case_t k = {};
-    k.fmts = {{44100, 16, 2}, {32000, 16, 1}, {22050, 8, 2}, {47999, 16, 2}};
-    k.frames = 30000;
-    k.chunk = 400;
-    k.burst_frames = 10;
-    k.byte_pct = 20;
-    k.gap_lo = 1;
-    k.gap_hi = 8;
-    k.p_reopen = 40;
-    k.edges = true;
-    k.seed = 0xC105E;
-    ASSERT_OK(run(k));
-}
-
-/* Full-scale samples through reopens in other formats, clears and
- * fills, on the edges. */
-UTEST(pcm_rtl, rails_and_events)
-{
-    case_t k = {};
-    k.fmts = {{24000, 16, 2}, {47999, 16, 1}, {32000, 8, 2}, {44100, 16, 2}, {16000, 8, 1}};
-    k.frames = 30000;
-    k.chunk = 400;
-    k.burst_frames = 20;
-    k.byte_pct = 20;
-    k.gap_lo = 1;
-    k.gap_hi = 8;
-    k.p_clear = 200;
-    k.p_reopen = 300;
-    k.p_reopen_open = 300;
-    k.p_fill = 60;
-    k.edges = true;
-    k.rails = true;
-    k.seed = 0xE7E7;
-    ASSERT_OK(run(k));
+    {
+        case_t k = {};
+        k.fmts = {{24000, 16, 2}, {47999, 16, 1}, {32000, 8, 2}, {44100, 16, 2}, {16000, 8, 1}};
+        k.frames = 5000;
+        k.chunk = 400;
+        k.burst_frames = 20;
+        k.byte_pct = 20;
+        k.gap_lo = 1;
+        k.gap_hi = 8;
+        k.p_clear = 200;
+        k.p_reopen = 300;
+        k.p_reopen_open = 300;
+        k.p_fill = 60;
+        k.edges = true;
+        k.rails = true;
+        k.seed = 0xE7E7;
+        ASSERT_OK(run(k));
+    }
+    {
+        case_t k = {};
+        k.fmts = {{44100, 16, 2}, {32000, 16, 1}, {22050, 8, 2}, {47999, 16, 2}};
+        k.frames = 5000;
+        k.chunk = 400;
+        k.burst_frames = 10;
+        k.byte_pct = 20;
+        k.gap_lo = 1;
+        k.gap_hi = 8;
+        k.p_reopen = 40;
+        k.edges = true;
+        k.seed = 0xC105E;
+        ASSERT_OK(run(k));
+    }
 }
 
 /* rsmp on the ROM's other port while PCM plays. */

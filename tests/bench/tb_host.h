@@ -26,7 +26,7 @@
 #include <string>
 #include <vector>
 
-/* The slot id is declared in data.json. */
+/* The ROM's data slot, src/host/pocket/gen/version.py's SLOT_ROM. */
 #define TB_HOST_SLOT_ROM 0u
 
 #define TB_HOST_GETFILE_STRUCT 256u
@@ -57,7 +57,7 @@ public:
             return;
         data_ = rom.data();
         size_ = rom.size();
-        tb_stage_clear();
+        tb_stage_bind(rom);
     }
 
     template <class DUT> void tick(DUT *dut)

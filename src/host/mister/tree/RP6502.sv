@@ -76,12 +76,18 @@ module emu
      * ROM's savestate files at each Load ROM and writes back as they
      * change. It has no UART field, so the OSD has no UART mode and Main
      * leaves the console's serial line to MiSTer's Linux, which has it as
-     * /dev/ttyS1. FS1 is Load ROM, a file at ioctl index 1 with its save,
-     * S, mounted on SD slot 0, which Main copies into the DDR3 itself at
-     * the ROM slot, SLOT_CONF from mister_version_pkg, and tells the core
-     * only its size, up to 128 MB less a byte. Status bits 2:1 are the
-     * Savestate Slot, and 3 and 4 Save state and Load state, which Main
-     * pulses and mister_core latches; d0 greys both until status_menumask
+     * /dev/ttyS1. The root page opens with two text lines, - entries,
+     * which Main draws after a space and never selects, and a blank: the
+     * machine's name, TITLE_CONF, and the docs' address, DOCS_CONF, both
+     * from mister_version_pkg. With Load ROM, the savestates, Settings,
+     * Reset and the blanks between them the page is 12 of the menu's 16
+     * rows, the last of which is Main's Exit, so it never scrolls. FS1 is
+     * Load ROM, a file at ioctl index 1 with its save, S, mounted on SD
+     * slot 0, which Main copies into the DDR3 itself at the ROM slot,
+     * SLOT_CONF from mister_version_pkg, and tells the core only its size,
+     * up to 128 MB less a byte. Status bits 2:1 are the Savestate Slot,
+     * and 3 and 4 Save state and Load state, which Main pulses and
+     * mister_core latches; d0 greys both until status_menumask
      * bit 0, a Load ROM has come. I is the popups the firmware raises
      * through info. Status bit 0 is the OSD's reset, and Main raises it
      * while it loads a core's boot ROMs. P1 is the Settings page, whose
@@ -89,18 +95,19 @@ module emu
      * the Keyboard at 7:5, the Pocket's list, and the time zone, TZ_CONF
      * from mister_version_pkg, a Region at 10:8 and a City at 15:11 for
      * each region of core/def/tz.def but Etc/UTC, which Main shows by
-     * status_menumask bit n for region n, as the firmware sets it from the
-     * Region. Each list has its default first, so a status of 0 is US and
-     * Etc/UTC. Main keeps them with the core's settings. P2 and on are the
-     * credits, CREDITS_CONF from mister_version_pkg, pages of text lines
-     * made from credits.txt. J names the joysticks' buttons from bit 4, the
-     * RIA's gamepad less C, Z and Home, by the names Main maps a
-     * controller's by, the SNES's positions (joymapping.cpp, map_joystick).
-     * It is J and not J1, which would give the keyboard to joystick 0
-     * (user_io.cpp, joy_force). */
+     * status_menumask bit n for region n, as the firmware sets it from
+     * the Region. Each list has its default first, so a status of 0 is US
+     * and Etc/UTC. Main keeps them with the core's settings. J names the
+     * joysticks' buttons from bit 4, the RIA's gamepad less C, Z and
+     * Home, by the names Main maps a controller's by, the SNES's
+     * positions (joymapping.cpp, map_joystick). It is J and not J1, which
+     * would give the keyboard to joystick 0 (user_io.cpp, joy_force). */
     `include "build_id.v"
     localparam CONF_STR = {
         "RP6502;", mister_version_pkg::SS_CONF, ";",
+        mister_version_pkg::TITLE_CONF,
+        mister_version_pkg::DOCS_CONF,
+        "-;",
         "FS1,RP*,Load ROM,", mister_version_pkg::SLOT_CONF, ";",
         "-;",
         "O[2:1],Savestate Slot,1,2,3,4;",
@@ -110,7 +117,6 @@ module emu
         "P1,Settings;",
         "P1O[7:5],Keyboard,US,DK,DE,FR,PL-PROG,SE,US-INTL;",
         mister_version_pkg::TZ_CONF,
-        mister_version_pkg::CREDITS_CONF,
         "-;",
         "R[0],Reset;",
         "J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;",
@@ -216,12 +222,13 @@ module emu
     );
     assign VGA_SCALER = forced_scandoubler & ~direct_video;
 
-    wire reset = RESET | status[0] | buttons[1];
+    wire reset = status[0] | buttons[1];
     assign LED_USER = ioctl_download;
 
     /* The DDR3's port runs on clk_sys, with mister_core's bursts and
      * byte enables. RESET holds it, as sysmem's f2sdram_safe_terminator
-     * holds it, so mister_core has RESET as it comes. */
+     * holds it, and resets the machine, so mister_core has RESET alone,
+     * as it comes, and synchronizes it. */
     assign DDRAM_CLK = clk_sys;
 
     /* The console's serial line to the HPS, 115200 8N1 with no flow

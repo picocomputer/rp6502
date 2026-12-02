@@ -22,10 +22,11 @@
 # there, in four regions, DDR_MAP, each on 4 KB boundaries, which Main's
 # maps of /dev/mem need, and no two sharing a byte:
 #
-# - The soft CPU's block, MEM_BLOCK bytes at MEM_BASE: its memory, mmio.h's
-#   MEM_MAX bytes, the cache's window, at the start, where boot.rom goes,
-#   and past it the savestate blob of sw/bridge.h. Only the core writes it,
-#   so the cache never holds a line the ARM has changed.
+# - The soft CPU's block, MEM_BLOCK bytes at MEM_BASE: its memory,
+#   src/host/fpga/gen/version.py's MEM_MAX bytes, the cache's window, at
+#   the start, where boot.rom goes, and past it the savestate blob of
+#   sw/bridge.h, a slot's bytes less its 8-byte header. Only the core
+#   writes it, so the cache never holds a line the ARM has changed.
 # - The savestates' four slots, SS_SLOT bytes each at SS_BASE, which
 #   CONF_STR gives Main as SS<base>:<size> (SS_CONF) and Main mirrors to
 #   their files: slot n at SS_BASE + n * SS_SLOT. Main zeroes them and
@@ -66,22 +67,16 @@
 # whole and cuts the entry's label to make room, so a name of TZ_NAME_MAX,
 # which leaves the label its first column and a colon, shows whole.
 #
-# CREDITS_CONF is the OSD's credits, pages of text after Settings, from
-# credits.txt: a line [Name] starts a page, which the main page lists as
-# Name, at P2 for the first and on, and every line after it, to the next
-# or the end, but blank lines at its end, is a text line of the page, a
-# - entry, which Main draws as a space and the text, and never selects.
-# Main scrolls a page only as its selection moves, and a page of text
-# has one selectable line, Back, on the last row, so every line must be
-# on the screen at once: the OSD has 16 rows while the menu is open
-# (menu.cpp, OsdSetSize(16) as it opens), and Main writes a page's lines
-# in rows 0 to OsdGetSize() - 2 and Back in the last, so a page holds
-# CREDITS_LINES. The text has the row's 28 columns but the space,
-# CREDITS_WIDTH, and none of a comma or semicolon, which end a CONF_STR
-# field or entry, or a quote or backslash, which a Verilog string would
-# take for its own. The main page draws a page's name before an arrow
-# in the last column, so a name has one column fewer. Main's page number
-# is one digit.
+# TITLE_CONF and DOCS_CONF are the OSD's root page's first two lines,
+# above Load ROM: the machine's name, OSD_TITLE, and the docs' address,
+# OSD_DOCS, and a blank line follows them. A text line is a - entry,
+# which Main draws as a space and the text, and never selects. The text
+# has the row's 28 columns but the space, OSD_TEXT_WIDTH, and none of a
+# comma or semicolon, which end a CONF_STR field or entry, or a quote or
+# backslash, which a Verilog string would take for its own. The welcome
+# screen's https://picocomputer.github.io/ is 31 columns, so the OSD gives
+# the address without its scheme and slash. The generated entries must
+# leave the rest of CONF_STR room in Main's 10240 bytes, CONF_MAX.
 
 import re
 
@@ -127,6 +122,9 @@ def ddr_map_fits():
     if DCON_BASE % DCON_MAX:
         raise SystemExit("version.py: the debug console's block is not "
                          "aligned to its size")
+    if fpga.MEM_MAX + SS_SLOT - 8 > MEM_BLOCK:
+        raise SystemExit("version.py: the soft CPU's memory and the "
+                         "savestate blob are past its block")
     if SLOT_MAX != 1 << IOCTL_ADDR_BITS or SLOT_BASE + SLOT_MAX != DDR_END:
         raise SystemExit(f"version.py: the ROM slot is not the "
                          f"{1 << IOCTL_ADDR_BITS:#x} bytes below "
@@ -140,14 +138,13 @@ TZ_PAGE = "P1"
 TZ_REGION_BITS = (10, 8)
 TZ_CITY_BITS = (15, 11)
 TZ_ENTRY_MAX = 2048
-TZ_CONF_MAX = 10240
 TZ_MASK_BITS = 16
 TZ_NAME_MAX = 26
 
-CREDITS = "src/host/mister/credits.txt"
-CREDITS_FIRST_PAGE = 2
-CREDITS_LINES = 15
-CREDITS_WIDTH = 27
+CONF_MAX = 10240
+OSD_TEXT_WIDTH = 27
+OSD_TITLE = "Picocomputer 6502"
+OSD_DOCS = "picocomputer.github.io"
 
 
 def bits_fit(bits, n, what):
@@ -218,59 +215,26 @@ for e in TZ_ENTRIES:
 TZ_CONF = "".join(e + ";" for e in TZ_ENTRIES)
 
 
-def credits_pages():
-    """[(page's name, its lines)] from credits.txt."""
-    pages = []
-    text = (build.ROOT / CREDITS).read_text(encoding="ascii")
-    for n, line in enumerate(text.splitlines(), 1):
-        line = line.rstrip()
-        where = f"version.py: {CREDITS}:{n}"
-        m = re.fullmatch(r"\[([^\]]+)\]", line)
-        if m:
-            pages.append((m[1], []))
-            line = m[1]
-            if len(line) >= CREDITS_WIDTH:
-                raise SystemExit(f"{where}: [{line}] is {len(line)} "
-                                 f"columns, and the main page shows "
-                                 f"{CREDITS_WIDTH - 1} before a page's "
-                                 f"arrow")
-        elif not pages:
-            raise SystemExit(f"{where}: text before the first [page]")
-        else:
-            pages[-1][1].append(line)
-        if re.search(r'[,;"\\]|[^ -~]', line):
-            raise SystemExit(f"{where}: {line!r} has a character a "
-                             f"CONF_STR text line cannot")
-        if len(line) > CREDITS_WIDTH:
-            raise SystemExit(f"{where}: {line!r} is {len(line)} columns, "
-                             f"and the OSD shows {CREDITS_WIDTH}")
-    for name, lines in pages:
-        while lines and not lines[-1]:
-            lines.pop()
-        if not lines:
-            raise SystemExit(f"version.py: {CREDITS}'s [{name}] is empty")
-        if len(lines) > CREDITS_LINES:
-            raise SystemExit(f"version.py: {CREDITS}'s [{name}] is "
-                             f"{len(lines)} lines, and an OSD page shows "
-                             f"{CREDITS_LINES} above its Back")
-    if CREDITS_FIRST_PAGE + len(pages) - 1 > 9:
-        raise SystemExit(f"version.py: {CREDITS}'s {len(pages)} pages "
-                         f"go past Main's P9")
-    return pages
+def osd_text(text, what):
+    """The CONF_STR entry of an OSD text line, or the build stops."""
+    if not text:
+        raise SystemExit(f"version.py: {what} is empty")
+    if re.search(r'[,;"\\]|[^ -~]', text):
+        raise SystemExit(f"version.py: {what}, {text!r}, has a character a "
+                         f"CONF_STR text line cannot")
+    if len(text) > OSD_TEXT_WIDTH:
+        raise SystemExit(f"version.py: {what}, {text!r}, is {len(text)} "
+                         f"columns, and the OSD shows {OSD_TEXT_WIDTH}")
+    return f"-,{text};"
 
 
-CREDITS_PAGES = credits_pages()
-CREDITS_ENTRIES = []
-for i, (name, lines) in enumerate(CREDITS_PAGES):
-    page = f"P{CREDITS_FIRST_PAGE + i}"
-    CREDITS_ENTRIES += [f"{page},{name}"]
-    CREDITS_ENTRIES += [f"{page}-,{x}" if x else f"{page}-" for x in lines]
-CREDITS_CONF = "".join(e + ";" for e in CREDITS_ENTRIES)
-if len(TZ_CONF) + len(CREDITS_CONF) >= TZ_CONF_MAX:
-    raise SystemExit(f"version.py: the time zone's and the credits' "
-                     f"entries are {len(TZ_CONF) + len(CREDITS_CONF)} "
-                     f"bytes, and Main holds {TZ_CONF_MAX - 1} the whole "
-                     f"CONF_STR")
+TITLE_CONF = osd_text(OSD_TITLE, "the OSD's title")
+DOCS_CONF = osd_text(OSD_DOCS, "the OSD's docs address")
+CONF_GENERATED = len(TZ_CONF) + len(TITLE_CONF) + len(DOCS_CONF)
+if CONF_GENERATED >= CONF_MAX:
+    raise SystemExit(f"version.py: the OSD's generated entries are up to "
+                     f"{CONF_GENERATED} bytes, and Main holds "
+                     f"{CONF_MAX - 1} the whole CONF_STR")
 
 NOTE = "Generated by src/host/mister/gen/version.py -- do not edit.\n"
 
@@ -303,7 +267,7 @@ def emit_sv(path):
     with build.open_text(path) as f:
         f.write(f"// {NOTE}")
         # RP6502.sv, which is never verilated, is SS_CONF's, SLOT_CONF's,
-        # TZ_CONF's and CREDITS_CONF's only user.
+        # TZ_CONF's, TITLE_CONF's and DOCS_CONF's only user.
         f.write("package mister_version_pkg;\n")
         f.write("/* verilator lint_off UNUSEDPARAM */\n")
         f.write(f"localparam logic [31:0] REG_VERSION = 32'd{REG_VERSION};\n")
@@ -322,14 +286,13 @@ def emit_sv(path):
         f.write("localparam TZ_CONF = {\n")
         f.write(",\n".join(f"    \"{x}\"" for x in parts))
         f.write("\n};\n")
-        f.write("localparam CREDITS_CONF = {\n")
-        f.write(",\n".join(f"    \"{e};\"" for e in CREDITS_ENTRIES))
-        f.write("\n};\n")
+        f.write(f"localparam TITLE_CONF = \"{TITLE_CONF}\";\n")
+        f.write(f"localparam DOCS_CONF = \"{DOCS_CONF}\";\n")
         f.write("/* verilator lint_on UNUSEDPARAM */\n")
         f.write("endpackage\n")
 
 
 if __name__ == "__main__":
-    build.generate(inputs=["src/host/fpga/gen/version.py", TZ_DEF, CREDITS],
+    build.generate(inputs=["src/host/fpga/gen/version.py", TZ_DEF],
                    c={"mister_version.h": emit_h},
                    sv={"mister_version_pkg.sv": emit_sv})

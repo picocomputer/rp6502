@@ -28,6 +28,11 @@ else()
     set(RP6502_SOKOL_OS ${CMAKE_CURRENT_LIST_DIR}/linux)
 endif()
 
+# The FPGA hosts' firmware C has its tests in this tree (tests/host/pocket
+# and mister), so their generated headers join the generators before
+# emu.cmake makes the generated targets.
+include(${RP6502_SRC}/host/pocket/machine.cmake)
+include(${RP6502_SRC}/host/mister/machine.cmake)
 include(${RP6502_SRC}/core/emu.cmake)
 if(WIN32)
     include(${RP6502_SRC}/osal/windows/windows.cmake)
@@ -88,6 +93,7 @@ add_executable(rp6502-emu
     ${RP6502_SOKOL_OS}/audio.c
     ${RP6502_SRC}/host/sokol/app/gamepad.c)
 target_link_libraries(rp6502-emu PRIVATE emu_core)
+set_property(TARGET rp6502-emu PROPERTY INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
 target_compile_definitions(rp6502-emu PRIVATE SOKOL_NO_ENTRY RP6502_PAD_HOST)
 
 if(WIN32)
@@ -161,11 +167,14 @@ endif()
 rp6502_emu_debugger(rp6502-emu)
 
 enable_testing()
+set(RP6502_TEST_TREE sokol)
 include(${RP6502_ROOT}/tests/rp6502_tests.cmake)
 add_subdirectory(${RP6502_ROOT}/tests/host/emu tests/host/emu)
 add_subdirectory(${RP6502_ROOT}/tests/host/pico tests/host/pico)
 add_subdirectory(${RP6502_ROOT}/tests/host/fat tests/host/fat)
 add_subdirectory(${RP6502_ROOT}/tests/host/xcheck tests/host/xcheck)
+add_subdirectory(${RP6502_ROOT}/tests/host/pocket tests/host/pocket)
+add_subdirectory(${RP6502_ROOT}/tests/host/mister tests/host/mister)
 add_subdirectory(${RP6502_ROOT}/tests/host/vttest tests/host/vttest)
 add_subdirectory(${RP6502_ROOT}/tests/cpu tests/cpu)
 add_subdirectory(${RP6502_ROOT}/tests/filetest tests/filetest)

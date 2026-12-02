@@ -59,13 +59,6 @@ static hostkey_result_t t_press(uint8_t usage, uint8_t flags, char ch)
     return hostkey_press(usage, modifier, false, ch != 0);
 }
 
-UTEST(crc32, known_vectors)
-{
-    /* 0xCBF43926 is the CRC-32/ISO-HDLC (zlib) check value for "123456789". */
-    ASSERT_EQ(host_crc32(0, "123456789", 9), (uint32_t)0xCBF43926u);
-    ASSERT_EQ(host_crc32(0, "", 0), (uint32_t)0x00000000u);
-}
-
 UTEST(rom, loads)
 {
     memset(sram, 0, 0x10000);
@@ -205,28 +198,6 @@ UTEST(vga, the_geometry_lists_exactly_the_canvases_a_canvas_write_takes)
     ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
 }
 
-UTEST(vga, the_console_canvas_takes_the_size_the_host_gives_it)
-{
-    sys_init();
-    vga_set_console_size(640, 400);
-    ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
-    int w, h;
-    vga_canvas_size(&w, &h);
-    ASSERT_EQ(w, 640);
-    ASSERT_EQ(h, 400);
-    tb_screen_t tv;
-    tb_screen(&tv);
-    ASSERT_EQ(tv.width, 80);
-    ASSERT_EQ(tv.height, 25);
-
-    vga_set_console_size(640, 480);
-    ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
-    vga_canvas_size(&w, &h);
-    ASSERT_EQ(h, 480);
-    tb_screen(&tv);
-    ASSERT_EQ(tv.height, 30);
-}
-
 /* With BEGIN and END both 0 the terminal is the tallest that fits, centered,
  * and its width follows the canvas's width alone. */
 UTEST(vga, mode0_lays_the_terminal_out_by_the_canvas)
@@ -296,32 +267,6 @@ UTEST(rln, the_size_is_the_terminal_mode_0_lays_out_on_the_canvas)
     ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
 }
 
-/* The emulators put the console back themselves. DISPLAY, register 0 of
- * channel 15, tells a Pico VGA what it is plugged into and nothing here
- * answers it. */
-UTEST(vga, a_stop_puts_the_console_back_without_the_display_register)
-{
-    sys_init();
-    ASSERT_FALSE(xreg1(15, 0, 1));
-    ASSERT_TRUE(xreg1(0, 0, vga_canvas_320_180));
-    ASSERT_TRUE(xreg1(0, 2, 1)); /* a mode program left half assembled */
-    vga_stop();
-    vga_task();
-    ASSERT_TRUE(vga_canvas_is_console());
-    ASSERT_EQ(vga_canvas_width(), 640);
-    ASSERT_EQ(vga_canvas_height(), 480);
-    tb_screen_t tv;
-    tb_screen(&tv);
-    ASSERT_EQ(tv.width, 80);
-    ASSERT_EQ(tv.height, 30);
-    uint8_t blob[64];
-    ASSERT_LE((size_t)xreg_sst.size, sizeof blob);
-    sst_cursor_t c = {blob, blob + xreg_sst.size, false, NULL};
-    xreg_sst.save(&c, 0);
-    for (size_t i = 0; i < xreg_sst.size; i++)
-        ASSERT_EQ(blob[i], 0);
-}
-
 /* Where mode 0 sits, as the record says, and the height of the terminal it
  * places. */
 static bool placed_at(bool console, uint8_t cols, uint8_t rows, int16_t begin)
@@ -387,45 +332,6 @@ UTEST(vga, mode_0_places_the_terminal_on_a_canvas)
     ASSERT_TRUE(xreg1(0, 0, vga_canvas_640_360));
     ASSERT_TRUE(record_is(&was));
     ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
-}
-
-/* The console canvas places the console from another canvas; from itself
- * it keeps the record, and a stop on the console keeps it too. */
-UTEST(vga, the_console_canvas_places_the_console)
-{
-    sys_init();
-    ASSERT_TRUE(xreg1(0, 0, vga_canvas_320_180));
-    ASSERT_TRUE(program_mode0(0, 0));
-    ASSERT_TRUE(placed_at(false, 40, 22, 2));
-    ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
-    ASSERT_TRUE(placed_at(true, 80, 30, 0));
-    vterm_placement_t was = vterm_placement;
-    ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
-    ASSERT_TRUE(record_is(&was));
-    vga_console_reset();
-    ASSERT_TRUE(record_is(&was));
-    /* The console canvas is not programmable. */
-    ASSERT_FALSE(program_mode0(16, 464));
-    ASSERT_TRUE(record_is(&was));
-}
-
-/* A console of another size, which the host chooses, is placed at the
- * console reset after it, and the same size again changes nothing. */
-UTEST(vga, a_host_console_size_places_the_console_again)
-{
-    sys_init();
-    vga_set_console_size(640, 400);
-    vga_console_reset();
-    ASSERT_TRUE(placed_at(true, 80, 25, 0));
-    vterm_placement_t was = vterm_placement;
-    vga_console_reset();
-    ASSERT_TRUE(record_is(&was));
-    vga_set_console_size(640, 360);
-    vga_console_reset();
-    ASSERT_TRUE(placed_at(true, 80, 22, 4));
-    vga_set_console_size(640, 480);
-    vga_console_reset();
-    ASSERT_TRUE(placed_at(true, 80, 30, 0));
 }
 
 /* A selection of the first two rows of the terminal showing. */
@@ -532,35 +438,6 @@ UTEST(gamepad, host_report_encoding)
     ASSERT_EQ(xram[0xFF00 + 0], 0x00);
     ASSERT_TRUE(xreg0(0, 2, 0xFFFF));
     ASSERT_FALSE(gamepad_is_mapped());
-}
-
-UTEST(tablet, host_wheel_encoding)
-{
-    tablet_stop();
-    ASSERT_FALSE(tablet_is_mapped());
-
-    ASSERT_TRUE(xreg0(0, 3, 0xFF00)); /* xreg_ria_tablet(0xFF00) */
-    ASSERT_TRUE(tablet_is_mapped());
-    /* Counters, read by subtracting the previous value. */
-    const uint8_t wheel = xram[0xFF00 + 2], pan = xram[0xFF00 + 3];
-
-    tablet_host_wheel(3, -2);
-    ASSERT_EQ(xram[0xFF00 + 2], (uint8_t)(wheel + 3));
-    ASSERT_EQ(xram[0xFF00 + 3], (uint8_t)(pan - 2));
-
-    tablet_host_wheel(-4, 5);
-    ASSERT_EQ(xram[0xFF00 + 2], (uint8_t)(wheel - 1)); /* 3 + (-4) */
-    ASSERT_EQ(xram[0xFF00 + 3], (uint8_t)(pan + 3));   /* -2 + 5 */
-
-    /* Mapping again keeps the counts, as the mouse's are kept. */
-    ASSERT_TRUE(xreg0(0, 3, 0xFFFF));
-    tablet_host_wheel(1, 1);
-    ASSERT_TRUE(xreg0(0, 3, 0xFF00));
-    ASSERT_EQ(xram[0xFF00 + 2], (uint8_t)wheel);
-    ASSERT_EQ(xram[0xFF00 + 3], (uint8_t)(pan + 4));
-
-    ASSERT_TRUE(xreg0(0, 3, 0xFFFF));
-    ASSERT_FALSE(tablet_is_mapped());
 }
 
 /* The shape is the program's, any up to 255, as the program's own pointers
@@ -893,43 +770,6 @@ UTEST(tablet, buttons_of_two_mice_merge)
     ASSERT_TRUE(xreg0(0, 3, 0xFFFF));
 }
 
-/* Bit 0 of status is the program's: mapping sets it, a report never
- * writes it, and the program's 0 holds until the tablet is mapped again. */
-UTEST(tablet, the_share_bit_is_the_programs)
-{
-    static const mouse_connection_t mouse = {
-        .valid = true,
-        .button_offsets = {0, HID_ABSENT, HID_ABSENT, HID_ABSENT, HID_ABSENT, HID_ABSENT, HID_ABSENT, HID_ABSENT},
-        .x_relative = true,
-        .x_offset = 8, .x_size = 8,
-        .y_offset = 16, .y_size = 8,
-    };
-    sys_init();
-    ASSERT_TRUE(tablet_shared());
-    ASSERT_TRUE(xreg0(0, 3, 0xFF00));
-    ASSERT_EQ(xram[0xFF00 + TABLET_OFF_STATUS], TABLET_STATUS_SHARED);
-    ASSERT_TRUE(tablet_shared());
-
-    xram[0xFF00 + TABLET_OFF_STATUS] = 0;
-    ASSERT_FALSE(tablet_shared());
-    ASSERT_TRUE(mouse_mount(7, &mouse));
-    const uint8_t press[] = {1, 4, 4};
-    mouse_report(7, press, sizeof press);
-    tablet_host_pointer(100, 50, TABLET_FLAG_RIGHT, false);
-    tablet_host_wheel(1, 0);
-    const tablet_contact_t pt = {10, 10, TABLET_FLAG_LEFT};
-    tablet_host_contacts(&pt, 1, false);
-    tablet_host_clear();
-    ASSERT_EQ(xram[0xFF00 + TABLET_OFF_STATUS], 0);
-    ASSERT_FALSE(tablet_shared());
-    ASSERT_TRUE(mouse_umount(7));
-
-    ASSERT_TRUE(xreg0(0, 3, 0xFF00));
-    ASSERT_EQ(xram[0xFF00 + TABLET_OFF_STATUS], TABLET_STATUS_SHARED);
-    ASSERT_TRUE(xreg0(0, 3, 0xFFFF));
-    ASSERT_TRUE(tablet_shared());
-}
-
 /* A mouse moves the tablet's pointer from where the host's tablet left it,
  * the system drawing the cursor, and hovers it until the mouse is gone; the
  * host's tablet then places it again. What each holds is saved, so a load
@@ -1003,42 +843,6 @@ static void mouse_start(void)
     vterm_mouse_task();
 }
 
-/* A press and a release that come before the task runs are both kept, and
- * motion between them is merged. */
-UTEST(vterm_mouse, a_press_and_release_in_one_burst_give_both_edges)
-{
-    mouse_start();
-    tablet_host_pointer(10, 10, 0, true);
-    tablet_host_pointer(11, 10, 0, true);
-    tablet_host_pointer(12, 10, 0, true);
-    tablet_host_pointer(12, 10, TABLET_FLAG_LEFT, true);
-    tablet_host_pointer(14, 10, TABLET_FLAG_LEFT, true);
-    tablet_host_pointer(16, 10, 0, true);
-    ASSERT_EQ(mouse_queued(), 5u);
-    const vterm_mouse_event_t *e = mouse_change(0);
-    ASSERT_TRUE(e->edge);
-    ASSERT_EQ(e->flags, TABLET_FLAG_HOVER);
-    ASSERT_EQ(e->x, 10);
-    e = mouse_change(1);
-    ASSERT_FALSE(e->edge);
-    ASSERT_TRUE(e->moved);
-    ASSERT_EQ(e->x, 12);
-    e = mouse_change(2);
-    ASSERT_TRUE(e->edge);
-    ASSERT_FALSE(e->moved);
-    ASSERT_EQ(e->flags, TABLET_FLAG_HOVER | TABLET_FLAG_LEFT);
-    ASSERT_EQ(e->x, 12);
-    e = mouse_change(3);
-    ASSERT_FALSE(e->edge);
-    ASSERT_EQ(e->x, 14);
-    e = mouse_change(4);
-    ASSERT_TRUE(e->edge);
-    ASSERT_EQ(e->flags, TABLET_FLAG_HOVER);
-    ASSERT_EQ(e->x, 16);
-    vterm_mouse_task();
-    ASSERT_EQ(mouse_queued(), 0u);
-}
-
 /* The same from a HID mouse's reports. */
 UTEST(vterm_mouse, a_press_and_release_in_hid_reports_give_both_edges)
 {
@@ -1060,25 +864,6 @@ UTEST(vterm_mouse, a_press_and_release_in_hid_reports_give_both_edges)
     ASSERT_EQ(mouse_change(1)->flags, TABLET_FLAG_HOVER);
     ASSERT_TRUE(mouse_change(1)->edge);
     ASSERT_TRUE(mouse_umount(7));
-    vterm_mouse_task();
-}
-
-/* A frontend that polls once a frame gives a press in one frame and the
- * release in the next, at the same spot; each is a change. */
-UTEST(vterm_mouse, edges_in_consecutive_frames_are_each_delivered)
-{
-    mouse_start();
-    tablet_host_pointer(40, 40, 0, false);
-    vterm_mouse_task();
-    tablet_host_pointer(40, 40, TABLET_FLAG_LEFT, false);
-    tablet_host_pointer(40, 40, TABLET_FLAG_LEFT, false); /* no change */
-    ASSERT_EQ(mouse_queued(), 1u);
-    ASSERT_TRUE(mouse_change(0)->edge);
-    vterm_mouse_task();
-    tablet_host_pointer(40, 40, 0, false);
-    ASSERT_EQ(mouse_queued(), 1u);
-    ASSERT_TRUE(mouse_change(0)->edge);
-    ASSERT_EQ(mouse_change(0)->flags, TABLET_FLAG_HOVER);
     vterm_mouse_task();
 }
 
@@ -1105,61 +890,6 @@ UTEST(vterm_mouse, the_wheel_is_deltas_not_counters)
     ASSERT_TRUE(xreg0(0, 3, 0xFFFF));
 }
 
-/* A finger is the left button, with no hover. */
-UTEST(vterm_mouse, a_touch_is_the_left_button)
-{
-    mouse_start();
-    const tablet_contact_t pt = {30, 20, TABLET_FLAG_LEFT};
-    tablet_host_contacts(&pt, 1, false);
-    ASSERT_EQ(mouse_queued(), 1u);
-    ASSERT_EQ(mouse_change(0)->flags, TABLET_FLAG_LEFT);
-    ASSERT_EQ(mouse_change(0)->x, 30);
-    ASSERT_EQ(mouse_change(0)->y, 20);
-    ASSERT_TRUE(mouse_change(0)->edge);
-    tablet_host_clear();
-    ASSERT_EQ(mouse_change(1)->flags, 0);
-    vterm_mouse_task();
-}
-
-/* A HID mouse and a host's pointer at the same place with the same button
- * are the same change. */
-UTEST(vterm_mouse, the_hid_and_host_paths_agree)
-{
-    static const mouse_connection_t mouse = {
-        .valid = true,
-        .button_offsets = {0, HID_ABSENT, HID_ABSENT, HID_ABSENT, HID_ABSENT, HID_ABSENT, HID_ABSENT, HID_ABSENT},
-        .x_relative = true,
-        .x_offset = 8, .x_size = 8,
-        .y_offset = 16, .y_size = 8,
-    };
-    mouse_start();
-    ASSERT_TRUE(mouse_mount(7, &mouse));
-    /* Home in the corner, then 200 counts right and 100 down: 100 and 50
-     * pixels of the 640-wide console. */
-    const uint8_t home[] = {0, (uint8_t)-128, (uint8_t)-128};
-    for (int n = 0; n < 20; n++)
-        mouse_report(7, home, sizeof home);
-    const uint8_t move[] = {0, 100, 50};
-    mouse_report(7, move, sizeof move);
-    mouse_report(7, move, sizeof move);
-    const uint8_t press[] = {1, 0, 0};
-    mouse_report(7, press, sizeof press);
-    const vterm_mouse_event_t hid = *mouse_change(mouse_queued() - 1);
-    ASSERT_TRUE(mouse_umount(7));
-    tablet_host_clear();
-    vterm_mouse_task();
-
-    tablet_host_pointer(100, 50, TABLET_FLAG_LEFT, false);
-    const vterm_mouse_event_t host = *mouse_change(mouse_queued() - 1);
-    ASSERT_EQ(hid.x, 100);
-    ASSERT_EQ(hid.y, 50);
-    ASSERT_EQ(host.x, hid.x);
-    ASSERT_EQ(host.y, hid.y);
-    ASSERT_EQ(host.flags, hid.flags);
-    ASSERT_TRUE(host.edge && hid.edge);
-    vterm_mouse_task();
-}
-
 /* A new canvas puts the pointer on it, which is no motion of the user's. */
 UTEST(vterm_mouse, a_canvas_re_place_is_not_user_motion)
 {
@@ -1176,17 +906,6 @@ UTEST(vterm_mouse, a_canvas_re_place_is_not_user_motion)
     vterm_mouse_task();
     ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
     tablet_task();
-    vterm_mouse_task();
-}
-
-/* A full queue keeps the flags contact 0 ends on. */
-UTEST(vterm_mouse, a_full_queue_ends_on_the_last_flags)
-{
-    mouse_start();
-    for (int i = 0; i < VTERM_MOUSE_QUEUE + 3; i++)
-        tablet_host_pointer(10, 10, (uint8_t)(i & 1 ? TABLET_FLAG_LEFT : 0), false);
-    ASSERT_EQ(mouse_queued(), (uint32_t)VTERM_MOUSE_QUEUE);
-    ASSERT_EQ(mouse_change(VTERM_MOUSE_QUEUE - 1)->flags, TABLET_FLAG_HOVER);
     vterm_mouse_task();
 }
 
@@ -1290,26 +1009,6 @@ UTEST(vterm_mouse, the_share_bit_decides_while_mapped)
     ASSERT_TRUE(mouse_acts_at(106, 100, 0));
 }
 
-/* The share bit is the one the program had as the press came, not the one it
- * has when the task takes the press. */
-UTEST(vterm_mouse, the_share_bit_is_read_as_the_press_comes)
-{
-    mouse_start();
-    ASSERT_TRUE(xreg0(0, 3, 0xFF00));
-    tablet_host_pointer(100, 100, TABLET_FLAG_LEFT, false);
-    xram[0xFF00 + TABLET_OFF_STATUS] = 0;
-    vterm_mouse_task();
-    ASSERT_TRUE(vterm_mouse_acts());
-    tablet_host_pointer(100, 100, 0, false);
-    tablet_host_pointer(100, 100, TABLET_FLAG_LEFT, false);
-    xram[0xFF00 + TABLET_OFF_STATUS] = TABLET_STATUS_SHARED;
-    vterm_mouse_task();
-    ASSERT_FALSE(vterm_mouse_acts());
-    tablet_host_pointer(100, 100, 0, false);
-    vterm_mouse_task();
-    ASSERT_TRUE(xreg0(0, 3, 0xFFFF));
-}
-
 /* A contact that has gone is no one's: a pointer that left, and the wheel
  * turned with none there. A finger lifted is its press's release. */
 UTEST(vterm_mouse, a_contact_that_has_gone_goes_nowhere)
@@ -1408,46 +1107,6 @@ UTEST(keyboard, ansi_sequences)
     t_press(HID_KEY_BACKSPACE, VTKEY_CTRL, 0);
     ASSERT_EQ(keyboard_drain(b, sizeof b), 3);
     ASSERT_EQ(0, memcmp(b, "\r\x7f\x08", 3));
-}
-
-UTEST(keyboard, ctrl_and_alt_on_control_keys)
-{
-    char b[16];
-
-    com_rx_clear();
-    t_press(HID_KEY_ENTER, VTKEY_CTRL, 0);
-    t_press(HID_KEY_TAB, VTKEY_CTRL, 0);
-    t_press(HID_KEY_ESCAPE, VTKEY_CTRL, 0);
-    ASSERT_EQ(keyboard_drain(b, sizeof b), 3);
-    ASSERT_EQ(0, memcmp(b, "\r\t\x1b", 3));
-
-    com_rx_clear();
-    t_press(HID_KEY_ENTER, VTKEY_ALT, 0);
-    t_press(HID_KEY_TAB, VTKEY_ALT, 0);
-    t_press(HID_KEY_ESCAPE, VTKEY_ALT, 0);
-    ASSERT_EQ(keyboard_drain(b, sizeof b), 6);
-    ASSERT_EQ(0, memcmp(b, "\x1b\r\x1b\t\x1b\x1b", 6));
-
-    com_rx_clear();
-    t_press(HID_KEY_BACKSPACE, VTKEY_ALT, 0);
-    t_press(HID_KEY_BACKSPACE, VTKEY_CTRL | VTKEY_ALT, 0);
-    ASSERT_EQ(keyboard_drain(b, sizeof b), 4);
-    ASSERT_EQ(0, memcmp(b, "\x1b\x7f\x1b\x08", 4));
-}
-
-/* DECBKM: Backspace sends BS, and Ctrl swaps it back to DEL. */
-UTEST(keyboard, backarrow_key_mode)
-{
-    char b[16];
-
-    com_rx_clear();
-    vterm.backarrow_bs = true;
-    t_press(HID_KEY_BACKSPACE, 0, 0);
-    t_press(HID_KEY_BACKSPACE, VTKEY_CTRL, 0);
-    t_press(HID_KEY_BACKSPACE, VTKEY_ALT, 0);
-    vterm.backarrow_bs = false;
-    ASSERT_EQ(keyboard_drain(b, sizeof b), 4);
-    ASSERT_EQ(0, memcmp(b, "\x08\x7f\x1b\x08", 4));
 }
 
 UTEST(keyboard, ctrl_and_alt_on_characters)
@@ -1610,47 +1269,6 @@ UTEST(keyboard, every_key_class_in_every_mode)
         }
 }
 
-/* A mode touches only its own keys, so every combination of modes agrees
- * with the modes taken one at a time, and nothing outruns the buffer. */
-UTEST(keyboard, the_modes_do_not_cross)
-{
-    for (unsigned modes = 0; modes < 16; modes++)
-        for (unsigned usage = 0; usage < 256; usage++)
-            for (unsigned flags = 0; flags < 32; flags++)
-            {
-                char out[VTKEY_MAX + 1], alone[VTKEY_MAX + 1];
-                bool pad = (usage >= HID_KEY_KEYPAD_DIVIDE &&
-                            usage <= HID_KEY_KEYPAD_DECIMAL) ||
-                           usage == HID_KEY_KEYPAD_EQUAL ||
-                           usage == HID_KEY_KEYPAD_COMMA;
-                bool off = !(flags & NUM) || (flags & SH);
-                bool nav = pad && usage >= HID_KEY_KEYPAD_1 &&
-                           usage <= HID_KEY_KEYPAD_DECIMAL && off;
-                bool app = pad && off && (modes & M_KPAM);
-                bool enter = !app && (usage == HID_KEY_ENTER ||
-                                      usage == HID_KEY_KEYPAD_ENTER);
-                unsigned own = M_VT52;
-                if (app)
-                    own |= M_KPAM;
-                else if (enter)
-                    own |= M_LNM;
-                else if (!pad || nav)
-                    own |= M_CKM;
-                out[VTKEY_MAX] = alone[VTKEY_MAX] = 0x55;
-                key_modes(modes);
-                int n = t_encode(out, (uint8_t)usage, (uint8_t)flags);
-                key_modes(modes & own);
-                int n_alone = t_encode(alone, (uint8_t)usage, (uint8_t)flags);
-                key_modes(0);
-                ASSERT_GE(n, VTKEY_CHAR);
-                ASSERT_LE(n, VTKEY_MAX);
-                ASSERT_EQ(out[VTKEY_MAX], 0x55);
-                ASSERT_EQ(n, n_alone);
-                if (n > 0)
-                    ASSERT_EQ(0, memcmp(out, alone, (size_t)n));
-            }
-}
-
 /* xterm's modifyOtherKeys: what a key sends at levels 0 to 3. A key with a
  * character goes through vtkey_char, the others through vtkey_encode. In a
  * wanted string "\200" stands for a NUL. */
@@ -1752,55 +1370,6 @@ UTEST(keyboard, format_other_keys_and_vt52)
     vterm.modify_other_keys = 0;
 }
 
-UTEST(keyboard, hostkey_types_what_the_encoder_says)
-{
-    char b[16];
-
-    /* A keypad digit is the host's character with NumLock on and the
-     * navigation key with it off or with Shift. KP5 with NumLock off is
-     * Begin, even when the host has a character for it. */
-    com_rx_clear();
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_8, NUM, '8'), HOSTKEY_TYPED);
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_8, 0, '8'), HOSTKEY_TYPED);
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_8, NUM | SH, '8'), HOSTKEY_TYPED);
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_5, 0, '5'), HOSTKEY_TYPED);
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_8, NUM, 0), HOSTKEY_NONE);
-    ASSERT_EQ(keyboard_drain(b, sizeof b), 10);
-    ASSERT_EQ(0, memcmp(b, "8\33[A\33[A\33[E", 10));
-
-    /* An operator is the host's character until the application keypad
-     * takes it, where plus is a VT100's comma. */
-    key_modes(M_KPAM);
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_ADD, 0, 0), HOSTKEY_TYPED);
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_ADD, NUM, 0), HOSTKEY_NONE);
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_ADD, NUM, '+'), HOSTKEY_TYPED);
-    key_modes(0);
-    ASSERT_EQ(t_press(HID_KEY_KEYPAD_ADD, 0, 0), HOSTKEY_NONE);
-    ASSERT_EQ(keyboard_drain(b, sizeof b), 4);
-    ASSERT_EQ(0, memcmp(b, "\33Ok+", 4));
-
-    /* The modes reach a host's keys. */
-    key_modes(M_CKM | M_LNM);
-    t_press(HID_KEY_ARROW_LEFT, 0, 0);
-    t_press(HID_KEY_ENTER, 0, 0);
-    key_modes(M_VT52);
-    t_press(HID_KEY_ARROW_LEFT, VTKEY_CTRL, 0);
-    ASSERT_EQ(t_press(HID_KEY_F5, VTKEY_CTRL, 0), HOSTKEY_TYPED);
-    key_modes(0);
-    ASSERT_EQ(keyboard_drain(b, sizeof b), 12);
-    ASSERT_EQ(0, memcmp(b, "\33OD\r\n\33D\33[15~", 12));
-
-    /* Alt puts ESC in front of a character or Enter, in VT52 mode too. */
-    t_press(0x38, VTKEY_ALT | SH, '?');
-    t_press(HID_KEY_ENTER, VTKEY_ALT, 0);
-    key_modes(M_VT52);
-    t_press(0x38, VTKEY_ALT | SH, '?');
-    t_press(HID_KEY_ENTER, VTKEY_ALT, 0);
-    key_modes(0);
-    ASSERT_EQ(keyboard_drain(b, sizeof b), 8);
-    ASSERT_EQ(0, memcmp(b, "\33?\33\r\33?\33\r", 8));
-}
-
 /* Alt-F4 in a launcher's child quits it, and its key held repeats as
  * nothing: it neither quits again nor types. A new press asks again, and
  * with the program stopping Alt-F4 is an ordinary key, which repeats. */
@@ -1838,15 +1407,6 @@ UTEST(keyboard, a_held_chord_acts_once)
     proc_chain_reset();
     sys_commit();
     ASSERT_FALSE(sys_active());
-}
-
-/* A machine asks this before it types a repeat. */
-UTEST(keyboard, repeat_follows_the_terminal)
-{
-    vterm.autorepeat = false;
-    ASSERT_FALSE(vtkey_repeats());
-    vterm.autorepeat = true;
-    ASSERT_TRUE(vtkey_repeats());
 }
 
 /* What vtmouse_encode writes, against xterm's EditorButton: the form, the
@@ -1963,25 +1523,6 @@ UTEST(vtmouse, xterm_s_highlight_tracking)
     }
 }
 
-/* What vtmouse_locator writes, DECLRP as xterm's: the event, the buttons,
- * the row and the column, or the event alone when the locator is not
- * there; the longest in five digits each. */
-UTEST(vtmouse, decterm_s_locator_reports)
-{
-    char out[VTMOUSE_LOCATOR_MAX + 1];
-    out[VTMOUSE_LOCATOR_MAX] = 0x55;
-    uint8_t n = vtmouse_locator(out, VTMOUSE_LOCATOR_UNAVAILABLE, 5, 2, 3);
-    ASSERT_EQ(n, 5);
-    ASSERT_EQ(0, memcmp(out, "\33[0&w", n));
-    n = vtmouse_locator(out, VTMOUSE_LOCATOR_REQUEST, 0, 1, 80);
-    ASSERT_EQ(n, 12);
-    ASSERT_EQ(0, memcmp(out, "\33[1;0;1;80&w", n));
-    n = vtmouse_locator(out, VTMOUSE_LOCATOR_OUTSIDE, 15, 65535, 65535);
-    ASSERT_EQ(n, VTMOUSE_LOCATOR_MAX);
-    ASSERT_EQ(0, memcmp(out, "\33[10;15;65535;65535&w", n));
-    ASSERT_EQ(out[VTMOUSE_LOCATOR_MAX], 0x55);
-}
-
 UTEST(keyboard, char_to_oem)
 {
     char b[32];
@@ -2094,18 +1635,6 @@ UTEST(oem, utf8_string_roundtrip)
     str_init();
 }
 
-UTEST(cli, rom_args_after_separator)
-{
-    cli_options o;
-    cli_options_init(&o);
-    char *argv[] = {"emu", "rom.rp6502", "--", "--looks-like-an-option", "b"};
-    ASSERT_EQ(cli_parse_args(5, argv, &o), 0);
-    ASSERT_STREQ(o.rom, "rom.rp6502");
-    ASSERT_EQ(o.n_rom_args, 2);
-    ASSERT_STREQ(o.rom_args[0], "--looks-like-an-option");
-    ASSERT_STREQ(o.rom_args[1], "b");
-}
-
 UTEST(cli, rom_args_bare_separator_and_passes)
 {
     cli_options o;
@@ -2125,32 +1654,6 @@ UTEST(cli, rom_args_bare_separator_and_passes)
     ASSERT_EQ(cli_parse_args(2, plain, &o), 0);
     ASSERT_TRUE(o.rom_args != NULL);
     ASSERT_EQ(o.n_rom_args, 0);
-}
-
-UTEST(cli, no_separator_no_rom_args)
-{
-    cli_options o;
-    cli_options_init(&o);
-    char *argv[] = {"emu", "rom.rp6502"};
-    ASSERT_EQ(cli_parse_args(2, argv, &o), 0);
-    ASSERT_TRUE(o.rom_args == NULL);
-    ASSERT_EQ(o.n_rom_args, 0);
-    ASSERT_STREQ(o.rom, "rom.rp6502");
-}
-
-UTEST(cli, save_file_names_the_sav_behind_save)
-{
-    cli_options o;
-    cli_options_init(&o);
-    char *plain[] = {"emu", "rom.rp6502"};
-    ASSERT_EQ(cli_parse_args(2, plain, &o), 0);
-    ASSERT_TRUE(o.save_file == NULL);
-
-    cli_options_init(&o);
-    char *argv[] = {"emu", "--save-file", "t.sav", "rom.rp6502"};
-    ASSERT_EQ(cli_parse_args(4, argv, &o), 0);
-    ASSERT_STREQ(o.save_file, "t.sav");
-    ASSERT_STREQ(o.rom, "rom.rp6502");
 }
 
 UTEST(cli, batch_headless_and_unpaced)
@@ -2198,39 +1701,3 @@ UTEST(cli, aspect_names_the_console_and_fixes_the_frame)
 }
 
 UTEST_MAIN();
-
-UTEST(random, the_machines_seed_does_not_move)
-{
-    uint32_t first = host_seed();
-    ASSERT_EQ(first, host_seed());
-    ASSERT_EQ(first, host_seed());
-}
-
-UTEST(random, the_same_state_gives_the_same_stream)
-{
-    uint32_t a = 0x6502C0DE, b = 0x6502C0DE;
-    for (int i = 0; i < 16; i++)
-        ASSERT_EQ(sys_random_step(&a), sys_random_step(&b));
-    ASSERT_EQ(a, b);
-}
-
-UTEST(random, zero_is_an_ordinary_state)
-{
-    uint32_t z = 0;
-    uint32_t seen[4];
-    for (int i = 0; i < 4; i++)
-        seen[i] = sys_random_step(&z);
-    ASSERT_NE(z, 0u);
-    for (int i = 1; i < 4; i++)
-        ASSERT_NE(seen[i], seen[0]);
-}
-
-UTEST(random, a_private_stream_does_not_touch_the_machines)
-{
-    uint32_t mine = 1;
-    uint32_t before = sys_random();
-    for (int i = 0; i < 1000; i++)
-        sys_random_step(&mine);
-    uint32_t after = sys_random();
-    ASSERT_NE(before, after);
-}

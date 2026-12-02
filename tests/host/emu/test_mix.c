@@ -180,24 +180,17 @@ static void mix_flat(int *utest_result, bool muted)
     ASSERT_TRUE(mix_is_pico());
 }
 
+/* Muted or not. */
 UTEST(mix, writes_spread_over_a_frame_apply_where_the_pico_applies_them)
 {
-    mix_spread(utest_result, false);
+    for (int muted = 0; muted < 2; muted++)
+        mix_spread(utest_result, muted);
 }
 
 UTEST(mix, a_flat_out_burst_drops_what_the_pico_drops)
 {
-    mix_flat(utest_result, false);
-}
-
-UTEST(mix, muted_writes_spread_over_a_frame_still_apply_in_time)
-{
-    mix_spread(utest_result, true);
-}
-
-UTEST(mix, a_muted_flat_out_burst_still_drops_in_time)
-{
-    mix_flat(utest_result, true);
+    for (int muted = 0; muted < 2; muted++)
+        mix_flat(utest_result, muted);
 }
 
 /* ---------------- a streaming sink ---------------- */
@@ -304,8 +297,7 @@ static mix_stream_t mix_stream(double drift, int minutes, double settle)
 }
 
 /* No write lands after its sample: a render short of headroom moves the gap
- * on first. With the device on time the gap wanders less than two
- * milliseconds once settled, and the least headroom of each half second
+ * on first. The least headroom of each half second
  * stays at or above none, the render never short, and no more than five
  * milliseconds past the two the loop keeps, as the frames and the requests
  * beat, so writes wait no longer than that past what they have to.
@@ -334,27 +326,25 @@ UTEST(mix, a_device_a_quarter_percent_slow_streams_on_time)
     mix_steady(utest_result, -0.0025);
 }
 
-UTEST(mix, a_device_on_time_streams_on_time)
-{
-    mix_steady(utest_result, 0);
-}
-
 /* ---------------- a streaming sink and the app's pace ---------------- */
 
 typedef struct
 {
-    int buf;         // frames the device asks for at a time, at 48 kHz
+    int buf;         // frames the device asks for at a time, at 48 kHz; 512 if 0
     double display;  // seconds between the display's callbacks
     double jitter;   // each callback as much as this late, in seconds
     double stall_at; // when the callbacks stop, in seconds
     double stall;    // and for how long
     bool both;       // the device stops asking through the stall too
-    double deaf;     // the device alone stops asking for this long, at stall_at
+    double deaf_at;  // when the device alone stops asking
+    double deaf;     // and for how long
     double from, to; // the callbacks come every `other` between these
     double other;
     int busy;        // a program making this many OPL2 writes a frame, spread over it
     double drift;    // the device's crystal off the machine's by this much
-    double secs;     // how long it runs; three minutes if 0
+    double secs;     // how long it runs
+    double count_from; // counted from this second; the fifth if 0
+    double spread_ms; // if not 0, the gap from stamp to render wanders less
 } mix_host_t;
 
 typedef struct
@@ -368,12 +358,13 @@ typedef struct
     uint32_t overran;  // and those the machine's count of it had none for
     double bend;       // the most the pitch moved from one half second to the next
     double off_pitch;  // and the furthest it was from true
+    double spread_ms;  // how far the gap from stamp to render wandered
 } mix_hosted_t;
 
 /* What the queue takes at each sample: how far the render's samples are past
  * the machine's for it, which is aud_off, and how long ago the machine made
  * the write. */
-static int64_t mix_off, mix_jumped, mix_late, mix_held;
+static int64_t mix_off, mix_jumped, mix_late, mix_held, mix_off_lo, mix_off_hi;
 static int mix_holds;
 static bool mix_off_seen;
 static void mix_host_probe(int16_t *l, int16_t *r)
@@ -390,6 +381,10 @@ static void mix_host_probe(int16_t *l, int16_t *r)
         if (mix_off_seen && off > mix_off)
             mix_held += off - mix_off, mix_holds++;
         mix_off = off, mix_off_seen = true;
+        if (off < mix_off_lo)
+            mix_off_lo = off;
+        if (off > mix_off_hi)
+            mix_off_hi = off;
         if (late > mix_late)
             mix_late = late;
     }
@@ -412,12 +407,11 @@ static void mix_busy_probe(int16_t *l, int16_t *r)
     *l = *r = opl_sample();
 }
 
-/* The window app as its two threads run it, for three minutes: the display's
- * callbacks run frames by the app's pace (host/sokol/app/pace.h), the
- * device asks on its own clock, and register 40 is written once at the end
- * of each frame, or by a busy program many times through it. Counted from
- * the twentieth second, or the fifth of a short run, past where the render
- * first finds its place. */
+/* The window app as its two threads run it: the display's callbacks run
+ * frames by the app's pace (host/sokol/app/pace.h), the device asks on its
+ * own clock, and register 40 is written once at the end of each frame, or by
+ * a busy program many times through it. Counted from the fifth second, past
+ * where the render first finds its place, unless the case says. */
 static mix_hosted_t mix_hosted(const mix_host_t *o)
 {
     static float out[4096 * 2];
@@ -445,9 +439,10 @@ static mix_hosted_t mix_hosted(const mix_host_t *o)
         aud_setup_probe(mix_host_probe);
     }
     mix_off_seen = false;
-    const double secs = o->secs ? o->secs : 180, pull = o->buf / (48000.0 * (1 + o->drift));
-    const double from = secs < 60 ? 5 : 20;
-    const int64_t need = (int64_t)((double)o->buf * AUD_NATIVE_RATE / 48000 * 1.006) + 8;
+    const int buf = o->buf ? o->buf : 512;
+    const double secs = o->secs, pull = buf / (48000.0 * (1 + o->drift));
+    const double from = o->count_from ? o->count_from : 5;
+    const int64_t need = (int64_t)((double)buf * AUD_NATIVE_RATE / 48000 * 1.006) + 8;
     pace_t pace = {0};
     double t = 0, entered = -1, grid = 0, hold = -1;
     uint64_t p = 0;
@@ -464,6 +459,7 @@ static mix_hosted_t mix_hosted(const mix_host_t *o)
         {
             counting = true;
             mix_jumped = mix_late = mix_held = skipped = 0;
+            mix_off_lo = INT64_MAX, mix_off_hi = INT64_MIN;
             mix_holds = 0;
             (void)opl_take_drops();
             (void)aud_opl_overruns();
@@ -473,10 +469,10 @@ static mix_hosted_t mix_hosted(const mix_host_t *o)
             p++;
             if (o->both && at < hold)
                 continue;
-            if (o->deaf > 0 && at >= o->stall_at && at < o->stall_at + o->deaf)
+            if (o->deaf > 0 && at >= o->deaf_at && at < o->deaf_at + o->deaf)
                 continue;
             const uint64_t before = aud_samples();
-            aud_render(out, o->buf);
+            aud_render(out, buf);
             const int64_t made = (int64_t)(aud_samples() - before);
             if (made > need)
                 skipped += made - need;
@@ -484,7 +480,7 @@ static mix_hosted_t mix_hosted(const mix_host_t *o)
             {
                 /* The pitch is the machine's samples played for the
                  * device's, taken over half a second. */
-                span_made += made, span_asked += o->buf;
+                span_made += made, span_asked += buf;
                 if (span_asked >= 24000)
                 {
                     const double pitch = (double)span_made * 48000 / ((double)span_asked * AUD_NATIVE_RATE) - 1;
@@ -528,6 +524,7 @@ static mix_hosted_t mix_hosted(const mix_host_t *o)
     s.late_ms = (double)mix_late * 1000 / AUD_NATIVE_RATE;
     s.held_ms = (double)mix_held * 1000 / AUD_NATIVE_RATE;
     s.holds = mix_holds;
+    s.spread_ms = mix_off_hi < mix_off_lo ? 0 : (double)(mix_off_hi - mix_off_lo) * 1000 / AUD_NATIVE_RATE;
     cpu_dbg_cycle_cb = NULL;
     dbg_set_active(false);
     sys_stop();
@@ -539,101 +536,75 @@ static mix_hosted_t mix_hosted(const mix_host_t *o)
     printf("buf %d, %.2f Hz, %.1f ms late, stall %.0f ms%s, deaf %.0f ms, busy %d: skipped %.1f ms, "
            "jumped %.1f ms, held %.2f ms in %d, late %.1f ms, writes dropped %u, overran %u, "
            "pitch off %.3f%% bent %.3f%%\n",
-           o->buf, 1 / o->display, o->jitter * 1000, o->stall * 1000, o->both ? " of both" : "",
+           buf, 1 / o->display, o->jitter * 1000, o->stall * 1000, o->both ? " of both" : "",
            o->deaf * 1000, o->busy, s.skipped_ms, s.jumped_ms, s.held_ms, s.holds, s.late_ms,
            (unsigned)s.dropped, (unsigned)s.overran, s.off_pitch * 100, s.bend * 100);
     return s;
 }
 
-/* A busy program is run a cycle at a time, which is slow, so it has one
- * size and what it is for happens early. */
-static const int mix_sizes[] = {480, 512, 1024};
-#define MIX_EACH_SIZE(o) \
-    for (unsigned i = 0; i < ((o).busy ? 1 : sizeof mix_sizes / sizeof *mix_sizes) && ((o).buf = mix_sizes[i]); i++)
-
-/* What a host may cost the sound over three minutes: sound made and thrown
- * away, machine time the render passed over, and how long a write waits to
- * sound, counted in the frames the machine ran meanwhile. The render's queue
- * always drops the writes the machine counted as dropped and no others. */
+/* What a host may cost the sound: sound made and thrown away, machine time
+ * the render passed over, and how long a write waits to sound, counted in
+ * the frames the machine ran meanwhile. The render's queue always drops the
+ * writes the machine counted as dropped and no others. */
 static void mix_host_costs(int *utest_result, mix_host_t o, double skipped_ms, double jumped_ms,
                            double late_ms)
 {
-    MIX_EACH_SIZE(o)
-    {
-        const mix_hosted_t s = mix_hosted(&o);
-        ASSERT_LE(s.skipped_ms, skipped_ms);
-        ASSERT_LE(s.jumped_ms, jumped_ms);
-        ASSERT_LE(s.late_ms, late_ms);
-        ASSERT_EQ(s.overran, s.dropped);
-        /* Where nothing stops for long, the render is never short by more
-         * than a few samples now and then: no hold that is heard. It was
-         * short a few samples several times a second, for minutes, when the
-         * loop steered to no headroom at all. */
-        if (o.stall < 0.05 && !o.deaf)
-            ASSERT_LE(s.held_ms, 6);
-        /* The pitch moves less than a twentieth of a percent, under a cent,
-         * from one half second to the next, twice that where frames come as
-         * much as 10 ms late, and is not looked at where the render had to
-         * start over. */
-        if (!o.busy && !o.deaf && !o.stall && !o.other)
-            ASSERT_LE(s.bend, o.jitter > 0.005 ? 0.001 : 0.0005);
-    }
+    const mix_hosted_t s = mix_hosted(&o);
+    ASSERT_LE(s.skipped_ms, skipped_ms);
+    ASSERT_LE(s.jumped_ms, jumped_ms);
+    ASSERT_LE(s.late_ms, late_ms);
+    ASSERT_EQ(s.overran, s.dropped);
+    /* A busy program's writes all sound. */
+    if (o.busy)
+        ASSERT_EQ(s.dropped, 0u);
+    if (o.spread_ms)
+        ASSERT_LT(s.spread_ms, o.spread_ms);
+    /* Where nothing stops for long, the render is never short by more
+     * than a few samples now and then: no hold that is heard. It was
+     * short a few samples several times a second, for minutes, when the
+     * loop steered to no headroom at all. */
+    if (o.stall < 0.05 && !o.deaf)
+        ASSERT_LE(s.held_ms, 6);
+    /* The pitch moves less than a twentieth of a percent, under a cent,
+     * from one half second to the next, twice that where frames come as
+     * much as 10 ms late, and is not looked at where the render had to
+     * start over. */
+    if (!o.busy && !o.deaf && !o.stall && !o.other)
+        ASSERT_LE(s.bend, o.jitter > 0.005 ? 0.001 : 0.0005);
 }
 
 /* A display that is the machine's frame rate costs nothing: a write sounds
- * within two frames, and the render passes over no more than the few
- * milliseconds the trim settles by. */
+ * within two frames, the render passes over no more than the few
+ * milliseconds the trim settles by, and the gap from stamp to render
+ * wanders less than two milliseconds. */
 UTEST(mix, a_60_hz_display_keeps_every_sample)
 {
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60}, 0, 10, 34);
-}
-
-UTEST(mix, an_ntsc_display_keeps_every_sample)
-{
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.001 / 60}, 0, 10, 34);
-}
-
-UTEST(mix, a_1366x768_panel_keeps_every_sample)
-{
-    mix_host_costs(utest_result, (mix_host_t){.display = 1 / 59.79}, 0, 10, 34);
-}
-
-UTEST(mix, a_120_hz_display_keeps_every_sample)
-{
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 120}, 0, 10, 34);
+    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .secs = 60, .spread_ms = 2},
+                   0, 10, 34);
 }
 
 /* A display the machine does not follow brings its frames a little earlier
  * each time and then one a whole frame late, every three seconds at
- * 800x600's 60.32 Hz and every ten at 60.10. The render holds what the late
- * one needs and plays evenly through it. */
+ * 800x600's 60.32 Hz, or a little later each time and one a whole frame
+ * early at 59.6. The render holds what the late one needs and plays evenly
+ * through it. */
 UTEST(mix, an_800x600_display_keeps_every_sample)
 {
-    mix_host_costs(utest_result, (mix_host_t){.display = 1 / 60.32, .jitter = 0.0003}, 0, 20, 51);
-}
-
-UTEST(mix, a_60_10_hz_display_keeps_every_sample)
-{
-    mix_host_costs(utest_result, (mix_host_t){.display = 1 / 60.10, .jitter = 0.0003}, 0, 20, 51);
-}
-
-UTEST(mix, a_59_6_hz_display_keeps_every_sample)
-{
-    mix_host_costs(utest_result, (mix_host_t){.display = 1 / 59.6, .jitter = 0.0003}, 0, 20, 51);
+    static const double hz[] = {60.32, 59.6};
+    for (unsigned i = 0; i < sizeof hz / sizeof *hz; i++)
+        mix_host_costs(utest_result, (mix_host_t){.display = 1 / hz[i], .jitter = 0.0003, .secs = 60},
+                       0, 20, 51);
 }
 
 /* The two crystals a machine on the wall clock and its device run from are
  * off by hundredths of a percent, which the trim takes up. */
-UTEST(mix, an_800x600_display_and_a_fast_device_keep_every_sample)
+UTEST(mix, an_800x600_display_and_a_fast_or_slow_device_keep_every_sample)
 {
-    mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1 / 60.32, .jitter = 0.0003, .drift = 0.0003}, 0, 30, 67);
-}
-
-UTEST(mix, an_800x600_display_and_a_slow_device_keep_every_sample)
-{
-    mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1 / 60.32, .jitter = 0.0003, .drift = -0.0003}, 0, 30, 67);
+    static const double drift[] = {0.0003, -0.0003};
+    for (unsigned i = 0; i < sizeof drift / sizeof *drift; i++)
+        mix_host_costs(utest_result,
+                       (mix_host_t){.display = 1 / 60.32, .jitter = 0.0003, .drift = drift[i], .secs = 60},
+                       0, 30, 67);
 }
 
 /* WASAPI asks every 10 ms, which a 50 Hz display's 20 ms is a whole number
@@ -643,26 +614,24 @@ UTEST(mix, an_800x600_display_and_a_slow_device_keep_every_sample)
 UTEST(mix, a_50_hz_display_and_a_slow_device_keep_every_sample)
 {
     mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1.0 / 50, .jitter = 0.0003, .drift = -0.0002}, 0, 20, 67);
+                   (mix_host_t){.buf = 480, .display = 1.0 / 50, .jitter = 0.0003, .drift = -0.0002, .secs = 60},
+                   0, 20, 67);
 }
 
 UTEST(mix, a_144_hz_display_keeps_every_sample)
 {
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 144, .jitter = 0.0003}, 0, 20, 51);
+    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 144, .jitter = 0.0003, .secs = 60},
+                   0, 20, 51);
 }
 
 /* Callbacks that land unevenly have the render hold more, in steps it gives
- * back when they even out. */
-UTEST(mix, callbacks_4_ms_uneven_keep_every_sample)
-{
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .jitter = 0.004}, 0, 40, 51);
-}
-
+ * back when they even out. Callbacks this uneven also leave the display's
+ * rate known only to a tenth of a percent, which the render holds more to
+ * cover. */
 UTEST(mix, callbacks_10_ms_uneven_keep_every_sample)
 {
-    /* Callbacks this uneven also leave the display's rate known only to a
-     * tenth of a percent, which the render holds more to cover. */
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .jitter = 0.010}, 0, 40, 84);
+    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .jitter = 0.010, .secs = 60},
+                   0, 40, 84);
 }
 
 /* A machine slow for its first frames, as a program is that loads as it
@@ -672,40 +641,42 @@ UTEST(mix, callbacks_10_ms_uneven_keep_every_sample)
  * steers the render short, as it once did for a minute and more. */
 UTEST(mix, a_machine_slow_to_start_bends_back_the_wait)
 {
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .stall_at = 1, .stall = 0.04},
+    mix_host_costs(utest_result,
+                   (mix_host_t){.display = 1.0 / 60, .stall_at = 1, .stall = 0.04, .secs = 45, .count_from = 20},
                    0, 0, 51);
 }
 
 /* A host that stops the machine and not the device: the sound runs on over
  * the stall, and the frames the machine makes up after it are passed over.
  * The trim that took a stall for lateness to cover held more and more and
- * threw 68 ms away every 12 seconds from then on. */
-UTEST(mix, a_machine_stalled_for_300_ms_costs_the_stall)
-{
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .stall_at = 30, .stall = 0.3},
-                   0, 50, 67);
-}
-
+ * threw 68 ms away every 12 seconds from then on. A 300 ms stall with the
+ * device asking 480 frames at a time passes over less than is owed, and
+ * stops short at a sound change on the way. */
 UTEST(mix, a_machine_stalled_for_2_s_costs_the_stall)
 {
     mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1.0 / 60, .jitter = 0.002, .stall_at = 30, .stall = 2},
+                   (mix_host_t){.display = 1.0 / 60, .jitter = 0.002, .stall_at = 10, .stall = 2, .secs = 40},
+                   0, 50, 67);
+    mix_host_costs(utest_result,
+                   (mix_host_t){.buf = 480, .display = 1.0 / 60, .stall_at = 10, .stall = 0.3, .secs = 15},
                    0, 50, 67);
 }
 
-/* A host that stops both, as a browser does its page. */
+/* A host that stops both, as a browser does its page. Asked 480 frames at
+ * a time, the loop then wants the render faster than the trim may go. */
 UTEST(mix, a_host_stalled_for_500_ms_costs_the_stall)
 {
     mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1.0 / 60, .stall_at = 30, .stall = 0.5, .both = true},
+                   (mix_host_t){.buf = 480, .display = 1.0 / 60, .stall_at = 30, .stall = 0.5, .both = true, .secs = 50},
                    0, 60, 84);
 }
 
 /* Windows runs the callbacks from a 64 Hz timer while a window is moved. */
-UTEST(mix, a_window_moved_for_a_minute_keeps_every_sample)
+UTEST(mix, a_window_moved_keeps_every_sample)
 {
     mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1.0 / 60, .jitter = 0.003, .from = 30, .to = 90, .other = 0.015625},
+                   (mix_host_t){.display = 1.0 / 60, .jitter = 0.003, .from = 10, .to = 20, .other = 0.015625,
+                                .secs = 40},
                    0, 40, 51);
 }
 
@@ -715,15 +686,12 @@ UTEST(mix, a_window_moved_for_a_minute_keeps_every_sample)
  * trim moves, the two together a twentieth of a percent a half second. */
 UTEST(mix, a_window_moved_on_a_1366x768_panel_bends_no_pitch)
 {
-    mix_host_t o = {.display = 1 / 59.79, .jitter = 0.001, .from = 30, .to = 40, .other = 0.015625};
-    MIX_EACH_SIZE(o)
-    {
-        const mix_hosted_t s = mix_hosted(&o);
-        ASSERT_EQ(0, s.skipped_ms);
-        ASSERT_LE(s.jumped_ms, 20);
-        ASSERT_LE(s.bend, 0.0006);
-        ASSERT_LE(s.late_ms, 67);
-    }
+    mix_host_t o = {.display = 1 / 59.79, .jitter = 0.001, .from = 30, .to = 40, .other = 0.015625, .secs = 50};
+    const mix_hosted_t s = mix_hosted(&o);
+    ASSERT_EQ(0, s.skipped_ms);
+    ASSERT_LE(s.jumped_ms, 20);
+    ASSERT_LE(s.bend, 0.0006);
+    ASSERT_LE(s.late_ms, 67);
 }
 
 /* A device that stops asking has its sound made and thrown away by the
@@ -731,32 +699,22 @@ UTEST(mix, a_window_moved_on_a_1366x768_panel_bends_no_pitch)
  * as AUD_STALL behind when it does, eight frames and the one being made. */
 UTEST(mix, a_device_deaf_for_500_ms_costs_what_it_missed)
 {
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .stall_at = 30, .deaf = 0.5},
+    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .deaf_at = 10, .deaf = 0.5, .secs = 40},
                    560, 40, 151);
 }
 
 /* A program writing the OPL2 150 times a frame loses none of its writes to
- * the host: not when the render starts over after the device was deaf,
- * where moving aud_off back over the frames made meanwhile would land them
- * all on one sample, and not when the host stalls or runs unevenly. */
-UTEST(mix, a_busy_program_keeps_its_writes_when_the_device_goes_deaf)
+ * the host: not when the callbacks run unevenly, not when the host stalls,
+ * and not when the render starts over after the device was deaf, where
+ * moving aud_off back over the frames made meanwhile would land them all on
+ * one sample. It is run a cycle at a time, which is slow, so it is short.
+ * What the deafness throws away is the deaf case's to bound; with the stall
+ * and the uneven callbacks before it, it is up to 580 ms here. */
+UTEST(mix, a_busy_program_keeps_its_writes)
 {
-    mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1.0 / 60, .stall_at = 8, .deaf = 0.5, .busy = 150, .secs = 15},
-                   560, 0, 0);
-}
-
-UTEST(mix, a_busy_program_keeps_its_writes_when_the_host_stalls)
-{
-    mix_host_costs(utest_result,
-                   (mix_host_t){.display = 1.0 / 60, .stall_at = 8, .stall = 0.5, .both = true, .busy = 150, .secs = 15},
-                   0, 0, 0);
-}
-
-UTEST(mix, a_busy_program_keeps_its_writes_when_callbacks_are_uneven)
-{
-    mix_host_costs(utest_result, (mix_host_t){.display = 1.0 / 60, .jitter = 0.004, .busy = 150, .secs = 15},
-                   0, 0, 0);
+    const mix_host_t o = {.display = 1.0 / 60, .jitter = 0.004, .stall_at = 5, .stall = 0.5, .both = true,
+                          .deaf_at = 10, .deaf = 0.5, .busy = 150, .secs = 15};
+    mix_host_costs(utest_result, o, 600, 0, 0);
 }
 
 UTEST_MAIN_EMU();

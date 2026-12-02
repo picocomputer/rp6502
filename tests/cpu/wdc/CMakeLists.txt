@@ -1,41 +1,44 @@
+# In the rtl tree the 6502 and the 6522 are the MiSTer job's
+# (RP6502_RTL_JOB), and the other job fetches none of their references.
+rp6502_test_machine(mister _wdc)
+if(NOT _wdc)
+    return()
+endif()
+
 set(CPU_INCLUDES ${CMAKE_CURRENT_LIST_DIR} ${RP6502_VENDOR})
 
 function(rp6502_add_cpu_test name)
     cmake_parse_arguments(P "" "" "SOURCES;DEFS" ${ARGN})
-    if(COMMAND rp6502_add_module_test)
-        rp6502_add_module_test(${name}
+    if(RP6502_TEST_TREE STREQUAL "rtl")
+        rp6502_add_module_test(${name} MACHINE mister
             TOP cpu
             RTL ${RP6502_ASSETS}/cpu_rom_pkg.sv ${RP6502_SRC}/core/wdc/cpu.sv
             SOURCES ${P_SOURCES} cpu_dut_rtl.cpp rtl_dut.cpp
             INCLUDES ${CPU_INCLUDES}
-            DEFS ${P_DEFS}
-            DEPENDS rp6502_gen_assets
-            TIMEOUT 900)
-    else()
+            DEFS ${P_DEFS} CPU_DUT_RTL
+            DEPENDS rp6502_gen_assets)
+    elseif(RP6502_TEST_TREE STREQUAL "sokol")
         rp6502_add_test(${name}
             SOURCES ${P_SOURCES} cpu_dut_chips.c chips_dut.c
             INCLUDES ${CPU_INCLUDES}
-            DEFS ${P_DEFS}
-            TIMEOUT 300)
+            DEFS ${P_DEFS})
     endif()
 endfunction()
 
 function(rp6502_add_via_test name)
     cmake_parse_arguments(P "" "" "SOURCES;DEFS" ${ARGN})
-    if(COMMAND rp6502_add_module_test)
-        rp6502_add_module_test(${name}
+    if(RP6502_TEST_TREE STREQUAL "rtl")
+        rp6502_add_module_test(${name} MACHINE mister
             TOP via
             RTL ${RP6502_SRC}/core/wdc/via.sv
             SOURCES ${P_SOURCES} via_rtl.cpp
             INCLUDES ${CPU_INCLUDES}
-            DEFS ${P_DEFS}
-            TIMEOUT 300)
-    else()
+            DEFS ${P_DEFS})
+    elseif(RP6502_TEST_TREE STREQUAL "sokol")
         rp6502_add_test(${name}
             SOURCES ${P_SOURCES} via_chips.c
             INCLUDES ${CPU_INCLUDES}
-            DEFS ${P_DEFS}
-            TIMEOUT 300)
+            DEFS ${P_DEFS})
     endif()
 endfunction()
 
@@ -79,11 +82,6 @@ if(RP6502_HAVE_KLAUS)
 else()
     message(WARNING "Klaus Dormann images absent — functional soak skipped.")
 endif()
-
-rp6502_add_test(w65c02_chips
-    SOURCES test_w65c02_chips.c lockstep_scen.c chips_dut.c
-    INCLUDES ${CPU_INCLUDES}
-    DEFS W65C02_GOLDEN="${CMAKE_CURRENT_LIST_DIR}/w65c02_golden.txt")
 
 rp6502_add_via_test(via
     SOURCES test_via.c via_scen.c

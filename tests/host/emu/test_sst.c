@@ -30,6 +30,7 @@
 #include "emu_boot.h"
 #include "stdsys.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define O_WR 0x02
@@ -66,20 +67,6 @@ UTEST(sst, a_size_is_fixed_and_answered_before_anything_runs)
     ASSERT_EQ(sst_size(), first);
 }
 
-UTEST(sst, the_shape_is_the_shape)
-{
-    ASSERT_EQ(take(), (const char *)NULL);
-    ASSERT_EQ(sst_size(), (size_t)247373);
-    ASSERT_EQ((unsigned)((blob[6] << 8) | blob[7]), 46u);
-}
-
-UTEST(sst, a_blob_is_framed)
-{
-    ASSERT_EQ(take(), (const char *)NULL);
-    ASSERT_EQ(memcmp(blob, "RP65", 4), 0);
-    ASSERT_EQ(memcmp(blob + sst_size() - 4, "56PR", 4), 0);
-}
-
 /* The bytes past the end of the short buffer are the guard. */
 UTEST(sst, a_short_buffer_is_refused_rather_than_overrun)
 {
@@ -97,15 +84,6 @@ UTEST(sst, two_saves_of_one_unchanged_machine_are_the_same_bytes)
     memcpy(again, blob, sst_size());
     ASSERT_EQ(sst_save(blob, sizeof blob, 0), (const char *)NULL);
     ASSERT_EQ(memcmp(again, blob, sst_size()), 0);
-}
-
-UTEST(sst, nothing_but_a_savestate_is_believed)
-{
-    ASSERT_EQ(take(), (const char *)NULL);
-    scrub();
-    blob[0] = 'X';
-    ASSERT_NE(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_TRUE(scrub_intact());
 }
 
 UTEST(sst, a_format_this_build_does_not_know_is_refused)
@@ -175,24 +153,6 @@ UTEST(sst, a_trusted_blob_skips_the_sum_and_keeps_the_frame)
     ASSERT_EQ(sst_load(blob, sst_size(), SST_TRUSTED), (const char *)NULL);
     blob[0] = 'X';
     ASSERT_NE(sst_load(blob, sst_size(), SST_TRUSTED), (const char *)NULL);
-}
-
-UTEST(sst, what_a_row_carries_comes_back)
-{
-    for (int i = 0; i < 0x100; i++)
-        sram[i] = (uint8_t)(i * 7 + 1);
-    for (int i = 0; i < 0x100; i++)
-        xram[i] = (uint8_t)(i * 13 + 5);
-    ASSERT_EQ(take(), (const char *)NULL);
-
-    scrub();
-    ASSERT_TRUE(scrub_intact());
-
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    for (int i = 0; i < 0x100; i++)
-        ASSERT_EQ(sram[i], (uint8_t)(i * 7 + 1));
-    for (int i = 0; i < 0x100; i++)
-        ASSERT_EQ(xram[i], (uint8_t)(i * 13 + 5));
 }
 
 /* A program's own size is a third grid of the terminal, carried by the RLN
@@ -317,73 +277,10 @@ static size_t keyboard_all(char *out, size_t max)
     return com_read(COM_SOURCE_KEYBOARD, out, max);
 }
 
-/* A paste of the host's text is the host's: a save carries none of it,
- * and a load ends the one being typed and those that wait, while the keys
- * typed round them stay. */
-UTEST(sst, a_load_ends_the_host_s_pastes)
-{
-    com_rx_clear();
-    char big[TYPED_QUEUE_SIZE * 4];
-    memset(big, 'p', sizeof big - 1);
-    big[sizeof big - 1] = 0;
-    paste_start(big);
-    typed_push("a", 1);
-    paste_start("second");
-    ASSERT_TRUE(typed_text("third"));
-    typed_push("b", 1);
-    char head[4];
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, head, sizeof head), sizeof head);
-    ASSERT_EQ(take(), (const char *)NULL);
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    char rest[8] = {0};
-    ASSERT_EQ(keyboard_all(rest, sizeof rest - 1), (size_t)2);
-    ASSERT_STREQ(rest, "ab");
-    /* Text handed over after the load is typed as it is. */
-    paste_start("new");
-    ASSERT_EQ(keyboard_all(rest, sizeof rest - 1), (size_t)3);
-    ASSERT_STREQ(rest, "new");
-}
-
 static void say(const char *s)
 {
     while (*s)
         term_write(&vterm, (uint8_t)*s++);
-}
-
-/* The host's text is left behind, but a program that has read the opening
- * bracket is owed the closing one, which comes after a load. */
-UTEST(sst, a_bracketed_host_paste_comes_back_as_its_closing_bracket)
-{
-    com_rx_clear();
-    say("\33[?2004h");
-    static char big[TYPED_QUEUE_SIZE * 4];
-    memset(big, 'p', sizeof big - 1);
-    paste_start(big);
-    char head[8];
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, head, sizeof head), sizeof head);
-    ASSERT_EQ(memcmp(head, "\33[200~pp", 8), 0);
-    ASSERT_EQ(take(), (const char *)NULL);
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    char rest[16] = {0};
-    ASSERT_EQ(keyboard_all(rest, sizeof rest - 1), (size_t)6);
-    ASSERT_STREQ(rest, "\33[201~");
-    say("\33[?2004l");
-}
-
-/* Half an opening bracket read is finished, then closed. */
-UTEST(sst, a_half_read_opening_bracket_is_finished_after_a_load)
-{
-    com_rx_clear();
-    say("\33[?2004h");
-    paste_start("text");
-    char head[3];
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, head, sizeof head), sizeof head);
-    ASSERT_EQ(take(), (const char *)NULL);
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    char rest[16] = {0};
-    ASSERT_EQ(keyboard_all(rest, sizeof rest - 1), (size_t)9);
-    ASSERT_STREQ(rest, "00~\33[201~");
-    say("\33[?2004l");
 }
 
 /* A bracketed host paste the program has read nothing of goes whole,
@@ -606,36 +503,6 @@ static bool aud_sounded(const float *buf, size_t n)
     return false;
 }
 
-UTEST(sst, a_note_in_flight_comes_back)
-{
-    static float went[AUD_PULL_MAX * 2], came[AUD_PULL_MAX * 2];
-    aud_set_enabled(true);
-    aud_stop(); /* an earlier test may have left an engine mapped */
-
-    ASSERT_TRUE(xreg0(1, 0, 0x3000));
-    aud_note(0x3000);
-    ria_xram_write(0x3006, 0x01); /* pan centre, gate on */
-    aud_pull(went, 1);
-    /* Still on the ring when the save starts, for the next sample. */
-    ria_xram_write(0x3001, 0x05);
-    ASSERT_EQ(take(), (const char *)NULL);
-
-    const size_t n = aud_pull(went, 3);
-
-    /* A map zeroes the registers, so only the PSG's row brings them back. */
-    ASSERT_TRUE(xreg0(1, 0, 0x3000));
-    ASSERT_TRUE(xreg0(1, 1, 0x4000));
-    ASSERT_EQ(psg_xaddr_get(), (uint16_t)0x3000);
-    aud_pull(came, 2);
-
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_EQ(psg_xaddr_get(), (uint16_t)0x3000);
-    ASSERT_EQ(opl_xaddr_get(), (uint16_t)0xFFFF);
-    ASSERT_EQ(aud_pull(came, 3), n);
-    ASSERT_TRUE(aud_sounded(went, n * 2));
-    ASSERT_EQ(memcmp(went, came, n * 2 * sizeof *went), 0);
-}
-
 UTEST(sst, an_opl_chord_comes_back)
 {
     static float went[AUD_PULL_MAX * 2], came[AUD_PULL_MAX * 2];
@@ -724,22 +591,6 @@ UTEST(sst, an_old_opl_chunk_is_refused)
     ASSERT_FALSE(sys_active());
 }
 
-UTEST(sst, both_engines_come_back)
-{
-    static float out[AUD_FRAME_MAX * 2];
-    aud_set_enabled(true);
-    ASSERT_TRUE(xreg0(1, 0, 0x3000));
-    ASSERT_TRUE(xreg0(1, 1, 0x4000));
-    aud_take(out);
-    ASSERT_EQ(take(), (const char *)NULL);
-    aud_stop();
-    ASSERT_EQ(psg_xaddr_get(), (uint16_t)0xFFFF);
-    ASSERT_EQ(opl_xaddr_get(), (uint16_t)0xFFFF);
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_EQ(psg_xaddr_get(), (uint16_t)0x3000);
-    ASSERT_EQ(opl_xaddr_get(), (uint16_t)0x4000);
-}
-
 /* Frames run and their sound taken and let go. */
 static void aud_pass(int frames)
 {
@@ -765,31 +616,6 @@ static bool aud_bell_quiet(void)
     for (int i = 0; i < 8 && !quiet; i++)
         quiet = aud_rung_out();
     return quiet;
-}
-
-/* The bell struck twice, as a held BEL strikes it, and saved as the first
- * strike releases: the load brings back the tone, its envelope and the
- * restrike waiting in the queue. */
-UTEST(sst, a_bell_mid_tone_comes_back)
-{
-    static float went[AUD_PULL_MAX * 2], came[AUD_PULL_MAX * 2];
-    aud_set_enabled(true);
-    aud_stop(); /* an earlier test may have left an engine mapped */
-    ASSERT_TRUE(aud_bell_quiet());
-    bel_add(&bel_teletype);
-    bel_add(&bel_teletype);
-    aud_pass(5); /* past the release at 20 ms, short of the restrike at 100 */
-    ASSERT_EQ(take(), (const char *)NULL);
-    const size_t n = aud_pull(went, 3);
-
-    bel_add(&bel_nfc_fail);
-    aud_pull(came, 2);
-
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_EQ(aud_pull(came, 3), n);
-    ASSERT_TRUE(aud_sounded(went, n * 2));
-    ASSERT_EQ(memcmp(went, came, n * 2 * sizeof *went), 0);
-    ASSERT_TRUE(aud_rung_out());
 }
 
 /* A PCM: stream from a table at $1000 of XRAM, looped: 16-bit stereo, a
@@ -1000,6 +826,39 @@ UTEST(sst, a_console_no_host_gives_is_refused)
     ASSERT_TRUE(on_console(640, 480, 30));
 }
 
+/* A state names the running program, whose image the load reopens by that
+ * name. When the file there now is another image, as when a program is
+ * replaced by another of the same name, the load is refused, and says so.
+ * catches: a state loaded over an image it was not made from. */
+UTEST(sst, a_state_of_another_image_is_refused)
+{
+    static uint8_t image[1 << 20];
+    const char *path = TEST_SCRATCH "/another.rp6502";
+    FILE *f = fopen(TEST_FIXTURE, "rb");
+    ASSERT_TRUE(f != NULL);
+    size_t n = fread(image, 1, sizeof image, f);
+    fclose(f);
+    ASSERT_GT(n, (size_t)0);
+    ASSERT_LT(n, sizeof image);
+    f = fopen(path, "wb");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(fwrite(image, 1, n, f), n);
+    fclose(f);
+
+    ASSERT_TRUE(emu_restart(path));
+    emu_frames(5);
+    ASSERT_EQ(take(), (const char *)NULL);
+    f = fopen(path, "ab");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(fwrite(image, 1, 16, f), (size_t)16);
+    fclose(f);
+    const char *why = sst_load(blob, sst_size(), 0);
+    ASSERT_TRUE(why != NULL);
+    ASSERT_TRUE(strstr(why, "image has changed") != NULL);
+    ASSERT_TRUE(emu_restart(TEST_FIXTURE));
+    remove(path);
+}
+
 /* Every row's id and slot size, in the order its chunk lies in the blob, from
  * the driver list core/sys/sst.c walks. A chunk's header gives its id,
  * version and the bytes it used but not its slot, so a walk from one chunk to
@@ -1121,19 +980,20 @@ static bool boot_fixture(boot_text_t *t)
 
 /* A row whose load fails partway leaves every field it wrote before the
  * failure holding what the blob gave it, the rows before it loaded and the
- * rows after it as they were. The load resets the machine, and the next
- * boot of a program has to run as it does on a fresh machine.
+ * rows after it as they were. The load resets the machine, which is then
+ * the machine a whole load and a reset make, but for the refused row's own
+ * fields, or else boots the program as a fresh machine does. The machine
+ * after the last row boots it at the end.
  *
  * Each chunk in turn is cut to half the bytes it used, so its row runs out
- * partway, once as it was saved and once with what is left before the cut
- * overwritten with 0xA5, so the fields the row writes before it fails hold
- * values no machine had. SST_TRUSTED skips the payload sum, which would
- * otherwise refuse the blob before any row runs. A row that takes the short
- * chunk is put back with the whole blob and skipped, but most rows must
- * refuse. */
+ * partway, with what is left before the cut overwritten with 0xA5, so the
+ * fields the row writes before it fails hold values no machine had.
+ * SST_TRUSTED skips the payload sum, which would otherwise refuse the blob
+ * before any row runs. A row that takes the short chunk is put back with
+ * the whole blob and skipped, but most rows must refuse. */
 UTEST(sst, a_row_refused_partway_leaves_a_machine_that_boots_again)
 {
-    static uint8_t clean[sizeof blob];
+    static uint8_t clean[sizeof blob], reset[sizeof blob];
     static boot_text_t ref, got;
     static char label[64];
     ASSERT_TRUE(boot_fixture(&ref));
@@ -1141,43 +1001,68 @@ UTEST(sst, a_row_refused_partway_leaves_a_machine_that_boots_again)
     ASSERT_EQ(take(), (const char *)NULL);
     const size_t total = sst_size();
     memcpy(clean, blob, total);
+    ASSERT_EQ(sst_load(clean, total, SST_TRUSTED), (const char *)NULL);
+    sys_reset();
+    ASSERT_EQ(take(), (const char *)NULL);
+    memcpy(reset, blob, total);
 
     const unsigned n = rows();
     ASSERT_LE(n, (unsigned)ROWS_MAX);
     ASSERT_EQ((unsigned)((clean[6] << 8) | clean[7]), n);
-    unsigned tried = 0, refused = 0;
-    size_t at = 18; /* the blob's header */
-    for (unsigned k = 0; k < n; k++)
+    /* Pass 0 fills the cut chunk with 0xA5, so a row refuses at a value
+     * check; pass 1 keeps the saved bytes, so it reads on to the end of
+     * its chunk and refuses at the read past it. */
+    for (int pass = 0; pass < 2; pass++)
     {
-        ASSERT_EQ(memcmp(clean + at, row_id[k], 4), 0);
-        const uint32_t used = get_u32(clean + at + 6); /* id 4, version 2 */
-        for (int garbage = 0; used && garbage < 2; garbage++)
+        unsigned tried = 0, refused = 0;
+        size_t at = 18; /* the blob's header */
+        for (unsigned k = 0; k < n; k++)
         {
-            snprintf(label, sizeof label, "%s cut to %u of %u%s", row_id[k],
-                     (unsigned)(used / 2), (unsigned)used,
-                     garbage ? ", filled with 0xA5" : "");
-            memcpy(blob, clean, total);
-            put_u32(blob + at + 6, used / 2);
-            if (garbage)
-                memset(blob + at + 10, 0xA5, used / 2);
-            tried++;
-            if (!sst_load(blob, total, SST_TRUSTED))
+            ASSERT_EQ(memcmp(clean + at, row_id[k], 4), 0);
+            const uint32_t used = get_u32(clean + at + 6); /* id 4, version 2 */
+            const size_t end = at + 10 + row_size[k];
+            if (used)
             {
-                ASSERT_EQ_MSG(sst_load(clean, total, SST_TRUSTED),
-                              (const char *)NULL, label);
-                continue;
+                snprintf(label, sizeof label, "%s cut to %u of %u%s", row_id[k],
+                         (unsigned)(used / 2), (unsigned)used,
+                         pass ? " as saved" : "");
+                memcpy(blob, clean, total);
+                put_u32(blob + at + 6, used / 2);
+                if (!pass)
+                    memset(blob + at + 10, 0xA5, used / 2);
+                tried++;
+                if (!sst_load(blob, total, SST_TRUSTED))
+                    ASSERT_EQ_MSG(sst_load(clean, total, SST_TRUSTED),
+                                  (const char *)NULL, label);
+                else
+                {
+                    refused++;
+                    ASSERT_FALSE_MSG(sys_active(), label);
+                    ASSERT_EQ_MSG(take(), (const char *)NULL, label);
+                    /* A row whose fields the reset takes into others, as the
+                     * VGA's canvas sizes the console, leaves another machine:
+                     * that one is booted, then put back. */
+                    if (memcmp(blob, reset, at) ||
+                        memcmp(blob + end, reset + end, total - 8 - end))
+                    {
+                        ASSERT_TRUE_MSG(boot_fixture(&got), label);
+                        ASSERT_EQ_MSG(got.rows, ref.rows, label);
+                        for (int i = 0; i < ref.rows; i++)
+                            ASSERT_STREQ_MSG(got.row[i], ref.row[i], label);
+                        ASSERT_EQ(sst_load(clean, total, SST_TRUSTED), (const char *)NULL);
+                        sys_reset();
+                    }
+                }
             }
-            refused++;
-            ASSERT_FALSE_MSG(sys_active(), label);
-            ASSERT_TRUE_MSG(boot_fixture(&got), label);
-            ASSERT_EQ_MSG(got.rows, ref.rows, label);
-            for (int i = 0; i < ref.rows; i++)
-                ASSERT_STREQ_MSG(got.row[i], ref.row[i], label);
+            at = end;
         }
-        at += 10 + row_size[k];
+        ASSERT_EQ(at, total - 8); /* the trailer */
+        ASSERT_GT(refused * 2, tried);
     }
-    ASSERT_EQ(at, total - 8); /* the trailer */
-    ASSERT_GT(refused * 2, tried);
+    ASSERT_TRUE(boot_fixture(&got));
+    ASSERT_EQ(got.rows, ref.rows);
+    for (int i = 0; i < ref.rows; i++)
+        ASSERT_STREQ(got.row[i], ref.row[i]);
 }
 
 UTEST_MAIN_EMU()

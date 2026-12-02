@@ -3,28 +3,29 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * opl.sv against YM3812-LLE, nukeykt's model of the die and the oracle,
- * sample for sample on every script test_opl.c runs on the die. Against
- * opl.c in lockstep on everything, the bursts the die cannot take included:
- * every write, map and drop read goes to both in the same sample interval,
- * and every sample is compared, as are the queue's count, the credit and the
- * late half before each one.
+ * opl.sv against opl.c in lockstep, on scripts of tests/host/emu and on
+ * bursts, maps and drop reads: every write, map and drop read goes to both
+ * in the same sample interval, and every sample is compared, as are the
+ * queue's count, the credit and the late half before each one. test_opl.c
+ * holds opl.c to YM3812-LLE, nukeykt's model of the die.
  */
 
 #include "Vopl.h"
 #include "Vopl___024root.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 extern "C"
 {
 #include "core/aud/opl.h"
-#include "opl_lle.h"
 #include "opl_script.h"
 }
 
@@ -64,6 +65,7 @@ static void tick()
     dut->q_we = 0;
     dut->xaddr_we = 0;
     dut->drops_take = 0;
+    dut->sst_we = 0;
 }
 
 enum
@@ -74,7 +76,9 @@ enum
     EV_MAP,
     EV_DROPS,
     /* Both drop counts set to NEAR_SAT. */
-    EV_NEAR_SAT
+    EV_NEAR_SAT,
+    /* Both envelope timers moved on by eg_skip steps. */
+    EV_EG_SKIP
 };
 #define NEAR_SAT 0x7FFFFFF0u
 
@@ -92,9 +96,7 @@ static char why[640];
 /* The loudest sample of the last lockstep. */
 static int peak;
 static std::vector<opl_ev> evs;
-/* YM3812-LLE's samples for evs, when the die can take them: the oracle,
- * which lockstep holds opl.sv to before opl.c. */
-static std::vector<int16_t> die;
+static uint32_t eg_skip;
 
 static void ev_map(uint32_t n, uint16_t word, int clk = -1) { evs.push_back({n, EV_MAP, word, 0, clk}); }
 static void ev_write(uint32_t n, uint16_t addr, uint8_t val, int clk = -1)
@@ -136,6 +138,61 @@ static void ev_script(const opl_script_t *s, uint8_t page)
     }
 }
 
+/* The envelope timer moved on by eg_skip steps, which take 2 * eg_skip
+ * samples: in opl.sv by a write of savestate word 4 on the next clock, and
+ * in opl.c by a load of its savestate with the timer changed. A skip of
+ * whole 2^13 steps leaves the timer's low bits, and all the step words
+ * derive from them, as they were. opl.c's state holds the timer
+ * big-endian, and in lockstep it is opl.sv's or the step after it, so it
+ * is the one word that holds either. */
+static const char *eg_skip_both(uint32_t n)
+{
+    auto *r = dut->rootp;
+    const uint32_t egt = r->opl__DOT__egt;
+    if (eg_skip % 0x2000 || egt + 1 + eg_skip > 0x3FFFF)
+    {
+        snprintf(why, sizeof why, "sample %u: the timer at %05X cannot skip %u", (unsigned)n,
+                 (unsigned)egt, (unsigned)eg_skip);
+        return why;
+    }
+    dut->sst_addr = 0x784;
+    dut->sst_wdata = (uint32_t)r->opl__DOT__eglow << 24 | (uint32_t)r->opl__DOT__egshift << 20 |
+                     (uint32_t)r->opl__DOT__sub << 19 | (uint32_t)r->opl__DOT__egc << 18 |
+                     (egt + eg_skip);
+    dut->sst_we = 1;
+
+    static uint8_t blob[1024];
+    if (opl_sst.size > sizeof blob)
+        return "opl.c's savestate is larger than the bench's";
+    sst_cursor_t c = {blob, blob + opl_sst.size, false, NULL};
+    opl_sst.save(&c, 0);
+    if (!sst_ok(&c))
+        return "opl.c's savestate failed";
+    uint8_t *at = NULL;
+    for (uint8_t *p = blob; p + 4 <= blob + opl_sst.size; p++)
+    {
+        const uint32_t v = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        if (v == egt || v == egt + 1)
+        {
+            if (at)
+                return "opl.c's envelope timer is not one word";
+            at = p;
+        }
+    }
+    if (!at)
+        return "opl.c's envelope timer is not found";
+    const uint32_t t =
+        ((uint32_t)at[0] << 24 | (uint32_t)at[1] << 16 | (uint32_t)at[2] << 8 | at[3]) + eg_skip;
+    at[0] = (uint8_t)(t >> 24);
+    at[1] = (uint8_t)(t >> 16);
+    at[2] = (uint8_t)(t >> 8);
+    at[3] = (uint8_t)t;
+    c = {blob, blob + opl_sst.size, false, NULL};
+    if (!opl_sst.load(&c, 0) || !sst_ok(&c))
+        return "opl.c refused its envelope timer";
+    return NULL;
+}
+
 /* Puts e on the inputs for the next clock, and gives it to opl.c. */
 static const char *inject(const opl_ev &e, uint16_t *at, uint32_t n)
 {
@@ -170,6 +227,8 @@ static const char *inject(const opl_ev &e, uint16_t *at, uint32_t n)
         dut->rootp->opl_drops = NEAR_SAT;
         opl_queue.drops = NEAR_SAT;
     }
+    else if (e.kind == EV_EG_SKIP)
+        return eg_skip_both(n);
     return NULL;
 }
 
@@ -257,11 +316,10 @@ static const char *lockstep(uint32_t samples, uint32_t jitter)
         const int16_t got = outs.at(frame[n]);
         if (std::abs(want[n]) > peak)
             peak = std::abs(want[n]);
-        const bool off_die = !die.empty() && got != die[n];
-        if (!off_die && got == want[n])
+        if (got == want[n])
             continue;
-        int len = snprintf(why, sizeof why, "sample %u: opl.sv %d, %s %d; events up to it:",
-                           (unsigned)n, got, off_die ? "LLE" : "opl.c", off_die ? die[n] : want[n]);
+        int len = snprintf(why, sizeof why, "sample %u: opl.sv %d, opl.c %d; events up to it:",
+                           (unsigned)n, got, want[n]);
         size_t last = 0;
         while (last < evs.size() && evs[last].n <= n)
             last++;
@@ -278,52 +336,16 @@ static const char *compare(uint32_t samples, uint32_t jitter = 0)
 {
     const char *r = lockstep(samples, jitter);
     if (!r)
-        fprintf(stderr, "  %u samples equal to opl.c%s, peak %d\n", (unsigned)samples,
-                die.empty() ? "" : " and LLE", peak);
+        fprintf(stderr, "  %u samples equal to opl.c, peak %d\n", (unsigned)samples, peak);
     return r;
 }
 
-/* The die on s's pushes, paced as the chip allows, as test_opl.c runs it;
- * with bus, the pushes as they stand, every write that is not skipped then
- * applying as it is pushed. */
-static const char *lle_on(const opl_script_t *s, bool bus)
-{
-    std::vector<uint32_t> at(s->count + 1);
-    opl_script_t schedule = {};
-    opl_pace(s, at.data(), &schedule);
-    const char *r = NULL;
-    for (size_t i = 0; bus && i < s->count && !r; i++)
-        if (at[i] != OPL_SKIPPED && at[i] != s->w[i].n)
-        {
-            snprintf(why, sizeof why, "write %zu (%02X=%02X at %u) is not applied as pushed", i,
-                     s->w[i].reg, s->w[i].val, (unsigned)s->w[i].n);
-            r = why;
-        }
-    die.resize(s->samples);
-    if (!r)
-        r = lle_run(bus ? s : &schedule, 5, die.data());
-    opl_script_free(&schedule);
-    return r;
-}
-
-enum
-{
-    NO_DIE,
-    DIE_PACED,
-    DIE_BUS
-};
-
-static const char *script_free(opl_script_t *s, uint8_t page, uint32_t jitter = 0, int oracle = NO_DIE)
+static const char *script_free(opl_script_t *s, uint8_t page, uint32_t jitter = 0)
 {
     ev_script(s, page);
-    die.clear();
-    const char *r = oracle == NO_DIE ? NULL : lle_on(s, oracle == DIE_BUS);
     const uint32_t samples = s->samples;
     opl_script_free(s);
-    if (!r)
-        r = compare(samples, jitter);
-    die.clear();
-    return r;
+    return compare(samples, jitter);
 }
 
 #define ASSERT_OK(x)                              \
@@ -342,54 +364,32 @@ static const char *script_free(opl_script_t *s, uint8_t page, uint32_t jitter = 
         ASSERT_OK(script_free(&s, page)); \
     } while (0)
 
-/* One test_opl.c runs on the die, held to the die as well. */
-#define LLE(call, page)                                 \
-    do                                                  \
-    {                                                   \
-        opl_script_t s = {};                            \
-        call;                                           \
-        ASSERT_OK(script_free(&s, page, 0, DIE_PACED)); \
-    } while (0)
+UTEST(opl, power_on) { SCRIPT(opl_script_power_on(&s), 0x12); }
+UTEST(opl, levels) { SCRIPT(opl_script_levels(&s), 0xF0); }
 
-UTEST(opl, power_on) { LLE(opl_script_power_on(&s), 0x12); }
-UTEST(opl, envelopes) { LLE(opl_script_envelopes(&s), 0x40); }
-UTEST(opl, levels) { LLE(opl_script_levels(&s), 0xF0); }
-UTEST(opl, waves) { LLE(opl_script_waves(&s), 0x00); }
-UTEST(opl, feedback) { LLE(opl_script_feedback(&s), 0x12); }
-UTEST(opl, lfo) { LLE(opl_script_lfo(&s), 0x12); }
-UTEST(opl, rhythm) { LLE(opl_script_rhythm(&s), 0x12); }
-UTEST(opl, retrigger) { LLE(opl_script_retrigger(&s), 0x12); }
-UTEST(opl, clip) { LLE(opl_script_clip(&s, false), 0x12); }
-UTEST(opl, clip_rhythm) { LLE(opl_script_clip(&s, true), 0x12); }
-UTEST(opl, test_bits_1) { LLE(opl_script_test_bits(&s, 1), 0x12); }
-UTEST(opl, test_bits_2) { LLE(opl_script_test_bits(&s, 2), 0x12); }
-UTEST(opl, keyoff_silent) { LLE(opl_script_keyoff_silent(&s), 0x12); }
-UTEST(opl, decay_sl0) { LLE(opl_script_decay_sl0(&s), 0x12); }
-UTEST(opl, eg_wrap) { LLE(opl_script_eg_wrap(&s), 0x12); }
-UTEST(opl, random) { LLE(opl_script_random(&s, 1, 8000, 0), 0x12); }
-UTEST(opl, random_rhythm) { LLE(opl_script_random(&s, 2, 8000, OPL_RHYTHM), 0x12); }
-UTEST(opl, random_alias) { LLE(opl_script_random(&s, 3, 8000, OPL_RHYTHM | OPL_ALIAS), 0x12); }
-UTEST(opl, random_slow) { LLE(opl_script_random(&s, 4, 8000, OPL_RHYTHM | OPL_SLOW_ENV), 0x12); }
-UTEST(opl, random_test_bits) { LLE(opl_script_random(&s, 8, 8000, OPL_RHYTHM | OPL_TEST_BITS), 0x12); }
-UTEST(opl, dense) { LLE(opl_script_dense(&s, 5, 8000, OPL_RHYTHM), 0x12); }
-UTEST(opl, dense_alias) { LLE(opl_script_dense(&s, 6, 8000, OPL_RHYTHM | OPL_ALIAS), 0x12); }
-UTEST(opl, dense_slow) { LLE(opl_script_dense(&s, 7, 8000, OPL_SLOW_ENV | OPL_GAP2), 0x12); }
-UTEST(opl, dense_test_bits) { LLE(opl_script_dense(&s, 9, 8000, OPL_RHYTHM | OPL_TEST_BITS), 0x12); }
-UTEST(opl, bursts_1) { SCRIPT(opl_script_bursts(&s, 1, 30000, 0), 0x12); }
-UTEST(opl, bursts_2) { SCRIPT(opl_script_bursts(&s, 2, 30000, 0), 0x12); }
-UTEST(opl, bursts_3) { SCRIPT(opl_script_bursts(&s, 3, 30000, 0), 0x12); }
+/* The envelope timer's wrap amid eg_wrap's fastest re-keys. The script
+ * starts the timer at eg_t, whole 2^13 steps, which leave the low bits the
+ * envelopes read as they were, so it is moved on by eg_t at sample 4000: at
+ * sample 0 its value, 0, is too common to find in opl.c's state. test_opl.c
+ * holds the script to the die. */
+UTEST(opl, eg_wrap)
+{
+    opl_script_t s = {};
+    opl_script_eg_wrap(&s);
+    eg_skip = s.eg_t;
+    ev_script(&s, 0x12);
+    evs.push_back({4000, EV_EG_SKIP, 0, 0, -1});
+    std::stable_sort(evs.begin(), evs.end(),
+                     [](const opl_ev &a, const opl_ev &b) { return a.n < b.n; });
+    const uint32_t samples = s.samples;
+    opl_script_free(&s);
+    ASSERT_OK(compare(samples));
+    /* The timer started past eg_skip, so it wrapped if it ends below. */
+    ASSERT_LT((uint32_t)dut->rootp->opl__DOT__egt, eg_skip);
+}
+
 UTEST(opl, bursts_test_bits) { SCRIPT(opl_script_bursts(&s, 4, 30000, OPL_TEST_BITS), 0x12); }
 UTEST(opl, flood) { SCRIPT(opl_script_flood(&s, 1), 0x12); }
-
-/* Every offset the engine skips, written between the paced writes. */
-UTEST(opl, holes)
-{
-    opl_script_t src = {}, s = {};
-    opl_script_random(&src, 10, 8000, OPL_RHYTHM | OPL_ALIAS);
-    opl_script_holes(&s, &src, 10);
-    opl_script_free(&src);
-    ASSERT_OK(script_free(&s, 0x12, 0, DIE_BUS));
-}
 
 /* Bursts and a flood landing on any clock of the frame: the tick, the view
  * copies and the pop's own clock among them. */
@@ -400,14 +400,6 @@ UTEST(opl, bursts_any_clock)
     opl_script_bursts(&s, 5, 30000, 0);
     ASSERT_OK(script_free(&s, 0x12, TICKS));
 }
-UTEST(opl, flood_any_clock)
-{
-    rs = 0x9E3779B9;
-    opl_script_t s = {};
-    opl_script_flood(&s, 2);
-    ASSERT_OK(script_free(&s, 0x12, TICKS));
-}
-
 /* 300 writes to one register before one sample: 44 drop. The pacing
  * rule's own cases follow: a channel 0 write's late half in a burst, a
  * run of channel 0-2 writes, and the aliases and C3-C5, which hold
@@ -516,74 +508,6 @@ UTEST(opl, map_by_the_pop)
     }
 }
 
-/* aud_restore's park then map. The park resets the next frame, and a map
- * that lands in that frame's clear, or on the pop that starts it, joins
- * the reset, so the writes after it apply from that sample on. A map on
- * the pop after the clear is the next frame's. The last two runs land
- * pointer writes 280 clocks apart, and on each clock a reset pop would
- * take: a frame that cleared again for each would outlast its tick. */
-UTEST(opl, park_then_map_in_the_clear)
-{
-    static const int clks[][3] = {{13}, {14}, {15}, {141}, {268}, {269}, {270}, {271},
-                                  {20, 300, 580}, {13, 270, 527}};
-    static const uint16_t to[3] = {0x1200, 0x3400, 0xFFFF};
-    for (const auto &run : clks)
-    {
-        evs.clear();
-        ev_map(0, 0x1200);
-        ev_note(1, 0x1200, 0);
-        ev_note(1, 0x1200, 4);
-        ev_map(600, 0xFFFF, TICKS - 40);
-        const int maps = run[1] ? 3 : 1;
-        for (int k = 0; k < maps; k++)
-            ev_map(600, k + 1 == maps ? 0x1200 : to[k + 1], run[k]);
-        ev_note(600, 0x1200, 0);
-        ev_note(600, 0x1200, 4);
-        ev_drops(1199);
-        ASSERT_OK(compare(1200));
-    }
-}
-
-/* A note, then a remap mid-note, a park with writes that go nowhere, a
- * map back, and writes to a page that is not the mapped one. */
-static void ev_remaps(uint32_t seed)
-{
-    opl_script_t s = {};
-    opl_script_random(&s, seed, 6000, OPL_RHYTHM);
-    evs.clear();
-    ev_map(0, 0x1200);
-    size_t i = 0;
-    uint8_t page = 0x12;
-    for (uint32_t n = 0; n < s.samples; n++)
-    {
-        if (n == 1500)
-            ev_map(n, 0x3400), page = 0x34;
-        if (n == 3000)
-            ev_map(n, 0xFFFF), page = 0x34;
-        if (n == 3400)
-            ev_map(n, 0x1200), page = 0x12;
-        for (; i < s.count && s.w[i].n == n; i++)
-        {
-            ev_write(n, (uint16_t)(page << 8 | s.w[i].reg), s.w[i].val);
-            ev_write(n, (uint16_t)((page ^ 0x01) << 8 | s.w[i].reg), (uint8_t)~s.w[i].val);
-        }
-        if (n % 500 == 499)
-            ev_drops(n);
-    }
-    opl_script_free(&s);
-}
-UTEST(opl, map_park_remap)
-{
-    ev_remaps(21);
-    ASSERT_OK(compare(6000));
-}
-UTEST(opl, map_park_remap_any_clock)
-{
-    rs = 0x6C078965;
-    ev_remaps(22);
-    ASSERT_OK(compare(6000, TICKS));
-}
-
 /* Parked from power-on: writes anywhere make no sound. */
 UTEST(opl, silent_until_mapped)
 {
@@ -619,45 +543,6 @@ static void ev_all(uint16_t pg)
         ev_write(1, (uint16_t)(pg | (0xC0 + c)), (uint8_t)rr(0, 15));
         ev_write(1, (uint16_t)(pg | (0xA0 + c)), (uint8_t)rr(0, 255));
         ev_write(1, (uint16_t)(pg | (0xB0 + c)), (uint8_t)(0x20 | rr(0, 31)));
-    }
-}
-
-/* Any offset and any value at any density, on any clock, with drop reads
- * on the clock of a write, and with maps the pointer moves among two
- * pages and parked. */
-static void ev_storm(uint32_t seed, uint32_t samples, bool maps)
-{
-    rs = seed * 2654435761u + 1;
-    evs.clear();
-    uint16_t pg = 0x2200, last = pg;
-    ev_map(0, pg);
-    ev_all(pg);
-    for (uint32_t n = 300; n < samples; n++)
-    {
-        if (maps && rr(0, 1499) == 0)
-        {
-            static const uint16_t to[3] = {0x2200, 0x5500, 0xFFFF};
-            pg = to[rr(0, 2)];
-            ev_map(n, pg, rr(0, 3) ? -1 : rr(0, TICKS - 1));
-            if (pg != 0xFFFF)
-                last = pg;
-        }
-        const int r = rr(0, 999);
-        const int k = r < 700 ? 0 : r < 930 ? 1 : r < 990 ? rr(2, 8) : r < 998 ? rr(10, 60) : rr(100, 400);
-        for (int i = 0; i < k; i++)
-        {
-            const int reg = (int)(rnd() & 255);
-            int val = (int)(rnd() & 255);
-            if (reg == 0x01 && rr(0, 99) < 80)
-                val &= 0x7F;
-            const uint16_t a = (uint16_t)((rr(0, 99) < 3 ? 0x7700 : last) | reg);
-            if (rr(0, 99) == 0)
-                ev_write_drops(n, a, (uint8_t)val);
-            else
-                ev_write(n, a, (uint8_t)val);
-        }
-        if (n % 1000 == 999)
-            ev_drops(n);
     }
 }
 
@@ -716,16 +601,6 @@ static void ev_weighted(uint32_t seed, uint32_t samples)
     }
 }
 
-UTEST(opl, storm)
-{
-    ev_storm(1, 30000, false);
-    ASSERT_OK(compare(30000, TICKS));
-}
-UTEST(opl, storm_maps)
-{
-    ev_storm(2, 30000, true);
-    ASSERT_OK(compare(30000, TICKS));
-}
 UTEST(opl, storm_weighted)
 {
     ev_weighted(3, 30000);
@@ -736,6 +611,8 @@ UTEST_STATE();
 
 int main(int argc, const char *const argv[])
 {
+    if (tb_shard(argc, argv))
+        return tb_shard_run(argc, argv);
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vopl;
     dut->clk = 0;

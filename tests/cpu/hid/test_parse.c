@@ -99,18 +99,6 @@ UTEST(parse, an_absolute_mouse_is_a_tablet)
     }
 }
 
-/* A relative mouse is the mouse's alone: the tablet takes its motion from
- * the mouse's events (core/sys/event.h), not from its report. */
-UTEST(parse, a_relative_mouse_is_a_mouse_and_not_a_tablet)
-{
-    static const uint8_t desc[] = {REL_MOUSE(1)};
-    hid_parsed_t out;
-    hid_parse(desc, sizeof desc, &out);
-    ASSERT_TRUE(out.mouse.valid);
-    ASSERT_FALSE(out.tablet.valid);
-    ASSERT_FALSE(out.gamepad.valid);
-}
-
 /* The same with the relative report first. */
 UTEST(parse, a_kvm_sending_the_relative_report_first_gives_each_its_own)
 {

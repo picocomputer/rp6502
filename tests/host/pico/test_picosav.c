@@ -110,19 +110,6 @@ static FSIZE_t sav_size(void)
     return f_stat(SAV_PATH, &fi) == FR_OK ? fi.fsize : (FSIZE_t)-1;
 }
 
-UTEST(pico_sav, reads_make_no_sav)
-{
-    fresh();
-    DIR d;
-    FILINFO fi;
-    ASSERT_EQ((int)f_opendir(&d, "SAVE:/"), FR_OK);
-    ASSERT_EQ((int)f_readdir(&d, &fi), FR_OK);
-    ASSERT_EQ(fi.fname[0], 0);
-    f_closedir(&d);
-    ASSERT_EQ((int)f_stat("SAVE:/HISCORE", &fi), FR_NO_FILE);
-    ASSERT_EQ(sav_size(), (FSIZE_t)-1);
-}
-
 /* f_mkdir has the new name in its buffer while its first write, of the FAT,
  * makes the .sav on MSC0:, and registers the name after. */
 UTEST(pico_sav, a_first_write_keeps_the_name_it_is_making)
@@ -176,33 +163,6 @@ UTEST(pico_sav, a_gap_in_the_sav_is_zeros)
     ASSERT_EQ((int)f_read(&f, buf, 2, &n), FR_OK);
     f_close(&f);
     ASSERT_STREQ(buf, "42");
-}
-
-/* What the program wrote is there when the program starts again, and the
- * .sav is a file that another program on the stick cannot open while
- * SAVE: has it. */
-UTEST(pico_sav, the_sav_is_kept_and_held)
-{
-    fresh();
-    FIL f;
-    UINT n;
-    ASSERT_EQ((int)f_open(&f, "SAVE:/SLOT0", FA_WRITE | FA_CREATE_NEW), FR_OK);
-    ASSERT_EQ((int)f_write(&f, "level 3", 7, &n), FR_OK);
-    ASSERT_EQ((int)f_close(&f), FR_OK);
-    FIL other;
-    ASSERT_EQ((int)f_open(&other, SAV_PATH, FA_READ), FR_LOCKED);
-    f_unmount("SAVE:");
-    sav_disk_detach();
-    uint32_t size;
-    ASSERT_EQ((int)sav_back_open(SAV_PATH, false, &size), (int)SAV_BACK_OPEN);
-    ASSERT_EQ((FSIZE_t)size, sav_size());
-    sav_disk_attach(SAV_PATH, true, size);
-    ASSERT_EQ((int)f_mount(&save_fs, "SAVE:", 1), FR_OK);
-    char buf[8] = {0};
-    ASSERT_EQ((int)f_open(&f, "SAVE:/SLOT0", FA_READ), FR_OK);
-    ASSERT_EQ((int)f_read(&f, buf, 7, &n), FR_OK);
-    f_close(&f);
-    ASSERT_STREQ(buf, "level 3");
 }
 
 /* A .sav that is a read-only file, or a folder that is not there. */

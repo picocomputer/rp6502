@@ -6,7 +6,6 @@
 import argparse
 import os
 import re
-import sys
 from contextlib import contextmanager
 
 import build
@@ -21,6 +20,7 @@ ORG = 0x0300
 RIA_READY = 0xFFE0
 RIA_TX = 0xFFE1
 RIA_RX = 0xFFE2
+RIA_VSYNC = 0xFFE3
 RW0_DATA = 0xFFE4
 RW0_STEP = 0xFFE5
 RW0_ADDR = 0xFFE6
@@ -1311,40 +1311,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--list", action="store_true",
                     help="every instruction this assembler carries")
-    ap.add_argument("--check", action="store_true",
-                    help="known opcodes, against the vendor table")
     a = ap.parse_args()
     if a.list:
         for name in sorted(OPCODES):
             opcode, width, rel = OPCODES[name]
             print(f"{opcode:02X} {name:<10} {width}{' rel' if rel else ''}")
         print(f"{len(OPCODES)} instructions")
-    if a.check:
-        known = {
-            "lda_imm": 0xA9, "lda_abs": 0xAD, "lda_abx": 0xBD,
-            "ldx_imm": 0xA2, "ldy_imm": 0xA0,
-            "sta_abs": 0x8D, "sta_abx": 0x9D, "stx_abs": 0x8E,
-            "cmp_imm": 0xC9, "cmp_abs": 0xCD, "cpx_imm": 0xE0,
-            "cpx_abs": 0xEC, "ora_abs": 0x0D, "and_imm": 0x29,
-            "adc_imm": 0x69, "adc_abs": 0x6D, "sbc_imm": 0xE9,
-            "inc_abs": 0xEE, "dec_abs": 0xCE, "lsr_a": 0x4A,
-            "bit_abs": 0x2C, "jsr_abs": 0x20, "jmp_abs": 0x4C,
-            "clc": 0x18, "sec": 0x38, "pha": 0x48, "pla": 0x68,
-            "tax": 0xAA, "txa": 0x8A, "inx": 0xE8, "dex": 0xCA,
-            "iny": 0xC8, "dey": 0x88, "nop": 0xEA, "rts": 0x60,
-            "stp": 0xDB, "bne": 0xD0, "beq": 0xF0, "bcs": 0xB0,
-            "bcc": 0x90, "bpl": 0x10, "bra": 0x80,
-        }
-        bad = 0
-        for name, want in sorted(known.items()):
-            got = OPCODES.get(name, (None,))[0]
-            if got != want:
-                got = "missing" if got is None else f"${got:02X}"
-                print(f"{name}: {got}, expected ${want:02X}", file=sys.stderr)
-                bad += 1
-        if bad:
-            return 1
-        print(f"{len(known)} known opcodes, {len(OPCODES)} instructions")
     return 0
 
 

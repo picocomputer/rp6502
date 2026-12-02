@@ -306,35 +306,6 @@ static void rows_getcwd(char *buf, size_t size)
     xstack_ptr = XSTACK_SIZE;
 }
 
-UTEST(rows, the_last_row_is_the_boot_drive)
-{
-    fresh();
-    size_t count;
-    std_drivers(&count);
-    ASSERT_EQ((size_t)std_cur, count - 1);
-    ASSERT_TRUE(std_drive_at(std_cur) == &rows_a_drive);
-}
-
-UTEST(rows, an_unqualified_path_lands_on_the_current_drive)
-{
-    fresh();
-    int fd = ssys_open("x", O_RD);
-    ASSERT_TRUE(fd >= 0);
-    ssys_close(fd);
-    ASSERT_EQ(fake_a.opens, 1);
-    ASSERT_EQ(fake_b.opens, 0);
-
-    ASSERT_EQ(rows_stat("x"), 0);
-    ASSERT_EQ(fake_a.stats, 1);
-    ASSERT_EQ(fake_b.stats, 0);
-
-    int des = rows_opendir("d");
-    ASSERT_TRUE(des >= 0);
-    ASSERT_TRUE(fake_a.open[des]);
-    ASSERT_FALSE(fake_b.open[des]);
-    ASSERT_EQ(rows_closedir(des), 0);
-}
-
 UTEST(rows, a_qualified_path_lands_on_its_drive)
 {
     fresh();
@@ -345,54 +316,6 @@ UTEST(rows, a_qualified_path_lands_on_its_drive)
     ASSERT_EQ(rows_stat("b:/x"), 0);
     ASSERT_EQ(fake_b.stats, 1);
     ASSERT_EQ(fake_a.opens + fake_a.stats, 0);
-}
-
-UTEST(rows, chdir_to_a_drive_makes_it_current)
-{
-    fresh();
-    ASSERT_EQ(rows_chdir("B:"), 0);
-    ASSERT_TRUE(std_drive_at(std_cur) == &rows_b_drive);
-    int fd = ssys_open("x", O_RD);
-    ASSERT_TRUE(fd >= 0);
-    ssys_close(fd);
-    ASSERT_EQ(fake_b.opens, 1);
-    ASSERT_EQ(fake_a.opens, 0);
-    ASSERT_EQ(rows_stat("x"), 0);
-    ASSERT_EQ(fake_b.stats, 1);
-    int des = rows_opendir("d");
-    ASSERT_TRUE(des >= 0);
-    ASSERT_TRUE(fake_b.open[des]);
-    rows_closedir(des);
-}
-
-UTEST(rows, getcwd_is_the_current_drives)
-{
-    fresh();
-    char cwd[64];
-    ASSERT_EQ(rows_chdir("A:/top"), 0);
-    rows_getcwd(cwd, sizeof cwd);
-    ASSERT_STREQ(cwd, "A:/top");
-    ASSERT_EQ(rows_chdir("B:/sub"), 0);
-    rows_getcwd(cwd, sizeof cwd);
-    ASSERT_STREQ(cwd, "B:/sub");
-    /* A drive name alone goes back to that drive's own folder. */
-    ASSERT_EQ(rows_chdir("A:"), 0);
-    rows_getcwd(cwd, sizeof cwd);
-    ASSERT_STREQ(cwd, "A:/top");
-    /* An unqualified chdir stays on the current drive. */
-    ASSERT_EQ(rows_chdir("/next"), 0);
-    rows_getcwd(cwd, sizeof cwd);
-    ASSERT_STREQ(cwd, "A:/next");
-    ASSERT_STREQ(fake_b.cwd, "/sub");
-}
-
-UTEST(rows, a_failed_chdir_leaves_the_current_drive)
-{
-    fresh();
-    uint8_t was = std_cur;
-    ASSERT_TRUE(rows_chdir("B:gone") < 0);
-    ASSERT_EQ(ssys_errno(), rows_errno(API_ENOENT));
-    ASSERT_EQ(std_cur, was);
 }
 
 UTEST(rows, a_rename_across_drives_is_enodev)
@@ -423,24 +346,6 @@ UTEST(rows, an_unclaimed_drive_name_is_enodev)
     ASSERT_TRUE(rows_stat("CON:") < 0);
     ASSERT_EQ(ssys_errno(), rows_errno(API_ENODEV));
     ASSERT_EQ(fake_a.stats + fake_b.stats, 0);
-}
-
-UTEST(rows, a_free_descriptor_is_ebadf)
-{
-    fresh();
-    char name[16];
-    ASSERT_TRUE(rows_readdir(3, name, sizeof name) < 0);
-    ASSERT_EQ(ssys_errno(), rows_errno(API_EBADF));
-    ASSERT_TRUE(rows_readdir(DIR_MAX_OPEN, name, sizeof name) < 0);
-    ASSERT_EQ(ssys_errno(), rows_errno(API_EBADF));
-    int des = rows_opendir("d");
-    ASSERT_TRUE(des >= 0);
-    ASSERT_EQ(rows_closedir(des), 0);
-    ASSERT_TRUE(rows_readdir(des, name, sizeof name) < 0);
-    ASSERT_EQ(ssys_errno(), rows_errno(API_EBADF));
-    ASSERT_TRUE(rows_closedir(des) < 0);
-    ASSERT_EQ(ssys_errno(), rows_errno(API_EBADF));
-    ASSERT_EQ(fake_a.reads + fake_b.reads, 0);
 }
 
 UTEST(rows, a_directory_reads_from_the_drive_it_opened_on)

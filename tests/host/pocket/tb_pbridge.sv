@@ -11,7 +11,6 @@ module tb_pbridge (
     input logic [31:0] bridge_addr,
     input logic [31:0] bridge_wr_data,
     input logic dataslot_allcomplete,
-    input logic dataslot_update,
     input logic dataslot_requestwrite,
     input logic [15:0] dataslot_requestwrite_id,
     output logic [7:0] tb_pbridge_upd_n,
@@ -31,6 +30,8 @@ module tb_pbridge (
     input logic [31:0] cont4_key,
     input logic [31:0] cont4_joy,
     input logic [15:0] cont4_trig,
+    input logic [31:0] rtc_epoch,
+    input logic rtc_valid,
 
     input logic clk_sys,
     input logic rst_n,
@@ -51,6 +52,12 @@ module tb_pbridge (
     output logic [31:0] tb_pbridge_cont4_joy,
     output logic [15:0] tb_pbridge_cont4_trig,
     output logic tb_pbridge_ready,
+    output logic [31:0] tb_pbridge_set_tz,
+    output logic [31:0] tb_pbridge_set_tz_min,
+    output logic [31:0] tb_pbridge_set_tz_sign,
+    output logic [31:0] tb_pbridge_set_kb,
+    output logic [31:0] tb_pbridge_rtc_epoch,
+    output logic tb_pbridge_rtc_valid,
 
     input logic rd_pend,
     input logic [23:0] rd_addr,
@@ -66,10 +73,6 @@ module tb_pbridge (
 );
 
     logic dt_busy;
-    logic [31:0] set_tz, rtc_epoch_s;
-    logic [31:0] set_tz_min, set_tz_sign;
-    logic [31:0] set_kb;
-    logic rtc_valid_s;
     logic [3:0][31:0] cont_key_s, cont_joy_s;
     logic [3:0][15:0] cont_trig_s;
     always_comb begin
@@ -91,7 +94,6 @@ module tb_pbridge (
         .bridge_addr(bridge_addr),
         .bridge_wr_data(bridge_wr_data),
         .dataslot_allcomplete(dataslot_allcomplete),
-        .dataslot_update(dataslot_update),
         .dataslot_requestwrite(dataslot_requestwrite),
         .dataslot_requestwrite_id(dataslot_requestwrite_id),
         .pocket_bridge_upd_n(tb_pbridge_upd_n),
@@ -116,14 +118,14 @@ module tb_pbridge (
         .pocket_bridge_cont_key(cont_key_s),
         .pocket_bridge_cont_joy(cont_joy_s),
         .pocket_bridge_cont_trig(cont_trig_s),
-        .pocket_bridge_set_tz(set_tz),
-        .pocket_bridge_set_tz_min(set_tz_min),
-        .pocket_bridge_set_tz_sign(set_tz_sign),
-        .pocket_bridge_set_kb(set_kb),
-        .rtc_epoch(32'd0),
-        .rtc_valid(1'b0),
-        .pocket_bridge_rtc_epoch(rtc_epoch_s),
-        .pocket_bridge_rtc_valid(rtc_valid_s)
+        .pocket_bridge_set_tz(tb_pbridge_set_tz),
+        .pocket_bridge_set_tz_min(tb_pbridge_set_tz_min),
+        .pocket_bridge_set_tz_sign(tb_pbridge_set_tz_sign),
+        .pocket_bridge_set_kb(tb_pbridge_set_kb),
+        .rtc_epoch(rtc_epoch),
+        .rtc_valid(rtc_valid),
+        .pocket_bridge_rtc_epoch(tb_pbridge_rtc_epoch),
+        .pocket_bridge_rtc_valid(tb_pbridge_rtc_valid)
     );
 
     logic cke;
@@ -187,9 +189,7 @@ module tb_pbridge (
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_tb_pbridge;
     always_comb unused_tb_pbridge = ^{refreshes, sref_clocks,
-                                      dt_busy, set_tz, set_tz_min,
-                                      set_tz_sign, set_kb,
-                                      rtc_epoch_s, rtc_valid_s};
+                                      dt_busy};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

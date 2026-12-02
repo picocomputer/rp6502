@@ -88,7 +88,7 @@ module pocket_file #(
     logic resp_hit, gf_pend;
     logic wrote_q;
     logic wrote_flag /*verilator public_flat_rd*/;
-    (* preserve *) logic ret_t1, ret_t2, ret_t3;
+    logic ret_s, ret_q;
     logic win_we, reg_we;
 
     always_comb begin
@@ -110,16 +110,13 @@ module pocket_file #(
         tmo_flag = 1'b1;
         r_err = '0;
         r_result = '0;
-        ret_t1 = 1'b0;
-        ret_t2 = 1'b0;
-        ret_t3 = 1'b0;
+        ret_q = 1'b0;
         pocket_file_rdata = '0;
     end
+    sync ret_sync (.clk(clk_sys), .d(ret_t), .q(ret_s));
     always_ff @(posedge clk_sys) begin
-        ret_t1 <= ret_t;
-        ret_t2 <= ret_t1;
-        ret_t3 <= ret_t2;
-        if (ret_t2 != ret_t3) begin
+        ret_q <= ret_s;
+        if (ret_s != ret_q) begin
             busy <= 1'b0;
             r_err <= err_q;
             tmo_flag <= tmo_q;
@@ -174,17 +171,21 @@ module pocket_file #(
         && bridge_addr[31:28] == 4'h0;
 
     logic [3:0] fstate;
-    (* preserve *) logic go_t1, go_t2, go_t3;
     logic [TIMEOUT_BITS-1:0] tmo;
+
+    /* go_q follows go_s through arst_n, as the synchronizer does, so a
+     * release makes no edge of its own. */
+    logic go_s, go_q;
+    sync go_sync (.clk(clk_74a), .d(go_t), .q(go_s));
+    initial go_q = 1'b0;
+    always_ff @(posedge clk_74a)
+        go_q <= go_s;
 
     always_ff @(posedge clk_74a or negedge arst_n) begin
         if (!arst_n) begin
             fstate <= F_IDLE;
             gf_pend <= 1'b0;
             wrote_q <= 1'b0;
-            go_t1 <= 1'b0;
-            go_t2 <= 1'b0;
-            go_t3 <= 1'b0;
             ret_t <= 1'b0;
             tmo_q <= 1'b0;
             err_q <= '0;
@@ -197,14 +198,11 @@ module pocket_file #(
             pocket_file_dt_req <= 1'b0;
             pocket_file_dt_addr <= '0;
         end else begin
-            go_t1 <= go_t;
-            go_t2 <= go_t1;
-            go_t3 <= go_t2;
             tmo   <= tmo + 1'b1;
+            /* gf_pend clears on the clock that flips ret_t, so wrote_q
+             * changes no later than that clock, as err_q and the rest. */
             if (resp_hit)
                 wrote_q <= 1'b1;
-            if (fstate == F_IDLE)
-                gf_pend <= 1'b0;
             case (fstate)
                 F_START: begin
                     wrote_q <= 1'b0;
@@ -230,6 +228,7 @@ module pocket_file #(
                     else if (&tmo) begin
                         tmo_q  <= 1'b1;
                         ret_t  <= !ret_t;
+                        gf_pend <= 1'b0;
                         fstate <= F_IDLE;
                     end
                 end
@@ -237,10 +236,12 @@ module pocket_file #(
                 if (target_dataslot_done) begin
                     err_q  <= target_dataslot_err;
                     ret_t  <= !ret_t;
+                    gf_pend <= 1'b0;
                     fstate <= F_IDLE;
                 end else if (&tmo) begin
                     tmo_q  <= 1'b1;
                     ret_t  <= !ret_t;
+                    gf_pend <= 1'b0;
                     fstate <= F_IDLE;
                 end
                 F_DT0:
@@ -265,7 +266,7 @@ module pocket_file #(
                     fstate <= F_IDLE;
                 end
                 default:
-                if (go_t2 != go_t3) begin
+                if (go_s != go_q) begin
                     err_q  <= '0;
                     tmo_q  <= 1'b0;
                     tmo    <= '0;

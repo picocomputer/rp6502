@@ -7,6 +7,8 @@
 #ifndef _TESTS_BENCH_MUT_H_
 #define _TESTS_BENCH_MUT_H_
 
+#include "tb_shard.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -45,6 +47,10 @@ extern "C"
     void mut_pointer(int x, int y, uint8_t buttons, int w, int h);
     void mut_pointer_gone(void);
 
+    /* The scanline the vsync pulse comes on, in lines of timing, as the
+     * machine has it for the program running. */
+    int mut_vsync_line(void);
+
     typedef enum
     {
         MUT_BUDGET_NONE,
@@ -62,6 +68,8 @@ extern "C"
     UTEST_STATE();                                   \
     int main(int argc, const char *const argv[])     \
     {                                                \
+        if (tb_shard(argc, argv))                    \
+            return tb_shard_run(argc, argv);         \
         mut_init(argc, argv);                        \
         int rc = utest_main(argc, argv);             \
         mut_free();                                  \

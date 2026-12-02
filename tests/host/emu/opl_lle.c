@@ -25,10 +25,8 @@ void FMOPL2_Clock(fmopl2_t *chip);
 #define LLE_RELEASE 15
 
 /* A one-clock WR pulse in the first master clock of cycle C raises the die's
- * internal write strobe from cycle C + 2. The address pulse goes 5 cycles
- * before the data pulse. */
+ * internal write strobe from cycle C + 2. */
 #define LLE_SYNC 2
-#define LLE_ADDR_LEAD 5
 
 /* The word latched at SH fall k after the release is sample k - LLE_LAG. */
 #define LLE_LAG 1
@@ -37,7 +35,16 @@ static fmopl2_t lle;
 static int lle_sy, lle_sh;
 static uint32_t lle_sr;
 static int16_t *lle_out;
-static uint32_t lle_falls, lle_samples;
+static uint32_t lle_falls, lle_samples, lle_eg_t;
+
+/* The envelope timer is an 18-bit shift register, one bit a cycle, LSB
+ * first; when SH falls its bit 0 is at bit 4. Its masked copy holds the bits
+ * up to the lowest set one. */
+static int lle_eg_rotated(uint32_t t)
+{
+    t &= 0x3FFFF;
+    return (int)((t << 4 | t >> 14) & 0x3FFFF);
+}
 
 static void lle_half(int level)
 {
@@ -50,6 +57,11 @@ static void lle_half(int level)
     if (!lle.o_sh && lle_sh)
     {
         uint32_t k = lle_falls++;
+        if (lle_out && k == 0)
+        {
+            lle.eg_timer[0] = lle.eg_timer[1] = lle_eg_rotated(lle_eg_t);
+            lle.eg_timer_masked[0] = lle.eg_timer_masked[1] = lle_eg_rotated(lle_eg_t & (0u - lle_eg_t));
+        }
         if (lle_out && k >= LLE_LAG && k - LLE_LAG < lle_samples)
         {
             int m = (int)(lle_sr & 0x3FF) - 512;
@@ -78,34 +90,6 @@ static void lle_pulse(int a0, uint8_t data)
     lle.input.wr = 1;
 }
 
-static bool lle_global(uint8_t reg)
-{
-    return reg < 0x20 || reg == 0xBD;
-}
-
-/* The cycle of write1, relative to sample n's cycle 0, that makes the die
- * take the write as the engine applies it before sample n: operator
- * registers at the latch of sample n - 2, channel registers in sample n - 1,
- * globals at cycle 0 of sample n. */
-static int lle_phase(uint8_t reg)
-{
-    if (lle_global(reg))
-        return 0;
-    if (reg >= 0xA0 && reg < 0xD0)
-        return -10;
-    return -19;
-}
-
-static int64_t lle_write1(const opl_write_t *w)
-{
-    return (int64_t)w->n * 18 + lle_phase(w->reg);
-}
-
-bool lle_takes(const opl_write_t *prev, const opl_write_t *w)
-{
-    return lle_write1(w) - LLE_ADDR_LEAD >= lle_write1(prev) + (lle_global(prev->reg) ? 4 : 19);
-}
-
 const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *out)
 {
     static char why[96];
@@ -114,7 +98,7 @@ const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *o
 
     /* Nothing goes on the bus before the release. */
     for (size_t i = 0; i < count; i++)
-        if (!(i ? lle_takes(&w[i - 1], &w[i]) : lle_write1(&w[i]) - LLE_ADDR_LEAD >= LLE_SYNC))
+        if (!(i ? opl_bus_takes(&w[i - 1], &w[i]) : opl_bus_write1(&w[i]) - OPL_BUS_ADDR_LEAD >= LLE_SYNC))
         {
             snprintf(why, sizeof why, "write %zu (%02X=%02X at sample %u) is too soon for the bus",
                      i, w[i].reg, w[i].val, (unsigned)w[i].n);
@@ -140,6 +124,7 @@ const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *o
 
     lle_out = out;
     lle_samples = schedule->samples;
+    lle_eg_t = schedule->eg_t;
     lle_falls = 0;
     size_t i = 0;
     bool data = false;
@@ -147,7 +132,7 @@ const char *lle_run(const opl_script_t *schedule, unsigned ic_frames, int16_t *o
     {
         if (i < count)
         {
-            int64_t at = (lle_write1(&w[i]) - LLE_SYNC - (data ? 0 : LLE_ADDR_LEAD)) * LLE_CYCLE;
+            int64_t at = (opl_bus_write1(&w[i]) - LLE_SYNC - (data ? 0 : OPL_BUS_ADDR_LEAD)) * LLE_CYCLE;
             if (t == at)
             {
                 lle_pulse(data, data ? w[i].val : w[i].reg);

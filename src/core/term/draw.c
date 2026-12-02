@@ -116,7 +116,7 @@ static void draw_follow_palette(void)
     vterm_palette_changed = false;
 #ifdef RP6502_VGA_FABRIC
     for (unsigned i = 0; i < VTERM_PALETTE / 2; i++)
-        mode0_palette[i] = vterm_palette[2 * i] | (uint32_t)vterm_palette[2 * i + 1] << 16;
+        mode0_palette[i] = mode0_palette_word(vterm_palette, i);
 #else
     for (unsigned i = 0; i < VTERM_PALETTE; i++)
         mode0_faint_palette[i] = mode0_faint(vterm_palette[i]);

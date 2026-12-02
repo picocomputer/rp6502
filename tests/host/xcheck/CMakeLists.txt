@@ -8,8 +8,7 @@ foreach(_kind text mode0)
     add_executable(${_target} xcheck.c
         ${RP6502_SRC}/core/term/term.c ${RP6502_SRC}/core/term/grid.c
         ${RP6502_SRC}/core/term/screen.c ${RP6502_SRC}/core/term/vterm.c
-        ${RP6502_SRC}/core/term/color.c ${RP6502_SRC}/core/term/cell_${_kind}.c
-        ${RP6502_SRC}/core/sys/crc32.c ${RP6502_BENCH}/tb_version.c)
+        ${RP6502_SRC}/core/term/color.c ${RP6502_SRC}/core/term/cell_${_kind}.c)
     if(COMMAND rp6502_msvc_dialect)
         rp6502_msvc_dialect(${_target})
     endif()
@@ -21,6 +20,7 @@ foreach(_kind text mode0)
         target_compile_definitions(${_target} PRIVATE TERM_JOB_ROWS=11)
     endif()
     rp6502_log_definitions(${_target} PRIVATE)
+    target_link_libraries(${_target} PRIVATE rp6502_bench rp6502_bench_host)
 endforeach()
 
 # xcheck_test(<name> <arg>...): xcheck.py runs both builds with the args.
@@ -36,6 +36,4 @@ endfunction()
 # shifts, the inserts and deletes, the rectangles, the guards and the
 # selective erases, REP, the alternate screen, smooth scroll, line sizes
 # and changes of height.
-foreach(_seed 1 2 3 4)
-    xcheck_test(fuzz_${_seed} fuzz ${_seed} 50000)
-endforeach()
+xcheck_test(fuzz fuzz 1 200000)

@@ -2,15 +2,25 @@
  * Copyright (c) 2026 Rumbledethumps
  *
  * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * The VGA on the machine, firmware and fabric together: the sprite overrun
+ * pins, the terminal's word latch and blink, and the font store. The
+ * machine boots once and each case loads its ROM into its own fork
+ * (tb_fork.h).
  */
 
 #include "Vwiring.h"
 #include "Vwiring___024root.h"
 
+extern "C"
+{
+#include "core/sys/sys.h"
+#include "core/term/font.h"
+}
 #include "host/host.h"
+#include "tb_fork.h"
 #include "tb_machine.h"
 #include "tb_rom.h"
-#include "utest.h"
 
 #include <cstring>
 #include <string>
@@ -18,45 +28,11 @@
 
 static Vwiring *dut;
 
-static uint32_t fb[640 * 480];
-
-static bool boot(const char *name, size_t px)
+/* A ROM of the corpus. */
+static bool corpus_load(const char *name, std::vector<uint8_t> &rom)
 {
-    std::vector<uint8_t> rom;
     std::string path = std::string(ROMS_DIR "/") + name + ".rp6502";
-    if (!tb_rom_read(path.c_str(), rom) || !tb_boot(dut, rom))
-        return false;
-    static uint32_t once[640 * 480];
-    tb_capture(dut, rom, once, px);
-    tb_capture(dut, rom, fb, px);
-    return memcmp(once, fb, px * sizeof(uint32_t)) == 0;
-}
-
-UTEST(vidregs, console_return_restores_vsync_line)
-{
-    ASSERT_TRUE(boot("mode0_return", 640 * 480));
-    ASSERT_EQ(dut->rootp->wiring__DOT__prog__DOT__vsync_shadow, 480);
-}
-
-/* The highest scanline end in prog_bands' programs is 224 on its 320x240
- * canvas, so the vsync line is 224 rows rather than the canvas height of 240.
- * The register counts lines of timing, and a 320 wide canvas spans two of
- * them per row of graphics, so that is 448. */
-UTEST(vidregs, a_short_program_moves_the_vsync_line)
-{
-    ASSERT_TRUE(boot("prog_bands", 320 * 240));
-    ASSERT_EQ(dut->rootp->wiring__DOT__prog__DOT__vsync_shadow, 448);
-}
-
-/* The whole-canvas bitmaps program every row of a 16:10 canvas, so the vsync
- * line is the canvas's height, and in lines of timing that is 400 on both:
- * 640x400 spans one line a row and 320x200 two. */
-UTEST(vidregs, a_16_10_canvas_puts_the_vsync_line_at_400)
-{
-    ASSERT_TRUE(boot("mode3_full200", 320 * 200));
-    ASSERT_EQ(dut->rootp->wiring__DOT__prog__DOT__vsync_shadow, 400);
-    ASSERT_TRUE(boot("mode3_full400", 640 * 400));
-    ASSERT_EQ(dut->rootp->wiring__DOT__prog__DOT__vsync_shadow, 400);
+    return tb_rom_read(path.c_str(), rom) && tb_load(dut, rom);
 }
 
 /* The sprite stage stops drawing a line whose sprites are not finished when
@@ -65,10 +41,13 @@ UTEST(vidregs, a_16_10_canvas_puts_the_vsync_line_at_400)
  * clock claims on sprite_pair and mode5c_pair say, in the mode suites. */
 UTEST(vidregs, sprite_overrun_cuts_the_row)
 {
-    ASSERT_TRUE(boot("sprite_overrun", 320 * 240));
+    std::vector<uint8_t> rom;
+    ASSERT_TRUE(corpus_load("sprite_overrun", rom));
+    static uint32_t fb[320 * 240];
+    tb_capture(dut, rom, fb, 320 * 240);
     /* What was painted before the row ran out: a 320 wide row has two lines
      * of timing, so the cut lands a line later than it would on one. */
-    ASSERT_EQ(host_crc32(0, fb, 320 * 240 * sizeof(uint32_t)), 0xD1033AE3u);
+    ASSERT_EQ(host_crc32(0, fb, sizeof fb), 0xD1033AE3u);
 }
 
 /* A hundred doubled and flipped custom sprites on one row, past what its two
@@ -76,8 +55,11 @@ UTEST(vidregs, sprite_overrun_cuts_the_row)
  * picture alone. */
 UTEST(vidregs, custom_sprite_overrun_cuts_the_row)
 {
-    ASSERT_TRUE(boot("mode5c_overrun", 320 * 240));
-    ASSERT_EQ(host_crc32(0, fb, 320 * 240 * sizeof(uint32_t)), 0xDF872245u);
+    std::vector<uint8_t> rom;
+    ASSERT_TRUE(corpus_load("mode5c_overrun", rom));
+    static uint32_t fb[320 * 240];
+    tb_capture(dut, rom, fb, 320 * 240);
+    ASSERT_EQ(host_crc32(0, fb, sizeof fb), 0xDF872245u);
 }
 
 /* mode0.sv latches its words at the start of the line it draws the
@@ -89,14 +71,13 @@ UTEST(vidregs, custom_sprite_overrun_cuts_the_row)
 UTEST(vidregs, a_320_wide_terminal_takes_new_words_from_its_first_line)
 {
     std::vector<uint8_t> rom;
-    ASSERT_TRUE(tb_rom_read(ROMS_DIR "/mode0_win240.rp6502", rom));
-    ASSERT_TRUE(tb_boot(dut, rom));
+    ASSERT_TRUE(corpus_load("mode0_win240", rom));
     const size_t px = 320 * 240;
     static uint32_t before[320 * 240], first[320 * 240], settled[320 * 240];
     tb_capture(dut, rom, before, px);
 
     auto ck = [&] {
-        dut->rootp->wiring__DOT__mode0__DOT__screen_shadow = 4;
+        dut->rootp->wiring__DOT__vga__DOT__mode0__DOT__screen_shadow = 4;
         tb_platform_clock(dut, rom, nullptr);
     };
     while (dut->wiring_scanline != 100)
@@ -111,7 +92,7 @@ UTEST(vidregs, a_320_wide_terminal_takes_new_words_from_its_first_line)
         {
             ck();
             if (dut->wiring_vid_de)
-                fb[at++] = tb_rgba8(dut->wiring_vid_pixel);
+                fb[at++] = scanvideo_rgba8(dut->wiring_vid_pixel);
         }
     };
     frame(first);
@@ -120,14 +101,141 @@ UTEST(vidregs, a_320_wide_terminal_takes_new_words_from_its_first_line)
     ASSERT_EQ(memcmp(first, settled, sizeof(settled)), 0);
 }
 
-UTEST_STATE();
-
-int main(int argc, const char *const argv[])
+/* A cell of mode0's cell memory, a byte lane at a time. */
+static void term_cell_set(size_t i, uint32_t v)
 {
-    Verilated::commandArgs(argc, const_cast<char **>(argv));
-    dut = new Vwiring;
-    int rc = utest_main(argc, argv);
-    dut->final();
-    delete dut;
-    return rc;
+    auto *r = dut->rootp;
+    r->wiring__DOT__vga__DOT__mode0__DOT__cell0[i] = (uint8_t)v;
+    r->wiring__DOT__vga__DOT__mode0__DOT__cell1[i] = (uint8_t)(v >> 8);
+    r->wiring__DOT__vga__DOT__mode0__DOT__cell2[i] = (uint8_t)(v >> 16);
+    r->wiring__DOT__vga__DOT__mode0__DOT__cell3[i] = (uint8_t)(v >> 24);
 }
+
+/* Lines 400 to 415, the terminal's row 25, in blink phase blink. The
+ * phase is forced through a frame boundary first, where the row's words
+ * latch. The firmware writes its own phase to screen_shadow as it ticks,
+ * so the phase is written again before every clock rather than once. */
+static void capture_row25(const std::vector<uint8_t> &rom, int blink,
+                          uint32_t *fb)
+{
+    auto ck = [&] {
+        dut->rootp->wiring__DOT__vga__DOT__mode0__DOT__screen_shadow = (uint8_t)blink;
+        tb_platform_clock(dut, rom, nullptr);
+    };
+    while (dut->wiring_scanline != 524)
+        ck();
+    while (dut->wiring_scanline != 400)
+        ck();
+    size_t at = 0;
+    while (at < 16 * 640)
+    {
+        ck();
+        if (dut->wiring_vid_de)
+            fb[at++] = scanvideo_rgba8(dut->wiring_vid_pixel);
+    }
+}
+
+/* The terminal advances its blink phase every TERM_BLINK_TICK_FRAMES, which
+ * is 10 frames, and a TERM_ATTR_BLINK cell follows bit 1 of the phase, so
+ * the cell changes state every 20 frames. The case forces the blink bits of
+ * mode0's screen_shadow to the phase it checks instead of simulating those
+ * frames. */
+UTEST(blink, off_phase_blanks_the_glyph)
+{
+    std::vector<uint8_t> rom;
+    ASSERT_TRUE(corpus_load("mode0_session", rom));
+
+    /* A cell is a word of the cell memory: its glyph, and above it its
+     * attributes, where 0x0002 is TERM_ATTR_BLINK. Its colors are the
+     * erased screen's. */
+    auto *r = dut->rootp;
+    /* A row's latest word is in the slot it was written to since the last
+     * latch, else in the slot the render reads. Its first cell is in bits
+     * 12:0. */
+    auto row_word = [r](int i) {
+        uint32_t slot = ((r->wiring__DOT__vga__DOT__mode0__DOT__row_front
+                          ^ r->wiring__DOT__vga__DOT__mode0__DOT__row_pend) >> i) & 1;
+        return (uint32_t)r->wiring__DOT__vga__DOT__mode0__DOT__row_mem[2 * i + slot]
+               & 0x1FFFu;
+    };
+    term_cell_set(row_word(25), (0x0002u << 16) | 'B');
+
+    static uint32_t on[16 * 640], off[16 * 640];
+    capture_row25(rom, 0, on);
+    capture_row25(rom, 2, off);
+
+    bool changed = false;
+    for (int y = 0; y < 16 && !changed; y++)
+        for (int x = 0; x < 8; x++)
+            if (on[y * 640 + x] != off[y * 640 + x])
+            {
+                changed = true;
+                break;
+            }
+    ASSERT_TRUE(changed);
+}
+
+template <typename Face>
+static uint8_t face_byte(Face &face, size_t at)
+{
+    return (uint8_t)(face[at / 4] >> (8 * (at % 4)));
+}
+
+static uint16_t reported(const std::string &out, size_t at)
+{
+    return (uint16_t)((uint8_t)out[at] | ((uint8_t)out[at + 1] << 8));
+}
+
+/* The font store holds what font.c makes for code page cp. */
+static void store_holds(int *utest_result, uint16_t cp)
+{
+    font_init();
+    font_set_code_page(cp);
+    auto *r = dut->rootp;
+    for (size_t i = 0; i < sizeof(font16); i++)
+        ASSERT_EQ(face_byte(r->wiring__DOT__vga__DOT__font__DOT__f16, i), font16[i]);
+    for (size_t i = 0; i < sizeof(font8); i++)
+        ASSERT_EQ(face_byte(r->wiring__DOT__vga__DOT__font__DOT__f8, i), font8[i]);
+}
+
+/* A ROM of codepage.py, loaded, and what it printed. */
+static bool code_pages(const char *rom_path, std::string *out)
+{
+    std::vector<uint8_t> rom;
+    return tb_rom_read(rom_path, rom) && tb_load(dut, rom, out);
+}
+
+/* The boot image is code page 437, and the attribute reads it back. */
+UTEST(fontstore, boot_image_matches_font_init)
+{
+    std::string out;
+    ASSERT_TRUE(code_pages(CODEPAGE_BOOT_ROM, &out));
+    ASSERT_EQ(out.size(), (size_t)2);
+    ASSERT_EQ(reported(out, 0), (uint16_t)437);
+    store_holds(utest_result, 437);
+}
+
+/* Code page 866, set with the call and again through the attribute, stays
+ * in force through the call for 999 and the attribute's set of 1252,
+ * pages the fonts do not have. */
+UTEST(fontstore, a_code_page_set_stays_through_unknown_ones)
+{
+    std::string out;
+    ASSERT_TRUE(code_pages(CODEPAGE_KEPT_ROM, &out));
+    ASSERT_EQ(out.size(), (size_t)10);
+    ASSERT_EQ(reported(out, 0), (uint16_t)866);
+    ASSERT_EQ(reported(out, 2), (uint16_t)866);
+    ASSERT_EQ(reported(out, 4), (uint16_t)0);
+    ASSERT_EQ(reported(out, 6), (uint16_t)0xFFFF);
+    ASSERT_EQ(reported(out, 8), (uint16_t)866);
+    store_holds(utest_result, 866);
+}
+
+static bool boot()
+{
+    sys_init();
+    dut = new Vwiring;
+    return tb_boot_idle(dut);
+}
+
+TB_FORK_MAIN(boot)

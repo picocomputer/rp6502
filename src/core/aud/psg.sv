@@ -178,7 +178,6 @@ module psg
      *
      * Initialized rather than reset: the walk reads these on the first
      * sample, before any program has written them. */
-    (* ramstyle = "M10K" *)
     logic [7:0] cfg[128] /*verilator public_flat_rd*/;
     initial
         for (int i = 0; i < 128; i++)
@@ -255,10 +254,9 @@ module psg
     always_ff @(posedge clk)
         cfg_q <= cfg[cr_a];
 
-    /* The voice words, in a block for the same reason. The bell's noise
+    /* The voice words, in memory for the same reason. The bell's noise
      * starts where bel_init starts the C bell's, because nothing clears
      * the ninth voice. */
-    (* ramstyle = "M10K" *)
     logic [31:0] vm[128] /*verilator public_flat_rd*/;
     initial begin
         for (int i = 0; i < 128; i++)
@@ -395,7 +393,6 @@ module psg
      * and + 63 + pan for the right. The zeros either side of the table are
      * the weights at pan -64, which mutes the voice. */
     localparam int ROM_PAN = 289;
-    (* ramstyle = "M10K, no_rw_check" *)
     logic [ROM_W-1:0] aud_rom[512];
     initial begin
         for (int i = 0; i < 512; i++)

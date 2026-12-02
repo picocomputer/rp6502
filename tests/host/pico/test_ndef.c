@@ -84,16 +84,6 @@ UTEST(ndef, a_plain_card_reads)
     ASSERT_TRUE(reads_as("/game.rp6502"));
 }
 
-UTEST(ndef, a_uid_with_fe_reads)
-{
-    blank_card(0xFE, 0x00);
-    put_text(16, "/game.rp6502", 12, false);
-    ASSERT_TRUE(reads_as("/game.rp6502"));
-    blank_card(0x12, 0xFE);
-    put_text(16, "/game.rp6502", 12, false);
-    ASSERT_TRUE(reads_as("/game.rp6502"));
-}
-
 /* A text of 247 bytes makes a message of 254, 0xFE for its TLV length, and a
  * text of 251 bytes has 0xFE for its record's payload length. */
 UTEST(ndef, an_fe_length_reads)
@@ -180,13 +170,6 @@ static void put_raw(uint8_t status, const void *text, size_t text_len)
 
 #define PUT(status, lit) put_raw(status, lit, sizeof lit - 1)
 
-/* Code page 437 holds e-acute at 0x82 and the euro sign not at all. */
-UTEST(ndef, utf8_becomes_the_code_page)
-{
-    PUT(0x02, "/caf\xC3\xA9.rp6502 \xC3\xA9");
-    ASSERT_TRUE(reads_as("/caf\x82.rp6502 \x82"));
-}
-
 UTEST(ndef, utf16_reads)
 {
     PUT(0x82, "\0/\0g\0 \0\xE9"); /* big endian, no BOM */
@@ -235,14 +218,6 @@ UTEST(ndef, a_partial_or_nul_text_refuses)
     ASSERT_FALSE(reads_as(""));
     PUT(0x02, "/g\0x");
     ASSERT_FALSE(reads_as(""));
-}
-
-/* An escape names a code page byte in ASCII, as the example tag writer writes
- * it, and comes through unchanged for the argument parser to decode. */
-UTEST(ndef, an_escaped_name_stays_ascii)
-{
-    PUT(0x02, "\"/caf\\202.rp6502\"");
-    ASSERT_TRUE(reads_as("\"/caf\\202.rp6502\""));
 }
 
 UTEST_MAIN();

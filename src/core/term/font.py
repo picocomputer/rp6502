@@ -158,22 +158,29 @@ HEADER = """\
 
 
 def emit_tables_h(path, font16, font8, pages, highs):
-    # font_init ends by applying code page 437, so the tables that
-    # tests/rtl/vga/test_font.cpp compares against font_init's carry the
-    # 437 image.
-    hi16, hi8 = highs[pages.index(437)]
-    f16 = list(font16)
-    f8 = list(font8)
-    for row in range(16):
-        f16[row * 256 + 128:row * 256 + 256] = hi16[row * 128:row * 128 + 128]
-    for row in range(8):
-        f8[row * 256 + 128:row * 256 + 256] = hi8[row * 128:row * 128 + 128]
+    # FONT16 and FONT8 are the tables with the code page's half blank.
+    # FONT_PAGES lists the code pages, and FONT16_HI and FONT8_HI hold each
+    # one's glyphs 128-255, read from its own arrays by name, so a test can
+    # load every page and see font.c serve that page's glyphs.
     out = [HEADER,
            "#ifndef _FONT_TABLES_H_", "#define _FONT_TABLES_H_",
            "", "#include <stdint.h>", "",
-           c_array("FONT16", f16), "",
-           c_array("FONT8", f8), "",
-           "#endif /* _FONT_TABLES_H_ */", ""]
+           c_array("FONT16", font16), "",
+           c_array("FONT8", font8), "",
+           f"#define FONT_PAGE_COUNT {len(pages)}",
+           "static const uint16_t FONT_PAGES[FONT_PAGE_COUNT] = {",
+           "    " + ", ".join(str(cp) for cp in pages) + ",", "};", ""]
+    for name, k in (("FONT16_HI", 0), ("FONT8_HI", 1)):
+        size = len(highs[0][k])
+        out.append(f"static const uint8_t {name}[FONT_PAGE_COUNT][{size}] = {{")
+        for cp, hi in zip(pages, highs):
+            out.append(f"    /* {cp} */ {{")
+            for i in range(0, size, 16):
+                out.append("        " + ", ".join(
+                    f"0x{b:02X}" for b in hi[k][i:i + 16]) + ",")
+            out.append("    },")
+        out += ["};", ""]
+    out += ["#endif /* _FONT_TABLES_H_ */", ""]
     build.write_text(path, "\n".join(out))
 
 

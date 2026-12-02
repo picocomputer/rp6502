@@ -27,6 +27,8 @@ typedef struct
     opl_write_t *w;
     size_t count, cap;
     uint32_t samples;
+    /* The envelope timer at sample 0, which a reset leaves at 0. */
+    uint32_t eg_t;
 } opl_script_t;
 
 /* Where a pushed write went: the sample it was applied before, or one of
@@ -34,6 +36,16 @@ typedef struct
 #define OPL_SKIPPED UINT32_MAX
 #define OPL_DROPPED (UINT32_MAX - 1)
 #define OPL_WAITING (UINT32_MAX - 2)
+
+/* The die's bus, which the scripts the die runs keep to: the cycle, from
+ * sample 0's cycle 0, of the write pulse that has the die take w as the
+ * engine applies it before its sample, with the address pulse
+ * OPL_BUS_ADDR_LEAD cycles before it; and whether the bus can take w after
+ * prev, whose address waits 19 cycles after an operator or channel write's
+ * strobe and 4 after a global one's. */
+#define OPL_BUS_ADDR_LEAD 5
+int64_t opl_bus_write1(const opl_write_t *w);
+bool opl_bus_takes(const opl_write_t *prev, const opl_write_t *w);
 
 void opl_script_free(opl_script_t *s);
 void opl_script_add(opl_script_t *s, uint32_t n, uint8_t reg, uint8_t val);

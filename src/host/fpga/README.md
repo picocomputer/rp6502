@@ -5,23 +5,27 @@ parts, and `src/core/rtl.cmake` lists its sources and its SDC. An FPGA
 host such as `src/host/pocket` puts a board around it. This folder holds
 what every FPGA host needs and no board decides:
 
-- `gen/`: the Quartus gates, `mem_map_gate.py`, which checks the soft
-  CPU's memory map in `sw/mmio.h` against `sw/link.ld` and the cache's
-  `mem_pkg.sv`, and `version.py`, the machine's half of the register
-  layout version. The gates fail the build on an SDC filter that matches
+- `gen/`: the Quartus gates, and `version.py`, the machine's half of the
+  register layout version and the soft CPU's memory, which it writes
+  for `sw/mmio.h` (`fpga_mem.h`), `sw/link.ld` (`fpga_mem.ld`) and the
+  cache (`mem_pkg.sv`). The gates fail the build on an SDC filter that matches
   no RTL, before a fit, and on a timing, resource, design-rule or
-  dropped-constraint problem in a fit's reports, on an assignment that
-  reaches nothing, and on a source file read from outside a project that
-  must build from its own folder. Every FPGA host is fit with Quartus
-  17.0.2 Lite, locally and in CI.
+  dropped-constraint problem in a fit's reports, on a net longer than its
+  `set_net_delay`, on a synchronizer of `src/core/sys/sync.sv`'s that the
+  timing analyzer did not find as a chain, on an assignment that reaches
+  nothing, and on a source file read from outside a project that must
+  build from its own folder. Every FPGA host is fit with Quartus 17.0.2
+  Lite, locally and in CI.
 - `quartus/sta_names.tcl`: writes the names report, between synthesis
-  and the fit: how many registers each of the machine SDC's collections
-  matches in the synthesis netlist, and how many nodes each instance
-  assignment's target does. The fitted netlist would not do, since
-  physical synthesis copies and retimes registers as each placement asks,
-  and 17.0.2 gives no other once the fitter has run.
-- `quartus/sta_paths.tcl`: writes the worst paths of every corner beside
-  the fit's reports.
+  and the fit: how many registers each collection in the SDC files the
+  host names matches in the synthesis netlist, and how many nodes each
+  instance assignment's target does. The fitted netlist would not do,
+  since physical synthesis copies and retimes registers as each placement
+  asks, and 17.0.2 gives no other once the fitter has run.
+- `quartus/sta_paths.tcl`: writes, beside the fit's reports, the worst
+  paths of every corner, the net delays `set_net_delay` bounds, the
+  synchronizer chains the timing analyzer found, and the first flops of
+  `sync.sv`'s chains.
 - `quartus.cmake`: two functions. `rp6502_quartus_tools()` finds one
   Quartus's tools, from a folder a host hints at or the PATH, and can
   insist on a version. `rp6502_quartus_gates()` compiles a host's project
@@ -126,9 +130,9 @@ example, and `src/host/mister` the smallest.
 
 ## The clocks
 
-`src/core/sys/wiring.sdc` constrains the machine but creates no clock.
-The host's PLL and SDC do that, and the machine needs three clocks from
-one PLL:
+`src/core/sys/wiring.sdc` and `sync.sdc` constrain the machine but
+create no clock. The host's PLL and SDC do that, and the machine needs
+three clocks from one PLL:
 
 - `clk_sys`, 50.4 MHz, period 19.841 ns.
 - `clk_a2`, 100.8 MHz, period 9.921 ns, with waveform {8.990 13.951}
@@ -153,7 +157,7 @@ a bitstream and its firmware share. It has three fields, which
 | bits | field | written in |
 | --- | --- | --- |
 | 31-24 | the host's id, the initial of its name | `gen/version.py` here |
-| 23-12 | `MACHINE_VERSION`: wiring's decode, soc's 0xF map, `mem_pkg.sv`, `sw/mmio.h` and `sw/link.ld` | `gen/version.py` here |
+| 23-12 | `MACHINE_VERSION`: wiring's decode, soc's 0xF map, the soft CPU's memory and `sw/mmio.h` | `gen/version.py` here |
 | 11-0 | the host's own: its host window, its bridge registers and its staging layout | the host's `gen/version.py` |
 
 The host's `gen/version.py` composes the value and makes a package for

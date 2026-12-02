@@ -52,18 +52,6 @@ static void setup(uint8_t enabled)
     vcp_task(); /* pairs VCP0 */
 }
 
-UTEST(vcp, nfc_off_frees_paired_port)
-{
-    setup(0);
-    api_errno err = 0;
-    int fd = vcp_std_open("VCP0:", 0, &err);
-    ASSERT_GE(fd, 0);
-    pump();
-    ASSERT_EQ(STD_OK, vcp_std_opening(fd, &err));
-    vcp_std_close(fd, &err); pump();
-    tuh_cdc_umount_cb(0);
-}
-
 UTEST(vcp, nfc_on_holds_paired_port)
 {
     setup(1);

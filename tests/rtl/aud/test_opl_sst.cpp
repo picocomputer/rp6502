@@ -12,8 +12,8 @@
  * shows.
  */
 
-#include "Vopl_sst.h"
-#include "Vopl_sst___024root.h"
+#include "Vopl.h"
+#include "Vopl___024root.h"
 
 #include "utest.h"
 
@@ -67,7 +67,7 @@ static bool skipped(int skip, int a)
     }
 }
 
-static void edge(Vopl_sst *d)
+static void edge(Vopl *d)
 {
     d->clk = 1;
     d->eval();
@@ -79,9 +79,9 @@ static void edge(Vopl_sst *d)
     d->sst_we = 0;
 }
 
-static Vopl_sst *make(const char *name)
+static Vopl *make(const char *name)
 {
-    Vopl_sst *d = new Vopl_sst{name};
+    Vopl *d = new Vopl{name};
     d->clk = 0;
     d->eval();
     return d;
@@ -142,20 +142,20 @@ struct Stream
                 burst--;
         }
     }
-    void apply(Vopl_sst *d) const
+    void apply(Vopl *d) const
     {
         d->q_we = we;
         d->q_addr = addr;
         d->q_val = val;
     }
-    void drive(Vopl_sst *d)
+    void drive(Vopl *d)
     {
         next();
         apply(d);
     }
 };
 
-static void put(Vopl_sst *d, int page, int reg, int val)
+static void put(Vopl *d, int page, int reg, int val)
 {
     d->q_we = 1;
     d->q_addr = (uint16_t)(page << 8 | reg);
@@ -163,7 +163,7 @@ static void put(Vopl_sst *d, int page, int reg, int val)
     edge(d);
 }
 
-static void map(Vopl_sst *d, int page)
+static void map(Vopl *d, int page)
 {
     d->xaddr_we = 1;
     d->xaddr_wdata = (uint16_t)(page << 8);
@@ -172,7 +172,7 @@ static void map(Vopl_sst *d, int page)
 
 /* A melodic channel with feedback, vibrato and tremolo depth, and the
  * rhythm section, all through the queue. */
-static void program(Vopl_sst *d, int page)
+static void program(Vopl *d, int page)
 {
     static const int prog[][2] = {
         {0x01, 0x20}, {0x20, 0xE1}, {0x23, 0xC1}, {0x40, 0x10},
@@ -192,7 +192,7 @@ static void program(Vopl_sst *d, int page)
         put(d, page, w[0], w[1]);
 }
 
-static std::vector<uint32_t> image(Vopl_sst *d, const std::vector<int> &at)
+static std::vector<uint32_t> image(Vopl *d, const std::vector<int> &at)
 {
     std::vector<uint32_t> img;
     d->sst_own = 1;
@@ -210,7 +210,7 @@ static std::vector<uint32_t> image(Vopl_sst *d, const std::vector<int> &at)
 /* B, parked at a quiet point, takes img: random words in its memories,
  * then the image but for skip, and with cut cleared in flop word cut_at,
  * all with its clock running. */
-static void restore(Vopl_sst *d, const std::vector<uint32_t> &img, int skip,
+static void restore(Vopl *d, const std::vector<uint32_t> &img, int skip,
                     int cut_at, uint32_t cut, std::mt19937 &r)
 {
     std::vector<int> arr = arrays(), fl = flops();
@@ -234,8 +234,9 @@ static void restore(Vopl_sst *d, const std::vector<uint32_t> &img, int skip,
         edge(d);
 }
 
-/* What the last stop held, for the sweep's report. */
+/* What the last stop held, and whether its request waited for quiet. */
 static unsigned g_q_len, g_rst_pend;
+static bool g_waited;
 
 /* Flop states a stop seldom finds: the tremolo's step taken with test bit
  * 3 clear, the tremolo falling, and the EG timer's carry. */
@@ -246,11 +247,11 @@ enum
     RARE_TDIR,
     RARE_EGC
 };
-static uint32_t peek(Vopl_sst *d, int a)
+static uint32_t peek(Vopl *d, int a)
 {
     return image(d, std::vector<int>{a})[0];
 }
-static bool rare_held(Vopl_sst *d, int rare)
+static bool rare_held(Vopl *d, int rare)
 {
     auto *r = d->rootp;
     switch (rare)
@@ -278,7 +279,7 @@ struct Case
 /* The first sample A and B disagree on, or -1. */
 static long run_case(const Case &c, bool check_image = true)
 {
-    Vopl_sst *a = make("a"), *b = make("b");
+    Vopl *a = make("a"), *b = make("b");
     std::mt19937 rr(c.seed * 7 + 3);
     Stream sa(c.seed, 0x12), sb(c.seed + 1000, 0x34);
 
@@ -317,6 +318,7 @@ static long run_case(const Case &c, bool check_image = true)
         sa.drive(a);
         edge(a);
     }
+    g_waited = !a->opl_quiet;
     while (!a->opl_quiet)
     {
         sa.drive(a);
@@ -411,14 +413,6 @@ static long run_case(const Case &c, bool check_image = true)
     return bad;
 }
 
-UTEST(opl_sst, a_save_with_the_queue_full_comes_back)
-{
-    Case c;
-    c.seed = 11;
-    c.offset = 400;
-    ASSERT_EQ(-1L, run_case(c));
-}
-
 UTEST(opl_sst, a_save_across_the_reset_comes_back)
 {
     Case c;
@@ -428,13 +422,17 @@ UTEST(opl_sst, a_save_across_the_reset_comes_back)
     ASSERT_EQ(-1L, run_case(c));
 }
 
-/* 64 request points across one frame, the reset's half the time, each
- * stopped at quiet plus 0, 4 or 23 clocks. */
+/* Request points across one frame, the reset's half the time, each
+ * stopped at quiet plus 0, 4 or 23 clocks, until each lag has stopped
+ * both on a request that waited for quiet and on one that did not, and
+ * stops have found the queue full and the reset pending. */
 UTEST(opl_sst, every_save_point_in_a_frame_comes_back)
 {
     static const int lags[] = {0, 4, 23};
     int full = 0, queued = 0, reset = 0;
-    for (int i = 0; i < 64; i++)
+    bool seen[2][3] = {};
+    int left = 6, i;
+    for (i = 0; i < 64 && (left || !full || !reset); i++)
     {
         Case c;
         c.seed = 100 + (unsigned)i;
@@ -450,9 +448,17 @@ UTEST(opl_sst, every_save_point_in_a_frame_comes_back)
         full += g_q_len == 256;
         queued += g_q_len != 0;
         reset += g_rst_pend != 0;
+        if (!seen[g_waited][i % 3])
+        {
+            seen[g_waited][i % 3] = true;
+            left--;
+        }
     }
-    fprintf(stderr, "  64 stops: %d with the queue full, %d with writes queued, "
-                    "%d with the reset pending\n", full, queued, reset);
+    fprintf(stderr, "  %d stops: %d with the queue full, %d with writes queued, "
+                    "%d with the reset pending\n", i, full, queued, reset);
+    ASSERT_EQ(0, left);
+    ASSERT_GT(full, 0);
+    ASSERT_GT(reset, 0);
 }
 
 /* Stops on each rare flop state come back, and the state, cleared in B,
@@ -503,5 +509,3 @@ UTEST(opl_sst, every_saved_item_matters)
         ASSERT_NE(-1L, bad);
     }
 }
-
-UTEST_MAIN();

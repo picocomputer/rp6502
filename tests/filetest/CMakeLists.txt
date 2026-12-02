@@ -10,21 +10,12 @@ endif()
 
 if(TARGET rp6502_libretro)
     # The core keeps the ROM's lines in xram, which the test writes to
-    # filetest.log for the judge.
+    # filetest.log and judges.
     rp6502_add_test(filetest
         SOURCES ${RP6502_TESTS_DIR}/host/libretro/test_filetest.c
         LIBS ${CMAKE_DL_LIBS}
         INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
         DEFS RETRO_SO="$<TARGET_FILE:rp6502_libretro>"
             FILETEST_ROM="${FILETEST_ROM}"
-        DEPENDS rp6502_libretro filetest_roms
-        TIMEOUT 120)
-    add_test(NAME filetest.libretro
-        COMMAND ${RP6502_PYTHON} ${CMAKE_CURRENT_LIST_DIR}/run.py
-            judge --machine libretro ${CMAKE_CURRENT_BINARY_DIR}/filetest.log)
-    set_tests_properties(filetest PROPERTIES FIXTURES_SETUP filetest_libretro_log)
-    set_tests_properties(filetest.libretro PROPERTIES
-        FIXTURES_REQUIRED filetest_libretro_log
-        TIMEOUT 60
-        LABELS "script;filetest")
+        DEPENDS rp6502_libretro filetest_roms)
 endif()

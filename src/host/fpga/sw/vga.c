@@ -8,6 +8,7 @@
 #include "vga.h"
 
 #include "core/vga/pixel_format.h"
+#include "core/vga/prog_table.h"
 
 #include "core/hid/tablet.h"
 #include "core/term/font.h"
@@ -135,14 +136,6 @@ static bool vga_ptr_get(sst_cursor_t *c, unsigned flags)
     X(SKIP, vga_ptr_flipped, "loaded again after a load")
 SST_TABLE(vga_fabric, VGA_FABRIC_SST)
 
-/* The scanline table is prog.sv's: a word for a plane's fill and one for
- * its sprites, each the mode and the options word of its XREG call under
- * an enable bit. */
-static uint32_t vga_table_word(uint8_t mode, uint16_t options)
-{
-    return 0x80000000u | ((uint32_t)(mode & 7) << 16) | options;
-}
-
 /* Only the terminal books this way, and its mode and options are 0. */
 bool vga_prog_exclusive(int16_t plane, int16_t scanline_begin,
                         int16_t scanline_end, uint16_t config_ptr,
@@ -196,7 +189,7 @@ bool vga_prog_sprite(int16_t plane, int16_t scanline_begin, int16_t scanline_end
     for (int16_t i = scanline_begin; i < scanline_end; i++)
     {
         VID_XPROG(i, plane, 2) = vga_table_word(mode, options);
-        VID_XPROG(i, plane, 3) = ((uint32_t)length << 16) | config_ptr;
+        VID_XPROG(i, plane, 3) = vga_table_sprites(config_ptr, length);
     }
     vga_publish_vsync();
     return true;

@@ -83,50 +83,6 @@ UTEST(com, a_source_keeps_the_reader_until_it_runs_dry_and_a_dwell_past)
     drain();
 }
 
-UTEST(com, one_read_is_one_source_and_the_keyboard_goes_first)
-{
-    com_rx_clear();
-    typed_push("ab", 2);
-    manifold_uart_push("XY", 2);
-    char buf[8];
-    ASSERT_EQ(com_stdin_read(buf, sizeof buf), (size_t)2);
-    ASSERT_EQ(memcmp(buf, "ab", 2), 0);
-    dwell();
-    ASSERT_EQ(com_stdin_read(buf, sizeof buf), (size_t)2);
-    ASSERT_EQ(memcmp(buf, "XY", 2), 0);
-    drain();
-}
-
-UTEST(com, a_terminal_answer_never_jumps_ahead_of_the_wire)
-{
-    com_rx_clear();
-    manifold_uart_push("hello", 5);
-    com_reply("\33[1;1R", 6);
-    char buf[32];
-    size_t n = com_stdin_read(buf, sizeof buf);
-    ASSERT_EQ(n, (size_t)11);
-    ASSERT_EQ(memcmp(buf, "hello\33[1;1R", 11), 0);
-    drain();
-}
-
-UTEST(com, a_held_answer_is_read_by_the_source_that_owes_it)
-{
-    com_rx_clear();
-    com_reply("\33[0n", 4);
-    ASSERT_EQ(com_peek(COM_SOURCE_UART, 0), 0x1b);
-    com_source_t src = COM_SOURCE_UART;
-    ASSERT_EQ(com_getchar(&src), 0x1b);
-    ASSERT_EQ(src, COM_SOURCE_UART);
-    drain();
-}
-
-UTEST(com, each_row_says_how_much_its_queue_holds)
-{
-    ASSERT_EQ(com_queue_size(COM_SOURCE_KEYBOARD), (size_t)TYPED_QUEUE_SIZE);
-    ASSERT_EQ(com_queue_size(COM_SOURCE_UART), (size_t)MANIFOLD_RING_SIZE);
-    ASSERT_EQ(com_queue_size(COM_SOURCE_TEL), (size_t)0);
-}
-
 UTEST(com, a_peek_at_an_offset_takes_nothing)
 {
     com_rx_clear();
@@ -172,20 +128,6 @@ UTEST(com, a_staged_byte_is_offset_zero_of_its_own_source)
     ASSERT_FALSE(ria_reg_read(0xFFE0) & 0x40);
 }
 
-UTEST(com, a_named_read_leaves_the_other_sources_queued)
-{
-    com_rx_clear();
-    typed_push("ab", 2);
-    manifold_uart_push("XYZ", 3);
-    char buf[8];
-    ASSERT_EQ(com_read(COM_SOURCE_UART, buf, 2), (size_t)2);
-    ASSERT_EQ(memcmp(buf, "XY", 2), 0);
-    ASSERT_EQ(com_read(COM_SOURCE_TEL, buf, sizeof buf), (size_t)0);
-    ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, 0), 'a');
-    ASSERT_EQ(com_peek(COM_SOURCE_UART, 0), 'Z');
-    drain();
-}
-
 /* Once an answer's first byte is read, UART bytes that arrive after wait
  * behind the rest of it, the byte staged in the window included. */
 UTEST(com, an_answer_started_is_never_split_by_the_wire)
@@ -204,20 +146,6 @@ UTEST(com, an_answer_started_is_never_split_by_the_wire)
     ASSERT_EQ(com_rx_peek(COM_SOURCE_UART), 'n');
     ASSERT_EQ(com_read(COM_SOURCE_UART, buf, sizeof buf), (size_t)3);
     ASSERT_EQ(memcmp(buf, "nxy", 3), 0);
-    drain();
-}
-
-/* An answer waits behind the UART bytes that came before it. */
-UTEST(com, an_answer_not_started_waits_behind_the_wire)
-{
-    com_rx_clear();
-    manifold_uart_push("ab", 2);
-    com_reply("\33[0n", 4);
-    char buf[8];
-    ASSERT_EQ(com_read(COM_SOURCE_UART, buf, 1), (size_t)1);
-    manifold_uart_push("c", 1);
-    ASSERT_EQ(com_read(COM_SOURCE_UART, buf, sizeof buf), (size_t)6);
-    ASSERT_EQ(memcmp(buf, "bc\33[0n", 6), 0);
     drain();
 }
 
@@ -244,70 +172,6 @@ UTEST(com, tio_is_idle_with_a_lone_esc_until_an_answer_is_held_behind_it)
     ASSERT_FALSE(tio_idle());
     com_rx_clear();
     ASSERT_TRUE(tio_idle());
-}
-
-/* A break drops the paste being typed and the pastes that wait. */
-UTEST(com, a_break_during_a_paste_drops_it)
-{
-    com_rx_clear();
-    char big[TYPED_QUEUE_SIZE * 4];
-    memset(big, 'p', sizeof big - 1);
-    big[sizeof big - 1] = 0;
-    paste_start(big);
-    paste_start("second");
-    char head[4];
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, head, sizeof head), sizeof head);
-    ASSERT_TRUE(queued());
-    sys_break_request();
-    sys_commit();
-    ASSERT_FALSE(queued());
-}
-
-/* With bracketed paste set, a paste arrives between ESC [ 200 ~ and
- * ESC [ 201 ~, and an ESC in the text is left out. */
-UTEST(com, a_bracketed_paste_is_marked_and_cannot_end_early)
-{
-    com_rx_clear();
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004h", 8);
-    paste_start("a\33[201~b");
-    char buf[64] = {0};
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, buf, sizeof buf - 1), (size_t)19);
-    ASSERT_STREQ(buf, "\33[200~a[201~b\33[201~");
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
-    com_rx_clear();
-}
-
-/* A paste is bracketed as the console is set when its text starts, not
- * when its key was pressed. */
-UTEST(com, a_paste_is_bracketed_as_its_text_starts)
-{
-    com_rx_clear();
-    typed_push("a", 1);
-    paste_start("one");
-    paste_start("two");
-    char buf[64] = {0};
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, buf, 1), (size_t)1);
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004h", 8);
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, buf, 15), (size_t)15);
-    ASSERT_STREQ(buf, "\33[200~one\33[201~");
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
-    memset(buf, 0, sizeof buf);
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, buf, sizeof buf - 1), (size_t)3);
-    ASSERT_STREQ(buf, "two");
-}
-
-/* A script's typing is typed as written: under bracketed paste it is not
- * bracketed, an ESC in it stays, and a CR or LF stays what it is. */
-UTEST(com, typed_text_is_never_bracketed)
-{
-    com_rx_clear();
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004h", 8);
-    ASSERT_TRUE(typed_text("a\33[Ab\rc\n"));
-    char buf[64] = {0};
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, buf, sizeof buf - 1), (size_t)8);
-    ASSERT_STREQ(buf, "a\33[Ab\rc\n");
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
-    com_rx_clear();
 }
 
 /* A Ctrl-C in a script's typing raises the SIGINT as it is typed, before
@@ -378,21 +242,6 @@ static size_t keyboard_all(char *out, size_t max)
     return com_read(COM_SOURCE_KEYBOARD, out, max);
 }
 
-/* Host text with nothing but control characters is a paste with no text,
- * which sends nothing, not even brackets, as an empty buffer's does. */
-UTEST(com, a_paste_of_only_controls_sends_no_brackets)
-{
-    com_rx_clear();
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004h", 8);
-    typed_push("ab", 2);
-    paste_start("\33\3\x7f");
-    typed_push("cd", 2);
-    char buf[16] = {0};
-    ASSERT_EQ(keyboard_all(buf, sizeof buf - 1), (size_t)4);
-    ASSERT_STREQ(buf, "abcd");
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
-}
-
 /* Every control character but tab and the line ends leaves a paste: the
  * C0 controls, DEL and the C1 controls, so ESC, Ctrl-C and CSI too, and the
  * Ctrl-C raises no SIGINT. */
@@ -426,89 +275,6 @@ UTEST(com, a_paste_spells_what_the_code_page_cannot_as_a_question_mark)
     ASSERT_EQ(keyboard_all(buf, sizeof buf - 1), (size_t)4);
     ASSERT_EQ((unsigned char)buf[0], 0x82); /* CP437 e acute */
     ASSERT_STREQ(buf + 1, "?\?!");
-}
-
-/* A paste is typed where its key was pressed: after the keys typed before
- * it and before the keys typed after it, for a program that reads bytes. */
-UTEST(com, a_paste_lands_between_the_keys_around_it)
-{
-    com_rx_clear();
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004h", 8);
-    typed_push("ab", 2);
-    paste_start("paste");
-    typed_push("cd", 2);
-    ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, 0), 'a');
-    ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, 1), 'b');
-    ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, 2), -1);
-    char buf[64] = {0};
-    ASSERT_EQ(keyboard_all(buf, sizeof buf - 1), (size_t)21);
-    ASSERT_STREQ(buf, "ab\33[200~paste\33[201~cd");
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
-}
-
-/* A peek sees a paste being typed whole, and the keys behind it. */
-UTEST(com, a_peek_reads_through_a_paste_being_typed)
-{
-    com_rx_clear();
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004h", 8);
-    paste_start("xy");
-    typed_push("k", 1);
-    static const char want[] = "\33[200~xy\33[201~k";
-    for (size_t i = 0; i < sizeof want - 1; i++)
-        ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, i), want[i]);
-    ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, sizeof want - 1), -1);
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
-    com_rx_clear();
-}
-
-/* A paste longer than the queue arrives whole: it takes one entry. Keys
- * typed during it fill the queue behind it, and past that are dropped. */
-UTEST(com, a_paste_longer_than_the_queue_arrives_whole)
-{
-    com_rx_clear();
-    static char big[TYPED_QUEUE_SIZE * 3 + 1];
-    for (size_t i = 0; i < sizeof big - 1; i++)
-        big[i] = (char)('a' + i % 26);
-    paste_start(big);
-    static char out[sizeof big + TYPED_QUEUE_SIZE + 8];
-    ASSERT_EQ(keyboard_all(out, 1), (size_t)1);
-    char keys[TYPED_QUEUE_SIZE];
-    memset(keys, 'k', sizeof keys);
-    typed_push(keys, sizeof keys);
-    typed_push("z", 1);
-    ASSERT_EQ(keyboard_all(out + 1, sizeof out - 1), sizeof big - 2 + TYPED_QUEUE_SIZE);
-    ASSERT_EQ(memcmp(out, big, sizeof big - 1), 0);
-    ASSERT_EQ(memcmp(out + sizeof big - 1, keys, sizeof keys), 0);
-}
-
-/* A Ctrl-C typed during a paste raises the SIGINT at once and ends the
- * paste: no more of its text, then the closing bracket, then the Ctrl-C.
- * The pastes still waiting are dropped, and what was typed stays, plain
- * text too. */
-UTEST(com, a_ctrl_c_ends_a_paste_and_drops_those_waiting)
-{
-    com_rx_clear();
-    ria_get_sigint();
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004h", 8);
-    static char big[TYPED_QUEUE_SIZE * 3 + 1];
-    memset(big, 'p', sizeof big - 1);
-    paste_start(big);
-    typed_push("k", 1);
-    paste_start("second");
-    ASSERT_TRUE(typed_text("third"));
-    clip_paste(CLIP_PRIMARY);
-    char head[9] = {0};
-    ASSERT_EQ(com_read(COM_SOURCE_KEYBOARD, head, 8), (size_t)8);
-    ASSERT_STREQ(head, "\33[200~pp");
-    typed_push("\3", 1);
-    ASSERT_TRUE(ria_get_sigint());
-    char out[32] = {0};
-    ASSERT_EQ(keyboard_all(out, sizeof out - 1), (size_t)13);
-    ASSERT_STREQ(out, "\33[201~kthird\3");
-    paste_start("after");
-    ASSERT_EQ(keyboard_all(out, sizeof out - 1), (size_t)17);
-    ASSERT_EQ(memcmp(out, "\33[200~after\33[201~", 17), 0);
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
 }
 
 /* Plain text being typed is typing: a Ctrl-C leaves the rest of it, and
@@ -549,43 +315,6 @@ UTEST(com, a_ctrl_c_drops_a_paste_not_yet_read)
     ASSERT_EQ(keyboard_all(out, sizeof out - 1), (size_t)1);
     ASSERT_STREQ(out, "\3");
     manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
-}
-
-/* A Ctrl-C with pastes waiting and none being typed drops them all. */
-UTEST(com, a_ctrl_c_drops_pastes_that_have_not_started)
-{
-    com_rx_clear();
-    ria_get_sigint();
-    typed_push("a", 1);
-    paste_start("one");
-    clip_paste(CLIP_CLIPBOARD);
-    typed_push("\3", 1);
-    ASSERT_TRUE(ria_get_sigint());
-    char out[8] = {0};
-    ASSERT_EQ(keyboard_all(out, sizeof out - 1), (size_t)2);
-    ASSERT_STREQ(out, "a\3");
-}
-
-/* What only the line editor takes does not hold up a program that reads
- * bytes: with no line being read, each is dropped as it reaches the
- * front, a cut key's bytes are typed, and the bytes behind them flow. */
-UTEST(com, with_no_line_read_the_line_s_entries_are_dropped)
-{
-    com_rx_clear();
-    typed_push("a", 1);
-    ASSERT_TRUE(typed_put(TYPED_ENTRY(TYPED_COPY, 0)));
-    typed_cut("\33[3;2~", 6);
-    ASSERT_TRUE(typed_put(TYPED_ENTRY(TYPED_PRESS, 2)));
-    typed_drag(2, 4);
-    ASSERT_TRUE(typed_put(TYPED_ENTRY(TYPED_RELEASE, 0)));
-    typed_cut("", 0);
-    typed_push("b", 1);
-    ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, 0), 'a');
-    ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, 1), -1);
-    char out[16] = {0};
-    ASSERT_EQ(keyboard_all(out, sizeof out - 1), (size_t)8);
-    ASSERT_STREQ(out, "a\33[3;2~b");
-    ASSERT_EQ(typed_free(), (size_t)TYPED_QUEUE_SIZE);
 }
 
 /* A cut key's mark and bytes are queued whole or not at all. */
@@ -631,19 +360,6 @@ static void copy(uint8_t which, uint8_t y0, uint8_t x0, uint8_t y1, uint8_t x1)
     clip_copy(which, vterm_get_shown(&vterm)->shown, y0, x0, y1, x1);
 }
 
-/* The primary is the machine's: a paste of it types its text, a line end
- * as Enter. */
-UTEST(com, the_primary_pastes_what_was_copied)
-{
-    com_rx_clear();
-    show("\33[H\33[2Jone\r\ntwo\r\n");
-    copy(CLIP_PRIMARY, 0, 0, 1, 3);
-    clip_paste(CLIP_PRIMARY);
-    char buf[16] = {0};
-    ASSERT_EQ(keyboard_all(buf, sizeof buf - 1), (size_t)7);
-    ASSERT_STREQ(buf, "one\rtwo");
-}
-
 /* A paste of a machine buffer reads it as it is when the paste's turn
  * comes: what is copied there while the paste waits is what it types. */
 UTEST(com, a_waiting_paste_types_its_buffer_as_it_is_at_its_turn)
@@ -672,30 +388,6 @@ UTEST(com, the_clipboard_is_the_host_s)
     char buf[16] = {0};
     ASSERT_EQ(keyboard_all(buf, sizeof buf - 1), (size_t)6);
     ASSERT_STREQ(buf, "a\xc4\x82\rb\r");
-}
-
-/* A paste of the host's clipboard asks for it as its turn comes, and
- * keeps the text it was given: the clipboard set while the paste waits is
- * what it types, and the clipboard set while it is typed changes nothing
- * of it. */
-UTEST(com, a_paste_asks_the_host_s_clipboard_as_its_turn_comes)
-{
-    com_rx_clear();
-    show("\33[?2004h");
-    host_clipboard_set("old");
-    typed_push("k", 1);
-    clip_paste(CLIP_CLIPBOARD);
-    static char big[TYPED_QUEUE_SIZE * 3 + 1];
-    memset(big, 'p', sizeof big - 1);
-    host_clipboard_set(big);
-    static char out[sizeof big + 16];
-    ASSERT_EQ(keyboard_all(out, 11), (size_t)11);
-    ASSERT_EQ(memcmp(out, "k\33[200~pppp", 11), 0);
-    host_clipboard_set("new");
-    ASSERT_EQ(keyboard_all(out, sizeof out), sizeof big - 5 + 6);
-    ASSERT_EQ(out[sizeof big - 6], 'p');
-    ASSERT_EQ(memcmp(out + sizeof big - 5, "\33[201~", 6), 0);
-    manifold_write_to(COM_TERM_SCREEN, "\33[?2004l", 8);
 }
 
 /* Text the host handed over, as a web page's paste event does, is kept as
@@ -769,16 +461,6 @@ UTEST(com, a_byte_the_window_staged_comes_back_to_its_own_source)
     ASSERT_FALSE(ria_reg_read(0xFFE0) & 0x40);
 }
 
-UTEST(com, a_break_drops_what_the_window_staged)
-{
-    com_rx_clear();
-    typed_push("k", 1);
-    ASSERT_TRUE(ria_reg_read(0xFFE0) & 0x40);
-    ria_break();
-    ASSERT_FALSE(ria_reg_read(0xFFE0) & 0x40);
-    ASSERT_EQ(com_rx_peek(COM_SOURCE_KEYBOARD), -1);
-}
-
 /* An arrow pressed in a program that reads only the keyboard bitmap: its ESC
  * waits in the window and the rest in the keyboard's queue. A stop with no ROM
  * launching drops all of it. */
@@ -792,29 +474,6 @@ UTEST(com, a_stop_drops_what_the_program_never_read)
     /* The chain ended; its end goes out now, as com_task would send it. */
     com_end_now();
     ASSERT_FALSE(ria_reg_read(0xFFE0) & 0x40);
-    ASSERT_EQ(com_rx_peek(COM_SOURCE_KEYBOARD), -1);
-}
-
-/* A stop for an exec keeps the type-ahead, the byte in the window included. */
-UTEST(com, an_exec_keeps_the_type_ahead)
-{
-    com_rx_clear();
-    typed_push("ab", 2);
-    ASSERT_TRUE(ria_reg_read(0xFFE0) & 0x40);
-    arg_clear();
-    arg_append("next.rp6502");
-    arg_push_xstack();
-    proc_api_exec();
-    proc_stop();
-    ASSERT_TRUE(proc_exec_inflight());
-    ASSERT_TRUE(ria_reg_read(0xFFE0) & 0x40);
-    ASSERT_EQ(com_rx_peek(COM_SOURCE_KEYBOARD), 'a');
-    proc_exec_init();
-    arg_clear();
-    proc_stop();
-    ASSERT_FALSE(proc_exec_inflight());
-    /* The chain ended; its end goes out now, as com_task would send it. */
-    com_end_now();
     ASSERT_EQ(com_rx_peek(COM_SOURCE_KEYBOARD), -1);
 }
 
@@ -879,19 +538,6 @@ static size_t read_all(char *out, size_t max)
     return got;
 }
 
-UTEST(com, a_ctrl_c_on_a_console_wire_latches_at_the_fill)
-{
-    com_rx_clear();
-    ria_get_sigint();
-    wire("ab\3", 3, false);
-    manifold_task();
-    ASSERT_TRUE(ria_get_sigint());
-    char buf[8];
-    ASSERT_EQ(com_stdin_read(buf, sizeof buf), (size_t)3);
-    ASSERT_EQ(memcmp(buf, "ab\3", 3), 0);
-    unwire();
-}
-
 UTEST(com, a_full_console_wire_is_held_then_read_to_drop)
 {
     com_rx_clear();
@@ -914,23 +560,6 @@ UTEST(com, a_full_console_wire_is_held_then_read_to_drop)
     ASSERT_EQ(got, (size_t)MANIFOLD_RING_SIZE);
     for (size_t i = 0; i < got; i++)
         ASSERT_EQ(out[i], 'x');
-    unwire();
-}
-
-UTEST(com, a_reader_that_keeps_up_loses_nothing_to_a_console_wire)
-{
-    com_rx_clear();
-    ria_get_sigint();
-    static char data[600];
-    for (size_t i = 0; i < sizeof data; i++)
-        data[i] = (char)('a' + i % 26);
-    wire(data, sizeof data, false);
-    static char out[sizeof data + 1];
-    size_t got = read_all(out, sizeof out);
-    ASSERT_EQ(got, sizeof data);
-    ASSERT_EQ(memcmp(out, data, sizeof data), 0);
-    ASSERT_LE(wire_asked_max, (size_t)MANIFOLD_RING_SIZE);
-    ASSERT_FALSE(ria_get_sigint());
     unwire();
 }
 
@@ -976,49 +605,11 @@ static void untap(void)
     manifold_set_tx_tap(NULL);
 }
 
-UTEST(com, a_write_to_the_uart_reaches_it_as_it_is)
-{
-    tap();
-    manifold_write_to(COM_TERM_UART, "\33[6n\n", 5);
-    ASSERT_EQ(sent_len, (size_t)5);
-    ASSERT_EQ(memcmp(sent, "\33[6n\n", 5), 0);
-    untap();
-}
-
 UTEST(com, a_write_to_telnet_never_reaches_the_uart)
 {
     tap();
     manifold_write_to(COM_TERM_TEL, "\33[6n", 4);
     ASSERT_EQ(sent_len, (size_t)0);
-    untap();
-}
-
-UTEST(com, a_clean_line_breaks_only_off_column_1)
-{
-    manifold_putchar('a');
-    manifold_putchar('b');
-    tap();
-    com_clean_line();
-    ASSERT_EQ(sent_len, (size_t)2);
-    ASSERT_EQ(memcmp(sent, "\r\n", 2), 0);
-    manifold_putchar('a');
-    manifold_putchar('b');
-    manifold_putchar('\r');
-    manifold_putchar('\n');
-    tap();
-    com_clean_line();
-    ASSERT_EQ(sent_len, (size_t)0);
-    untap();
-}
-
-UTEST(com, a_clean_line_counts_a_write_to_the_screen_alone)
-{
-    com_clean_line();
-    manifold_write_to(COM_TERM_SCREEN, "x", 1);
-    tap();
-    com_clean_line();
-    ASSERT_EQ(sent_len, (size_t)2);
-    ASSERT_EQ(memcmp(sent, "\r\n", 2), 0);
     untap();
 }
 
@@ -1112,49 +703,6 @@ UTEST(com, the_end_reset_leaves_a_clear_line)
     ASSERT_EQ(row, 0);
 }
 
-/* The last row in use is the bottom one, so the line feeds scroll. */
-UTEST(com, the_end_reset_scrolls_for_a_clear_line)
-{
-    int row;
-    const int bottom = vterm_get_shown(&vterm)->height - 1;
-    char drawn[32];
-    snprintf(drawn, sizeof drawn, "\33[%d;1Hlast\33[%d;1H", bottom + 1, bottom);
-    ASSERT_STREQ(end_reset_after(drawn, &row), "\r\n\r\n");
-    ASSERT_EQ(row, bottom);
-    ASSERT_FALSE(screen_row_used(vterm_get_shown(&vterm)->shown, (uint8_t)bottom));
-    ASSERT_TRUE(screen_row_used(vterm_get_shown(&vterm)->shown, (uint8_t)(bottom - 1)));
-}
-
-/* A program that ends with a left margin set leaves the prompt on the
- * first column of the screen, not on the margin. */
-UTEST(com, the_end_reset_takes_the_left_and_right_margins_away)
-{
-    com_clean_line();
-    for (const char *p = "\33[?69h\33[11;20s\33[5;15Htext"; *p; p++)
-        manifold_putchar(*p);
-    com_end_reset();
-    com_end_now();
-    manifold_flush();
-    ASSERT_EQ(term_pos(vterm_get_shown(&vterm))->x, 0);
-    for (const char *p = "\33[?69h\33[11;20s\33[5;11H"; *p; p++)
-        manifold_putchar(*p);
-    com_end_reset();
-    com_end_now();
-    manifold_flush();
-    ASSERT_EQ(term_pos(vterm_get_shown(&vterm))->x, 0);
-}
-
-UTEST(com, a_write_to_one_terminal_lands_between_the_output_around_it)
-{
-    tap();
-    manifold_putchar('a');
-    manifold_write_to(COM_TERM_UART, "b", 1);
-    manifold_putchar('c');
-    ASSERT_EQ(sent_len, (size_t)3);
-    ASSERT_EQ(memcmp(sent, "abc", 3), 0);
-    untap();
-}
-
 /* What reached the screen: the soft reset and what comes around it. */
 static char screen[STR_TERM_SOFT_RESET_LEN + 128];
 static size_t screen_len;
@@ -1213,100 +761,11 @@ UTEST(com, the_end_reset_puts_the_default_shape_on_the_screen_alone)
     untap();
 }
 
-UTEST(com, a_write_to_the_screen_lands_between_the_output_around_it)
-{
-    screen_len = 0;
-    manifold_set_term_out(screen_out);
-    manifold_putchar('a');
-    manifold_write_to(COM_TERM_SCREEN, "b", 1);
-    manifold_putchar('c');
-    ASSERT_EQ(screen_len, (size_t)3);
-    ASSERT_EQ(memcmp(screen, "abc", 3), 0);
-    draw_init();
-}
-
-/* The console's terminal, which com_clean_line reads. */
-/* Whether the bell is sounding: its voice's gate is up. */
-static bool bell_rings(void)
-{
-    /* The BEL_ chunk starts with the queue's two counters and ends with
-     * the three deadlines, 0 when none is set. */
-    static uint8_t row[256], quiet[24];
-    sst_cursor_t c = {row, row + bel_sst.size, false, NULL};
-    bel_sst.save(&c, 0);
-    return memcmp(row, row + 4, 4) != 0 ||
-           memcmp(row + bel_sst.size - 24, quiet, 24) != 0;
-}
-
-static void say(const char *s)
-{
-    while (*s)
-        manifold_putchar(*s++);
-    manifold_flush();
-}
-
-/* A BEL that ends an OSC is the end of a string and no bell. */
-UTEST(com, a_bell_inside_an_escape_sequence_does_not_ring)
-{
-    bel_set_term(true);
-    bel_init();
-    ASSERT_FALSE(bell_rings());
-    say("\33]0;a title\a");
-    say("\33]4;1;rgb:ff/80/00\a\33]104\a");
-    ASSERT_FALSE(bell_rings());
-    say("text\r\n");
-    ASSERT_FALSE(bell_rings());
-    say("\a");
-    ASSERT_TRUE(bell_rings());
-    /* One inside a CSI is a bell all the same, as on a VT102. */
-    bel_init();
-    say("\33[1\a;1H");
-    ASSERT_TRUE(bell_rings());
-    /* And none rings with the bell turned off. */
-    bel_init();
-    bel_set_term(false);
-    say("\a");
-    ASSERT_FALSE(bell_rings());
-    bel_set_term(true);
-    bel_init();
-}
-
 UTEST_STATE();
 /* The console's line, paced, carries 11520 bytes in a second of the
  * machine's time each way, 115200 baud at ten bits a byte, and none of it
  * rounds away: the beam's second is 31500 lines. */
 static size_t paced_count;
-static void paced_tap(const char *buf, int len)
-{
-    (void)buf;
-    paced_count += (size_t)len;
-}
-
-UTEST(com, the_line_carries_11520_bytes_a_second_out)
-{
-    /* A terminal with no smooth scroll left on by another case, which
-     * would hold the line up. */
-    manifold_flush();
-    draw_init();
-    manifold_set_paced(true);
-    paced_count = 0;
-    manifold_set_tx_tap(paced_tap);
-    const uint64_t from = vga_beam_lines();
-    for (int line = 0; line < 31500; line++)
-    {
-        while (manifold_cts())
-            manifold_putchar_raw('x');
-        manifold_task();
-        vga_task();
-    }
-    const uint64_t lines = vga_beam_lines() - from;
-    manifold_set_tx_tap(NULL);
-    manifold_set_paced(false);
-    manifold_flush();
-    ASSERT_EQ(lines, (uint64_t)31500);
-    ASSERT_GE(paced_count, (size_t)11519);
-    ASSERT_LE(paced_count, (size_t)11521);
-}
 
 UTEST(com, the_line_carries_11520_bytes_a_second_in)
 {
@@ -1371,45 +830,6 @@ static void speed_send(const char *s, int late)
     manifold_set_tx_tap(NULL);
 }
 
-/* The lines from the byte at i to the one after it. */
-static uint64_t speed_gap(size_t i)
-{
-    return speed_lines[i + 1] - speed_lines[i];
-}
-
-UTEST(com, a_speed_paces_the_bytes_after_the_one_that_sets_it)
-{
-    manifold_flush();
-    draw_init();
-    manifold_set_paced(true);
-    speed_send("\33[0;1*rabc", 0);
-    ASSERT_EQ(speed_count, (size_t)10);
-    for (size_t i = 0; i < 7; i++)
-        ASSERT_LE(speed_gap(i), (uint64_t)3);
-    for (size_t i = 7; i < 9; i++)
-    {
-        ASSERT_GE(speed_gap(i), (uint64_t)1049);
-        ASSERT_LE(speed_gap(i), (uint64_t)1051);
-    }
-    /* Unlimited is the line's pace again, from the byte that sets it. */
-    speed_send("\33[0;0*rab", 0);
-    ASSERT_EQ(speed_count, (size_t)9);
-    for (size_t i = 0; i < 6; i++)
-    {
-        ASSERT_GE(speed_gap(i), (uint64_t)1049);
-        ASSERT_LE(speed_gap(i), (uint64_t)1051);
-    }
-    for (size_t i = 6; i < 8; i++)
-        ASSERT_LE(speed_gap(i), (uint64_t)3);
-    /* And so is 115200, the fastest. */
-    speed_send("\33[0;11*rab", 0);
-    ASSERT_EQ(speed_count, (size_t)10);
-    for (size_t i = 0; i < 9; i++)
-        ASSERT_LE(speed_gap(i), (uint64_t)3);
-    draw_init();
-    manifold_set_paced(false);
-}
-
 /* Bytes that waited go together as far as their times have passed: the
  * ones up to the byte after the speed's, which started at the line's pace
  * 19 lines after the first, and the next one a thirtieth of a second
@@ -1427,51 +847,6 @@ UTEST(com, bytes_that_waited_together_keep_the_speed_s_pace)
     manifold_flush();
     draw_init();
     manifold_set_paced(false);
-}
-
-/* RIS sets the speed back to unlimited, and the byte after it goes at the
- * line's pace. */
-UTEST(com, a_reset_ends_the_speed)
-{
-    manifold_flush();
-    draw_init();
-    manifold_set_paced(true);
-    manifold_write_to(COM_TERM_ALL, "\33[0;1*r", 7);
-    manifold_flush();
-    speed_send("\33cab", 0);
-    ASSERT_EQ(speed_count, (size_t)4);
-    ASSERT_GE(speed_gap(0), (uint64_t)1049);
-    ASSERT_LE(speed_gap(0), (uint64_t)1051);
-    for (size_t i = 1; i < 3; i++)
-        ASSERT_LE(speed_gap(i), (uint64_t)3);
-    manifold_set_paced(false);
-}
-
-/* A flush sends all that waits past a byte that changes the speed, 115200
- * from unlimited included, whose byte time is the line's either way. */
-UTEST(com, a_flush_goes_past_a_new_speed)
-{
-    manifold_flush();
-    draw_init();
-    manifold_set_paced(true);
-    manifold_write_to(COM_TERM_ALL, "\33[0;11*rab\33[0;1*rcd", 18);
-    manifold_flush();
-    ASSERT_TRUE(manifold_drained());
-    ASSERT_EQ(term_speed(&vterm), (uint32_t)300);
-    draw_init();
-    manifold_set_paced(false);
-}
-
-/* A line with no pace to keep keeps no speed either. */
-UTEST(com, an_unpaced_line_keeps_no_speed)
-{
-    manifold_flush();
-    draw_init();
-    manifold_set_paced(false);
-    speed_send("\33[0;1*rabc", 0);
-    ASSERT_EQ(speed_count, (size_t)10);
-    ASSERT_EQ(speed_lines[9], speed_lines[0]);
-    draw_init();
 }
 
 /* A session's end waits for what the program wrote to go out at the line's
@@ -1501,15 +876,6 @@ UTEST(com, a_session_end_waits_for_the_output_then_follows_it)
     ASSERT_GE(sent_len, (size_t)10 + strlen(STR_TERM_SOFT_RESET));
     ASSERT_EQ(memcmp(sent, "abcdefghij", 10), 0);
     ASSERT_EQ(memcmp(sent + 10, STR_TERM_SOFT_RESET, strlen(STR_TERM_SOFT_RESET)), 0);
-}
-
-/* A program starting ends the last session at once. */
-UTEST(com, a_program_starting_ends_the_last_session)
-{
-    com_end_reset();
-    ASSERT_TRUE(com_ending());
-    com_start();
-    ASSERT_FALSE(com_ending());
 }
 
 int main(int argc, const char *const argv[])

@@ -67,7 +67,7 @@ rp6502_add_test(ria_cells
         ${RP6502_SRC}/core/term/term.c ${RP6502_SRC}/core/term/grid.c
         ${RP6502_SRC}/core/term/screen.c ${RP6502_SRC}/core/term/vterm.c
         ${RP6502_SRC}/core/term/color.c ${RP6502_SRC}/core/term/cell_text.c
-        ${RP6502_SRC}/core/aud/bel.c ${RP6502_ROOT}/tests/bench/tb_version.c
+        ${RP6502_SRC}/core/aud/bel.c
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico/ria
         ${RP6502_SRC}/host/pico ${RP6502_SRC} ${RP6502_GEN}
     DEFS PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN
@@ -88,9 +88,9 @@ add_dependencies(test_vga_draw rp6502_gen_c)
 
 # The Pico VGA's reply to a message from the RIA, its ria.c against the
 # backchannel's FIFO and a main loop whose work a case sets, on hardware
-# stubbed in vga_reply/ and vga/. Each case starts a VGA of its own, in a
-# process of its own.
-rp6502_add_test(vga_reply SPLIT
+# stubbed in vga_reply/ and vga/. Each case starts a VGA of its own with
+# ria_init.
+rp6502_add_test(vga_reply
     SOURCES test_vga_reply.c ${RP6502_SRC}/host/pico/vga/sys/ria.c
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/vga_reply ${CMAKE_CURRENT_LIST_DIR}/vga
         ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico)
@@ -100,7 +100,7 @@ rp6502_add_test(vga_reply SPLIT
 # devices.
 rp6502_add_test(probe_hid
     SOURCES test_probe_hid.c ${RP6502_SRC}/core/hid/parse.c
-    LIBS emu_core TIMEOUT 60
+    LIBS emu_core_test
     DEFS RP6502_PROBE_HID=1)
 
 # A paste of the machine's own text, through the RIA's keyboard row
@@ -118,7 +118,6 @@ rp6502_add_test(ria_paste
         ${RP6502_SRC}/core/term/color.c ${RP6502_SRC}/core/term/cell.c
         ${RP6502_SRC}/core/term/cell_text.c ${RP6502_SRC}/core/aud/bel.c
         ${RP6502_SRC}/core/str/unicode.c ${RP6502_GEN}/unicode_oem.c
-        ${RP6502_ROOT}/tests/bench/tb_version.c
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico/ria
         ${RP6502_SRC}/host/pico ${RP6502_SRC} ${RP6502_GEN}
     DEFS PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN
@@ -128,10 +127,10 @@ add_dependencies(test_ria_paste rp6502_gen_c)
 
 # The messages the VGA answers and a 6502 program's xreg burst, vga.c and
 # pix.c as the RIA builds them, against a fake VGA on hardware stubbed in vga/.
-# Each case boots a RIA of its own, in a process of its own. pix.c's
+# Each case boots a RIA of its own, from vga_init and pix_init. pix.c's
 # fallthrough attribute needs a GNU-compatible compiler.
 if(NOT MSVC)
-    rp6502_add_test(ria_vga SPLIT
+    rp6502_add_test(ria_vga
         SOURCES test_vga.c
             ${RP6502_SRC}/host/pico/ria/sys/vga.c ${RP6502_SRC}/host/pico/ria/sys/pix.c
         INCLUDES ${CMAKE_CURRENT_LIST_DIR}/vga ${CMAKE_CURRENT_LIST_DIR}/stub

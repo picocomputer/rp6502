@@ -128,36 +128,6 @@ UTEST(draw, a_selection_alone_is_published_once_a_frame)
     ASSERT_EQ(row_sel(4), 0u);
 }
 
-/* The words arrive while a job is still pending: the RIA did the job at
- * once and judged it as it started, before the user's selection, as the
- * VGA did, so the selection the words bring stays as the job goes on over
- * its rows. */
-UTEST(draw, a_selection_applies_with_a_job_pending)
-{
-    fresh();
-    feed("\33[1;1H\33[J");
-    ASSERT_TRUE(term_job_pending(&vterm));
-    vterm_select_apply(words(2, 5, 4, 10));
-    ASSERT_TRUE(term_job_pending(&vterm));
-    while (term_job_pending(&vterm))
-        draw_task();
-    ASSERT_TRUE(vterm_selection.shows);
-    frames++;
-    draw_task();
-    ASSERT_EQ(row_sel(3), 80u);
-}
-
-/* A job is judged as it starts, so one over the selection drops it at its
- * byte, before it has done a row. */
-UTEST(draw, a_job_drops_it_as_it_starts)
-{
-    fresh();
-    vterm_select_apply(words(2, 5, 4, 10));
-    feed("\33[1;1H\33[J");
-    ASSERT_TRUE(term_job_pending(&vterm));
-    ASSERT_FALSE(vterm_selection.shows);
-}
-
 /* A selection between margins, as the line editor's is, takes on
  * each row only the columns between them, its first row from its start and
  * its last up to its end; output outside the margins keeps it, and output

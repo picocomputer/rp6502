@@ -30,7 +30,7 @@
  * the tick's edge, so a write, clear, open or close lands before a sample
  * or after it. One on the tick's own clock is after it.
  *
- * The histories share one M10K of 128 words: PCM's at 0-63, a frame's two
+ * The histories share one memory of 128 words: PCM's at 0-63, a frame's two
  * channels in a word, left in the low half, and the OPL2's at 64-127 in
  * the low halves. The player runs on every tick, open or closed, and its
  * history carries on across both, so a filter's tail plays out behind the
@@ -128,7 +128,7 @@ module pcm
     logic rst_pend;
 
     typedef enum logic [2:0] {
-        S_IDLE, S_PUSH, S_MAC, S_DRAIN, S_SCALE, S_SUM
+        S_IDLE, S_PUSH, S_MAC, S_DRAIN, S_LOAD, S_SCALE, S_SUM
     } state_t;
     state_t state /*verilator public_flat_rd*/;
 
@@ -167,16 +167,17 @@ module pcm
         end
     end
 
-    /* The FIFO's four banks, 1024 bytes each in M10K. Port A writes and
-     * reads back at w_row, port B is the player's read. In a generate loop, Quartus builds each bank as two RAMs, one
-     * for each read port. */
-    (* ramstyle = "M10K, no_rw_check" *)
+    /* The FIFO's four banks, 1024 bytes each. Each writes and reads back
+     * at w_row, and the player reads at r_row. The player never reads a
+     * byte at stage or past it, and the read at w_row on the clock that
+     * writes it is not used. */
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] bank0[1024];
-    (* ramstyle = "M10K, no_rw_check" *)
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] bank1[1024];
-    (* ramstyle = "M10K, no_rw_check" *)
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] bank2[1024];
-    (* ramstyle = "M10K, no_rw_check" *)
+    (* ramstyle = "no_rw_check" *)
     logic [7:0] bank3[1024];
     logic [31:0] fa_q;
     logic [7:0] fq[4];
@@ -243,9 +244,8 @@ module pcm
                 dec[c] = {~lo[7], lo[6:0], 8'd0};
         end
 
-    /* The histories, one M10K. The OPL's write wins a clock;
+    /* The histories, one memory. The OPL's write wins a clock;
      * a push waits it out. */
-    (* ramstyle = "M10K" *)
     logic [31:0] hist[128];
     initial for (int i = 0; i < 128; i++) hist[i] = '0;
     logic [6:0] s_ha;
@@ -317,13 +317,18 @@ module pcm
     logic signed [RSMP_DOT_W-1:0] acc, acc_a, prod;
     always_comb prod = RSMP_DOT_W'(coef_q) * RSMP_DOT_W'(hist_q);
 
+    /* The dot product, held for the blend's two multipliers. acc feeds
+     * only logic, its own adder, acc_a and d_q, and nothing but the
+     * multipliers reads d_q, so the fitter may pack d_q into their DSP
+     * blocks or leave it in logic without keeping a copy of either. */
+    logic [RSMP_DIFF_W-1:0] d_q;
     logic signed [RSMP_DIFF_W-1:0] s_q;
     logic signed [DH_W-1:0] dh;
     logic [15:0] dl;
     logic signed [RSMP_DIFF_W-1:0] s_hi;
     logic [15:0] s_lo;
     always_comb begin
-        {dh, dl} = acc[RSMP_DIFF_W-1:0];
+        {dh, dl} = d_q;
         s_hi = RSMP_DIFF_W'(dh) * RSMP_DIFF_W'($signed({1'b0, f}));
         s_lo = 16'((32'(dl) * 32'(f)) >> 16);
     end
@@ -377,6 +382,7 @@ module pcm
         mac_first = 1'b0;
         acc = '0;
         acc_a = '0;
+        d_q = '0;
         coef_q = '0;
         s_q = '0;
         pcm_l = '0;
@@ -502,7 +508,12 @@ module pcm
                 end
             end
 
-            S_DRAIN: state <= S_SCALE;
+            S_DRAIN: state <= S_LOAD;
+
+            S_LOAD: begin
+                d_q <= acc[RSMP_DIFF_W-1:0];
+                state <= S_SCALE;
+            end
 
             S_SCALE: begin
                 s_q <= s_hi + RSMP_DIFF_W'({1'b1, s_lo});

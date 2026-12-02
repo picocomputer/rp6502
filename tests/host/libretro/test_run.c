@@ -5,6 +5,7 @@
  */
 
 #include "core/aud/mix.h"
+#include "host/host.h"
 #include "corpus.h"
 #include "retro_fe.h"
 #include "utest.h"
@@ -126,13 +127,18 @@ static const char *const one_per_canvas[] = {
     "mode3_full400", /* 6 */
 };
 
+/* The frame the core hands over is the canvas's size, and its pixels are
+ * the ones the corpus's CRC pins: every row, each XRGB8888 pixel taken as
+ * the emulator's RGBA, so the channels' order and the palette show. */
 UTEST(run, the_frame_is_the_canvas_the_corpus_names)
 {
+    static uint32_t rgba[640 * 480];
     for (size_t i = 0; i < sizeof one_per_canvas / sizeof *one_per_canvas; i++)
     {
         const char *name = one_per_canvas[i];
-        int w, h;
-        ASSERT_TRUE_MSG(corpus_size(name, &w, &h), (char *)name);
+        corpus_row_t row;
+        ASSERT_TRUE_MSG(corpus_find(name, &row), (char *)name);
+        const int w = row.width, h = row.height;
         char path[512];
         snprintf(path, sizeof path, ROMS_DIR "/%s.rp6502", name);
         ASSERT_TRUE_MSG(fe_load(path), path);
@@ -140,6 +146,15 @@ UTEST(run, the_frame_is_the_canvas_the_corpus_names)
         ASSERT_EQ_MSG((int)fe.frame_w, w, (char *)name);
         ASSERT_EQ_MSG((int)fe.frame_h, h, (char *)name);
         ASSERT_EQ_MSG(fe.frame_pitch, (size_t)w * 4, (char *)name);
+        for (size_t p = 0; p < (size_t)w * (size_t)h; p++)
+        {
+            const uint32_t v = fe.frame_copy[p];
+            rgba[p] = 0xFF000000u | (v & 0x0000FF00u) | ((v & 0xFFu) << 16) |
+                      ((v >> 16) & 0xFFu);
+        }
+        ASSERT_TRUE_MSG(row.blessed, (char *)name);
+        ASSERT_EQ_MSG(host_crc32(0, rgba, (size_t)w * (size_t)h * 4), row.crc,
+                      (char *)name);
         fe.unload_game();
     }
 }

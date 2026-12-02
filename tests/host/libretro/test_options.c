@@ -119,18 +119,27 @@ UTEST(options, a_setting_changed_between_programs_is_taken)
     fe_run(10);
     fe.unload_game();
 
-    for (int i = 0; i < fe.option_count; i++)
-        if (!strcmp(fe.option_key[i], "rp6502_mem_fill"))
-            fe.option_value[i] = "ff";
-    ASSERT_TRUE(fe_load(ROMS_DIR "/mode3_8bpp.rp6502"));
-    fe_run(10);
+    /* mode3_8bpp writes nothing at the top of XRAM, so it still holds the
+     * memory fill of each setting in turn. */
+    static const struct
+    {
+        const char *value;
+        uint8_t fill;
+    } fills[] = {{"ff", 0xFF}, {"00", 0x00}};
+    for (size_t f = 0; f < sizeof fills / sizeof fills[0]; f++)
+    {
+        for (int i = 0; i < fe.option_count; i++)
+            if (!strcmp(fe.option_key[i], "rp6502_mem_fill"))
+                fe.option_value[i] = fills[f].value;
+        ASSERT_TRUE(fe_load(ROMS_DIR "/mode3_8bpp.rp6502"));
+        fe_run(10);
 
-    const uint8_t *xram = (const uint8_t *)fe.get_memory_data(RETRO_MEMORY_VIDEO_RAM);
-    ASSERT_TRUE(xram != NULL);
-    /* mode3_8bpp writes nothing at the top of XRAM, so xram[0xFFFF] still
-     * holds the memory fill. */
-    ASSERT_EQ(xram[0xFFFF], 0xFF);
-    fe.unload_game();
+        const uint8_t *xram = (const uint8_t *)fe.get_memory_data(RETRO_MEMORY_VIDEO_RAM);
+        ASSERT_TRUE(xram != NULL);
+        for (unsigned a = 0xFFF0; a <= 0xFFFF; a++)
+            ASSERT_EQ_MSG(xram[a], fills[f].fill, fills[f].value);
+        fe.unload_game();
+    }
     fe_close();
 }
 

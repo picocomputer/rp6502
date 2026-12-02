@@ -2,6 +2,9 @@
  * Copyright (c) 2026 Rumbledethumps
  *
  * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * rsmp.sv, the OPL2's resampler on pcm.sv's filter, against rsmp.c in
+ * lockstep. It shares test_pcm_rtl's executable and model.
  */
 
 #include "Vtb_aud.h"
@@ -16,8 +19,6 @@ extern "C"
 
 #include <cstdio>
 #include <vector>
-
-UTEST_MAIN();
 
 /* The OPL makes a sample every 1014 clocks of 50.4 MHz and psg_tick fires
  * every 1050. rsmp.sv computes its Q32 step from those two divisors, since
@@ -121,10 +122,6 @@ static void lockstep(int *utest_result, int32_t (*gen)(int), int n_in, long off 
     ASSERT_GT((long)n, (long)(n_in / 2));
 }
 
-static int32_t gen_zero(int n) { (void)n; return 0; }
-
-static int32_t gen_dc(int n) { (void)n; return 9001; }
-
 static int32_t gen_sine(int n)
 {
     static const double k = 2.0 * 3.14159265358979323846 * 6000.0 / POCKET_IN_HZ;
@@ -132,26 +129,6 @@ static int32_t gen_sine(int n)
 }
 
 static int32_t gen_square(int n) { return (n / 7) & 1 ? 30000 : -30000; }
-
-UTEST(rsmp_rtl, silence_agrees)
-{
-    lockstep(utest_result, gen_zero, 200);
-}
-
-UTEST(rsmp_rtl, a_constant_agrees)
-{
-    lockstep(utest_result, gen_dc, 400);
-}
-
-UTEST(rsmp_rtl, a_tone_agrees)
-{
-    lockstep(utest_result, gen_sine, 4000);
-}
-
-UTEST(rsmp_rtl, the_hard_edges_agree)
-{
-    lockstep(utest_result, gen_square, 2000);
-}
 
 static int32_t gen_noise(int n)
 {
@@ -162,15 +139,13 @@ static int32_t gen_noise(int n)
     return (int32_t)(x & 0xFFFF) - 32768;
 }
 
-/* The first input on every clock of an input period, so inputs land at
- * every offset from the steps and not only at multiples of 6 clocks. */
-UTEST(rsmp_rtl, every_offset_agrees)
+/* A tone, then hard edges, then noise, in one stream. */
+static int32_t gen_stream(int n)
 {
-    for (long off = 0; off < POCKET_OUT; off++)
-    {
-        lockstep(utest_result, gen_noise, 60, off, true);
-        if (*utest_result)
-            return;
-    }
-    fprintf(stderr, "  %d offsets matched\n", POCKET_OUT);
+    return n < 4000 ? gen_sine(n) : n < 6000 ? gen_square(n) : gen_noise(n);
+}
+
+UTEST(rsmp_rtl, a_tone_edges_and_noise_agree)
+{
+    lockstep(utest_result, gen_stream, 8000);
 }

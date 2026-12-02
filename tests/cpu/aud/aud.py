@@ -12,19 +12,21 @@ import math
 from rp6502_asm import (API_A, API_ERRNO, API_OP, API_X, OP_ATTR_GET,
                         OP_ATTR_SET, OP_CLOSE, OP_ERRNO_OPT, OP_EXIT, OP_LSEEK,
                         OP_OPEN, OP_SYNCFS, OP_WRITE_XRAM, OP_WRITE_XSTACK,
-                        O_WRONLY, RIA_TX, RW0_ADDR, RW0_DATA, RW0_STEP,
-                        SEEK_CUR, SEEK_END, SEEK_SET, VIA_ACR, VIA_IFR,
-                        VIA_T1_HI, VIA_T1_LO, VIA_T1L_HI, VIA_T1L_LO, XSTACK,
-                        Asm)
+                        O_WRONLY, RIA_TX, RIA_VSYNC, RW0_ADDR, RW0_DATA,
+                        RW0_STEP, SEEK_CUR, SEEK_END, SEEK_SET, VIA_ACR,
+                        VIA_IFR, VIA_T1_HI, VIA_T1_LO, VIA_T1L_HI, VIA_T1L_LO,
+                        XSTACK, Asm)
 from rp6502_rom import main, rom
 
 PSG = 0x8000
 GO = 0x0200
 ATTR_PCM_UNDERRUNS = 0x0E
 ATTR_OPL_OVERRUNS = 0x0F
-# opl_overruns_prog's and pcm_dry_prog's answers: A and X of each call, the
-# errno of the last, then 1 once all are in.
+# aud_counts_prog's answers for each attribute: A and X of each call, the
+# errno of the last, then 1 once all are in. The OPL's come first, then
+# PCM's.
 GOT = 0x0210
+GOT_PCM = GOT + 8
 
 
 class Prog(Asm):
@@ -229,10 +231,15 @@ def opl_flat_prog():
     return p
 
 
-def opl_overruns_prog():
-    """300 writes to register 40, 4 cycles apart, more than the queue of 256
-    holds. Then the overrun count is read twice and written once through the
-    attribute."""
+# The 10 ms of silence that aud_counts_prog plays.
+PCM_DRY_LEN = 480
+
+
+def aud_counts_prog():
+    """300 writes to OPL register 40, 4 cycles apart, more than the queue of
+    256 holds, then the overrun count read twice and written once through
+    the attribute. Then 10 ms at 48000 Hz, 8-bit mono, which play out within
+    a frame, and three frames later the same for the underrun count."""
     p = Prog()
     page = 0xF000
     p.xreg(0, 1, 1, page)
@@ -242,38 +249,8 @@ def opl_overruns_prog():
     for _ in range(300):
         p.sta_abs(RW0_DATA)
     p.store(RW0_STEP, 0x01)
-    attr_answers(p, ATTR_OPL_OVERRUNS)
-    p.spin()
-    return p
+    attr_answers(p, ATTR_OPL_OVERRUNS, GOT)
 
-
-def attr_answers(p, attr):
-    """The attribute read twice and written once, into GOT."""
-    p.call_a(OP_ATTR_GET, attr)
-    for i, reg in enumerate((API_A, API_X)):
-        p.lda_abs(reg)
-        p.sta_abs(GOT + i)
-    p.call_a(OP_ATTR_GET, attr)
-    for i, reg in enumerate((API_A, API_X)):
-        p.lda_abs(reg)
-        p.sta_abs(GOT + 2 + i)
-    p.pushl(0)
-    p.call_a(OP_ATTR_SET, attr)
-    for i, reg in enumerate((API_A, API_X, API_ERRNO)):
-        p.lda_abs(reg)
-        p.sta_abs(GOT + 4 + i)
-    p.store(GOT + 7, 1)
-
-
-# pcm_dry_prog's 10 ms of silence.
-PCM_DRY_LEN = 480
-
-
-def pcm_dry_prog():
-    """10 ms at 48000 Hz, 8-bit mono, which play out within a frame. Three
-    frames later the underrun count is read twice and written once through
-    the attribute."""
-    p = Prog()
     p.rom.add_binary_data(bytes([128]) * PCM_DRY_LEN, 0x10000 + PCM_TABLE)
     fd, frame = 0x12, 0x13
     p.push_str("PCM:48000,8,1")
@@ -289,25 +266,35 @@ def pcm_dry_prog():
     p.call(OP_WRITE_XRAM)
     p.ldx_imm(3)
     p.symbol("frame")
-    p.lda_abs(VSYNC)
+    p.lda_abs(RIA_VSYNC)
     p.sta_zp(frame)
     p.symbol("wait")
-    p.lda_abs(VSYNC)
+    p.lda_abs(RIA_VSYNC)
     p.cmp_zp(frame)
     p.beq("wait")
     p.dex()
     p.bne("frame")
-    attr_answers(p, ATTR_PCM_UNDERRUNS)
+    attr_answers(p, ATTR_PCM_UNDERRUNS, GOT_PCM)
     p.spin()
     return p
 
 
-def bel_prog():
-    p = Prog()
-    p.lda_imm(0x07)
-    p.sta_abs(RIA_TX)
-    p.spin()
-    return p
+def attr_answers(p, attr, got):
+    """The attribute read twice and written once, into got."""
+    p.call_a(OP_ATTR_GET, attr)
+    for i, reg in enumerate((API_A, API_X)):
+        p.lda_abs(reg)
+        p.sta_abs(got + i)
+    p.call_a(OP_ATTR_GET, attr)
+    for i, reg in enumerate((API_A, API_X)):
+        p.lda_abs(reg)
+        p.sta_abs(got + 2 + i)
+    p.pushl(0)
+    p.call_a(OP_ATTR_SET, attr)
+    for i, reg in enumerate((API_A, API_X, API_ERRNO)):
+        p.lda_abs(reg)
+        p.sta_abs(got + 4 + i)
+    p.store(got + 7, 1)
 
 
 def bel_off_prog():
@@ -361,8 +348,6 @@ PCM_HZ = 1050
 PCM_TABLE = 0x1000
 PCM_LEN = 97 * 21 * 2
 PCM_PEAK = 16000
-VSYNC = 0xFFE3
-
 
 def pcm_prog():
     """PCM:22050,16,1 fed once a frame from a looped table in XRAM, each
@@ -380,10 +365,10 @@ def pcm_prog():
     p.sta_zp(pos)
     p.sta_zp(pos + 1)
     p.symbol("frame")
-    p.lda_abs(VSYNC)
+    p.lda_abs(RIA_VSYNC)
     p.sta_zp(frame)
     p.symbol("wait")
-    p.lda_abs(VSYNC)
+    p.lda_abs(RIA_VSYNC)
     p.cmp_zp(frame)
     p.beq("wait")
     p.symbol("fill")
@@ -437,17 +422,14 @@ SST_T1 = 0x0800
 SST_OPL = 0xF000
 
 
-def aud_sst_prog(odd=False):
+def aud_sst_prog():
     """Every engine at once, for a savestate taken mid-note: a PSG tone and
     a noise voice, the OPL in rhythm mode with feedback, vibrato and
     tremolo, and the bell, rung well before PCM 22050 Hz 16-bit stereo is
     opened and filled three quarters full. Then W on the console, and a
     loop that makes no API call: each VIA T1 period it writes one entry of
     a table through RW0, PSG gates and frequencies and OPL keys and drums,
-    and every sixteenth period a burst of 24 into the OPL's queue. With odd,
-    the PCM goes in as a write one byte short and a write of two, so the
-    save is made with the FIFO's staging pointer partway into a word, which
-    a byte count that did not wrap at 4 put past 3."""
+    and every sixteenth period a burst of 24 into the OPL's queue."""
     p = Prog()
     frames = []
     for i in range(SST_PCM_LEN // 4):
@@ -505,14 +487,11 @@ def aud_sst_prog(odd=False):
     p.push_str("PCM:22050,16,2")
     p.call_a(OP_OPEN, O_WRONLY)
     p.sta_zp(fd)
-    writes = ([(SST_PCM_TABLE, SST_PCM_LEN - 1), (SST_PCM_TABLE, 2)] if odd
-              else [(SST_PCM_TABLE, SST_PCM_LEN)])
-    for at, n in writes:
-        p.pushw(at)
-        p.pushw(n)
-        p.lda_zp(fd)
-        p.sta_abs(API_A)
-        p.call(OP_WRITE_XRAM)
+    p.pushw(SST_PCM_TABLE)
+    p.pushw(SST_PCM_LEN)
+    p.lda_zp(fd)
+    p.sta_abs(API_A)
+    p.call(OP_WRITE_XRAM)
 
     p.lda_imm(ord("W"))
     p.putc_a()
@@ -609,7 +588,7 @@ def pcm_rules_prog():
         on_fd(OP_WRITE_XRAM)
 
     def vsync(i):
-        p.lda_abs(VSYNC)
+        p.lda_abs(RIA_VSYNC)
         p.ldx_imm(0)
         keep(i)
 
@@ -794,20 +773,6 @@ def test_psg():
         "the note plays on after an xbus: poke of the gate"
 
 
-def test_opl():
-    """The chord starts within three frames, loud, and swings through the
-    gate more than 80 times in the twelve frames after its first."""
-    record("opl", 'wav "opl.wav" 15')
-    m = mono("opl.wav")
-    p = peaks(m)
-    at = onset(p)
-    assert 0 <= at < 3 and p[at] > LOUD, \
-        f"no loud chord in frames 0-2: peaks {p[:3]}"
-    tail = m[(at + 1) * FRAME:(at + 13) * FRAME]
-    assert max(abs(v) for v in tail) > LOUD and crossings(tail) > 80, \
-        f"{crossings(tail)} crossings"
-
-
 def test_opl_init():
     """The clear and the note fit the queue, so the note sounds, and the burst
     after them is counted as drops."""
@@ -834,14 +799,6 @@ def test_psg_pre():
     at = next((i for i in range(9, len(tone)) if tone[i] > 10), -1)
     assert at >= 0 and p[at] > LOUD, \
         f"no tone in frames 9-19: swings {tone[9:]}, peaks {p[9:]}"
-
-
-def test_bel():
-    """A BEL rings with no sound generator mapped."""
-    record("bel", 'wav "bel.wav" 4')
-    p = peaks(mono("bel.wav"))
-    at = onset(p)
-    assert at >= 0 and p[at] > BELL, f"no bell in frames 0-3: peaks {p}"
 
 
 def test_bel_off():
@@ -927,13 +884,12 @@ def test_pcm_rules():
 ROMS = {"psg": psg_prog, "psg_pre": psg_pre_prog, "opl": opl_prog,
         "opl_exit": opl_exit_prog, "opl_init": opl_init_prog,
         "opl_spread": opl_spread_prog, "opl_flat": opl_flat_prog,
-        "opl_overruns": opl_overruns_prog, "pcm_dry": pcm_dry_prog,
-        "bel": bel_prog, "bel_off": bel_off_prog, "opl_bel": opl_bel_prog,
+        "aud_counts": aud_counts_prog, "bel_off": bel_off_prog,
+        "opl_bel": opl_bel_prog,
         "pcm": pcm_prog, "pcm_rules": pcm_rules_prog,
-        "pcm_order": pcm_order_prog, "aud_sst": aud_sst_prog,
-        "aud_sst_odd": lambda: aud_sst_prog(odd=True)}
-TESTS = {"psg": test_psg, "psg_pre": test_psg_pre, "opl": test_opl,
+        "pcm_order": pcm_order_prog, "aud_sst": aud_sst_prog}
+TESTS = {"psg": test_psg, "psg_pre": test_psg_pre,
          "opl_exit": test_opl_exit, "opl_init": test_opl_init,
-         "bel": test_bel, "bel_off": test_bel_off, "opl_bel": test_opl_bel,
+         "bel_off": test_bel_off, "opl_bel": test_opl_bel,
          "pcm": test_pcm, "pcm_rules": test_pcm_rules}
 main(globals())

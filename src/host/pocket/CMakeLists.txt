@@ -32,8 +32,18 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     set(BS_LINES "")
     # The template was saved by 18.1.1, which names the timing analyzer's
     # settings TIMING_ANALYZER_. 17.0.2 knows them only as TIMEQUEST_.
+    # Its synthesis and fitter effort settings are left out, so Quartus's
+    # defaults apply: this core closes timing on its own logic, and the
+    # template's high-performance effort and physical synthesis cost
+    # minutes a fit. A path that misses at defaults gets shortened at its
+    # source, not hidden by fitter effort.
+    set(BS_EFFORT "OPTIMIZATION_MODE|OPTIMIZATION_TECHNIQUE|PHYSICAL_SYNTHESIS_"
+        "|ADV_NETLIST_OPT_|PRE_MAPPING_RESYNTHESIS|MUX_RESTRUCTURE"
+        "|ROUTER_LCELL_INSERTION|ROUTER_CLOCKING_TOPOLOGY|ECO_OPTIMIZE_TIMING"
+        "|PERIPHERY_TO_CORE_PLACEMENT|FITTER_EFFORT")
+    string(CONCAT BS_EFFORT ${BS_EFFORT})
     foreach(line ${BS_TEMPLATE})
-        if(NOT line MATCHES "_FILE|SEARCH_PATH|SIGNALTAP")
+        if(NOT line MATCHES "_FILE|SEARCH_PATH|SIGNALTAP|-name (${BS_EFFORT})")
             string(REPLACE "-name TIMING_ANALYZER_" "-name TIMEQUEST_"
                 line "${line}")
             list(APPEND BS_LINES "${line}")
@@ -41,9 +51,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     endforeach()
     list(APPEND BS_LINES
         "set_global_assignment -name GENERATE_RBF_FILE ON"
-        "set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL"
-        "set_global_assignment -name SYNCHRONIZER_IDENTIFICATION \"FORCED IF ASYNCHRONOUS\""
-        )
+        "set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL")
     # The SDRAM's registers are placed in the I/O elements, so the paths to
     # and from its pins are the same on every fit.
     foreach(pin dram_a dram_ba dram_dq dram_dqm dram_cke
@@ -51,13 +59,6 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         list(APPEND BS_LINES
             "set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to ${pin}")
     endforeach()
-    # pcm's accumulator feeds a multiplier, and the fitter would pack it
-    # into that DSP block as its input register and keep a copy in logic
-    # for the adder. The DSP block's clock arrives 0.7 ns after the logic's,
-    # so the copy would reach the packed register too soon. The accumulator
-    # stays in logic, one register, and the multiplier takes it unregistered.
-    list(APPEND BS_LINES
-        "set_instance_assignment -name QII_AUTO_PACKED_REGISTERS OFF -to \"*|pcm:pcm|acc[*]\"")
     list(APPEND BS_LINES
         "set_instance_assignment -name FAST_INPUT_REGISTER ON -to dram_dq"
         "set_global_assignment -name SEARCH_PATH ${POCKET_DIR}"
@@ -66,14 +67,18 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         "set_global_assignment -name VERILOG_FILE ${APF}/core/pin_ddio_clk.v"
         "set_global_assignment -name SDC_FILE ${APF}/apf/apf_constraints.sdc"
         "set_global_assignment -name SYSTEMVERILOG_FILE ${RP6502_SRC}/host/pocket/core/core_top.sv"
-        "set_global_assignment -name VERILOG_FILE ${RP6502_SRC}/host/pocket/core/pocket_pll.v"
-        "set_global_assignment -name SDC_FILE ${RP6502_RTL_SDC}"
+        "set_global_assignment -name VERILOG_FILE ${RP6502_SRC}/host/pocket/core/pocket_pll.v")
+    # The machine's SDC files, after apf_constraints.sdc creates the clocks
+    # and before pocket.sdc, which bounds what sync.sdc cuts.
+    foreach(sdc ${RP6502_RTL_SDC})
+        list(APPEND BS_LINES "set_global_assignment -name SDC_FILE ${sdc}")
+    endforeach()
+    list(APPEND BS_LINES
         "set_global_assignment -name SDC_FILE ${RP6502_SRC}/host/pocket/quartus/pocket.sdc"
         # Quartus finds an `include only by a search path, never in the
         # project's files, and hazard3's sources and their overrides
         # include its headers by name. The modules are all listed.
-        "set_global_assignment -name SEARCH_PATH ${RP6502_VENDOR}/hazard3/hdl"
-        "set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF")
+        "set_global_assignment -name SEARCH_PATH ${RP6502_VENDOR}/hazard3/hdl")
     foreach(src ${RP6502_RTL_SOURCES} ${RP6502_RTL_HAZARD3}
             ${RP6502_ASSETS}/pocket_version_pkg.sv)
         if(src MATCHES "\\.sv$")
@@ -87,7 +92,7 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         endif()
         list(APPEND BS_MACHINE_SOURCES ${src})
     endforeach()
-    foreach(src pocket_sdram pocket_stage pocket_fifo pocket_video
+    foreach(src pocket_sdram pocket_stage pocket_fifo pocket_word pocket_video
             pocket_i2s pocket_bridge pocket_file pocket_sst pocket_bars
             pocket_link pocket_core)
         list(APPEND BS_LINES
@@ -125,7 +130,8 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         # the 5CEBA4F23C8 has 308 M10K blocks
         MAX_M10K 308
         DRC_BASELINE ${RP6502_SRC}/host/pocket/quartus/drc_baseline.txt
-        COUNTS ${RP6502_SRC}/host/pocket/quartus/wiring_sdc_counts.txt
+        SDC ${RP6502_RTL_SDC} ${RP6502_SRC}/host/pocket/quartus/pocket.sdc
+        COUNTS ${RP6502_SRC}/host/pocket/quartus/sdc_counts.txt
         MAP COMMAND ${QUARTUS_MAP} rp6502
         FIT COMMAND ${QUARTUS_FIT} rp6502
             COMMAND ${QUARTUS_STA} rp6502
@@ -156,6 +162,8 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
             "-DSTAMP_CI=${RP6502_CI_VALUE}"
             "-DSTAMP_GIT=${RP6502_GIT_VALUE}"
             -P ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake
+        COMMAND ${CMAKE_COMMAND} -E copy ${RP6502_GEN}/pocket_data.json
+            ${PKG_DIR}/Cores/Rumbledethumps.RP6502/data.json
         COMMAND ${CMAKE_COMMAND} -E make_directory
             ${PKG_DIR}/Assets/rp6502/common
         COMMAND ${CMAKE_COMMAND} -E copy ${SW_BIN_POCKET}
@@ -164,7 +172,9 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
             ${PKG_DIR}/Cores/Rumbledethumps.RP6502/core.bin
         COMMAND ${CMAKE_COMMAND} -E touch ${POCKET_DIR}/package.stamp
         DEPENDS ${POCKET_DIR}/core.bin ${SW_BIN_POCKET} ${PKG_DIST_FILES}
+            ${RP6502_GEN}/pocket_data.json
             ${CMAKE_CURRENT_LIST_DIR}/stamp_core_json.cmake ${RP6502_STAMP_SCRIPT}
+            ${CMAKE_CURRENT_LIST_DIR}/credits.txt
         COMMENT "Assembling the Pocket core package"
         VERBATIM)
     # The one Pocket target, which always ends with the package. There is no

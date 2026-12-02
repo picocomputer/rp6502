@@ -11,8 +11,8 @@
  * its memories first, so an item the restore leaves out shows.
  */
 
-#include "Vpsg_sst.h"
-#include "Vpsg_sst___024root.h"
+#include "Vpsg.h"
+#include "Vpsg___024root.h"
 
 #include "utest.h"
 
@@ -67,7 +67,7 @@ static bool skipped(int skip, int a)
            && a < 0x710 + 16 * (skip - SKIP_VOICE);
 }
 
-static void edge(Vpsg_sst *d)
+static void edge(Vpsg *d)
 {
     d->clk = 1;
     d->eval();
@@ -79,15 +79,15 @@ static void edge(Vpsg_sst *d)
     d->sst_we = 0;
 }
 
-static Vpsg_sst *make(const char *name)
+static Vpsg *make(const char *name)
 {
-    Vpsg_sst *d = new Vpsg_sst{name};
+    Vpsg *d = new Vpsg{name};
     d->clk = 0;
     d->eval();
     return d;
 }
 
-static void snoop(Vpsg_sst *d, uint16_t addr, uint8_t val)
+static void snoop(Vpsg *d, uint16_t addr, uint8_t val)
 {
     d->q_we = 1;
     d->q_addr = addr;
@@ -96,7 +96,7 @@ static void snoop(Vpsg_sst *d, uint16_t addr, uint8_t val)
 }
 
 /* Eight voices gated, voice 3 noise, and a long bell, struck or let go. */
-static void program(Vpsg_sst *d, uint16_t at, std::mt19937 &r, bool bell)
+static void program(Vpsg *d, uint16_t at, std::mt19937 &r, bool bell)
 {
     d->xaddr_we = 1;
     d->xaddr_wdata = at;
@@ -150,20 +150,20 @@ struct Stream
         if (b == 1)
             val &= 0x1F;
     }
-    void apply(Vpsg_sst *d) const
+    void apply(Vpsg *d) const
     {
         d->q_we = we;
         d->q_addr = addr;
         d->q_val = val;
     }
-    void drive(Vpsg_sst *d)
+    void drive(Vpsg *d)
     {
         next();
         apply(d);
     }
 };
 
-static std::vector<uint32_t> image(Vpsg_sst *d, const std::vector<int> &at)
+static std::vector<uint32_t> image(Vpsg *d, const std::vector<int> &at)
 {
     std::vector<uint32_t> img;
     d->sst_own = 1;
@@ -180,7 +180,7 @@ static std::vector<uint32_t> image(Vpsg_sst *d, const std::vector<int> &at)
 
 /* As opl's: skip leaves an item out, and cut is cleared in flop word
  * cut_at. */
-static void restore(Vpsg_sst *d, const std::vector<uint32_t> &img, int skip,
+static void restore(Vpsg *d, const std::vector<uint32_t> &img, int skip,
                     int cut_at, uint32_t cut, std::mt19937 &r)
 {
     std::vector<int> arr = arrays(), fl = flops();
@@ -216,9 +216,12 @@ struct Case
     long samples = 2000;
 };
 
+/* Whether the last request waited for the walk to end. */
+static bool g_waited;
+
 static long run_case(const Case &c, bool check_image = true)
 {
-    Vpsg_sst *a = make("a"), *b = make("b");
+    Vpsg *a = make("a"), *b = make("b");
     std::mt19937 rr(c.seed * 7 + 3), pa(c.seed), pb(c.seed + 99);
     Stream sa(c.seed + 1, 0x8000), sb(c.seed + 1000, 0x9040);
 
@@ -253,6 +256,7 @@ static long run_case(const Case &c, bool check_image = true)
         a->xaddr_wdata = 0x8000;
         edge(a);
     }
+    g_waited = !a->psg_quiet;
     while (!a->psg_quiet)
     {
         sa.drive(a);
@@ -315,20 +319,15 @@ static long run_case(const Case &c, bool check_image = true)
     return bad;
 }
 
-UTEST(psg_sst, a_save_mid_note_comes_back)
-{
-    Case c;
-    c.seed = 11;
-    c.offset = 300;
-    ASSERT_EQ(-1L, run_case(c));
-}
-
-/* 64 request points across one walk and the sample around it, each
- * stopped at quiet plus 0, 4 or 23 clocks. */
+/* Request points across one walk and the sample around it, each
+ * stopped at quiet plus 0, 4 or 23 clocks, until each lag has stopped
+ * both on a request in the walk and on one after it. */
 UTEST(psg_sst, every_save_point_in_a_sample_comes_back)
 {
     static const int lags[] = {0, 4, 23};
-    for (int i = 0; i < 64; i++)
+    bool seen[2][3] = {};
+    int left = 6, i;
+    for (i = 0; i < 64 && left; i++)
     {
         Case c;
         c.seed = 100 + (unsigned)i;
@@ -340,7 +339,14 @@ UTEST(psg_sst, every_save_point_in_a_sample_comes_back)
             fprintf(stderr, "  offset %d lag %d: differs at %ld\n", c.offset,
                     c.lag, bad);
         ASSERT_EQ(-1L, bad);
+        if (!seen[g_waited][i % 3])
+        {
+            seen[g_waited][i % 3] = true;
+            left--;
+        }
     }
+    fprintf(stderr, "  %d request points\n", i);
+    ASSERT_EQ(0, left);
 }
 
 /* A save between a pointer write and the walk that clears the envelopes
@@ -386,5 +392,3 @@ UTEST(psg_sst, every_saved_item_matters)
         ASSERT_NE(-1L, bad);
     }
 }
-
-UTEST_MAIN();

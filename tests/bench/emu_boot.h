@@ -12,12 +12,15 @@
 #include "core/vga/vga_emu.h"
 #include "core/sys/sys.h"
 #include "core/rom/rom.h"
+#include "tb_shard.h"
 #include "utest.h"
 
 #define UTEST_MAIN_EMU()                             \
     UTEST_STATE();                                   \
     int main(int argc, const char *const argv[])     \
     {                                                \
+        if (tb_shard(argc, argv))                    \
+            return tb_shard_run(argc, argv);         \
         sys_init();                                 \
         return utest_main(argc, argv);               \
     }

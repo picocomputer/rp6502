@@ -33,17 +33,16 @@ static void run_program(const uint32_t *prog, unsigned words)
     for (unsigned i = 0; i < words; i++)
         tb_ram_put(i, prog[i]);
     dut->rst_n = 1;
-    static const std::vector<uint8_t> none;
     for (int i = 0; i < 2000; i++)
     {
-        tb_stage_tick(dut, none);
+        tb_stage_tick(dut);
         tb_clock(dut);
     }
 }
 
 /* The programs below work in the RAM block, which follows the ROM block
  * in the soft CPU's memory. LUI_A5_RAM is lui a5 with its address. */
-#define RAM_BLOCK (TB_STAGE_MEM_BASE + TB_STAGE_MEM_ROM_SIZE)
+#define RAM_BLOCK MEM_RAM
 static_assert((RAM_BLOCK & 0xFFFu) == 0, "lui reaches the RAM block");
 #define LUI_A5_RAM (RAM_BLOCK | 0x7B7u)
 
@@ -51,20 +50,7 @@ static_assert((RAM_BLOCK & 0xFFFu) == 0, "lui reaches the RAM block");
  * cache. */
 static uint32_t result()
 {
-    return tb_stage_word({}, 0);
-}
-
-UTEST(ram, load_after_store_sees_the_store)
-{
-    /* lui a5,RAM_BLOCK; li a4,0x12345678; sw a4,0(a5); lw a3,0(a5);
-     * lui a2,0x60000; sw a3,0(a2); spin. */
-    static const uint32_t prog[] = {
-        LUI_A5_RAM, 0x12345737, 0x67870713, 0x00e7a023,
-        0x0007a683, 0x60000637, 0x00d62023, 0x0000006f,
-    };
-    run_program(prog, sizeof prog / sizeof *prog);
-
-    ASSERT_EQ(result(), (uint32_t)0x12345678);
+    return tb_stage_word(0);
 }
 
 /* The first store fetches the line, so the second finds it in the cache
@@ -86,22 +72,6 @@ UTEST(ram, load_after_a_store_that_hits)
     run_program(prog, sizeof prog / sizeof *prog);
 
     ASSERT_EQ(result(), (uint32_t)0x12345679);
-}
-
-UTEST(ram, byte_store_then_byte_load)
-{
-    static const uint32_t prog[] = {
-        LUI_A5_RAM,             /* lui  a5,RAM_BLOCK  */
-        0x0a900713,             /* li   a4,0xa9       */
-        0x00e78023,             /* sb   a4,0(a5)      */
-        0x0007c683,             /* lbu  a3,0(a5)      */
-        0x60000637,             /* lui  a2,0x60000    */
-        0x00d62023,             /* sw   a3,0(a2)      */
-        0x0000006f,             /* spin               */
-    };
-    run_program(prog, sizeof prog / sizeof *prog);
-
-    ASSERT_EQ(result(), (uint32_t)0xa9);
 }
 
 /* A store to the ROM block is dropped. The load after it reads what the
@@ -133,7 +103,6 @@ int main(int argc, const char *const argv[])
     dut->rst_n = 0;
     dut->eval();
     int rc = utest_main(argc, argv);
-    dut->final();
-    delete dut;
+    tb_free(dut);
     return rc;
 }

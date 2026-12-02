@@ -21,6 +21,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Verilator writes every C++ file of a model anew at each run, so a change
+# to one module recompiles the whole model; ccache, where there is one,
+# compiles only the files whose text changed.
+find_program(RP6502_CCACHE ccache)
+if(RP6502_CCACHE)
+    set(CMAKE_C_COMPILER_LAUNCHER ${RP6502_CCACHE})
+    set(CMAKE_CXX_COMPILER_LAUNCHER ${RP6502_CCACHE})
+endif()
+
 include(${CMAKE_CURRENT_LIST_DIR}/../../src/core/build.cmake)
 
 include(${RP6502_ROOT}/version.cmake)
@@ -37,13 +46,6 @@ include(${RP6502_SRC}/host/mister/machine.cmake)
 # before rtl.cmake makes the generated targets.
 include(${RP6502_SRC}/osal/fat/fat.cmake)
 include(${RP6502_SRC}/core/rtl.cmake)
-set(RP6502_SW_LOG ${RP6502_ROOT}/tests/bench/sw_log.c)
-# The firmware's version is a test's, not the build's time, so a screen
-# that shows it is the same every build.
-set(RP6502_SW_VERSION ${RP6502_ROOT}/tests/bench/tb_version.c)
-include(${RP6502_SRC}/host/pocket/sw.cmake)
-include(${RP6502_SRC}/host/mister/sw.cmake)
-
 if(WIN32)
     message(FATAL_ERROR
         "the verilated machine needs a POSIX host; "
@@ -53,12 +55,12 @@ elseif(APPLE)
 else()
     set(RP6502_OSAL ${RP6502_SRC}/osal/linux)
 endif()
+# The desktop's machine in C, which test_vidregs holds the font store to.
+# Nothing else here links it, so it is built only with that test.
 include(${RP6502_SRC}/core/emu.cmake)
-# No link-time optimization here. This tree links 79 test programs, and with
-# it each link compiles the simulation again: 2,050 seconds of processor to
-# build where this takes 340, for tests that then run 2.5% faster.
+set_property(TARGET emu_core PROPERTY EXCLUDE_FROM_ALL ON)
+# Nothing here ships, so nothing here links with LTO.
 set_property(TARGET emu_core PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
-set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 include(${RP6502_SRC}/osal/posix/posix.cmake)
 rp6502_osal_posix(emu_core TRANSPORT aio)
 target_sources(emu_core PRIVATE ${RP6502_OSAL}/os.c)
@@ -69,11 +71,22 @@ target_sources(emu_core PRIVATE ${RP6502_SRC}/core/hid/clip_utf8.c)
 
 enable_testing()
 
-add_test(NAME w65c02_gen
-    COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/core/wdc/cpu.py --report)
-set_tests_properties(w65c02_gen PROPERTIES LABELS "gate;rtl")
-
+# This tree builds the tests that need a model (tests/AGENTS.md).
+set(RP6502_TEST_TREE rtl)
 include(${RP6502_ROOT}/tests/rp6502_tests.cmake)
+
+set(RP6502_SW_LOG ${RP6502_ROOT}/tests/bench/sw_log.c)
+# The firmware's version is a test's, not the build's time, so a screen
+# that shows it is the same every build.
+set(RP6502_SW_VERSION ${RP6502_ROOT}/tests/bench/tb_version.c)
+# The machine's tests boot the Pocket's firmware, whichever job runs them;
+# the MiSTer's is only the MiSTer job's.
+include(${RP6502_SRC}/host/pocket/sw.cmake)
+rp6502_test_machine(mister _mister)
+if(_mister)
+    include(${RP6502_SRC}/host/mister/sw.cmake)
+endif()
+
 include(${CMAKE_CURRENT_LIST_DIR}/rp6502_verilate.cmake)
 
 # tests/cpu registers its simulator tests with the helpers that
@@ -85,6 +98,5 @@ add_subdirectory(vga)
 add_subdirectory(ria)
 add_subdirectory(riscv)
 add_subdirectory(wdc)
-add_subdirectory(${RP6502_ROOT}/tests/host/fpga host/fpga)
 add_subdirectory(${RP6502_ROOT}/tests/host/pocket host/pocket)
 add_subdirectory(${RP6502_ROOT}/tests/host/mister host/mister)

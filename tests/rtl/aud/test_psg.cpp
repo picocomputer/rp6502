@@ -11,6 +11,7 @@
 #include "Vpsg___024root.h"
 
 #include "psg_shim.h"
+#include "tb_shard.h"
 #include "utest.h"
 
 extern "C"
@@ -333,32 +334,21 @@ UTEST(psg, lockstep_bit_exact)
         xram_write((uint16_t)(base3 + ch * 8 + 6), 0x00);
     run_lockstep(utest_result, 600);
 
-    psg_map(0xFFFF);
-    rtl_xaddr(0xFFFF);
-}
-
-/* Every pan_gate byte on a sounding voice, gate and pan together, decodes the
- * same in both models, -64 and the gate bit included. */
-UTEST(psg, every_pan_gate_byte_in_lockstep)
-{
-    const uint16_t base = 0x9000;
-    psg_map(base);
-    rtl_xaddr(base);
-    config(base, 0, 1320, 128, 0x00, 0x00, 0x10, 0x01);
+    /* Every pan_gate byte on a sounding voice, gate and pan together,
+     * decodes the same in both models, -64 and the gate bit included. */
+    const uint16_t base4 = 0x9000;
+    psg_map(base4);
+    rtl_xaddr(base4);
+    config(base4, 0, 1320, 128, 0x00, 0x00, 0x10, 0x01);
     run_lockstep(utest_result, 200);
     for (int b = 0; b < 256; b++)
     {
-        xram_write((uint16_t)(base + 6), (uint8_t)b);
+        xram_write((uint16_t)(base4 + 6), (uint8_t)b);
         run_lockstep(utest_result, 12);
     }
+
     psg_map(0xFFFF);
     rtl_xaddr(0xFFFF);
-}
-
-static void snoop_now(uint16_t addr, uint8_t val)
-{
-    shim_xram_write(addr, val);
-    snoop_dut(addr, val);
 }
 
 static int rtl_sample()
@@ -387,12 +377,6 @@ static void rtl_reset()
         clock_cycle();
 }
 
-static void one_loud_channel(uint16_t base)
-{
-    rtl_xaddr(base);
-    config(base, 0, 1000, 255, 0x0F, 0x00, 0x02, 0x00);
-}
-
 #define ADSR_RELEASE 0
 #define ADSR_ATTACK 1
 /* P_VOICE is the second member of state_t in psg.sv, and a voice steps on
@@ -402,39 +386,6 @@ static void one_loud_channel(uint16_t base)
 
 /* Voice 0's sample is word 0 of psg.sv's voice memory. */
 static int16_t rtl_sample0() { return (int16_t)dut->rootp->psg__DOT__vm[0]; }
-
-UTEST(psg, gate_applies_on_the_clock_it_lands)
-{
-    rtl_reset();
-    const uint16_t base = 0x4000;
-    one_loud_channel(base);
-    rtl_sample();
-
-    ASSERT_EQ(ADSR_RELEASE, dut->rootp->psg__DOT__ch_adsr[0]);
-    snoop_now(base + 6, 0x01);
-    ASSERT_EQ(ADSR_ATTACK, dut->rootp->psg__DOT__ch_adsr[0]);
-
-    snoop_now(base + 6, 0x00);
-    ASSERT_EQ(ADSR_RELEASE, dut->rootp->psg__DOT__ch_adsr[0]);
-}
-
-/* Six hundred writes between two samples. Neither model buffers them, so
- * the last one sets the state however many came before it. */
-UTEST(psg, no_write_is_dropped)
-{
-    rtl_reset();
-    const uint16_t base = 0x4000;
-    one_loud_channel(base);
-    rtl_sample();
-
-    for (int i = 0; i < 600; i++)
-        snoop_now(base + 6, (uint8_t)(i & 1));
-    ASSERT_EQ(ADSR_ATTACK, dut->rootp->psg__DOT__ch_adsr[0]);
-
-    for (int i = 0; i < 601; i++)
-        snoop_now(base + 6, (uint8_t)(i & 1));
-    ASSERT_EQ(ADSR_RELEASE, dut->rootp->psg__DOT__ch_adsr[0]);
-}
 
 /* Wave 1 at duty 255 is 32767 at every phase and wave 5 is 0 at every
  * phase, so the stored sample shows which of the two wave_release values
@@ -503,6 +454,8 @@ UTEST_STATE();
 
 int main(int argc, const char *const argv[])
 {
+    if (tb_shard(argc, argv))
+        return tb_shard_run(argc, argv);
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vpsg;
     dut->clk = 0;

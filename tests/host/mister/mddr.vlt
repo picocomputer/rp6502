@@ -1,6 +1,0 @@
-// Copyright (c) 2026 Rumbledethumps
-// SPDX-License-Identifier: BSD-3-Clause
-// The bench reaches nothing of mem_pkg's ROM block, which ROM_WORDS sizes
-// for soc and mister_core.
-`verilator_config
-lint_off -rule UNUSEDPARAM -file "*src/core/riscv/mem_pkg.sv"

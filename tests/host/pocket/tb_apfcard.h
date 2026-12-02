@@ -43,7 +43,9 @@
  *   sends it.
  * - A Slot Write that fails, as on a card that is full or pulled: the
  *   test picks one, fail_write, and the model answers it 2 and writes
- *   nothing. What the host answers then is not measured.
+ *   nothing. An Open File that fails likewise, fail_open, answered 2 with
+ *   nothing opened or resized. What the host answers then is not
+ *   measured.
  * - Reads served while a Memory is written: not modelled. A community
  *   PlayStation core, https://github.com/GuardianSoul/openfpga-PlayStation,
  *   reports the Pocket serves none then. */
@@ -88,27 +90,10 @@ struct tb_apfcard
     int opens = 0, resizes = 0, reads = 0, writes = 0, getfiles = 0, stray = 0;
     /* The size of every resize, in order. */
     std::vector<uint32_t> resized;
-    /* The Slot Write, counted from 1 by writes, that fails; 0 for none. */
+    /* The Slot Write, counted from 1 by writes, that fails; 0 for none.
+     * The Open File, counted from 1 by opens, likewise. */
     int fail_write = 0;
-
-    template <typename S> void io(S &s)
-    {
-        tb_snap_io(s, files);
-        tb_snap_io(s, ghosts);
-        tb_snap_io(s, stale);
-        tb_snap_io(s, dirs);
-        tb_snap_io(s, bound);
-        tb_snap_io(s, phantom);
-        tb_snap_io(s, size);
-        tb_snap_io(s, opens);
-        tb_snap_io(s, resizes);
-        tb_snap_io(s, reads);
-        tb_snap_io(s, writes);
-        tb_snap_io(s, getfiles);
-        tb_snap_io(s, stray);
-        tb_snap_io(s, resized);
-        tb_snap_io(s, fail_write);
-    }
+    int fail_open = 0;
 
     /* A fresh configuration of the core: every slot bound to nothing, as a
      * deferload slot is until an Open File, and nothing counted. */
@@ -139,6 +124,8 @@ struct tb_apfcard
         std::string path((const char *)param, strnlen((const char *)param, 256));
         uint32_t flags = word(param + 256), want = word(param + 260);
         opens++;
+        if (opens == fail_open)
+            return 2;
         if (slot >= TB_APF_SLOTS || path.empty() || path[0] != '/')
             return 4;
         std::string parent = path.substr(0, path.rfind('/'));

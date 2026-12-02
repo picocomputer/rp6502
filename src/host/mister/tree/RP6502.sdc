@@ -7,4 +7,5 @@
 # of rtl/pll among them, puts the three in one clock group, apart from
 # sys/'s own clocks, and derives their uncertainty. Nothing crosses from
 # clk_sys into CLK_VIDEO, which is clk_sys. src/core/sys/wiring.sdc, in
-# rtl/, holds the machine's multicycles.
+# rtl/, holds the machine's multicycles, and sync.sdc beside it the cut
+# into every synchronizer's first flop.

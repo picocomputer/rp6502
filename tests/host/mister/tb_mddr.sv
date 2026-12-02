@@ -7,14 +7,15 @@
  * staging and line ports and the boot loader's writer, in front of
  * mister_ddr, the DDR3's port, which window 6 of the host window shares.
  * The test is wiring, the boot loader, the soft CPU's reset, Load ROM's
- * fence and sys_top's RESET, and the DDR3 behind the port (tb_mainss.h).
+ * fence and sys_top's RESET, through mister_core's synchronizer, and the
+ * DDR3 behind the port (tb_mainss.h).
  */
 
 module tb_mddr
     import mem_pkg::*;
 #(
-    /* The cache's line, in the soft CPU's words. */
-    parameter int LINE_WORDS = 8
+    /* The cache's line, in the soft CPU's words, as mister_core has it. */
+    localparam int LINE_WORDS = 8
 ) (
     input logic clk,
     input logic rst_n,
@@ -61,7 +62,7 @@ module tb_mddr
     input logic ddr_dout_ready
 );
 
-    logic mem_req, mem_we, mem_take, mem_rvalid, mem_rlast;
+    logic mem_req, mem_we, mem_take, mem_rvalid, mem_rlast, mem_rdrop;
     logic [28:0] mem_addr;
     logic [7:0] mem_beats, mem_be;
     logic [32*LINE_WORDS-1:0] mem_wdata;
@@ -97,12 +98,17 @@ module tb_mddr
         .ddr_take(mem_take),
         .ddr_rvalid(mem_rvalid),
         .ddr_rlast(mem_rlast),
+        .ddr_rdrop(mem_rdrop),
         .ddr_rdata(mem_rdata)
     );
 
+    logic sys_reset_s;
+    sync #(.INIT(1'b1)) sys_reset_sync (.clk(clk), .d(sys_reset),
+        .q(sys_reset_s));
+
     mister_ddr #(.LINE_WORDS(LINE_WORDS)) ddr (
         .clk(clk),
-        .sys_reset(sys_reset),
+        .sys_reset_s(sys_reset_s),
         .mem_req(mem_req),
         .mem_we(mem_we),
         .mem_addr(mem_addr),
@@ -112,6 +118,7 @@ module tb_mddr
         .mister_ddr_mem_take(mem_take),
         .mister_ddr_mem_rvalid(mem_rvalid),
         .mister_ddr_mem_rlast(mem_rlast),
+        .mister_ddr_mem_rdrop(mem_rdrop),
         .mister_ddr_mem_rdata(mem_rdata),
         .host_addr(host_addr),
         .host_we(host_we),

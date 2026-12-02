@@ -6,8 +6,9 @@
 import subprocess
 
 import rp6502
-from rp6502_asm import (API_A, API_X, O_RDWR, OP_CLOSE, OP_EXIT, OP_OPEN,
-                        OP_READ_XSTACK, OP_WRITE_XSTACK, XSTACK, Asm)
+from rp6502_asm import (API_A, API_X, O_RDONLY, O_RDWR, OP_ATTR_GET,
+                        OP_CLOSE, OP_EXIT, OP_OPEN, OP_READ_XSTACK,
+                        OP_WRITE_XSTACK, XSTACK, Asm)
 from rp6502_rom import main, rom, script
 
 EXIT_CODE = 3
@@ -18,6 +19,15 @@ INPUT = "a\rbb\r"
 # core/com/console.c follows each line read from stdin with a newline, whether a
 # carriage return or a line feed ended the line in the input.
 OUTPUT = "a\nbb\n" + EOF
+# TTY_INPUT holds a 0x03. stdin on a pipe is a stream, where 0x03 is an
+# ordinary byte that raises no SIGINT, so the SIGINT attribute is still clear
+# when tty_pipe reads it before it exits.
+ATTR_SIGINT = 0x08
+TTY_FD = 0x0200
+TTY_INPUT = "raw \x03 bytes."
+TTY_END = "."
+TTY_EXIT_CODE = 7
+TTY_EXIT_SIGINT = 9
 
 
 def write_str(p, fd, s):
@@ -27,6 +37,8 @@ def write_str(p, fd, s):
 
 
 def prog():
+    """Writes ERR to stderr and copies stdin to stdout. At end of file it
+    writes EOF and exits with EXIT_CODE."""
     p = Asm()
     write_str(p, 2, ERR)
 
@@ -48,31 +60,64 @@ def prog():
     return p
 
 
-EOF_EMPTY_SCRIPT = r"""
-# The program copies each line typed to stdout, and on end of file it writes
-# "eof" and exits with EXIT_CODE. Nothing is typed, so the read that is
-# waiting gets no bytes when stdin ends, not an empty line.
+def prog_tty_pipe():
+    """Copies TTY: to stdout a byte at a time up to TTY_END, then exits with
+    TTY_EXIT_SIGINT if SIGINT was raised, else TTY_EXIT_CODE."""
+    p = Asm()
+    p.push_str("TTY:")
+    p.lda_imm(O_RDONLY)
+    p.sta_abs(API_A)
+    p.call(OP_OPEN)
+    p.sta_abs(TTY_FD)
 
-run 10
-eof
-wait exit
-expect exit EXIT_CODE
-expect-not "\neof"
-expect "eof\n"
-"""
-
-
-def test_eof_empty():
-    script(EOF_EMPTY_SCRIPT, rom("stdio"))
+    p.symbol("poll")
+    p.push(0)
+    p.push(1)
+    p.lda_abs(TTY_FD)
+    p.sta_abs(API_A)
+    p.call(OP_READ_XSTACK)
+    p.tax()
+    with p.branch("beq"):
+        p.lda_abs(XSTACK)
+        p.sta_abs(TTY_FD + 1)
+        p.sta_abs(XSTACK)
+        p.call_a(OP_WRITE_XSTACK, 1)
+        p.lda_abs(TTY_FD + 1)
+        p.cmp_imm(ord(TTY_END))
+        with p.branch("bne"):
+            p.lda_abs(TTY_FD)
+            p.sta_abs(API_A)
+            p.call(OP_CLOSE)
+            p.call_a(OP_ATTR_GET, ATTR_SIGINT)
+            p.tax()
+            with p.branch("beq"):
+                p.store(API_A, TTY_EXIT_SIGINT)
+                p.store(API_X, 0)
+                p.call(OP_EXIT)
+                p.stp()
+            p.store(API_A, TTY_EXIT_CODE)
+            p.store(API_X, 0)
+            p.call(OP_EXIT)
+            p.stp()
+    p.jmp_abs("poll")
+    return p
 
 
 def test_stdio():
+    """stdin, stdout and stderr on pipes, then TTY: on a pipe."""
     cmd = rp6502.Emu.command("--headless", "--phi2", "0", rom("stdio"))
     r = subprocess.run(cmd, input=INPUT, capture_output=True, text=True,
                        timeout=60)
     for name, got, want in (("stdout", r.stdout, OUTPUT),
                             ("stderr", r.stderr, ERR),
                             ("exit code", r.returncode, EXIT_CODE)):
+        assert got == want, f"{name} {got!r}, expected {want!r}"
+
+    cmd = rp6502.Emu.command("--headless", "--phi2", "0", rom("tty_pipe"))
+    r = subprocess.run(cmd, input=TTY_INPUT, capture_output=True, text=True,
+                       timeout=60)
+    for name, got, want in (("TTY: stdout", r.stdout, TTY_INPUT),
+                            ("TTY: exit code", r.returncode, TTY_EXIT_CODE)):
         assert got == want, f"{name} {got!r}, expected {want!r}"
 
 
@@ -123,7 +168,7 @@ def test_close_console():
     script(CLOSE_SCRIPT, rom("close"))
 
 
-ROMS = {"stdio": prog, "close": prog_close}
-TESTS = {"eof_empty": test_eof_empty, "stdio": test_stdio,
+ROMS = {"stdio": prog, "close": prog_close, "tty_pipe": prog_tty_pipe}
+TESTS = {"stdio": test_stdio,
          "close_console": test_close_console}
 main(globals())

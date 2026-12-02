@@ -20,8 +20,8 @@
  * mmio.h's MEM_RAM. The cache in soc.sv holds the newest copy of the lines
  * the soft CPU has stored to, so a program hands a test its results
  * through the staging store. */
-#define TB_RAM_BYTES TB_STAGE_MEM_SIZE
-#define TB_RAM_ROM TB_STAGE_MEM_ROM_SIZE
+#define TB_RAM_BYTES MEM_MAX
+#define TB_RAM_ROM MEM_ROM_MAX
 
 /* A line takes this many clocks, about what a host's memory takes. */
 #define TB_RAM_WAIT 16

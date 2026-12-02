@@ -79,24 +79,7 @@ source files.qip
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
 
 # --------------------------------------------------------------------------
-# RP6502. Above this block the file is Template_MiSTer's Template.qsf, but
-# for TIMEQUEST_MULTICORNER_ANALYSIS, which is ON so the timing report
-# judges every corner the fitter already optimises for.
+# RP6502. The file is Template_MiSTer's Template.qsf but for
+# TIMEQUEST_MULTICORNER_ANALYSIS, which is ON so the timing report judges
+# every corner the fitter already optimises for.
 # --------------------------------------------------------------------------
-
-# Every register that only samples a signal from another clock domain,
-# in sys/ as in the core, is a synchronizer: the fitter places each chain
-# close together for its MTBF, spares it retiming and duplication, and the
-# timing report lists it.
-set_global_assignment -name SYNCHRONIZER_IDENTIFICATION "FORCED IF ASYNCHRONOUS"
-# The machine is built as the Pocket builds it, which turns shift
-# register recognition off for the whole project: its registers stay
-# registers, none folded into a RAM, so wiring.sdc's collections name the
-# same registers on both. sys/ keeps the default.
-set_instance_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF -to "emu:emu|mister_core:mister_core|wiring:machine"
-# pcm's accumulator feeds a multiplier, and the fitter would pack it into
-# that DSP block as its input register and keep a copy in logic for the
-# adder. The DSP block's clock arrives later than the logic's, so the copy
-# would reach the packed register too soon. The accumulator stays in
-# logic, one register, and the multiplier takes it unregistered.
-set_instance_assignment -name QII_AUTO_PACKED_REGISTERS OFF -to "*|pcm:pcm|acc[*]"

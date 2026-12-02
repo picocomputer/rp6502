@@ -12,41 +12,43 @@
 #define _HOST_POCKET_SW_BRIDGE_H_
 
 #include "host/fpga/sw/mmio.h"
+#include "pocket_version.h"
 
 #include <stdint.h>
 
-/* These addresses must agree with the slots in data.json.
- * stage_map_gate.py checks every one of them against it and against the
- * hardware. The bottom 2 MB of the SDRAM holds, in this order: the soft
- * CPU's memory, mmio.h's MEM_MAX bytes at MEM_BRIDGE, which is 0 so the
- * soft CPU's address is the SDRAM's; the two File slots' windows, the
- * .sav's and the debug link's; the Get File scratch; and last the
- * savestate window, SST_BLOB_MAX bytes at SST_BLOB_BRIDGE, where the host
- * reads a save and writes a load, both at the window's start. The ROM slot
- * is everything above, ROM_MAX bytes at ROM_BRIDGE to the end of the
- * SDRAM. The firmware reaches each one in the staging store, mmio.h's
- * STAGE, at its bridge address: ROM_IMG, SLOT_WIN, GETFILE_WIN, and
- * SST_BLOB, where the firmware writes a save and reads a load. */
-#define ROM_BRIDGE 0x00200000u
+/* The staging layout of the SDRAM, gen/version.py's map, which data.json
+ * and the hardware are generated from too. The bottom 2 MB holds, in this
+ * order: the soft CPU's memory, mmio.h's MEM_MAX bytes at MEM_BRIDGE,
+ * which is 0 so the soft CPU's address is the SDRAM's; the two File
+ * slots' windows, the .sav's and the debug link's; the Get File scratch;
+ * and last the savestate window, SST_BLOB_MAX bytes at SST_BLOB_BRIDGE,
+ * where the host reads a save and writes a load, both at the window's
+ * start. The ROM slot is everything above, ROM_MAX bytes at ROM_BRIDGE to
+ * the end of the SDRAM. The firmware reaches each one in the staging
+ * store, mmio.h's STAGE, at its bridge address: ROM_IMG, SLOT_WIN,
+ * GETFILE_WIN, and SST_BLOB, where the firmware writes a save and reads a
+ * load. */
+#define ROM_BRIDGE POCKET_ROM_BRIDGE
 #define ROM_IMG (STAGE + ROM_BRIDGE)
-#define ROM_MAX 0x03E00000u
-#define MEM_BRIDGE 0x00000000u
+#define ROM_MAX POCKET_ROM_MAX
+#define MEM_BRIDGE POCKET_MEM_BRIDGE
 /* The data.json slots besides the ROM, slot 0, and the firmware: two
  * plain deferload File slots, each with a window that a Slot Read fills.
  * SLOT_SAV holds the running ROM's .sav. SLOT_DEBUG is the debug link's
  * APF monitor's, sw/link_apf.c, and nothing else touches it. */
-#define SLOT_SAV 1u
-#define SLOT_DEBUG 2u
-#define SLOT_WIN_SIZE 0x8000u
-#define SLOT_WIN_BRIDGE(slot) (0x00080000u + ((uint32_t)(slot) - SLOT_SAV) * SLOT_WIN_SIZE)
+#define SLOT_SAV POCKET_SLOT_SAV
+#define SLOT_DEBUG POCKET_SLOT_DEBUG
+#define SLOT_WIN_SIZE POCKET_SLOT_WIN_SIZE
+#define SLOT_WIN_BRIDGE(slot) \
+    (POCKET_SLOT_WIN_BRIDGE + ((uint32_t)(slot) - SLOT_SAV) * SLOT_WIN_SIZE)
 #define SLOT_WIN(slot) (STAGE + SLOT_WIN_BRIDGE(slot))
 #define FILE_XFER_MAX SLOT_WIN_SIZE
-#define GETFILE_BRIDGE 0x00090000u
+#define GETFILE_BRIDGE POCKET_GETFILE_BRIDGE
 #define GETFILE_WIN (STAGE + GETFILE_BRIDGE)
-#define GETFILE_MAX 0x1000u
-#define SST_BLOB_BRIDGE 0x00091000u
+#define GETFILE_MAX POCKET_GETFILE_MAX
+#define SST_BLOB_BRIDGE POCKET_SST_BLOB_BRIDGE
 #define SST_BLOB ((uint8_t *)(uintptr_t)(STAGE + SST_BLOB_BRIDGE))
-#define SST_BLOB_MAX 0x0016F000u
+#define SST_BLOB_MAX POCKET_SST_BLOB_MAX
 
 /* FILE_WIN is the write port of a dual-port RAM in pocket_file.sv. The
  * RAM's read port is on the bridge, so the firmware cannot read FILE_WIN
@@ -56,13 +58,13 @@
  *
  * A write to FILE_CTL starts the command that the other registers
  * describe. */
-#define FILE_ID (*(volatile uint32_t *)(uintptr_t)0x80000000u)
-#define FILE_OFFSET (*(volatile uint32_t *)(uintptr_t)0x80000004u)
-#define FILE_LENGTH (*(volatile uint32_t *)(uintptr_t)0x80000008u)
-#define FILE_BRIDGE (*(volatile uint32_t *)(uintptr_t)0x8000000Cu)
-#define FILE_CTL (*(volatile uint32_t *)(uintptr_t)0x80000010u)
-#define FILE_RESULT (*(volatile uint32_t *)(uintptr_t)0x80000014u)
-#define FILE_WIN ((volatile uint32_t *)(uintptr_t)0x80001000u)
+#define FILE_ID MMIO32(0x80000000u)
+#define FILE_OFFSET MMIO32(0x80000004u)
+#define FILE_LENGTH MMIO32(0x80000008u)
+#define FILE_BRIDGE MMIO32(0x8000000Cu)
+#define FILE_CTL MMIO32(0x80000010u)
+#define FILE_RESULT MMIO32(0x80000014u)
+#define FILE_WIN MMIO_AT(uint32_t, 0x80001000u)
 
 /* The host's savestate commands. SST_SAVE_REQ reads set from the host's
  * save request until the firmware writes SST_SAVE_OK or SST_SAVE_ERR,
@@ -76,7 +78,7 @@
  * the load is answered: while it is set a load is on its way.
  * SST_WQ_EMPTY is set while no host write waits to reach the SDRAM, so
  * a blob the host wrote is all in the window. */
-#define SST_CTL (*(volatile uint32_t *)(uintptr_t)0x80020000u)
+#define SST_CTL MMIO32(0x80020000u)
 #define SST_SAVE_REQ 0x01u
 #define SST_LOAD_REQ 0x02u
 #define SST_BLOB_SEEN 0x04u
@@ -89,27 +91,27 @@
  * list holds at most sixteen options and the offset spans twenty-seven
  * whole hours. SET_KB is a position in def/keyboard.def plus one, so zero
  * means that the host has not written a layout to it. */
-#define SET_KB (*(volatile uint32_t *)(uintptr_t)0x80010000u)
-#define SET_TZ_HOUR (*(volatile uint32_t *)(uintptr_t)0x80010008u)
-#define RTC_EPOCH (*(volatile uint32_t *)(uintptr_t)0x8001000Cu)
-#define RTC_VALID (*(volatile uint32_t *)(uintptr_t)0x80010010u)
-#define SET_TZ_MIN (*(volatile uint32_t *)(uintptr_t)0x80010014u)
-#define SET_TZ_WEST (*(volatile uint32_t *)(uintptr_t)0x80010018u)
+#define SET_KB MMIO32(0x80010000u)
+#define SET_TZ_HOUR MMIO32(0x80010008u)
+#define RTC_EPOCH MMIO32(0x8001000Cu)
+#define RTC_VALID MMIO32(0x80010010u)
+#define SET_TZ_MIN MMIO32(0x80010014u)
+#define SET_TZ_WEST MMIO32(0x80010018u)
 /* The link port, pocket_link.sv: a clock follower on the Game Boy link
  * port, which the debug link of sw/link.h uses. A write of LINK_TX queues
  * its low byte to send. A read of LINK_TX gives LINK_TX_ROOM while the
  * queue has room for one. A read of LINK_RX gives the oldest byte
  * received, with LINK_RX_VALID, and takes it. The fill bytes 0x00 and
  * 0xFF are never queued. */
-#define LINK_TX (*(volatile uint32_t *)(uintptr_t)0x8001001Cu)
-#define LINK_RX (*(volatile uint32_t *)(uintptr_t)0x80010020u)
+#define LINK_TX MMIO32(0x8001001Cu)
+#define LINK_RX MMIO32(0x80010020u)
 #define LINK_TX_ROOM 0x1u
 #define LINK_RX_VALID 0x100u
 /* The controllers' registers, APF's key, joystick and trigger words for
  * each of its slots. */
-#define MMIO_CONT_KEY(s) (*(volatile const uint32_t *)(uintptr_t)(0x80010040u + (s) * 12u))
-#define MMIO_CONT_JOY(s) (*(volatile const uint32_t *)(uintptr_t)(0x80010044u + (s) * 12u))
-#define MMIO_CONT_TRIG(s) (*(volatile const uint32_t *)(uintptr_t)(0x80010048u + (s) * 12u))
+#define MMIO_CONT_KEY(s) MMIO32_RO((0x80010040u + (s) * 12u))
+#define MMIO_CONT_JOY(s) MMIO32_RO((0x80010044u + (s) * 12u))
+#define MMIO_CONT_TRIG(s) MMIO32_RO((0x80010048u + (s) * 12u))
 #define MMIO_CONT_SLOTS 4
 
 #define FILE_WIN_BASE 0x20000000u

@@ -105,6 +105,9 @@ static void power_on()
 {
     delete dut;
     dut = new Vregs;
+    /* The 6502 here captures only where a case says, so every clock is
+     * calm unless a case says not. */
+    dut->calm = 1;
     dut->clk = 0;
     dut->eval();
     for (int i = 0; i < 4; i++)

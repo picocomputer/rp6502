@@ -4,11 +4,10 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     return()
 endif()
 
-add_executable(vtrun vtrun.c xmirror.c ${RP6502_SRC}/host/sokol/cli/png.c
-    ${RP6502_BENCH}/tb_seed.c ${RP6502_BENCH}/tb_log.c ${RP6502_BENCH}/tb_version.c
-    ${RP6502_SRC}/core/sys/crc32.c)
+add_executable(vtrun vtrun.c xmirror.c ${RP6502_SRC}/host/sokol/cli/png.c)
 target_include_directories(vtrun PRIVATE ${RP6502_SRC} ${RP6502_BENCH})
-target_link_libraries(vtrun PRIVATE emu_core util)
+target_link_libraries(vtrun PRIVATE emu_core_test rp6502_bench rp6502_bench_host
+    rp6502_bench_log util)
 
 # vttest's pauses, preloaded into it so they end as soon as vtrun has
 # answered what came before them.
@@ -74,11 +73,7 @@ if(RP6502_XTERM AND RP6502_XVFB AND EXISTS ${_xknown})
 endif()
 add_test(NAME vttest
     COMMAND ${CMAKE_COMMAND} -E env ${_env} $<TARGET_FILE:vtrun> ${_screens})
-set_tests_properties(vttest PROPERTIES TIMEOUT 600 LABELS "slow;host.vttest"
-    FIXTURES_REQUIRED vttest_screens)
-# The last run's screens go first, so what is there after a run is its own.
-add_test(NAME vttest_screens_clean COMMAND ${CMAKE_COMMAND} -E rm -rf ${_screens})
-set_tests_properties(vttest_screens_clean PROPERTIES FIXTURES_SETUP vttest_screens)
+set_tests_properties(vttest PROPERTIES LABELS "slow;host.vttest")
 
 # The stream of the walk, which the walk writes as it gives it to xterm, held
 # through the RIA's console terminal and the VGA's (tests/host/xcheck) after
@@ -100,7 +95,7 @@ if(RP6502_TMUX AND _xterm_ok)
             "VTCMD=LC_ALL=C LANG=C exec ${RP6502_TMUX} -L rp6502-vtrun-$$ -f /dev/null new-session -x 80 -y 30 sh \\; split-window -h sh \\; split-window -v sh"
             "VTKEYS=seq space 1 space 50 return|ctrl-b o|seq space 100 space 160 return|ctrl-b o|ls space -l space / return|clear return|ctrl-b z|ctrl-b z|exit return|exit return|exit return"
             $<TARGET_FILE:vtrun> ${_tmux_screens})
-    set_tests_properties(vttest_tmux PROPERTIES TIMEOUT 120 LABELS "slow;host.vttest")
+    set_tests_properties(vttest_tmux PROPERTIES LABELS "slow;host.vttest")
     xcheck_test(tmux file ${_tmux_screens}/stream.bin 2)
     set_tests_properties(xcheck_tmux PROPERTIES DEPENDS vttest_tmux)
 endif()

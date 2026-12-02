@@ -75,9 +75,12 @@ module pocket_video
         fifo_sof = fifo_head[16];
         fifo_pixel = fifo_head[15:0];
     end
+    /* clk_vid is clk_sys halved by the same PLL, so the queue's pointers
+     * are compared as they are and timed as any path. */
     pocket_fifo #(
         .WIDTH(17),
-        .DEPTH_LOG2(4)
+        .DEPTH_LOG2(4),
+        .ASYNC(1'b0)
     ) fifo (
         .wclk(clk_sys),
         .w_stb(vid_de),
@@ -112,21 +115,22 @@ module pocket_video
      * because if the reader kept an older canvas than the writer's, it
      * could pop a different number of pixels than were pushed in its
      * first locked frame. vid_canvas changes only as the machine's frame
-     * starts, which is the start of the screen's line 524, so canvas_s2
+     * starts, which is the start of the screen's line 524, so canvas_d2
      * has settled before canvas is loaded from it at lock or at the end of
-     * the reader's frame. */
-    (* preserve *) logic [2:0] canvas_s1, canvas_s2;
+     * the reader's frame. clk_vid is derived from clk_sys, so canvas_d1
+     * and canvas_d2 are a delay, timed as any path, not a synchronizer. */
+    logic [2:0] canvas_d1, canvas_d2;
     logic [2:0] canvas;
     initial begin
-        canvas_s1 = '0;
-        canvas_s2 = '0;
+        canvas_d1 = '0;
+        canvas_d2 = '0;
         canvas = '0;
     end
     always_ff @(posedge clk_vid) begin
-        canvas_s1 <= vid_canvas;
-        canvas_s2 <= canvas_s1;
+        canvas_d1 <= vid_canvas;
+        canvas_d2 <= canvas_d1;
         if (!locked || (x == 10'(H_TOTAL - 1) && y == 10'(V_TOTAL - 1)))
-            canvas <= canvas_s2;
+            canvas <= canvas_d2;
     end
 
     logic [9:0] cw;

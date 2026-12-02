@@ -19,7 +19,6 @@ int main(int argc, const char *const argv[])
     return rc;
 }
 
-
 static uint8_t blob[1 << 20];
 static uint8_t other[1 << 20];
 
@@ -42,38 +41,6 @@ UTEST(state, the_size_is_one_number)
     ASSERT_EQ(fe.serialize_size(), before);
     fe.unload_game();
     ASSERT_EQ(fe.serialize_size(), before);
-}
-
-UTEST(state, a_program_comes_back_to_where_it_was)
-{
-    stand_up(utest_result);
-    if (*utest_result)
-        return;
-    ASSERT_TRUE(fe.serialize(blob, fe.serialize_size()));
-
-    fe_run(1);
-    static uint32_t at_save[640 * 480];
-    memcpy(at_save, fe.frame_copy, sizeof at_save);
-
-    fe_run(90);
-    ASSERT_NE(memcmp(at_save, fe.frame_copy, sizeof at_save), 0);
-
-    ASSERT_TRUE(fe.unserialize(blob, fe.serialize_size()));
-    fe_run(1);
-    ASSERT_EQ(memcmp(at_save, fe.frame_copy, sizeof at_save), 0);
-    fe.unload_game();
-}
-
-UTEST(state, two_saves_of_one_machine_agree)
-{
-    stand_up(utest_result);
-    if (*utest_result)
-        return;
-    size_t n = fe.serialize_size();
-    ASSERT_TRUE(fe.serialize(blob, n));
-    ASSERT_TRUE(fe.serialize(other, n));
-    ASSERT_EQ(memcmp(blob, other, n), 0);
-    fe.unload_game();
 }
 
 UTEST(state, a_refused_blob_leaves_a_working_core)
@@ -184,6 +151,8 @@ UTEST(state, a_blob_survives_unload_and_load)
     fe_run(1);
     static uint32_t at_save[640 * 480];
     memcpy(at_save, fe.frame_copy, sizeof at_save);
+    fe_run(90);
+    ASSERT_NE(memcmp(at_save, fe.frame_copy, sizeof at_save), 0);
 
     fe.unload_game();
     ASSERT_TRUE(fe_load(ADVENTURE_ROM));

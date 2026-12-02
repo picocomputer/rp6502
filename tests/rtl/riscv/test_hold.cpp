@@ -14,6 +14,7 @@
 #include "Vwiring___024root.h"
 
 #include "tb_machine.h"
+#include "tb_rv32.h"
 #include "tb_stage.h"
 #include "utest.h"
 
@@ -26,85 +27,8 @@ static Vwiring *dut;
  * words it read for the test. */
 static void tick()
 {
-    static const std::vector<uint8_t> none;
-    tb_stage_tick(dut, none);
+    tb_stage_tick(dut);
     tb_clock(dut);
-}
-
-/* Enough RV32I for the programs here. */
-enum
-{
-    X0 = 0,
-    T0 = 5,
-    T1 = 6,
-    A0 = 10,
-    A1 = 11,
-    A2 = 12,
-    A3 = 13,
-    A4 = 14
-};
-
-struct prog_t
-{
-    std::vector<uint32_t> w;
-
-    uint32_t here() const { return (uint32_t)w.size() * 4; }
-    void i_type(int32_t imm, int rs1, int f3, int rd, int op)
-    {
-        w.push_back(((uint32_t)imm & 0xFFFu) << 20 | rs1 << 15 | f3 << 12
-                    | rd << 7 | op);
-    }
-    void s_type(int32_t imm, int rs2, int rs1, int f3)
-    {
-        uint32_t u = (uint32_t)imm;
-        w.push_back((u >> 5 & 0x7Fu) << 25 | rs2 << 20 | rs1 << 15
-                    | f3 << 12 | (u & 0x1Fu) << 7 | 0x23u);
-    }
-    void li(int rd, uint32_t v)
-    {
-        uint32_t up = (v + 0x800u) >> 12;
-        w.push_back(up << 12 | rd << 7 | 0x37u);
-        i_type((int32_t)(v - (up << 12)), rd, 0, rd, 0x13);
-    }
-    void addi(int rd, int rs1, int32_t imm) { i_type(imm, rs1, 0, rd, 0x13); }
-    void andi(int rd, int rs1, int32_t imm) { i_type(imm, rs1, 7, rd, 0x13); }
-    void lw(int rd, int32_t off, int rs1) { i_type(off, rs1, 2, rd, 0x03); }
-    void sw(int rs2, int32_t off, int rs1) { s_type(off, rs2, rs1, 2); }
-    void sb(int rs2, int32_t off, int rs1) { s_type(off, rs2, rs1, 0); }
-    /* A branch back to at, taken when rs1 and rs2 compare as f3 says. */
-    void b_back(int f3, int rs1, int rs2, uint32_t at)
-    {
-        uint32_t u = at - here();
-        w.push_back((u >> 12 & 1u) << 31 | (u >> 5 & 0x3Fu) << 25
-                    | rs2 << 20 | rs1 << 15 | f3 << 12 | (u >> 1 & 0xFu) << 8
-                    | (u >> 11 & 1u) << 7 | 0x63u);
-    }
-    void spin() { w.push_back(0x0000006Fu); }
-
-    /* MACH_HOLD on, then wait for MACH_HELD. a0 holds the window. */
-    void hold()
-    {
-        li(A0, 0x90000000u);
-        li(T0, 1);
-        sw(T0, 0x00, A0);
-        uint32_t at = here();
-        lw(T1, 0x00, A0);
-        andi(T1, T1, 2);
-        b_back(0, T1, X0, at);
-    }
-};
-
-/* ST_SEL's group and word for each JAM_DATA word. */
-static const int JAM_WORDS = 15;
-static uint32_t st_pick(int k)
-{
-    if (k < 5)
-        return 1u << 3 | (uint32_t)k;
-    if (k < 12)
-        return 2u << 3 | (uint32_t)(k - 5);
-    if (k < 14)
-        return (uint32_t)(k - 12);
-    return 3u << 3;
 }
 
 /* A program leaves the words it read at the start of the staging store,
@@ -112,7 +36,7 @@ static uint32_t st_pick(int k)
 static const uint32_t OUT = 0x60000000u;
 static uint32_t out_word(int k)
 {
-    return tb_stage_word({}, (uint32_t)k * 4);
+    return tb_stage_word((uint32_t)k * 4);
 }
 
 /* The RAM block's table that B takes A's words from. */
@@ -141,8 +65,7 @@ static void power_on(const prog_t &p)
 {
     if (dut)
     {
-        dut->final();
-        delete dut;
+        tb_free(dut);
     }
     dut = new Vwiring;
     dut->clk_sys = 0;
@@ -400,8 +323,7 @@ int main(int argc, const char *const argv[])
     int rc = utest_main(argc, argv);
     if (dut)
     {
-        dut->final();
-        delete dut;
+        tb_free(dut);
     }
     return rc;
 }

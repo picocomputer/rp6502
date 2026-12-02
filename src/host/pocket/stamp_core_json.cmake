@@ -21,8 +21,7 @@ file(WRITE "${CORE_JSON}" "${_json}")
 
 # credits.txt goes beside core.json, where the Pocket's info.txt points to
 # it. The fit depends on CMakeLists.txt, so the package step copies it here
-# rather than there. machine.cmake makes it a configure dependency, and every
-# configure rewrites the stamp script this package step depends on, so an
-# edit reaches the package.
+# rather than there. The package step depends on it, so an edit reaches the
+# package.
 get_filename_component(_core_dir "${CORE_JSON}" DIRECTORY)
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/credits.txt" DESTINATION "${_core_dir}")

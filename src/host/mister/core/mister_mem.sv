@@ -10,7 +10,7 @@
  * The soft CPU's memory is the start of its block in the DDR3, MEM_BASE
  * of mister_version_pkg, so the cache's line n, of LINE_WORDS words, is
  * the DDR3's LINE_BEATS words from MEM_BASE + n * 4 * LINE_WORDS, one
- * burst. A write is posted: it is done for the cache once mister_ddr has
+ * request. A write is posted: it is done for the cache once mister_ddr has
  * it. A read is done once all its words are in, word 0 of the line in
  * the first's low half.
  *
@@ -34,9 +34,10 @@
  *
  * Like mister_ddr, this module is outside the soft CPU's reset, rst_n:
  * at it, a request not yet with mister_ddr is dropped, and a read that
- * is goes on to its end, unanswered, so the cache, which starts afresh,
- * never takes a line it did not ask for, and no write of the run before
- * reaches the DDR3 after the boot loader's.
+ * is goes on to its end, unanswered, or is dropped by mister_ddr at the
+ * end of a RESET, so the cache, which starts afresh, never takes a line
+ * it did not ask for, and no write of the run before reaches the DDR3
+ * after the boot loader's.
  */
 
 module mister_mem
@@ -83,11 +84,14 @@ module mister_mem
     input logic ddr_take,
     input logic ddr_rvalid,
     input logic ddr_rlast,
+    /* The read will get no more words: mister_ddr abandoned it at the end
+     * of a RESET. */
+    input logic ddr_rdrop,
     input logic [63:0] ddr_rdata
 );
 
-    /* A line, the cache's and the look-ahead's, is a burst of the DDR3's
-     * words, as many as the line port's width holds. LINE_AB counts the
+    /* A line, the cache's and the look-ahead's, is a request of the
+     * DDR3's words, as many as the line port's width holds. LINE_AB counts the
      * address bits of a byte in its line, BEAT_AB those of a DDR3 word in
      * it. */
     localparam int LINE_W = $bits(line_wdata);
@@ -183,7 +187,7 @@ module mister_mem
             else
                 la_data <= {ddr_rdata, la_data[LINE_W-1:64]};
         end
-        if (ddr_rlast) begin
+        if (ddr_rlast || ddr_rdrop) begin
             rd_own <= RD_NONE;
             stale <= 1'b0;
             if (answer && rd_own == RD_LINE)
@@ -215,12 +219,12 @@ module mister_mem
 
         if (fence) begin
             la_valid <= 1'b0;
-            if (rd_own == RD_STAGE && !ddr_rlast)
+            if (rd_own == RD_STAGE && !ddr_rlast && !ddr_rdrop)
                 stale <= 1'b1;
         end
         if (!rst_n) begin
             la_valid <= 1'b0;
-            if (rd_own != RD_NONE && !ddr_rlast)
+            if (rd_own != RD_NONE && !ddr_rlast && !ddr_rdrop)
                 stale <= 1'b1;
         end
     end

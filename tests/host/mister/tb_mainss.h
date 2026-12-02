@@ -48,12 +48,13 @@
  * clock of the last, with readdatavalid, as the DDR3 held them when it was
  * taken. READ_LAG is the bench's median for one word at clk_sys, 50.4 MHz,
  * and BEAT_GAP the wiki's "typically one each clock cycle". With jitter,
- * each command is held 0 to JITTER_WAIT_MAX clocks, a write's later words
+ * which a bench has unless a case turns it off, each command is held 0 to JITTER_WAIT_MAX clocks, a write's later words
  * find waitrequest high one clock in four, a read's first word comes
  * JITTER_LAG_MIN to JITTER_LAG_MAX clocks after it is taken, the bench's
- * p99 to its worst, and its later words have gaps. A write at the word
- * address slow_at is held slow_wait clocks, which keeps it on the port as
- * long as a test needs.
+ * p99 to its worst, and its later words have gaps. A write's word at the
+ * word address slow_at, a burst's first or a later one, is held slow_wait
+ * clocks, which keeps it on the port as long as a test needs. A command
+ * taken back before the DDR3 takes it, as the terminator may, is gone.
  *
  * In front of the port is sysmem's f2sdram_safe_terminator, as the sys/
  * that src/host/mister/sys.pin pins has it: RESET, sys_top's reset_out,
@@ -64,32 +65,43 @@
  * DDR3 takes it, and gives the DDR3 nothing the core asks for meanwhile;
  * waitrequest, readdatavalid and the word come to the core as ever. It
  * counts a burst's words by the clocks waitrequest is low, so a core that
- * left write low between them would lose its count. Once RESET is low it
- * lets the core have the port again, after the write it is finishing.
+ * left write low between them would lose its count, and it ends the write
+ * once its count reaches the last word, taken or not: a last word the
+ * DDR3 holds is never given it. Once RESET is low it lets the core have
+ * the port again, after the write it is finishing.
  * RESET is not of clk_sys, and the terminator's two flops are not the
  * core's, so on any edge of RESET they may see it a clock before or after
  * the core's do: with reset_skew -1 the terminator takes RESET through
- * one flop, and with 1 through three.
+ * one flop, and with 1 through three. The core takes RESET through the
+ * two flops of its synchronizer, core_0 and core_1, and holds the port
+ * from core_1's rise until a clock after its fall (mister_ddr), which
+ * core_hold_was models: the hold as of the clock before.
  *
  * Guards, which every test expects to stay 0:
  * - outside counts commands at an address outside DDR_BASE to DDR_END, or
  *   of a burst count of 0 or past BURST_MAX.
- * - in_flight_at_reset counts the core's writes cut short: those the
- *   terminator finished, whose bytes never landed, and a write burst the
- *   core left for a read before its last word.
+ * - cut counts write bursts the DDR3 was left before their last word, by
+ *   the core or the terminator, which wedges the real port. A write the
+ *   terminator meets is lost, which the design allows, but never cut.
  * - while_reset counts commands the core asks for while the terminator
- *   holds the port, none of which reach the DDR3. One asked for on the
- *   clock it takes the port is the terminator's to see through, as one
- *   asked for before. */
+ *   holds the port, none of which reach the DDR3, but those swallowed_rd
+ *   and swallowed_wr count. One asked for on the clock it takes the port
+ *   is the terminator's to see through, as one asked for before.
+ *
+ * swallowed_rd and swallowed_wr count the commands the design lets the
+ * terminator swallow: those the core issued with its hold still down,
+ * under RESET, as the terminator, seeing RESET a clock first, took the
+ * port. A read swallowed gets no words, and mister_ddr abandons it when
+ * its hold ends. */
 
 #ifndef _TESTS_HOST_MISTER_TB_MAINSS_H_
 #define _TESTS_HOST_MISTER_TB_MAINSS_H_
 
 #include "mister_version.h"
-#include "tb_snap.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -149,11 +161,11 @@ struct tb_mainss
         long due;
         uint64_t data;
     };
-    bool jitter = false;
+    bool jitter = true;
     int reset_skew = 0;
     uint32_t slow_at = UINT32_MAX;
     int slow_wait = 0;
-    uint64_t rng = 0x9E3779B97F4A7C15ull;
+    uint64_t rng = seed();
     long now = 0;
     int held = 0, hold = 0;
     uint32_t wr_at = 0;
@@ -180,50 +192,20 @@ struct tb_mainss
      * taken, and the words of its write burst still to come. */
     bool core_asked = false;
     int core_wr_left = 0;
+    /* The core's synchronizer of RESET and its hold, on the last clock
+     * and the one before; both start high, as the synchronizer does. */
+    bool core_0 = true, core_1 = true, core_q = true;
+    bool core_hold_was = true;
 
     /* What the core and Main did. */
     long written = 0;    /* files Main wrote */
     long outside = 0;
-    long in_flight_at_reset = 0;
+    long cut = 0;
     long while_reset = 0;
+    long swallowed_rd = 0, swallowed_wr = 0;
     long reads = 0, writes = 0;           /* words, but the console's */
     long dcon_reads = 0, dcon_writes = 0; /* the console's words */
     long partial = 0;    /* slot words written with a byte enable low */
-
-    template <typename S> void io(S &s)
-    {
-        tb_snap_io(s, pages);
-        tb_snap_io(s, seen);
-        tb_snap_io(s, rom);
-        tb_snap_io(s, poll_in);
-        tb_snap_io(s, poll_each_write);
-        tb_snap_io(s, names);
-        tb_snap_io(s, files);
-        tb_snap_io(s, jitter);
-        tb_snap_io(s, reset_skew);
-        tb_snap_io(s, slow_at);
-        tb_snap_io(s, slow_wait);
-        tb_snap_io(s, rng);
-        tb_snap_io(s, now);
-        tb_snap_io(s, held);
-        tb_snap_io(s, hold);
-        tb_snap_io(s, wr_at);
-        tb_snap_io(s, wr_left);
-        tb_snap_io(s, beats);
-        tb_snap_io(s, dout);
-        tb_snap_io(s, term);
-        tb_snap_io(s, core_asked);
-        tb_snap_io(s, core_wr_left);
-        tb_snap_io(s, written);
-        tb_snap_io(s, outside);
-        tb_snap_io(s, in_flight_at_reset);
-        tb_snap_io(s, while_reset);
-        tb_snap_io(s, reads);
-        tb_snap_io(s, writes);
-        tb_snap_io(s, dcon_reads);
-        tb_snap_io(s, dcon_writes);
-        tb_snap_io(s, partial);
-    }
 
     /* The byte at a DDR3 address, and a run of them. */
     uint8_t byte(uint32_t a) const
@@ -369,6 +351,15 @@ struct tb_mainss
         }
     }
 
+    /* The jitter's draws start from RP6502_SEED, or from a fixed seed,
+     * so a run repeats, and a failing seed reruns with it. */
+    static uint64_t seed()
+    {
+        const char *s = getenv("RP6502_SEED");
+        uint64_t v = s ? strtoull(s, nullptr, 0) : 0;
+        return v ? v : 0x9E3779B97F4A7C15ull;
+    }
+
     /* A number from 0 to n - 1, xorshift64*. */
     uint32_t draw(uint32_t n)
     {
@@ -404,10 +395,17 @@ struct tb_mainss
         p.dout = dout;
         p.busy = ddr3(m);
 
-        /* The guards, on what the core asked for. */
+        /* The guards, on what the core asked for. A command on the port now
+         * was issued on the clock before, under the hold of then. */
         bool cmd = p.rd || (p.we && core_wr_left == 0);
         if (cmd && !core_asked && t.terminating)
-            while_reset++;
+        {
+            if (reset && !core_hold_was)
+                (p.rd ? swallowed_rd : swallowed_wr)++;
+            else
+                while_reset++;
+        }
+        core_hold_was = core_1 || core_q;
         if (p.we && core_wr_left > 0)
             core_wr_left -= !p.busy;
         else if (cmd)
@@ -418,14 +416,15 @@ struct tb_mainss
         }
 
         terminate(p, p.busy);
-        bool in = reset;
-        if (reset_skew > 0)
-        {
-            in = t.reset_x;
-            t.reset_x = reset;
-        }
+        /* reset_x follows RESET whatever the skew, so a test may set the
+         * skew at any time without a stale RESET coming out of it. */
+        bool in = reset_skew > 0 ? t.reset_x : reset;
+        t.reset_x = reset;
         t.reset_1 = reset_skew < 0 ? in : t.reset_0;
         t.reset_0 = in;
+        core_q = core_1;
+        core_1 = core_0;
+        core_0 = reset;
     }
 
     /* The DDR3's side of a clock: whether it holds what m asks, taking it
@@ -434,19 +433,33 @@ struct tb_mainss
     {
         if (wr_left > 0 && m.rd)
         {
-            in_flight_at_reset++;
+            cut++;
             wr_left = 0;
         }
         if (wr_left > 0)
         {
-            if (!m.we || (jitter && draw(4) == 0))
-                return m.we;
+            if (!m.we)
+                return false;
+            if (wr_at == slow_at)
+            {
+                if (held < slow_wait)
+                {
+                    held++;
+                    return true;
+                }
+                held = 0;
+            }
+            else if (jitter && draw(4) == 0)
+                return true;
             store(wr_at++, m.din, m.be);
             wr_left--;
             return false;
         }
         if (!m.rd && !m.we)
+        {
+            held = 0;
             return false;
+        }
         if (held == 0)
             hold = m.we && m.addr == slow_at ? slow_wait
                    : jitter                  ? (int)draw(JITTER_WAIT_MAX + 1)
@@ -576,13 +589,11 @@ struct tb_mainss
                         n.write_terminate_counter =
                             waitrequest ? t.write_burstcounter
                                         : t.write_burstcounter + 1;
-                        in_flight_at_reset++;
                     }
                     else if (on_start_write_transaction)
                     {
                         n.write_terminating = true;
                         n.write_terminate_counter = waitrequest ? 0 : 1;
-                        in_flight_at_reset++;
                     }
                     else if (s.rd && waitrequest)
                         n.read_terminating = true;

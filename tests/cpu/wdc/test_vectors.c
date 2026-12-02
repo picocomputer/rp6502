@@ -22,7 +22,9 @@ UTEST(vectors, all_opcodes)
 
 /* Opcodes $0F to $FF in steps of $10 are the 16 bit-test branches, BBR0-7
  * and BBS0-7. Each reads zero page without writing and takes 5 cycles, 6 when
- * the branch is taken and 7 when the taken branch crosses a page. */
+ * the branch is taken and 7 when the taken branch crosses a page. On cpu.sv
+ * all_opcodes already runs these vectors. */
+#ifndef CPU_DUT_RTL
 UTEST(vectors, bit_branches_never_write)
 {
     vec_result_t r;
@@ -35,5 +37,6 @@ UTEST(vectors, bit_branches_never_write)
         ASSERT_GT(r.passed, (size_t)0);
     }
 }
+#endif
 
 CPU_DUT_MAIN()

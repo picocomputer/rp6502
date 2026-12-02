@@ -8,19 +8,20 @@
 #
 # Lays out the release the way a MiSTer's SD card holds it, under PKG, and
 # zips it: the rbf in _Computer/ and the firmware as games/RP6502/boot.rom,
-# which Main loads into the core at its start. The rbf is dated as
-# MiSTer's releases are, RP6502_yyyymmdd.rbf, by the BUILD_DATE that
-# sys/build_id.tcl wrote for the fit, so the date is the one the OSD's V
-# line shows. Both also go into the tree's releases/, which the export
-# empties. The credits are in the core's OSD, made from credits.txt.
+# which Main loads into the core at its start.
+# The rbf is dated as MiSTer's releases are, RP6502_yyyymmdd.rbf, by the
+# BUILD_DATE that sys/build_id.tcl wrote for the fit, so the date is the
+# one the OSD's V line shows. The rbf and boot.rom also go into the tree's
+# releases/, which the export empties.
 #
 # The tree is then what the branch mister publishes, but for the
 # Downloader database that release/db.py writes there: beside the project
-# go BRANCH's files, the branch's README.md, Template_MiSTer's clean.bat
-# and .gitignore, kept as gitignore so that it ignores nothing in this
-# repo, and the license files this repository does not vendor; and the
-# license files of release/licenses.cmake, from the vendored sources. None
-# of them is read by Quartus, so the fit does not wait on them.
+# go BRANCH's files, the branch's README.md, whose Credits are the core's,
+# Template_MiSTer's clean.bat and .gitignore, kept as gitignore so that it
+# ignores nothing in this repo, and the license files this repository does
+# not vendor; and the license files of release/licenses.cmake, from the
+# vendored sources. None of them is read by Quartus, so the fit does not
+# wait on them.
 
 include(${CMAKE_CURRENT_LIST_DIR}/release/licenses.cmake)
 get_filename_component(root ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)

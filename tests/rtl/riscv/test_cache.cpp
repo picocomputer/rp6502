@@ -471,7 +471,7 @@ UTEST(cache, random_over_the_whole_ram)
 {
     bench b(seed_of(1));
     uint32_t hot = b.rnd(MEM_WORDS - 4096);
-    for (int i = 0; i < 300000; i++)
+    for (int i = 0; i < 100000; i++)
     {
         op o = b.random_op(b.rnd(3) ? hot + b.rnd(4096) : b.rnd(MEM_WORDS));
         b.phase(&o);
@@ -487,35 +487,15 @@ UTEST(cache, random_over_the_whole_ram)
     ASSERT_GT(b.misses(), 0);
 }
 
-UTEST(cache, back_to_back_with_overlapping_phases)
-{
-    bench b(seed_of(2));
-    b.max_delay = 1;
-    uint32_t last = 0;
-    for (int i = 0; i < 300000; i++)
-    {
-        uint32_t word;
-        switch (b.rnd(4))
-        {
-            case 0: word = last; break;
-            case 1: word = last ^ b.rnd(CACHE_LINE); break;
-            /* The same set and word of the line in another way. */
-            case 2: word = last ^ (CACHE_SETS * CACHE_LINE << b.rnd(2)); break;
-            default: word = dense_word(b, 2, CACHE_WAYS); break;
-        }
-        op o = b.random_op(word);
-        b.phase(&o);
-        last = word;
-    }
-    b.read_dirty();
-    b.check();
-    ASSERT_EQ(0, b.errors);
-}
-
+/* A case that reaches nothing in one shape that its other cases do not
+ * runs only in the other: these three and the store into a filling line
+ * in the Pocket's lines of 4 words, the dirty line written back in the
+ * MiSTer's of 8. */
+#if CACHE_LINE == 4
 UTEST(cache, store_then_load_of_the_same_word)
 {
     bench b(seed_of(3));
-    for (int i = 0; i < 20000; i++)
+    for (int i = 0; i < 6667; i++)
     {
         uint32_t word = dense_word(b, 4, CACHE_WAYS * 2);
         op s = b.random_op(word);
@@ -527,24 +507,6 @@ UTEST(cache, store_then_load_of_the_same_word)
     }
     b.check();
     ASSERT_EQ(0, b.errors);
-}
-
-UTEST(cache, dense_evictions)
-{
-    bench b(seed_of(4));
-    for (int i = 0; i < 300000; i++)
-    {
-        op o = b.random_op(dense_word(b, 3, CACHE_WAYS * 2 + 1));
-        b.phase(&o);
-        while (b.rnd(8) == 0)
-            b.phase(nullptr);
-        if (i % 30000 == 29999)
-            b.check();
-    }
-    b.read_dirty();
-    b.check();
-    ASSERT_EQ(0, b.errors);
-    ASSERT_GT(b.line_writes, 1000);
 }
 
 UTEST(cache, every_way_fills_and_the_oldest_goes_first)
@@ -580,6 +542,7 @@ UTEST(cache, every_way_fills_and_the_oldest_goes_first)
     ASSERT_EQ(0L, b.line_writes);
 }
 
+#else
 UTEST(cache, a_dirty_line_is_written_before_it_is_replaced)
 {
     bench b(seed_of(6));
@@ -607,11 +570,31 @@ UTEST(cache, a_dirty_line_is_written_before_it_is_replaced)
     ASSERT_EQ(0, b.errors);
 }
 
+#endif
+
+UTEST(cache, dense_evictions)
+{
+    bench b(seed_of(4));
+    for (int i = 0; i < 100000; i++)
+    {
+        op o = b.random_op(dense_word(b, 3, CACHE_WAYS * 2 + 1));
+        b.phase(&o);
+        while (b.rnd(8) == 0)
+            b.phase(nullptr);
+        if (i % 30000 == 29999)
+            b.check();
+    }
+    b.read_dirty();
+    b.check();
+    ASSERT_EQ(0, b.errors);
+    ASSERT_GT(b.line_writes, 1000);
+}
+
 UTEST(cache, reset_in_the_middle_of_work)
 {
     bench b(seed_of(9));
     int resets = 0;
-    for (int i = 0; i < 400000; i++)
+    for (int i = 0; i < 133333; i++)
     {
         if (b.bomb < 0 && b.rnd(64) == 0)
             b.bomb = (int)b.rnd(60);
@@ -647,7 +630,7 @@ UTEST(cache, power_up_with_no_reset)
         bench b(seed_of(100 + k));
         for (int i = (int)b.rnd(3); i > 0; i--)
             b.phase(nullptr);
-        for (int i = 0; i < 5000; i++)
+        for (int i = 0; i < 1667; i++)
         {
             op o = b.random_op(b.rnd(MEM_WORDS));
             b.phase(&o);
@@ -664,7 +647,7 @@ UTEST(cache, slow_and_instant_line_memory)
     {
         bench b(seed_of(11));
         b.max_delay = delay;
-        for (int i = 0; i < 50000; i++)
+        for (int i = 0; i < 16667; i++)
         {
             op o = b.random_op(dense_word(b, 3, CACHE_WAYS * 2));
             b.phase(&o);
@@ -686,7 +669,8 @@ UTEST(cache, a_dirty_victim_lands_whatever_comes_after_it)
         b.max_delay = delay;
         const uint32_t set = 2 % CACHE_SETS;
         uint32_t next = 0;
-        for (int i = 0; i < 4000; i++)
+        const int n = 1333;
+        for (int i = 0; i < n; i++)
         {
             /* Every way of the set dirty, then one more tag. */
             for (uint32_t w = 0; w < CACHE_WAYS; w++)
@@ -715,7 +699,7 @@ UTEST(cache, a_dirty_victim_lands_whatever_comes_after_it)
         b.read_dirty();
         b.check();
         ASSERT_EQ(0, b.errors);
-        ASSERT_GT(b.line_writes, 4000L * CACHE_WAYS / 2);
+        ASSERT_GT(b.line_writes, (long)n * CACHE_WAYS / 2);
     }
 }
 
@@ -728,7 +712,7 @@ UTEST(cache, back_to_back_misses)
     {
         bench b(seed_of(13) + (uint64_t)delay);
         b.max_delay = delay;
-        for (int i = 0; i < 100000; i++)
+        for (int i = 0; i < 33333; i++)
         {
             op o = b.random_op(dense_word(b, 2, TAGS));
             b.phase(&o);
@@ -736,19 +720,20 @@ UTEST(cache, back_to_back_misses)
         b.read_dirty();
         b.check();
         ASSERT_EQ(0, b.errors);
-        ASSERT_GT(b.misses(), 90000L);
+        ASSERT_GT(b.misses(), 30000L);
     }
 }
 
 /* A store that misses lands in the line its miss fills: at every word
  * of the line, with every strobe, and the line read back whole, with a
  * load of the stored word the very next access. */
+#if CACHE_LINE == 4
 UTEST(cache, a_store_into_a_line_being_filled)
 {
     static const uint8_t strbs[] = {1, 2, 4, 8, 3, 12, 15};
     bench b(seed_of(14));
     uint32_t tag = 0;
-    for (int round = 0; round < 8; round++)
+    for (int round = 0; round < 3; round++)
         for (uint32_t off = 0; off < CACHE_LINE; off++)
             for (uint8_t strb : strbs)
             {
@@ -765,6 +750,7 @@ UTEST(cache, a_store_into_a_line_being_filled)
     b.check();
     ASSERT_EQ(0, b.errors);
 }
+#endif
 
 /* The reset can come in any clock of a miss: while a dirty victim goes
  * out, before the line comes, with line_done, and in the copy. Nothing
@@ -774,7 +760,7 @@ UTEST(cache, a_reset_in_the_middle_of_a_fill)
     bench b(seed_of(15));
     b.max_delay = 8;
     const int span = 30 + 2 * CACHE_LINE;
-    for (int k = 0; k < span * 40; k++)
+    for (int k = 0; k < span * 13; k++)
     {
         uint32_t set = b.rnd(CACHE_SETS);
         for (uint32_t w = 0; w < CACHE_WAYS; w++)

@@ -1,0 +1,54 @@
+# The program writes "err" to stderr, then copies each line typed to stdout.
+# stdout is checked before anything takes the "err", so a capture that mixed
+# the two streams would fail here.
+
+run 10
+expect-not stdout "err"
+wait stderr "err"
+type "bb\r"
+wait stdout "bb\n"
+expect-not stderr "bb"
+
+# console is what reaches the screen: the console puts a CR before each
+# newline from stdout and stderr, the line editor echoes what is typed, and a
+# byte stored to TX goes out as it is.
+
+expect console "err\r\n"
+
+type "zz"
+run 2
+expect-not stdout "z"
+expect console "z"
+type "\r"
+wait stdout "zz\n"
+expect console "zz\r\n"
+
+poke bus:RIA_TX $71
+poke bus:RIA_TX $0A
+run 1
+expect stdout "q\n"
+expect console "q\n"
+
+# The line editor breaks its own rows: CR LF right after the 80th column,
+# with autowrap never turned on. The program copies the line to stdout whole.
+
+type "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+run 2
+expect-not console "\x1b[?7h"
+expect console "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\naaaaaaaaaaaaaaaaaaaa"
+type "\r"
+wait stdout "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+
+# Typing converts the script's UTF-8 to the code page, and the capture
+# converts the program's output back, so a check matches the text as the
+# script writes it.
+
+type "café ─\r"
+wait "café ─\n"
+
+# A zero byte written, and what comes after it can still be matched.
+
+poke bus:RIA_TX $41
+poke bus:RIA_TX $00
+poke bus:RIA_TX $42
+wait "A\0B"

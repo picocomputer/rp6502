@@ -5,17 +5,17 @@
  */
 
 /* The MiSTer's memory, mister_mem in front of mister_ddr (tb_mddr.sv),
- * with a line as long as the model's line port, and the soft CPU's
+ * with the cache's line as mister_core has it, and the soft CPU's
  * accesses as wiring makes them: a staging access
  * held until a clock with the stall low, which gives a read's word; a
  * line held until line_done, as the cache holds one; a window 6 access
  * held while it stalls and read two clocks after the clock that takes
  * it; and the boot loader's halfword held until it is taken. The DDR3,
- * its port and the terminator in front of it are tb_mainss.h's. */
+ * its port and the terminator in front of it are tb_mainss.h's, with its
+ * random latency in the staging and window 6 cases and those named for
+ * it. */
 
-#define MDDR_STR(x) #x
-#define MDDR_HDR(x) MDDR_STR(x.h)
-#include MDDR_HDR(MDDR_MODEL)
+#include "Vtb_mddr.h"
 
 #include "mister_version.h"
 #include "tb_mainss.h"
@@ -26,7 +26,7 @@
 #include <initializer_list>
 #include <vector>
 
-typedef MDDR_MODEL dut_t;
+typedef Vtb_mddr dut_t;
 static dut_t *dut;
 static tb_mainss ddr;
 /* Clocks run, and the most any access was held. */
@@ -36,8 +36,7 @@ static long held_max;
 static bool sys_reset;
 
 /* The commands the DDR3 took, in order: a read or the first word of a
- * write, with its address and burst count, and the words of each. gaps
- * counts clocks a write burst left write low between its words. */
+ * write, with its address and burst count, and the words of each. */
 struct cmd
 {
     bool we;
@@ -47,7 +46,6 @@ struct cmd
 };
 static std::vector<cmd> cmds;
 static int wr_left;
-static long gaps;
 
 /* The cache's line: its words, its bytes, and the DDR3's words in it. */
 #define LINE_WORDS ((uint32_t)sizeof(dut_t::line_wdata) / 4u)
@@ -70,10 +68,7 @@ static void tick()
     p.we = dut->tb_mddr_we;
     ddr.step(p, sys_reset);
     if (wr_left > 0)
-    {
-        gaps += !p.we;
         wr_left -= p.we && !p.busy;
-    }
     else if ((p.rd || p.we) && !p.busy)
     {
         cmds.push_back({(bool)p.we, p.addr, p.burstcnt, p.be});
@@ -112,22 +107,27 @@ static void reset_bench()
     sys_reset = false;
     cmds.clear();
     wr_left = 0;
-    gaps = 0;
     dut->clk = 0;
     dut->rst_n = 1;
     dut->eval();
     ticks(4);
 }
 
-/* The guards of tb_mainss.h, which every case but those that cut a write
- * on purpose expects to stay 0, and write bursts never broken off. */
+/* RESET's length in the cases that raise it. mister_ddr rests on RESET
+ * being held far longer than any read takes, so a read the terminator
+ * passed on has all its words before the hold ends. */
+#define RESET_CLOCKS 256L
+static_assert(RESET_CLOCKS > tb_mainss::JITTER_WAIT_MAX
+                  + tb_mainss::JITTER_LAG_MAX + 4 * LINE_BEATS,
+              "RESET must outlast the slowest read");
+
+/* The guards of tb_mainss.h, which every case expects to stay 0. */
 #define ASSERT_GUARDS()                         \
     do                                          \
     {                                           \
         ASSERT_EQ(ddr.outside, 0L);             \
-        ASSERT_EQ(ddr.in_flight_at_reset, 0L);  \
+        ASSERT_EQ(ddr.cut, 0L);                 \
         ASSERT_EQ(ddr.while_reset, 0L);         \
-        ASSERT_EQ(gaps, 0L);                    \
     } while (0)
 
 /* A window 6 access, held while the stall is high, as wiring holds the
@@ -310,8 +310,8 @@ UTEST(mddr, window_6_writes_land_with_their_byte_enables)
     dc_write(0x4, 0x000000AAu, 0x1);
     dc_write(0x8, 0xBBBB0000u, 0xC);
     dc_write(0xC, 0x00CC0000u, 0x4);
-    /* The last is posted, and the DDR3 takes it a few clocks on. */
-    ticks(8);
+    /* The last is posted, and the DDR3 takes it a while on. */
+    drain();
     const uint8_t want[16] = {0x11, 0x22, 0x33, 0x44, 0xAA, 0xEE, 0xEE, 0xEE,
                               0xEE, 0xEE, 0xBB, 0xBB, 0xEE, 0xEE, 0xCC, 0xEE};
     for (int i = 0; i < 16; i++)
@@ -398,55 +398,36 @@ UTEST(mddr, a_word_read_for_an_access_gone_is_not_kept)
     }
 }
 
-/* A line the cache reads is one burst of the DDR3's words at the soft
- * CPU's block, word 0 of the line in the first word's low half, and
- * line_done rises once all are in. */
-UTEST(mddr, a_line_read_is_one_burst_of_line_beats)
-{
-    reset_bench();
-    const uint32_t n = 0x123;
-    for (uint32_t i = 0; i < LINE_WORDS; i++)
-        put32(MEM(n * LINE_BYTES + i * 4), 0xA0000000u + i);
-    line_t got = line(n, false);
-    for (uint32_t i = 0; i < LINE_WORDS; i++)
-        ASSERT_EQ(got.w[i], 0xA0000000u + i);
-    ASSERT_EQ(cmds.size(), (size_t)1);
-    ASSERT_FALSE(cmds[0].we);
-    ASSERT_EQ(cmds[0].beats, LINE_BEATS);
-    ASSERT_EQ(cmds[0].addr, MEM_WORD + n * LINE_BEATS);
-    ASSERT_EQ(ddr.reads, (long)LINE_BEATS);
-    ASSERT_GUARDS();
-}
-
-/* A line the cache writes is one burst of the DDR3's words, write high on
- * each, every byte enable set, and done for the cache as mister_ddr takes
- * it. */
-UTEST(mddr, a_line_write_is_one_burst_with_we_on_every_beat)
+/* A line the cache writes is a write of each of the DDR3's words in it,
+ * never a burst (mister_ddr), in order, every byte enable set, and done
+ * for the cache as mister_ddr takes it. */
+UTEST(mddr, a_line_write_is_a_write_of_each_word)
 {
     reset_bench();
     const uint32_t n = 0x2A0;
     line_t l = line_of(0x11111111u, 0x11111111u);
     line(n, true, l);
     drain();
-    ASSERT_EQ(cmds.size(), (size_t)1);
-    ASSERT_TRUE(cmds[0].we);
-    ASSERT_EQ(cmds[0].beats, LINE_BEATS);
-    ASSERT_EQ(cmds[0].be, 0xFF);
-    ASSERT_EQ(cmds[0].addr, MEM_WORD + n * LINE_BEATS);
+    ASSERT_EQ(cmds.size(), (size_t)LINE_BEATS);
+    for (uint32_t i = 0; i < LINE_BEATS; i++)
+    {
+        ASSERT_TRUE(cmds[i].we);
+        ASSERT_EQ(cmds[i].beats, 1);
+        ASSERT_EQ(cmds[i].be, 0xFF);
+        ASSERT_EQ(cmds[i].addr, MEM_WORD + n * LINE_BEATS + i);
+    }
     for (uint32_t i = 0; i < LINE_WORDS; i++)
         ASSERT_EQ(get32(MEM(n * LINE_BYTES + i * 4)), l.w[i]);
     ASSERT_EQ(ddr.writes, (long)LINE_BEATS);
     ASSERT_GUARDS();
 }
 
-/* With the DDR3 holding commands and the later words of a burst for
- * random clocks, and its read words coming late and with gaps, every line
- * still goes out and comes back whole: a write burst keeps write high on
- * every word until the DDR3 takes it. */
-UTEST(mddr, a_line_burst_holds_through_busy_between_beats)
+/* With the DDR3 holding each command for random clocks, and its read
+ * words coming late and with gaps, every line still goes out and comes
+ * back whole: each word's write is held until the DDR3 takes it. */
+UTEST(mddr, a_line_holds_through_busy_between_words)
 {
     reset_bench();
-    ddr.jitter = true;
     for (uint32_t n = 0; n < 64; n++)
     {
         line_t l = line_of(n * 0x01000193u, 0x9E3779B9u);
@@ -456,7 +437,6 @@ UTEST(mddr, a_line_burst_holds_through_busy_between_beats)
             ASSERT_EQ(got.w[i], l.w[i]);
     }
     drain();
-    ASSERT_EQ(cmds.size(), (size_t)128);
     ASSERT_GUARDS();
 }
 
@@ -602,8 +582,7 @@ UTEST(mddr, a_burst_in_flight_finishes_through_a_soft_cpu_reset)
     for (long lag = 0; lag < 24; lag++)
     {
         reset_bench();
-        ddr.jitter = true;
-        ddr.rng += (uint64_t)lag;
+            ddr.rng += (uint64_t)lag;
         line_t l = line_of(0xDEAD0000u, 1);
         for (uint32_t i = 0; i < LINE_WORDS; i++)
             put32(MEM(4 * LINE_BYTES + i * 4), 0xB0000000u + i);
@@ -671,7 +650,8 @@ UTEST(mddr, a_victim_write_pending_at_reset_is_dropped)
  * read the port has when RESET comes is answered as ever, whichever clock
  * it comes on, so nothing waits forever. All of it holds with the
  * terminator seeing RESET a clock before the core does, and a clock
- * after. */
+ * after; then a read issued as the terminator takes the port is
+ * swallowed, and asked for again once RESET falls. */
 UTEST(mddr, nothing_issues_while_sys_reset_is_high)
 {
     for (int skew : {-1, 0, 1})
@@ -723,7 +703,7 @@ UTEST(mddr, nothing_issues_while_sys_reset_is_high)
             dut->stage_pend = 1;
             ticks(lag);
             sys_reset = true;
-            ticks(12);
+            ticks(RESET_CLOCKS);
             sys_reset = false;
             guard = 0;
             dut->eval();
@@ -739,6 +719,137 @@ UTEST(mddr, nothing_issues_while_sys_reset_is_high)
         }
         ASSERT_GUARDS();
     }
+}
+
+/* The DDR3's reads of the cache's line n, in cmds from index from. */
+static long line_reads(uint32_t n, size_t from)
+{
+    long count = 0;
+    for (size_t i = from; i < cmds.size(); i++)
+        count += !cmds[i].we && cmds[i].addr == MEM_WORD + n * LINE_BEATS;
+    return count;
+}
+
+/* A read issued on the clock the terminator takes the port, when it sees
+ * RESET a clock before the core does, is swallowed and gets no words.
+ * When the hold ends mister_ddr abandons it, and mister_mem asks afresh:
+ * with the cache still asking, its line comes in; with the soft CPU in
+ * reset, as the machine has it then, the next read is answered on its
+ * first issue. RESET's rise is swept over the clocks around the read's
+ * issue. */
+UTEST(mddr, a_read_the_terminator_swallows_is_abandoned)
+{
+    const long T_RESET = 8;
+    for (int skew : {-1, 0, 1})
+    {
+        long swallowed = 0;
+        for (int in_reset = 0; in_reset < 2; in_reset++)
+            for (long off = -6; off <= (in_reset ? 2 : 6); off++)
+            {
+                reset_bench();
+                ddr.reset_skew = skew;
+                for (uint32_t i = 0; i < LINE_WORDS; i++)
+                {
+                    put32(MEM(3 * LINE_BYTES + i * 4), 0xA0000000u + i);
+                    put32(MEM(5 * LINE_BYTES + i * 4), 0xB0000000u + i);
+                }
+                for (long c = 0; c < T_RESET + RESET_CLOCKS + 8; c++)
+                {
+                    if (c == T_RESET + off)
+                        line_ask(0x3, false, {});
+                    if (c == T_RESET)
+                        sys_reset = true;
+                    /* mister_core's run falls a clock after its
+                     * synchronizer shows RESET, and rises a clock after it
+                     * shows RESET low, with mrst_n two clocks behind. */
+                    if (in_reset && c == T_RESET + 3)
+                    {
+                        dut->rst_n = 0;
+                        dut->line_pend = 0;
+                    }
+                    if (c == T_RESET + RESET_CLOCKS)
+                        sys_reset = false;
+                    if (c == T_RESET + RESET_CLOCKS + 6)
+                        dut->rst_n = 1;
+                    tick();
+                }
+                if (in_reset)
+                {
+                    size_t from = cmds.size();
+                    line_t got = line(0x5, false);
+                    for (uint32_t i = 0; i < LINE_WORDS; i++)
+                        ASSERT_EQ(got.w[i], 0xB0000000u + i);
+                    ASSERT_EQ(line_reads(0x5, 0), 1L);
+                    ASSERT_GE(cmds.size(), from + 1);
+                }
+                else
+                {
+                    long guard = 0;
+                    while (!dut->tb_mddr_line_done && guard++ < 1000)
+                        tick();
+                    ASSERT_TRUE((bool)dut->tb_mddr_line_done);
+                    for (uint32_t i = 0; i < LINE_WORDS; i++)
+                        ASSERT_EQ((uint32_t)dut->tb_mddr_line_rdata[i],
+                                  0xA0000000u + i);
+                    dut->line_pend = 0;
+                    ASSERT_EQ(line_reads(0x3, 0), 1L + ddr.swallowed_rd);
+                }
+                drain();
+                ASSERT_GUARDS();
+                swallowed += ddr.swallowed_rd;
+            }
+        if (skew < 0)
+            ASSERT_GT(swallowed, 0L);
+        else
+            ASSERT_EQ(swallowed, 0L);
+    }
+}
+
+/* sys_top's RESET inside a line write, the DDR3 holding one of its words
+ * as the terminator takes the port, each word in turn, RESET rising on
+ * the clocks after the DDR3 first holds it, at every skew. The write is
+ * lost from that word on, as every write the terminator meets is, but
+ * the DDR3 is never left a word short: the port goes idle, the DDR3 has
+ * no write half done, and the next read is answered.
+ * catches: a write burst the terminator ends on a held last word, which
+ * wedges the real port. */
+UTEST(mddr, a_line_write_under_sys_reset_never_leaves_the_ddr3_short)
+{
+    for (int skew : {-1, 0, 1})
+        for (uint32_t k = 0; k < LINE_BEATS; k++)
+            for (long off = 0; off < 3; off++)
+            {
+                reset_bench();
+                ddr.reset_skew = skew;
+                ddr.slow_at = MEM_WORD + 2 * LINE_BEATS + k;
+                ddr.slow_wait = 64;
+                for (uint32_t i = 0; i < LINE_WORDS; i++)
+                    put32(MEM(5 * LINE_BYTES + i * 4), 0xB0000000u + i);
+                line_ask(0x2, true, line_of(0xDEAD0000u, 1));
+                /* Until the DDR3 holds word k, a burst's or a write's. */
+                long guard = 0;
+                while (!(ddr.held > 0
+                         && (ddr.wr_left > 0 ? ddr.wr_at
+                                             : (uint32_t)dut->tb_mddr_addr)
+                                == ddr.slow_at)
+                       && guard++ < 1000)
+                    tick();
+                ASSERT_LT(guard, 1000L);
+                ticks(off);
+                sys_reset = true;
+                ticks(3);
+                dut->line_pend = 0;
+                ticks(RESET_CLOCKS - 3);
+                sys_reset = false;
+                drain();
+                ASSERT_TRUE((bool)dut->tb_mddr_idle);
+                ASSERT_EQ(ddr.wr_left, 0);
+                line_t got = line(0x5, false);
+                for (uint32_t i = 0; i < LINE_WORDS; i++)
+                    ASSERT_EQ(got.w[i], 0xB0000000u + i);
+                drain();
+                ASSERT_GUARDS();
+            }
 }
 
 /* The boot loader's halfword is one word of the DDR3 with the two byte

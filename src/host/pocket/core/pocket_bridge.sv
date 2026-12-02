@@ -24,18 +24,17 @@
  * - That the host rewrites the firmware slot on a reload: not known.
  */
 
-module pocket_bridge #(
-    /* The soft CPU's ROM block and RAM block, which its cache holds:
-     * the first MEM_BYTES of the SDRAM. pocket_core sets it. */
-    parameter logic [31:0] MEM_BYTES = 32'h0007_0000
-) (
+/* The soft CPU's ROM block and RAM block, which its cache holds, are the
+ * first MEM_BYTES of the SDRAM (pocket_version_pkg). */
+module pocket_bridge
+    import pocket_version_pkg::*;
+(
     input logic clk_74a,
     input logic arst_n,
     input logic bridge_wr,
     input logic [31:0] bridge_addr,
     input logic [31:0] bridge_wr_data,
     input logic dataslot_allcomplete,
-    input logic dataslot_update,
     input logic dataslot_requestwrite,
     input logic [15:0] dataslot_requestwrite_id,
     input logic reset_n,
@@ -56,6 +55,9 @@ module pocket_bridge #(
     output logic pocket_bridge_run,
     output logic pocket_bridge_slot_set,
     output logic [31:0] pocket_bridge_slot_len,
+    /* One more at each pocket_bridge_slot_set: the count of the ROMs
+     * posted, by which the firmware knows a new one has landed, an empty
+     * one too, whose size of 0 alone would say nothing. */
     output logic [7:0] pocket_bridge_upd_n,
     /* A new ROM is on its way: the host asked to write the ROM slot while
      * the machine runs, and has not finished. It stops the 6502 at once,
@@ -98,37 +100,6 @@ module pocket_bridge #(
                 && dataslot_requestwrite_id == 16'd0 && reset_n)
                 rom_t <= !rom_t;
         end
-
-    logic upd_t;
-    logic [7:0] upd_n, upd_g_74;
-    always_ff @(posedge clk_74a or negedge arst_n) begin
-        if (!arst_n) begin
-            upd_t <= 1'b0;
-            upd_n <= '0;
-            upd_g_74 <= '0;
-        end else if (dataslot_update) begin
-            upd_t <= !upd_t;
-            upd_n <= upd_n + 8'd1;
-            /* The Gray value is registered on clk_74a so that only one
-             * bit changes per increment at the synchroniser's input, and
-             * a sample taken during an increment holds either the old
-             * count or the new one. If the conversion were done on
-             * clk_sys, the synchroniser would sample the binary counter
-             * instead. */
-            upd_g_74 <= b2g(upd_n + 8'd1);
-        end
-    end
-
-    function automatic logic [7:0] b2g(input logic [7:0] b);
-        return b ^ (b >> 1);
-    endfunction
-    function automatic logic [7:0] g2b(input logic [7:0] g);
-        logic [7:0] b;
-        b[7] = g[7];
-        for (int i = 6; i >= 0; i--)
-            b[i] = b[i+1] ^ g[i];
-        return b;
-    endfunction
 
     logic [31:0] utz_74, utzm_74, utzs_74;
     logic [31:0] kb_74;
@@ -190,7 +161,8 @@ module pocket_bridge #(
      * writes at that rate. */
     pocket_fifo #(
         .WIDTH(41),
-        .DEPTH_LOG2(3)
+        .DEPTH_LOG2(3),
+        .ASYNC(1'b1)
     ) wfifo (
         .wclk(clk_74a),
         .w_stb(wf_stb && !wf_full),
@@ -221,7 +193,7 @@ module pocket_bridge #(
     /* slot_size crosses to clk_sys without a synchroniser. Outside
      * reset it changes only on the clk_74a edge that toggles settle_t,
      * and it is sampled on clk_sys only after that toggle has passed
-     * through two flops, so it is stable when sampled. */
+     * settle_t's synchronizer, so it is stable when sampled. */
     logic reset_n_q;
     logic allcomplete_q;
     logic [1:0] dt_read;
@@ -267,129 +239,74 @@ module pocket_bridge #(
         end
     end
 
-    (* preserve *) logic settle_t1, settle_t2, settle_t3;
-    (* preserve *) logic rom_t1, rom_t2, rom_t3;
-    (* preserve *) logic [7:0] upd_g_s1;
-    logic [7:0] upd_g_s2, upd_n_sys;
-    (* preserve *) logic reset_n_s1, reset_n_s2;
+    logic settle_s, settle_q, rom_s, rom_q, reset_n_s;
+    sync settle_sync (.clk(clk_sys), .d(settle_t), .q(settle_s));
+    sync rom_sync (.clk(clk_sys), .d(rom_t), .q(rom_s));
+    sync reset_n_sync (.clk(clk_sys), .d(reset_n), .q(reset_n_s));
     logic settled;
     logic run_q;
     logic [3:0] post;
     initial begin
-        settle_t1 = 1'b0;
-        settle_t2 = 1'b0;
-        settle_t3 = 1'b0;
-        upd_g_s1 = '0;
-        upd_g_s2 = '0;
-        upd_n_sys = '0;
-        reset_n_s1 = 1'b0;
-        reset_n_s2 = 1'b0;
+        settle_q = 1'b0;
+        rom_q = 1'b0;
+        pocket_bridge_upd_n = '0;
         settled = 1'b0;
         pocket_bridge_run = 1'b0;
         run_q = 1'b0;
         post = '0;
         pocket_bridge_slot_len = '0;
         pocket_bridge_slot_set = 1'b0;
-        rom_t1 = 1'b0;
-        rom_t2 = 1'b0;
-        rom_t3 = 1'b0;
         pocket_bridge_rom_coming = 1'b0;
     end
     always_ff @(posedge clk_sys) begin
-        settle_t1 <= settle_t;
-        settle_t2 <= settle_t1;
-        settle_t3 <= settle_t2;
-        rom_t1 <= rom_t;
-        rom_t2 <= rom_t1;
-        rom_t3 <= rom_t2;
+        settle_q <= settle_s;
+        rom_q <= rom_s;
         /* It ends when the new image's size is posted, the same clock
          * soc's mmio_rom_len takes it. */
-        if (rom_t2 != rom_t3)
+        if (rom_s != rom_q)
             pocket_bridge_rom_coming <= 1'b1;
         else if (pocket_bridge_slot_set)
             pocket_bridge_rom_coming <= 1'b0;
-        upd_g_s1 <= upd_g_74;
-        upd_g_s2 <= upd_g_s1;
-        upd_n_sys <= g2b(upd_g_s2);
-        reset_n_s1 <= reset_n;
-        reset_n_s2 <= reset_n_s1;
         run_q <= pocket_bridge_run;
         pocket_bridge_slot_set <= 1'b0;
         post <= {post[2:0], 1'b0};
-        if (settle_t2 != settle_t3) begin
+        if (settle_s != settle_q) begin
             settled <= 1'b1;
             pocket_bridge_slot_len <= slot_size;
         end
         if ((pocket_bridge_run && !run_q)
-            || (settle_t2 != settle_t3 && pocket_bridge_run))
+            || (settle_s != settle_q && pocket_bridge_run))
             post[0] <= 1'b1;
-        if (post[3])
+        if (post[3]) begin
             pocket_bridge_slot_set <= 1'b1;
+            pocket_bridge_upd_n <= pocket_bridge_upd_n + 8'd1;
+        end
         /* The machine leaves reset once the queue of writes is empty,
          * so the firmware and the other slots are in the SDRAM, or in
          * the one write the controller has in hand, before the soft CPU
          * fetches. A write that reaches the queue later does not put
          * the machine back in reset. */
-        if (!reset_n_s2)
+        if (!reset_n_s)
             pocket_bridge_run <= 1'b0;
         else if (settled && sdram_ready && wf_empty)
             pocket_bridge_run <= 1'b1;
     end
 
-    always_comb pocket_bridge_upd_n = upd_n_sys;
-
-    /* Each multi-bit word is taken only when two consecutive samples
-     * agree, so a sample caught while the word was changing is never
-     * passed on. */
-    (* preserve *) logic [3:0][31:0] ck_s1, ck_s2, cj_s1, cj_s2;
-    (* preserve *) logic [3:0][15:0] ct_s1, ct_s2;
-    (* preserve *) logic [31:0] ut_s1, ut_s2;
-    (* preserve *) logic [31:0] um_s1, um_s2, us_s1, us_s2;
-    (* preserve *) logic [31:0] kb_s1, kb_s2;
-    (* preserve *) logic [31:0] re_s1, re_s2;
-    (* preserve *) logic rv_s1, rv_s2;
-    initial begin
-        ck_s1 = '0; ck_s2 = '0;
-        cj_s1 = '0; cj_s2 = '0;
-        ct_s1 = '0; ct_s2 = '0;
-        ut_s1 = '0; ut_s2 = '0;
-        um_s1 = '0; um_s2 = '0;
-        us_s1 = '0; us_s2 = '0;
-        kb_s1 = '0; kb_s2 = '0;
-        re_s1 = '0; re_s2 = '0;
-        rv_s1 = 1'b0; rv_s2 = 1'b0;
-        pocket_bridge_set_tz = '0;
-        pocket_bridge_set_tz_min = '0;
-        pocket_bridge_set_tz_sign = '0;
-        pocket_bridge_set_kb = '0;
-        pocket_bridge_rtc_epoch = '0;
-        pocket_bridge_rtc_valid = 1'b0;
-        pocket_bridge_cont_key = '0;
-        pocket_bridge_cont_joy = '0;
-        pocket_bridge_cont_trig = '0;
-    end
-    always_ff @(posedge clk_sys) begin
-        ck_s1 <= cont_key;  ck_s2 <= ck_s1;
-        cj_s1 <= cont_joy;  cj_s2 <= cj_s1;
-        ct_s1 <= cont_trig; ct_s2 <= ct_s1;
-        for (int s = 0; s < 4; s++) begin
-            if (ck_s1[s] == ck_s2[s]) pocket_bridge_cont_key[s] <= ck_s2[s];
-            if (cj_s1[s] == cj_s2[s]) pocket_bridge_cont_joy[s] <= cj_s2[s];
-            if (ct_s1[s] == ct_s2[s]) pocket_bridge_cont_trig[s] <= ct_s2[s];
-        end
-        ut_s1 <= utz_74;   ut_s2 <= ut_s1;
-        um_s1 <= utzm_74;  um_s2 <= um_s1;
-        us_s1 <= utzs_74;  us_s2 <= us_s1;
-        kb_s1 <= kb_74;    kb_s2 <= kb_s1;
-        re_s1 <= rtc_epoch; re_s2 <= re_s1;
-        rv_s1 <= rtc_valid; rv_s2 <= rv_s1;
-        if (ut_s1 == ut_s2) pocket_bridge_set_tz <= ut_s2;
-        if (um_s1 == um_s2) pocket_bridge_set_tz_min <= um_s2;
-        if (us_s1 == us_s2) pocket_bridge_set_tz_sign <= us_s2;
-        if (kb_s1 == kb_s2) pocket_bridge_set_kb <= kb_s2;
-        if (re_s1 == re_s2) pocket_bridge_rtc_epoch <= re_s2;
-        pocket_bridge_rtc_valid <= rv_s2;
-    end
+    /* The levels the host and the pads set on clk_74a cross as one word,
+     * so each lands whole, and rtc_valid with the epoch it marks. */
+    pocket_word #(
+        .WIDTH(481)
+    ) levels (
+        .src_clk(clk_74a),
+        .d({rtc_valid, rtc_epoch, kb_74, utzs_74, utzm_74, utz_74,
+            cont_trig, cont_joy, cont_key}),
+        .dst_clk(clk_sys),
+        .pocket_word_q({pocket_bridge_rtc_valid, pocket_bridge_rtc_epoch,
+            pocket_bridge_set_kb, pocket_bridge_set_tz_sign,
+            pocket_bridge_set_tz_min, pocket_bridge_set_tz,
+            pocket_bridge_cont_trig, pocket_bridge_cont_joy,
+            pocket_bridge_cont_key})
+    );
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pocket_bridge;

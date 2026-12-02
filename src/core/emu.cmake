@@ -139,11 +139,39 @@ if(NOT MSVC)
     target_link_libraries(emu_core PUBLIC m)
 endif()
 
+# Link-time optimization is for what ships: emu_core here, and each host
+# gives RP6502_EMU_IPO to its own shipped target and the libraries only it
+# links. Nothing else in a tree, tests and the vendor libraries they link
+# among them, is compiled for it.
 set_property(TARGET emu_core PROPERTY INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
-set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
-# GCC's objects carry machine code beside the LTO bytecode, so the tests,
-# which link without LTO (rp6502_add_test), link them as they are. The
-# emulators link with LTO and use the bytecode.
-if(RP6502_EMU_IPO AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(emu_core PRIVATE -ffat-lto-objects)
-endif()
+
+# emu_core_test: emu_core as the tests link it, without link-time
+# optimization. An object built for LTO makes the link LTO whatever the
+# executable asks for (GCC's lto-wrapper, MSVC's /GL to /LTCG, Clang's
+# bitcode), and a test buys nothing with it: a test link takes 8 seconds
+# of processor with LTO and a tenth of one without. Where emu_core has no
+# LTO, emu_core_test is emu_core. Otherwise it is the same sources with
+# the same settings, compiled again; each host's root finishes emu_core
+# before it adds its tests, which call this.
+function(rp6502_emu_core_test)
+    if(TARGET emu_core_test)
+        return()
+    endif()
+    get_target_property(_ipo emu_core INTERPROCEDURAL_OPTIMIZATION)
+    if(NOT _ipo)
+        add_library(emu_core_test ALIAS emu_core)
+        return()
+    endif()
+    add_library(emu_core_test STATIC $<TARGET_PROPERTY:emu_core,SOURCES>)
+    foreach(_what INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
+        set_property(TARGET emu_core_test PROPERTY ${_what}
+            $<TARGET_PROPERTY:emu_core,${_what}>)
+        set_property(TARGET emu_core_test PROPERTY INTERFACE_${_what}
+            $<TARGET_PROPERTY:emu_core,INTERFACE_${_what}>)
+    endforeach()
+    set_property(TARGET emu_core_test PROPERTY LINK_LIBRARIES
+        $<TARGET_PROPERTY:emu_core,LINK_LIBRARIES>)
+    set_property(TARGET emu_core_test PROPERTY INTERFACE_LINK_LIBRARIES
+        $<TARGET_PROPERTY:emu_core,INTERFACE_LINK_LIBRARIES>)
+    add_dependencies(emu_core_test rp6502_gen_c)
+endfunction()

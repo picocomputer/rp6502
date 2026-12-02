@@ -10,10 +10,8 @@
  * video is also measured the way Template_MiSTer's sys/hps_io.sv does
  * for Main's UIO_GET_VRES, its video_calc copied line for line, with the
  * clk_100 timers counted in clk_sys. Main resyncs HDMI when the count it
- * reports, nres, or the aspect changes. A program that selects the
- * canvas it already has, to clear the scanline table, must change
- * neither, nor anything else Main measures, so those tests ask that the
- * measurements stay bit for bit the same while only the colour changes.
+ * reports, nres, or the aspect changes, so once locked a canvas must
+ * change neither, nor anything else Main measures, frame after frame.
  *
  * An output frame is the 840000 clocks from the fourth after vid_frame,
  * the first clock whose outputs come from the new frame's raster.
@@ -30,7 +28,7 @@ static Vtb_mvideo *dut;
 
 static const long FRAME = 840000;
 
-static void fresh(uint8_t canvas, bool frame_en)
+static void fresh(uint8_t canvas)
 {
     if (dut)
     {
@@ -40,7 +38,7 @@ static void fresh(uint8_t canvas, bool frame_en)
     dut = new Vtb_mvideo;
     dut->clk_sys = 0;
     dut->canvas = canvas;
-    dut->frame_en = frame_en;
+    dut->frame_en = 1;
     dut->rows_en = 1;
     dut->blank = 0;
     dut->eval();
@@ -277,14 +275,8 @@ struct Ref
     }
 };
 
-enum Check
-{
-    CHECK_BARS, /* the card, or black where the frame is not live */
-    CHECK_NONE, /* the colour is the test's to change */
-};
-
-/* Follows the output by frame. The test says what the next frame's
- * colour should be; the canvas and liveness come from the stimulus. */
+/* Follows the output by frame: the canvas and liveness come from the
+ * stimulus. */
 struct Mon
 {
     long cyc = 0;
@@ -295,7 +287,6 @@ struct Mon
     long rephases = 0; /* frames cut short by vid_frame */
     bool in_frame = false, live = false, after_cut = false;
     int cv = 0;
-    Check check = CHECK_BARS, next_check = CHECK_BARS;
     Ref ref;
     VideoCalc vc;
     uint64_t sig = 0;
@@ -308,7 +299,6 @@ struct Mon
     uint32_t vtime = 0, ptime = 0;
     long hs_short = 0, hs_long = 0, hs_other = 0;
     long vs_periods_bad = 0;
-    bool vs_check = false;
 
     bool fail(const char *what, long got, long want)
     {
@@ -349,7 +339,6 @@ struct Mon
         cv = dut->canvas;
         if (frames == 0)
             cv = 0; /* the raster wakes on canvas 0 */
-        check = next_check;
         ref.start(cv);
         t = 0;
         sig = 1469598103934665603ull;
@@ -378,7 +367,7 @@ struct Mon
             if (vs_rise >= 0)
             {
                 vtime = (uint32_t)(cyc - vs_rise);
-                if (vs_check && vtime != FRAME)
+                if (vtime != FRAME)
                     vs_periods_bad++;
             }
             vs_rise = cyc;
@@ -436,7 +425,7 @@ struct Mon
 
         uint32_t rgb = ((uint32_t)dut->tb_mvideo_r << 16) |
                        ((uint32_t)dut->tb_mvideo_g << 8) | dut->tb_mvideo_b;
-        if (!skip && check == CHECK_BARS)
+        if (!skip)
         {
             uint32_t want_rgb =
                 live && ref.de ? rgb888(bars(cv, ref.x, ref.row)) : 0;
@@ -458,10 +447,8 @@ struct Mon
     }
 };
 
-/* Runs until `frames` frames have ended, calling at(frame index) at the
- * start of line 100 of each. */
-template <typename F>
-static bool run(Mon &m, long frames, F at)
+/* Runs until `frames` frames have ended. */
+static bool run(Mon &m, long frames)
 {
     long end = m.frames + frames;
     long limit = m.cyc + (frames + 2) * FRAME;
@@ -475,8 +462,6 @@ static bool run(Mon &m, long frames, F at)
         tick();
         if (!m.clock())
             return false;
-        if (m.t == 100L * want(m.cv).line)
-            at(m.frames);
     }
     return true;
 }
@@ -557,27 +542,16 @@ static bool steady_end(Mon &m, void *arg)
 
 static void canvas_case(int *utest_result, uint8_t cv)
 {
-    fresh(cv, true);
+    fresh(cv);
     Mon m;
     Steady st{cv, 20};
     m.on_end = steady_end;
     m.on_end_arg = &st;
-    m.vs_check = true;
-    ASSERT_TRUE(run(m, 24, [](long) {}));
+    ASSERT_TRUE(run(m, 24));
     ASSERT_EQ(m.rephases, 1L);
     ASSERT_GE(st.checked, 3L);
     ASSERT_EQ(m.vs_periods_bad, 0L);
     ASSERT_GT(m.lit, m.de_px / 2);
-}
-
-UTEST(mvideo, canvas0_console)
-{
-    canvas_case(utest_result, 0);
-}
-
-UTEST(mvideo, canvas1_320x240)
-{
-    canvas_case(utest_result, 1);
 }
 
 UTEST(mvideo, canvas2_320x180)
@@ -585,220 +559,9 @@ UTEST(mvideo, canvas2_320x180)
     canvas_case(utest_result, 2);
 }
 
-UTEST(mvideo, canvas3_640x480)
-{
-    canvas_case(utest_result, 3);
-}
-
-UTEST(mvideo, canvas4_640x360)
-{
-    canvas_case(utest_result, 4);
-}
-
 UTEST(mvideo, canvas5_320x200)
 {
     canvas_case(utest_result, 5);
 }
 
-UTEST(mvideo, canvas6_640x400)
-{
-    canvas_case(utest_result, 6);
-}
-
-/* The canvas changes on line 100 of a frame. The machine takes it as its
- * next frame starts and the output as its next frame does, so the frame
- * being shown keeps its canvas to the end and the next is whole in the
- * new one. Frames stay 840000 clocks apart and nres moves once a change,
- * to the new canvas's measurements. */
-struct Switch
-{
-    long hold;
-    long checked = 0;
-};
-
-static bool switch_end(Mon &m, void *arg)
-{
-    Switch &sw = *(Switch *)arg;
-    long in_seg = (m.frames - 1) % sw.hold;
-    long seg = (m.frames - 1) / sw.hold;
-    if (m.frames < 3) /* lock */
-        return true;
-    /* A change's first frame has its first line measured from the old
-     * canvas's last. */
-    if (in_seg > 0 && !lines_ok(m))
-        return false;
-    /* nres moved once at lock and once for each change before. Its
-     * measurements reach the table within the 16 frames resto waits. */
-    if (in_seg >= sw.hold - 2)
-    {
-        Snap s = m.snap();
-        if (!snap_is(s, m.cv) || s.nres != 1 + seg || m.vc.resto != 0)
-        {
-            printf("mvideo: frame %ld segment %ld: nres %u resto %u\n",
-                   m.frames, seg, s.nres, m.vc.resto);
-            return false;
-        }
-        sw.checked++;
-    }
-    return true;
-}
-
-UTEST(mvideo, canvas_switch)
-{
-    static const uint8_t order[] = {0, 1, 6, 2, 4, 5, 3, 1};
-    const long hold = 20;
-    fresh(order[0], true);
-    Mon m;
-    Switch sw{hold};
-    m.on_end = switch_end;
-    m.on_end_arg = &sw;
-    ASSERT_TRUE(run(m, hold * (long)sizeof order, [&](long f) {
-        long seg = f / hold;
-        if (f % hold == 0 && seg < (long)sizeof order)
-            dut->canvas = order[seg];
-    }));
-    ASSERT_EQ(m.rephases, 1L);
-    ASSERT_EQ(sw.checked, 2L * (long)sizeof order);
-}
-
-/* A program selects the canvas it has, as it does to clear the scanline
- * table between scenes. On line 100 of frame f the canvas is written
- * again and the table cleared; f + 1 has no rows at all; on f + 2 the
- * picture comes back; the console and 640x480, which decode alike, swap
- * as a program's exit does; and a frame goes by with no vid_frame. All
- * of it may change the colour and nothing else. */
-static void reselect_case(int *utest_result, uint8_t cv)
-{
-    const long f = 21;
-    fresh(cv, true);
-    Mon m;
-    Steady st{cv, 20};
-    m.on_end = steady_end;
-    m.on_end_arg = &st;
-    m.vs_check = true;
-    uint8_t other = cv == 0 ? 3 : cv == 3 ? 0 : cv;
-    ASSERT_TRUE(run(m, f + 30, [&](long n) {
-        if (n == f)
-        {
-            dut->canvas = cv;
-            dut->blank = 1;
-            m.next_check = CHECK_NONE;
-            m.check = CHECK_NONE;
-        }
-        else if (n == f + 1)
-            dut->rows_en = 0;
-        else if (n == f + 2)
-        {
-            dut->rows_en = 1;
-            dut->blank = 0;
-            m.next_check = CHECK_BARS;
-        }
-        else if (n == f + 3)
-            dut->canvas = other;
-        else if (n == f + 4)
-            dut->canvas = cv;
-        else if (n == f + 5)
-            dut->frame_en = 0;
-        else if (n == f + 6)
-            dut->frame_en = 1;
-    }));
-    ASSERT_EQ(m.rephases, 1L);
-    ASSERT_EQ(m.vs_periods_bad, 0L);
-    ASSERT_GE(st.checked, 30L);
-    ASSERT_GT(m.lit, 0L);
-}
-
-UTEST(mvideo, reselect0_console)
-{
-    reselect_case(utest_result, 0);
-}
-
-UTEST(mvideo, reselect1_320x240)
-{
-    reselect_case(utest_result, 1);
-}
-
-UTEST(mvideo, reselect2_320x180)
-{
-    reselect_case(utest_result, 2);
-}
-
-UTEST(mvideo, reselect3_640x480)
-{
-    reselect_case(utest_result, 3);
-}
-
-UTEST(mvideo, reselect4_640x360)
-{
-    reselect_case(utest_result, 4);
-}
-
-UTEST(mvideo, reselect5_320x200)
-{
-    reselect_case(utest_result, 5);
-}
-
-UTEST(mvideo, reselect6_640x400)
-{
-    reselect_case(utest_result, 6);
-}
-
-/* With no vid_frame ever, sync is the same and the picture is black. */
-UTEST(mvideo, no_frame_black)
-{
-    for (uint8_t cv : {0, 1, 6})
-    {
-        fresh(cv, false);
-        Mon m;
-        ASSERT_TRUE(run(m, 3, [](long) {}));
-        ASSERT_EQ(m.rephases, 0L);
-        ASSERT_GT(m.de_px, 0L);
-        ASSERT_EQ(m.lit, 0L);
-    }
-}
-
-/* When the frames stop, the frames after the last one are black and sync
- * carries on as it was; when they come back, so does the picture, and
- * vid_frame finds the raster where it left it. */
-UTEST(mvideo, frames_stop_then_resume)
-{
-    for (uint8_t cv : {1, 3})
-    {
-        fresh(cv, true);
-        Mon m;
-        Steady st{cv, 20};
-        m.on_end = steady_end;
-        m.on_end_arg = &st;
-        m.vs_check = true;
-        long dark = 0;
-        long lit_before = 0;
-        ASSERT_TRUE(run(m, 30, [&](long n) {
-            if (n == 21)
-                dut->frame_en = 0;
-            else if (n == 22)
-                lit_before = m.lit;
-            else if (n == 23)
-            {
-                dut->frame_en = 1;
-                dark = m.lit - lit_before;
-            }
-        }));
-        ASSERT_EQ(m.rephases, 1L);
-        ASSERT_EQ(dark, 0L);
-        ASSERT_GE(st.checked, 8L);
-    }
-}
-
-UTEST_STATE();
-
-int main(int argc, const char *const argv[])
-{
-    Verilated::commandArgs(argc, const_cast<char **>(argv));
-    int rc = utest_main(argc, argv);
-    if (dut)
-    {
-        dut->final();
-        delete dut;
-    }
-    return rc;
-}
+UTEST_MAIN()

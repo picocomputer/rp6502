@@ -5,7 +5,8 @@
  *
  * The rest of an FPGA host's firmware, as the tests of its input drivers
  * (tests/host/pocket/test_apf.c, tests/host/mister/test_hps.c) need it:
- * they link core/hid's drivers with one host's input unit and nothing else.
+ * they link core/hid's drivers with one host's input unit, whose registers
+ * are mmio_test.c's, and nothing else.
  */
 
 #include "core/api/api.h"

@@ -66,13 +66,13 @@
  *   any order.
  */
 
-module pocket_sst #(
-    /* BLOB_BASE and BLOB_WINDOW are core_top's savestate_addr and
-     * savestate_maxloadsize. The window is the last thing in the bottom
-     * 2 MB of the SDRAM and runs to the ROM slot's start. */
-    parameter logic [31:0] BLOB_BASE = 32'h0009_1000,
-    parameter logic [31:0] BLOB_WINDOW = 32'h0016_F000
-) (
+/* The blob window, SST_BLOB_MAX bytes at SST_BLOB_BRIDGE
+ * (pocket_version_pkg), is core_top's savestate_maxloadsize bytes at
+ * savestate_addr. It is the last thing in the bottom 2 MB of the SDRAM
+ * and runs to the ROM slot's start. */
+module pocket_sst
+    import pocket_version_pkg::*;
+(
     input logic clk_sys,
     input logic stb,
     input logic we,
@@ -118,11 +118,11 @@ module pocket_sst #(
     localparam logic [2:0] CODE_LOAD_ERR = 3'd4;
 
     /* A read is fetched from the SDRAM word at its own address. */
-    localparam logic [31:0] BLOB_END = BLOB_BASE + BLOB_WINDOW;
+    localparam logic [31:0] BLOB_END = SST_BLOB_BRIDGE + SST_BLOB_MAX;
     logic in_window, rd_edge, blob_hit;
     logic [23:0] rd_idx;
     always_comb begin
-        in_window = bridge_addr >= BLOB_BASE && bridge_addr < BLOB_END;
+        in_window = bridge_addr >= SST_BLOB_BRIDGE && bridge_addr < BLOB_END;
         blob_hit = bridge_wr && in_window;
         rd_idx = bridge_addr[25:2];
         rd_edge = bridge_rd && !bridge_rd_q && in_window;
@@ -141,10 +141,20 @@ module pocket_sst #(
     logic [23:0] ask;
     logic ask_t, asked, hold_valid, late;
     logic [31:0] hold;
-    (* preserve *) logic got_s1, got_s2;
-    (* preserve *) logic sans_s1, sans_s2;
-    (* preserve *) logic lans_s1, lans_s2;
-    logic sans_q, lans_q;
+    /* sans_q and lans_q follow their synchronizers through arst_n, as
+     * the synchronizers do, so a release makes no edge of its own. */
+    logic got_s, sans_s, lans_s, sans_q, lans_q;
+    sync got_sync (.clk(clk_74a), .d(got_t), .q(got_s));
+    sync sans_sync (.clk(clk_74a), .d(save_ans_t), .q(sans_s));
+    sync lans_sync (.clk(clk_74a), .d(load_ans_t), .q(lans_s));
+    initial begin
+        sans_q = 1'b0;
+        lans_q = 1'b0;
+    end
+    always_ff @(posedge clk_74a) begin
+        sans_q <= sans_s;
+        lans_q <= lans_s;
+    end
 
     always_comb begin
         pocket_sst_start_ack = savestate_start && start_q;
@@ -178,26 +188,10 @@ module pocket_sst #(
             hold_valid <= 1'b0;
             late <= 1'b0;
             hold <= '0;
-            got_s1 <= 1'b0;
-            got_s2 <= 1'b0;
-            sans_s1 <= 1'b0;
-            sans_s2 <= 1'b0;
-            lans_s1 <= 1'b0;
-            lans_s2 <= 1'b0;
-            sans_q <= 1'b0;
-            lans_q <= 1'b0;
         end else begin
             bridge_rd_q <= bridge_rd;
             start_q <= savestate_start;
             load_q <= savestate_load;
-            got_s1 <= got_t;
-            got_s2 <= got_s1;
-            sans_s1 <= save_ans_t;
-            sans_s2 <= sans_s1;
-            sans_q <= sans_s2;
-            lans_s1 <= load_ans_t;
-            lans_s2 <= lans_s1;
-            lans_q <= lans_s2;
 
             /* io_bridge_peripheral.v sends the host the value on
              * bridge_rd_data and only then strobes bridge_rd for the new
@@ -211,17 +205,17 @@ module pocket_sst #(
                 ask_t <= !ask_t;
                 asked <= 1'b1;
                 hold_valid <= 1'b0;
-            end else if (asked && !hold_valid && got_s2 == ask_t) begin
+            end else if (asked && !hold_valid && got_s == ask_t) begin
                 hold <= word;
                 hold_valid <= 1'b1;
             end
 
-            if (sans_s2 != sans_q) begin
+            if (sans_s != sans_q) begin
                 save_act <= 1'b0;
                 save_done <= 1'b1;
                 save_bad <= save_err;
             end
-            if (lans_s2 != lans_q) begin
+            if (lans_s != lans_q) begin
                 load_act <= 1'b0;
                 blob_seen <= 1'b0;
                 if (!load_early) begin
@@ -255,10 +249,12 @@ module pocket_sst #(
      * for in reset is still here when the firmware boots. The answers go
      * back as toggles, with save_err and load_err set on the clock that
      * flips them and read only once the flip has crossed. */
-    (* preserve *) logic save_s1, save_s2, load_s1, load_s2;
-    (* preserve *) logic seen_s1, seen_s2;
-    (* preserve *) logic ask_s1, ask_s2;
+    logic save_s, load_s, seen_s, ask_s;
     logic save_sq, load_sq;
+    sync save_sync (.clk(clk_sys), .d(save_t), .q(save_s));
+    sync load_sync (.clk(clk_sys), .d(load_t), .q(load_s));
+    sync seen_sync (.clk(clk_sys), .d(blob_seen), .q(seen_s));
+    sync ask_sync (.clk(clk_sys), .d(ask_t), .q(ask_s));
     logic save_req, load_req;
     logic save_ans_t, load_ans_t, save_err, load_err;
     logic fetch, fetch_t, got_t;
@@ -273,16 +269,8 @@ module pocket_sst #(
 
     initial begin
         pocket_sst_rdata = '0;
-        save_s1 = 1'b0;
-        save_s2 = 1'b0;
         save_sq = 1'b0;
-        load_s1 = 1'b0;
-        load_s2 = 1'b0;
         load_sq = 1'b0;
-        seen_s1 = 1'b0;
-        seen_s2 = 1'b0;
-        ask_s1 = 1'b0;
-        ask_s2 = 1'b0;
         save_req = 1'b0;
         load_req = 1'b0;
         save_ans_t = 1'b0;
@@ -296,16 +284,8 @@ module pocket_sst #(
         word = '0;
     end
     always_ff @(posedge clk_sys) begin
-        save_s1 <= save_t;
-        save_s2 <= save_s1;
-        save_sq <= save_s2;
-        load_s1 <= load_t;
-        load_s2 <= load_s1;
-        load_sq <= load_s2;
-        seen_s1 <= blob_seen;
-        seen_s2 <= seen_s1;
-        ask_s1 <= ask_t;
-        ask_s2 <= ask_s1;
+        save_sq <= save_s;
+        load_sq <= load_s;
 
         if (ctl_we && save_req
             && (wdata[2:0] == CODE_SAVE_OK || wdata[2:0] == CODE_SAVE_ERR))
@@ -321,17 +301,17 @@ module pocket_sst #(
             load_err <= wdata[2:0] == CODE_LOAD_ERR;
             load_ans_t <= !load_ans_t;
         end
-        if (save_s2 != save_sq) save_req <= 1'b1;
-        if (load_s2 != load_sq) load_req <= 1'b1;
+        if (save_s != save_sq) save_req <= 1'b1;
+        if (load_s != load_sq) load_req <= 1'b1;
 
         /* ask has been still since ask_t flipped, so it is taken once the
          * flip has crossed. The SDRAM's words are a little-endian pair of
          * halfwords and the bridge's are big-endian, as pocket_bridge.sv
          * writes them, so the bytes go back in the order the window's
          * writer gave them. */
-        if (!fetch && ask_s2 != got_t) begin
+        if (!fetch && ask_s != got_t) begin
             fetch <= 1'b1;
-            fetch_t <= ask_s2;
+            fetch_t <= ask_s;
             fetch_idx <= ask;
         end
         if (fetch && rd_rvalid) begin
@@ -343,7 +323,7 @@ module pocket_sst #(
 
         if (stb)
             pocket_sst_rdata <= addr[3:2] == 2'd0
-                ? {28'd0, !w_queued, seen_s2, load_req, save_req}
+                ? {28'd0, !w_queued, seen_s, load_req, save_req}
                 : 32'd0;
     end
 

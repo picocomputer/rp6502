@@ -1,0 +1,25 @@
+# sta_gate.py in src/host/fpga/gen fails the build when a register
+# collection in the SDC files this core counts matches a number of
+# registers other than the one given here, so a rename that moves a
+# register into or out of a constraint cannot pass unseen. Those files
+# are the machine's, src/core/sys/wiring.sdc and sync.sdc; RP6502.sdc has
+# no collection. Each line is the count and then the collection as the
+# SDC writes it. sta_names.tcl counts them in the synthesis netlist, after
+# quartus_map and before quartus_fit, so a count follows the RTL and the
+# Quartus version and is the same on every fit. The fitted netlist's
+# counts are not: physical synthesis copies and retimes registers as each
+# placement asks. An RTL change that should move a count changes it here.
+#
+# These are this core's counts with Quartus 17.0.2, the Quartus it is
+# built with. Synthesis differs with the version and the project's
+# settings, so a new Quartus is a new count. wiring.sdc's registers all
+# lie inside the machine, its st_jam or its cpu, phi2 or xram, and
+# synthesis gives them the Pocket's numbers.
+#
+# wiring.sdc
+64 *xram:xram|xram_f_rdata[*] *xram:xram|xram_s_rdata[*]
+148 *cpu:*
+1 *phi2:phi2|phi2_pulse
+1 *wiring:machine|st_jam
+# sync.sdc: RESET's first flop and the UART's.
+2 *|sync:*|stage[0][*]

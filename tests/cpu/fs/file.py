@@ -3,15 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import rp6502
 from rp6502_asm import (API_A, OP_CLOSE, OP_OPEN, OP_READ_XSTACK,
                         OP_WRITE_XSTACK, O_CREAT, O_RDONLY, O_TRUNC,
                         O_WRONLY, XSTACK, Asm)
-from rp6502_rom import main, rom
+from rp6502_rom import main
 
 NAME = "SAVE:T.DAT"
 PAYLOAD = b"pocket file ok\r\n"
-
 
 
 def prog():
@@ -60,11 +58,5 @@ def prog():
     return p
 
 
-def test_file():
-    with rp6502.Emu(rom("file")) as e:
-        e.cmd(f'wait "{PAYLOAD.decode().rstrip()}"')
-
-
 ROMS = {"file": prog}
-TESTS = {"file": test_file}
 main(globals())

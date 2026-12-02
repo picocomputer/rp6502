@@ -13,6 +13,7 @@
 #include "opl_model.h"
 #include "opl_script.h"
 
+#include "tb_shard.h"
 #include "utest.h"
 
 #include <stdio.h>
@@ -43,11 +44,14 @@ int opl_forced_slots(void);
 
 static char why[640];
 
+static void engine_start(uint32_t eg_t);
+static uint32_t engine_eg_t(void);
+
 /* Fed as the firmware feeds it: a sample's writes are pushed, then the
  * sample is rendered. */
 static void engine_run(const opl_script_t *pushes, int16_t *out)
 {
-    opl_reset();
+    engine_start(pushes->eg_t);
     applied.count = 0;
     size_t i = 0;
     for (now = 0; now < pushes->samples; now++)
@@ -95,7 +99,7 @@ static const char *none_forced(const opl_script_t *pushes)
 
 static void model_run(const opl_script_t *schedule, int16_t *out)
 {
-    model_reset();
+    model_reset(schedule->eg_t);
     size_t i = 0;
     for (uint32_t n = 0; n < schedule->samples; n++)
     {
@@ -340,29 +344,32 @@ UTEST(opl, lle_clip_rhythm)
     ASSERT_OK(lle_free(&s));
 }
 
-UTEST(opl, lle_random) { ASSERT_OK(lle_random(1, 8000, 0)); }
-UTEST(opl, lle_random_rhythm) { ASSERT_OK(lle_random(2, 8000, OPL_RHYTHM)); }
-UTEST(opl, lle_random_alias) { ASSERT_OK(lle_random(3, 8000, OPL_RHYTHM | OPL_ALIAS)); }
-UTEST(opl, lle_random_slow) { ASSERT_OK(lle_random(4, 8000, OPL_RHYTHM | OPL_SLOW_ENV)); }
-UTEST(opl, lle_dense) { ASSERT_OK(lle_dense(5, 8000, OPL_RHYTHM)); }
-UTEST(opl, lle_dense_alias) { ASSERT_OK(lle_dense(6, 8000, OPL_RHYTHM | OPL_ALIAS)); }
-UTEST(opl, lle_dense_slow) { ASSERT_OK(lle_dense(7, 8000, OPL_SLOW_ENV | OPL_GAP2)); }
-UTEST(opl, lle_dense_test_bits) { ASSERT_OK(lle_dense(9, 8000, OPL_RHYTHM | OPL_TEST_BITS)); }
-UTEST(opl, lle_test_bits_1)
+UTEST(opl, lle_random)
 {
-    opl_script_t s = {0};
-    opl_script_test_bits(&s, 1);
-    ASSERT_OK(lle_free(&s));
+    ASSERT_OK(lle_random(1, 8000, 0));
+    ASSERT_OK(lle_random(2, 8000, OPL_RHYTHM));
+    ASSERT_OK(lle_random(3, 8000, OPL_RHYTHM | OPL_ALIAS));
+    ASSERT_OK(lle_random(4, 8000, OPL_RHYTHM | OPL_SLOW_ENV));
 }
 
-UTEST(opl, lle_test_bits_2)
+UTEST(opl, lle_dense)
 {
-    opl_script_t s = {0};
-    opl_script_test_bits(&s, 2);
-    ASSERT_OK(lle_free(&s));
+    ASSERT_OK(lle_dense(5, 8000, OPL_RHYTHM));
+    ASSERT_OK(lle_dense(6, 8000, OPL_RHYTHM | OPL_ALIAS));
+    ASSERT_OK(lle_dense(7, 8000, OPL_SLOW_ENV | OPL_GAP2));
+    ASSERT_OK(lle_dense(9, 8000, OPL_RHYTHM | OPL_TEST_BITS));
 }
 
-UTEST(opl, lle_test_bits_random) { ASSERT_OK(lle_random(8, 8000, OPL_RHYTHM | OPL_TEST_BITS)); }
+UTEST(opl, lle_test_bits)
+{
+    for (int variant = 1; variant <= 2; variant++)
+    {
+        opl_script_t s = {0};
+        opl_script_test_bits(&s, variant);
+        ASSERT_OK(lle_free(&s));
+    }
+    ASSERT_OK(lle_random(8, 8000, OPL_RHYTHM | OPL_TEST_BITS));
+}
 
 /* Every offset the engine skips, on the die's bus between paced writes: the
  * die must not hear them either. */
@@ -412,12 +419,14 @@ UTEST(opl, lle_decay_sl0)
     ASSERT_OK(lle_settled_free(&s));
 }
 
-/* About 11 s, across the envelope timer's wrap. */
 UTEST(opl, lle_eg_wrap)
 {
     opl_script_t s = {0};
     opl_script_eg_wrap(&s);
+    const uint32_t from = s.eg_t;
     ASSERT_OK(lle_free(&s));
+    /* The timer started at from, so it wrapped if it ends below. */
+    ASSERT_LT(engine_eg_t(), from);
 }
 
 /* ---------------- pacing ---------------- */
@@ -555,10 +564,12 @@ static const char *bursts(uint32_t seed, unsigned flags)
     return r;
 }
 
-UTEST(opl, model_bursts_1) { ASSERT_OK(bursts(1, 0)); }
-UTEST(opl, model_bursts_2) { ASSERT_OK(bursts(2, 0)); }
-UTEST(opl, model_bursts_3) { ASSERT_OK(bursts(3, 0)); }
-UTEST(opl, model_bursts_test_bits) { ASSERT_OK(bursts(4, OPL_TEST_BITS)); }
+UTEST(opl, model_bursts)
+{
+    for (uint32_t seed = 1; seed <= 3; seed++)
+        ASSERT_OK(bursts(seed, 0));
+    ASSERT_OK(bursts(4, OPL_TEST_BITS));
+}
 
 UTEST(opl, model_flood)
 {
@@ -572,7 +583,7 @@ UTEST(opl, model_flood)
 /* ---------------- savestate ---------------- */
 
 /* The most a state may hold here; opl_sst.size is a sum the table makes at
- * run time, so sst_layout checks it fits. */
+ * run time, so sst_refuses_out_of_range checks first that it fits. */
 #define SST_MAX 1024
 static uint8_t blob[SST_MAX + 16];
 
@@ -633,10 +644,28 @@ static uint32_t engine_credit(void)
     return blob[SST_CREDIT];
 }
 
+/* The engine's envelope timer, from a saved state. */
+static uint32_t engine_eg_t(void)
+{
+    save();
+    return get_be(blob + SST_T, 4);
+}
+
 static void put_be(uint8_t *p, unsigned len, uint32_t v)
 {
     for (unsigned k = 0; k < len; k++)
         p[k] = (uint8_t)(v >> 8 * (len - 1 - k));
+}
+
+/* The engine from reset, its envelope timer at eg_t. */
+static void engine_start(uint32_t eg_t)
+{
+    opl_reset();
+    if (!eg_t)
+        return;
+    save();
+    put_be(blob + SST_T, 4, eg_t);
+    load(opl_sst.size);
 }
 
 /* The engine from the state in start, or from reset. */
@@ -698,56 +727,9 @@ static const char *round_trip(const opl_script_t *pushes, const uint8_t *start, 
     return r;
 }
 
-/* The offsets above, read from a state whose fields are known: the save
- * fills opl_sst.size, which fits SST_MAX and ends where the offsets do. */
-UTEST(opl, sst_layout)
-{
-    ASSERT_LE(opl_sst.size, (uint32_t)SST_MAX);
-    ASSERT_EQ(opl_sst.size, (uint32_t)SST_END);
-    opl_map(0x1234);
-    static const uint8_t w[][2] = {
-        {0x01, 0x20}, {0x08, 0x40}, {0xBD, 0xC0}, /* WSE, NTS, AM and VIB depth */
-        {0xA5, 0x55}, {0xB5, 0x2E}, {0xC5, 0x0B}, /* ch 5: F 0x255, block 3, KON; FB 5, CON */
-        {0x51, 0x3F}, {0xF1, 0x02},               /* slot 13: TL 63, WS 2 */
-    };
-    for (size_t k = 0; k < sizeof w / sizeof *w; k++)
-        opl_push(w[k][0], w[k][1]);
-    for (int n = 0; n < 200; n++)
-        opl_sample();
-    ASSERT_EQ(RING_LEN(&opl_queue.ring), 0u);
-    for (uint32_t k = 0; k < OPL_QUEUE_SIZE + 5; k++)
-        opl_push(0x60, (uint8_t)k);
-    uint32_t credit;
-    bool late;
-    opl_pace_get(&credit, &late);
-    ASSERT_TRUE(save());
-
-    ASSERT_EQ(get_be(blob, 2), 0x1234u);
-    ASSERT_EQ(get_be(blob + SST_SLOT(0, 4), 4), 0x1FFu);
-    ASSERT_EQ(blob[SST_SLOT(0, 8)], 3); /* release */
-    ASSERT_EQ(blob[SST_SLOT(13, 10)], 0x3F);
-    ASSERT_EQ(blob[SST_SLOT(13, 13)], 2);
-    for (int v = 0; v < 2; v++)
-    {
-        const size_t at = v ? SST_MV(5, 0) : SST_CV(5, 0);
-        ASSERT_EQ(get_be(blob + at, 2), 0x255u);
-        ASSERT_EQ(blob[at + 2], 3);
-        ASSERT_EQ(blob[at + 3], 1);
-        ASSERT_EQ(blob[at + 4], 1);
-        ASSERT_EQ(blob[at + 5], 5);
-    }
-    ASSERT_EQ(blob[SST_GLOB], 0x20);
-    ASSERT_EQ(blob[SST_GLOB + 1], 1);
-    ASSERT_EQ(blob[SST_GLOB + 2], 0xC0);
-    ASSERT_EQ(get_be(blob + SST_WR, 4) - get_be(blob + SST_RD, 4), (uint32_t)OPL_QUEUE_SIZE);
-    for (uint32_t k = 0; k < OPL_QUEUE_SIZE; k++)
-        ASSERT_EQ(get_be(blob + sst_entry(k), 2), 0x60u | k << 8);
-    ASSERT_EQ((uint32_t)blob[SST_CREDIT], credit);
-    ASSERT_EQ(get_be(blob + SST_DROPS, 4), 5u);
-    opl_map(0xFFFF);
-}
-
-UTEST(opl, sst_round_trip_bursts)
+/* Straight and reloaded at every save point the same: in bursts, flooded,
+ * and across the envelope timer's wrap, whose carry lives for one sample. */
+UTEST(opl, sst_round_trip)
 {
     opl_script_t s = {0};
     int part, full;
@@ -756,24 +738,15 @@ UTEST(opl, sst_round_trip_bursts)
     opl_script_free(&s);
     ASSERT_OK(r);
     ASSERT_GT(part, 0);
-}
 
-UTEST(opl, sst_round_trip_flood)
-{
-    opl_script_t s = {0};
-    int part, full;
     opl_script_flood(&s, 2);
-    const char *r = round_trip(&s, NULL, &part, &full);
+    r = round_trip(&s, NULL, &part, &full);
     opl_script_free(&s);
     ASSERT_OK(r);
     ASSERT_GT(full, 0);
-}
 
-/* Across the envelope timer's wrap, whose carry lives for one sample. */
-UTEST(opl, sst_round_trip_eg_wrap)
-{
     static uint8_t start[SST_MAX];
-    opl_script_t s = {0}, tail = {0};
+    opl_script_t tail = {0};
     opl_script_bursts(&s, 7, 6000, 0);
     s.samples = 2000;
     int16_t *out = malloc(s.samples * sizeof *out);
@@ -787,8 +760,7 @@ UTEST(opl, sst_round_trip_eg_wrap)
     for (size_t i = 0; i < s.count; i++)
         if (s.w[i].n >= s.samples)
             opl_script_add(&tail, s.w[i].n - s.samples, s.w[i].reg, s.w[i].val);
-    int part, full;
-    const char *r = round_trip(&tail, start, &part, &full);
+    r = round_trip(&tail, start, &part, &full);
     opl_script_free(&s);
     opl_script_free(&tail);
     ASSERT_OK(r);
@@ -852,9 +824,55 @@ static const char *refuses(const char *what)
     return is_reset();
 }
 
-/* Each field the load checks, out of its range alone. */
+/* Each field the load checks, out of its range alone. First the offsets
+ * above, read from a state whose fields are known: the save fills
+ * opl_sst.size, which fits SST_MAX and ends where the offsets do. */
 UTEST(opl, sst_refuses_out_of_range)
 {
+    ASSERT_LE(opl_sst.size, (uint32_t)SST_MAX);
+    ASSERT_EQ(opl_sst.size, (uint32_t)SST_END);
+    opl_map(0x1234);
+    static const uint8_t w[][2] = {
+        {0x01, 0x20}, {0x08, 0x40}, {0xBD, 0xC0}, /* WSE, NTS, AM and VIB depth */
+        {0xA5, 0x55}, {0xB5, 0x2E}, {0xC5, 0x0B}, /* ch 5: F 0x255, block 3, KON; FB 5, CON */
+        {0x51, 0x3F}, {0xF1, 0x02},               /* slot 13: TL 63, WS 2 */
+    };
+    for (size_t k = 0; k < sizeof w / sizeof *w; k++)
+        opl_push(w[k][0], w[k][1]);
+    for (int n = 0; n < 200; n++)
+        opl_sample();
+    ASSERT_EQ(RING_LEN(&opl_queue.ring), 0u);
+    for (uint32_t k = 0; k < OPL_QUEUE_SIZE + 5; k++)
+        opl_push(0x60, (uint8_t)k);
+    uint32_t credit;
+    bool late;
+    opl_pace_get(&credit, &late);
+    ASSERT_TRUE(save());
+
+    ASSERT_EQ(get_be(blob, 2), 0x1234u);
+    ASSERT_EQ(get_be(blob + SST_SLOT(0, 4), 4), 0x1FFu);
+    ASSERT_EQ(blob[SST_SLOT(0, 8)], 3); /* release */
+    ASSERT_EQ(blob[SST_SLOT(13, 10)], 0x3F);
+    ASSERT_EQ(blob[SST_SLOT(13, 13)], 2);
+    for (int v = 0; v < 2; v++)
+    {
+        const size_t at = v ? SST_MV(5, 0) : SST_CV(5, 0);
+        ASSERT_EQ(get_be(blob + at, 2), 0x255u);
+        ASSERT_EQ(blob[at + 2], 3);
+        ASSERT_EQ(blob[at + 3], 1);
+        ASSERT_EQ(blob[at + 4], 1);
+        ASSERT_EQ(blob[at + 5], 5);
+    }
+    ASSERT_EQ(blob[SST_GLOB], 0x20);
+    ASSERT_EQ(blob[SST_GLOB + 1], 1);
+    ASSERT_EQ(blob[SST_GLOB + 2], 0xC0);
+    ASSERT_EQ(get_be(blob + SST_WR, 4) - get_be(blob + SST_RD, 4), (uint32_t)OPL_QUEUE_SIZE);
+    for (uint32_t k = 0; k < OPL_QUEUE_SIZE; k++)
+        ASSERT_EQ(get_be(blob + sst_entry(k), 2), 0x60u | k << 8);
+    ASSERT_EQ((uint32_t)blob[SST_CREDIT], credit);
+    ASSERT_EQ(get_be(blob + SST_DROPS, 4), 5u);
+    opl_map(0xFFFF);
+
     static uint8_t good[SST_MAX];
     save_busy();
     memcpy(good, blob, sizeof good);
@@ -988,4 +1006,4 @@ UTEST(opl, sst_any_byte)
         }
 }
 
-UTEST_MAIN()
+TB_MAIN()

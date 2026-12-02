@@ -99,9 +99,10 @@ module mode0 (
     logic [7:0] col3[11160] /*verilator public_flat_rw*/;
 
     /* mode0_palette: written whole words at a time by draw.c, which
-     * copies the console's palette to it, and never read back, so it is
-     * one simple dual-port block. */
-    (* ramstyle = "M10K, no_rw_check" *)
+     * copies the console's palette to it, and never read back, so it has
+     * one write port and one read port. A palette write that lands on the
+     * entry being scanned is not relied on. */
+    (* ramstyle = "no_rw_check" *)
     logic [31:0] pal[128] /*verilator public_flat_rw*/;
 
     logic [12:0] cell_idx;
@@ -282,8 +283,9 @@ module mode0 (
      * the render reads. A write goes to the other slot and is flipped in
      * by the latch, which flips only the rows written since the last one,
      * so the table costs a small MLAB rather than two banks of registers.
-     * The write is registered first, keeping the bus's half-period
-     * address path off the MLAB's port. */
+     * The render reads it without a clock, which only an MLAB can do. The
+     * write is registered first, keeping the bus's half-period address
+     * path off the MLAB's port. */
     (* ramstyle = "MLAB, no_rw_check" *)
     logic [28:0] row_mem[64] /*verilator public_flat_rd*/;
     logic [31:0] row_front /*verilator public_flat_rd*/;

@@ -1,33 +1,37 @@
-rp6502_add_machine_test(raster TRACE
-    SOURCES test_raster.cpp ${RP6502_BENCH}/tb_core.cpp)
+# The beam, the screen's line behind it and the vsync pulse, and what a 6502
+# on the machine sees of the pulse: $FFE3 and the interrupt. No firmware.
+rp6502_add_machine_test(raster MACHINE mister)
 
-rp6502_add_machine_test(vsync_rtl SOURCES test_vsync_rtl.cpp TIMEOUT 120)
-
-rp6502_add_module_test(pixtail
+rp6502_add_module_test(pixtail MACHINE mister
     TOP pixtail
     RTL ${RP6502_ASSETS}/color_pkg.sv ${RP6502_SRC}/core/vga/mode/mode.sv
         ${RP6502_SRC}/core/vga/scan/pixtail.sv
     INCLUDES ${RP6502_GEN}
-    DEPENDS rp6502_gen_assets rp6502_gen_c
-    TIMEOUT 120)
+    DEPENDS rp6502_gen_assets rp6502_gen_c)
 
-rp6502_add_test(font
-    SOURCES test_font.cpp
-    INCLUDES ${RP6502_GEN} ${RP6502_SRC} ${RP6502_BENCH}
-    LIBS emu_core)
-add_dependencies(test_font rp6502_gen_c)
-
-rp6502_add_machine_test(vidregs FIRMWARE
+# The VGA's cases that need the firmware and the fabric together: the
+# sprite overrun pins, the terminal's latch and blink, and the font store
+# held to font.c in emu_core. One boot, each case in a fork.
+rp6502_add_machine_test(vidregs FIRMWARE MACHINE pocket JOBS 2
     SOURCES test_vidregs.cpp
     DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
-    TIMEOUT 900)
+        CODEPAGE_BOOT_ROM="${CODEPAGE_BOOT_ROM}"
+        CODEPAGE_KEPT_ROM="${CODEPAGE_KEPT_ROM}"
+    DEPENDS rp6502_test_corpus codepage_roms)
+if(TARGET test_vidregs)
+    target_link_libraries(test_vidregs PRIVATE emu_core_test)
+endif()
 
-rp6502_add_machine_test(fontstore FIRMWARE
-    SOURCES test_fontstore.cpp
-    TIMEOUT 900)
-target_link_libraries(test_fontstore PRIVATE emu_core)
-
-rp6502_add_machine_test(blink FIRMWARE
-    SOURCES test_blink.cpp
-    INCLUDES ${RP6502_TESTS_DIR}/cpu/vga
-    TIMEOUT 900)
+# tb_vga: vga.sv on the beam with XRAM, each corpus fixture's frame diffed
+# line by line against the C renderer's in the same process (the
+# emulator's machine, mut_emu), with no 6502, firmware or boot: the
+# renderer's home on the fabric, which the machine's own cases (cpu/vga's
+# modes) leave to it.
+rp6502_add_module_test(vga MACHINE mister
+    TOP tb_vga
+    RTL ${RP6502_BENCH}/machine.vlt ${RP6502_RTL_VGA}
+        ${RP6502_SRC}/core/sys/xram.sv ${CMAKE_CURRENT_LIST_DIR}/tb_vga.sv
+    SOURCES test_vga.cpp vga_fixture.c
+    LIBS mut_emu
+    DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+    DEPENDS rp6502_gen_assets rp6502_test_corpus)

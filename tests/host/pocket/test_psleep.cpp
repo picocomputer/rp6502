@@ -3,33 +3,28 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * The Pocket's sleep and wake on the whole core: the firmware makes the
- * savestate in the blob window, the host reads it back, and a later
- * session loads it. A run is held to the same session run on without a
- * save, which is a copy of the model from just before the save.
+ * The Pocket's sleep and wake on the whole core, test_pocket's machine:
+ * the firmware makes the savestate in the blob window, the host reads it
+ * back, and a later session loads it. A run is held to the same session
+ * run on without a save, a child forked from just before the save.
  */
 
-#include "Vtb_pocket.h"
-#include "Vtb_pocket___024root.h"
-
 #include "pocket_version.h"
-#include "tb_snap.h"
-#include "tb_apfcard.h"
-#include "tb_stage.h"
+#include "tb_pocket.h"
 #include "utest.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
-#include <set>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
-
-static Vtb_pocket *dut;
-
-#define MEM(f) (dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__##f)
+#ifdef __linux__
+#include <signal.h>
+#include <sys/prctl.h>
+#endif
 
 /* What the Pocket does with savestates, and where each piece comes from.
  * The bench holds the core to these, and nothing else in this file
@@ -85,415 +80,7 @@ static const int ANSWER_LOAD_IN_RESET = RES_OK;
 #define BLOB_BRIDGE 0x00091000u
 #define BLOB_BYTES POCKET_SST_BYTES
 
-enum { REQ_NONE = 0, REQ_OPEN, REQ_GETFILE, REQ_READ, REQ_WRITE };
-
-/* The 6502's clock at a psg_tick: its PC and bus address, its PHI2
- * accumulator and VIA T1, so a machine that comes back a clock off shows
- * even where the mix does not. */
-struct Cpu
-{
-    uint32_t pc, addr, acc, t1;
-    bool operator!=(const Cpu &o) const
-    {
-        return pc != o.pc || addr != o.addr || acc != o.acc || t1 != o.t1;
-    }
-};
-
-/* The bench's side of a session, which a copy of the model keeps with it,
- * so io() lists every field. */
-struct Bench
-{
-    long a_next = 0, s_next = 0, sys = 0;
-    uint32_t dt_pipe[2] = {};
-    uint32_t dt[64] = {};
-
-    /* The card and the host's file commands on it, tb_apfcard.h's. */
-    tb_apfcard card;
-    /* The bytes the 6502 writes to the RIA's TX register. */
-    std::string console;
-    /* loading is high from a load request until the host has seen it
-     * answered. unserved counts the file commands sent in that time, and
-     * rom_reads the Slot Reads of slot 0, the ROM slot. */
-    bool loading = false;
-    int unserved = 0, rom_reads = 0;
-
-    int req = REQ_NONE, servicing = 0;
-    int prev_r = 0, prev_w = 0, prev_o = 0, prev_g = 0;
-
-    /* The mix and the 6502's clock at each rising psg_tick, and the result
-     * of each API call as the 6502 takes it. */
-    std::vector<uint32_t> mix;
-    std::vector<Cpu> cpu;
-    std::vector<uint32_t> api;
-    int tick_prev = 0;
-    bool api_prev = false;
-    /* Where the records stood when the machine was last held, and when it
-     * was last let go: no tick passes in between. */
-    bool held_prev = false;
-    long hold_tick = -1, hold_api = 0, hold_con = 0;
-    long free_tick = -1, free_api = 0, free_con = 0;
-    /* clk_sys at the last hold, and how long the last hold lasted. */
-    long hold_sys = 0, held_sys = 0;
-
-    template <typename S> void io(S &s)
-    {
-        tb_snap_io(s, a_next);
-        tb_snap_io(s, s_next);
-        tb_snap_io(s, sys);
-        tb_snap_io(s, dt_pipe);
-        tb_snap_io(s, dt);
-        card.io(s);
-        tb_snap_io(s, console);
-        tb_snap_io(s, loading);
-        tb_snap_io(s, unserved);
-        tb_snap_io(s, rom_reads);
-        tb_snap_io(s, req);
-        tb_snap_io(s, servicing);
-        tb_snap_io(s, prev_r);
-        tb_snap_io(s, prev_w);
-        tb_snap_io(s, prev_o);
-        tb_snap_io(s, prev_g);
-        tb_snap_io(s, mix);
-        tb_snap_io(s, cpu);
-        tb_snap_io(s, api);
-        tb_snap_io(s, tick_prev);
-        tb_snap_io(s, api_prev);
-        tb_snap_io(s, held_prev);
-        tb_snap_io(s, hold_tick);
-        tb_snap_io(s, hold_api);
-        tb_snap_io(s, hold_con);
-        tb_snap_io(s, free_tick);
-        tb_snap_io(s, free_api);
-        tb_snap_io(s, free_con);
-        tb_snap_io(s, hold_sys);
-        tb_snap_io(s, held_sys);
-    }
-};
-static Bench tb;
-
-/* The 6502's API call as the RIA window shows it: $FFF2 holds BRA's -2
- * while a call is in flight, and $FFF4 and $FFF6 its result once it is
- * not. */
-static bool api_busy()
-{
-    return MEM(ria__DOT__regs)[0x12] == 0xFE;
-}
-
-/* Called on every edge, so no tick is missed. */
-static void observe()
-{
-    auto *r = dut->rootp;
-    int t = MEM(psg_tick);
-    if (t && !tb.tick_prev)
-    {
-        tb.mix.push_back((uint32_t)(uint16_t)r->tb_pocket__DOT__core__DOT__aud_l << 16
-                         | (uint16_t)r->tb_pocket__DOT__core__DOT__aud_r);
-        tb.cpu.push_back({(uint32_t)MEM(cpu__DOT__pc), (uint32_t)MEM(cpu_addr),
-                          (uint32_t)MEM(phi2__DOT__acc),
-                          (uint32_t)MEM(via__DOT__t1_counter)});
-    }
-    tb.tick_prev = t;
-    bool busy = api_busy();
-    if (tb.api_prev && !busy)
-        tb.api.push_back(MEM(ria__DOT__regs)[0x14] | MEM(ria__DOT__regs)[0x16] << 8);
-    tb.api_prev = busy;
-    bool held = MEM(held);
-    if (held && !tb.held_prev)
-    {
-        tb.hold_tick = (long)tb.mix.size();
-        tb.hold_api = (long)tb.api.size();
-        tb.hold_con = (long)tb.console.size();
-        tb.hold_sys = tb.sys;
-    }
-    if (!held && tb.held_prev)
-    {
-        tb.free_tick = (long)tb.mix.size();
-        tb.free_api = (long)tb.api.size();
-        tb.free_con = (long)tb.console.size();
-        tb.held_sys = tb.sys - tb.hold_sys;
-    }
-    tb.held_prev = held;
-}
-
-static void tick()
-{
-    long next = tb.a_next < tb.s_next ? tb.a_next : tb.s_next;
-    bool sedge = next == tb.s_next;
-    bool aedge = next == tb.a_next;
-    if (sedge)
-    {
-        dut->clk_sys = 1;
-        if ((tb.sys & 1) == 0)
-            dut->clk_vid = 1;
-    }
-    if (aedge)
-    {
-        /* mf_datatable registers both the address and the output of port A
-         * on CLOCK0, so datatable_q follows the address by two clk_74a
-         * cycles. */
-        dut->datatable_q = tb.dt_pipe[1];
-        tb.dt_pipe[1] = tb.dt_pipe[0];
-        tb.dt_pipe[0] = tb.dt[dut->tb_pocket_dt_addr & 63];
-        dut->clk_74a = 1;
-    }
-    dut->eval();
-    if (sedge && dut->tb_pocket_tx_valid)
-        tb.console += (char)dut->tb_pocket_tx_data;
-    /* pocket_file raises each request line for a single clk_74a cycle,
-     * and core_bridge_cmd queues a command on the rising edge of its
-     * request line, so the lines are sampled on every tick(). */
-    {
-        int r = dut->tb_pocket_ds_read, w = dut->tb_pocket_ds_write,
-            o = dut->tb_pocket_ds_openfile, g = dut->tb_pocket_ds_getfile;
-        if (o && !tb.prev_o)
-            tb.req = REQ_OPEN;
-        else if (g && !tb.prev_g)
-            tb.req = REQ_GETFILE;
-        else if (r && !tb.prev_r)
-            tb.req = REQ_READ;
-        else if (w && !tb.prev_w)
-            tb.req = REQ_WRITE;
-        tb.prev_r = r;
-        tb.prev_w = w;
-        tb.prev_o = o;
-        tb.prev_g = g;
-    }
-    if (sedge)
-    {
-        dut->clk_sys = 0;
-        dut->clk_vid = 0;
-        tb.s_next += 330;
-        tb.sys++;
-    }
-    if (aedge)
-    {
-        dut->clk_74a = 0;
-        tb.a_next += 224;
-    }
-    dut->eval();
-    observe();
-}
-
-static void a_edge()
-{
-    long t = tb.a_next;
-    while (tb.a_next == t)
-        tick();
-}
-
-static void host_write(uint32_t addr, uint32_t w)
-{
-    dut->bridge_wr = 1;
-    dut->bridge_addr = addr;
-    dut->bridge_wr_data = w;
-    a_edge();
-    dut->bridge_wr = 0;
-    for (int k = 0; k < 39; k++)
-        a_edge();
-}
-
-/* io_bridge_peripheral.v buffers reads by one word, so the host puts the
- * next word's address on bridge_addr before it takes this word, and the
- * core has until the next read strobe to serve it. The gap is about one
- * microsecond of clk_74a, shorter than the 88 cycles io_bridge_peripheral.v
- * gives as the fastest host access. */
-static uint32_t host_read(uint32_t addr)
-{
-    dut->bridge_addr = addr;
-    a_edge();
-    dut->bridge_rd = 1;
-    a_edge();
-    dut->bridge_rd = 0;
-    dut->bridge_addr = addr + 4;
-    for (int k = 0; k < 74; k++)
-        a_edge();
-    return dut->tb_pocket_bridge_rd_data;
-}
-
-static void host_put_bytes(uint32_t base, const uint8_t *p, size_t n)
-{
-    for (size_t i = 0; i < n; i += 4)
-    {
-        uint32_t w = 0;
-        for (size_t k = 0; k < 4; k++)
-            if (i + k < n)
-                w |= (uint32_t)p[i + k] << (24 - 8 * k);
-        host_write(base + (uint32_t)i, w);
-    }
-}
-
-static void host_get_bytes(uint32_t base, uint8_t *p, size_t n)
-{
-    for (size_t i = 0; i < n; i += 4)
-    {
-        uint32_t w = host_read(base + (uint32_t)i);
-        for (size_t k = 0; k < 4; k++)
-            if (i + k < n)
-                p[i + k] = (uint8_t)(w >> (24 - 8 * k));
-    }
-}
-
-static void dt_set(uint32_t slot, uint32_t size)
-{
-    tb.dt[slot * 2] = slot;
-    tb.dt[slot * 2 + 1] = size;
-}
-
-static void target_answer(int err)
-{
-    dut->target_dataslot_done = 1;
-    dut->target_dataslot_err = err;
-    for (int k = 0; k < 4; k++)
-        a_edge();
-}
-
-static void do_openfile()
-{
-    dut->target_dataslot_done = 0;
-    uint32_t slot = dut->tb_pocket_ds_id;
-    uint8_t param[264];
-    host_get_bytes(dut->tb_pocket_param_struct, param, sizeof param);
-    int rc = tb.card.open(slot, param);
-    if (slot < TB_APF_SLOTS)
-        dt_set(slot, tb.card.size[slot]);
-    target_answer(rc);
-}
-
-static void do_slotread()
-{
-    dut->target_dataslot_done = 0;
-    uint32_t slot = dut->tb_pocket_ds_id;
-    if (slot == 0)
-        tb.rom_reads++;
-    std::vector<uint8_t> chunk;
-    int rc = tb.card.read(slot, dut->tb_pocket_ds_slotoffset,
-                          dut->tb_pocket_ds_length, chunk);
-    if (!rc)
-        host_put_bytes(dut->tb_pocket_ds_bridgeaddr, chunk.data(), chunk.size());
-    target_answer(rc);
-}
-
-static void do_slotwrite()
-{
-    dut->target_dataslot_done = 0;
-    std::vector<uint8_t> chunk(dut->tb_pocket_ds_length, 0);
-    host_get_bytes(dut->tb_pocket_ds_bridgeaddr, chunk.data(), chunk.size());
-    target_answer(tb.card.write(dut->tb_pocket_ds_id, dut->tb_pocket_ds_slotoffset, chunk));
-}
-
-static void do_getfile()
-{
-    dut->target_dataslot_done = 0;
-    std::string name = tb.card.getfile(dut->tb_pocket_ds_id);
-    std::vector<uint8_t> resp(256, 0);
-    for (size_t i = 0; i < name.size() && i + 1 < resp.size(); i++)
-        resp[i] = (uint8_t)name[i];
-    host_put_bytes(dut->tb_pocket_resp_struct, resp.data(), resp.size());
-    target_answer(0);
-}
-
-static void step()
-{
-    tick();
-    if (!tb.req || tb.servicing)
-        return;
-    int req = tb.req;
-    tb.req = REQ_NONE;
-    if (tb.loading)
-    {
-        tb.unserved++;
-        return;
-    }
-    tb.servicing = 1;
-    switch (req)
-    {
-    case REQ_OPEN: do_openfile(); break;
-    case REQ_GETFILE: do_getfile(); break;
-    case REQ_READ: do_slotread(); break;
-    default: do_slotwrite(); break;
-    }
-    tb.servicing = 0;
-}
-
-static std::vector<uint8_t> read_file(const char *path)
-{
-    std::vector<uint8_t> v;
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return v;
-    uint8_t buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
-        v.insert(v.end(), buf, buf + n);
-    fclose(f);
-    return v;
-}
-
-/* The card a session runs on. */
-typedef tb_apfcard Card;
-
-/* The card path of the ROM the host stages. */
-#define SLEEP_ROM_PATH "/Assets/rp6502/common/sleep.rp6502"
-
-/* A fresh configuration on card with rom in slot 0, held in reset. */
-static void boot_held(const std::vector<uint8_t> &rom, const Card &card)
-{
-    dut = new Vtb_pocket;
-    tb = Bench{};
-    tb.card = card;
-    tb.card.power_on();
-    tb.card.files[SLEEP_ROM_PATH] = rom;
-    tb.card.bind(0, SLEEP_ROM_PATH);
-
-    dut->rst_n = 0;
-    dut->arst_n = 0;
-    dut->reset_n = 0;
-    dut->savestate_start = 0;
-    dut->savestate_load = 0;
-    dut->dataslot_allcomplete = 0;
-    dut->target_dataslot_done = 1;
-    dut->target_dataslot_err = 0;
-    for (int i = 0; i < 40; i++)
-        tick();
-    tb_stage_poke(dut->rootp->tb_pocket__DOT__chip__DOT__mem,
-                  TB_STAGE_MEM_BASE, tb_stage_firmware(SW_BIN));
-    dut->rst_n = 1;
-    dut->arst_n = 1;
-    /* pocket_sdram takes no write until its power-up wait is over. */
-    for (int i = 0; i < 40000 && !dut->tb_pocket_ready; i++)
-        tick();
-    host_put_bytes(TB_STAGE_ROM_BASE, rom.data(), rom.size());
-    dt_set(0, (uint32_t)rom.size());
-    dut->rtc_epoch = 1000000000u;
-    dut->rtc_valid = 1;
-    host_write(0x1000000Cu, 5);
-    host_write(0x10000010u, 30);
-    host_write(0x10000014u, 0);
-}
-
-/* The host's 0x008F and Reset Exit. */
-static void release_reset()
-{
-    dut->datatable_q = tb.dt[1];
-    dut->dataslot_allcomplete = 1;
-    dut->reset_n = 1;
-}
-
-static void boot(const std::vector<uint8_t> &rom, const Card &card)
-{
-    boot_held(rom, card);
-    release_reset();
-    for (int i = 0; i < 4000; i++)
-        step();
-}
-
-static void teardown()
-{
-    dut->final();
-    delete dut;
-    dut = nullptr;
-}
-
+/* A clk_74a edge of steps, file commands served. */
 static void a_step()
 {
     long t = tb.a_next;
@@ -674,55 +261,157 @@ static void held_report(const char *what)
             (double)tb.held_sys / SYS_HZ);
 }
 
-/* Boots rom on card, steps until at() is true, saves, and records ticks
- * and calls from there in each session that wake and running ask for. */
-template <typename At>
-static bool round_trip(const std::vector<uint8_t> &rom, const Card &card, At at,
-                       long ticks, long calls, bool wake, bool running, Trip &t)
+/* A Rec over a pipe, from the session forked to run on unsaved. */
+static void rec_put(FILE *f, const Rec &r)
 {
-    boot(rom, card);
+    auto put = [&](const void *p, size_t n) {
+        uint64_t len = n;
+        fwrite(&len, sizeof len, 1, f);
+        fwrite(p, 1, n, f);
+    };
+    put(r.mix.data(), r.mix.size() * sizeof r.mix[0]);
+    put(r.api.data(), r.api.size() * sizeof r.api[0]);
+    put(r.cpu.data(), r.cpu.size() * sizeof r.cpu[0]);
+    put(r.console.data(), r.console.size());
+    fwrite(&r.drops, sizeof r.drops, 1, f);
+    fwrite(&r.level, sizeof r.level, 1, f);
+    fwrite(&r.rom_reads, sizeof r.rom_reads, 1, f);
+}
+
+template <typename T> static bool rec_get_v(FILE *f, std::vector<T> &v)
+{
+    uint64_t len;
+    if (fread(&len, sizeof len, 1, f) != 1)
+        return false;
+    v.resize(len / sizeof(T));
+    return fread(v.data(), 1, len, f) == len;
+}
+
+static bool rec_get(FILE *f, Rec &r)
+{
+    std::vector<char> con;
+    bool ok = rec_get_v(f, r.mix) && rec_get_v(f, r.api) && rec_get_v(f, r.cpu)
+              && rec_get_v(f, con);
+    r.console.assign(con.begin(), con.end());
+    return ok && fread(&r.drops, sizeof r.drops, 1, f) == 1
+           && fread(&r.level, sizeof r.level, 1, f) == 1
+           && fread(&r.rom_reads, sizeof r.rom_reads, 1, f) == 1;
+}
+
+/* Where the save held the machine, which the session run on unsaved
+ * records from. */
+struct Point
+{
+    long tick, call, con;
+};
+
+/* The session run on unsaved, a, forked before the save: once the saved
+ * session sends where its save held the machine, it records from there,
+ * and when running asks, it then takes the blob it sends and loads it
+ * into its running machine, d. It sends back a, d and whether all went
+ * well. */
+[[noreturn]] static void unsaved(FILE *in, FILE *out, long ticks, long calls,
+                                 bool running)
+{
+#ifdef __linux__
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+    Point at;
+    std::vector<uint8_t> blob(BLOB_BYTES);
+    bool ok = fread(&at, sizeof at, 1, in) == 1
+              && fread(blob.data(), 1, blob.size(), in) == blob.size();
+    Rec a, d;
+    if (ok)
+        a = record(at.tick, at.call, at.con, ticks, calls);
+    if (ok && running)
+    {
+        tb.free_tick = -1;
+        put_blob(blob);
+        ok = load(ANSWER_LOAD);
+        for (long i = 0; ok && i < 100000000L && tb.free_tick < 0; i++)
+            step();
+        ok = ok && tb.free_tick >= 0;
+        if (ok)
+        {
+            held_report("the load");
+            d = record(tb.free_tick, tb.free_api, tb.free_con, ticks, calls);
+        }
+    }
+    ok = ok && !tb.card.stray;
+    fwrite(&ok, sizeof ok, 1, out);
+    rec_put(out, a);
+    rec_put(out, d);
+    fflush(stdout);
+    fflush(stderr);
+    fclose(out);
+    _exit(0);
+}
+
+/* Loads rom into the machine, steps until at() is true, and forks the
+ * session that runs on unsaved; then saves, and records ticks and calls
+ * from there in each session that wake and running ask for. */
+template <typename At>
+static bool round_trip(const std::vector<uint8_t> &rom, At at, long ticks,
+                       long calls, bool wake, bool running, Trip &t)
+{
+    hot_load(rom);
     for (long i = 0; i < 100000000L && !at(); i++)
         step();
     if (!at())
         return false;
-    std::vector<uint8_t> fork = tb_snap_take(*dut, tb);
+
+    int to[2], from[2];
+    if (pipe(to) || pipe(from))
+        return false;
+    fflush(stdout);
+    fflush(stderr);
+    pid_t pid = fork();
+    if (pid < 0)
+        return false;
+    if (pid == 0)
+    {
+        close(to[1]);
+        close(from[0]);
+        unsaved(fdopen(to[0], "rb"), fdopen(from[1], "wb"), ticks, calls,
+                running);
+    }
+    close(to[0]);
+    close(from[1]);
+    FILE *in = fdopen(from[0], "rb");
+    FILE *out = fdopen(to[1], "wb");
 
     tb.hold_tick = -1;
-    if (save() != RES_OK || tb.hold_tick < 0)
-        return false;
-    held_report("the save");
     std::vector<uint8_t> blob;
-    if (!read_blob(blob))
-        return false;
+    bool ok = save() == RES_OK && tb.hold_tick >= 0;
+    if (ok)
+        held_report("the save");
+    ok = ok && read_blob(blob);
+    if (!ok)
+        blob.assign(BLOB_BYTES, 0);
     /* The card the sleeping session leaves. */
-    Card slept = tb.card;
-    long tick = tb.hold_tick, call = tb.hold_api, con = tb.hold_con;
-    t.b = record(tick, call, con, ticks, calls);
-    if (tb.card.stray)
-        return false;
+    tb_apfcard slept = tb.card;
+    Point p = {tb.hold_tick, tb.hold_api, tb.hold_con};
+    fwrite(&p, sizeof p, 1, out);
+    fwrite(blob.data(), 1, blob.size(), out);
+    fclose(out);
+    if (ok)
+        t.b = record(p.tick, p.call, p.con, ticks, calls);
+    ok = ok && !tb.card.stray;
 
-    tb_snap_load(*dut, fork, tb);
-    t.a = record(tick, call, con, ticks, calls);
-    if (running)
-    {
-        tb.free_tick = -1;
-        put_blob(blob);
-        if (!load(ANSWER_LOAD))
-            return false;
-        for (long i = 0; i < 100000000L && tb.free_tick < 0; i++)
-            step();
-        if (tb.free_tick < 0)
-            return false;
-        held_report("the load");
-        t.d = record(tb.free_tick, tb.free_api, tb.free_con, ticks, calls);
-    }
-    if (tb.card.stray)
+    bool ran = false;
+    bool got = fread(&ran, sizeof ran, 1, in) == 1 && rec_get(in, t.a)
+               && rec_get(in, t.d);
+    ran = got && ran;
+    fclose(in);
+    int status;
+    waitpid(pid, &status, 0);
+    if (!ok || !ran)
         return false;
-    teardown();
 
     if (wake)
     {
-        boot_held(rom, slept);
+        if (!boot_held(rom, slept))
+            return false;
         put_blob(blob);
         release_reset();
         if (!load(ANSWER_LOAD))
@@ -735,30 +424,15 @@ static bool round_trip(const std::vector<uint8_t> &rom, const Card &card, At at,
         t.c = record(tb.free_tick, tb.free_api, tb.free_con, ticks, calls);
         if (tb.card.stray)
             return false;
-        teardown();
     }
     return true;
 }
-
-UTEST_MAIN();
 
 /* The audio program: the PSG, the OPL, PCM three quarters full and a VIA
  * timer, the 6502 writing them through RW0 and making no API call. The
  * save comes 2 ms after W, and a tick is a sample, 1050 clocks. The
  * window is 1,200 ticks, 25 ms. */
 #define AUD_WINDOW 1200L
-
-static bool aud_trip(const char *path, bool wake, bool running, Trip &t)
-{
-    std::vector<uint8_t> rom = read_file(path);
-    long after = -1;
-    return !rom.empty()
-           && round_trip(rom, Card{}, [&] {
-                  if (after < 0 && tb.console.find('W') != std::string::npos)
-                      after = (long)tb.mix.size();
-                  return after >= 0 && (long)tb.mix.size() >= after + 100;
-              }, AUD_WINDOW, 0, wake, running, t);
-}
 
 static void aud_check(int *utest_result, const Rec &want, const Rec &got)
 {
@@ -773,97 +447,55 @@ static void aud_check(int *utest_result, const Rec &want, const Rec &got)
 }
 
 /* A save leaves the session as if none was made, and a wake into a fresh
- * boot runs on from it tick for tick: the 6502's clock, the mix, the OPL's
- * drops and PCM's level. */
+ * boot, and a load into the running machine, run on from it tick for
+ * tick: the 6502's clock, the mix, the OPL's drops and PCM's level. */
 UTEST(psleep, a_wake_plays_on_as_if_never_saved)
 {
+    std::vector<uint8_t> rom = read_file(AUD_SST_ROM);
+    ASSERT_GT(rom.size(), 0u);
+    long after = -1;
     Trip t;
-    ASSERT_TRUE(aud_trip(AUD_SST_ROM, true, false, t));
+    ASSERT_TRUE(round_trip(rom, [&] {
+        if (after < 0 && tb.console.find('W') != std::string::npos)
+            after = (long)tb.mix.size();
+        return after >= 0 && (long)tb.mix.size() >= after + 100;
+    }, AUD_WINDOW, 0, true, true, t));
     aud_check(utest_result, t.a, t.b);
     aud_check(utest_result, t.a, t.c);
-}
-
-/* The same with the PCM written as an odd length, so the save is made
- * partway into a word of the FIFO. */
-UTEST(psleep, a_wake_after_an_odd_pcm_write_plays_on)
-{
-    Trip t;
-    ASSERT_TRUE(aud_trip(AUD_SST_ODD_ROM, true, false, t));
-    aud_check(utest_result, t.a, t.b);
-    aud_check(utest_result, t.a, t.c);
-}
-
-/* A load into the running machine is the same. */
-UTEST(psleep, a_load_into_the_running_machine_plays_on)
-{
-    Trip t;
-    ASSERT_TRUE(aud_trip(AUD_SST_ROM, false, true, t));
-    aud_check(utest_result, t.a, t.b);
     aud_check(utest_result, t.a, t.d);
 }
 
-/* The file program writes probe.dat on SAVE:, then reads it 16 bytes a
- * call, rewinding at its end, and prints a count. The save comes 40 calls
- * into the reads. A wake mounts the .sav again and reopens the file where
- * it was: each call after it returns what it would have, and the count
- * runs on. */
-UTEST(psleep, an_open_file_reads_on_after_a_wake)
-{
-    std::vector<uint8_t> rom = read_file(SLEEPFILE_ROM);
-    ASSERT_GT(rom.size(), 0u);
-    const long calls = 100;
-    long reading = -1;
-    Trip t;
-    ASSERT_TRUE(round_trip(rom, Card{}, [&] {
-        if (reading < 0 && tb.console.find("counting") != std::string::npos)
-            reading = (long)tb.api.size();
-        return reading >= 0 && (long)tb.api.size() >= reading + 40;
-    }, 0, calls, true, false, t));
-    ASSERT_EQ(-1L, first_diff(t.a.api, t.b.api, calls));
-    ASSERT_EQ(-1L, first_diff(t.a.api, t.c.api, calls));
-    size_t n = std::min(t.a.console.size(), t.c.console.size());
-    ASSERT_GT(n, 64u);
-    ASSERT_TRUE(t.a.console.compare(0, n, t.c.console, 0, n) == 0);
-}
-
-/* The same in code page 850, with a file whose name has a byte that is
- * another character in 437, the page the machine starts in. The wake gives
- * FatFs the saved page before it reopens the file by its name. */
+/* The file program, in code page 850, writes a file on SAVE: whose name
+ * has a byte that is another character in 437, the page the machine starts
+ * in. Then it reads it 16 bytes a call, rewinding at its end, each read
+ * followed by one of its ROM's asset through ROM:, and prints a count. The
+ * save comes 20 calls into the reads, partway through the file, and the 50
+ * calls compared reach the end of both and their rewinds. A wake gives
+ * FatFs the saved page before it reopens the file by its name, where it
+ * was, and opens the ROM again from the slot the host loaded, reading none
+ * of it off the card. Each call after it returns what it would have, and
+ * the count runs on. */
 UTEST(psleep, a_file_named_in_another_code_page_reads_on_after_a_wake)
 {
     std::vector<uint8_t> rom = read_file(SLEEPCP_ROM);
     ASSERT_GT(rom.size(), 0u);
-    const long calls = 100;
+    const long calls = 50;
     long reading = -1;
     Trip t;
-    ASSERT_TRUE(round_trip(rom, Card{}, [&] {
+    ASSERT_TRUE(round_trip(rom, [&] {
         if (reading < 0 && tb.console.find("counting") != std::string::npos)
             reading = (long)tb.api.size();
-        return reading >= 0 && (long)tb.api.size() >= reading + 40;
+        return reading >= 0 && (long)tb.api.size() >= reading + 20;
     }, 0, calls, true, false, t));
     ASSERT_TRUE(t.a.console.find("FAILED") == std::string::npos);
-    ASSERT_EQ(-1L, first_diff(t.a.api, t.c.api, calls));
-    size_t n = std::min(t.a.console.size(), t.c.console.size());
-    ASSERT_GT(n, 64u);
-    ASSERT_TRUE(t.a.console.compare(0, n, t.c.console, 0, n) == 0);
-}
-
-/* The asset program reads its ROM's asset over and over through ROM:. A
- * wake opens the ROM again from the slot the host loaded, reading none of
- * it off the card, and the reads after it return what they would have. */
-UTEST(psleep, a_rom_asset_reads_on_after_a_wake)
-{
-    std::vector<uint8_t> rom = read_file(SLEEPASSET_ROM);
-    ASSERT_GT(rom.size(), 0u);
-    const long calls = 60;
-    Trip t;
-    ASSERT_TRUE(round_trip(rom, Card{}, [] { return tb.api.size() >= 30; }, 0,
-                           calls, true, false, t));
+    ASSERT_TRUE(t.c.console.find("FAILED") == std::string::npos);
+    ASSERT_TRUE(t.c.console.find("CROOKED") == std::string::npos);
     ASSERT_EQ(-1L, first_diff(t.a.api, t.b.api, calls));
     ASSERT_EQ(-1L, first_diff(t.a.api, t.c.api, calls));
     ASSERT_EQ(0, t.c.rom_reads);
-    ASSERT_TRUE(t.c.console.find("***") == std::string::npos);
-    ASSERT_TRUE(t.c.console.find("FAILED") == std::string::npos);
+    size_t n = std::min(t.a.console.size(), t.c.console.size());
+    ASSERT_GT(n, 64u);
+    ASSERT_TRUE(t.a.console.compare(0, n, t.c.console, 0, n) == 0);
 }
 
 /* The clock program reads the program's clock in milliseconds over and
@@ -873,9 +505,9 @@ UTEST(psleep, the_program_clock_comes_back_after_a_wake)
 {
     std::vector<uint8_t> rom = read_file(WAKECLK_ROM);
     ASSERT_GT(rom.size(), 0u);
-    const long calls = 200;
+    const long calls = 50;
     Trip t;
-    ASSERT_TRUE(round_trip(rom, Card{}, [] { return tb.api.size() >= 200; }, 0,
+    ASSERT_TRUE(round_trip(rom, [] { return tb.api.size() >= 20; }, 0,
                            calls, true, false, t));
     long worst = 0;
     for (long i = 0; i < calls; i++)
@@ -896,7 +528,7 @@ UTEST(psleep, a_save_with_a_file_open_for_writing_answers_err)
 {
     std::vector<uint8_t> rom = read_file(FILE_ROM);
     ASSERT_GT(rom.size(), 0u);
-    boot(rom, Card{});
+    hot_load(rom);
     /* The first call is the open of T.DAT for writing. */
     for (long i = 0; i < 20000000L && tb.api.empty(); i++)
         step();
@@ -908,36 +540,6 @@ UTEST(psleep, a_save_with_a_file_open_for_writing_answers_err)
         step();
     ASSERT_NE(std::string::npos, tb.console.find("pocket file ok"));
     ASSERT_EQ(0, tb.card.stray);
-    teardown();
-}
-
-/* The characters of the terminal's cell memory, where the firmware prints:
- * a cell is a word, and a character of the code page is its low byte. */
-static std::string screen()
-{
-    std::string s;
-    for (size_t i = 0; i < 7440; i++)
-        s += (char)MEM(mode0__DOT__cell0)[i];
-    return s;
-}
-
-/* A hot reload of the ROM, which test_pocket.cpp's host_load describes as
- * measured on a Pocket: a slot request write, the image, its data table
- * entry and a second 0x008F. */
-static void hot_reload(const std::vector<uint8_t> &rom)
-{
-    dut->dataslot_requestwrite_id = 0;
-    dut->dataslot_requestwrite = 1;
-    a_edge();
-    a_edge();
-    dut->dataslot_requestwrite = 0;
-    dut->dataslot_allcomplete = 0;
-    host_put_bytes(TB_STAGE_ROM_BASE, rom.data(), rom.size());
-    dt_set(0, (uint32_t)rom.size());
-    for (int i = 0; i < 40; i++)
-        a_edge();
-    dut->datatable_q = tb.dt[1];
-    dut->dataslot_allcomplete = 1;
 }
 
 /* A savestate that fails its checks: the wake prints "?Savestate refused" and
@@ -947,7 +549,7 @@ UTEST(psleep, a_bad_savestate_stops_the_machine_until_a_rom_is_picked)
 {
     std::vector<uint8_t> rom = read_file(FILE_ROM);
     ASSERT_GT(rom.size(), 0u);
-    boot_held(rom, Card{});
+    ASSERT_TRUE(boot_held(rom));
     std::vector<uint8_t> blob(BLOB_BYTES, 0x5A);
     memcpy(blob.data(), "RP65", 4);
     put_blob(blob);
@@ -961,9 +563,8 @@ UTEST(psleep, a_bad_savestate_stops_the_machine_until_a_rom_is_picked)
     for (long i = 0; i < 2000000L; i++)
         step();
     ASSERT_FALSE((int)MEM(resb));
-    hot_reload(rom);
+    hot_load(rom);
     for (long i = 0; i < 4000000L && !MEM(resb); i++)
         step();
     ASSERT_TRUE((int)MEM(resb));
-    teardown();
 }

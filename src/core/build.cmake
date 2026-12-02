@@ -16,6 +16,15 @@ get_filename_component(RP6502_ROOT ${CMAKE_CURRENT_LIST_DIR}/../.. ABSOLUTE)
 set(RP6502_SRC ${RP6502_ROOT}/src)
 set(RP6502_VENDOR ${RP6502_ROOT}/vendor)
 
+# The paths a firmware carries in __FILE__, as from the checkout and the
+# build directory rather than from where they are, so a firmware is the
+# same byte for byte wherever it is built. The build directory's comes
+# last, as GCC takes the last that matches. Debug information keeps whole
+# paths, for the debugger and flash_check.py.
+set(RP6502_MACRO_PREFIX_MAP
+    -fmacro-prefix-map=${RP6502_ROOT}/=
+    -fmacro-prefix-map=${CMAKE_BINARY_DIR}/=build/)
+
 # ---- Python ---------------------------------------------------------------
 #
 # Every script runs as ${RP6502_PYTHON} SCRIPT ARGS..., through build.py,

@@ -7,54 +7,43 @@
 # the structure count in the report.
 #
 # D101  Every finding is a crossing between clk_74a and clk_sys, in one
-#       direction or the other:
+#       direction or the other, of a value that crosses beside a toggle:
 #
-#         320  io_pad_controller  cont1 to cont4 key, joy and trig
-#         160  pocket_bridge      utz_74, utzm_74, utzs_74, kb_74,
-#                                 slot_size
-#         152  pocket_file        the command parameters, which are
-#                                 pocket_file_id, _slotoffset,
-#                                 _bridgeaddr and _length; r_op;
-#                                 result_q, err_q, tmo_q and wrote_q
-#          32  core_bridge_cmd    rtc_epoch_seconds
-#          58  pocket_sst         ask, ask_t, save_t, load_t,
-#                                 blob_seen; word, got_t, save_ans_t,
-#                                 load_ans_t, save_err, load_err
+#         481  pocket_word   hold, the pads', the host's words' and the
+#                            RTC's levels, into copy
+#         127  pocket_file   the command parameters, which are
+#                            pocket_file_id, _slotoffset, _bridgeaddr and
+#                            _length; r_op; result_q, err_q, tmo_q and
+#                            wrote_q
+#          58  pocket_sst    ask; word, save_err and load_err
 #
-#       cont1 to cont4, utz_74, utzm_74, utzs_74, kb_74 and
-#       rtc_epoch_seconds are levels. Each lands on a two-flop
-#       synchronizer in pocket_bridge and is taken only when two
-#       consecutive samples agree. slot_size, the command parameters,
-#       r_op, result_q, err_q, tmo_q, wrote_q, ask, word, save_err and
-#       load_err cross beside a toggle, and each is read in the receiving
-#       clock domain only after that toggle has passed through its
-#       synchronizer: settle_t, go_t, ret_t, ask_t, got_t, save_ans_t or
-#       load_ans_t. The toggles and blob_seen are single bits that land on
-#       the first flop of a synchronizer, a flop whose name ends in _s1.
-D101 717
+#       Each is read in the receiving clock domain only after its toggle
+#       has passed through a synchronizer: pocket_word's req, settle_t,
+#       go_t, ret_t, ask_t, got_t, save_ans_t or load_ans_t, and
+#       pocket.sdc bounds each path to one clk_74a period.
+D101 666
 #
 # D102  Each finding is a multi-bit crossing that is synchronized but
 #       may land misaligned:
 #
-#         17  the level buses from D101, on their pocket_bridge flops
 #          4  the Gray-coded pointers of the pocket_fifo queues in
 #             pocket_bridge and pocket_i2s, which the report lists as
 #             three or four depending on which of them the fitter copies
-#          1  pocket_bridge's upd_g_74, a Gray-coded count of slot
-#             updates
 #          1  pocket_file's r_op
 #          1  rx_byte in Analogue's io_bridge_peripheral
 #
-#       A Gray-coded pointer or count changes one bit per step, so a
-#       sample taken during a change reads the old value or the new one.
-#       D101 gives the argument for the level buses and for r_op.
-D102 24
+#       A Gray-coded pointer changes one bit per step, and pocket.sdc
+#       keeps its bits' nets within a period of each other, so a sample
+#       taken during a change reads the old value or the new one.
+#       D101 gives the argument for r_op.
+D102 6
 #
 # D103  The three findings are the bits of r_op, pocket_file's command
 #       opcode, which is decoded on clk_74a into the read, write,
 #       openfile and getfile strobes. r_op is written on the
 #       clk_sys edge that toggles go_t, and the clk_74a side decodes it
-#       only once go_t2 differs from go_t3.
+#       only once go_t's synchronizer differs from go_q, the register
+#       after it.
 D103 3
 #
 # C104  clk_74a drives the PLL's reference input, which the report lists

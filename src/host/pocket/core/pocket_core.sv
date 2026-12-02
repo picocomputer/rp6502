@@ -21,7 +21,6 @@ module pocket_core
     input logic bridge_rd,
     input logic [31:0] bridge_wr_data,
     input logic dataslot_allcomplete,
-    input logic dataslot_update,
     input logic dataslot_requestwrite,
     input logic [15:0] dataslot_requestwrite_id,
     input logic reset_n,
@@ -96,13 +95,11 @@ module pocket_core
      * boot.bin as a data slot, and the RAM block after it, MEM_BYTES
      * in all. They are the only SDRAM its cache holds. The file windows
      * and the Get File scratch follow them, and the savestate window,
-     * SST_WINDOW bytes at SST_BASE, is last in the bottom 2 MB, where the
-     * ROM slot starts. The soft CPU reaches all three through the staging
-     * store. stage_map_gate.py checks these against data.json,
-     * src/host/fpga/sw/mmio.h and sw/bridge.h. */
-    localparam logic [31:0] MEM_BYTES = 32'h0007_0000;
-    localparam logic [31:0] SST_BASE = 32'h0009_1000;
-    localparam logic [31:0] SST_WINDOW = 32'h0016_F000;
+     * SST_BLOB_MAX bytes at SST_BLOB_BRIDGE, is last in the bottom 2 MB,
+     * where the ROM slot starts. The soft CPU reaches all three through
+     * the staging store. gen/version.py's map places them, and
+     * pocket_bridge, pocket_stage and pocket_sst take their places from
+     * it, pocket_version_pkg. */
 
     logic run;
 
@@ -123,7 +120,8 @@ module pocket_core
     logic slot_set;
     logic [7:0] upd_n;
     logic rom_coming;
-    logic [3:0][31:0] cont_key_sys, cont_joy_sys;
+    logic [3:0][31:0] cont_key_sys /*verilator public_flat_rd*/;
+    logic [3:0][31:0] cont_joy_sys;
     logic [3:0][15:0] cont_trig_sys;
     logic [31:0] slot_len;
 
@@ -136,16 +134,13 @@ module pocket_core
     always_comb pocket_core_dt_addr = file_dt_req && !dt_busy
         ? file_dt_addr : bridge_dt_addr;
 
-    pocket_bridge #(
-        .MEM_BYTES(MEM_BYTES)
-    ) bridge (
+    pocket_bridge bridge (
         .clk_74a(clk_74a),
         .arst_n(arst_n),
         .bridge_wr(bridge_wr),
         .bridge_addr(bridge_addr),
         .bridge_wr_data(bridge_wr_data),
         .dataslot_allcomplete(dataslot_allcomplete),
-        .dataslot_update(dataslot_update),
         .dataslot_requestwrite(dataslot_requestwrite),
         .dataslot_requestwrite_id(dataslot_requestwrite_id),
         .reset_n(reset_n),
@@ -207,9 +202,7 @@ module pocket_core
     logic [21:0] sd_line_addr;
     logic [127:0] sd_line_wdata, sd_line_rdata;
 
-    pocket_stage #(
-        .AW(25)
-    ) stage (
+    pocket_stage stage (
         .clk(clk_sys),
         .stage_pend(stage_pend),
         .stage_we(stage_we),
@@ -373,7 +366,6 @@ module pocket_core
     logic [2:0] vid_canvas;
     logic signed [15:0] aud_l, aud_r;
     logic aud_valid;
-    logic rx_taken;
     logic [31:0] rv_exit_code;
     logic [9:0] scanline;
 
@@ -394,9 +386,6 @@ module pocket_core
         .rst_n(mrst_sys_n),
         .wiring_tx_data(pocket_core_tx_data),
         .wiring_tx_valid(pocket_core_tx_valid),
-        .rx_valid(1'b0),
-        .rx_data(8'h00),
-        .wiring_rx_taken(rx_taken),
         .wiring_rv_tx_data(pocket_core_rv_tx_data),
         .wiring_rv_tx_valid(pocket_core_rv_tx_valid),
         .wiring_rv_halted(pocket_core_rv_halted),
@@ -460,10 +449,7 @@ module pocket_core
         .target_dataslot_err(target_dataslot_err)
     );
 
-    pocket_sst #(
-        .BLOB_BASE(SST_BASE),
-        .BLOB_WINDOW(SST_WINDOW)
-    ) sst (
+    pocket_sst sst (
         .clk_sys(clk_sys),
         .stb(host_stb && host_addr[17:16] == 2'd2),
         .we(host_we),
@@ -527,8 +513,7 @@ module pocket_core
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pocket_core;
-    always_comb unused_pocket_core = ^{rx_taken, rv_exit_code, scanline,
-        host_wstrb};
+    always_comb unused_pocket_core = ^{rv_exit_code, scanline, host_wstrb};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

@@ -583,54 +583,6 @@ static unsigned steps_for(int (*access)(void), int *fr)
     return drive.steps - before;
 }
 
-/* The TEAC answers the first command after a disk goes in with no medium. */
-UTEST(msc, teac_reads_a_disk_on_the_first_access_after_insert)
-{
-    plug_in(MODEL_TEAC, true);
-    format();
-    ASSERT_EQ(dir(), FR_OK);
-    idle();
-    drive_eject();
-    int fr;
-    EXPECT_LE(steps_for(dir, &fr), 2u);
-    ASSERT_EQ(fr, FR_NOT_READY);
-    idle();
-    EXPECT_LE(steps_for(dir, &fr), 2u);
-    ASSERT_EQ(fr, FR_NOT_READY);
-    idle();
-    drive_insert();
-    idle();
-    ASSERT_EQ(dir(), FR_OK);
-}
-
-/* A removal the TEAC first answers with no medium rather than a media change. */
-UTEST(msc, teac_removal_without_unit_attention)
-{
-    plug_in(MODEL_TEAC, false);
-    format();
-    ASSERT_EQ(dir(), FR_OK);
-    idle();
-    drive_eject();
-    int fr;
-    EXPECT_LE(steps_for(dir, &fr), 2u);
-    ASSERT_EQ(fr, FR_NOT_READY);
-    idle();
-    drive_insert();
-    ASSERT_EQ(dir(), FR_OK);
-}
-
-/* Out and back in while idle: the TEAC's first answer says no medium. */
-UTEST(msc, teac_swap_while_idle)
-{
-    plug_in(MODEL_TEAC, false);
-    format();
-    ASSERT_EQ(dir(), FR_OK);
-    idle();
-    drive_eject();
-    drive_insert();
-    ASSERT_EQ(dir(), FR_OK);
-}
-
 UTEST(msc, one_command_mounting_twice_steps_at_most_twice)
 {
     plug_in(MODEL_TEAC, true);

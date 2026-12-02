@@ -62,7 +62,7 @@ module mister_core
     input logic clk_ph,
     /* The PLL's lock, not synchronised. */
     input logic pll_locked,
-    /* RESET, the OSD's reset (status[0]) and the board's button. */
+    /* The OSD's reset (status[0]) and the board's button, of clk_sys. */
     input logic reset,
 
     input logic [31:0] status,
@@ -122,7 +122,8 @@ module mister_core
     /* The DDR3, sys_top's DDRAM port, an Avalon slave in clk_sys, a
      * 64-bit word at each address, with bursts: ddr_busy is its
      * waitrequest and ddr_dout_ready its readdatavalid (mister_ddr).
-     * sys_reset is sys_top's RESET, which holds the port. */
+     * sys_reset is sys_top's RESET, not of clk_sys, which resets the
+     * machine and holds the port. */
     input logic sys_reset,
     output logic [28:0] mister_core_ddr_addr,
     output logic [7:0] mister_core_ddr_burstcnt,
@@ -236,13 +237,17 @@ module mister_core
         end
     end
 
-    /* reset is RP6502.sv's OR of RESET, status[0] and the button, which
-     * can glitch, so it is registered before it reaches the asynchronous
-     * reset, as the Pocket registers its run. */
+    /* RESET crosses once, and mister_ddr's hold shares the crossing. It
+     * starts high, as RESET is at power-up. run is registered before it
+     * reaches the asynchronous reset, as the Pocket registers its run, so
+     * a glitch of the OR cannot reset the machine. */
+    logic sys_reset_s;
+    sync #(.INIT(1'b1)) sys_reset_sync (.clk(clk_sys), .d(sys_reset),
+        .q(sys_reset_s));
     logic run;
     initial run = 1'b0;
     always_ff @(posedge clk_sys)
-        run <= !reset && mister_core_fw_ok;
+        run <= !(sys_reset_s || reset) && mister_core_fw_ok;
 
     logic mrst_raw_n;
     always_comb mrst_raw_n = pll_locked && run;
@@ -279,7 +284,7 @@ module mister_core
     logic [MEM_AW-$clog2(LINE_WORDS)-1:0] line_addr;
     logic [32*LINE_WORDS-1:0] line_wdata, line_rdata;
 
-    logic mem_req, mem_we, mem_take, mem_rvalid, mem_rlast;
+    logic mem_req, mem_we, mem_take, mem_rvalid, mem_rlast, mem_rdrop;
     logic [28:0] mem_addr;
     logic [7:0] mem_beats, mem_be;
     logic [32*LINE_WORDS-1:0] mem_wdata;
@@ -315,6 +320,7 @@ module mister_core
         .ddr_take(mem_take),
         .ddr_rvalid(mem_rvalid),
         .ddr_rlast(mem_rlast),
+        .ddr_rdrop(mem_rdrop),
         .ddr_rdata(mem_rdata)
     );
 
@@ -610,7 +616,7 @@ module mister_core
 
     mister_ddr #(.LINE_WORDS(LINE_WORDS)) ddr (
         .clk(clk_sys),
-        .sys_reset(sys_reset),
+        .sys_reset_s(sys_reset_s),
         .mem_req(mem_req),
         .mem_we(mem_we),
         .mem_addr(mem_addr),
@@ -620,6 +626,7 @@ module mister_core
         .mister_ddr_mem_take(mem_take),
         .mister_ddr_mem_rvalid(mem_rvalid),
         .mister_ddr_mem_rlast(mem_rlast),
+        .mister_ddr_mem_rdrop(mem_rdrop),
         .mister_ddr_mem_rdata(mem_rdata),
         .host_addr(host_addr[15:0]),
         .host_we(host_we),
@@ -716,7 +723,7 @@ module mister_core
     logic signed [15:0] aud_l, aud_r;
     logic aud_valid;
     logic [7:0] tx_data, rv_tx_data;
-    logic tx_valid, rv_tx_valid, rv_halted, rx_taken;
+    logic tx_valid, rv_tx_valid, rv_halted;
     logic [31:0] rv_exit_code;
     logic [9:0] scanline;
 
@@ -738,9 +745,6 @@ module mister_core
         .rst_n(mrst_n),
         .wiring_tx_data(tx_data),
         .wiring_tx_valid(tx_valid),
-        .rx_valid(1'b0),
-        .rx_data(8'h00),
-        .wiring_rx_taken(rx_taken),
         .wiring_rv_tx_data(rv_tx_data),
         .wiring_rv_tx_valid(rv_tx_valid),
         .wiring_rv_halted(rv_halted),
@@ -801,7 +805,7 @@ module mister_core
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_mister_core;
     always_comb unused_mister_core = ^{tx_data, tx_valid, rv_tx_data,
-        rv_tx_valid, rv_halted, rx_taken, rv_exit_code, scanline,
+        rv_tx_valid, rv_halted, rv_exit_code, scanline,
         host_addr[27:19], host_addr[1:0], ioctl_index[15:8], mouse_q[7:6],
         mouse_q[3], mouse_ext_q[15:13]};
     /* verilator lint_on UNUSEDSIGNAL */

@@ -26,12 +26,13 @@ numbers decoded through the fetch buffer and the compressed expander,
 behind the stall signals that pick how far the buffer moves. After that
 it was the same buffer move feeding the compressed expander into CIR.
 These copies take the stall signals off both paths without changing what
-the core does on any clock.
+the core does on any clock. The next longest path was the decoder's own
+check that an instruction is valid, and the decode copy shortens it.
 
 | Copy | Change |
 |---|---|
 | hazard3_regfile_1w2r.v | The register file: see below. |
-| hazard3_decode.v | A new output, `df_cir_use_go`: how far the fetch buffer moves if X does not stall. `df_cir_use` is the same logic as upstream, built from it. |
+| hazard3_decode.v | A new output, `df_cir_use_go`: how far the fetch buffer moves if X does not stall. `df_cir_use` is the same logic as upstream, built from it. The instruction decode is by major opcode: see below. |
 | hazard3_frontend.v | A new input, `cir_use_go`. The buffer's next state is built twice, for `cir_use` = 0 and for `cir_use` = `cir_use_go`, with an expander on each, and `cir_use` picks one last. The register-number predecode reads the second. The uop counter lives here. |
 | hazard3_instr_decompress.v | The uop counter moved out to the frontend, so two copies can share it: the step comes in and its next value goes out. No clock or reset. |
 | hazard3_core.v | Wires `df_cir_use_go` from decode to the frontend. |
@@ -76,6 +77,29 @@ matches upstream wherever it is used.
 Fetched data from the bus (`hrdata`) still runs through the overlay and
 the expander into CIR, as it did upstream.
 
+### The decoder
+
+Upstream decodes an instruction with one `casez` over every instruction
+Hazard3 knows, about 90 patterns, and marks it invalid in the `default`.
+Quartus builds a `casez` as a priority chain: each pattern is tried only
+after every earlier one missed. So `d_invalid`, the `default`, waited for
+the whole chain, 16 LUTs after CIR. From there it zeroes the register
+numbers and memory op that the load-use stall reads, and that stall
+decides whether a load or store goes on the bus. At Quartus's default
+effort this was the Pocket's longest path, 1.9 ns over at 50.4 MHz.
+
+The compressed expander is not on this path. It sits before CIR, which
+is a register, so a compressed instruction reaches the decoder already
+expanded. Turning C off would not shorten it.
+
+The copy decodes by major opcode instead. Each opcode checks only its
+own funct fields, in parallel with the others, so validity is a few LUTs
+deep. For every instruction, every output is the one upstream gives,
+including the defaults on an invalid one. The copy decodes only the
+extensions the machine has (I, M, A, C, Zicsr, and Zifencei if enabled).
+A build that turns on E, a Zb* extension, Zilsd, Xh3bextm or Xh3power
+stops with an error.
+
 ## How the copies were checked
 
 A lockstep check ran upstream and these copies side by side on the same
@@ -86,3 +110,18 @@ million clocks, and 65 of Hazard3's own `test/sim/sw_testcases` in their
 all-features build, Zcmp included. No clock differed, and a fault planted
 on purpose stopped the check within 250 clocks. The other ten upstream
 cases need an assembler that knows Zcmp's register moves.
+
+The decoder copy was checked twice more. First, it and upstream's
+decoder were given every one of the 2^32 instruction words and compared
+on every output: once with the inputs a running core gives an
+instruction it decodes, and once with the fetch, fault, privilege and
+stall inputs varied. No output differed. Then the same lockstep as
+above, upstream against these copies with every output and the decoder's
+outputs and the stall compared on every clock, ran the Pocket's and the
+MiSTer's own tests (pocket, mister, mtime, ram and hold), about 50
+million clocks, and all 75 of Hazard3's `sw_testcases`, 22 million
+clocks with and without bus wait states. Those cases are built with Zb*
+and Zcmp, which the machine lacks, so they also take the illegal
+instruction trap many times. No clock differed. A fault planted in the
+decoder stopped the lockstep within 15,000 clocks, and the exhaustive
+check found every instruction it changed.

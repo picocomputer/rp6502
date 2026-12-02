@@ -476,7 +476,7 @@ int16_t model_sample(void)
     return out;
 }
 
-void model_reset(void)
+void model_reset(uint32_t eg_t)
 {
     for (int i = 0; i < 256; i++)
     {
@@ -491,4 +491,5 @@ void model_reset(void)
     }
     M.tof = 1;
     M.noise = 1;
+    M.eg_t = eg_t & 0x3FFFF;
 }

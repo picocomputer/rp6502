@@ -101,10 +101,12 @@ fit passes, and the host seam each one provides
 put a board around the machine on top of it. A part moves there from a
 host when a second host needs it.
 
-Each host folder keeps its own credits, `credits.h`, `credits.txt` or
-`credits.js` in whatever form that host shows them, listing by hand what
-its machine contains and under what licence, as `drivers.h` lists its
-drivers. A change to what a host builds in updates that host's credits.
+Each host folder keeps its own credits, `credits.h`, `credits.txt`,
+`credits.js` or, for the MiSTer, the Credits section of
+`release/branch/README.md`, in whatever form that host shows them,
+listing by hand what its machine contains and under what licence, as
+`drivers.h` lists its drivers. A change to what a host builds in updates
+that host's credits.
 
 To build firmware, select Folder:rp6502. Select either the Debug or Release
 variant, and `-DPICO_BOARD=pico2` for a RIA without the radio (the Pico
@@ -179,8 +181,10 @@ builds, through a seam:
 | `via_dut.h` | `via_chips.c`, `via_rtl.cpp` | the 6522, per cycle |
 | `tests/bench/mut.h` | `mut_emu.c`, `mut_rtl.cpp` | the whole machine — boot a program, take a frame |
 
-Registrations that need a simulator, the shipped binary or the staged assets
-guard on those existing, so the same directory serves every tree.
+Each tree builds only its own tests: `tests/rtl` the ones that need a
+model, `src/host/sokol` the C and emulator tests, `src/host/libretro` the
+core's. A registration names the tree it is for (`RP6502_TEST_TREE`), so the
+same directory serves every tree.
 
 A test that renders carries its own expectation, as a CRC of the settled
 frame written into the case:
@@ -239,7 +243,13 @@ runs its host tests, the machine's, and the RTL's:
 `ctest -L cpu`, `-L rtl`, `-L host.emu`, `-L host.pocket` and `-L host.mister`
 pick out a slice by what is claimed. `-L sim` cuts the other way —
 everything the simulator runs, wherever it lives, which is the slow half of
-the fpga build.
+the fpga build. Every test of `tests/rtl`'s tree is also the Pocket's or the
+MiSTer's, `-L pocket` or `-L mister`, the halves CI runs as two jobs;
+configuring with `-DRP6502_RTL_JOB=pocket` or `mister` builds only that half.
+
+A test executable is one ctest entry, or a few, `<name>-<i>of<n>`, when its
+cases each run in a process of their own. `test_<name> --filter=<case>`
+runs one case.
 
 ## General Linux and WSL notes
 

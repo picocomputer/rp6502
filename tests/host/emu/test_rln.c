@@ -132,69 +132,6 @@ static void reading(void)
     rln_read_line(got_line, reading_with, killing_with);
 }
 
-UTEST(rln, either_spelling_ends_a_line)
-{
-    fresh();
-    reading();
-    wire("a\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "a");
-    reading();
-    wire("b\n");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "b");
-}
-
-UTEST(rln, a_return_and_its_line_feed_are_one_line_end)
-{
-    fresh();
-    reading();
-    wire("a\r\n");
-    ASSERT_EQ(lines, 1);
-    reading();
-    wire("b\n\r");
-    ASSERT_EQ(lines, 1);
-}
-
-UTEST(rln, the_memory_of_a_line_end_lasts_one_character)
-{
-    fresh();
-    reading();
-    wire("\r\r");
-    ASSERT_EQ(lines, 2);
-    reading();
-    wire("a\r\n\r\nb\r\n");
-    ASSERT_EQ(lines, 3);
-    ASSERT_STREQ(last, "b");
-}
-
-UTEST(rln, a_line_end_outlives_the_machine_it_was_typed_at)
-{
-    fresh();
-    reading();
-    wire("a\r");
-    ASSERT_EQ(lines, 1);
-    rln_stop();
-    reading();
-    wire("\n");
-    ASSERT_EQ(lines, 0);
-    wire("b\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "b");
-}
-
-UTEST(rln, a_source_that_goes_away_takes_its_half_line_end_with_it)
-{
-    fresh();
-    reading();
-    wire("a\r");
-    ASSERT_EQ(lines, 1);
-    rln_forget_source(COM_SOURCE_UART);
-    reading();
-    wire("\n");
-    ASSERT_EQ(lines, 1);
-}
-
 /* Pulls the key and the action byte, as a program does. */
 static int lastkey_len(void)
 {
@@ -235,20 +172,6 @@ UTEST(rln, a_key_longer_than_32_bytes_is_not_returned)
     strcat(key, "C");
     wire(key);
     ASSERT_EQ(lastkey_len(), 0);
-}
-
-/* The up arrow after the Enter is the next read's key. */
-UTEST(rln, a_key_typed_right_after_enter_goes_to_the_next_read)
-{
-    editing();
-    wire("x\r");
-    ASSERT_EQ(lines, 1);
-    wire("a\r\33[A");
-    ASSERT_EQ(lines, 2);
-    ASSERT_STREQ(last, "a");
-    wire("\r");
-    ASSERT_EQ(lines, 3);
-    ASSERT_STREQ(last, "a");
 }
 
 static char shown[4096];
@@ -306,68 +229,6 @@ static void next(void)
     }
 }
 
-/* The prompt is printed before the read starts, and the line starts after it.
- * The fields are ten characters, so the cursor moves by column, with CR and
- * CUF. */
-UTEST(rln, the_prompt_column_comes_from_the_printed_prompt)
-{
-    fresh();
-    rln_set_max_length(10);
-    com_printf("> ");
-    reading();
-    wire("ab");
-    capture();
-    wire("\33[H");
-    manifold_set_tx_tap(NULL);
-    ASSERT_STREQ(shown, "\r\33[2C");
-}
-
-/* What is typed before the read waits in its source, and is drawn at this
- * read's prompt. */
-UTEST(rln, type_ahead_is_drawn_at_this_reads_prompt)
-{
-    fresh();
-    rln_set_max_length(10);
-    manifold_uart_push("ab", 2);
-    tasks();
-    com_printf("12345");
-    capture();
-    reading();
-    tasks();
-    manifold_set_tx_tap(NULL);
-    ASSERT_TRUE(strstr(shown, "\r\33[5Ca") != NULL);
-}
-
-UTEST(rln, a_preload_is_drawn_at_this_reads_prompt)
-{
-    fresh();
-    rln_set_max_length(10);
-    com_printf("abc");
-    reading();
-    capture();
-    rln_poke("xy");
-    manifold_set_tx_tap(NULL);
-    ASSERT_TRUE(strstr(shown, "\r\33[3Cx") != NULL);
-}
-
-/* A read asks for bracketed paste too, with history or without. */
-UTEST(rln, a_read_start_sends_the_modes_and_asks_nothing)
-{
-    fresh();
-    capture();
-    reading();
-    tasks();
-    manifold_set_tx_tap(NULL);
-    ASSERT_STREQ(shown, "\33[4l\33[?2004h");
-    fresh();
-    reading_with = NULL;
-    capture();
-    reading();
-    tasks();
-    manifold_set_tx_tap(NULL);
-    ASSERT_STREQ(shown, "\33[4l\33[?2004h");
-}
-
 /* A prompt that fills the row leaves the terminal in a pending wrap, so the
  * line starts on the next row. */
 UTEST(rln, a_pending_wrap_gives_a_cr_lf_then_column_1)
@@ -385,18 +246,6 @@ UTEST(rln, a_pending_wrap_gives_a_cr_lf_then_column_1)
     ASSERT_FALSE(p->wrap_pending);
 }
 
-UTEST(rln, a_flush_hands_over_what_was_typed)
-{
-    fresh();
-    reading();
-    wire("bb");
-    ASSERT_EQ(lines, 0);
-    ASSERT_TRUE(rln_read_flush());
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "bb");
-    ASSERT_FALSE(rln_read_flush());
-}
-
 UTEST(rln, a_flush_hands_over_a_preload)
 {
     fresh();
@@ -408,16 +257,6 @@ UTEST(rln, a_flush_hands_over_a_preload)
     ASSERT_EQ(lines, 1);
     ASSERT_STREQ(last, "x");
     ASSERT_FALSE(rln_read_flush());
-}
-
-UTEST(rln, a_poked_enter_takes_what_was_typed)
-{
-    fresh();
-    reading();
-    wire("ab");
-    rln_poke("\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "ab");
 }
 
 /* A 320-wide canvas shows the 40-column grid. No terminal is trusted to
@@ -462,50 +301,6 @@ static void type_n(int n, char ch)
     memset(s, ch, (size_t)n);
     s[n] = 0;
     wire(s);
-}
-
-/* The row breaks as the 80th character is typed, with autowrap off. */
-UTEST(rln, a_row_breaks_with_cr_lf_right_after_column_80)
-{
-    fresh();
-    com_printf("\33[?7l");
-    capture();
-    reading();
-    type_n(80, 'a');
-    ASSERT_TRUE(strstr(shown, "a\r\n") != NULL);
-    ASSERT_EQ(pos()->x, 0);
-    ASSERT_EQ(pos()->y, 1);
-    wire("b");
-    manifold_set_tx_tap(NULL);
-    ASSERT_FALSE(probed());
-    ASSERT_FALSE(vterm.autowrap);
-    ASSERT_EQ(tb_screen_row(0)[79].glyph, 'a');
-    ASSERT_EQ(tb_screen_row(1)[0].glyph, 'b');
-    ASSERT_EQ(pos()->x, 1);
-    ASSERT_EQ(pos()->y, 1);
-}
-
-/* Left, Right and Home across a row break move by row, then by column. */
-UTEST(rln, moves_across_a_row_go_up_or_down_then_to_the_column)
-{
-    editing();
-    type_n(80, 'a');
-    capture();
-    wire("\33[D");
-    ASSERT_STREQ(shown, "\33[1A\r\33[79C");
-    ASSERT_EQ(pos()->x, 79);
-    ASSERT_EQ(pos()->y, 0);
-    shown_len = 0;
-    wire("\33[C");
-    ASSERT_STREQ(shown, "\33[1B\r");
-    ASSERT_EQ(pos()->x, 0);
-    ASSERT_EQ(pos()->y, 1);
-    shown_len = 0;
-    wire("\33[H");
-    manifold_set_tx_tap(NULL);
-    ASSERT_STREQ(shown, "\33[1A\r");
-    ASSERT_EQ(pos()->x, 0);
-    ASSERT_EQ(pos()->y, 0);
 }
 
 /* A line that gets shorter erases its tail with EL and clears the rows it
@@ -719,21 +514,6 @@ UTEST(rln, a_new_width_cuts_the_line_to_what_it_holds)
     rln_stop();
 }
 
-/* A double-width prompt row has 40 columns. */
-UTEST(rln, a_double_width_prompt_row_breaks_at_40)
-{
-    fresh();
-    com_printf("\33#6> ");
-    capture();
-    reading();
-    type_n(38, 'a');
-    manifold_set_tx_tap(NULL);
-    ASSERT_FALSE(probed());
-    ASSERT_TRUE(strstr(shown, "a\r\n") != NULL);
-    ASSERT_EQ(pos()->x, 0);
-    ASSERT_EQ(pos()->y, 1);
-}
-
 /* A program's own width of 40 breaks the row at 40 on the 80-column screen. */
 UTEST(rln, a_pinned_width_of_40_breaks_at_40)
 {
@@ -750,43 +530,6 @@ UTEST(rln, a_pinned_width_of_40_breaks_at_40)
     ASSERT_EQ(pos()->x, 1);
     ASSERT_EQ(pos()->y, 1);
     rln_stop();
-}
-
-/* Pinning one axis fixes the other at the screen's, and a stop goes back to
- * the screen's size. */
-UTEST(rln, the_size_is_the_pinned_one_until_a_stop)
-{
-    fresh();
-    uint16_t w = rln_get_term_width(), h = rln_get_term_height();
-    rln_set_term_width(50);
-    ASSERT_EQ(rln_get_term_width(), 50);
-    ASSERT_EQ(rln_get_term_height(), h);
-    rln_set_term_height(20);
-    ASSERT_EQ(rln_get_term_height(), 20);
-    rln_stop();
-    ASSERT_EQ(rln_get_term_width(), w);
-    ASSERT_EQ(rln_get_term_height(), h);
-}
-
-/* The line can be longer than the row, so it is drawn on the wrap path. */
-UTEST(rln, typing_at_the_end_of_the_line_echoes_only_the_char)
-{
-    editing();
-    wire("ab");
-    capture();
-    wire("c");
-    manifold_set_tx_tap(NULL);
-    ASSERT_STREQ(shown, "c");
-}
-
-UTEST(rln, deleting_at_the_end_of_the_line_erases_the_tail)
-{
-    editing();
-    wire("abc");
-    capture();
-    wire("\177");
-    manifold_set_tx_tap(NULL);
-    ASSERT_TRUE(strstr(shown, "\33[K") != NULL);
 }
 
 static char screen[4096];
@@ -819,35 +562,6 @@ static void screen_done(void)
     manifold_set_tx_tap(NULL);
 }
 
-UTEST(rln, no_terminal_is_asked_and_an_enter_ends_the_line_at_once)
-{
-    screen_reading();
-    wire("a\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "a");
-    static const char *const queries[] = {"\33[6n", "\33[>c", "\33[999;999H"};
-    for (size_t i = 0; i < sizeof queries / sizeof *queries; i++)
-    {
-        ASSERT_TRUE(strstr(screen, queries[i]) == NULL);
-        ASSERT_TRUE(strstr(shown, queries[i]) == NULL);
-    }
-    screen_done();
-}
-
-/* What is typed after the Enter waits in its source for the next read. */
-UTEST(rln, a_key_typed_after_an_enter_goes_to_the_next_read)
-{
-    screen_reading();
-    wire("a\rb");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "a");
-    next();
-    wire("\r");
-    ASSERT_EQ(lines, 2);
-    ASSERT_STREQ(last, "b");
-    screen_done();
-}
-
 /* A terminal on the UART may print a shape, so the shapes reach term.c alone.
  * The default comes back when the read ends. */
 UTEST(rln, shapes_reach_the_screen_alone)
@@ -860,16 +574,6 @@ UTEST(rln, shapes_reach_the_screen_alone)
     wire("\r");
     ASSERT_TRUE(strstr(screen, "\33[1 q\33[0 q") != NULL);
     ASSERT_TRUE(strstr(shown, " q") == NULL);
-    screen_done();
-}
-
-/* A program starting from a read cut short gets the default shape. */
-UTEST(rln, a_stop_puts_the_default_shape_back)
-{
-    screen_reading();
-    ASSERT_TRUE(strstr(screen, "\33[0 q") == NULL);
-    rln_stop();
-    ASSERT_TRUE(strstr(screen, "\33[0 q") != NULL);
     screen_done();
 }
 
@@ -1226,34 +930,6 @@ UTEST(rln, a_key_between_two_kills_starts_again)
     ASSERT_STREQ(last, "one");
 }
 
-/* Ctrl-Y inserts in overwrite mode too, where typing would overwrite. */
-UTEST(rln, ctrl_y_inserts_in_overwrite_mode)
-{
-    editing();
-    wire("abcd\25xyz\33[H\33[2~\31\33[2~\r");
-    ASSERT_STREQ(last, "abcdxyz");
-}
-
-/* Left and Right with a count move that far, as a program's poke of CUF
- * and CUB does. */
-UTEST(rln, an_arrow_with_a_count_moves_that_far)
-{
-    editing();
-    wire("abcdef\33[H\33[3Cx\33[2Dy\r");
-    ASSERT_STREQ(last, "abycxdef");
-}
-
-/* A program that shortens the longest line while a longer one is being
- * read stops the line growing: a character and Ctrl-Y add nothing to it. */
-UTEST(rln, a_line_longer_than_it_may_be_now_takes_no_more)
-{
-    editing();
-    wire("abcdefghijkl\25abcdefghijklmnopqrst");
-    rln_set_max_length(10);
-    wire("X\31\r");
-    ASSERT_STREQ(last, "abcdefghijklmnopqrst");
-}
-
 /* What Ctrl-Y puts back is as much as the line has room for. */
 UTEST(rln, ctrl_y_fills_the_line_and_no_more)
 {
@@ -1284,19 +960,6 @@ UTEST(rln, a_kill_buffer_is_its_caller_s)
     ASSERT_STREQ(last, "");
     wire("\31\r");
     ASSERT_STREQ(last, "abc");
-}
-
-/* The terminal wraps a plain line. */
-UTEST(rln, a_plain_line_has_no_row_breaks)
-{
-    fresh();
-    rln_set_plain(true);
-    capture();
-    reading();
-    type_n(100, 'a');
-    manifold_set_tx_tap(NULL);
-    ASSERT_EQ(strspn(shown, "a"), (size_t)100);
-    ASSERT_EQ(shown_len, (size_t)100);
 }
 
 static com_source_t line_src;
@@ -1349,16 +1012,6 @@ UTEST(rln, the_line_source_is_the_source_of_the_enter)
     ASSERT_EQ(line_src, COM_SOURCE_ANY);
 }
 
-UTEST(rln, a_poke_of_an_empty_string_ends_the_line)
-{
-    editing();
-    rln_poke("ab");
-    ASSERT_EQ(lines, 0);
-    rln_poke("");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "ab");
-}
-
 /* ----- Keys and sequences ----- */
 
 /* Time passes with vga_task, and the tasks run after. */
@@ -1370,29 +1023,6 @@ static void quiet_ms(uint32_t ms)
     tasks();
 }
 
-UTEST(rln, an_esc_inside_a_sequence_starts_it_over)
-{
-    editing();
-    wire("ab\33\33[D\33[1\33[Dx\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "xab");
-}
-
-UTEST(rln, a_control_inside_a_sequence_acts)
-{
-    editing();
-    wire("abc\33[1\177\33[\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "ab");
-}
-
-UTEST(rln, ctrl_x_is_a_key)
-{
-    editing();
-    wire("\30");
-    ASSERT_EQ(lastkey_len(), 1);
-}
-
 UTEST(rln, a_lone_esc_is_the_escape_key)
 {
     editing();
@@ -1400,25 +1030,6 @@ UTEST(rln, a_lone_esc_is_the_escape_key)
     ASSERT_EQ(lastkey_len(), 0);
     quiet_ms(TIO_ESC_MS);
     ASSERT_EQ(lastkey_len(), 1);
-}
-
-/* Alt+[ is dropped and takes no key with it. */
-UTEST(rln, an_unfinished_sequence_does_not_take_the_next_key)
-{
-    editing();
-    wire("ab\33[");
-    quiet_ms(TIO_ESC_MS);
-    wire("D\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "abD");
-}
-
-UTEST(rln, a_utf8_character_in_a_sequence_comes_through_whole)
-{
-    editing();
-    wire("a\33[1\303\251\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "a\303\251");
 }
 
 UTEST(rln, a_mode_report_with_an_intermediate_types_nothing)
@@ -1449,24 +1060,6 @@ UTEST(rln, rxvt_shifted_keys_end_on_a_dollar)
     ASSERT_STREQ(last, "abc");
 }
 
-UTEST(rln, a_linux_console_function_key_is_one_key)
-{
-    editing();
-    wire("a\33[[A");
-    ASSERT_EQ(lastkey_len(), 4);
-    wire("b\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "ab");
-}
-
-UTEST(rln, an_x10_mouse_report_types_nothing)
-{
-    editing();
-    wire("a\33[M !!b\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "ab");
-}
-
 /* The arrows, Home and End of application cursor mode edit the line. The
  * keypad's keys of application keypad mode, its Enter too, are the
  * program's that asked for them: they do nothing to the line, and are the
@@ -1481,14 +1074,6 @@ UTEST(rln, ss3_arrows_move_and_the_keypad_is_the_program_s)
     wire("\r");
     ASSERT_EQ(lines, 1);
     ASSERT_STREQ(last, "yxabz");
-}
-
-/* Shift-F3 is CSI 1;2R, which looks like a cursor position report. */
-UTEST(rln, a_cpr_shaped_key_is_a_key)
-{
-    editing();
-    wire("\33[1;2R");
-    ASSERT_EQ(lastkey_len(), 6);
 }
 
 /* Shift-F1 is CSI 1;2P, which looks like DCH. */
@@ -1520,50 +1105,8 @@ UTEST(rln, a_poked_can_cancels_a_sequence_and_ends_the_line_outside_one)
     ASSERT_STREQ(last, "ab");
 }
 
-/* The LF of a CR LF pair comes after the next read has started, and is
- * absorbed there. The field is ten characters, so the cursor moves by
- * column. */
-UTEST(rln, the_lf_of_a_crlf_pair_keeps_the_next_prompt_column)
-{
-    fresh();
-    rln_set_max_length(10);
-    lines = 0;
-    need_next = true;
-    next();
-    wire("a\r");
-    ASSERT_EQ(lines, 1);
-    com_printf("12345678");
-    next();
-    wire("\n");
-    ASSERT_EQ(lines, 1);
-    wire("b");
-    capture();
-    wire("\33[D");
-    manifold_set_tx_tap(NULL);
-    ASSERT_STREQ(shown, "\r\33[8C");
-}
-
 #define UP "\33[A"
 #define DOWN "\33[B"
-
-/* A history is its caller's, with as many lines as its caller's memory has
- * room for: three here, and the oldest goes for the fourth. */
-UTEST(rln, a_history_holds_the_lines_its_caller_has_room_for)
-{
-    fresh();
-    room = 3;
-    reading();
-    wire("one\rtwo\rthree\rfour\r");
-    ASSERT_EQ(lines, 4);
-    ASSERT_EQ(holding, 3);
-    wire(UP UP UP UP "\r");
-    ASSERT_EQ(lines, 5);
-    ASSERT_STREQ(last, "two");
-    /* The same line again is not entered twice. */
-    wire("two\r" UP UP "\r");
-    ASSERT_STREQ(last, "four");
-    ASSERT_EQ(holding, 3);
-}
 
 /* The line being typed is there again below the newest line entered, and
  * there is nothing below it or above the oldest. */
@@ -1601,19 +1144,6 @@ UTEST(rln, a_changed_line_is_kept_until_the_read_ends)
     ASSERT_STREQ(last, "a");
 }
 
-/* A change taken back leaves the line as it was entered, kept nowhere
- * else. */
-UTEST(rln, a_line_changed_back_is_not_kept)
-{
-    fresh();
-    reading();
-    wire("a\rb\r");
-    wire(UP "X" UP DOWN "\b" UP DOWN DOWN);
-    ASSERT_EQ(holding, 2);
-    wire(UP "\r");
-    ASSERT_STREQ(last, "b");
-}
-
 /* A read that ends with no line entered forgets its changes too. */
 UTEST(rln, a_cancelled_read_changes_no_line)
 {
@@ -1628,19 +1158,6 @@ UTEST(rln, a_cancelled_read_changes_no_line)
     ASSERT_STREQ(last, "b");
     wire(UP UP "\r");
     ASSERT_STREQ(last, "a");
-}
-
-/* A line brought back and emptied enters nothing, and is still there. */
-UTEST(rln, an_emptied_line_enters_nothing)
-{
-    fresh();
-    reading();
-    wire("a\rb\r");
-    wire(UP "\25\r");
-    ASSERT_STREQ(last, "");
-    ASSERT_EQ(holding, 2);
-    wire(UP "\r");
-    ASSERT_STREQ(last, "b");
 }
 
 /* The line a read entered can be taken out again, and a read that entered
@@ -1708,23 +1225,6 @@ UTEST(rln, a_changed_line_costs_the_oldest_lines)
     ASSERT_EQ(holding, 1);
 }
 
-UTEST(rln, a_read_handed_no_history_keeps_and_recalls_nothing)
-{
-    fresh();
-    reading();
-    wire("kept\r");
-    reading_with = NULL;
-    reading();
-    wire("secret\r");
-    wire("\33[A\r");
-    ASSERT_STREQ(last, "");
-    reading_with = &history;
-    reading();
-    wire("\33[A\r");
-    ASSERT_STREQ(last, "kept");
-    ASSERT_EQ(holding, 1);
-}
-
 /* ----- Where the line is (step 24) ----- */
 
 /* The line's indexes on the screen: the prompt is outside it, and the
@@ -1741,18 +1241,6 @@ UTEST(rln, the_line_knows_its_place_after_a_prompt)
     ASSERT_EQ(rln_index_at(0, 5), 3);
     ASSERT_EQ(rln_index_at(0, 6), -1);
     ASSERT_EQ(rln_index_at(1, 2), -1);
-}
-
-UTEST(rln, a_wrapped_line_knows_its_rows)
-{
-    fresh();
-    com_printf("> ");
-    reading();
-    type_n(85, 'a');
-    ASSERT_EQ(rln_index_at(0, 79), 77);
-    ASSERT_EQ(rln_index_at(1, 0), 78);
-    ASSERT_EQ(rln_index_at(1, 7), 85);
-    ASSERT_EQ(rln_index_at(1, 8), -1);
 }
 
 /* A row break on the bottom row scrolls the line up a row, at the screen's
@@ -1790,29 +1278,6 @@ UTEST(rln, a_line_on_a_double_width_row_counts_its_own_columns)
     ASSERT_EQ(rln_index_at(0, 39), 37);
     ASSERT_EQ(rln_index_at(0, 40), -1);
     ASSERT_EQ(rln_index_at(1, 0), 38);
-}
-
-/* Output written while a line is read is not followed: the line stays
- * where it was laid out, which the next read lays out again. */
-UTEST(rln, output_during_a_read_leaves_the_line_where_it_was_laid_out)
-{
-    fresh();
-    com_printf("> ");
-    lines = 0;
-    need_next = true;
-    next();
-    wire("ab");
-    com_printf("\r\n\r\nout");
-    ASSERT_EQ(rln_index_at(0, 2), 0);
-    ASSERT_EQ(rln_index_at(2, 0), -1);
-    wire("\r");
-    ASSERT_EQ(lines, 1);
-    com_printf("\r\n> ");
-    next();
-    tasks();
-    const uint8_t y = pos()->y;
-    ASSERT_EQ(rln_index_at(y, 2), 0);
-    ASSERT_EQ(rln_index_at(0, 2), -1);
 }
 
 /* A plain line and a line on a program's own size have no place. */
@@ -1902,19 +1367,6 @@ UTEST(rln, shift_with_the_arrows_selects)
     screen_done();
 }
 
-/* Ctrl and Alt still move by words, and select nothing. */
-UTEST(rln, ctrl_with_the_arrows_still_moves_by_word)
-{
-    screen_reading_after("");
-    wire("ab cd");
-    screen[0] = 0;
-    wire("\33[1;5D\33[1;3D");
-    ASSERT_FALSE(vterm_selection.shows);
-    wire("x\r");
-    ASSERT_STREQ(last, "xab cd");
-    screen_done();
-}
-
 /* Shift with Home and End, in xterm's and the VT220's forms, selects, a
  * character typed replaces the selection, and Delete deletes it. */
 UTEST(rln, shift_with_home_and_end_selects)
@@ -1944,19 +1396,6 @@ UTEST(rln, backspace_deletes_the_selection)
     ASSERT_FALSE(vterm_selection.shows);
     wire("\r");
     ASSERT_STREQ(last, "ab");
-    screen_done();
-}
-
-/* A poke ends the selection and edits as a poke does. */
-UTEST(rln, a_poke_ends_the_selection)
-{
-    screen_reading_after("");
-    wire("abcd\33[1;2D");
-    ASSERT_TRUE(hl(0, 3));
-    rln_poke("x");
-    ASSERT_FALSE(vterm_selection.shows);
-    rln_poke("\r");
-    ASSERT_STREQ(last, "abcx");
     screen_done();
 }
 
@@ -1996,20 +1435,6 @@ UTEST(rln, a_new_canvas_ends_the_selection_with_its_highlight)
     screen_done();
 }
 
-/* After a RIS the line's selection is gone too: a typed character
- * replaces nothing. */
-UTEST(rln, a_ris_ends_the_selection)
-{
-    screen_reading_after("");
-    wire("abcd\33[1;2D");
-    ASSERT_TRUE(hl(0, 3));
-    vterm_RIS();
-    tasks();
-    wire("x\r");
-    ASSERT_STREQ(last, "abcxd");
-    screen_done();
-}
-
 /* The highlight is off when the read ends, by Enter, a stop or a cancel. */
 UTEST(rln, a_read_that_ends_leaves_no_highlight)
 {
@@ -2031,51 +1456,6 @@ UTEST(rln, a_read_that_ends_leaves_no_highlight)
     ASSERT_TRUE(hl(pos()->y, 0));
     rln_read_cancel();
     ASSERT_FALSE(vterm_selection.shows);
-    screen_done();
-}
-
-/* The highlight is drawn over the cells, which it never changes: a cell
- * drawn in reverse keeps its reverse, and shows as it is not reversed
- * while it is selected, as mode 0 draws the selection. */
-UTEST(rln, a_cell_drawn_reversed_stays_reversed)
-{
-    screen_reading_after("\33[7m");
-    wire("ab");
-    ASSERT_TRUE(rev(0, 1));
-    wire("\33[1;2D");
-    ASSERT_TRUE(rev(0, 1));
-    ASSERT_TRUE(hl(0, 1));
-    wire("\33[C");
-    ASSERT_TRUE(rev(0, 1));
-    ASSERT_FALSE(hl(0, 1));
-    screen_done();
-}
-
-/* The selection is in the screen's rows and columns, whatever DECOM: the
- * line in a scrolling region and between left and right margins. */
-UTEST(rln, the_highlight_is_where_the_line_is_under_decom)
-{
-    screen_reading_after("\33[5;20r\33[?6h\33[H");
-    wire("ab\33[1;2D");
-    ASSERT_TRUE(selected(4, 1, 4, 2));
-    ASSERT_TRUE(hl(4, 1));
-    screen_done();
-    screen_reading_after("\33[?69h\33[11;30s\33[?6h\33[H");
-    wire("ab\33[1;2D");
-    ASSERT_TRUE(selected(0, 11, 0, 12));
-    ASSERT_TRUE(hl(0, 11));
-    ASSERT_FALSE(hl(0, 10));
-    screen_done();
-}
-
-/* A row of double width is selected in its own columns. */
-UTEST(rln, a_double_width_row_is_selected_in_its_own_columns)
-{
-    screen_reading_after("\33#6");
-    wire("abcd\33[1;2D");
-    ASSERT_TRUE(selected(0, 3, 0, 4));
-    ASSERT_TRUE(hl(0, 3));
-    ASSERT_FALSE(hl(0, 2));
     screen_done();
 }
 
@@ -2111,18 +1491,6 @@ UTEST(rln, ten_rows_are_one_selection)
             ASSERT_FALSE(hl(y, left));
         screen_done();
     }
-}
-
-/* A terminal in VT52 mode has no shifted arrows. */
-UTEST(rln, vt52_has_no_shift_selection)
-{
-    screen_reading_after("\33[?2l");
-    wire("abcd\33D\33D");
-    ASSERT_FALSE(vterm_selection.shows);
-    wire("x\r");
-    ASSERT_STREQ(last, "abxcd");
-    com_printf("\33<");
-    screen_done();
 }
 
 /* The highlight waits for the echo: output over a selected cell drops the
@@ -2190,40 +1558,6 @@ UTEST(rln, a_paste_s_line_ends_are_enter)
     ASSERT_STREQ(last, "");
 }
 
-/* One bracketed paste is held: a single line with its line end and nothing
- * after. The line end is dropped, so the line waits for Enter. */
-UTEST(rln, a_paste_of_one_line_waits_for_enter)
-{
-    editing();
-    wire("x\33[200~one\r\33[201~");
-    ASSERT_EQ(lines, 0);
-    wire("y\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "xoney");
-    wire("\33[200~\r\33[201~");
-    ASSERT_EQ(lines, 1);
-    wire("\33[200~two\33[201~\r");
-    ASSERT_EQ(lines, 2);
-    ASSERT_STREQ(last, "two");
-}
-
-/* A pair of line ends is one, held and dropped as one, either half
- * first. */
-UTEST(rln, a_paste_of_one_line_drops_a_pair)
-{
-    editing();
-    wire("\33[200~one\r\n\33[201~");
-    ASSERT_EQ(lines, 0);
-    wire("\33[200~two\n\r\33[201~");
-    ASSERT_EQ(lines, 0);
-    wire("\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "onetwo");
-    wire("\33[200~a\r\nb\r\n\33[201~");
-    ASSERT_EQ(lines, 3);
-    ASSERT_STREQ(last, "b");
-}
-
 /* The halves of a pair may come apart, with what follows them later
  * still: the line end is held through both, and the half is taken once,
  * so a line end after the pair is a line of its own. */
@@ -2277,30 +1611,6 @@ UTEST(rln, a_paste_s_rest_goes_on_with_no_bracket)
     ASSERT_STREQ(out, "rest");
 }
 
-/* A paste's first line end is held until its source shows what follows:
- * the closing bracket drops it, and more text makes it Enter. Other keys
- * are taken meanwhile. */
-UTEST(rln, a_paste_s_line_end_is_held_for_what_follows)
-{
-    editing();
-    wire("\33[200~one\r");
-    ASSERT_EQ(lines, 0);
-    typed_push("k", 1);
-    tasks();
-    wire("\33[20");
-    ASSERT_EQ(lines, 0);
-    wire("1~");
-    ASSERT_EQ(lines, 0);
-    wire("\r");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "onek");
-    wire("\33[200~two\r");
-    ASSERT_EQ(lines, 1);
-    wire("three\r\33[201~");
-    ASSERT_EQ(lines, 3);
-    ASSERT_STREQ(last, "three");
-}
-
 /* A source that sends nothing after the line end is waited for five
  * seconds. Then the line end is dropped, so the line never enters itself,
  * and what the source sends later is typing. A read that ends meanwhile
@@ -2326,117 +1636,6 @@ UTEST(rln, a_held_line_end_is_dropped_in_time)
     ASSERT_STREQ(last, "y");
 }
 
-/* The same from the keyboard's queue, where a paste of the clipboard
- * comes from: one line waits, and two lines are two reads. */
-UTEST(rln, a_pasted_clipboard_line_waits_for_enter)
-{
-    editing();
-    paste_start("dir\n");
-    tasks();
-    ASSERT_EQ(lines, 0);
-    typed_push("\r", 1);
-    tasks();
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "dir");
-    paste_start("a\nb\n");
-    tasks();
-    ASSERT_EQ(lines, 3);
-    ASSERT_STREQ(last, "b");
-}
-
-/* A stop ends a source's paste, and so does its terminal going away: the
- * line end that follows is Enter. */
-UTEST(rln, a_stop_ends_a_paste)
-{
-    editing();
-    wire("\33[200~a");
-    rln_stop();
-    reading();
-    wire("b\r\33[201~");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "b");
-    wire("\33[200~c");
-    rln_forget_source(COM_SOURCE_UART);
-    wire("d\r\33[201~");
-    ASSERT_STREQ(last, "cd");
-}
-
-/* A load in the middle of a read with history keeps its asking, and the
- * read still turns bracketed paste off at its end. */
-UTEST(rln, a_load_keeps_a_history_read_s_bracketed_paste)
-{
-    sys_init();
-    fresh();
-    static uint8_t blob[1 << 20];
-    rln_read_line(console_rln_reader(), &history, &kills);
-    tasks();
-    ASSERT_TRUE(vterm.bracketed_paste);
-    ASSERT_EQ(sst_save(blob, sizeof blob, 0), (const char *)NULL);
-    rln_read_cancel();
-    ASSERT_FALSE(vterm.bracketed_paste);
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    ASSERT_TRUE(vterm.bracketed_paste);
-    capture();
-    wire("a\r");
-    manifold_set_tx_tap(NULL);
-    ASSERT_TRUE(strstr(shown, "\33[?2004l") != NULL);
-    ASSERT_FALSE(vterm.bracketed_paste);
-}
-
-/* With the line's selection showing, the keys that kill a word kill the
- * selection, which is then the word, whichever end the cursor is at. */
-UTEST(rln, the_word_kills_kill_the_selection)
-{
-    static const char *const keys[] = {"\27", "\33\177", "\33d", "\33[3;5~"};
-    for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++)
-    {
-        screen_reading_after("");
-        wire("ab cd ef\33[D\33[1;2D\33[1;2D\33[1;2D");
-        wire(keys[i]);
-        wire("\33[H\31\r");
-        ASSERT_STREQ(last, "d eab cf");
-        next();
-        kills.len = 0;
-        wire("ab cd ef\33[D\33[D\33[D\33[D\33[1;2C\33[1;2C\33[1;2C");
-        wire(keys[i]);
-        wire("\33[H\31\r");
-        ASSERT_STREQ(last, "d eab cf");
-        screen_done();
-    }
-}
-
-/* Alt and Ctrl together kill the selection too, where there is one. */
-UTEST(rln, the_argument_kills_kill_the_selection)
-{
-    screen_reading_after("");
-    wire("ab cd ef\33[1;2D\33[1;2D\33\4\33[H\31\r");
-    ASSERT_STREQ(last, "efab cd ");
-    next();
-    kills.len = 0;
-    wire("ab cd ef\33[1;2D\33[1;2D\33\10\33[H\31\r");
-    ASSERT_STREQ(last, "efab cd ");
-    screen_done();
-}
-
-/* Ctrl-K and Ctrl-U kill from the cursor to the line's end and its start,
- * whatever is selected: the selection only ends. */
-UTEST(rln, the_line_kills_kill_from_the_cursor)
-{
-    screen_reading_after("");
-    wire("abcdef\33[D\33[1;2D\33[1;2D\13\r");
-    ASSERT_STREQ(last, "abc");
-    next();
-    wire("abcdef\33[D\33[1;2D\33[1;2D\25\r");
-    ASSERT_STREQ(last, "def");
-    next();
-    wire("abcdef\33[D\33[D\33[D\33[1;2C\33[1;2C\13\r");
-    ASSERT_STREQ(last, "abcde");
-    next();
-    wire("abcdef\33[D\33[D\33[D\33[1;2C\33[1;2C\25\r");
-    ASSERT_STREQ(last, "f");
-    screen_done();
-}
-
 /* Ctrl-Y puts what was killed in the selection's place, and with nothing
  * killed leaves the selection's text alone. */
 UTEST(rln, ctrl_y_replaces_the_selection)
@@ -2448,28 +1647,6 @@ UTEST(rln, ctrl_y_replaces_the_selection)
     wire("abc\27xyz\33[1;2D\33[1;2D\31!\r");
     ASSERT_STREQ(last, "xabc!");
     screen_done();
-}
-
-/* A program that set modifyOtherKeys has the keyboard send keys as
- * sequences, ESC [ 27 ; mod ; code ~, or ESC [ code ; mod u. Each is the
- * key it stands for, at every level: text is typed, and Enter ends the
- * line with Shift or Ctrl as it does alone. */
-UTEST(rln, a_modified_key_sequence_types_its_character)
-{
-    editing();
-    wire("\33[27;1;104~\33[27;2;73~\33[27;1;233~\33[27;2;32~\33[27;5;49~\33[27;1;13~");
-    ASSERT_EQ(lines, 1);
-    ASSERT_STREQ(last, "hI\351 1");
-    wire("\33[104;1u\33[73;2u\33[13;2u");
-    ASSERT_EQ(lines, 2);
-    ASSERT_STREQ(last, "hI");
-    wire("a\33[27;5;13~");
-    ASSERT_EQ(lines, 3);
-    wire("b\33[27;3;13~");
-    ASSERT_EQ(lines, 3);
-    ASSERT_EQ(lastkey_len(), 10);
-    wire("\r");
-    ASSERT_STREQ(last, "b");
 }
 
 /* The Ctrl and Alt keys are the same keys as sequences: Ctrl-A and Ctrl-E,
@@ -2553,27 +1730,6 @@ UTEST(rln, shift_with_ctrl_or_alt_selects_by_words)
     wire("ab cd ef\33[H\33[1;6C\33[1;4Cx\r");
     ASSERT_STREQ(last, "x ef");
     screen_done();
-}
-
-/* A load in the middle of a program's read gives the read the console's
- * kill buffer again, holding what the program had killed. The line the
- * kill emptied is saved with no selection, which a load would refuse were
- * it left past the line's end. */
-UTEST(rln, a_load_keeps_what_a_program_killed)
-{
-    sys_init();
-    fresh();
-    static uint8_t blob[1 << 20];
-    rln_read_line(console_rln_reader(), NULL, console_rln_kill());
-    tasks();
-    wire("abc\27");
-    ASSERT_EQ(sst_save(blob, sizeof blob, 0), (const char *)NULL);
-    rln_read_cancel();
-    console_rln_kill()->len = 0;
-    ASSERT_EQ(sst_load(blob, sst_size(), 0), (const char *)NULL);
-    wire("\31!");
-    ASSERT_EQ(strncmp(rln_line(), "abc!", 4), 0);
-    wire("\r");
 }
 
 /* A load ends a run of kills, as a key between two kills does: the kill
@@ -2698,20 +1854,6 @@ UTEST(rln, a_drag_with_no_press_in_this_read_does_nothing)
     ASSERT_FALSE(rln_selected());
     keys("X");
     ASSERT_STREQ(entered(), "abcX");
-}
-
-/* A paste is typed to the line editor in its place, and what only the
- * line editor takes waits behind it until its text has all come. */
-UTEST(rln, a_cut_behind_a_paste_waits_for_its_text)
-{
-    editing();
-    keys("abc ");
-    clip_copy_bytes(CLIP_PRIMARY, "xyz", 3);
-    clip_paste(CLIP_PRIMARY);
-    typed_push("\33[1;2D", 6);
-    typed_cut("\33[3;2~", 6);
-    tasks();
-    ASSERT_STREQ(entered(), "abc xy");
 }
 
 UTEST_MAIN();

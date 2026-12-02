@@ -1,0 +1,122 @@
+fill_three640 6ABDA34F vsync=480
+fill_three640_16bpp CECCF650 vsync=480
+fill_three640_16bpp_spr FE3BF35C rtl machine vsync=480
+mode0_dbl640 FC26F94F vsync=480
+mode0_lines320 65E8241A vsync=480
+mode0_lines640 C67D21CE rtl vsync=480
+mode0_overlay 3AE0CA64 vsync=480
+mode0_return 4D27B447 machine vsync=480
+mode0_rev320 A92A57D8 rtl vsync=480
+mode0_session 00F60527 rtl machine vsync=480
+mode0_smooth_down320 4DE10E86 smooth=15,2 rtl vsync=480
+mode0_smooth_flood640 30794435 after=124 vsync=480
+mode0_smooth_up640 C8785F4F smooth=31,1 machine vsync=480
+mode0_win200 8BBE101A vsync=400
+mode0_win240 0B292E81 vsync=480
+mode0_win360 51B1630D vsync=360
+mode0_wrap640 F129ED56 vsync=480
+mode1_16bpp8x16 2461E272 vsync=360
+mode1_1bpp8x8 8D4B4FCA vsync=480
+mode1_4bpp8x16 548FBBD3 vsync=480
+mode1_4bppr8x8 59790C33 vsync=360
+mode1_8bpp8x8 DA09EB2B rtl vsync=480
+mode1_wrap 67DD7684 rtl vsync=480
+mode2_16trim B56A47F9 rtl vsync=480
+mode2_1bpp8 7BE4AB68 vsync=480
+mode2_2bpp16 30EF7C61 rtl vsync=480
+mode2_4bpp8trim CACDE2AD rtl vsync=480
+mode2_8bpp16wrap 583C97D5 rtl vsync=360
+mode2_c12x28_2bpp 068FAFA5 rtl vsync=480
+mode2_c20x12_1bpp 6E7F4548 rtl vsync=480
+mode2_c24_1bpp A17B5847 rtl vsync=480
+mode2_c24_4bpp 00233A1A rtl vsync=480
+mode2_c4_8bpp C08078B6 rtl vsync=360
+mode2_c64_8bpp E5045373 rtl vsync=480
+mode2_composite 45EC0189 rtl machine vsync=480
+mode2_dbl_c24_1bpp C655D2EE rtl vsync=480
+mode2_hdbl_4bpp8 6A9AC35D rtl vsync=480
+mode2_hdbl_c4_1bpp 959B8BFA rtl vsync=360
+mode2_hdbl_trim8bpp C5BCF402 rtl vsync=480
+mode2_tileoob D03C4762 rtl vsync=480
+mode2_trimx8 2C2E39F0 rtl vsync=360
+mode2_vdbl_2bpp16trim 1A9E5203 rtl vsync=480
+mode3_16bpp 4C6E85C8 rtl vsync=360
+mode3_16odd_wrap FA27DA4F vsync=360
+mode3_16parity 4BEB0F74 vsync=480
+mode3_1bpp 4EA78B8D vsync=480
+mode3_1bppr 026FBB1F rtl vsync=360
+mode3_2bpp 4EC17E37 rtl vsync=480
+mode3_2bppr 50ADCE41 rtl vsync=360
+mode3_4bpp 5448EB4A vsync=480
+mode3_4bppr 5DA4EDF2 vsync=360
+mode3_8bpp 6B55D171 vsync=480
+mode3_dbl_16bpp DECC35F4 ref=mode3_dbl_16bpp_ref rtl vsync=360
+mode3_dbl_16bpp_ref DECC35F4 vsync=360
+mode3_dbl_1bpp 59E617EC ref=mode3_dbl_1bpp_ref rtl vsync=480
+mode3_dbl_1bpp_ref 59E617EC vsync=480
+mode3_dbl_8bpp_wrap 42A43F2E ref=mode3_dbl_8bpp_wrap_ref rtl vsync=480
+mode3_dbl_8bpp_wrap_ref 42A43F2E vsync=480
+mode3_full200 6FE7527F vsync=400
+mode3_full400 8D243CBE vsync=400
+mode3_hdbl_2bppr F1A897B1 ref=mode3_hdbl_2bppr_ref rtl vsync=480
+mode3_hdbl_2bppr_ref F1A897B1 vsync=480
+mode3_hdbl_4bppr 91312121 ref=mode3_hdbl_4bppr_ref rtl vsync=480
+mode3_hdbl_4bppr_ref 91312121 vsync=480
+mode3_vdbl_4bpp 064B98AC ref=mode3_vdbl_4bpp_ref rtl vsync=480
+mode3_vdbl_4bpp_ref 064B98AC vsync=480
+mode3_wrap 315F62CC vsync=480
+mode4_32 C86F275E vsync=480
+mode4_8 884F54F6 rtl vsync=480
+mode4_meta16 50A87FF3 rtl vsync=480
+mode4_odd 7E723099 rtl vsync=480
+mode4_offrow 465A87A3 rtl vsync=480
+mode4_same 37028F77 vsync=480
+mode4_sizes BD73192F rtl vsync=480
+mode4a_clip E7650D4E rtl vsync=480
+mode4a_odd 63349B0F rtl vsync=480
+mode4a_offrow 465A87A3 rtl vsync=480
+mode4a_rot 3AB82A3C rtl vsync=480
+mode4a_same 37028F77 ref=mode4_same vsync=480
+mode4a_sizes 9B917685 vsync=480
+mode5_16x16 531D164B rtl vsync=480
+mode5_1bpp128 1D403685 rtl vsync=480
+mode5_32x32 E56BCD3B rtl vsync=480
+mode5_4bpp256 C38CE6F2 rtl vsync=480
+mode5_64x64 D6BAAF53 rtl vsync=360
+mode5_8x8 CB7FE557 rtl vsync=480
+mode5_clip200 DB45E84B vsync=400
+mode5_offrow 25D8DF03 rtl vsync=480
+mode5_on32 4657EB9D rtl vsync=480
+mode5_same F439C3C2 vsync=480
+mode5c_all4 C22593E3 ref=mode5c_all4_ref rtl vsync=480
+mode5c_all4_ref C22593E3 vsync=480
+mode5c_clip B1434199 ref=mode5c_clip_ref rtl vsync=480
+mode5c_clip640 8860D382 ref=mode5c_clip640_ref rtl vsync=480
+mode5c_clip640_ref 8860D382 vsync=480
+mode5c_clip_ref B1434199 vsync=480
+mode5c_depths 070C9FE9 vsync=480
+mode5c_full ADF88D47 vsync=480
+mode5c_half 64113D45 ref=mode5c_half_even rtl vsync=480
+mode5c_half_even 64113D45 vsync=480
+mode5c_offrow AFEE1EAB rtl vsync=480
+mode5c_overrun 85FAEB12 vsync=480
+mode5c_pair D7941DC1 rtl vsync=480
+mode5c_pal CDBD8BDC rtl vsync=480
+mode5c_planes 81454F57 rtl vsync=480
+mode5c_same F439C3C2 ref=mode5_same rtl vsync=480
+mode5c_size 32BA5443 rtl vsync=480
+mode5c_stack 3CE4296B vsync=480
+mode6_custom 4CB04A17 pointer=100,80 vsync=480
+mode6_custom_dbl 8075CEE9 pointer=60,40 vsync=480
+mode6_custom_end 62525455 pointer=100,60 vsync=480
+mode6_custom_flip 220ED190 pointer=316,236 machine vsync=480
+mode6_custom_past 00000000 pointer=100,60 vsync=480
+mode6_system320 EB3693E6 pointer=80,60 machine vsync=480
+mode6_system640 A7FB0A8B pointer=100,60 vsync=480
+modes_nothing_draws 6780686B rtl vsync=432
+prog_bands D2BCF38B rtl machine vsync=448
+sprite_overrun 46DDD954 vsync=480
+sprite_pair 7C667FB3 vsync=480
+sprite_stress EE80425A rtl vsync=480
+text_term640 5BC1F518 machine vsync=480
+text_three640 982FCF90 vsync=480

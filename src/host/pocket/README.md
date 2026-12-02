@@ -115,10 +115,10 @@ The two blocks are the soft CPU's addresses 0 to 0x6FFFF, which are
 also their SDRAM addresses. The 512 KB from 0 is the soft CPU's alone
 and the cache's window, a power of two, so the blocks can grow in it.
 The bridge drops a host write into the two blocks while the machine
-runs. `stage_map_gate.py` checks every place that states this map
-against the others, checks the order, and fails unless the ROM slot is
-the first `data.json` record and runs from 0x00200000 to the end of the
-SDRAM.
+runs. The map is written once, in `gen/version.py`, which builds it in
+this order and generates every place that states it: `data.json`, the
+firmware's `pocket_version.h`, the core's `pocket_version_pkg` and the
+benches' constants. The ROM slot is the first `data.json` record.
 
 **The data slots.** `data.json` has four: 0 the ROM, 1 `Save`, 2 `Debug`
 and 3 `Firmware`, `boot.bin`. Slots 1 and 2 are plain deferload
@@ -216,9 +216,10 @@ writing is answered err, because a write in progress cannot be caught
 whole; `std_sst_refused` in `core/api/std.c` says so on every machine.
 
 Otherwise the firmware writes `MACH_HOLD`. The machine stops on the
-first clock its audio engines are quiet: the 6502, the VIA and the bus
-stand still, and so do the audio engines' sample counters, the RIA's
-vsync and mtime, so the hold costs the machine no time. The clock keeps
+first clock its audio engines are quiet with no 6502 clock due in the
+next four: the 6502, the VIA and the bus stand still, and so do the
+audio engines' sample counters, the RIA's vsync and mtime, so the hold
+costs the machine no time. The clock keeps
 running, so the firmware can read every register of the machine. It runs
 `sst_save` into `SST_BLOB`, the blob window in the staging store, past
 the cache, lets the machine go and answers ok, or err if the save
@@ -320,8 +321,10 @@ first slot record. The ROM slot is not a deferload slot,
 and the host sends `0x008A` only for one, so a hot reload of the ROM is
 a request write, the image, its data table entry and a second `0x008F`,
 access all complete. When this `0x008F` arrives while the core is
-running, the new size is posted to the firmware, which stops the
-program and loads the new image.
+running, the new size is posted to the firmware with one more on its
+count of ROMs, and the firmware stops the program and loads the new
+image. The count is what tells it of an empty file, whose size of 0
+it refuses as at boot.
 
 ## The dock
 
@@ -669,6 +672,8 @@ that the build makes:
   through `src/host/pocket/gen/rbf_r_gen.py` (byte-wise bit reversal).
   `core.json` names it; the conventional name is `bitstream.rbf_r` and
   the loader reads whichever file the manifest names.
+- `Cores/Rumbledethumps.RP6502/data.json` is `src/host/pocket/gen/version.py`'s
+  `pocket_data.json`, the data slots of the staging map.
 - `Assets/rp6502/common/boot.bin` is the soft CPU's firmware,
   `sw.bin` from the build tree's `assets/pocket` directory. It is the
   image of the ROM block: the code, the constants and the data's first
@@ -734,9 +739,22 @@ runs no Quartus tool. On a card that already has the core, replacing
 `Assets/rp6502/common/boot.bin` is the whole update.
 
 The timing analyzer and the Design Assistant run with the fitter. The
-gates count what the machine's SDC collections match in the synthesis
-netlist, after synthesis and before the fit, against
-`quartus/wiring_sdc_counts.txt`, so a count is the same on every fit.
+gates count what the collections of the machine's SDC and `pocket.sdc`
+match in the synthesis netlist, after synthesis and before the fit,
+against `quartus/sdc_counts.txt`, so a count is the same on every fit.
+They also fail the build on a net over its `set_net_delay`, and on a
+crossing whose synchronizer the timing analyzer did not find.
+
+Every control bit and Gray-coded value that crosses between clocks,
+`clk_74a` and the PLL's, or from a pin, goes through
+`src/core/sys/sync.sv`, the machine's synchronizer, and `sync.sdc` cuts
+the path into its first flop. A value that a toggle guards, such as a
+file's parameters or a savestate's word, crosses beside its toggle, on a
+path `pocket.sdc` bounds. The pads, the host's time zone and keyboard
+words and the RTC cross whole, through `core/pocket_word.sv`'s
+handshake, whose data path `pocket.sdc` bounds the same way. The
+machine's reset is the one exception: it is asserted at once, with no
+clock, and released through two flops of its own in `core/pocket_core.sv`.
 
 **The project file is not a dependency of the fit.** Quartus rewrites
 the `.qsf` during a compile, and the next configure writes the generated
@@ -744,7 +762,7 @@ text back, so a fit that depended on the `.qsf` would rerun after every
 configure that follows a compile. The fit depends instead on the CMake
 code that generates the `.qsf`.
 
-The bring-up ROMs — `filetest`, `file`, `bigfile`, `psg`, `opl`, `probe` —
+The bring-up ROMs — `filetest`, `file`, `storage`, `psg`, `opl`, `probe` —
 are built into `build/rtl/roms/` and are deliberately not in the
 package. Copy the ones you want into `Assets/rp6502/common/` on a card
 when testing.

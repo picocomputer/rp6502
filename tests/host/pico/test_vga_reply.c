@@ -12,6 +12,7 @@
 #include "vga/main.h"
 #include "vga/sys/ria.h"
 #include "utest.h"
+#include <string.h>
 #include <hardware/pio.h>
 #include <pico/time.h>
 
@@ -45,12 +46,22 @@ uint pio_sm_get_tx_fifo_level(PIO pio, uint sm)
 static bool busy;
 bool main_busy(void) { return busy; }
 
+/* A VGA booted: ria.c from its init, and nothing sent yet. */
+static void start(void)
+{
+    now_us = 1000000;
+    memset(sent, 0, sizeof sent);
+    sent_count = 0;
+    busy = false;
+    ria_init();
+}
+
 /* ---- the reply ---------------------------------------------------------- */
 
 /* With work to do, the reply waits for it to end, however many passes. */
 UTEST(vga_reply, an_ack_waits_for_the_work)
 {
-    ria_init();
+    start();
     busy = true;
     ria_ack();
     for (int pass = 0; pass < 12; pass++)
@@ -67,7 +78,7 @@ UTEST(vga_reply, an_ack_waits_for_the_work)
 /* With none, it goes at the next pass. A nak is a reply like any other. */
 UTEST(vga_reply, a_nak_goes_at_once_without_work)
 {
-    ria_init();
+    start();
     ria_nak();
     ASSERT_EQ(0u, sent_count);
     ria_task();
@@ -79,7 +90,7 @@ UTEST(vga_reply, a_nak_goes_at_once_without_work)
  * close. */
 UTEST(vga_reply, a_reply_waits_out_the_vsync_window)
 {
-    ria_init();
+    start();
     ria_vsync();
     ASSERT_EQ(1u, sent_count);
     now_us += RIA_VSYNC_PERIOD_US - RIA_VSYNC_LOCKOUT_US;
@@ -98,7 +109,7 @@ UTEST(vga_reply, a_reply_waits_out_the_vsync_window)
 /* The backchannel let go drops a reply still owed. */
 UTEST(vga_reply, a_detach_drops_the_reply)
 {
-    ria_init();
+    start();
     busy = true;
     ria_ack();
     ria_backchan(0);

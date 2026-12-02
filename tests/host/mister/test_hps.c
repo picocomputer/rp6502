@@ -3,16 +3,17 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * sw/hps.c fed register values as mister_core's host window holds them
- * (sw/bridge.h), into the real HID drivers, checked in their XRAM blocks
- * and in what the keyboard types. hps.c is included rather than linked
- * because the units it reads the registers with are static, so its MMIO
- * macros are never dereferenced: nothing here calls hps_init or hps_task.
+ * sw/hps.c through mmio.h's seam: the registers of mister_core's host
+ * window (sw/bridge.h) as hps_io fills them, read by hps_task into the
+ * real HID drivers, checked in their XRAM blocks and in what the keyboard
+ * types.
  */
 
+#include "core/hid/hid.h"
 #include "core/hid/keyboard.h"
 #include "core/hid/keymap.h"
 #include "core/hid/layout.h"
+#include "core/hid/ps2.h"
 #include "core/hid/usage.h"
 #include "core/hid/mouse.h"
 #include "core/hid/gamepad.h"
@@ -21,8 +22,11 @@
 #include "core/sys/config.h"
 #include "core/sys/event.h"
 #include "core/sys/xram.h"
+#include "core/term/vterm.h"
 
-#include "host/mister/sw/hps.c"
+#include "sw/bridge.h"
+#include "sw/hps.h"
+#include "mmio_test.h"
 
 #include "utest.h"
 
@@ -45,12 +49,32 @@
 #define GAMEPAD_RT 9
 
 extern uint64_t hid_host_ns;
+extern int hid_host_chords;
 
-/* sw/ss.c's, which the savestate hotkeys call; test_mister has them. */
+/* sw/ss.c's, which the savestate hotkeys call: each call, slot and save,
+ * in the order made. */
+static int ss_keys;
+static uint32_t ss_key_slot;
+static bool ss_key_save;
+
 void ss_key(uint32_t slot, bool save)
 {
-    (void)slot;
-    (void)save;
+    ss_keys++;
+    ss_key_slot = slot;
+    ss_key_save = save;
+}
+
+/* hps_io's keyboard, 16 keys queued as PS2_KEY reads them. */
+static uint32_t a_ps2_key, a_mouse_xy, a_mouse_wb, a_joy[JOY_PLAYERS][3];
+static uint32_t ps2_queue[16];
+static unsigned ps2_head, ps2_tail;
+
+static uint32_t ps2_pop(uint32_t addr)
+{
+    (void)addr;
+    if (ps2_head == ps2_tail)
+        return 0;
+    return ps2_queue[ps2_tail++ % 16];
 }
 
 static const uint8_t *gamepad_rec(int player)
@@ -63,14 +87,25 @@ static bool key_down(uint8_t usage)
     return xram[AT_KEYBOARD + (usage >> 3)] >> (usage & 7) & 1;
 }
 
-/* What hps_init does, with the mouse's sums at 0 and no hardware read. */
+/* A fresh firmware's input, with the mouse's sums at 0 and nothing from
+ * Main yet, and the layouts given. */
 static void start(const char *layouts)
 {
-    hid_umount(hps_keyboard_slot);
-    hid_umount(hps_mouse_slot);
-    memset(hps_keys, 0, sizeof hps_keys);
-    memset(hps_pads, 0, sizeof hps_pads);
-    hps_seen = 0;
+    mmio_test_reset();
+    a_ps2_key = MMIO_TEST_ADDR(PS2_KEY);
+    a_mouse_xy = MMIO_TEST_ADDR(PS2_MOUSE_XY);
+    a_mouse_wb = MMIO_TEST_ADDR(PS2_MOUSE_WB);
+    for (int n = 0; n < JOY_PLAYERS; n++)
+    {
+        a_joy[n][0] = MMIO_TEST_ADDR(JOY_BUTTONS(n));
+        a_joy[n][1] = MMIO_TEST_ADDR(JOY_STICKS(n));
+        a_joy[n][2] = MMIO_TEST_ADDR(JOY_TRIG(n));
+    }
+    mmio_test_reg(a_ps2_key, ps2_pop, NULL);
+    ps2_head = ps2_tail = 0;
+    ss_keys = 0;
+    for (int slot = 0; slot < HID_MAX_SLOTS; slot++)
+        hid_umount(slot);
     event_pads_reset();
     keyboard_init();
     keymap_init();
@@ -84,16 +119,14 @@ static void start(const char *layouts)
     keyboard_xreg(AT_KEYBOARD);
     mouse_xreg(AT_MOUSE);
     gamepad_xreg(AT_PAD);
-    hps_keyboard_slot = (int8_t)hid_mount(&hps_keyboard_desc, NULL, NULL, NULL, 0, 0, 0);
-    hps_mouse_slot = -1;
-    hps_mouse_xy = hps_mouse_wb = 0;
-    hps_pads_stale = true;
+    hps_init();
 }
 
-/* A read of PS2_KEY: a key in set 2, with PS2_E0, down or up. */
+/* A key in set 2, with PS2_E0, down or up, as hps_io queues it. */
 static void key(uint16_t code, bool down)
 {
-    hps_key_event(PS2_KEY_VALID | (down ? PS2_KEY_DOWN : 0) | code);
+    ps2_queue[ps2_head++ % 16] = PS2_KEY_VALID | (down ? PS2_KEY_DOWN : 0) | code;
+    hps_task();
 }
 
 static void tap(uint16_t code)
@@ -105,6 +138,31 @@ static void tap(uint16_t code)
 static size_t typed(char *buf, size_t max)
 {
     return typed_read(buf, max);
+}
+
+/* The mouse's sums as hps_io keeps them. */
+static void hps_mouse(uint32_t xy, uint32_t wb)
+{
+    mmio_test_set(a_mouse_xy, xy);
+    mmio_test_set(a_mouse_wb, wb);
+    hps_task();
+}
+
+static bool mouse_mounted(void)
+{
+    for (int slot = 0; slot < HID_MAX_SLOTS; slot++)
+        if (hid_slot_claims(slot) & HID_CLAIM_MOUSE)
+            return true;
+    return false;
+}
+
+/* The joysticks' registers, JOY_BUTTONS, JOY_STICKS and JOY_TRIG each. */
+static void hps_pads_tell(const uint32_t regs[JOY_PLAYERS][3])
+{
+    for (int n = 0; n < JOY_PLAYERS; n++)
+        for (int r = 0; r < 3; r++)
+            mmio_test_set(a_joy[n][r], regs[n][r]);
+    hps_task();
 }
 
 UTEST(hps, a_key_goes_down_and_up_in_the_bitmap)
@@ -202,27 +260,132 @@ UTEST(hps, pause_comes_up_by_itself)
 
     key(0x02, true);
     key(PS2_E0 | 0x12, true);
-    for (size_t i = 0; i < sizeof hps_keys; i++)
-        ASSERT_EQ(hps_keys[i], 0);
     ASSERT_EQ(xram[AT_KEYBOARD] & 1, 1);
 }
 
-/* Main sends no repeats: a held key repeats by core/hid's clock, until it
- * goes up. */
+/* Main sends no repeats: a held key repeats by core/hid's clock, after
+ * half a second and then every 30 ms, until it goes up or another key
+ * goes down, Shift included. A key with a sequence repeats it whole.
+ * keymap.c's rules, here because this harness has the clock test_keymap's
+ * machine has not got. */
 UTEST(hps, a_held_key_repeats_until_it_goes_up)
 {
     start("US");
     char buf[8];
-    key(0x1C, true);
+    key(0x1C, true); /* a */
     ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
-    hid_host_ns += 500 * 1000000ull;
+    hid_host_ns += 499 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    hid_host_ns += 1000000ull;
     keymap_task();
     keymap_task();
     ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
     ASSERT_EQ(buf[0], 'a');
-    key(0x1C, false);
+    hid_host_ns += 30 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+
+    key(0x12, true); /* left Shift */
+    typed(buf, sizeof buf);
     hid_host_ns += 1000 * 1000000ull;
     keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    key(0x12, false);
+    key(0x1C, false);
+
+    key(PS2_E0 | 0x75, true); /* up */
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    hid_host_ns += 500 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    ASSERT_EQ(memcmp(buf, "\x1B[A", 3), 0);
+    key(PS2_E0 | 0x75, false);
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+}
+
+/* DECARM off: the first press is typed and nothing follows it, and
+ * turning it back on does not start a key already held. Turned off while
+ * a key repeats, the repeat ends. */
+UTEST(hps, nothing_repeats_with_autorepeat_off)
+{
+    start("US");
+    char buf[8];
+    vterm.autorepeat = false;
+    key(0x1C, true);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    vterm.autorepeat = true;
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    key(0x1C, false);
+
+    key(PS2_E0 | 0x75, true);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    hid_host_ns += 500 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)3);
+    vterm.autorepeat = false;
+    hid_host_ns += 30 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    vterm.autorepeat = true;
+    key(PS2_E0 | 0x75, false);
+}
+
+/* A lock key, GUI-Space and Ctrl-Alt-Delete each act once however long
+ * they are held, and Ctrl-Alt-Delete takes the keypad's Delete too,
+ * wherever NumLock is. */
+UTEST(hps, lock_keys_and_chords_act_once)
+{
+    start("US DE");
+    hid_host_chords = 0;
+    char buf[8];
+    key(0x58, true); /* CapsLock */
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(xram[AT_KEYBOARD] & 4, 4);
+    key(0x58, false);
+    tap(0x1C);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], 'A');
+
+    /* GUI-Space goes to the next layout of the list, where the key in
+     * US's Y place, 0x35, types z. */
+    key(PS2_E0 | 0x1F, true);
+    key(0x29, true);
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
+    key(0x29, false);
+    key(PS2_E0 | 0x1F, false);
+    tap(0x35);
+    ASSERT_EQ(typed(buf, sizeof buf), (size_t)1);
+    ASSERT_EQ(buf[0], 'Z');
+
+    key(0x14, true); /* left Ctrl */
+    key(0x11, true); /* left Alt */
+    key(PS2_E0 | 0x71, true); /* Delete */
+    hid_host_ns += 1000 * 1000000ull;
+    keymap_task();
+    ASSERT_EQ(hid_host_chords, 1);
+    key(PS2_E0 | 0x71, false);
+    tap(0x71); /* the keypad's Delete, NumLock on */
+    ASSERT_EQ(hid_host_chords, 2);
+    key(0x11, false);
+    key(0x14, false);
+    tap(0x77); /* NumLock */
+    key(0x14, true);
+    key(0x11, true);
+    tap(0x71);
+    ASSERT_EQ(hid_host_chords, 3);
+    key(0x11, false);
+    key(0x14, false);
     ASSERT_EQ(typed(buf, sizeof buf), (size_t)0);
 }
 
@@ -234,11 +397,11 @@ UTEST(hps, the_mouse_moves_and_clicks)
     start("US");
     uint8_t x0 = xram[AT_MOUSE + 1], y0 = xram[AT_MOUSE + 2];
     hps_mouse(0, 0);
-    ASSERT_EQ(hps_mouse_slot, -1);
+    ASSERT_FALSE(mouse_mounted());
 
     /* Right 0x40 and up 0x20, PS/2's Y. */
     hps_mouse(0x00200040u, 0);
-    ASSERT_NE(hps_mouse_slot, -1);
+    ASSERT_TRUE(mouse_mounted());
     ASSERT_EQ(xram[AT_MOUSE + 1], (uint8_t)(x0 + 0x20));
     ASSERT_EQ(xram[AT_MOUSE + 2], (uint8_t)(y0 - 0x10));
     ASSERT_EQ(xram[AT_MOUSE + 0], 0);
@@ -266,7 +429,7 @@ UTEST(hps, the_mouse_moves_and_clicks)
 
 static void pads(uint32_t joy, uint32_t sticks, uint32_t trig)
 {
-    uint32_t regs[JOY_PLAYERS][HPS_PAD_REGS] = {{0}};
+    uint32_t regs[JOY_PLAYERS][3] = {{0}};
     regs[0][0] = joy;
     regs[0][1] = sticks;
     regs[0][2] = trig;
@@ -363,7 +526,7 @@ UTEST(hps, a_joystick_reaches_the_gamepad_record)
 UTEST(hps, four_joysticks_are_four_players)
 {
     start("US");
-    uint32_t regs[JOY_PLAYERS][HPS_PAD_REGS] = {{0}};
+    uint32_t regs[JOY_PLAYERS][3] = {{0}};
     for (int player = 0; player < 4; player++)
         regs[player][0] = 1u << (4 + player);
     hps_pads_tell(regs);
@@ -390,6 +553,44 @@ UTEST(hps, mapping_the_block_tells_the_players_again)
     pads(1u << 11, 0x0000007Fu, 0);
     ASSERT_EQ(gamepad_rec(0)[GAMEPAD_BUTTON1], 1u << 3);
     ASSERT_EQ((int8_t)gamepad_rec(0)[GAMEPAD_LX], 127);
+}
+
+/* F1 to F4 are the program's, with Alt held or not; with either Win key
+ * held, an F key going down is taken for a savestate hotkey, a load of its
+ * slot, or a save with Alt as well, and never reaches the program, though
+ * Win and Alt do. catches: an F key taken as a hotkey without Win. */
+UTEST(hps, f1_is_the_programs_unless_win_is_held)
+{
+    start("US");
+    key(0x05, true); /* F1 */
+    ASSERT_TRUE(key_down(HID_KEY_F1));
+    key(0x05, false);
+    key(0x11, true); /* left Alt */
+    key(0x05, true);
+    ASSERT_TRUE(key_down(HID_KEY_F1));
+    ASSERT_TRUE(key_down(HID_KEY_ALT_LEFT));
+    key(0x05, false);
+    key(0x11, false);
+    ASSERT_EQ(ss_keys, 0);
+
+    key(PS2_E0 | 0x1F, true); /* left Win */
+    ASSERT_TRUE(key_down(0xE3)); /* left GUI */
+    key(0x05, true);
+    ASSERT_EQ(ss_keys, 1);
+    ASSERT_EQ(ss_key_slot, 0u);
+    ASSERT_FALSE(ss_key_save);
+    ASSERT_FALSE(key_down(HID_KEY_F1));
+    key(0x11, true);
+    key(0x04, true); /* F3 */
+    ASSERT_EQ(ss_keys, 2);
+    ASSERT_EQ(ss_key_slot, 2u);
+    ASSERT_TRUE(ss_key_save);
+    ASSERT_FALSE(key_down(HID_KEY_F3));
+    key(PS2_E0 | 0x1F, false);
+    key(0x05, false);
+    key(0x04, false);
+    key(0x11, false);
+    ASSERT_EQ(xram[AT_KEYBOARD] & 1, 1);
 }
 
 UTEST_MAIN();

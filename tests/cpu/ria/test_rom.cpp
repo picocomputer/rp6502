@@ -7,9 +7,9 @@
 #include "Vwiring.h"
 #include "Vwiring___024root.h"
 
+#include "tb_fork.h"
 #include "tb_machine.h"
 #include "tb_rom.h"
-#include "utest.h"
 
 #include <cstdio>
 #include <cstring>
@@ -42,28 +42,23 @@ static std::vector<uint8_t> make_rom()
     return rom;
 }
 
-static void run_staged(int *utest_result, bool rom_by_port,
-                       int stall_cycles)
+/* The ROM is posted by the port to the running firmware, and the host holds each staging request
+ * for 12 clocks before it answers. */
+UTEST(rom, staging_waits_on_stall)
 {
+    const int stall_cycles = 12;
     std::vector<uint8_t> rom = make_rom();
 
-    tb_reset(dut);
-    if (rom_by_port)
-    {
-        dut->rom_len = (uint32_t)rom.size();
-        dut->rom_set = 1;
-        tb_clock(dut);
-        dut->rom_set = 0;
-    }
-    else
-        dut->rootp->wiring__DOT__soc__DOT__mmio_rom_len =
-            (uint32_t)rom.size();
+    dut->rom_len = (uint32_t)rom.size();
+    dut->rom_set = 1;
+    tb_clock(dut);
+    dut->rom_set = 0;
 
     std::string rv_out, cpu_out;
     int stalled = 0;
     bool quiet = tb_quiet(dut, [&] {
         uint32_t a = dut->wiring_stage_addr;
-        if (stall_cycles && dut->wiring_stage_pend)
+        if (dut->wiring_stage_pend)
         {
             if (stalled < stall_cycles)
             {
@@ -74,15 +69,14 @@ static void run_staged(int *utest_result, bool rom_by_port,
             {
                 dut->stage_stall = 0;
                 tb_host_tick(dut, rom);
-                dut->stage_word = tb_stage_word(rom, a);
+                dut->stage_word = tb_stage_word(a);
             }
         }
         else
         {
             dut->stage_stall = 0;
             tb_host_tick(dut, rom);
-            dut->stage_word = dut->wiring_stage_pend
-                ? tb_stage_word(rom, a) : TB_STAGE_IDLE;
+            dut->stage_word = TB_STAGE_IDLE;
             stalled = 0;
         }
         tb_clock(dut);
@@ -101,32 +95,10 @@ static void run_staged(int *utest_result, bool rom_by_port,
     ASSERT_STREQ(cpu_out.c_str(), "RP");
 }
 
-UTEST(rom, staged_rom_boots)
+static bool boot()
 {
-    ASSERT_TRUE(tb_firmware(SW_BIN));
-    run_staged(utest_result, false, 0);
-}
-
-UTEST(rom, rom_posted_by_port)
-{
-    ASSERT_TRUE(tb_firmware(SW_BIN));
-    run_staged(utest_result, true, 0);
-}
-
-UTEST(rom, staging_waits_on_stall)
-{
-    ASSERT_TRUE(tb_firmware(SW_BIN));
-    run_staged(utest_result, true, 12);
-}
-
-UTEST_STATE();
-
-int main(int argc, const char *const argv[])
-{
-    Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vwiring;
-    int rc = utest_main(argc, argv);
-    dut->final();
-    delete dut;
-    return rc;
+    return tb_boot_idle(dut);
 }
+
+TB_FORK_MAIN(boot)

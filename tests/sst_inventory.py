@@ -19,6 +19,7 @@ OUTPUT_DIR_PART strings, for example /emu_core.dir/, and its source is under
 SRCDIR. SST_UNITS, a comma-separated list of path parts, checks only the
 units whose source path holds one of them."""
 
+import concurrent.futures
 import json
 import os
 import re
@@ -144,15 +145,27 @@ def main():
     saving = {}  # each table that saves something, by name, and its unit
     driven = None  # the tables the driver list names, from sst.c
     with tempfile.TemporaryDirectory() as tmp:
+        todo = []
         for src, cmd, cwd in units(compdb, srcdir, parts):
             rel = os.path.relpath(src, srcdir).replace("\\", "/")
-            nm = nm_for(cmd[0])
             obj = os.path.join(tmp, re.sub(r"\W", "_", rel) + ".o")
+            todo.append((rel, cmd, cwd, obj))
+
+        def compile_unit(unit):
+            rel, cmd, cwd, obj = unit
             try:
                 build.run(*check_command(cmd, obj), cwd=cwd)
             except subprocess.CalledProcessError as e:
-                raise SystemExit("cannot build %s with SST_CHECK:\n%s"
-                                 % (rel, e.stderr))
+                return "cannot build %s with SST_CHECK:\n%s" % (rel, e.stderr)
+            return None
+
+        with concurrent.futures.ThreadPoolExecutor(
+                min(8, os.cpu_count() or 1)) as pool:
+            for err in pool.map(compile_unit, todo):
+                if err:
+                    raise SystemExit(err)
+        for rel, cmd, cwd, obj in todo:
+            nm = nm_for(cmd[0])
             state = symbols(nm, obj)
             if rel == "core/sys/sst.c":
                 driven = named(nm, obj)

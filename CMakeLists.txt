@@ -48,4 +48,7 @@ endif()
 
 pico_sdk_init()
 
+add_compile_options(${RP6502_MACRO_PREFIX_MAP}
+    -fmacro-prefix-map=${PICO_SDK_PATH}/=pico-sdk/)
+
 add_subdirectory(${RP6502_ROOT}/src/host/pico pico)

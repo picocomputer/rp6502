@@ -1,0 +1,50 @@
+# sta_gate.py in src/host/fpga/gen fails the build when a register
+# collection in the SDC files this core counts matches a number of
+# registers other than the one given here, so a rename that moves a
+# register into or out of a constraint cannot pass unseen. Those files
+# are the machine's, src/core/sys/wiring.sdc and sync.sdc, and the
+# Pocket's own pocket.sdc. Each line is the count and then the collection
+# as the SDC writes it. sta_names.tcl counts them in the synthesis
+# netlist, after quartus_map and before quartus_fit, so a count follows
+# the RTL and the Quartus version and is the same on every fit. The
+# fitted netlist's counts are not: physical synthesis copies and retimes
+# registers as each placement asks. An RTL change that should move a
+# count changes it here.
+#
+# These are the Pocket's counts with Quartus 17.0.2.
+#
+# wiring.sdc
+64 *xram:xram|xram_f_rdata[*] *xram:xram|xram_s_rdata[*]
+148 *cpu:*
+1 *phi2:phi2|phi2_pulse
+1 *wiring:machine|st_jam
+# sync.sdc: one first flop for each bit of every crossing.
+32 *|sync:*|stage[0][*]
+# pocket.sdc
+16 *pocket_sdram*dq_cap*
+14 *|pocket_fifo:*|*wr_gray[*] *|pocket_fifo:*|*rd_gray[*]
+481 *|pocket_word:*|hold[*]
+481 *|pocket_word:*|copy[*]
+32 *pocket_bridge*|slot_size[*]
+32 *pocket_bridge*|pocket_bridge_slot_len[*]
+16 *pocket_file*|pocket_file_id[*]
+32 *pocket_file*|pocket_file_slotoffset[*]
+32 *pocket_file*|pocket_file_bridgeaddr[*]
+32 *pocket_file*|pocket_file_length[*]
+3 *pocket_file*|r_op[*]
+24 *pocket_sst*|ask[*]
+24 *pocket_sst*|fetch_idx[*]
+32 *pocket_sst*|word[*]
+32 *pocket_sst*|hold[*]
+1 *pocket_sst*|save_err
+1 *pocket_sst*|save_bad
+1 *pocket_sst*|load_err
+2 *pocket_sst*|load_ok *pocket_sst*|load_bad
+3 *pocket_file*|err_q[*]
+3 *pocket_file*|r_err[*]
+1 *pocket_file*|tmo_q
+1 *pocket_file*|tmo_flag
+32 *pocket_file*|result_q[*]
+32 *pocket_file*|r_result[*]
+1 *pocket_file*|wrote_q
+1 *pocket_file*|wrote_flag

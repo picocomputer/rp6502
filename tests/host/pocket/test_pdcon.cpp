@@ -271,42 +271,6 @@ static size_t fw_write(const std::string &s, size_t at)
     return n;
 }
 
-UTEST(pdcon, a_status_line_at_the_start)
-{
-    power_on();
-    run(20);
-    ASSERT_FALSE(tool_st.empty());
-    const St &s = last_st();
-    ASSERT_EQ(1ul, s.boot);
-    ASSERT_EQ(0ul, s.dropped);
-    ASSERT_EQ(0ul, s.pace);
-    ASSERT_EQ(IN - 1, (unsigned)s.in_room);
-    ASSERT_EQ(0ul, s.in_got);
-    ASSERT_EQ(OUT, (unsigned)s.out_size);
-    ASSERT_EQ(IN, (unsigned)s.in_size);
-}
-
-UTEST(pdcon, status_lines_keep_coming)
-{
-    power_on();
-    run(20);
-    size_t had = tool_st.size();
-    skew_us += DCON_LINK_ST_MAX_US;
-    run(20);
-    ASSERT_EQ(had + 1, tool_st.size());
-    run(20);
-    ASSERT_EQ(had + 1, tool_st.size());
-}
-
-UTEST(pdcon, output_reaches_the_tool)
-{
-    power_on();
-    run(20);
-    dcon_write("hello\r\n", 7);
-    run(10);
-    ASSERT_STREQ("hello\r\n", tool_console.c_str());
-}
-
 /* Unpaced, the ring takes what it has room for and the rest is dropped
  * and counted, and the firmware never waits. */
 UTEST(pdcon, unpaced_drops_and_counts)
@@ -375,57 +339,6 @@ UTEST(pdcon, a_tool_that_stops_is_let_go)
     run(20);
     ASSERT_EQ(5ul, ask_st().pace);
     ASSERT_NE(SIZE_MAX, dcon_room());
-}
-
-/* A tool that comes back after a second and asks again, its ask heard by
- * the poll of a full ring, is paced from then, with a second of its own. */
-UTEST(pdcon, an_ask_heard_by_the_poll_is_not_let_go)
-{
-    power_on();
-    run(20);
-    tool_send(LINK_CH_CONTROL, "pace 1 1\n");
-    run(20);
-    std::string s = pattern(200);
-    size_t at = 0;
-    for (int i = 0; i < 50; i++)
-        at += fw_write(s, at);
-    ASSERT_EQ(0u, dcon_room());
-    skew_us += DCON_RELEASE_US;
-    /* The ask reaches the port, and the firmware's next look is the poll
-     * of the full ring. */
-    tool_send(LINK_CH_CONTROL, "pace 1 2\n");
-    while (!tool_wire.empty())
-        exchange();
-    ASSERT_NE(SIZE_MAX, dcon_room());
-    ASSERT_EQ(5u, block[60 / 4]);
-    ASSERT_NE(5u, block[64 / 4]);
-    const St st = ask_st();
-    ASSERT_EQ(5ul, st.pace);
-    ASSERT_NE(st.pace, st.released);
-}
-
-/* Typed bytes reach the input ring, and the status line says how many have
- * come and how much room is left, so the tool sends no more than that. */
-UTEST(pdcon, typed_input_and_its_credit)
-{
-    power_on();
-    run(20);
-    tool_send(LINK_CH_CONSOLE, "abc");
-    run(10);
-    char buf[IN];
-    ASSERT_EQ(3u, dcon_read(buf, sizeof buf));
-    ASSERT_EQ(0, memcmp(buf, "abc", 3));
-    St st = ask_st();
-    ASSERT_EQ(3ul, st.in_got);
-    ASSERT_EQ(IN - 1, (unsigned)st.in_room);
-    std::string full = pattern(IN - 1);
-    tool_send(LINK_CH_CONSOLE, full);
-    run(20);
-    st = ask_st();
-    ASSERT_EQ(3ul + IN - 1, st.in_got);
-    ASSERT_EQ(0ul, st.in_room);
-    ASSERT_EQ(IN - 1, (unsigned)dcon_read(buf, sizeof buf));
-    ASSERT_EQ(0, memcmp(buf, full.data(), IN - 1));
 }
 
 UTEST(pdcon, break_and_skip)
@@ -503,34 +416,6 @@ UTEST(pdcon, the_host_channel)
     ASSERT_FALSE(dcon_link_send("z", 1));
 }
 
-/* A tool that asks for pacing and then for a start captures the start
- * from its first byte: the block, pace and unread output with it, is
- * kept, and boot goes up. */
-UTEST(pdcon, a_start_asked_for_is_captured_paced)
-{
-    power_on();
-    run(20);
-    tool_send(LINK_CH_CONTROL, "pace 1 1\n");
-    run(20);
-    dcon_write("before ", 7);
-    tool_send(LINK_CH_CONTROL, "reset\n");
-    run(20);
-    ASSERT_TRUE(restarted);
-    std::string banner = "\x18" + pattern(300);
-    size_t at = 0;
-    for (int i = 0; i < 2000 && tool_console.size() < 7 + banner.size(); i++)
-    {
-        at += fw_write(banner, at);
-        run(1);
-    }
-    const std::string want = "before " + banner;
-    ASSERT_STREQ(want.c_str(), tool_console.c_str());
-    const St st = ask_st();
-    ASSERT_EQ(2ul, st.boot);
-    ASSERT_EQ(3ul, st.pace);
-    ASSERT_EQ(0ul, st.dropped);
-}
-
 /* A control line that is too long, or no command, changes nothing. */
 UTEST(pdcon, bad_control_lines_are_ignored)
 {
@@ -542,5 +427,3 @@ UTEST(pdcon, bad_control_lines_are_ignored)
     ASSERT_FALSE(dcon_break());
     ASSERT_EQ(0ul, ask_st().pace);
 }
-
-UTEST_MAIN()

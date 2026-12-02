@@ -7,22 +7,19 @@
 #ifndef _TESTS_FPGA_TB_STAGE_H_
 #define _TESTS_FPGA_TB_STAGE_H_
 
+/* The staging store as the Pocket lays it out, from the map the
+ * firmware and the hardware are generated from: the soft CPU's memory,
+ * fpga_mem.h's MEM_MAX bytes at POCKET_MEM_BRIDGE, its ROM block first,
+ * where the host loads the firmware, and the ROM slot at
+ * POCKET_ROM_BRIDGE (pocket_version.h). */
+#include "fpga_mem.h"
+#include "pocket_version.h"
+
 #include <cstdint>
 #include <cstdio>
-#include <map>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
-
-/* stage_map_gate.py checks these against the firmware's mmio.h and
- * bridge.h and the Pocket core's data.json. */
-#define TB_STAGE_ROM_BASE 0x00200000u
-/* The soft CPU's memory. Its ROM block is first, where the host loads
- * the firmware, and its RAM block follows. */
-#define TB_STAGE_MEM_BASE 0x00000000u
-#define TB_STAGE_MEM_SIZE 0x00080000u
-#define TB_STAGE_MEM_ROM_SIZE 0x00060000u
-#define TB_STAGE_MEM_RAM_SIZE 0x00010000u
-#define TB_STAGE_WIN_BASE 0x00080000u
-#define TB_STAGE_WIN_SIZE 0x00008000u
 
 static const std::vector<uint8_t> &tb_stage_load(const char *path,
                                                  std::vector<uint8_t> &v)
@@ -60,7 +57,7 @@ static std::vector<uint8_t> tb_stage_firmware(const char *path)
 {
     std::vector<uint8_t> v;
     tb_stage_load(path, v);
-    if (v.size() > TB_STAGE_MEM_ROM_SIZE)
+    if (v.size() > MEM_ROM_MAX)
         v.clear();
     return v;
 }
@@ -70,36 +67,78 @@ template <typename Mem>
 static bool tb_stage_poke_firmware(Mem &mem, const char *path)
 {
     std::vector<uint8_t> v = tb_stage_firmware(path);
-    tb_stage_poke(mem, TB_STAGE_MEM_BASE, v);
+    tb_stage_poke(mem, POCKET_MEM_BRIDGE, v);
     return !v.empty();
 }
 
-static std::map<uint32_t, uint8_t> &tb_stage_store()
+/* The store, the Pocket's whole SDRAM, flat. An address past it wraps,
+ * as pocket_stage drops the bits above the SDRAM's. It is allocated
+ * zeroed at its first use after each clear, so the pages nothing touches
+ * cost nothing. */
+#define TB_STAGE_MASK (POCKET_SDRAM_BYTES - 1u)
+
+struct tb_stage_t
 {
-    static std::map<uint32_t, uint8_t> m;
-    return m;
+    uint8_t *mem;
+    const uint8_t *rom;
+    size_t rom_size;
+};
+
+static tb_stage_t &tb_stage_state()
+{
+    static tb_stage_t st;
+    return st;
+}
+
+static uint8_t *tb_stage_mem()
+{
+    tb_stage_t &st = tb_stage_state();
+    if (!st.mem)
+        st.mem = (uint8_t *)calloc(POCKET_SDRAM_BYTES, 1);
+    return st.mem;
+}
+
+/* Empties the store, the ROM slot too. */
+static void tb_stage_clear()
+{
+    tb_stage_t &st = tb_stage_state();
+    free(st.mem);
+    st = tb_stage_t{};
+}
+
+/* rom in the ROM slot of an otherwise empty store, as the host loads one.
+ * The store is left alone while rom is the one already there. */
+static void tb_stage_bind(const std::vector<uint8_t> &rom)
+{
+    tb_stage_t &st = tb_stage_state();
+    if (st.mem && rom.data() == st.rom && rom.size() == st.rom_size)
+        return;
+    tb_stage_clear();
+    size_t n = rom.size() < POCKET_ROM_MAX ? rom.size() : POCKET_ROM_MAX;
+    if (n)
+        memcpy(tb_stage_mem() + POCKET_ROM_BRIDGE, rom.data(), n);
+    st.rom = rom.data();
+    st.rom_size = rom.size();
 }
 
 static void tb_stage_write(uint32_t addr, uint8_t b)
 {
-    tb_stage_store()[addr] = b;
+    tb_stage_mem()[addr & TB_STAGE_MASK] = b;
 }
 
-static void tb_stage_clear()
+static uint8_t tb_stage(uint32_t addr)
 {
-    tb_stage_store().clear();
+    return tb_stage_mem()[addr & TB_STAGE_MASK];
 }
-
-static uint8_t tb_stage(const std::vector<uint8_t> &rom, uint32_t addr);
 
 /* The machine takes the staging store a word at a time, the lowest
  * address in the low byte. */
-static uint32_t tb_stage_word(const std::vector<uint8_t> &rom, uint32_t addr)
+static uint32_t tb_stage_word(uint32_t addr)
 {
     addr &= ~3u;
     uint32_t w = 0;
     for (uint32_t i = 0; i < 4; i++)
-        w |= (uint32_t)tb_stage(rom, addr + i) << (8 * i);
+        w |= (uint32_t)tb_stage(addr + i) << (8 * i);
     return w;
 }
 
@@ -117,29 +156,16 @@ static void tb_stage_write_word(uint32_t addr, uint32_t data, uint32_t strb)
  * must not use. */
 #define TB_STAGE_IDLE 0xDEADBEEFu
 
-static uint8_t tb_stage(const std::vector<uint8_t> &rom, uint32_t addr)
-{
-    std::map<uint32_t, uint8_t> &m = tb_stage_store();
-    std::map<uint32_t, uint8_t>::const_iterator it = m.find(addr);
-    if (it != m.end())
-        return it->second;
-    if (addr >= TB_STAGE_ROM_BASE
-        && addr - TB_STAGE_ROM_BASE < rom.size())
-        return rom[addr - TB_STAGE_ROM_BASE];
-    return 0;
-}
-
 /* Called before every clock. It takes the machine's write, if one is
  * pending, and shows the word a pending read wants. */
-template <typename Dut>
-static void tb_stage_tick(Dut *dut, const std::vector<uint8_t> &rom)
+template <typename Dut> static void tb_stage_tick(Dut *dut)
 {
     uint32_t at = dut->wiring_stage_addr;
     if (dut->wiring_stage_pend && dut->wiring_stage_we)
         tb_stage_write_word(at, dut->wiring_stage_wdata,
                             dut->wiring_stage_wstrb);
-    dut->stage_word = dut->wiring_stage_pend ? tb_stage_word(rom, at)
-                                             : TB_STAGE_IDLE;
+    dut->stage_word =
+        dut->wiring_stage_pend ? tb_stage_word(at) : TB_STAGE_IDLE;
 }
 
 #endif /* _TESTS_FPGA_TB_STAGE_H_ */

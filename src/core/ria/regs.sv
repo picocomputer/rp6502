@@ -15,6 +15,13 @@
  * every access — so that a combinational 6502 read of either cell returns
  * the byte the emulator's read returns.
  *
+ * The 6502 reads every cell through four-clock paths (wiring.sdc), so
+ * nothing it reads may change on a clock that is not calm, one with no
+ * capture on the three edges after it. Its own accesses land on its
+ * enable, the soft CPU's wait in wiring.sv for a calm clock, and the
+ * hardware's events here, vsync and the RW engine's refills, wait in a
+ * latch for one, at most three clocks.
+ *
  * A write to $FFEF arms the BRA -2 block at $FFF1 in the same cycle the
  * op lands, so the 6502 can JSR into the trampoline immediately. Two ops
  * are done there and then, as the other machines do them inside the
@@ -36,9 +43,8 @@ module regs (
     output logic [7:0] regs_tx_data,
     output logic regs_tx_valid,
 
-    input logic rx_valid,
-    input logic [7:0] rx_data,
-    output logic regs_rx_taken,
+    /* No 6502 capture on the three edges after the coming one. */
+    input logic calm,
 
     input logic vsync_pulse,
     output logic regs_irq,
@@ -96,6 +102,9 @@ module regs (
     logic [7:0] irq_enabled /*verilator public_flat_rd*/;
     logic [7:0] pend_next;
     logic sig_set, sig_take;
+    /* A vsync that comes on a clock that is not calm waits for one. */
+    logic vsync_due, vsync_now;
+    always_comb vsync_now = (vsync_pulse || vsync_due) && calm;
     always_comb begin
         sig_set = b_we && b_word == 8'd27;
         sig_take = b_re && b_word == 8'd27;
@@ -106,7 +115,7 @@ module regs (
             pend_next = pend_next & ~data_i;
         if (sig_take)
             pend_next = pend_next & ~8'h40;
-        if (vsync_pulse)
+        if (vsync_now)
             pend_next = pend_next | 8'h80;
         if (sig_set)
             pend_next = pend_next | 8'h40;
@@ -121,7 +130,9 @@ module regs (
     logic [7:0] txf[16];
     /* txf_wr and txf_rd only count up, a byte's slot is its pointer's low
      * four bits, and txf_len is the count. */
-    logic [4:0] txf_wr, txf_rd, txf_len;
+    logic [4:0] txf_wr /*verilator public_flat_rd*/;
+    logic [4:0] txf_rd /*verilator public_flat_rd*/;
+    logic [4:0] txf_len;
     always_comb txf_len = txf_wr - txf_rd;
     logic txf_pop;
     logic push_now;
@@ -147,6 +158,9 @@ module regs (
     logic xr_fill_pend0, xr_fill_pend1;
     logic xr_bg_alt;
     logic xr_cap0, xr_cap1;
+    /* A refill waiting for a calm clock. */
+    logic rw0_due, rw1_due;
+    logic [7:0] rw0_byte, rw1_byte;
 
     logic xr_bg_go, xr_issue_f0, xr_issue_f1;
     always_comb begin
@@ -192,20 +206,14 @@ module regs (
     logic xs_fill;  // a pop's mirror refill lands one clock later
     logic [9:0] xs_fill_at;
 
-    logic os_rx_valid /*verilator public_flat_rd*/;
-    logic [7:0] os_rx_data;
+    logic os_rx_valid /*verilator public_flat_rw*/;
+    logic [7:0] os_rx_data /*verilator public_flat_rw*/;
     logic rx_req /*verilator public_flat_rd*/;
-    logic eff_rx_valid;
-    logic [7:0] eff_rx_data;
-    always_comb begin
-        eff_rx_valid = rx_valid || os_rx_valid;
-        eff_rx_data = rx_valid ? rx_data : os_rx_data;
-    end
 
     logic pull;
     always_comb begin
         pull = 1'b0;
-        if (cs && !we && eff_rx_valid) begin
+        if (cs && !we && os_rx_valid) begin
             if (rs == 5'h00 && (regs[0] & RX_READY) == 8'h00)
                 pull = 1'b1;
             if (rs == 5'h02)
@@ -376,8 +384,12 @@ module regs (
             regs[i] = 8'h00;
         regs_tx_data = 8'h00;
         regs_tx_valid = 1'b0;
-        regs_rx_taken = 1'b0;
         regs_api_pending = 1'b0;
+        vsync_due = 1'b0;
+        rw0_due = 1'b0;
+        rw1_due = 1'b0;
+        rw0_byte = 8'h00;
+        rw1_byte = 8'h00;
         irq_pending = 8'h00;
         irq_enabled = 8'h00;
     end
@@ -386,7 +398,6 @@ module regs (
     always_ff @(posedge clk) begin
         if (en) begin
             regs_tx_valid <= 1'b0;
-            regs_rx_taken <= pull;
             if (api_ack)
                 regs_api_pending <= 1'b0;
             if (cs) begin
@@ -442,7 +453,7 @@ module regs (
                         5'h00: begin
                             if (pull) begin
                                 regs[0] <= regs[0] | RX_READY;
-                                regs[2] <= eff_rx_data;
+                                regs[2] <= os_rx_data;
                             end
                         end
                         5'h04: begin
@@ -458,7 +469,7 @@ module regs (
                         5'h0C: ;  /* pop: pointer and mirror move below */
                         5'h02: begin
                             if (pull) begin
-                                regs[2] <= eff_rx_data;
+                                regs[2] <= os_rx_data;
                                 regs[0] <= regs[0] | RX_READY;
                             end else begin
                                 regs[2] <= 8'h00;
@@ -471,7 +482,6 @@ module regs (
             end
         end else begin
             regs_tx_valid <= 1'b0;
-            regs_rx_taken <= 1'b0;
             if (api_ack)
                 regs_api_pending <= 1'b0;
         end
@@ -481,38 +491,55 @@ module regs (
             regs[0] <= regs[0] & ~RX_READY;
             regs[2] <= 8'h00;
         end
-        /* The frame counter and the $FFF0 block land every
-         * clock: pending resolves through pend_next, its
-         * regs cell is only the mirror. */
-            if (vsync_pulse)
-                regs[5'h03] <= regs[5'h03] + 8'd1;
-            if (en && cs && we && rs == 5'h10)
-                irq_enabled <= data_i;
-            irq_pending <= pend_next;
-            regs[5'h10] <= pend_next;
-            /* Last, so a restore beats the resolution above rather than
-             * being overwritten by it on the same edge. */
-            if (b_we && b_word == 8'd17) begin
-                if (b_wstrb[0])
-                    irq_enabled <= b_wdata[7:0];
-                if (b_wstrb[1])
-                    irq_pending <= b_wdata[15:8];
-            end
-            if (sst_restore && b_we && b_word == 8'd18)
-                regs_api_pending <= b_wdata[2];
-        /* The RW stages reload one clock after their issue; a same-edge
-         * 6502 or OS write is repaired by the restage that follows it. */
-        if (xr_cap0)
-            regs[5'h04] <= xr_rdata;
-        if (xr_cap1)
-            regs[5'h08] <= xr_rdata;
+        /* The $FFF0 block's pending byte resolves through pend_next on
+         * every clock, and its regs cell is only the mirror; a vsync's
+         * share of it and the frame counter wait for a calm clock, and
+         * the soft CPU's writes arrive only on one (wiring.sv's
+         * soc_wait). */
+        vsync_due <= (vsync_pulse || vsync_due) && !calm;
+        if (vsync_now)
+            regs[5'h03] <= regs[5'h03] + 8'd1;
+        if (en && cs && we && rs == 5'h10)
+            irq_enabled <= data_i;
+        irq_pending <= pend_next;
+        regs[5'h10] <= pend_next;
+        /* Last, so a restore beats the resolution above rather than
+         * being overwritten by it on the same edge. */
+        if (b_we && b_word == 8'd17) begin
+            if (b_wstrb[0])
+                irq_enabled <= b_wdata[7:0];
+            if (b_wstrb[1])
+                irq_pending <= b_wdata[15:8];
+        end
+        if (sst_restore && b_we && b_word == 8'd18)
+            regs_api_pending <= b_wdata[2];
+        /* The RW stages reload one clock after their issue, on a calm
+         * clock, or else on the next, the newest byte winning; a same-edge
+         * 6502 or OS write is repaired by the restage that follows it. A
+         * restage after a 6502 read comes two clocks after its enable,
+         * which is always calm, so a read of the same register on the
+         * next cycle has it. */
+        if (xr_cap0 || rw0_due) begin
+            rw0_due <= !calm;
+            rw0_byte <= xr_cap0 ? xr_rdata : rw0_byte;
+            if (calm)
+                regs[5'h04] <= xr_cap0 ? xr_rdata : rw0_byte;
+        end
+        if (xr_cap1 || rw1_due) begin
+            rw1_due <= !calm;
+            rw1_byte <= xr_cap1 ? xr_rdata : rw1_byte;
+            if (calm)
+                regs[5'h08] <= xr_cap1 ? xr_rdata : rw1_byte;
+        end
         /* A pop's mirror refill arrives one clock after the pointer
-         * moved, always between 6502 cycles; an OS write still outranks
-         * it. */
+         * moved, always between 6502 cycles, and a restore's write of the
+         * pointer arrives on a clock whose next is calm too (wiring.sv's
+         * soc_wait); an OS write still outranks it. */
         if (xs_fill)
             regs[5'h0C] <= xs_fill_byte;
-        /* Plain shared memory at the system clock: it lands regardless of
-         * the 6502's enable, and a same-cell collision goes to the OS. */
+        /* Plain shared memory at the system clock: the soft CPU's write
+         * arrives only on a calm clock (wiring.sv's soc_wait), not on the
+         * 6502's enable, and a same-cell collision goes to the OS. */
         if (b_we && b_word < 8'd8) begin
             if (b_wstrb[0])
                 regs[{b_word[2:0], 2'd0}] <= b_wdata[7:0];
@@ -638,7 +665,7 @@ module regs (
             os_rx_valid <= 1'b1;
             os_rx_data <= b_wdata[7:0];
             rx_req <= 1'b0;
-        end else if (rx_reclaim || (en && pull && !rx_valid)) begin
+        end else if (rx_reclaim || (en && pull)) begin
             os_rx_valid <= 1'b0;
         end
     end
