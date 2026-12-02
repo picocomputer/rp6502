@@ -164,6 +164,11 @@ typedef struct
                       : MODE0_CODE_DEFAULT | ((unsigned)(entry) - VTERM_PALETTE)) |    \
                  ((faint) ? MODE0_CODE_FAINT : 0u))                                     \
                 << MODE0_ENTRY_SHIFT))
+/* Word i of a fabric's copy of the palette. */
+static inline uint32_t mode0_palette_word(const uint16_t *palette, unsigned i)
+{
+    return palette[2 * i] | (uint32_t)palette[2 * i + 1] << 16;
+}
 #ifdef RP6502_VGA_FABRIC
 extern volatile uint32_t mode0_palette[VTERM_PALETTE / 2];
 #else

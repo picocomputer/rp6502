@@ -26,5 +26,21 @@ endif()
 
 rp6502_add_machine_test(blink FIRMWARE MACHINE pocket
     SOURCES test_blink.cpp
-    INCLUDES ${RP6502_TESTS_DIR}/cpu/vga
+    DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+    DEPENDS rp6502_test_corpus
     TIMEOUT 900)
+
+# tb_vga: vga.sv on the beam with XRAM, each corpus fixture's frame diffed
+# line by line against the C renderer's in the same process (the
+# emulator's machine, mut_emu), with no 6502, firmware or boot: the
+# renderer's home on the fabric, which the machine's own cases (cpu/vga's
+# modes) leave to it.
+rp6502_add_module_test(vga MACHINE mister
+    TOP tb_vga
+    RTL ${RP6502_BENCH}/machine.vlt ${RP6502_RTL_VGA}
+        ${RP6502_SRC}/core/sys/xram.sv ${CMAKE_CURRENT_LIST_DIR}/tb_vga.sv
+    SOURCES test_vga.cpp vga_fixture.c
+    LIBS mut_emu
+    DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
+    DEPENDS rp6502_gen_assets rp6502_test_corpus
+    TIMEOUT 360)

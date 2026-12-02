@@ -8,6 +8,7 @@
 #define _TESTS_BENCH_TB_MACHINE_H_
 
 #include "tb_ram.h"
+#include "core/vga/pixel_format.h"
 #include "tb_trace.h"
 
 #include <cstdint>
@@ -58,17 +59,6 @@ template <typename Dut> static void tb_reset(Dut *dut)
     for (int i = 0; i < 4; i++)
         tb_clock(dut);
     dut->rst_n = 1;
-}
-
-static uint32_t tb_rgba8(uint16_t px)
-{
-    uint32_t r5 = px & 0x1F;
-    uint32_t g5 = (px >> 6) & 0x1F;
-    uint32_t b5 = (px >> 11) & 0x1F;
-    uint32_t r = (r5 << 3) | (r5 >> 2);
-    uint32_t g = (g5 << 3) | (g5 >> 2);
-    uint32_t b = (b5 << 3) | (b5 >> 2);
-    return r | (g << 8) | (b << 16) | 0xFF000000u;
 }
 
 #ifdef SW_BIN
@@ -143,7 +133,7 @@ static void tb_capture(Dut *dut, const std::vector<uint8_t> &rom,
     {
         tb_platform_clock(dut, rom, nullptr);
         if (dut->wiring_vid_de)
-            fb[at++] = tb_rgba8(dut->wiring_vid_pixel);
+            fb[at++] = scanvideo_rgba8(dut->wiring_vid_pixel);
     }
 }
 #endif /* SW_BIN */

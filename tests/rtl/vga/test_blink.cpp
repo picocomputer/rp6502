@@ -13,7 +13,6 @@
 #include "Vwiring.h"
 #include "Vwiring___024root.h"
 
-#include "session_prog.h"
 #include "tb_machine.h"
 #include "tb_rom.h"
 #include "utest.h"
@@ -59,7 +58,7 @@ static void capture_row25(const std::vector<uint8_t> &rom, int blink,
         if (dut->wiring_vid_de)
         {
             if (at >= 400 * 640)
-                fb[at - 400 * 640] = tb_rgba8(dut->wiring_vid_pixel);
+                fb[at - 400 * 640] = scanvideo_rgba8(dut->wiring_vid_pixel);
             at++;
         }
     }
@@ -68,7 +67,7 @@ static void capture_row25(const std::vector<uint8_t> &rom, int blink,
 UTEST(blink, off_phase_blanks_the_glyph)
 {
     std::vector<uint8_t> rom;
-    ASSERT_TRUE(session_rom(rom));
+    ASSERT_TRUE(tb_rom_read(ROMS_DIR "/mode0_session.rp6502", rom));
     ASSERT_TRUE(tb_boot(dut, rom));
 
     /* A cell is a word of the cell memory: its glyph, and above it its

@@ -74,9 +74,11 @@ if(NOT TARGET rp6502_test_corpus)
     add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/roms.stamp
         COMMAND ${RP6502_PYTHON}
             ${RP6502_CORPUS_GEN} --out ${RP6502_TEST_CORPUS}
+            --table ${RP6502_TESTS_DIR}/cpu/vga/fixtures.txt
             --emit-manifest ${RP6502_TEST_CORPUS}/manifest.txt
         COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/roms.stamp
-        DEPENDS ${RP6502_CORPUS_GEN} ${RP6502_PYTHON_LIBS}
+        DEPENDS ${RP6502_CORPUS_GEN} ${RP6502_TESTS_DIR}/cpu/vga/fixtures.txt
+            ${RP6502_PYTHON_LIBS}
         COMMENT "Generating the video-mode ROM corpus"
         VERBATIM)
     add_custom_target(rp6502_test_corpus DEPENDS ${CMAKE_BINARY_DIR}/roms.stamp)
@@ -172,31 +174,19 @@ foreach(_lib rp6502_bench rp6502_bench_host rp6502_bench_log rp6502_bench_shard)
     rp6502_log_definitions(${_lib} PRIVATE)
 endforeach()
 
-# The machine under test, tests/bench/mut.h, as this tree builds it: the
-# emulator's machine in the sokol tree, the core through a frontend in the
-# libretro tree. The rtl tree's, the verilated machine, is mut_rtl
-# (rp6502_add_machine_test's MUT).
-if(RP6502_TEST_TREE STREQUAL "sokol")
-    add_library(mut_emu STATIC ${RP6502_BENCH}/mut_emu.c)
+# The machine under test, tests/bench/mut.h, as the emulator's machine:
+# the sokol tree's suites, and tb_vga in the rtl tree, whose oracle is the
+# emulator's C renderer, built only where a test links it. The rtl tree's
+# verilated machine is mut_rtl (rp6502_add_machine_test's MUT).
+if(TARGET emu_core_test)
+    add_library(mut_emu STATIC EXCLUDE_FROM_ALL ${RP6502_BENCH}/mut_emu.c)
     target_include_directories(mut_emu PUBLIC ${RP6502_BENCH}
         PRIVATE ${RP6502_UTEST_DIR})
     target_link_libraries(mut_emu PUBLIC emu_core_test)
-elseif(RP6502_TEST_TREE STREQUAL "libretro")
-    add_library(mut_libretro STATIC ${RP6502_BENCH}/mut_libretro.c)
-    target_include_directories(mut_libretro PUBLIC ${RP6502_BENCH}
-        PRIVATE ${RP6502_UTEST_DIR} ${RP6502_SRC} ${RP6502_LIBRETRO_INCLUDE})
-    target_compile_definitions(mut_libretro PRIVATE
-        RETRO_SO="$<TARGET_FILE:rp6502_libretro>")
-    target_link_libraries(mut_libretro PUBLIC ${CMAKE_DL_LIBS})
-    add_dependencies(mut_libretro rp6502_libretro)
-endif()
-foreach(_lib mut_emu mut_libretro)
-    if(TARGET ${_lib})
-        if(COMMAND rp6502_msvc_dialect)
-            rp6502_msvc_dialect(${_lib})
-        endif()
+    if(COMMAND rp6502_msvc_dialect)
+        rp6502_msvc_dialect(mut_emu)
     endif()
-endforeach()
+endif()
 
 # What the bench is told about this tree: filetest_judge.h's FILETEST_JUDGE,
 # the command, as C strings, that judges what filetest.rp6502 printed.

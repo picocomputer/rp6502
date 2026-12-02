@@ -52,17 +52,6 @@ static vga_fill_cache_t vga_fill_cache[SCANVIDEO_PLANE_COUNT];
                             "on every line")
 SST_TABLE(vga, VGA_SST)
 
-static inline uint32_t rgb555_to_rgba8(uint16_t px)
-{
-    uint32_t r5 = SCANVIDEO_R5_FROM_PIXEL(px);
-    uint32_t g5 = SCANVIDEO_G5_FROM_PIXEL(px);
-    uint32_t b5 = SCANVIDEO_B5_FROM_PIXEL(px);
-    uint32_t r = (r5 << 3) | (r5 >> 2);
-    uint32_t g = (g5 << 3) | (g5 >> 2);
-    uint32_t b = (b5 << 3) | (b5 >> 2);
-    return r | (g << 8) | (b << 16) | 0xFF000000u;
-}
-
 bool vga_connected(void)
 {
     return true;
@@ -281,7 +270,7 @@ static void render_scanline(int y, uint32_t *fb)
         for (int i = 1; i < SCANVIDEO_PLANE_COUNT; i++)
             if (filled[i] && (plane[i][x] & SCANVIDEO_ALPHA_MASK))
                 px = plane[i][x];
-        dst[x] = rgb555_to_rgba8(px);
+        dst[x] = scanvideo_rgba8(px);
     }
 }
 

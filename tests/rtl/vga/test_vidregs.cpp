@@ -123,7 +123,7 @@ UTEST(vidregs, a_320_wide_terminal_takes_new_words_from_its_first_line)
         {
             ck();
             if (dut->wiring_vid_de)
-                fb[at++] = tb_rgba8(dut->wiring_vid_pixel);
+                fb[at++] = scanvideo_rgba8(dut->wiring_vid_pixel);
         }
     };
     frame(first);

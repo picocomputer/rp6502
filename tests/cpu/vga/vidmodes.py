@@ -12,8 +12,11 @@ from rp6502_asm import Asm
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--out", type=Path, required=True,
                 help="directory to write the corpus into")
+ap.add_argument("--table", type=Path, required=True,
+                help="fixtures.txt: one line per ROM, its name, the CRC of "
+                     "its frame and how the tests read it")
 ap.add_argument("--emit-manifest", type=Path,
-                help="one line per ROM: name width height")
+                help="one line per ROM: name width height, then the table's")
 ARGS = ap.parse_args()
 OUT = ARGS.out
 OUT.mkdir(parents=True, exist_ok=True)
@@ -505,36 +508,6 @@ mode2("mode2_hdbl_c4_1bpp", 2, MODE2_HDBL | mode2_size(4, 8), 30, 15, -1, 0,
 mode2("mode2_tileoob", 1, 0x002, 20, 10, 5, 5, False, False, True,
       tile_ptr=0xFF80)
 
-# Layers that do not wrap, placed wholly off the canvas, so each frame is the
-# blank canvas. Off the left means a column past the right of the layer, which
-# once left a negative run: mode 2 at 4 or 8 bpp looped forever, mode 3 at
-# 16 bpp copied 128 KB, and the others cleared as many pixels as the layer was
-# off the left, so -30000 ran far past the line. Off the right at an odd column once wrote two pixels
-# past the line at 4 bpp. The trimmed map is 28 wide, so -29 is off the left
-# only when the trim is counted.
-rom("blank320", 1, [], [])
-mode3("mode3_offleft_1bpp", 1, 0, 1, 32, 16, -30000, 50, False)
-mode3("mode3_offleft_16bpp", 1, 4, 16, 32, 16, -33, 50, False)
-mode3("mode3_offright_4bpp", 1, 2, 4, 32, 16, 321, 50, False)
-mode1("mode1_offleft", 1, 0, 4, 2, -30000, 50, False, False)
-mode2("mode2_offleft_4bpp", 1, 0x002, 4, 2, -40, 50, False, False, True)
-mode2("mode2_offleft_8bpp", 1, 0x003, 4, 2, -40, 50, False, False, True)
-mode2("mode2_offleft_trim", 1, 0x012, 4, 2, -29, 50, False, False, True)
-
-# Sizes that do not fit, each drawn as nothing. A height of 0 or a width that
-# overflows to 0 once divided in the wrap, which faulted on x86 and hung the
-# Pico. A width over 32767 pixels went negative and ran off the line, even
-# for a mode 2 tile set past the end of XRAM. A negative count of rows once
-# wrapped the fit check of mode 1 to 64 bytes and read megabytes past XRAM.
-mode1("mode1_size_zero_h", 1, 0, 4, 0, 0, 0, False, False, y_wrap=True)
-mode1("mode1_size_zero_w", 1, 0, 8192, 1, 0, 0, False, False, x_wrap=True)
-mode1("mode1_size_neg_w", 1, 0, 4096, 2, 0, 0, False, False)
-mode1("mode1_size_neg_h", 1, 4, 21848, -32764, 0, 0, False, False)
-mode2("mode2_size_zero_h", 1, 0x000, 4, 0, 0, 0, False, True, False)
-mode2("mode2_size_zero_w", 1, 0x000, 8192, 1, 0, 0, True, False, False)
-mode2("mode2_size_neg_w", 1, 0x000, 5000, 1, 0, 0, False, False, False,
-      tile_ptr=0xFFF0)
-mode3("mode3_size_zero_h", 1, 3, 8, 32, 0, 0, 0, False, y_wrap=True)
 composite("mode2_composite")
 bands("prog_bands")
 
@@ -685,16 +658,19 @@ mode5("sprite_overrun", 1, 27, 0,
       [(i * 3, 40, 0, 0) for i in range(100)], desc_ptr=0x0800)
 
 # One sprite alone on its row, and a long list with one sprite on the
-# row, for what the rest of the list costs.
+# row. The sprite on the row is the list's last, so a walk past the others
+# that costs too much leaves no time to draw it, and the picture shows it.
+# Mode 4's lists are long enough that a few clocks more a sprite passed over
+# would overrun the two lines a 320 wide row has.
 mode5("mode5_on32", 1, 17, 0, [(30, 40, 0, 0)])
 mode4a("mode4a_offrow", 1, 0, 4,
-       [((0x100, 0, 0, 0, 0x100, 0), 30, 40, 0)]
-       + [((0x100, 0, 0, 0, 0x100, 0), i * 3, -100, 0) for i in range(200)])
+       [((0x100, 0, 0, 0, 0x100, 0), i * 3, -100, 0) for i in range(500)]
+       + [((0x100, 0, 0, 0, 0x100, 0), 30, 40, 0)])
 mode5("mode5_offrow", 1, 9, 0,
-      [(30, 40, 0, 0)] + [(i * 3, -100, 0, 0) for i in range(200)],
+      [(i * 3, -100, 0, 0) for i in range(200)] + [(30, 40, 0, 0)],
       desc_ptr=0x0800)
 mode4("mode4_offrow", 1, 0, 4,
-      [(30, 40, 0, False)] + [(i * 3, -100, 0, False) for i in range(200)])
+      [(i * 3, -100, 0, False) for i in range(500)] + [(30, 40, 0, False)])
 
 # The same stack cut to sixty. A 64-pixel 8bpp sprite is 37 clocks once its
 # palette is cached, and these images cycle through all 128 words of it,
@@ -716,13 +692,13 @@ mode5c("mode5c_depths", 1, 0,
         (140, 100, 4, 0, 0), (230, 100, 6, 1, 0)],
        n_pals=2)
 
-for flag, opt in (("hflip", MODE5_HFLIP), ("vflip", MODE5_VFLIP),
-                  ("hdbl", MODE5_HDBL), ("vdbl", MODE5_VDBL),
-                  ("all4", MODE5_ALL4)):
-    mode5c_pair(f"mode5c_{flag}", 1, 0,
-                [(24, 16, 4), (16, 24, 8), (12, 8, 1)],
-                [(20, 20, 0, 0, opt), (80, 20, 1, None, opt),
-                 (140, 20, 2, 0, opt)])
+# Every flag together on each depth, and each flag alone.
+mode5c_pair("mode5c_all4", 1, 0,
+            [(24, 16, 4), (16, 24, 8), (12, 8, 1)],
+            [(20, 20, 0, 0, MODE5_ALL4), (80, 20, 1, None, MODE5_ALL4),
+             (140, 20, 2, 0, MODE5_ALL4),
+             (20, 100, 0, 0, MODE5_HFLIP), (60, 100, 1, None, MODE5_VFLIP),
+             (100, 100, 2, 0, MODE5_HDBL), (140, 100, 0, 0, MODE5_VDBL)])
 
 mode5c_pair("mode5c_clip", 1, 0, [(8, 8, 4), (12, 8, 1)], [
     (-5, 20, 0, 0, 0), (316, 20, 0, 0, 0),
@@ -812,7 +788,7 @@ def mode5c_full(name, desc_ptr):
 mode5c_full("mode5c_full", 0x0100)
 
 mode5c("mode5c_offrow", 1, 0, [(16, 16, 4)],
-       [(30, 40, 0, 0, 0)] + [(i * 3, -100, 0, 0, 0) for i in range(200)],
+       [(i * 3, -100, 0, 0, 0) for i in range(200)] + [(30, 40, 0, 0, 0)],
        desc_ptr=0x0800)
 mode5c("mode5c_stack", 1, 0, [(32, 16, 8)],
        [(i * 12, 40, 0, 0, MODE5_HDBL if i & 1 else MODE5_HFLIP)
@@ -858,6 +834,27 @@ p.rom.add_binary_data(bytes((i * 13 + 7) & 0xFF for i in range(200 * 150)),
 # canvas, and a suite captures the canvas the program ends on.
 note("mode0_return", 0)
 p.write(OUT / "mode0_return.rp6502")
+
+# A session on the console: lines that scroll the screen, a region scroll
+# inside DECSTBM margins, which permutes the rows, colors and attributes,
+# the line drawing set, a line erased part way, the alternate screen and
+# back, and a steady cursor shown.
+SESSION = ("\33[0m\33[2J\33[H\33[?25l"
+           + "".join(f"scroll line {i:02d}\r\n" for i in range(40))
+           + "\33[5;10r\33[10;1H\nregion a\nregion b\nregion c\n\33[r"
+           "\33[15;1H\33[1;33;44mbold yellow on blue\33[0m "
+           "\33[7mreverse\33[0m \33[4;58;5;196mulcolor\33[0m "
+           "\33[3mitalic\33[0m \33(0lqqk\33(B"
+           "\33[16;1Hpartial line\33[8G\33[K"
+           "\33[17;1H\33[31mred\33[32m green \33[1;34mbold blue\33[0m"
+           "\33[18;1H\33[7mreverse\33[0m \33[4munderline\33[0m plain"
+           "\33[?1049h\33[2J\33[HALT SCREEN\33[?1049l"
+           "\33[20;5H\33[2 q\33[?25h")
+p = Asm()
+say(p, SESSION)
+p.stp()
+note("mode0_session", 0)
+p.write(OUT / "mode0_session.rp6502")
 
 # Double-size lines and the reverse screen, with a steady cursor on them,
 # since a blinking one would make the frame depend on when it is captured.
@@ -1056,9 +1053,72 @@ mode3_pair("mode3_dbl_8bpp_wrap", 3, MODE3_HDBL | MODE3_VDBL | 3, 8, 50, 40,
            -37, -23, True, x_wrap=True, y_wrap=True)
 mode3_pair("mode3_dbl_16bpp", 2, MODE3_HDBL | MODE3_VDBL | 4, 16, 31, 16,
            -5, 50, False, x_wrap=True)
-# A width that fits an int16_t only undoubled draws nothing doubled.
-mode3("mode3_dbl_size_w", 1, MODE3_HDBL | 0, 1, 20000, 1, 0, 0, False,
-      x_wrap=True)
+
+
+def nothing_draws(name):
+    """Layers that draw nothing, each in a band of scanlines of one plane, and
+    one band between them that draws, so the picture is not blank.
+
+    Layers that do not wrap, placed wholly off the canvas: off the left means
+    a column past the right of the layer, which once left a negative run:
+    mode 2 at 4 or 8 bpp looped forever, mode 3 at 16 bpp copied 128 KB, and
+    the others cleared as many pixels as the layer was off the left, so
+    -30000 ran far past the line. Off the right at an odd column once wrote
+    two pixels past the line at 4 bpp. The trimmed map is 28 wide, so -29 is
+    off the left only when the trim is counted. A layer whose window ends
+    above its band leaves the band's lines below its bottom.
+
+    Sizes that do not fit: a height of 0 or a width that overflows to 0 once
+    divided in the wrap, which faulted on x86 and hung the Pico. A width over
+    32767 pixels went negative and ran off the line, even for a mode 2 tile
+    set past the end of XRAM. A negative count of rows once wrapped the fit
+    check of mode 1 to 64 bytes and read megabytes past XRAM. A width that
+    fits an int16_t only undoubled draws nothing doubled."""
+    data, tiles, nofont = 0x0800, 0x4000, 0xFFFF
+
+    def m1(xw, yw, x, y, w, h):
+        return bytearray((xw, yw)) + le16(x, y, w, h, data, 0xFFFF, nofont)
+
+    def m2(xw, yw, x, y, w, h, tile_ptr=tiles):
+        return bytearray((xw, yw)) + le16(x, y, w, h, data, 0xFFFF, tile_ptr)
+
+    def m3(xw, yw, x, y, w, h):
+        return bytearray((xw, yw)) + le16(x, y, w, h, data, 0xFFFF)
+
+    band = 12
+    layers = [
+        lambda y: (3, 0, m3(0, 0, -30000, y, 32, 16)),
+        lambda y: (3, 4, m3(0, 0, -33, y, 32, 16)),
+        lambda y: (3, 2, m3(0, 0, 321, y, 32, 16)),
+        lambda y: (1, 0, m1(0, 0, -30000, y, 4, 2)),
+        lambda y: (2, 0x002, m2(0, 0, -40, y, 4, 2)),
+        lambda y: (2, 0x003, m2(0, 0, -40, y, 4, 2)),
+        lambda y: (2, 0x012, m2(0, 0, -29, y, 4, 2)),
+        lambda y: (3, 0, m3(0, 0, 10, y - 40, 32, 16)),
+        lambda y: (3, 3, m3(0, 0, 10, y, 64, band)),  # draws
+        lambda y: (1, 0, m1(0, 1, 0, 0, 4, 0)),
+        lambda y: (1, 0, m1(1, 0, 0, 0, 8192, 1)),
+        lambda y: (1, 0, m1(0, 0, 0, 0, 4096, 2)),
+        lambda y: (1, 4, m1(0, 0, 0, 0, 21848, -32764)),
+        lambda y: (2, 0x000, m2(0, 1, 0, 0, 4, 0)),
+        lambda y: (2, 0x000, m2(1, 0, 0, 0, 8192, 1)),
+        lambda y: (2, 0x000, m2(0, 0, 0, 0, 5000, 1, tile_ptr=0xFFF0)),
+        lambda y: (3, 3, m3(0, 1, 0, 0, 32, 0)),
+        lambda y: (3, MODE3_HDBL | 0, m3(1, 0, 0, 0, 20000, 1)),
+    ]
+    progs, chunks = [], []
+    for i, layer in enumerate(layers):
+        mode, attr, cfg = layer(i * band)
+        at = 0x0100 + i * 0x20
+        progs.append((mode, attr, at, 0, i * band, (i + 1) * band))
+        chunks.append((at, cfg))
+    chunks += [(data, bytes((i * 13 + 7) & 0xFF for i in range(0x3800))),
+               (tiles, bytes((i * 7 + 3) & 0xFF for i in range(0x1000))),
+               (0xFFF0, bytes((i * 5 + 1) & 0xFF for i in range(0x10)))]
+    rom(name, 1, progs, chunks)
+
+
+nothing_draws("modes_nothing_draws")
 
 # Two 16bpp bitmaps on one line whose data pointers differ in byte parity. A
 # 16bpp bitmap at an odd byte is the only fill whose words start part way into
@@ -1193,6 +1253,19 @@ mode6("mode6_custom_past", 1, 3, 0xFFEC,
 mode6("mode6_system320", 1, 4)
 mode6("mode6_system640", 3, 9)
 
+# The table names every ROM written here and no other, so no fixture is
+# made that no test reads.
+TABLE = {}
+for line in ARGS.table.read_text().splitlines():
+    if line.strip() and not line.startswith("#"):
+        name, *rest = line.split()
+        TABLE[name] = " ".join(rest)
+made = {n for n, _, _ in MANIFEST}
+unread = sorted(made - set(TABLE))
+unmade = sorted(set(TABLE) - made)
+if unread or unmade:
+    raise SystemExit(f"vidmodes: {ARGS.table.name} lacks {unread}, "
+                     f"and names no ROM for {unmade}")
 if ARGS.emit_manifest:
-    build.write_text(
-        ARGS.emit_manifest, "".join(f"{n} {w} {h}\n" for n, w, h in sorted(MANIFEST)))
+    build.write_text(ARGS.emit_manifest, "".join(
+        f"{n} {w} {h} {TABLE[n]}\n" for n, w, h in sorted(MANIFEST)))
