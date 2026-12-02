@@ -152,6 +152,7 @@ function(rp6502_fpga_sw)
         --specs=picolibc.specs -DPICOLIBC_INTEGER_PRINTF_SCANF
         -ffunction-sections -fdata-sections -flto=auto
         -Werror=implicit-function-declaration
+        ${RP6502_MACRO_PREFIX_MAP}
         -I ${F_DIR}
         -I ${_out}
         -I ${RP6502_SRC}
