@@ -30,16 +30,14 @@ D101 723
 #          4  the Gray-coded pointers of the pocket_fifo queues in
 #             pocket_bridge and pocket_i2s, which the report lists as
 #             three or four depending on which of them the fitter copies
-#          1  pocket_bridge's upd_g_74, a Gray-coded count of slot
-#             updates
 #          1  pocket_file's r_op
 #          1  rx_byte in Analogue's io_bridge_peripheral
 #
-#       A Gray-coded pointer or count changes one bit per step, and
-#       pocket.sdc keeps its bits' nets within a period of each other, so
-#       a sample taken during a change reads the old value or the new one.
+#       A Gray-coded pointer changes one bit per step, and pocket.sdc
+#       keeps its bits' nets within a period of each other, so a sample
+#       taken during a change reads the old value or the new one.
 #       D101 gives the argument for r_op.
-D102 7
+D102 6
 #
 # D103  The three findings are the bits of r_op, pocket_file's command
 #       opcode, which is decoded on clk_74a into the read, write,

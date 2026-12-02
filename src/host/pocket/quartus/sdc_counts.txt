@@ -19,10 +19,10 @@
 1 *phi2:phi2|phi2_pulse
 1 *wiring:machine|st_jam
 # sync.sdc: one first flop for each bit of every crossing.
-40 *|sync:*|stage[0][*]
+32 *|sync:*|stage[0][*]
 # pocket.sdc
 16 *pocket_sdram*dq_cap*
-22 *|pocket_fifo:*|*wr_gray[*] *|pocket_fifo:*|*rd_gray[*] *|pocket_bridge:*|upd_g_74[*]
+14 *|pocket_fifo:*|*wr_gray[*] *|pocket_fifo:*|*rd_gray[*]
 481 *|pocket_word:*|hold[*]
 481 *|pocket_word:*|copy[*]
 32 *pocket_bridge*|slot_size[*]
