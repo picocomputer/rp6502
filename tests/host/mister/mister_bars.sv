@@ -3,11 +3,11 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * A test card in the shape of the machine's pixel stream: core/sys/
- * wiring.sv's vid_de, vid_out_v and vid_frame, the canvas taken as the
- * machine's frame starts, and compose's register on the pixel and de.
- * The top half of a canvas is eight bars, the bottom half carries the
- * row and the column, with bit 5 (alpha) toggling.
+ * A test card in the shape of the machine's pixel stream: core/vga/
+ * vga.sv's vid_de and vid_out_v, wiring.sv's vid_frame, the canvas
+ * taken as the machine's frame starts, and compose's register on the
+ * pixel and de. The top half of a canvas is eight bars, the bottom half
+ * carries the row and the column, with bit 5 (alpha) toggling.
  */
 
 module mister_bars

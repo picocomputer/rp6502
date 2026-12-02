@@ -72,9 +72,9 @@ static void store_holds(int *utest_result, uint16_t cp)
     font_set_code_page(cp);
     auto *r = dut->rootp;
     for (size_t i = 0; i < sizeof(font16); i++)
-        ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f16, i), font16[i]);
+        ASSERT_EQ(face_byte(r->wiring__DOT__vga__DOT__font__DOT__f16, i), font16[i]);
     for (size_t i = 0; i < sizeof(font8); i++)
-        ASSERT_EQ(face_byte(r->wiring__DOT__font__DOT__f8, i), font8[i]);
+        ASSERT_EQ(face_byte(r->wiring__DOT__vga__DOT__font__DOT__f8, i), font8[i]);
 }
 
 /* The boot image is code page 437, and the attribute reads it back. */

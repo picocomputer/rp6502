@@ -51,12 +51,12 @@ static uint16_t raster_h()
 
 static bool raster_vsync()
 {
-    return dut->rootp->wiring__DOT__prog_vsync_pulse;
+    return dut->rootp->wiring__DOT__vga_vsync_pulse;
 }
 
 static bool raster_de()
 {
-    return dut->rootp->wiring__DOT__vid_de;
+    return dut->rootp->wiring__DOT__vga__DOT__vid_de;
 }
 
 /* The timing module has no reset input, so the frame starts at the origin

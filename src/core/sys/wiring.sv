@@ -462,16 +462,14 @@ module wiring
     end
 
     logic api_pending;
-    logic soc_ctl_api, vid_prog_q, vid_m6_q;
+    logic soc_ctl_api;
     logic [31:0] regs_b_rdata, regs_b_q;
-    logic [31:0] mode0_b_rdata, prog_b_rdata;
+    logic [31:0] vga_b_rdata;
     logic [31:0] aud_rdata, aud_q, mach_q, aud_sst_rdata, aud_sst_q;
     logic [3:0] soc_rsel;
     initial begin
         soc_rsel = 4'd0;
         soc_ctl_api = 1'b0;
-        vid_prog_q = 1'b0;
-        vid_m6_q = 1'b0;
         stage_q = '0;
         aud_q = '0;
         mach_q = '0;
@@ -488,8 +486,6 @@ module wiring
                 : soc_sel_mach ? (soc_addr[13] ? 4'd9 : 4'd8)
                 : 4'd0;
             soc_ctl_api <= soc_addr[2];
-            vid_prog_q <= soc_addr[17];
-            vid_m6_q <= soc_addr[21];
             stage_q <= stage_word;
             /* regs_b_q is captured at the strobe, because a read of word
              * 16 of the regs window pops the console queue on this edge,
@@ -532,8 +528,7 @@ module wiring
         case (soc_rsel)
             4'd1: soc_rdata = regs_b_q;
             4'd3: soc_rdata = stage_q;
-            4'd4: soc_rdata = vid_m6_q ? 32'h0
-                : vid_prog_q ? prog_b_rdata : mode0_b_rdata;
+            4'd4: soc_rdata = vga_b_rdata;
             4'd6: soc_rdata = host_rdata;
             4'd7: soc_rdata = aud_q;
             4'd8: soc_rdata = mach_q;
@@ -556,7 +551,7 @@ module wiring
         .calm(calm),
         /* Held with the 6502, so it resumes at the frame count and the
          * interrupt it stopped at. */
-        .vsync_pulse(prog_vsync_pulse && !held),
+        .vsync_pulse(vga_vsync_pulse && !held),
         .regs_irq(ria_irq),
         .regs_xr_busy(xr_busy),
         .regs_xr_we(xr_we),
@@ -595,9 +590,8 @@ module wiring
 
     logic [9:0] vid_h /*verilator public_flat_rd*/;
     logic [9:0] vid_v /*verilator public_flat_rd*/;
-    logic vid_de /*verilator public_flat_rd*/;
     logic vid_line_start, vid_frame_start;
-    logic prog_vsync_pulse /*verilator public_flat_rd*/;
+    logic vga_vsync_pulse /*verilator public_flat_rd*/;
     logic vid_px_first, vid_px_last;
     timing timing (
         .clk(clk_sys),
@@ -610,11 +604,9 @@ module wiring
     );
     always_comb wiring_scanline = vid_v;
 
-    /* The line going to the screen, which the beam drew on the line
-     * before. The screen's frame starts a line after the machine's, so
-     * its first pixel is tagged there. */
-    logic [9:0] vid_out_v;
-    always_comb vid_out_v = vid_v == 10'd0 ? 10'(V_TOTAL - 1) : vid_v - 10'd1;
+    /* The screen's frame starts a line after the machine's, because
+     * each line goes to the screen on the line after the beam drew it,
+     * so its first pixel is tagged there. */
     always_comb wiring_vid_frame = vid_line_start && vid_v == 10'd1;
 
     /* The RW engine in regs.sv, which serves the 6502's RW0 and RW1
@@ -627,44 +619,7 @@ module wiring
     logic [15:0] xr_addr;
     logic [7:0] xr_wdata;
     logic [31:0] xram_f_rdata, xram_s_rdata;
-    logic [1:0] mf_req;
-    logic [13:0] mf_addr[2];
-    logic f_rotor, f_sel;
-    logic f_any;
-    always_comb begin
-        f_sel = f_rotor;
-        f_any = 1'b0;
-        for (int i = 0; i < 2; i++) begin
-            logic cand;
-            cand = f_rotor ^ 1'(i);
-            if (!f_any && mf_req[cand]) begin
-                f_sel = cand;
-                f_any = 1'b1;
-            end
-        end
-    end
-    initial f_rotor = 1'd0;
-    always_ff @(posedge clk_sys)
-        if (f_any)
-            f_rotor <= f_sel + 1'd1;
-
-    logic [7:0] font_bits;
-    font font (
-        .clk(clk_sys),
-        .addr(mf_addr[f_sel]),
-        .font_bits(font_bits),
-        .w_stb(soc_stb && soc_we && soc_sel_vid && !soc_addr[21]
-               && soc_addr[18]),
-        .w_addr(soc_addr[13:0]),
-        .w_data(soc_wdata)
-    );
-
-    /* The fill and the sprite stage each own a slot on XRAM's render
-     * port, a word every clock, so a request is always taken: the port
-     * reads whatever address each presents, and the word is on that
-     * reader's data port two clocks after. */
-    logic [1:0] ma_req /*verilator public_flat_rd*/;
-    logic [13:0] ma_addr[2];
+    logic [13:0] vga_f_addr, vga_s_addr;
 
     logic xram_owed;
     initial xram_owed = 1'b0;
@@ -730,9 +685,9 @@ module wiring
         .clk(clk_sys),
         .clk_a2(clk_a2),
         .clk_ph(clk_ph),
-        .f_addr(ma_addr[0]),
+        .f_addr(vga_f_addr),
         .xram_f_rdata(xram_f_rdata),
-        .s_addr(ma_addr[1]),
+        .s_addr(vga_s_addr),
         .xram_s_rdata(xram_s_rdata),
         .b_addr(xw_addr),
         .b_wdata(xw_wdata),
@@ -740,226 +695,31 @@ module wiring
         .xram_b_rdata(xram_b_rdata)
     );
 
-    logic [2:0] vid_canvas;
-    always_comb wiring_vid_canvas = vid_canvas;
-    logic [9:0] vid_cw, vid_ch;
-
-    logic [8:0] sched_p_line;
-    logic [1:0] sched_p_plane;
-    logic [31:0] pm_entry;
-    logic [15:0] pm_config;
-
-    prog prog (
-        .clk(clk_sys),
-        .frame_start(vid_frame_start),
-        .v(vid_v),
-        .px_first(vid_px_first),
-        .prog_vsync_pulse(prog_vsync_pulse),
-        .h(vid_h),
-        .prog_canvas(vid_canvas),
-        .prog_cw(vid_cw),
-        .prog_ch(vid_ch),
-        .p_line(sched_p_line),
-        .p_plane(sched_p_plane),
-        .prog_p_entry(pm_entry),
-        .prog_p_config(pm_config),
-        .s_idx(sp_s_idx),
-        .prog_s_data(sp_s_data),
-        .b_stb(soc_stb && soc_sel_vid && !soc_addr[21] && !soc_addr[18]
-               && soc_addr[17]),
-        .b_we(soc_we),
-        .b_addr(soc_addr[15:0]),
-        .b_wdata(soc_wdata),
-        .prog_b_rdata(prog_b_rdata)
-    );
-
-    /* The beam's derived columns, computed once for the line buffers:
-     * the sprite buffers' erase a pixel behind the beam, and the read for
-     * the next pixel, which wraps at the line's end. */
-    logic vid_h_last;
-    logic [9:0] vid_sc_addr, vid_rd_addr;
-    always_comb begin
-        vid_h_last = vid_h == 10'd799;
-        vid_sc_addr = vid_h - 10'd1;
-        vid_rd_addr = vid_h_last ? 10'd0 : vid_h + 10'd1;
-    end
-
-    /* The row map, derived once in sched.sv and read by every stage. */
-    logic [9:0] sched_t;
-    logic sched_dbl, sched_pair_start, sched_pair_end, sched_render_now;
-    logic sched_term_go;
-    logic [15:0] sched_term_cfg;
-
-    logic [15:0] mode0_pix;
-    mode0 mode0 (
-        .clk(clk_sys),
-        .frame_start(vid_frame_start),
-        .h(vid_h),
-        .px_last(vid_px_last),
-        .line_start(vid_line_start),
-        .cw(vid_cw),
-        .t(sched_t),
-        .pair_start(sched_pair_start),
-        .pair_end(sched_pair_end),
-        .term_go(sched_term_go),
-        .term_cfg(sched_term_cfg),
-        .mode0_pix(mode0_pix),
-        .mode0_f_req(mf_req[1]),
-        .mode0_f_addr(mf_addr[1]),
-        .f_gnt(f_any && f_sel == 1'd1),
-        .f_data(font_bits),
-        .b_stb(soc_stb && soc_sel_vid && !soc_addr[21] && !soc_addr[18]
-               && !soc_addr[17]),
-        .b_we(soc_we),
-        .b_sel(soc_addr[20] ? 2'd3 : soc_addr[19] ? 2'd2
-               : soc_addr[16] ? 2'd1 : 2'd0),
-        .b_addr(soc_addr[15:0]),
-        .b_wstrb(soc_wstrb),
-        .b_wdata(soc_wdata),
-        .mode0_b_rdata(mode0_b_rdata)
-    );
-
-    logic [15:0] m_pix[3];
-    logic [12:0] sp_s_idx;
-    logic [31:0] sp_s_data;
-    logic [16:0] sp_pix[3];
-
-    logic fl_start;
-    logic [2:0] fl_mode;
-    logic [15:0] fl_attr, fl_config;
-    logic fl_done;
-    logic [1:0] fl_px_we;
-    logic [9:0] fl_px_addr;
-    logic [31:0] fl_px_data;
-    logic [1:0] m_px_we[3];
-    logic [2:0] m_done;
-    logic [2:0] sched_term;
-    sched sched (
+    /* The video: the scanline program, the planes, the sprites, the
+     * pointer and the compositor, on the beam timing sweeps. */
+    vga vga (
         .clk(clk_sys),
         .rst_n(rst_n),
-        .v(vid_v),
         .h(vid_h),
-        .line_start(vid_line_start),
-        .cw(vid_cw),
-        .ch(vid_ch),
-        .sched_t(sched_t),
-        .sched_dbl(sched_dbl),
-        .sched_pair_start(sched_pair_start),
-        .sched_pair_end(sched_pair_end),
-        .sched_render_now(sched_render_now),
-        .sched_p_line(sched_p_line),
-        .sched_p_plane(sched_p_plane),
-        .p_entry(pm_entry),
-        .p_config(pm_config),
-        .sched_e_start(fl_start),
-        .sched_e_mode(fl_mode),
-        .sched_e_attr(fl_attr),
-        .sched_e_config(fl_config),
-        .e_done(fl_done),
-        .e_px_we(fl_px_we),
-        .sched_px_we(m_px_we),
-        .sched_done(m_done),
-        .sched_term(sched_term),
-        .sched_term_go(sched_term_go),
-        .sched_term_cfg(sched_term_cfg)
-    );
-    fill fill (
-        .clk(clk_sys),
-        .row_start(vid_row_start),
-        .start(fl_start),
-        .mode(fl_mode),
-        .attr_i(fl_attr),
-        .config_ptr_i(fl_config),
-        .t_row(sched_p_line),
-        .cw(vid_cw),
-        .fill_a_req(ma_req[0]),
-        .fill_a_addr(ma_addr[0]),
-        .a_gnt(ma_req[0]),
-        .a_rdata(xram_f_rdata),
-        .fill_f_req(mf_req[0]),
-        .fill_f_addr(mf_addr[0]),
-        .f_gnt(f_any && f_sel == 1'd0),
-        .f_data(font_bits),
-        .fill_px_we(fl_px_we),
-        .fill_px_addr(fl_px_addr),
-        .fill_px_data(fl_px_data),
-        .fill_done(fl_done)
-    );
-    genvar gi;
-    generate
-        for (gi = 0; gi < 3; gi++) begin : gen_mode
-            linebuf linebuf (
-                .clk(clk_sys),
-                .rd_addr(vid_rd_addr),
-                .h_last(vid_h_last),
-                .px_last(vid_px_last),
-                .line_start(vid_line_start),
-                .flip_ok(vid_flip_ok),
-                .next_ok(vid_next_ok),
-                .px_we(m_px_we[gi]),
-                .px_addr(fl_px_addr),
-                .px_data(fl_px_data),
-                .done_i(m_done[gi]),
-                .linebuf_pix(m_pix[gi])
-            );
-        end
-    endgenerate
-
-    /* The pointer's registers and the system shape's image, at
-     * 0x50200000, where soc_addr[21] sets them apart. */
-    logic m6_on, m6_sys;
-    logic [15:0] m6_at;
-    logic signed [15:0] m6_x, m6_y;
-    logic [7:0] m6_hot_x, m6_hot_y, m6_wh;
-    logic [6:0] sp_img_addr;
-    logic [31:0] m6_q;
-    mode6 mode6 (
-        .clk(clk_sys),
-        .frame_start(vid_frame_start),
-        .b_stb(soc_stb && soc_sel_vid && soc_addr[21]),
-        .b_we(soc_we),
-        .b_addr(soc_addr[12:0]),
-        .b_wdata(soc_wdata),
-        .mode6_on(m6_on),
-        .mode6_sys(m6_sys),
-        .mode6_at(m6_at),
-        .mode6_x(m6_x),
-        .mode6_y(m6_y),
-        .mode6_hot_x(m6_hot_x),
-        .mode6_hot_y(m6_hot_y),
-        .mode6_wh(m6_wh),
-        .img_addr(sp_img_addr),
-        .mode6_q(m6_q)
-    );
-
-    sprite sprite (
-        .clk(clk_sys),
-        .sc_addr(vid_sc_addr),
-        .rd_addr(vid_rd_addr),
-        .h_last(vid_h_last),
+        .v(vid_v),
+        .px_first(vid_px_first),
         .px_last(vid_px_last),
         .line_start(vid_line_start),
-        .cw(vid_cw),
-        .t_row(sched_t[8:0]),
-        .render_now(sched_render_now),
-        .pair_start(sched_pair_start),
-        .pair_end(sched_pair_end),
-        .sprite_s_idx(sp_s_idx),
-        .s_data(sp_s_data),
-        .sprite_pix(sp_pix),
-        .sprite_a_req(ma_req[1]),
-        .sprite_a_addr(ma_addr[1]),
-        .a_rdata(xram_s_rdata),
-        .m6_on(m6_on),
-        .m6_sys(m6_sys),
-        .m6_at(m6_at),
-        .m6_x(m6_x),
-        .m6_y(m6_y),
-        .m6_hot_x(m6_hot_x),
-        .m6_hot_y(m6_hot_y),
-        .m6_wh(m6_wh),
-        .sprite_img_addr(sp_img_addr),
-        .m6_q(m6_q)
+        .frame_start(vid_frame_start),
+        .b_stb(soc_stb && soc_sel_vid),
+        .b_we(soc_we),
+        .b_addr(soc_addr[21:0]),
+        .b_wdata(soc_wdata),
+        .b_wstrb(soc_wstrb),
+        .vga_b_rdata(vga_b_rdata),
+        .vga_f_addr(vga_f_addr),
+        .f_rdata(xram_f_rdata),
+        .vga_s_addr(vga_s_addr),
+        .s_rdata(xram_s_rdata),
+        .vga_pix(wiring_vid_pixel),
+        .vga_de(wiring_vid_de),
+        .vga_canvas(wiring_vid_canvas),
+        .vga_vsync_pulse(vga_vsync_pulse)
     );
 
     logic aud_we, aud_rd;
@@ -1103,38 +863,5 @@ module wiring
             : eng_r > ENG_MAX ? 16'sd32767 : 16'(eng_r);
         wiring_aud_valid = psg_tick;
     end
-
-    /* A 320 wide canvas spans two lines of timing per row of graphics.
-     * The row is drawn across a pair of the beam's lines and goes to the
-     * screen once, on the odd line of the screen's pair, which is the
-     * first line after the drawing; the even line goes out blank. The
-     * scaler still receives ch rows. */
-    /* A line buffer flips where a pair starts, and next_ok says the line
-     * about to start is one; a row of graphics starts where a pair does. */
-    logic vid_dbl, vid_flip_ok, vid_next_ok, vid_row_start;
-    always_comb vid_dbl = sched_dbl;
-    always_comb vid_flip_ok = sched_pair_start;
-    always_comb vid_next_ok = sched_pair_end;
-    always_comb vid_row_start = vid_line_start && sched_pair_start;
-    always_comb vid_de = vid_px_last && vid_h < vid_cw
-        && (vid_dbl ? vid_out_v[0] && vid_out_v < {vid_ch[8:0], 1'b0}
-                    : vid_out_v < vid_ch);
-
-    logic [15:0] c_pix[3];
-    always_comb
-        for (int i = 0; i < 3; i++)
-            c_pix[i] = sched_term[i] ? mode0_pix : m_pix[i];
-    compose compose (
-        .clk(clk_sys),
-        .de(vid_de),
-        .p0_pix(c_pix[0]),
-        .s0_pix(sp_pix[0]),
-        .p1_pix(c_pix[1]),
-        .s1_pix(sp_pix[1]),
-        .p2_pix(c_pix[2]),
-        .s2_pix(sp_pix[2]),
-        .compose_pix(wiring_vid_pixel),
-        .compose_de(wiring_vid_de)
-    );
 
 endmodule

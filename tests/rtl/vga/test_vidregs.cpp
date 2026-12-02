@@ -45,7 +45,7 @@ static bool boot(const char *name, size_t px)
 UTEST(vidregs, console_return_restores_vsync_line)
 {
     ASSERT_TRUE(boot("mode0_return", 640 * 480));
-    ASSERT_EQ(dut->rootp->wiring__DOT__prog__DOT__vsync_shadow, 480);
+    ASSERT_EQ(dut->rootp->wiring__DOT__vga__DOT__prog__DOT__vsync_shadow, 480);
 }
 
 /* The highest scanline end in prog_bands' programs is 224 on its 320x240
@@ -55,7 +55,7 @@ UTEST(vidregs, console_return_restores_vsync_line)
 UTEST(vidregs, a_short_program_moves_the_vsync_line)
 {
     ASSERT_TRUE(boot("prog_bands", 320 * 240));
-    ASSERT_EQ(dut->rootp->wiring__DOT__prog__DOT__vsync_shadow, 448);
+    ASSERT_EQ(dut->rootp->wiring__DOT__vga__DOT__prog__DOT__vsync_shadow, 448);
 }
 
 /* The whole-canvas bitmaps program every row of a 16:10 canvas, so the vsync
@@ -64,9 +64,9 @@ UTEST(vidregs, a_short_program_moves_the_vsync_line)
 UTEST(vidregs, a_16_10_canvas_puts_the_vsync_line_at_400)
 {
     ASSERT_TRUE(boot("mode3_full200", 320 * 200));
-    ASSERT_EQ(dut->rootp->wiring__DOT__prog__DOT__vsync_shadow, 400);
+    ASSERT_EQ(dut->rootp->wiring__DOT__vga__DOT__prog__DOT__vsync_shadow, 400);
     ASSERT_TRUE(boot("mode3_full400", 640 * 400));
-    ASSERT_EQ(dut->rootp->wiring__DOT__prog__DOT__vsync_shadow, 400);
+    ASSERT_EQ(dut->rootp->wiring__DOT__vga__DOT__prog__DOT__vsync_shadow, 400);
 }
 
 /* The sprite stage stops drawing a line whose sprites are not finished when
@@ -108,7 +108,7 @@ UTEST(vidregs, a_320_wide_terminal_takes_new_words_from_its_first_line)
     tb_capture(dut, rom, before, px);
 
     auto ck = [&] {
-        dut->rootp->wiring__DOT__mode0__DOT__screen_shadow = 4;
+        dut->rootp->wiring__DOT__vga__DOT__mode0__DOT__screen_shadow = 4;
         tb_platform_clock(dut, rom, nullptr);
     };
     while (dut->wiring_scanline != 100)

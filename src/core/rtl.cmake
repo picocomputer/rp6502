@@ -55,6 +55,7 @@ set(RP6502_RTL_SOURCES
     ${RP6502_SRC}/core/vga/prog.sv
     ${RP6502_SRC}/core/vga/mode/mode0.sv
     ${RP6502_SRC}/core/vga/scan/compose.sv
+    ${RP6502_SRC}/core/vga/vga.sv
     ${RP6502_SRC}/core/sys/wiring.sv)
 # The machine's SDC files, which every host reads after it creates its
 # clocks: the multicycles of the 6502 and XRAM, and sync.sv's cut.

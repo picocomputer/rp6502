@@ -52,24 +52,24 @@ UTEST(xregs, the_program_reaches_the_devices)
      * is set on plane 0 over the whole of canvas 1, which is 240 lines tall,
      * so lines 0 to 239 hold a fill entry and line 240 holds none. */
     auto *r = dut->rootp;
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__canvas_shadow, 1);
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__fill_e[0],
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__canvas_shadow, 1);
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__fill_e[0],
               0x80000000u | (3u << 16));
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__fill_c[0], 0x1000);
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__fill_e[239 * 4],
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__fill_c[0], 0x1000);
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__fill_e[239 * 4],
               0x80000000u | (3u << 16));
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__fill_e[240 * 4], 0u);
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__fill_e[240 * 4], 0u);
 
     /* spr_e keeps the enable in bit 19, the mode in bits 18 to 16 and the
      * attribute in bits 15 to 0. spr_c keeps the descriptor count in bits
      * 31 to 16 and the config address in bits 15 to 0. */
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__spr_e[100 * 4 + 1],
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__spr_e[100 * 4 + 1],
               (1u << 19) | (4u << 16));
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__spr_c[100 * 4 + 1],
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__spr_c[100 * 4 + 1],
               (3u << 16) | 0x2000u);
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__spr_e[100 * 4 + 2],
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__spr_e[100 * 4 + 2],
               (1u << 19) | (5u << 16) | 10u);
-    ASSERT_EQ(r->wiring__DOT__prog__DOT__spr_c[100 * 4 + 2],
+    ASSERT_EQ(r->wiring__DOT__vga__DOT__prog__DOT__spr_c[100 * 4 + 2],
               (2u << 16) | 0x3000u);
 }
 

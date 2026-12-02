@@ -855,7 +855,7 @@ static bool welcome_said(size_t from)
  * character of the code page is its low byte. */
 static std::string screen_text()
 {
-    auto &cells = dut->rootp->tb_mister__DOT__core__DOT__machine__DOT__mode0__DOT__cell0;
+    auto &cells = dut->rootp->tb_mister__DOT__core__DOT__machine__DOT__vga__DOT__mode0__DOT__cell0;
     std::string s;
     for (size_t i = 0; i < 7440; i++)
         s += (char)cells[i];

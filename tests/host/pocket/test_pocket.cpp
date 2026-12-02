@@ -496,7 +496,7 @@ UTEST(pocket, canvas1_320x240)
 {
     run_case(utest_result, "mode3_1bpp", 0x41437F1B);
 
-    auto &f16 = dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__font__DOT__f16;
+    auto &f16 = dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__vga__DOT__font__DOT__f16;
     static uint32_t face[1024];
     for (size_t i = 0; i < 1024; i++)
         face[i] = f16[i];
@@ -602,7 +602,7 @@ UTEST(pocket, a_reset_and_a_bridge_reload_boot_clean)
  * them. */
 static std::string console_glyphs()
 {
-    auto &cell = dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__mode0__DOT__cell0;
+    auto &cell = dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__vga__DOT__mode0__DOT__cell0;
     std::string glyphs;
     for (size_t i = 0; i < sizeof cell.m_storage; i++)
         glyphs += (char)cell[i];
