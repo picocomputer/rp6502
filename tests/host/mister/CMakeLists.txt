@@ -141,12 +141,13 @@ endif()
 # sys_top's handshake and hps_io's download and SD slot, with Main's save
 # on the slot as tb_mainsav.h serves it, and the DDR3, where everything of
 # the core's is, its port and Main's side of it as tb_mainss.h serves
-# them. How the snapshots work is in tests/bench/tb_snap.h. The
-# debug console's cases boot the same firmware built with it,
-# sw_bin_mister_dcon, and play the tool's part on its block in the DDR3.
+# them. It boots once, in Main's order, and forks each case from there
+# (tests/bench/tb_fork.h). The debug console's cases boot the same
+# firmware built with it, sw_bin_mister_dcon, and play the tool's part on
+# its block in the DDR3.
 if(RP6502_SOFT_CPU)
     rp6502_mister_sw(mister_dcon CONSOLE_DEBUG)
-    rp6502_add_machine_test(mister FIRMWARE HOST mister SAVABLE SHARDS 8
+    rp6502_add_machine_test(mister FIRMWARE HOST mister JOBS 4
         TOP tb_mister
         SOURCES test_mister.cpp
         RTL ${RP6502_ASSETS}/mister_version_pkg.sv

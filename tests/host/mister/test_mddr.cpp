@@ -312,7 +312,6 @@ static void drain()
 UTEST(mddr, window_6_writes_land_with_their_byte_enables)
 {
     reset_bench();
-    ddr.jitter = true;
     for (uint32_t i = 0; i < 16; i++)
         ddr.dcon_put(i, 0xEE);
     dc_write(0x0, 0x44332211u);
@@ -335,7 +334,6 @@ UTEST(mddr, window_6_writes_land_with_their_byte_enables)
 UTEST(mddr, window_6_reads_wait_for_the_ddr3)
 {
     reset_bench();
-    ddr.jitter = true;
     ddr.dcon_set(0x0, 0x01020304u);
     ddr.dcon_set(0x4, 0x05060708u);
     ddr.dcon_set(MISTER_DCON_MAX - 4, 0xCAFEF00Du);
@@ -357,7 +355,6 @@ UTEST(mddr, window_6_reads_wait_for_the_ddr3)
 UTEST(mddr, a_window_6_write_is_posted_and_the_next_access_waits)
 {
     reset_bench();
-    ddr.jitter = true;
     dut->host_addr = 0x20;
     dut->host_we = 1;
     dut->host_wdata = 0x11111111u;
@@ -437,7 +434,6 @@ UTEST(mddr, a_line_write_is_one_burst_with_we_on_every_beat)
 UTEST(mddr, a_line_burst_holds_through_busy_between_beats)
 {
     reset_bench();
-    ddr.jitter = true;
     for (uint32_t n = 0; n < 64; n++)
     {
         line_t l = line_of(n * 0x01000193u, 0x9E3779B9u);
@@ -456,7 +452,6 @@ UTEST(mddr, a_line_burst_holds_through_busy_between_beats)
 UTEST(mddr, a_staging_write_lands_with_its_byte_enables)
 {
     reset_bench();
-    ddr.jitter = true;
     const uint32_t at = 0x01000000u;
     for (uint32_t i = 0; i < 16; i++)
         ddr.put(MEM(at + i), 0xEE);
@@ -488,7 +483,6 @@ UTEST(mddr, a_staging_write_lands_with_its_byte_enables)
 UTEST(mddr, a_staging_read_after_a_write_is_given_its_bytes)
 {
     reset_bench();
-    ddr.jitter = true;
     const uint32_t at = 0x01100000u;
     for (uint32_t i = 0; i < LINE_WORDS * 2; i++)
         put32(MEM(at + i * 4), 0x10101010u * i);
@@ -511,7 +505,6 @@ UTEST(mddr, a_staging_read_after_a_write_is_given_its_bytes)
 UTEST(mddr, the_look_ahead_serves_the_rest_of_its_line)
 {
     reset_bench();
-    ddr.jitter = true;
     const uint32_t at = 0x00500000u;
     for (uint32_t i = 0; i < LINE_WORDS * 2; i++)
         put32(MEM(at + i * 4), 0xC0000000u + i);
@@ -535,7 +528,6 @@ UTEST(mddr, the_look_ahead_serves_the_rest_of_its_line)
 UTEST(mddr, a_staging_write_elsewhere_keeps_the_look_ahead)
 {
     reset_bench();
-    ddr.jitter = true;
     const uint32_t src = 0x00080000u, dst = 0x00200000u, words = 256;
     for (uint32_t i = 0; i < words; i++)
         put32(MEM(src + i * 4), 0x5A000000u + i);
@@ -597,8 +589,7 @@ UTEST(mddr, a_burst_in_flight_finishes_through_a_soft_cpu_reset)
     for (long lag = 0; lag < 24; lag++)
     {
         reset_bench();
-        ddr.jitter = true;
-        ddr.rng += (uint64_t)lag;
+            ddr.rng += (uint64_t)lag;
         line_t l = line_of(0xDEAD0000u, 1);
         for (uint32_t i = 0; i < LINE_WORDS; i++)
             put32(MEM(4 * LINE_BYTES + i * 4), 0xB0000000u + i);

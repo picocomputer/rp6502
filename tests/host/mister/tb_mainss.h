@@ -48,7 +48,7 @@
  * clock of the last, with readdatavalid, as the DDR3 held them when it was
  * taken. READ_LAG is the bench's median for one word at clk_sys, 50.4 MHz,
  * and BEAT_GAP the wiki's "typically one each clock cycle". With jitter,
- * each command is held 0 to JITTER_WAIT_MAX clocks, a write's later words
+ * which a bench has unless a case turns it off, each command is held 0 to JITTER_WAIT_MAX clocks, a write's later words
  * find waitrequest high one clock in four, a read's first word comes
  * JITTER_LAG_MIN to JITTER_LAG_MAX clocks after it is taken, the bench's
  * p99 to its worst, and its later words have gaps. A write at the word
@@ -95,10 +95,10 @@
 #define _TESTS_HOST_MISTER_TB_MAINSS_H_
 
 #include "mister_version.h"
-#include "tb_snap.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -158,11 +158,11 @@ struct tb_mainss
         long due;
         uint64_t data;
     };
-    bool jitter = false;
+    bool jitter = true;
     int reset_skew = 0;
     uint32_t slow_at = UINT32_MAX;
     int slow_wait = 0;
-    uint64_t rng = 0x9E3779B97F4A7C15ull;
+    uint64_t rng = seed();
     long now = 0;
     int held = 0, hold = 0;
     uint32_t wr_at = 0;
@@ -203,47 +203,6 @@ struct tb_mainss
     long reads = 0, writes = 0;           /* words, but the console's */
     long dcon_reads = 0, dcon_writes = 0; /* the console's words */
     long partial = 0;    /* slot words written with a byte enable low */
-
-    template <typename S> void io(S &s)
-    {
-        tb_snap_io(s, pages);
-        tb_snap_io(s, seen);
-        tb_snap_io(s, rom);
-        tb_snap_io(s, poll_in);
-        tb_snap_io(s, poll_each_write);
-        tb_snap_io(s, names);
-        tb_snap_io(s, files);
-        tb_snap_io(s, jitter);
-        tb_snap_io(s, reset_skew);
-        tb_snap_io(s, slow_at);
-        tb_snap_io(s, slow_wait);
-        tb_snap_io(s, rng);
-        tb_snap_io(s, now);
-        tb_snap_io(s, held);
-        tb_snap_io(s, hold);
-        tb_snap_io(s, wr_at);
-        tb_snap_io(s, wr_left);
-        tb_snap_io(s, beats);
-        tb_snap_io(s, dout);
-        tb_snap_io(s, term);
-        tb_snap_io(s, core_asked);
-        tb_snap_io(s, core_wr_left);
-        tb_snap_io(s, core_0);
-        tb_snap_io(s, core_1);
-        tb_snap_io(s, core_q);
-        tb_snap_io(s, core_hold_was);
-        tb_snap_io(s, swallowed_rd);
-        tb_snap_io(s, swallowed_wr);
-        tb_snap_io(s, written);
-        tb_snap_io(s, outside);
-        tb_snap_io(s, in_flight_at_reset);
-        tb_snap_io(s, while_reset);
-        tb_snap_io(s, reads);
-        tb_snap_io(s, writes);
-        tb_snap_io(s, dcon_reads);
-        tb_snap_io(s, dcon_writes);
-        tb_snap_io(s, partial);
-    }
 
     /* The byte at a DDR3 address, and a run of them. */
     uint8_t byte(uint32_t a) const
@@ -387,6 +346,15 @@ struct tb_mainss
                 written++;
             }
         }
+    }
+
+    /* The jitter's draws start from RP6502_SEED, or from a fixed seed,
+     * so a run repeats, and a failing seed reruns with it. */
+    static uint64_t seed()
+    {
+        const char *s = getenv("RP6502_SEED");
+        uint64_t v = s ? strtoull(s, nullptr, 0) : 0;
+        return v ? v : 0x9E3779B97F4A7C15ull;
     }
 
     /* A number from 0 to n - 1, xorshift64*. */

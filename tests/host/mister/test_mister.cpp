@@ -27,11 +27,8 @@
 #include "tb_mainsav.h"
 #include "tb_mainss.h"
 #include "tb_rom.h"
-#include "tb_snap.h"
 #include "tb_stage.h"
-#include "tb_shard.h"
-#include "utest.h"
-
+#include "tb_fork.h"
 
 #include <algorithm>
 #include <cctype>
@@ -161,58 +158,6 @@ struct Bench
     size_t out_from = 0; /* where in said out starts */
     std::string typing;
 
-    template <typename S> void io(S &s)
-    {
-        tb_snap_io(s, s_next);
-        tb_snap_io(s, a2_next);
-        tb_snap_io(s, t);
-        tb_snap_io(s, sys);
-        tb_snap_io(s, a2_ph);
-        tb_snap_io(s, lat);
-        tb_snap_io(s, ops);
-        tb_snap_io(s, pc);
-        tb_snap_io(s, phase);
-        tb_snap_io(s, wait);
-        tb_snap_io(s, gpo);
-        tb_snap_io(s, main_name);
-        tb_snap_io(s, main_file);
-        tb_snap_io(s, main_at);
-        tb_snap_io(s, rx_at);
-        tb_snap_io(s, rx_bits);
-        tb_snap_io(s, rx_shift);
-        tb_snap_io(s, rx_prev);
-        tb_snap_io(s, line_bad);
-        tb_snap_io(s, said);
-        tb_snap_io(s, send);
-        tb_snap_io(s, send_at);
-        tb_snap_io(s, tx_at);
-        tb_snap_io(s, stb_q);
-        tb_snap_io(s, heard);
-        sav.io(s);
-        tb_snap_io(s, sd_on);
-        tb_snap_io(s, sd_hold);
-        tb_snap_io(s, sd_state);
-        tb_snap_io(s, sd_gap);
-        tb_snap_io(s, sd_lba);
-        tb_snap_io(s, sd_blocks);
-        tb_snap_io(s, got);
-        ss.io(s);
-        tb_snap_io(s, sys_reset);
-        tb_snap_io(s, we_q);
-        tb_snap_io(s, held_q);
-        tb_snap_io(s, victims);
-        tb_snap_io(s, slot_writes);
-        tb_snap_io(s, info_q);
-        tb_snap_io(s, info);
-        tb_snap_io(s, infos);
-        tb_snap_io(s, tool_on);
-        tb_snap_io(s, poll_every);
-        tb_snap_io(s, poll_in);
-        tb_snap_io(s, take_max);
-        tb_snap_io(s, out);
-        tb_snap_io(s, out_from);
-        tb_snap_io(s, typing);
-    }
 };
 static Bench tb;
 
@@ -741,15 +686,14 @@ struct MainClock
 };
 #define RTC_LOCAL 1795869296u
 static const MainClock MAIN_CLOCK = {0x28123456u, 0x40062611u, RTC_LOCAL};
-static MainClock main_clock = MAIN_CLOCK;
 
 /* Main's user_io_send_rtc after the boot ROMs, each with its toggle. */
 static void send_rtc()
 {
-    dut->rtc[0] = main_clock.rtc_time;
-    dut->rtc[1] = main_clock.rtc_date;
+    dut->rtc[0] = MAIN_CLOCK.rtc_time;
+    dut->rtc[1] = MAIN_CLOCK.rtc_date;
     dut->rtc[2] = dut->rtc[2] ^ 1u;
-    dut->timestamp = (uint64_t)main_clock.timestamp
+    dut->timestamp = (uint64_t)MAIN_CLOCK.timestamp
                      | (~dut->timestamp & (1ull << 32));
 }
 
@@ -885,14 +829,15 @@ static void check_terminal(int *utest_result, uint32_t crc)
         ASSERT_EQ(crc, TERMINAL_CRC);
 }
 
-/* Runs until the UART has said what, at most limit frames. */
+/* Runs until the UART has said what, at most limit frames, looking every
+ * thousand clocks. */
 static bool said_by(const std::string &what, size_t from, int limit = 60)
 {
-    for (int f = 0; f < limit; f++)
+    for (long n = 0; n < limit * 840L; n++)
     {
         if (tb.said.find(what, from) != std::string::npos)
             return true;
-        cycles(840000);
+        cycles(1000);
     }
     bool found = tb.said.find(what, from) != std::string::npos;
     if (!found)
@@ -940,34 +885,90 @@ static void boot(int *utest_result, const char *path)
     ASSERT_FALSE(tb.line_bad);
 }
 
-/* The machine booted at latency 0 and settled with Main's clock at
- * clock, or the snapshot of it. */
-static bool booted(int *utest_result, const MainClock &clock = MAIN_CLOCK,
-                   const char *fw = SW_BIN)
+/* The machine a case starts from: the one TB_FORK_MAIN's boot, boot_once,
+ * brought up and its child is a copy of, or with fw, another firmware,
+ * booted here. */
+static bool booted(int *utest_result, const char *fw = SW_BIN)
 {
-    main_clock = clock;
-    sw_bin = fw;
-    tb_snap_key k;
-    tb_snap_io(k, boot_rom());
-    tb_snap_io(k, clock);
-    k.flush();
-    std::string path = tb_snap_path(tb_snap_dir(TEST_SCRATCH, "mister"), k.h);
-    std::vector<uint8_t> v;
-    if (tb_snap_read(path, v))
-    {
-        if (dut)
-        {
-            dut->final();
-            delete dut;
-        }
-        dut = tb_snap_make<Vtb_mister>(v, tb);
+    if (fw == SW_BIN)
         return true;
-    }
     boot(utest_result, fw);
-    if (*utest_result)
-        return false;
-    tb_snap_write(path, tb_snap_take(*dut, tb));
-    return true;
+    return !*utest_result;
+}
+
+/* What the boot in Main's order saw, which boot_once records as the
+ * machine every case starts from comes up, and the boot case checks. */
+static struct
+{
+    bool big;
+    bool boot1_done, boot1_waited, boot1_fw_ok, boot1_no_pages;
+    long boot1_writes;
+    bool held, rose, rose_clean, slow_at_end, done;
+    uint32_t terminal;
+    bool line_bad;
+} boot_seen;
+
+/* The boot in Main's order: boot1.rom at index 0x40, which is not the
+ * firmware, then boot.rom, its last write held on the port far past the
+ * download's end, then the RTC and the reset dropped, and the terminal
+ * settled. The DDR3 jitters, as it does for every case, from the seed
+ * printed. True when the machine came up to the terminal. */
+static bool boot_once()
+{
+    std::vector<uint8_t> fw = boot_rom();
+    boot_seen.big = fw.size() > 0x10000;
+    power_on(0);
+    fprintf(stderr, "  DDR3 jitter seed 0x%016llX (RP6502_SEED)\n",
+            (unsigned long long)tb.ss.rng);
+    osd_reset(true);
+    arm_send(std::vector<uint8_t>(4096, 0xA5), 0x40, "ROM\0");
+    while (!arm_idle())
+    {
+        cycle();
+        boot_seen.boot1_waited |=
+            (bool)dut->rootp->tb_mister__DOT__core__DOT__held;
+    }
+    boot_seen.boot1_done = arm_run(1);
+    boot_seen.boot1_fw_ok = dut->tb_mister_fw_ok;
+    boot_seen.boot1_writes = tb.ss.writes;
+    boot_seen.boot1_no_pages = tb.ss.pages.empty();
+
+    tb.ss.slow_at = (MISTER_MEM_BASE + (uint32_t)fw.size() - 1) / 8;
+    tb.ss.slow_wait = 1000;
+    cycles(64);
+    arm_send(fw, 0x00, "ROM\0");
+    bool held = true, rose = false, clean = true, ok_q = false, dl_q = false;
+    long guard = 0;
+    while ((!arm_idle() || !rose) && guard++ < 100000000L)
+    {
+        cycle();
+        held &= soft_cpu_held();
+        bool dl = dut->rootp->tb_mister__DOT__download;
+        if (!dl && dl_q)
+            boot_seen.slow_at_end = dut->tb_mister_ddr_we
+                                    && dut->tb_mister_ddr_addr == tb.ss.slow_at;
+        dl_q = dl;
+        bool ok = dut->tb_mister_fw_ok;
+        if (ok && !ok_q)
+        {
+            rose = true;
+            clean = !dut->tb_mister_ddr_we
+                    && !dut->rootp->tb_mister__DOT__core__DOT__held
+                    && ddr_holds(fw);
+        }
+        ok_q = ok;
+    }
+    boot_seen.held = held;
+    boot_seen.rose = rose;
+    boot_seen.rose_clean = clean;
+    tb.ss.slow_at = UINT32_MAX;
+    boot_seen.done = arm_run(1);
+    send_rtc();
+    cycles(64);
+    osd_reset(false);
+    boot_seen.terminal = settle();
+    boot_seen.line_bad = tb.line_bad;
+    return boot_seen.terminal != 0;
 }
 
 /* Every case ends with the DDR3's port as the guards of tb_mainss.h want
@@ -1001,60 +1002,19 @@ UTEST_F_TEARDOWN(mister)
  * by its CRC, and the UART at 115200. */
 UTEST_F(mister, boot)
 {
-    std::vector<uint8_t> fw = boot_rom();
-    ASSERT_GT(fw.size(), (size_t)0x10000);
-    power_on(0);
-    tb.ss.jitter = true;
-    osd_reset(true);
-    arm_send(std::vector<uint8_t>(4096, 0xA5), 0x40, "ROM\0");
-    bool waited = false;
-    while (!arm_idle())
-    {
-        cycle();
-        waited |= (bool)dut->rootp->tb_mister__DOT__core__DOT__held;
-    }
-    ASSERT_TRUE(arm_run(1));
-    ASSERT_FALSE(waited);
-    ASSERT_FALSE(dut->tb_mister_fw_ok);
-    ASSERT_EQ(tb.ss.writes, 0L);
-    ASSERT_TRUE(tb.ss.pages.empty());
-
-    tb.ss.slow_at = (MISTER_MEM_BASE + (uint32_t)fw.size() - 1) / 8;
-    tb.ss.slow_wait = 1000;
-    cycles(64);
-    arm_send(fw, 0x00, "ROM\0");
-    bool held = true, rose = false, ok_q = false, dl_q = false;
-    bool slow_at_end = false;
-    long guard = 0;
-    while ((!arm_idle() || !rose) && guard++ < 100000000L)
-    {
-        cycle();
-        held &= soft_cpu_held();
-        bool dl = dut->rootp->tb_mister__DOT__download;
-        if (!dl && dl_q)
-            slow_at_end = dut->tb_mister_ddr_we &&
-                          dut->tb_mister_ddr_addr == tb.ss.slow_at;
-        dl_q = dl;
-        bool ok = dut->tb_mister_fw_ok;
-        if (ok && !ok_q)
-        {
-            rose = true;
-            ASSERT_FALSE((bool)dut->tb_mister_ddr_we);
-            ASSERT_FALSE((bool)dut->rootp->tb_mister__DOT__core__DOT__held);
-            ASSERT_TRUE(ddr_holds(fw));
-        }
-        ok_q = ok;
-    }
-    ASSERT_TRUE(held);
-    ASSERT_TRUE(rose);
-    ASSERT_TRUE(slow_at_end);
-    tb.ss.slow_at = UINT32_MAX;
-    ASSERT_TRUE(arm_run(1));
-    send_rtc();
-    cycles(64);
-    osd_reset(false);
-    check_terminal(utest_result, settle());
-    ASSERT_FALSE(tb.line_bad);
+    ASSERT_TRUE(boot_seen.big);
+    ASSERT_TRUE(boot_seen.boot1_done);
+    ASSERT_FALSE(boot_seen.boot1_waited);
+    ASSERT_FALSE(boot_seen.boot1_fw_ok);
+    ASSERT_EQ(boot_seen.boot1_writes, 0L);
+    ASSERT_TRUE(boot_seen.boot1_no_pages);
+    ASSERT_TRUE(boot_seen.held);
+    ASSERT_TRUE(boot_seen.rose);
+    ASSERT_TRUE(boot_seen.rose_clean);
+    ASSERT_TRUE(boot_seen.slow_at_end);
+    ASSERT_TRUE(boot_seen.done);
+    check_terminal(utest_result, boot_seen.terminal);
+    ASSERT_FALSE(boot_seen.line_bad);
 }
 
 /* sys_top's handshake with an ARM nearer the real HPS's GPIO round trip,
@@ -2037,7 +1997,6 @@ static void resumes(int *utest_result, size_t at, long saved, long before)
 UTEST_F(mister, a_save_then_load_round_trips_a_running_program)
 {
     ASSERT_TRUE(booted(utest_result));
-    tb.ss.jitter = true;
     tb.ss.poll_each_write = true;
     ASSERT_FALSE(dut->tb_mister_menumask & 1);
     size_t counting;
@@ -2212,7 +2171,7 @@ UTEST_F(mister, the_debug_console_is_in_the_ddr3)
  * the snapshot of it starts the cases after. */
 static bool booted_dcon(int *utest_result)
 {
-    if (!booted(utest_result, MAIN_CLOCK, SW_BIN_DCON))
+    if (!booted(utest_result, SW_BIN_DCON))
         return false;
     return dc_found();
 }
@@ -2275,16 +2234,4 @@ UTEST_F(mister, paced_the_console_keeps_the_tools_pace)
     ASSERT_EQ(tb.ss.outside, 0L);
 }
 
-UTEST_STATE();
-
-int main(int argc, const char *const argv[])
-{
-    if (tb_shard(argc, argv))
-        return tb_shard_run(argc, argv);
-    Verilated::commandArgs(argc, const_cast<char **>(argv));
-    dut = new Vtb_mister;
-    int rc = utest_main(argc, argv);
-    dut->final();
-    delete dut;
-    return rc;
-}
+TB_FORK_MAIN(boot_once)
