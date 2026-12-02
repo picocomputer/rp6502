@@ -31,7 +31,6 @@
 #include "core/sys/xram.h"
 #include "core/term/draw.h"
 #include "core/term/vterm.h"
-#include "tb_shard.h"
 #include "utest.h"
 #include <hardware/dma.h>
 #include <hardware/irq.h>
@@ -350,11 +349,35 @@ bool xreg0(uint8_t channel, uint8_t index, uint16_t word)
 
 /* ---- set up ------------------------------------------------------------ */
 
+/* The fakes as at power on, and pix.c from its init. vga_init starts vga.c
+ * from nothing likewise. */
+static void fresh(void)
+{
+    now_us = 1000000;
+    memset(&fake, 0, sizeof fake);
+    memset(sent, 0, sizeof sent);
+    sent_count = 0;
+    rx_head = rx_tail = 0;
+    request_answered = false;
+    backchannel_irq_on = false;
+    mbuf_callback = NULL;
+    response_count = 0;
+    vterm_page_count = 0;
+    vterm_speed = vterm_speed_set = 0;
+    memset(&select_words, 0, sizeof select_words);
+    memset(&vterm_selection, 0, sizeof vterm_selection);
+    hard_resets = hard_reset_at = 0;
+    memset((void *)regs, 0, sizeof regs);
+    xstack_ptr = XSTACK_SIZE;
+    memset((void *)xram, 0, sizeof xram);
+    pix_init();
+}
+
 /* The RIA boots with the fake VGA as given, and the code page is asked for
- * as oem_init asks for it, after vga_init. Each case is a process of its own
- * (SHARDS, tb_shard.h), so each boots once from nothing. */
+ * as oem_init asks for it, after vga_init. */
 static void boot(bool present, bool old)
 {
+    fresh();
     fake.present = present;
     fake.old = old;
     vga_init();
@@ -408,6 +431,7 @@ UTEST(vga, code_page_goes_before_the_console)
  * that is taken as the VGA takes it. */
 UTEST(vga, a_connect_s_code_page_goes_before_its_hard_reset)
 {
+    fresh();
     fake.present = true;
     vga_init();
     /* Before oem_init has the page that is set, the VGA's own first one. */
@@ -934,4 +958,4 @@ UTEST(vga, no_selection_goes_while_flashing)
     ASSERT_LT(sent_find(0xF, 0x0B, from), 0);
 }
 
-TB_MAIN()
+UTEST_MAIN()

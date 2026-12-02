@@ -59,6 +59,11 @@ void pix_reclock(uint16_t clkdiv_int, uint8_t clkdiv_frac)
 
 void HOST_IN_FLASH_FUNC pix_init(void)
 {
+    // All pix.c holds starts here, so an init is a boot.
+    pix_api_state = pix_api_idle;
+    pix_send_count = 0;
+    pix_device = pix_channel = pix_index = 0;
+
     uint offset = pio_add_program(PIX_PIO, &pix_tx_program);
     pio_sm_config config = pix_tx_program_get_default_config(offset);
     sm_config_set_out_pins(&config, PIX_PIN_BASE, PIX_PIN_COUNT);

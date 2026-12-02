@@ -64,8 +64,8 @@ static enum {
 
 /* DISPLAY is still to go: after a connect, a stop, a break or a new display
  * type. */
-static bool vga_needs_reset = true;
-static vga_canvas_t vga_canvas_current = vga_canvas_console;
+static bool vga_needs_reset;
+static vga_canvas_t vga_canvas_current;
 
 /* A code page still to go, and the console sends the VGA nothing until it
  * has gone. A page asked for before the last one went replaces it, since the
@@ -87,7 +87,7 @@ static bool vga_hard_reset_owed;
  * The backchannel's interrupt ends the wait. An answer is awaited only from a
  * connected VGA. */
 static volatile bool vga_own_awaited;
-static volatile vga_answer_t vga_answer_state = VGA_ANSWER_ACK;
+static volatile vga_answer_t vga_answer_state;
 static uint32_t vga_answer_deadline;
 
 /* A job the console's terminal started (draw_job_started), which the VGA's
@@ -184,7 +184,7 @@ unsigned long HOST_IN_RAM_FUNC vga_frame_count(void)
     return frames;
 }
 
-static int vga_vsync_alarm = -1;
+static int vga_vsync_alarm;
 static bool vga_vsync_alarm_arms;
 static volatile bool vga_vsync_trap_armed;
 static volatile bool vga_vsync_trap_fired;
@@ -866,6 +866,40 @@ void draw_job_started(void)
 
 void HOST_IN_FLASH_FUNC vga_init(void)
 {
+    // All vga.c holds starts here, so an init is a boot.
+    vga_state = VGA_NOT_FOUND;
+    vga_needs_reset = true;
+    vga_canvas_current = vga_canvas_console;
+    vga_code_page_owed = false;
+    vga_code_page = 0;
+    vga_connecting = false;
+    vga_hard_reset_owed = false;
+    vga_own_awaited = false;
+    vga_answer_state = VGA_ANSWER_ACK;
+    vga_answer_deadline = 0;
+    vga_job_hold_end_us = 0;
+    vga_console_paced_us = 0;
+    vga_flash_started = false;
+    vga_pointer_shape = 0;
+    vga_pointer_x = vga_pointer_y = 0;
+    vga_pointer_shape_dirty = vga_pointer_where_dirty = false;
+    vga_pointer_frame = 0;
+    vga_select_frame = 0;
+    vga_vsync_deadline = 0;
+    vga_vsync_frame = 0;
+    vga_vsync_frames = 0;
+    vga_vsync_at_us = 0;
+    vga_flash_linked = false;
+    vga_flash_link_deadline = 0;
+    vga_vsync_alarm = -1;
+    vga_vsync_alarm_arms = false;
+    vga_vsync_trap_armed = false;
+    vga_vsync_trap_fired = false;
+    memset(vga_version_message, 0, sizeof vga_version_message);
+    vga_display_sent = 0;
+    memset(vga_xregs, 0, sizeof vga_xregs);
+    vga_uart_idle = false;
+
     // The terminal first, as connecting resets and sizes it.
     vterm_init(vga_console_cells);
     manifold_set_term_out(vga_console_out);
