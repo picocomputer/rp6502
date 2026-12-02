@@ -37,12 +37,18 @@ extern "C" {
 /* Integer types used for FatFs API */
 
 #if defined(_WIN32)		/* Windows VC++ (for development only) */
+/* RP6502: the types exactly as <windows.h> declares them, so a file that
+/  includes both agrees, without <windows.h> itself. Its min/max and the
+/  isnan/isinf macros here broke C++ <algorithm> and <cmath> for any test
+/  including a FatFs header. ff.c includes <math.h> for FF_PRINT_FLOAT. */
 #define FF_INTDEF 2
-#include <windows.h>
+#include <stddef.h>
+typedef unsigned int	UINT;
+typedef unsigned char	BYTE;
+typedef unsigned short	WORD;
+typedef unsigned long	DWORD;
+typedef wchar_t			WCHAR;
 typedef unsigned __int64 QWORD;
-#include <float.h>
-#define isnan(v) _isnan(v)
-#define isinf(v) (!_finite(v))
 
 #elif (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L) || defined(__cplusplus)	/* C99 or later */
 #define FF_INTDEF 2
