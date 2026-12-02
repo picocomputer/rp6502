@@ -44,7 +44,7 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY LABELS mister)
 set(MISTER_TB ${CMAKE_CURRENT_LIST_DIR})
 
-rp6502_add_module_test(mvideo SHARDS 1
+rp6502_add_module_test(mvideo
     TOP tb_mvideo
     RTL ${RP6502_SRC}/core/vga/scan/timing_pkg.sv
         ${RP6502_SRC}/core/vga/canvas_pkg.sv

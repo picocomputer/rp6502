@@ -19,7 +19,6 @@
 
 #include "Vtb_mvideo.h"
 
-#include "tb_shard.h"
 #include "utest.h"
 
 #include <cstdint>
@@ -565,18 +564,4 @@ UTEST(mvideo, canvas5_320x200)
     canvas_case(utest_result, 5);
 }
 
-UTEST_STATE();
-
-int main(int argc, const char *const argv[])
-{
-    if (tb_shard(argc, argv))
-        return tb_shard_run(argc, argv);
-    Verilated::commandArgs(argc, const_cast<char **>(argv));
-    int rc = utest_main(argc, argv);
-    if (dut)
-    {
-        dut->final();
-        delete dut;
-    }
-    return rc;
-}
+UTEST_MAIN()
