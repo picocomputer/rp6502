@@ -735,13 +735,14 @@ static void vt_compare(const char *name)
                 continue;
             text += t;
             look += !t;
+            /* No padding, so the digest is the same from every compiler. */
             const struct
             {
-                uint8_t y, x;
                 uint32_t cp_a, cp_b, fg_a, fg_b, bg_a, bg_b;
-                uint8_t attr_a, attr_b;
-            } d = {(uint8_t)y, (uint8_t)x, a->cp, b->cp, a->fg, b->known ? b->fg : 0,
-                   a->bg, b->known ? b->bg : 0, a->attr, b->known ? b->attr : 0};
+                uint8_t y, x, attr_a, attr_b;
+            } d = {a->cp, b->cp, a->fg, b->known ? b->fg : 0, a->bg, b->known ? b->bg : 0,
+                   (uint8_t)y, (uint8_t)x, a->attr, b->known ? b->attr : 0};
+            _Static_assert(sizeof d == 28, "the digest hashes padding");
             digest = host_crc32(digest, &d, sizeof d);
             if (details < 64)
             {

@@ -5,10 +5,10 @@
 
 # Bytes 0x80 to 0xFF are the code page's glyphs, so the sets vttest puts in
 # GR with LS1R, LS2R and LS3R do not show there.
-3_10-01 3081B9D9 GR is the code page
+3_10-01 A17D52E2 GR is the code page
 # ENQ has no answerback, and the console draws it as its CP437 glyph.
-6_1-01 D74B1D82 ENQ is drawn
+6_1-01 D09B3512 ENQ is drawn
 # ERM: the console keeps ECMA-48's erasure mode, which xterm ignores, so
 # with ERM set an erase clears the guarded cells too.
-11.6.7.1_2-01 E9425780 ERM is honored
-11.7.1_2-01 E9425780 ERM is honored
+11.6.7.1_2-01 E199CB9C ERM is honored
+11.7.1_2-01 E199CB9C ERM is honored
