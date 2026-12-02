@@ -35,6 +35,8 @@ extern "C" {
 #include "tb_apfcard.h"
 #include "utest.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
