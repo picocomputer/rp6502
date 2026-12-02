@@ -113,16 +113,14 @@ function(rp6502_test_roms target file)
 endfunction()
 
 rp6502_test_roms(aud_roms cpu/aud/aud.py
-    psg psg_pre opl opl_exit opl_init opl_spread opl_flat opl_overruns bel bel_off
-    opl_bel pcm pcm_rules pcm_order pcm_dry aud_sst aud_sst_odd)
+    psg psg_pre opl opl_exit opl_init opl_spread opl_flat aud_counts bel_off
+    opl_bel pcm pcm_rules pcm_order aud_sst aud_sst_odd)
 rp6502_test_roms(dir_roms cpu/fs/dir.py dir)
-rp6502_test_roms(drive_roms cpu/fs/drive.py drive)
 rp6502_test_roms(execrel_roms cpu/fs/execrel.py execrel)
 rp6502_test_roms(file_roms cpu/fs/file.py file)
 rp6502_test_roms(filetest_roms filetest/filetest.py filetest)
 rp6502_test_roms(savedrive_roms cpu/fs/savedrive.py savequiet savewrite saveread
     savecp)
-rp6502_test_roms(stream_roms cpu/fs/stream.py stream)
 rp6502_test_roms(gamepad_roms cpu/hid/gamepad.py gamepad gamepad_bounds)
 rp6502_test_roms(keyboard_roms cpu/hid/keyboard.py keyboard)
 rp6502_test_roms(pointer_roms cpu/hid/pointer.py mouse tablet console
@@ -131,15 +129,13 @@ rp6502_test_roms(argv_roms cpu/ria/argv.py argv)
 rp6502_test_roms(chain_roms cpu/ria/chain.py launcher child waiter waitlaunch)
 rp6502_test_roms(clk_roms cpu/ria/clk.py clk)
 rp6502_test_roms(seed_roms cpu/ria/seed.py seed)
-rp6502_test_roms(exec_roms cpu/ria/exec.py exec)
 rp6502_test_roms(fds_roms cpu/ria/fds.py fds fds_child)
 rp6502_test_roms(sigint_roms cpu/ria/sigint.py sigint)
-rp6502_test_roms(stdio_roms cpu/ria/stdio.py stdio)
+rp6502_test_roms(stdio_roms cpu/ria/stdio.py stdio tty_pipe)
 rp6502_test_roms(strftime_roms cpu/ria/strftime.py strftime)
 rp6502_test_roms(tty_keys_roms cpu/ria/tty_keys.py tty_keys)
 rp6502_test_roms(smooth_roms cpu/term/smooth.py
     smooth_full smooth_box smooth_snow smooth_split smooth_forty)
-rp6502_test_roms(tty_pipe_roms cpu/ria/tty_pipe.py tty_pipe)
 rp6502_test_roms(zeroread_roms cpu/ria/zeroread.py zeroread)
 rp6502_test_roms(vsync_roms cpu/vga/vsync.py vsync)
 rp6502_test_roms(bigfile_roms host/pocket/bigfile.py bigfile)

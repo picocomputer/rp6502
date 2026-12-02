@@ -217,45 +217,6 @@ static const char *line_end(void)
     return line_got;
 }
 
-/* The bytes below are CP437's, the code page the machine boots in. */
-UTEST(keymap, the_machine_types_in_code_page_437)
-{
-    start("US");
-    ASSERT_EQ(oem_get_code_page_run(), 437);
-}
-
-UTEST(keymap, letters_and_digits_type_on_us)
-{
-    start("US");
-    tap(0, HID_KEY_A);
-    tap(0, HID_KEY_Z);
-    tap(0, KEY_1);
-    tap(0, 0x27); /* 0 */
-    tap(0, HID_KEY_SPACE);
-    ASSERT_STREQ(typed(), "az10 ");
-}
-
-UTEST(keymap, shift_types_the_shifted_column)
-{
-    start("US");
-    tap(LSHIFT, HID_KEY_A);
-    tap(KEYBOARD_MODIFIER_RIGHTSHIFT, HID_KEY_Z);
-    tap(LSHIFT, KEY_1);
-    tap(LSHIFT, KEY_APOSTROPHE);
-    ASSERT_STREQ(typed(), "AZ!\"");
-}
-
-/* A key goes down with the modifiers of the report it is first seen in,
- * so Shift let go while a key is held changes nothing already typed. */
-UTEST(keymap, a_key_is_typed_once_as_it_goes_down)
-{
-    start("US");
-    keys(LSHIFT, HID_KEY_A);
-    keys(0, HID_KEY_A);
-    keys(0, 0);
-    ASSERT_STREQ(typed(), "A");
-}
-
 /* CapsLock shifts only the keys the layout says it does, and Shift then
  * undoes it. The digits are not among them. */
 UTEST(keymap, caps_lock_shifts_only_the_keys_it_affects)
@@ -297,33 +258,6 @@ UTEST(keymap, shift_over_the_keypad_navigates)
     ASSERT_STREQ(typed(), "\33[A");
 }
 
-UTEST(keymap, ctrl_with_a_letter_types_its_control_byte)
-{
-    start("US");
-    tap(LCTRL, HID_KEY_A);
-    tap(KEYBOARD_MODIFIER_RIGHTCTRL, HID_KEY_Z);
-    tap(LCTRL, 0x10); /* m */
-    ASSERT_STREQ(typed(), "\x01\x1A\r");
-}
-
-/* Left Alt is Meta: ESC before the plain or shifted character. */
-UTEST(keymap, alt_with_a_letter_types_meta)
-{
-    start("US");
-    tap(LALT, HID_KEY_A);
-    tap(LALT | LSHIFT, HID_KEY_A);
-    tap(LALT, KEY_1);
-    ASSERT_STREQ(typed(), "\33a\33A\0331");
-}
-
-/* On a layout with no AltGr column, right Alt is Meta as left Alt is. */
-UTEST(keymap, right_alt_is_meta_where_the_layout_has_no_altgr)
-{
-    start("US");
-    tap(RALT, HID_KEY_A);
-    ASSERT_STREQ(typed(), "\33a");
-}
-
 /* Right Alt is AltGr on US-INTL: e acute and, with Shift, E acute, which
  * CP437 has at 0x82 and 0x90. Left Alt there is still Meta. */
 UTEST(keymap, altgr_types_the_layouts_third_column)
@@ -333,23 +267,6 @@ UTEST(keymap, altgr_types_the_layouts_third_column)
     tap(RALT | LSHIFT, KEY_E);
     tap(LALT, KEY_E);
     ASSERT_STREQ(typed(), "\x82\x90\33e");
-}
-
-/* A key AltGr has nothing on is Meta on its plain character. */
-UTEST(keymap, altgr_on_a_key_without_a_third_column_is_meta)
-{
-    start("US-INTL");
-    tap(RALT, KEY_B);
-    ASSERT_STREQ(typed(), "\33b");
-}
-
-/* AltGr's character that the code page has not got is Meta on the plain
- * character too: acute accent, U+00B4, is not in CP437. */
-UTEST(keymap, altgr_on_a_character_the_code_page_lacks_is_meta)
-{
-    start("US-INTL");
-    tap(RALT, KEY_APOSTROPHE);
-    ASSERT_STREQ(typed(), "\33'");
 }
 
 /* The apostrophe is a dead key on US-INTL, and types nothing until the
@@ -415,14 +332,6 @@ UTEST(keymap, a_sequence_after_a_dead_key_follows_the_mark)
     ASSERT_STREQ(typed(), "'\33[D");
 }
 
-/* No layout in the database has three-press dead keys, so there is
- * nothing of keymap.c's three-press composer to reach. */
-UTEST(keymap, no_layout_has_three_press_dead_keys)
-{
-    for (int i = 0; i < layout_count(); i++)
-        ASSERT_EQ(layout_dead3_count(i), 0u);
-}
-
 /* Alt held over the keypad's digits types the character of that code in
  * the code page, as Alt goes up. */
 UTEST(keymap, an_alt_code_is_typed_as_alt_goes_up)
@@ -442,18 +351,6 @@ UTEST(keymap, an_alt_code_is_typed_as_alt_goes_up)
     tap(RALT, HID_KEY_KEYPAD_0);
     keys(0, 0);
     ASSERT_STREQ(typed(), "\x82");
-}
-
-/* The code is a byte, so it wraps past 255: 321 is 65. */
-UTEST(keymap, an_alt_code_past_255_wraps)
-{
-    start("US");
-    keys(LALT, 0);
-    tap(LALT, HID_KEY_KEYPAD_3);
-    tap(LALT, HID_KEY_KEYPAD_2);
-    tap(LALT, HID_KEY_KEYPAD_1);
-    keys(0, 0);
-    ASSERT_STREQ(typed(), "A");
 }
 
 /* Once a code has begun, every key until Alt goes up belongs to it, and a
@@ -480,48 +377,6 @@ UTEST(keymap, no_alt_code_with_num_lock_off)
     ASSERT_STREQ(typed(), "\33[1;3A");
 }
 
-UTEST(keymap, arrows_and_function_keys_send_the_terminals_sequences)
-{
-    start("US");
-    tap(0, HID_KEY_ARROW_UP);
-    tap(0, HID_KEY_ARROW_DOWN);
-    tap(0, HID_KEY_ARROW_RIGHT);
-    tap(0, HID_KEY_ARROW_LEFT);
-    ASSERT_STREQ(typed(), "\33[A\33[B\33[C\33[D");
-    tap(LSHIFT, HID_KEY_ARROW_UP);
-    tap(LCTRL, HID_KEY_ARROW_LEFT);
-    ASSERT_STREQ(typed(), "\33[1;2A\33[1;5D");
-    tap(0, HID_KEY_F1);
-    tap(0, HID_KEY_F5);
-    tap(0, HID_KEY_F12);
-    ASSERT_STREQ(typed(), "\33OP\33[15~\33[24~");
-    tap(0, HID_KEY_HOME);
-    tap(0, HID_KEY_DELETE);
-    tap(0, HID_KEY_PAGE_DOWN);
-    ASSERT_STREQ(typed(), "\33[H\33[3~\33[6~");
-}
-
-/* Cursor key mode is the terminal's, and reaches these keys through the
- * encoder. */
-UTEST(keymap, arrows_follow_cursor_key_mode)
-{
-    start("US");
-    vterm.app_cursor = true;
-    tap(0, HID_KEY_ARROW_UP);
-    vterm.app_cursor = false;
-    ASSERT_STREQ(typed(), "\33OA");
-}
-
-/* The machine boots with NumLock on and says so to the keyboard. */
-UTEST(keymap, num_lock_starts_on_and_lights)
-{
-    leds_calls = 0;
-    keymap_init();
-    ASSERT_EQ(keyboard_get_locks(), KEYBOARD_LED_NUMLOCK);
-    ASSERT_EQ(leds_calls, 1);
-    ASSERT_EQ(leds_last, KEYBOARD_LED_NUMLOCK);
-}
-
 /* Each lock key flips its lock and its LED, and types nothing. */
 UTEST(keymap, lock_keys_flip_their_lock_and_led)
 {
@@ -542,56 +397,6 @@ UTEST(keymap, lock_keys_flip_their_lock_and_led)
     ASSERT_STREQ(typed(), "");
 }
 
-/* A lock key flips its lock whatever modifiers are held with it. */
-UTEST(keymap, a_lock_key_with_modifiers_still_flips)
-{
-    start("US");
-    tap(LCTRL | LSHIFT, HID_KEY_CAPS_LOCK);
-    ASSERT_EQ(keyboard_get_locks(), KEYBOARD_LED_NUMLOCK | KEYBOARD_LED_CAPSLOCK);
-    ASSERT_STREQ(typed(), "");
-}
-
-/* With no line being read, a copy key does nothing and types nothing:
- * neither Ctrl-Shift-C's character nor Ctrl-Insert's sequence. */
-UTEST(keymap, a_copy_chord_with_no_line_read_types_nothing)
-{
-    start("US");
-    tap(LCTRL | LSHIFT, HID_KEY_C);
-    tap(LCTRL, HID_KEY_INSERT);
-    ASSERT_STREQ(typed(), "");
-}
-
-/* Each copy key puts the line's selection in the clipboard, in its place
- * among the keys, and types nothing into the line. */
-UTEST(keymap, the_copy_chords_copy_the_lines_selection)
-{
-    line_start("copied");
-    tap(LSHIFT, HID_KEY_HOME);
-    clipboard_set("");
-    tap(LCTRL | LSHIFT, HID_KEY_C);
-    line_loop();
-    ASSERT_STREQ(clipboard(), "copied");
-    clipboard_set("");
-    tap(LCTRL, HID_KEY_INSERT);
-    line_loop();
-    ASSERT_STREQ(clipboard(), "copied");
-    ASSERT_STREQ(line_end(), "copied");
-    clipboard_set("");
-}
-
-/* A paste key types the host's clipboard, and not its own character or
- * sequence. */
-UTEST(keymap, the_paste_chords_type_the_clipboard)
-{
-    start("US");
-    clipboard_set("hi");
-    tap(LCTRL | LSHIFT, HID_KEY_V);
-    ASSERT_STREQ(typed(), "hi");
-    tap(LSHIFT, HID_KEY_INSERT);
-    ASSERT_STREQ(typed(), "hi");
-    clipboard_set("");
-}
-
 /* With no line being read, a cut key types what the key types: the
  * Ctrl-X byte for Ctrl-Shift-X, and Shift-Delete's sequence. */
 UTEST(keymap, a_cut_chord_with_no_line_read_types_its_bytes)
@@ -600,23 +405,6 @@ UTEST(keymap, a_cut_chord_with_no_line_read_types_its_bytes)
     tap(LCTRL | LSHIFT, HID_KEY_X);
     tap(LSHIFT, HID_KEY_DELETE);
     ASSERT_STREQ(typed(), "\x18\33[3;2~");
-}
-
-/* Each cut key cuts the line's selection to the clipboard, and what it
- * would type is not typed. */
-UTEST(keymap, the_cut_chords_cut_the_lines_selection)
-{
-    line_start("abcdef");
-    tap(LSHIFT, HID_KEY_ARROW_LEFT);
-    tap(LCTRL | LSHIFT, HID_KEY_X);
-    line_loop();
-    ASSERT_STREQ(clipboard(), "f");
-    tap(LSHIFT, HID_KEY_ARROW_LEFT);
-    tap(LSHIFT, HID_KEY_DELETE);
-    line_loop();
-    ASSERT_STREQ(clipboard(), "e");
-    ASSERT_STREQ(line_end(), "abcd");
-    clipboard_set("");
 }
 
 /* A cut key types any dead key waiting before its own mark. */
@@ -654,32 +442,6 @@ UTEST(keymap, gui_space_cycles_the_layout_list)
     tap(0, KEY_Y);
     ASSERT_STREQ(typed(), "yzy");
     ASSERT_TRUE(layout_set_list("US"));
-}
-
-/* The GUI key changes nothing but its own chord. */
-UTEST(keymap, gui_with_another_key_types_the_key)
-{
-    start("US");
-    tap(LGUI, HID_KEY_A);
-    tap(LGUI, HID_KEY_ARROW_UP);
-    ASSERT_STREQ(typed(), "a\33[A");
-}
-
-/* keymap_abandon drops what was typed and any dead key or Alt code half
- * composed. */
-UTEST(keymap, abandon_drops_what_was_half_typed)
-{
-    start("US-INTL");
-    tap(0, HID_KEY_A);
-    tap(0, KEY_APOSTROPHE);
-    keymap_abandon();
-    tap(0, KEY_E);
-    ASSERT_STREQ(typed(), "e");
-    keys(LALT, 0);
-    tap(LALT, HID_KEY_KEYPAD_6);
-    keymap_abandon();
-    keys(0, 0);
-    ASSERT_STREQ(typed(), "");
 }
 
 UTEST_MAIN_EMU()

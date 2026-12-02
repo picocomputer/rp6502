@@ -44,13 +44,11 @@ void aud_pcm_clear(void)
     stub_cleared = true;
 }
 
-static uint32_t rng = 1;
-static uint32_t rnd(void)
-{
-    rng = rng * 1664525u + 1013904223u;
-    return rng >> 8;
-}
-
+/* test_pcm builds pcm.c at the emulator's rate and test_pcm48 at the 48 kHz
+ * the FPGA firmware plays at. Each case runs in one of them: the format and
+ * the fade at the emulator's rate, the engine, the counts and the device at
+ * 48 kHz. */
+#if AUD_NATIVE_RATE != 48000
 UTEST(pcm, the_format_parses_only_as_given)
 {
     pcm_fmt_t f;
@@ -67,6 +65,78 @@ UTEST(pcm, the_format_parses_only_as_given)
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
         ASSERT_FALSE(pcm_parse(bad[i], &f));
+}
+
+UTEST(pcm, an_underrun_fades_to_silence_and_play_resumes)
+{
+    const pcm_fmt_t fmt = {22050, 16, 1};
+    pcm_reset(&stub, &fmt);
+    /* 256 frames. The last is taken by about sample 580 at either native
+     * rate, and the output, half the taps behind, is still near 0x4000 at
+     * 600. */
+    static uint8_t loud[512];
+    for (size_t i = 0; i < sizeof loud; i += 2)
+    {
+        loud[i] = 0x00;
+        loud[i + 1] = 0x40;
+    }
+    pcm_put(&stub, loud, sizeof loud);
+    int32_t l, r;
+    for (int i = 0; i < 600; i++)
+        pcm_sample(&stub, &l, &r);
+    ASSERT_EQ(pcm_level(&stub), 0);
+    ASSERT_GT(l, 0x3F00);
+    /* Stepping straight from 0x4000 to zero moved the output by over 4000
+     * from one sample to the next. The fade, 2^5 frames at this rate, moves
+     * it by a few hundred at most, and reaches zero exactly. */
+    int32_t last = l, most = 0;
+    for (int i = 0; i < 1000; i++)
+    {
+        pcm_sample(&stub, &l, &r);
+        const int32_t d = l > last ? l - last : last - l;
+        most = d > most ? d : most;
+        last = l;
+    }
+    ASSERT_LT(most, 600);
+    ASSERT_EQ(l, 0);
+    ASSERT_EQ(r, 0);
+    pcm_put(&stub, loud, 64);
+    /* The filter delays by half its taps, 24 frames, 55 samples at this
+     * rate. */
+    for (int i = 0; i < 80; i++)
+        pcm_sample(&stub, &l, &r);
+    ASSERT_GT(l, 0x3000);
+    ASSERT_EQ(l, r);
+}
+
+/* Every rate fades in about the same time: 2^k frames, k from the step. */
+UTEST(pcm, the_fade_takes_the_same_time_at_any_rate)
+{
+    static const struct
+    {
+        uint32_t rate;
+        int k;
+    } want[] = {{48000, 6}, {44100, 6}, {22050, 5}, {11025, 4}, {8000, 4},
+                {4000, 3}, {2000, 2}, {1000, 1}, {500, 0}, {1, 0}};
+    for (unsigned i = 0; i < sizeof want / sizeof *want; i++)
+    {
+        const uint64_t step = pcm_step(want[i].rate);
+        const int32_t v = 1 << 14;
+        ASSERT_EQ(pcm_fade(v, step), v - (v >> want[i].k));
+        ASSERT_EQ(pcm_fade(-v, step), -v + (v >> want[i].k));
+        ASSERT_EQ(pcm_fade(1, step), 0);
+        ASSERT_EQ(pcm_fade(-1, step), 0);
+        ASSERT_EQ(pcm_fade(0, step), 0);
+    }
+}
+#endif
+
+#if AUD_NATIVE_RATE == 48000
+static uint32_t rng = 1;
+static uint32_t rnd(void)
+{
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
 }
 
 /* The engine has to give rsmp's samples to the bit: the half table read
@@ -179,69 +249,6 @@ UTEST(pcm, takes_counts_what_the_samples_take)
     }
 }
 
-UTEST(pcm, an_underrun_fades_to_silence_and_play_resumes)
-{
-    const pcm_fmt_t fmt = {22050, 16, 1};
-    pcm_reset(&stub, &fmt);
-    /* 256 frames. The last is taken by about sample 580 at either native
-     * rate, and the output, half the taps behind, is still near 0x4000 at
-     * 600. */
-    static uint8_t loud[512];
-    for (size_t i = 0; i < sizeof loud; i += 2)
-    {
-        loud[i] = 0x00;
-        loud[i + 1] = 0x40;
-    }
-    pcm_put(&stub, loud, sizeof loud);
-    int32_t l, r;
-    for (int i = 0; i < 600; i++)
-        pcm_sample(&stub, &l, &r);
-    ASSERT_EQ(pcm_level(&stub), 0);
-    ASSERT_GT(l, 0x3F00);
-    /* Stepping straight from 0x4000 to zero moved the output by over 4000
-     * from one sample to the next. The fade, 2^5 frames at this rate, moves
-     * it by a few hundred at most, and reaches zero exactly. */
-    int32_t last = l, most = 0;
-    for (int i = 0; i < 1000; i++)
-    {
-        pcm_sample(&stub, &l, &r);
-        const int32_t d = l > last ? l - last : last - l;
-        most = d > most ? d : most;
-        last = l;
-    }
-    ASSERT_LT(most, 600);
-    ASSERT_EQ(l, 0);
-    ASSERT_EQ(r, 0);
-    pcm_put(&stub, loud, 64);
-    /* The filter delays by half its taps, 24 frames, 55 samples at this
-     * rate. */
-    for (int i = 0; i < 80; i++)
-        pcm_sample(&stub, &l, &r);
-    ASSERT_GT(l, 0x3000);
-    ASSERT_EQ(l, r);
-}
-
-/* Every rate fades in about the same time: 2^k frames, k from the step. */
-UTEST(pcm, the_fade_takes_the_same_time_at_any_rate)
-{
-    static const struct
-    {
-        uint32_t rate;
-        int k;
-    } want[] = {{48000, 6}, {44100, 6}, {22050, 5}, {11025, 4}, {8000, 4},
-                {4000, 3}, {2000, 2}, {1000, 1}, {500, 0}, {1, 0}};
-    for (unsigned i = 0; i < sizeof want / sizeof *want; i++)
-    {
-        const uint64_t step = pcm_step(want[i].rate);
-        const int32_t v = 1 << 14;
-        ASSERT_EQ(pcm_fade(v, step), v - (v >> want[i].k));
-        ASSERT_EQ(pcm_fade(-v, step), -v + (v >> want[i].k));
-        ASSERT_EQ(pcm_fade(1, step), 0);
-        ASSERT_EQ(pcm_fade(-1, step), 0);
-        ASSERT_EQ(pcm_fade(0, step), 0);
-    }
-}
-
 /* The take that leaves less than a frame is an underrun, once each time
  * the buffer runs dry: a byte short of a frame plays nothing more, and
  * the silent takes after it add none. A clear is not a take, and an open
@@ -337,3 +344,4 @@ UTEST(pcm, the_device_opens_writes_seeks_and_closes)
     ASSERT_EQ(pcm_std_close(desc, &err), STD_OK);
     ASSERT_FALSE(stub_open);
 }
+#endif

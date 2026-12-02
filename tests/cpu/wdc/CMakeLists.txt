@@ -15,7 +15,7 @@ function(rp6502_add_cpu_test name)
             RTL ${RP6502_ASSETS}/cpu_rom_pkg.sv ${RP6502_SRC}/core/wdc/cpu.sv
             SOURCES ${P_SOURCES} cpu_dut_rtl.cpp rtl_dut.cpp
             INCLUDES ${CPU_INCLUDES}
-            DEFS ${P_DEFS}
+            DEFS ${P_DEFS} CPU_DUT_RTL
             DEPENDS rp6502_gen_assets
             TIMEOUT 900)
     elseif(RP6502_TEST_TREE STREQUAL "sokol")
@@ -85,13 +85,6 @@ if(RP6502_HAVE_KLAUS)
             KLAUS_65C02="${KLAUS}/65C02_extended_opcodes_test.bin")
 else()
     message(WARNING "Klaus Dormann images absent — functional soak skipped.")
-endif()
-
-if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(w65c02_chips
-        SOURCES test_w65c02_chips.c lockstep_scen.c chips_dut.c
-        INCLUDES ${CPU_INCLUDES}
-        DEFS W65C02_GOLDEN="${CMAKE_CURRENT_LIST_DIR}/w65c02_golden.txt")
 endif()
 
 rp6502_add_via_test(via

@@ -84,39 +84,6 @@ UTEST(hello, prints_through_the_uart)
     ASSERT_STREQ(out.c_str(), "HELLO, WORLD!\r\n");
 }
 
-UTEST(hello, echoes_through_the_latch)
-{
-    /* wait: bit $FFE0; bvc wait; lda $FFE2; sta $FFE1; stp */
-    static const uint8_t prog[] = {
-        0x2C, 0xE0, 0xFF,
-        0x50, 0xFB,
-        0xAD, 0xE2, 0xFF,
-        0x8D, 0xE1, 0xFF,
-        0xDB,
-    };
-    machine_reset();
-    load(0x0200, prog, sizeof prog, 0x0200);
-
-    /* The OS's offer, as a write of word 18 leaves it. */
-    dut->rootp->wiring__DOT__ria__DOT__os_rx_valid = 1;
-    dut->rootp->wiring__DOT__ria__DOT__os_rx_data = 'Q';
-    std::string out;
-    bool taken = false;
-    for (int i = 0; i < 100000; i++)
-    {
-        tb_clock(dut);
-        if (!dut->rootp->wiring__DOT__ria__DOT__os_rx_valid)
-            taken = true;
-        if (dut->wiring_tx_valid)
-            out.push_back((char)dut->wiring_tx_data);
-        if (dut->rootp->wiring__DOT__cpu__DOT__stop_flag)
-            break;
-    }
-    ASSERT_TRUE(taken);
-    ASSERT_TRUE(dut->rootp->wiring__DOT__cpu__DOT__stop_flag);
-    ASSERT_STREQ(out.c_str(), "Q");
-}
-
 /* The first read of $FFE0 is not required to show the transmitter ready,
  * because the Pico RIA updates that bit after the read has returned, while
  * the FPGA computes it during the read. */

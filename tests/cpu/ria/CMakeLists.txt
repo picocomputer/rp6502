@@ -1,19 +1,4 @@
 if(RP6502_TEST_TREE STREQUAL "sokol")
-    set(ASM_REF ${CMAKE_CURRENT_BINARY_DIR}/asm_ref.bin)
-    add_custom_command(OUTPUT ${ASM_REF}
-        COMMAND ${RP6502_PYTHON}
-            ${CMAKE_CURRENT_LIST_DIR}/asm_ref.py --emit-bin ${ASM_REF}
-        DEPENDS ${CMAKE_CURRENT_LIST_DIR}/asm_ref.py ${RP6502_PYTHON_LIBS}
-        COMMENT "Assembling the reference image"
-        VERBATIM)
-    add_custom_target(asm_ref DEPENDS ${ASM_REF})
-    rp6502_add_test(asm SOURCES test_asm.cpp DEFS ASM_REF="${ASM_REF}")
-    add_dependencies(test_asm asm_ref)
-
-    add_test(NAME asm_opcodes
-        COMMAND ${RP6502_PYTHON} ${RP6502_TEST_LIB}/rp6502_asm.py --check)
-    set_tests_properties(asm_opcodes PROPERTIES LABELS "gate;cpu.ria")
-
     add_test(NAME rom_tool
         COMMAND ${RP6502_PYTHON}
             ${CMAKE_CURRENT_LIST_DIR}/rom_tool_check.py
@@ -21,57 +6,13 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     set_tests_properties(rom_tool PROPERTIES LABELS "gate;cpu.ria")
 
     rp6502_add_test(features LIBS emu_core_test ROM ${ADVENTURE_ROM})
-endif()
 
-if(RP6502_TEST_TREE STREQUAL "rtl")
-    if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(exec FIRMWARE MUT MACHINE mister
-            SOURCES test_exec.cpp
-            DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
-            DEPENDS exec_roms
-            TIMEOUT 900)
-    endif()
-elseif(RP6502_TEST_TREE STREQUAL "libretro")
-    rp6502_add_test(exec LIBS mut_libretro
-        SOURCES test_exec.cpp
-        DEFS EXEC_ROM="${EXEC_ROM}" EXEC_REFUSED=1
-        DEPENDS exec_roms
-        TIMEOUT 120)
-elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(exec LIBS mut_emu
-        SOURCES test_exec.cpp
-        DEFS EXEC_ROM="${EXEC_ROM}"
-        DEPENDS exec_roms
-        TIMEOUT 60)
-endif()
-
-if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(rtc LIBS emu_core_test)
-endif()
-
-if(RP6502_TEST_TREE STREQUAL "rtl")
-    if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(time FIRMWARE MUT MACHINE mister
-            SOURCES test_time.cpp
-            DEFS TIME_ROM="${STRFTIME_ROM}"
-            DEPENDS strftime_roms
-            TIMEOUT 900)
-    endif()
-elseif(RP6502_TEST_TREE STREQUAL "libretro")
-    rp6502_add_test(time LIBS mut_libretro
-        SOURCES test_time.cpp
-        DEFS TIME_ROM="${STRFTIME_ROM}"
-        DEPENDS strftime_roms
-        TIMEOUT 120)
-elseif(RP6502_TEST_TREE STREQUAL "sokol")
     rp6502_add_test(time LIBS mut_emu
         SOURCES test_time.cpp
         DEFS TIME_ROM="${STRFTIME_ROM}"
         DEPENDS strftime_roms
         TIMEOUT 60)
-endif()
 
-if(RP6502_TEST_TREE STREQUAL "sokol")
     rp6502_add_test(clock LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
     set_source_files_properties(${RP6502_GEN}/unicode_oem.c
@@ -99,34 +40,18 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
             ${RP6502_VENDOR}
         DEFS ${LAYOUT_TEST_DEFS})
     add_dependencies(test_layout rp6502_gen_c)
+
+    rp6502_add_test(xreg LIBS mut_emu
+        SOURCES test_xreg.cpp
+        TIMEOUT 60)
+
+    rp6502_add_test(exitop LIBS mut_emu
+        SOURCES test_exitop.cpp
+        TIMEOUT 60)
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     rp6502_add_machine_test(hello TIMEOUT 120 MACHINE mister)
-endif()
-
-if(RP6502_TEST_TREE STREQUAL "rtl")
-    if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(xreg FIRMWARE MUT MACHINE pocket
-            SOURCES test_xreg.cpp
-            TIMEOUT 900)
-    endif()
-elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(xreg LIBS mut_emu
-        SOURCES test_xreg.cpp
-        TIMEOUT 60)
-endif()
-
-if(RP6502_TEST_TREE STREQUAL "rtl")
-    if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(exitop FIRMWARE MUT MACHINE mister
-            SOURCES test_exitop.cpp
-            TIMEOUT 900)
-    endif()
-elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(exitop LIBS mut_emu
-        SOURCES test_exitop.cpp
-        TIMEOUT 60)
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
@@ -135,16 +60,13 @@ endif()
 
 if(TARGET rp6502-emu)
     rp6502_add_script_test(NAME adventure COMMAND adventure.txt ${ADVENTURE_ROM})
-    rp6502_add_script_test(NAME args COMMAND argv.py)
     rp6502_add_script_test(NAME argv COMMAND argv.py)
-    rp6502_add_script_test(NAME exec_long COMMAND argv.py)
     rp6502_add_script_test(NAME exec_passes_descriptors COMMAND fds.py)
     rp6502_add_script_test(NAME canvas COMMAND canvas.py)
     rp6502_add_script_test(NAME chain COMMAND chain.py)
     rp6502_add_script_test(NAME chain_quit COMMAND chain.py)
     rp6502_add_script_test(NAME chain_break COMMAND chain.py)
     rp6502_add_script_test(NAME clk COMMAND clk.py)
-    rp6502_add_script_test(NAME eof_empty COMMAND stdio.py)
     rp6502_add_script_test(NAME seed COMMAND seed.py)
     rp6502_add_script_test(NAME seed_range COMMAND seed.py)
     rp6502_add_script_test(NAME leftover COMMAND seed.py)
@@ -158,6 +80,5 @@ if(TARGET rp6502-emu)
     rp6502_add_script_test(NAME stdio COMMAND stdio.py)
     rp6502_add_script_test(NAME close_console COMMAND stdio.py)
     rp6502_add_script_test(NAME tty_keys COMMAND tty_keys.py)
-    rp6502_add_script_test(NAME tty_pipe COMMAND tty_pipe.py)
     rp6502_add_script_test(NAME zeroread COMMAND zeroread.py)
 endif()

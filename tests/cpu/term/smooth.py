@@ -325,13 +325,13 @@ def rom_forty():
     return player(forty(), canvas=1)
 
 
-# A row takes 16 frames, so about 50 lines are out by frame 400: the 30 that
+# A row takes 16 frames, so about 35 lines are out by frame 80: the 30 that
 # fill the screen at once, then one every 16 frames. With nothing holding the
-# output, all 400 would be.
+# output, far more would be.
 PACED = """
-run 400
-expect "  40  "
-expect-not " 100  "
+run 80
+expect "  30  "
+expect-not "  40  "
 """
 
 

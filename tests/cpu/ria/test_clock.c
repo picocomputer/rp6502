@@ -22,19 +22,12 @@ UTEST(clock, run_time_is_exact_and_reproducible)
     ASSERT_EQ(host_clock_us() - t0, 1000000ull);
 
     /* A program restart does not reset the clock, and six frames are 3150
-     * scanlines of 2000/63 us each, so they add exactly 100 ms. */
-    ASSERT_TRUE(emu_restart(TEST_FIXTURE));
-    run_frames(6);
-    ASSERT_EQ(host_clock_us() - t0, 1100000ull);
-}
-
-UTEST(clock, time_is_phi2_independent)
-{
+     * scanlines of 2000/63 us each, so they add exactly 100 ms, whatever
+     * the 6502's clock. */
     ASSERT_TRUE(emu_restart(TEST_FIXTURE));
     phi2_set_khz_run(2000);
-    uint64_t t0 = host_clock_us();
-    run_frames(60);
-    ASSERT_EQ(host_clock_us() - t0, 1000000ull);
+    run_frames(6);
+    ASSERT_EQ(host_clock_us() - t0, 1100000ull);
 }
 
 UTEST(clock, phi2_get_set)

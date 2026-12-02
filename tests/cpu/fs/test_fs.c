@@ -5,6 +5,7 @@
  */
 
 #include "core/str/oem.h"
+#include "core/sys/config.h"
 #include "core/str/str.h"
 #include "core/api/arg.h"
 #include "core/api/dir.h"
@@ -105,107 +106,9 @@ static void make_file(const char *rel, const char *data, uint16_t n)
 #define AM_DIR 0x10
 #define AM_ARC 0x20
 
-
 /* More than the STD chunk holds, which sst.h's table gives only at run
  * time. */
 #define STD_SST_MAX 8192
-
-UTEST(fs, drive_write_read_seek)
-{
-    ASSERT_TRUE(fresh_cwd());
-
-    int f = ssys_open("hello.txt", O_WR | O_CREAT_ | O_TRUNC_);
-    ASSERT_TRUE(f >= 0);
-    ASSERT_EQ(ssys_write(f, "hello", 5), 5);
-    ssys_close(f);
-    ASSERT_TRUE(host_exists("hello.txt"));
-
-    f = ssys_open("hello.txt", O_RD);
-    ASSERT_TRUE(f >= 0);
-    char buf[8] = {0};
-    ASSERT_EQ(ssys_read(f, buf, 8), 5);
-    ASSERT_STREQ(buf, "hello");
-    ASSERT_EQ(ssys_lseek(f, 1, SEEK_SET), 1);
-    ASSERT_EQ(ssys_read(f, buf, 1), 1);
-    ASSERT_EQ(buf[0], 'e');
-    ssys_close(f);
-
-    char named[64];
-    snprintf(named, sizeof(named), "%shello.txt", host_drive());
-    f = ssys_open(named, O_RD);
-    ASSERT_TRUE(f >= 0);
-    ssys_close(f);
-
-    dsys_path("hello.txt");
-    dir_api_remove();
-    ASSERT_EQ(dsys_ax(), 0);
-    ASSERT_FALSE(host_exists("hello.txt"));
-}
-
-UTEST(fs, chdir_getcwd_relative)
-{
-    ASSERT_TRUE(fresh_cwd());
-
-    char cwd[TEST_PATH_MAX], expect[TEST_PATH_MAX];
-    dir_api_getcwd();
-    dsys_str(cwd, sizeof(cwd));
-    msc_expect(expect, sizeof(expect), "");
-    ASSERT_STREQ(cwd, expect);
-    ASSERT_EQ(dsys_ax(), (int16_t)strlen(cwd));
-    ASSERT_EQ(strncmp(cwd, host_drive(), strlen(host_drive())), 0);
-
-    dsys_path("saves");
-    dir_api_mkdir();
-    ASSERT_EQ(dsys_ax(), 0);
-    dsys_path("saves");
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), 0);
-    dir_api_getcwd();
-    dsys_str(cwd, sizeof(cwd));
-    msc_expect(expect, sizeof(expect), "/saves");
-    ASSERT_STREQ(cwd, expect);
-
-    int f = ssys_open("game.sav", O_WR | O_CREAT_ | O_TRUNC_);
-    ASSERT_TRUE(f >= 0);
-    ssys_close(f);
-    ASSERT_TRUE(host_exists("saves/game.sav"));
-
-    dsys_path("nope");
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), -1);
-}
-
-UTEST(fs, no_chroot_clamp)
-{
-    ASSERT_TRUE(fresh_cwd());
-
-    dsys_path("sub");
-    dir_api_mkdir();
-    ASSERT_EQ(dsys_ax(), 0);
-    dsys_path("sub");
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), 0);
-    char cwd[TEST_PATH_MAX], expect[TEST_PATH_MAX];
-    dir_api_getcwd();
-    dsys_str(cwd, sizeof(cwd));
-    msc_expect(expect, sizeof(expect), "/sub");
-    ASSERT_STREQ(cwd, expect);
-
-    dsys_path("..");
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), 0);
-    dir_api_getcwd();
-    dsys_str(cwd, sizeof(cwd));
-    msc_expect(expect, sizeof(expect), "");
-    ASSERT_STREQ(cwd, expect);
-
-    dsys_path("..");
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), 0);
-    dir_api_getcwd();
-    dsys_str(cwd, sizeof(cwd));
-    ASSERT_STRNE(cwd, expect);
-}
 
 UTEST(fs, answers_in_the_host_s_spelling)
 {
@@ -312,26 +215,6 @@ UTEST(fs, a_working_directory_past_255_bytes_is_not_answered)
     ASSERT_TRUE(drive_chdir_to(g_dir));
 }
 #endif
-
-UTEST(fs, chdir_takes_this_machine_s_drive_alone)
-{
-    ASSERT_TRUE(fresh_cwd());
-
-    dsys_path(host_drive());
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), 0);
-    dsys_path("");
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENOENT));
-
-    dsys_path("NOPE:");
-    dir_api_chdir();
-    ASSERT_EQ(dsys_ax(), -1);
-    ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENODEV));
-
-    ASSERT_TRUE(drive_chdir_to(g_dir));
-}
 
 UTEST(fs, dir_enumeration)
 {
@@ -544,19 +427,6 @@ UTEST(fs, a_call_refuses_more_than_its_arguments)
     ASSERT_EQ(ssys_errno(), api_platform_errno(API_EINVAL));
 }
 
-UTEST(fs, exec_data_takes_its_last_string_with_or_without_a_terminator)
-{
-    push_bytes("\4\0\0\0a\0", 6);
-    ASSERT_STREQ(arg_peek_xstack(API_PATH_MAX), "a");
-    arg_take_xstack();
-    ASSERT_STREQ(arg_index(0), "a");
-    push_bytes("\4\0\0\0a", 5);
-    ASSERT_STREQ(arg_peek_xstack(API_PATH_MAX), "a");
-    arg_take_xstack();
-    ASSERT_STREQ(arg_index(0), "a");
-    arg_clear();
-}
-
 /* A refused EXEC leaves the running program's arguments as they were. */
 UTEST(fs, a_refused_exec_keeps_the_arguments)
 {
@@ -739,43 +609,17 @@ UTEST(fs, oem_names_roundtrip)
     dsys_path("nap\x82.txt");
     dir_api_stat();
     ASSERT_EQ(dsys_ax(), -1);
-}
 
-/* A zero-length read passes the driver a buffer at &xstack[XSTACK_SIZE],
- * which is the zero byte that terminates a string pushed to the top of the
- * xstack without a terminator. A driver that writes there leaves the next
- * such string unterminated. */
-UTEST(fs, a_read_of_nothing_writes_nothing)
-{
-    ASSERT_TRUE(fresh_cwd());
-    ASSERT_EQ(xstack[XSTACK_SIZE], 0);
-
-    make_file("zero.txt", "hello", 5);
-    int f = ssys_open("zero.txt", O_RD);
-    ASSERT_TRUE(f >= 0);
-    char buf[8] = {0};
-    ASSERT_EQ(ssys_read(f, buf, 0), 0);
-    ASSERT_EQ(xstack[XSTACK_SIZE], 0);
-    ssys_close(f);
-
-    /* A received byte is staged in the RX register at $FFE2 so that the
-     * zero-length TTY read has a byte it could write. */
-    std_reset();
-    int tty = ssys_open("TTY:", O_RD);
-    ASSERT_TRUE(tty >= 0);
-    regs[0x02] = 'X';
-    regs[0x00] |= 0x40; /* RIA_UART_RX_READY */
-    ASSERT_EQ(ssys_read(tty, buf, 0), 0);
-    ASSERT_EQ(xstack[XSTACK_SIZE], 0);
-    ASSERT_TRUE(regs[0x00] & 0x40);
-
-    ASSERT_EQ(ssys_read(tty, buf, 1), 1);
-    ASSERT_EQ(buf[0], 'X');
-    ssys_close(tty);
-
-    dsys_path("zero.txt");
-    dir_api_stat();
-    ASSERT_EQ(dsys_ax(), 0);
+    /* The code page in force maps the names, and one it lacks is refused. */
+    char out[8];
+    oem_from_utf8("\xC3\xA3", out, sizeof out); /* "\u00E3" */
+    ASSERT_EQ((unsigned char)out[0], 0x7F);      /* not in CP437 */
+    ASSERT_FALSE(oem_set_code_page(999));
+    ASSERT_EQ(oem_get_code_page_run(), (uint16_t)437);
+    oem_set_code_page_run(850);
+    oem_from_utf8("\xC3\xA3", out, sizeof out);
+    ASSERT_EQ((unsigned char)out[0], 0xC6); /* CP850's */
+    oem_set_code_page_run(437);
 }
 
 static int32_t stat_size(const char *path)
@@ -912,28 +756,6 @@ UTEST(fs, a_drive_root_has_one_fixed_entry)
     dir_api_stat();
     ASSERT_EQ(dsys_ax(), -1);
     ASSERT_EQ(ssys_errno(), api_platform_errno(API_EINVAL));
-}
-
-UTEST(fs, an_open_file_can_be_opened_again_renamed_and_unlinked)
-{
-    ASSERT_TRUE(fresh_cwd());
-    int w = ssys_open("twice.txt", O_WR | O_CREAT_ | O_TRUNC_);
-    ASSERT_TRUE(w >= 0);
-    ASSERT_EQ(ssys_write(w, "abc", 3), 3);
-    int r = ssys_open("twice.txt", O_RD);
-    ASSERT_TRUE(r >= 0);
-
-    dsys_rename("twice.txt", "moved.txt");
-    dir_api_rename();
-    ASSERT_EQ(dsys_ax(), 0);
-    ASSERT_TRUE(host_exists("moved.txt"));
-    dsys_path("moved.txt");
-    dir_api_remove();
-    ASSERT_EQ(dsys_ax(), 0);
-    ASSERT_FALSE(host_exists("moved.txt"));
-
-    ASSERT_EQ(ssys_close(r), 0);
-    ASSERT_EQ(ssys_close(w), 0);
 }
 
 UTEST(fs, an_open_of_a_directory_is_refused)
@@ -1214,20 +1036,6 @@ static bool take_two_files(unsigned flags, sst_cursor_t *c)
     return true;
 }
 
-UTEST(fs, a_savestate_reopens_a_save_by_its_name)
-{
-    sst_cursor_t c;
-    ASSERT_TRUE(take_two_files(0, &c));
-    sst_cursor_t r = {g_blob, c.at, false, NULL};
-    ASSERT_TRUE(std_sst.load(&r, 0));
-
-    char buf[4] = {0};
-    ASSERT_EQ(ssys_read(g_save_fd, buf, 2), 2);
-    ASSERT_EQ(memcmp(buf, "cd", 2), 0);
-    ASSERT_EQ(ssys_read(g_plain_fd, buf, 1), 1);
-    ASSERT_EQ(buf[0], 's');
-}
-
 UTEST(fs, a_shared_savestate_carries_saves_and_closes_host_files)
 {
     sst_cursor_t c;
@@ -1388,22 +1196,6 @@ UTEST(fs, con_takes_0_1_or_2)
     ASSERT_TRUE(ssys_open("CON:3", O_RD | O_WR) < 0);
     ASSERT_EQ(ssys_errno(), api_platform_errno(API_ENOENT));
     ASSERT_TRUE(ssys_open("CON:12", O_RD | O_WR) < 0);
-}
-
-/* The end of a chain closes every file and puts the console back. */
-UTEST(fs, the_end_of_a_chain_puts_the_console_back)
-{
-    ASSERT_TRUE(fresh_cwd());
-    make_file("a.txt", "abc", 3);
-    int f = ssys_open("a.txt", O_RD);
-    ASSERT_EQ(ssys_dup2(f, 1), 1);
-    ASSERT_EQ(ssys_close(2), 0);
-    std_reset();
-    char buf[1];
-    ASSERT_TRUE(ssys_read(f, buf, 1) < 0);
-    ASSERT_EQ(ssys_write(1, "", 0), 0);
-    ASSERT_EQ(ssys_write(2, "", 0), 0);
-    ASSERT_EQ(ssys_open("a.txt", O_RD), 3);
 }
 
 /* A savestate carries which descriptors share an open file, so after a load

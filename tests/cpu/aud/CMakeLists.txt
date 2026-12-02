@@ -34,22 +34,18 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
     rp6502_add_machine_test(aud FIRMWARE MACHINE pocket
-        DEFS AUD_ROM_PSG="${PSG_ROM}" AUD_ROM_OPL="${OPL_ROM}"
-            AUD_ROM_PSG_PRE="${PSG_PRE_ROM}"
+        DEFS AUD_ROM_PSG="${PSG_ROM}"
             AUD_ROM_OPL_EXIT="${OPL_EXIT_ROM}"
             AUD_ROM_OPL_INIT="${OPL_INIT_ROM}"
-            AUD_ROM_OPL_OVERRUNS="${OPL_OVERRUNS_ROM}"
-            AUD_ROM_BEL="${BEL_ROM}" AUD_ROM_OPL_BEL="${OPL_BEL_ROM}"
-            AUD_ROM_PCM="${PCM_ROM}" AUD_ROM_PCM_RULES="${PCM_RULES_ROM}"
+            AUD_ROM_COUNTS="${AUD_COUNTS_ROM}"
+            AUD_ROM_PCM_RULES="${PCM_RULES_ROM}"
             AUD_ROM_PCM_ORDER="${PCM_ORDER_ROM}"
-            AUD_ROM_PCM_DRY="${PCM_DRY_ROM}"
         DEPENDS aud_roms
         TIMEOUT 600)
 endif()
 
 if(TARGET rp6502-emu)
-    foreach(test psg psg_pre opl opl_init opl_exit bel opl_bel bel_off pcm
-            pcm_rules)
+    foreach(test psg psg_pre opl_init opl_exit opl_bel bel_off pcm pcm_rules)
         rp6502_add_script_test(NAME ${test} COMMAND aud.py)
     endforeach()
 endif()

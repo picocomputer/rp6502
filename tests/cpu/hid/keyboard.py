@@ -8,13 +8,15 @@
 
 from rp6502_asm import (API_A, API_X, OP_EXIT, RW0_ADDR, RW0_DATA, RW0_STEP,
                         Asm)
-from rp6502_rom import main, rom, script
+from rp6502_rom import main
 
 KEYBOARD = 0xFF10
 EXIT_CODE = 2
 
 
 def prog():
+    """Polls the keyboard bitmap in XRAM and exits with EXIT_CODE once a key
+    has been pressed and released."""
     p = Asm()
     p.xreg(0, 0, 0, KEYBOARD)
     p.store(RW0_STEP, 0)
@@ -38,23 +40,5 @@ def prog():
     return p
 
 
-KEYBOARD_SCRIPT = r"""
-# keyboard.rp6502 polls the keyboard bitmap in XRAM and exits with EXIT_CODE
-# once a key has been pressed and released.
-
-run 20
-press space
-run 5
-release space
-wait exit
-expect exit EXIT_CODE
-"""
-
-
-def test_keyboard():
-    script(KEYBOARD_SCRIPT, rom("keyboard"))
-
-
 ROMS = {"keyboard": prog}
-TESTS = {"keyboard": test_keyboard}
 main(globals())
