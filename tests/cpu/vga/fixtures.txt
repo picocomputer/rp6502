@@ -109,7 +109,7 @@ mode5c_stack 3CE4296B vsync=480
 mode6_custom 4CB04A17 pointer=100,80 vsync=480
 mode6_custom_dbl 8075CEE9 pointer=60,40 vsync=480
 mode6_custom_end 62525455 pointer=100,60 vsync=480
-mode6_custom_flip 220ED190 pointer=316,236 vsync=480
+mode6_custom_flip 220ED190 pointer=316,236 machine vsync=480
 mode6_custom_past 00000000 pointer=100,60 vsync=480
 mode6_system320 EB3693E6 pointer=80,60 machine vsync=480
 mode6_system640 A7FB0A8B pointer=100,60 vsync=480

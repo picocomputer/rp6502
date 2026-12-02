@@ -82,9 +82,9 @@ static void draw_pointer(int *utest_result, const corpus_row_t *row, const char 
     mut_pointer_gone();
 }
 
-/* A smooth scroll, drawn frame by frame. Frames in a row that are the same
- * are one picture, so the boot, which takes a different number of frames on
- * each machine, falls away. The scroll's pictures, between the one it starts
+/* A smooth scroll, drawn frame by frame until it has landed. Frames in a
+ * row that are the same are one picture, so the boot, which takes a
+ * different number of frames on each machine, falls away. The scroll's pictures, between the one it starts
  * from and the one it lands on, each last per_step frames; there are steps
  * of them, and the CRC is of their CRCs and the landed picture's. */
 static void draw_smooth(int *utest_result, const corpus_row_t *row, const char *how,
@@ -111,6 +111,10 @@ static void draw_smooth(int *utest_result, const corpus_row_t *row, const char *
             crcs[n] = c;
             runs[n++] = 1;
         }
+        /* Done once a picture after the scroll's has held longer than a
+         * step. */
+        if (n >= steps + 2 && runs[n - 1] > per_step)
+            break;
     }
     /* The landed picture holds to the end, and before the scroll's
      * pictures is the one it started from, which held while it waited. */
@@ -253,6 +257,11 @@ UTEST(machine, fill_three640_16bpp_spr)
 UTEST(machine, mode6_system320)
 {
     run_rows(utest_result, "mode6_system320");
+}
+
+UTEST(machine, mode6_custom_flip)
+{
+    run_rows(utest_result, "mode6_custom_flip");
 }
 
 UTEST(machine, mode0_smooth_up640)
