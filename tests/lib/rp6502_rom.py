@@ -32,9 +32,10 @@ def rom(name):
     return str(Path(os.environ["RP6502_ROMS"]) / f"{name}.rp6502")
 
 
-def save_dir():
-    """Returns the folder behind SAVE:, which ctest gives with --save-dir."""
-    return Path(sys.argv[sys.argv.index("--save-dir") + 1]).resolve()
+def work_dir():
+    """Returns the test's own folder, where ctest runs it, which holds the
+    save.sav that ctest gives it with --save-file."""
+    return Path.cwd().resolve()
 
 
 def script(text, *words):

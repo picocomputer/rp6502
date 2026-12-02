@@ -14,6 +14,7 @@
 #include "ria-w/net/cyw.h"
 #include "ria-w/net/wifi.h"
 #include "core/str/str.h"
+#include "credits.h"
 #include "machine.h"
 #include <pico.h>
 #include <string.h>
@@ -128,7 +129,7 @@ const char *help_lookup(const char *word, const char *sub, mon_response_fn *fn)
         return NULL;
     }
     if (!strcasecmp(word, STR_ABOUT) || !strcasecmp(word, STR_CREDITS))
-        return STR_HELP_ABOUT;
+        return PICO_CREDITS;
     return help_find(HELP_COMMANDS, HELP_COMMANDS_COUNT, word, fn);
 }
 
@@ -167,8 +168,6 @@ void HOST_IN_FLASH_FUNC help_mon_help(const char *args)
 #ifdef RP6502_RIA_W
     if (!sub && !strcasecmp(word, STR_SET))
         mon_add_response_utf8(S(STR_HELP_SET_W));
-    else if (!strcasecmp(word, STR_ABOUT) || !strcasecmp(word, STR_CREDITS))
-        mon_add_response_utf8(STR_HELP_ABOUT_W);
 #endif
     if (fn != NULL)
         mon_add_response_fn(fn);

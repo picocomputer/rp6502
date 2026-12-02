@@ -7,7 +7,7 @@
 #include "vga/com/manifold.h"
 #include "core/sys/ring.h"
 #include "vga/usb/cdc.h"
-#include "rtt.h"
+#include "core/com/dcon.h"
 #include <tusb.h>
 #include <pico/stdlib.h>
 #include <hardware/clocks.h>
@@ -67,8 +67,10 @@ void manifold_term_putc(char ch)
     manifold_term_out(&ch, 1, true);
 }
 
-/* OUT: a byte goes to the USB port, a debug probe, and the console. The USB
- * port's ring is waited on for room, which cdc_task makes or purges. */
+/* OUT: a byte goes to the USB port, the debug console, and the console's
+ * terminal. The USB port's ring is waited on for room, which cdc_task makes
+ * or purges. The debug console never holds it: the RIA's UART has no flow
+ * control, so it is built here with no pace. */
 void manifold_out_write(char ch)
 {
     while (!RING_PUT(&manifold_out, ch))
@@ -76,9 +78,7 @@ void manifold_out_write(char ch)
         cdc_task();
         tud_task();
     }
-#if RP6502_RTT_STDIO
-    rtt_write(&ch, 1);
-#endif
+    dcon_write(&ch, 1);
     manifold_term_out(&ch, 1, true);
 }
 
@@ -91,6 +91,12 @@ static void manifold_stdio_out_chars(const char *buf, int length)
 
 void manifold_init(void)
 {
+#if RP6502_CONSOLE_DEBUG
+    /* The debug console's block, which no boot clears; see dcon.h. A tool
+     * that asks for pacing here is released at once. */
+    static uint32_t __uninitialized_ram(manifold_dcon)[DCON_SIZE / 4];
+    dcon_init(manifold_dcon, false, NULL);
+#endif
     /* The UART runs from the USB PLL, so changing the system clock for a new
      * display never touches it. Resetting it after a reclock instead, with
      * the RIA part way through a burst of text, left the receiver out of step
@@ -125,21 +131,21 @@ void manifold_task(void)
     while (uart_is_writable(MANIFOLD_UART_INTERFACE) && RING_GET(&manifold_in, &ch))
         uart_get_hw(MANIFOLD_UART_INTERFACE)->dr = ch;
 
-    // IN from a debug probe joins the USB port's, and its break is a break
-    // on the UART, held as long as a host holds one.
-    while (manifold_in_free() && rtt_read(&ch, 1))
+    // IN from the debug console joins the USB port's, and its break is a
+    // break on the UART, held as long as a host holds one.
+    while (manifold_in_free() && dcon_read(&ch, 1))
         manifold_in_write(ch);
-    static absolute_time_t rtt_break_end;
-    static bool rtt_breaking;
-    if (rtt_break())
+    static absolute_time_t dcon_break_end;
+    static bool dcon_breaking;
+    if (dcon_break())
     {
-        rtt_breaking = true;
-        rtt_break_end = make_timeout_time_ms(100);
+        dcon_breaking = true;
+        dcon_break_end = make_timeout_time_ms(100);
         manifold_set_uart_break(true);
     }
-    else if (rtt_breaking && time_reached(rtt_break_end))
+    else if (dcon_breaking && time_reached(dcon_break_end))
     {
-        rtt_breaking = false;
+        dcon_breaking = false;
         manifold_set_uart_break(false);
     }
 

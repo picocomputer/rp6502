@@ -17,4 +17,9 @@ extern bool tb_mac_keys;
  * this is what was put there. */
 const char *tb_clipboard_text(void);
 
+/* The test bench's host has no .sav of its own unless a test names one
+ * (host_save_file), as --save-file does. The path is copied; NULL clears
+ * it. */
+void tb_set_save_file(const char *path);
+
 #endif /* _TESTS_BENCH_TB_SEED_H_ */

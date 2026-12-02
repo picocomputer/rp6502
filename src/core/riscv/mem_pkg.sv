@@ -13,6 +13,6 @@ package mem_pkg;
 
     localparam int MEM_WORDS = 131072;  // 512 KB
     localparam int MEM_AW = $clog2(MEM_WORDS);
-    localparam int ROM_WORDS = 65536;  // 256 KB
+    localparam int ROM_WORDS = 98304;  // 384 KB
 
 endpackage

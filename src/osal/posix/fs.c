@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Paths arrive in the 6502's OEM code page and may carry this drive's name;
- * path_to_utf8 in osal/posix/dir.h takes both off before every libc call. A
- * SAVE: name and the host path of an installed file are not drive paths and do
- * not go through it.
+ * path_to_utf8 in osal/posix/dir.h takes both off before every libc call.
+ * The host's file of the ROM on no drive (core/rom/nodrive.h) is not a
+ * drive path and does not go through it. SAVE: is a drive of its own,
+ * osal/fat's.
  */
 
 #include "osal/fs.h"
@@ -14,9 +15,7 @@
 #include "osal/posix/dir.h"
 #include "osal/posix/errmap.h"
 #include "osal/posix/fs.h"
-#include "core/rom/rom.h"
-#include "core/str/str.h"
-#include "host/host.h"
+#include "core/rom/nodrive.h"
 #include <errno.h>
 #include <unistd.h>
 #include <sys/resource.h>
@@ -26,13 +25,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
 #include <utime.h>
-#ifdef __EMSCRIPTEN__
-#include "osal/emscripten/os.h"
-#endif
 
 /* A descriptor is this host's own fd, so there is no pool of open files here.
  * The OS cannot report the name a descriptor was opened by, and a savestate
@@ -48,24 +45,8 @@ static struct
     char path[API_PATH_MAX + 1];
 } fs_kept[FS_KEPT_MAX];
 
-#ifdef __EMSCRIPTEN__
-/* Whether the syncfs being dispatched has started its FS.syncfs. Only one call
- * is in flight at a time, so one flag serves every descriptor, and a close
- * clears it, so a sync that a stop interrupted never completes a later one. */
-static bool fs_syncing;
-#define FS_SYNCING_SST(X) X(SKIP, fs_syncing, "the host's sync in flight")
-#else
-#define FS_SYNCING_SST(X)
-#endif
-
-/* The SAVE: folder, set at each program start. A savestate's SAVE: files
- * reopen by name in the loading machine's folder, so it is not carried. */
-static char *fs_save_dir;
-
 #define OSAL_FS_SST(X)                                                    \
-    X(SKIP, fs_kept, "the STD row carries each through fs_std_ident")     \
-    FS_SYNCING_SST(X)                                                     \
-    X(SKIP, fs_save_dir)
+    X(SKIP, fs_kept, "the STD row carries each through fs_std_ident")
 SST_TABLE(osal_fs, OSAL_FS_SST)
 
 /* A name that cannot be kept takes no slot, so an ident of the descriptor
@@ -88,13 +69,6 @@ void fs_closing(int desc)
     for (int i = 0; i < FS_KEPT_MAX; i++)
         if (fs_kept[i].fd == desc + 1)
             fs_kept[i].fd = 0;
-#ifdef __EMSCRIPTEN__
-    fs_syncing = false;
-    /* IDBFS stores a file that was open for writing when it closes. */
-    int fl = fcntl(desc, F_GETFL);
-    if (fl >= 0 && (fl & O_ACCMODE) != O_RDONLY)
-        os_estimate_stale();
-#endif
 }
 
 bool fs_std_ident(int desc, sst_cursor_t *c)
@@ -122,8 +96,7 @@ int fs_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err)
         *err = API_EINVAL;
         return -1;
     }
-    int fd = save_std_handles(path) ? save_std_open(path, mode, err)
-                                    : fs_std_open(path, mode, err);
+    int fd = fs_std_open(path, mode, err);
     if (fd < 0)
         return -1;
     if (lseek(fd, pos, SEEK_SET) < 0)
@@ -138,8 +111,7 @@ int fs_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err)
 
 bool fs_std_handles(const char *path)
 {
-    (void)path;
-    return true; /* catch-all, registered last */
+    return strncasecmp(path, "FS:", 3) == 0;
 }
 
 static int fs_open_native(const char *host, uint8_t flags, api_errno *err)
@@ -171,11 +143,10 @@ static int fs_open_native(const char *host, uint8_t flags, api_errno *err)
     return fd;
 }
 
-/* The open used by fs_std_open and fs_save_open. name is what a savestate
- * records for the descriptor, or NULL to record the drive path of the file at
- * host. That path is found after the open, so realpath resolves a file just
- * created, and a later chdir cannot change it. */
-static int fs_open_kept(const char *host, uint8_t flags, const char *name, api_errno *err)
+/* The open used by fs_std_open. A savestate records the descriptor by the
+ * drive path of the file at host, found after the open, so realpath
+ * resolves a file just created, and a later chdir cannot change it. */
+static int fs_open_kept(const char *host, uint8_t flags, api_errno *err)
 {
     int fd = fs_open_native(host, flags, err);
     if (fd < 0)
@@ -188,25 +159,16 @@ static int fs_open_kept(const char *host, uint8_t flags, const char *name, api_e
         close(fd);
         return -1;
     }
-    char *abs = NULL;
-    if (!name)
-    {
-        char *r = realpath(host, NULL);
-        abs = r ? path_from_host(r) : NULL;
-        free(r);
-    }
-    fs_keep(fd, name ? name : abs);
+    char *r = realpath(host, NULL);
+    char *abs = r ? path_from_host(r) : NULL;
+    free(r);
+    fs_keep(fd, abs);
     free(abs);
     return fd;
 }
 
 int fs_std_open(const char *path, uint8_t flags, api_errno *err)
 {
-    /* An installed file opens for reading only, and a savestate records it by
-     * its ":name". */
-    const char *host = flags == FS_RD ? rom_alias_resolve(path) : NULL;
-    if (host)
-        return fs_open_kept(host, flags, path, err);
     char *u8 = path_to_utf8(path, err);
     if (!u8)
         return -1;
@@ -216,52 +178,41 @@ int fs_std_open(const char *path, uint8_t flags, api_errno *err)
         *err = API_EACCES;
         return -1;
     }
-    int fd = fs_open_kept(u8, flags, NULL, err);
+    int fd = fs_open_kept(u8, flags, err);
     free(u8);
-    return fd;
-}
-
-void fs_save_start(void)
-{
-    const char *dir = host_save_dir();
-    free(fs_save_dir);
-    fs_save_dir = dir ? strdup(dir) : getcwd(NULL, 0);
-}
-
-void fs_save_free(void)
-{
-    free(fs_save_dir), fs_save_dir = NULL;
-}
-
-/* The name keeps to the ASCII that core/api/save.h allows, which is the same
- * in UTF-8 as in the code page. */
-int fs_save_open(const char *name, uint8_t flags, api_errno *err)
-{
-    if (!fs_save_dir)
-    {
-        *err = API_ENODEV;
-        return -1;
-    }
-    size_t sz = strlen(fs_save_dir) + 1 + strlen(name) + 1;
-    char *host = malloc(sz);
-    if (!host)
-    {
-        *err = API_ENOMEM;
-        return -1;
-    }
-    snprintf(host, sz, "%s/%s", fs_save_dir, name);
-    if (flags & FS_CREAT)
-        os_ensure_parent_dir(host);
-    char kept[STR_SAVE_COLON_LEN + SAVE_NAME_MAX + 1];
-    snprintf(kept, sizeof kept, "%s%s", STR_SAVE_COLON, name);
-    int fd = fs_open_kept(host, flags, kept, err);
-    free(host);
     return fd;
 }
 
 char *fs_host_realpath(const char *host)
 {
     return realpath(host, NULL);
+}
+
+/* An absolute drive path is an absolute host path, in UTF-8, and a relative
+ * one is relative to the process's working directory, which the drive's
+ * chdir moves. A ":name" is the host's file of the ROM on no drive. */
+bool fs_host_path(const char *path, char *buf, size_t size)
+{
+    if (path[0] == ':')
+    {
+        const char *host = nodrive_file(path);
+        size_t len = host ? strlen(host) : size;
+        if (len < size)
+            memcpy(buf, host, len + 1);
+        return len < size;
+    }
+    api_errno ignored;
+    char *u8 = path_to_utf8(path, &ignored);
+    if (!u8)
+        return false;
+    char *cwd = u8[0] == '/' ? NULL : getcwd(NULL, 0);
+    int len = u8[0] == '/' ? snprintf(buf, size, "%s", u8)
+              : cwd        ? snprintf(buf, size, "%s%s%s", cwd,
+                                      cwd[strlen(cwd) - 1] == '/' ? "" : "/", u8)
+                           : -1;
+    free(cwd);
+    free(u8);
+    return len >= 0 && (size_t)len < size;
 }
 
 /* Moved to the top of the descriptor space, which open() uses only once every
@@ -286,29 +237,21 @@ int fs_rom_open_host(const char *host, api_errno *err)
     return fd;
 }
 
-/* The loader has already resolved ":name" through its alias map, and this
- * host has no list of installed ROMs to add one to, so the write combination
- * is refused. */
 int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
 {
     if (flags != FS_RD)
     {
-        *err = (flags == (FS_WR | FS_CREAT | FS_EXCL)) ? API_EACCES : API_EINVAL;
+        *err = API_EINVAL;
         return -1;
     }
+    if (path[0] == ':')
+        return nodrive_open(path, err);
     char *u8 = path_to_utf8(path, err);
     if (!u8)
         return -1;
     int fd = fs_rom_open_host(u8, err);
     free(u8);
     return fd;
-}
-
-bool fs_rom_remove(const char *name, api_errno *err)
-{
-    (void)name;
-    *err = API_EACCES; /* an install here is a reference, so there is nothing to delete */
-    return false;
 }
 
 static int64_t fs_size_of(int fd)
@@ -323,16 +266,6 @@ static int64_t fs_size_of(int fd)
  * 0 or an errno. An extending ftruncate leaves a hole on most host file
  * systems and succeeds on a full drive, so the gap is allocated here and a
  * full drive fails the seek. A failure cuts the file back to size. */
-#ifdef __EMSCRIPTEN__
-/* MEMFS holds every byte in memory, so ftruncate already allocates the gap.
- * It also goes through setattr, where the browser page marks the file to be
- * stored in IndexedDB, and posix_fallocate does not. */
-static int fs_extend(int desc, int64_t size, int64_t target)
-{
-    (void)size;
-    return ftruncate(desc, (off_t)target) != 0 ? errno : 0;
-}
-#else
 static int fs_zero_fill(int desc, int64_t size, int64_t target)
 {
     static const char zeros[4096];
@@ -361,7 +294,6 @@ static int fs_extend(int desc, int64_t size, int64_t target)
         (void)!ftruncate(desc, (off_t)size);
     return e;
 }
-#endif
 
 int fs_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos, api_errno *err)
 {
@@ -434,31 +366,12 @@ int fs_std_lseek(int desc, int8_t whence, int32_t off, int32_t *pos, api_errno *
     return 0;
 }
 
-/* fsync does nothing in the browser, where FS.syncfs stores the files and
- * reports completion in a callback on a later turn of the page's event
- * loop. */
 std_rw_result fs_std_sync(int desc, api_errno *err)
 {
-#ifdef __EMSCRIPTEN__
-    (void)desc;
-    if (!fs_syncing)
-    {
-        os_syncfs_start();
-        fs_syncing = true;
-    }
-    std_rw_result r = os_syncfs_poll(err);
-    if (r != STD_PENDING)
-    {
-        fs_syncing = false;
-        os_estimate_stale();
-    }
-    return r;
-#else
     if (fsync(desc) != 0)
     {
         *err = errno_to_api(errno);
         return STD_ERROR;
     }
     return STD_OK;
-#endif
 }

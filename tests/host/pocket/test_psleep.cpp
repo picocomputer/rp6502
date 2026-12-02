@@ -14,6 +14,7 @@
 
 #include "pocket_version.h"
 #include "tb_snap.h"
+#include "tb_apfcard.h"
 #include "tb_stage.h"
 #include "utest.h"
 
@@ -81,7 +82,7 @@ static const int ANSWER_LOAD = RES_BUSY;
 static const int ANSWER_LOAD_IN_RESET = RES_OK;
 
 /* core_top's savestate_addr and savestate_size. */
-#define BLOB_BRIDGE 0x03EC1000u
+#define BLOB_BRIDGE 0x00091000u
 #define BLOB_BYTES POCKET_SST_BYTES
 
 enum { REQ_NONE = 0, REQ_OPEN, REQ_GETFILE, REQ_READ, REQ_WRITE };
@@ -106,15 +107,10 @@ struct Bench
     uint32_t dt_pipe[2] = {};
     uint32_t dt[64] = {};
 
-    std::map<std::string, std::vector<uint8_t>> files;
-    std::set<std::string> dirs;
-    std::string bound[16];
+    /* The card and the host's file commands on it, tb_apfcard.h's. */
+    tb_apfcard card;
     /* The bytes the 6502 writes to the RIA's TX register. */
     std::string console;
-    /* Slot Reads and Slot Writes for a slot the host has bound to nothing.
-     * What a Pocket answers to one is not known, and the firmware has no
-     * reason to send one. */
-    int stray = 0;
     /* loading is high from a load request until the host has seen it
      * answered. unserved counts the file commands sent in that time, and
      * rom_reads the Slot Reads of slot 0, the ROM slot. */
@@ -146,11 +142,8 @@ struct Bench
         tb_snap_io(s, sys);
         tb_snap_io(s, dt_pipe);
         tb_snap_io(s, dt);
-        tb_snap_io(s, files);
-        tb_snap_io(s, dirs);
-        tb_snap_io(s, bound);
+        card.io(s);
         tb_snap_io(s, console);
-        tb_snap_io(s, stray);
         tb_snap_io(s, loading);
         tb_snap_io(s, unserved);
         tb_snap_io(s, rom_reads);
@@ -360,91 +353,38 @@ static void do_openfile()
     uint32_t slot = dut->tb_pocket_ds_id;
     uint8_t param[264];
     host_get_bytes(dut->tb_pocket_param_struct, param, sizeof param);
-    std::string key((const char *)param);
-    /* The host does not resolve relative names. */
-    if (key.empty() || key[0] != '/')
-        return target_answer(4); /* malformed path */
-    std::string parent = key.substr(0, key.rfind('/'));
-    if (parent.empty())
-        parent = "/";
-    uint32_t flags = ((uint32_t)param[256] << 24) | ((uint32_t)param[257] << 16)
-                     | ((uint32_t)param[258] << 8) | (uint32_t)param[259];
-    uint32_t size = ((uint32_t)param[260] << 24) | ((uint32_t)param[261] << 16)
-                    | ((uint32_t)param[262] << 8) | (uint32_t)param[263];
-    bool created = false;
-    auto it = tb.files.find(key);
-    if (it == tb.files.end())
-    {
-        if (!(flags & 1))
-            return target_answer(3); /* file not found */
-        /* The host creates a file only when both the create bit and the
-         * resize bit are set, and only into a folder that exists. Otherwise
-         * Open File returns 1 and makes nothing. */
-        if (!(flags & 2) || !tb.dirs.count(parent))
-            return target_answer(1);
-        it = tb.files.emplace(key, std::vector<uint8_t>()).first;
-        created = true;
-    }
-    /* What the host puts in the bytes a resize adds is unrecorded. */
-    if (flags & 2)
-        it->second.resize(size, 0xA5);
-    tb.bound[slot] = key;
-    dt_set(slot, (uint32_t)it->second.size());
-    target_answer(created ? 1 : 0);
-}
-
-static bool slot_bound(uint32_t slot)
-{
-    if (slot < 16 && !tb.bound[slot].empty())
-        return true;
-    tb.stray++;
-    target_answer(1);
-    return false;
+    int rc = tb.card.open(slot, param);
+    if (slot < TB_APF_SLOTS)
+        dt_set(slot, tb.card.size[slot]);
+    target_answer(rc);
 }
 
 static void do_slotread()
 {
     dut->target_dataslot_done = 0;
     uint32_t slot = dut->tb_pocket_ds_id;
-    uint32_t off = dut->tb_pocket_ds_slotoffset;
-    uint32_t len = dut->tb_pocket_ds_length;
-    uint32_t at = dut->tb_pocket_ds_bridgeaddr;
     if (slot == 0)
         tb.rom_reads++;
-    if (!slot_bound(slot))
-        return;
-    std::vector<uint8_t> &f = tb.files[tb.bound[slot]];
-    std::vector<uint8_t> chunk(len, 0);
-    for (uint32_t i = 0; i < len && off + i < f.size(); i++)
-        chunk[i] = f[off + i];
-    host_put_bytes(at, chunk.data(), chunk.size());
-    target_answer(0);
+    std::vector<uint8_t> chunk;
+    int rc = tb.card.read(slot, dut->tb_pocket_ds_slotoffset,
+                          dut->tb_pocket_ds_length, chunk);
+    if (!rc)
+        host_put_bytes(dut->tb_pocket_ds_bridgeaddr, chunk.data(), chunk.size());
+    target_answer(rc);
 }
 
 static void do_slotwrite()
 {
     dut->target_dataslot_done = 0;
-    uint32_t slot = dut->tb_pocket_ds_id;
-    uint32_t off = dut->tb_pocket_ds_slotoffset;
-    uint32_t len = dut->tb_pocket_ds_length;
-    uint32_t at = dut->tb_pocket_ds_bridgeaddr;
-    if (!slot_bound(slot))
-        return;
-    std::vector<uint8_t> chunk(len, 0);
-    host_get_bytes(at, chunk.data(), chunk.size());
-    std::vector<uint8_t> &f = tb.files[tb.bound[slot]];
-    if (f.size() < off + len)
-        f.resize(off + len, 0);
-    for (uint32_t i = 0; i < len; i++)
-        f[off + i] = chunk[i];
-    dt_set(slot, (uint32_t)f.size());
-    target_answer(0);
+    std::vector<uint8_t> chunk(dut->tb_pocket_ds_length, 0);
+    host_get_bytes(dut->tb_pocket_ds_bridgeaddr, chunk.data(), chunk.size());
+    target_answer(tb.card.write(dut->tb_pocket_ds_id, dut->tb_pocket_ds_slotoffset, chunk));
 }
 
 static void do_getfile()
 {
     dut->target_dataslot_done = 0;
-    const std::string &name = tb.bound[dut->tb_pocket_ds_id];
+    std::string name = tb.card.getfile(dut->tb_pocket_ds_id);
     std::vector<uint8_t> resp(256, 0);
     for (size_t i = 0; i < name.size() && i + 1 < resp.size(); i++)
         resp[i] = (uint8_t)name[i];
@@ -490,23 +430,20 @@ static std::vector<uint8_t> read_file(const char *path)
 }
 
 /* The card a session runs on. */
-struct Card
-{
-    std::map<std::string, std::vector<uint8_t>> files;
-    std::set<std::string> dirs = {"/", "/Assets", "/Assets/rp6502",
-                                  "/Assets/rp6502/common", "/Saves",
-                                  "/Saves/rp6502", "/Saves/rp6502/common"};
-};
+typedef tb_apfcard Card;
+
+/* The card path of the ROM the host stages. */
+#define SLEEP_ROM_PATH "/Assets/rp6502/common/sleep.rp6502"
 
 /* A fresh configuration on card with rom in slot 0, held in reset. */
 static void boot_held(const std::vector<uint8_t> &rom, const Card &card)
 {
     dut = new Vtb_pocket;
     tb = Bench{};
-    tb.files = card.files;
-    tb.dirs = card.dirs;
-    tb.bound[0] = "/Assets/rp6502/common/sleep.rp6502";
-    tb.files[tb.bound[0]] = rom;
+    tb.card = card;
+    tb.card.power_on();
+    tb.card.files[SLEEP_ROM_PATH] = rom;
+    tb.card.bind(0, SLEEP_ROM_PATH);
 
     dut->rst_n = 0;
     dut->arst_n = 0;
@@ -758,12 +695,10 @@ static bool round_trip(const std::vector<uint8_t> &rom, const Card &card, At at,
     if (!read_blob(blob))
         return false;
     /* The card the sleeping session leaves. */
-    Card slept;
-    slept.files = tb.files;
-    slept.dirs = tb.dirs;
+    Card slept = tb.card;
     long tick = tb.hold_tick, call = tb.hold_api, con = tb.hold_con;
     t.b = record(tick, call, con, ticks, calls);
-    if (tb.stray)
+    if (tb.card.stray)
         return false;
 
     tb_snap_load(*dut, fork, tb);
@@ -781,7 +716,7 @@ static bool round_trip(const std::vector<uint8_t> &rom, const Card &card, At at,
         held_report("the load");
         t.d = record(tb.free_tick, tb.free_api, tb.free_con, ticks, calls);
     }
-    if (tb.stray)
+    if (tb.card.stray)
         return false;
     teardown();
 
@@ -798,7 +733,7 @@ static bool round_trip(const std::vector<uint8_t> &rom, const Card &card, At at,
             return false;
         held_report("the wake");
         t.c = record(tb.free_tick, tb.free_api, tb.free_con, ticks, calls);
-        if (tb.stray)
+        if (tb.card.stray)
             return false;
         teardown();
     }
@@ -867,22 +802,46 @@ UTEST(psleep, a_load_into_the_running_machine_plays_on)
     aud_check(utest_result, t.a, t.d);
 }
 
-/* The file program reads probe.dat 16 bytes a call, rewinding at its end,
- * and prints a count. A wake reopens the file where it was: each call
- * after it returns what it would have, and the count runs on. */
+/* The file program writes probe.dat on SAVE:, then reads it 16 bytes a
+ * call, rewinding at its end, and prints a count. The save comes 40 calls
+ * into the reads. A wake mounts the .sav again and reopens the file where
+ * it was: each call after it returns what it would have, and the count
+ * runs on. */
 UTEST(psleep, an_open_file_reads_on_after_a_wake)
 {
     std::vector<uint8_t> rom = read_file(SLEEPFILE_ROM);
     ASSERT_GT(rom.size(), 0u);
-    Card card;
-    for (int u = 0; u < 64; u++)
-        for (const char *c = "0123456789ABCDEF"; *c; c++)
-            card.files["/Saves/rp6502/common/probe.dat"].push_back((uint8_t)*c);
     const long calls = 100;
+    long reading = -1;
     Trip t;
-    ASSERT_TRUE(round_trip(rom, card, [] { return tb.api.size() >= 40; }, 0,
-                           calls, true, false, t));
+    ASSERT_TRUE(round_trip(rom, Card{}, [&] {
+        if (reading < 0 && tb.console.find("counting") != std::string::npos)
+            reading = (long)tb.api.size();
+        return reading >= 0 && (long)tb.api.size() >= reading + 40;
+    }, 0, calls, true, false, t));
     ASSERT_EQ(-1L, first_diff(t.a.api, t.b.api, calls));
+    ASSERT_EQ(-1L, first_diff(t.a.api, t.c.api, calls));
+    size_t n = std::min(t.a.console.size(), t.c.console.size());
+    ASSERT_GT(n, 64u);
+    ASSERT_TRUE(t.a.console.compare(0, n, t.c.console, 0, n) == 0);
+}
+
+/* The same in code page 850, with a file whose name has a byte that is
+ * another character in 437, the page the machine starts in. The wake gives
+ * FatFs the saved page before it reopens the file by its name. */
+UTEST(psleep, a_file_named_in_another_code_page_reads_on_after_a_wake)
+{
+    std::vector<uint8_t> rom = read_file(SLEEPCP_ROM);
+    ASSERT_GT(rom.size(), 0u);
+    const long calls = 100;
+    long reading = -1;
+    Trip t;
+    ASSERT_TRUE(round_trip(rom, Card{}, [&] {
+        if (reading < 0 && tb.console.find("counting") != std::string::npos)
+            reading = (long)tb.api.size();
+        return reading >= 0 && (long)tb.api.size() >= reading + 40;
+    }, 0, calls, true, false, t));
+    ASSERT_TRUE(t.a.console.find("FAILED") == std::string::npos);
     ASSERT_EQ(-1L, first_diff(t.a.api, t.c.api, calls));
     size_t n = std::min(t.a.console.size(), t.c.console.size());
     ASSERT_GT(n, 64u);
@@ -938,18 +897,17 @@ UTEST(psleep, a_save_with_a_file_open_for_writing_answers_err)
     std::vector<uint8_t> rom = read_file(FILE_ROM);
     ASSERT_GT(rom.size(), 0u);
     boot(rom, Card{});
-    const std::string name = "/Saves/rp6502/common/T.DAT";
-    auto bound = [&] { return std::count(tb.bound, tb.bound + 16, name) > 0; };
-    for (long i = 0; i < 20000000L && !bound(); i++)
+    /* The first call is the open of T.DAT for writing. */
+    for (long i = 0; i < 20000000L && tb.api.empty(); i++)
         step();
-    ASSERT_TRUE(bound());
+    ASSERT_FALSE(tb.api.empty());
     ASSERT_EQ(RES_ERR, save());
     for (long i = 0;
          i < 20000000L && tb.console.find("pocket file ok") == std::string::npos;
          i++)
         step();
     ASSERT_NE(std::string::npos, tb.console.find("pocket file ok"));
-    ASSERT_EQ(0, tb.stray);
+    ASSERT_EQ(0, tb.card.stray);
     teardown();
 }
 
@@ -982,7 +940,7 @@ static void hot_reload(const std::vector<uint8_t> &rom)
     dut->dataslot_allcomplete = 1;
 }
 
-/* A savestate that fails its checks: the wake prints "bad savestate" and
+/* A savestate that fails its checks: the wake prints "?Savestate refused" and
  * the 6502 stays in reset, as it does after a program ends, until the user
  * picks a ROM, which starts. */
 UTEST(psleep, a_bad_savestate_stops_the_machine_until_a_rom_is_picked)
@@ -996,10 +954,10 @@ UTEST(psleep, a_bad_savestate_stops_the_machine_until_a_rom_is_picked)
     ASSERT_EQ(ANSWER_LOAD_IN_RESET, sst_cmd(true, true, false));
     release_reset();
     for (long i = 0;
-         i < 2000 && screen().find("bad savestate") == std::string::npos; i++)
+         i < 2000 && screen().find("?Savestate refused") == std::string::npos; i++)
         for (long k = 0; k < 10000; k++)
             step();
-    ASSERT_NE(std::string::npos, screen().find("bad savestate"));
+    ASSERT_NE(std::string::npos, screen().find("?Savestate refused"));
     for (long i = 0; i < 2000000L; i++)
         step();
     ASSERT_FALSE((int)MEM(resb));

@@ -8,7 +8,11 @@
 #define _OSAL_WINDOWS_DIR_H_
 
 #include "core/api/api.h"
+#include <stdbool.h>
 #include <wchar.h>
+
+/* Whether path starts with a drive letter and its ':'. */
+bool win_has_drive(const char *path);
 
 /* Both allocate to fit, because there is one UTF-16 unit per OEM byte and at
  * most one OEM byte per unit back. The caller frees. NULL sets *err. path_to_wide

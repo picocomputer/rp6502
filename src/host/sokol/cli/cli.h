@@ -18,9 +18,7 @@ typedef struct
 {
     const char *rom, *screenshot, *script;
     bool help;
-    const char *installs[16];
-    int n_installs;
-    const char *save_dir;
+    const char *save_file;
     int bg_r, bg_g, bg_b;
     bool have_bg;
     int frames;
@@ -39,7 +37,9 @@ typedef struct
     bool mute;
     bool debug;
     bool dap;
+#ifndef __EMSCRIPTEN__
     bool credits;
+#endif
     bool version;
     bool list_options;
     const char *ini;

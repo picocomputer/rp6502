@@ -1722,15 +1722,22 @@ class Emu:
     Every word of sys.argv[1:] is the emulator's until the test reads its
     own words with parse_args(). From then on, the emulator's
     words are the options that it lists, with their values, the words that
-    are not options, and the words after --."""
+    are not options, and the words after --.
 
-    # The options that take a value in any emulator from before
-    # --list-options.
-    _VALUED = {"screenshot", "frames", "scale", "filter", "aspect", "script",
-               "install", "save-dir", "bgcolor", "phi2", "cp", "seed", "fill",
-               "memseed", "memfill", "ini"}
-    # The one option of the emulator that can repeat.
-    _REPEATABLE = {"install"}
+    The emulator keeps SAVE: in the test's --save-file, save.sav. An
+    emulator started while another holds it gets its own file beside it,
+    save_1.sav, then save_2.sav, and so on, each deleted before the emulator
+    starts, so SAVE: starts empty. A --save-file in <args> replaces
+    either."""
+
+    # The option that rp6502_test() gives every test, which a --save-file
+    # given to Emu() replaces.
+    _REPLACEABLE = {"save-file"}
+    # The .sav files that running emulators hold, from their Emu().
+    _held = set()
+    # How many emulators took a .sav beside the test's. Each one takes the
+    # next number, so no number goes to two emulators.
+    _beside = 0
 
     @staticmethod
     def _actions(parser):
@@ -1749,6 +1756,19 @@ class Emu:
     _roms = None
 
     def __init__(self, *args):
+        self._save = Emu._save_file(args)
+        if self._save in Emu._held:
+            # The test's .sav is held, so this emulator takes a new one
+            # beside it: save_1.sav, then save_2.sav, and so on, deleted first
+            # so SAVE: starts empty.
+            Emu._beside += 1
+            root, ext = os.path.splitext(self._save)
+            self._save = f"{root}_{Emu._beside}{ext}"
+            try:
+                os.remove(self._save)
+            except FileNotFoundError:
+                pass
+            args = ("--save-file", self._save) + args
         cmd = Emu.command("--script", "-", *args)
         self.sym = Symbols(os.path.splitext(Emu._boots(cmd[1:]))[0] + ".sym")
         self._proc = subprocess.Popen(
@@ -1758,23 +1778,47 @@ class Emu:
             encoding="utf-8",
             errors="replace",
         )
-        self.cmd("reply")
+        if self._save:
+            Emu._held.add(self._save)
+        try:
+            self.cmd("reply")
+        except BaseException:
+            self._kill()
+            raise
+
+    @staticmethod
+    def _save_file(args):
+        """The .sav of the test, the value of the --save-file of
+        sys.argv[1:], when <args> has no --save-file of its own. None
+        otherwise."""
+        options = Emu._options()
+        if "save-file" in Emu._names(Emu._split(list(args))[0], options)[0]:
+            return None
+        words = Emu._split(sys.argv[1:])[0]
+        for i, word in enumerate(words):
+            if Emu._option(word, options) == "save-file":
+                if "=" in word:
+                    return word.split("=", 1)[1]
+                return words[i + 1] if i + 1 < len(words) else None
+        return None
 
     @staticmethod
     def command(*args) -> list:
         """The command line $RP6502_EMU <args> <the emulator's words of
         sys.argv[1:]>, with the ROM arguments after -- from one of the two.
-        An option other than --install or a ROM in both, or ROM arguments in
-        both, raise ScriptError."""
+        A --save-file in <args> replaces the one of sys.argv[1:]. Any other
+        option in both, a ROM in both, or ROM arguments in both, raise
+        ScriptError."""
         options = Emu._options()
         given, given_rom = Emu._split(list(args))
         argv, argv_rom = Emu._split(sys.argv[1:])
-        if options is not None and Emu._roms is not None:
+        if Emu._roms is not None:
             argv = Emu._take(argv, options)[0] + Emu._roms
         given_names, given_roms = Emu._names(given, options)
+        argv = Emu._drop(argv, Emu._REPLACEABLE & set(given_names), options)
         argv_names, argv_roms = Emu._names(argv, options)
         for name in given_names:
-            if name in argv_names and name not in Emu._REPEATABLE:
+            if name in argv_names:
                 raise ScriptError(f"--{name} is in Emu() and in the arguments of the test")
         if given_roms and argv_roms:
             raise ScriptError("a ROM is in Emu() and in the arguments of the test")
@@ -1790,15 +1834,18 @@ class Emu:
     @staticmethod
     def _options():
         """The long options of $RP6502_EMU, as a dict of each name to whether
-        it takes a value, from its --list-options. None for an emulator from
-        before --list-options, which exits with an error."""
+        it takes a value, from its --list-options. An emulator without
+        --list-options is too old for these tools and raises ScriptError."""
         emu = os.environ["RP6502_EMU"]
         if emu not in Emu._listed:
             result = subprocess.run([emu, "--list-options"],
                                     stdin=subprocess.DEVNULL,
                                     capture_output=True, encoding="utf-8",
                                     errors="replace")
-            Emu._listed[emu] = None if result.returncode else {
+            if result.returncode:
+                raise ScriptError(
+                    f"{emu} is too old for these tools: update the emulator")
+            Emu._listed[emu] = {
                 word[2:].rstrip("="): word.endswith("=")
                 for word in result.stdout.split()}
         return Emu._listed[emu]
@@ -1834,6 +1881,20 @@ class Emu:
         return taken, rest
 
     @staticmethod
+    def _drop(words, names, options) -> list:
+        """<words>, the words before --, without the options of <names> and
+        their values."""
+        kept = []
+        i = 0
+        while i < len(words):
+            name = Emu._option(words[i], options)
+            count = 2 if name and options[name] and "=" not in words[i] else 1
+            if name not in names:
+                kept += words[i : i + count]
+            i += count
+        return kept
+
+    @staticmethod
     def _positional(word) -> bool:
         """Whether getopt_long reads <word> as a word that is not an
         option."""
@@ -1858,11 +1919,8 @@ class Emu:
             word = words[i]
             if word.startswith("--") and len(word) > 2:
                 name = word[2:].split("=", 1)[0]
-                if options is None:
-                    valued = name in Emu._VALUED
-                else:
-                    name = Emu._option(word, options) or name
-                    valued = options.get(name, False)
+                name = Emu._option(word, options) or name
+                valued = options.get(name, False)
                 names.append(name)
                 if "=" not in word and valued:
                     i += 1
@@ -1873,17 +1931,14 @@ class Emu:
 
     @staticmethod
     def _boots(words) -> str:
-        """The ROM that the emulator boots: the first .rp6502 before -- that is
-        not the value of --install, else the first --install value, else ''."""
-        installs = []
-        for before, word in zip([""] + words, words):
+        """The ROM that the emulator boots: the first .rp6502 before --, else
+        ''."""
+        for word in words:
             if word == "--":
                 break
-            if before == "--install":
-                installs.append(word)
-            elif word.endswith(".rp6502"):
+            if word.endswith(".rp6502"):
                 return word
-        return installs[0] if installs else ""
+        return ""
 
     def cmd(self, line):
         """Sends one script command and returns the text after ok. A fail
@@ -1928,8 +1983,15 @@ class Emu:
         """Ends the script and waits for the emulator to exit. An exit code
         other than 0 raises ScriptError."""
         self._proc.communicate()
+        Emu._held.discard(self._save)
         if self._proc.returncode:
             raise ScriptError(f"the emulator exited with code {self._proc.returncode}")
+
+    def _kill(self):
+        """Kills the emulator and waits for it to exit."""
+        self._proc.kill()
+        self._proc.communicate()
+        Emu._held.discard(self._save)
 
     def __enter__(self):
         return self
@@ -1938,8 +2000,7 @@ class Emu:
         if kind is None:
             self.close()
         else:
-            self._proc.kill()
-            self._proc.communicate()
+            self._kill()
 
 
 def parse_args(parser) -> argparse.Namespace:
@@ -1947,12 +2008,8 @@ def parse_args(parser) -> argparse.Namespace:
     argparse.ArgumentParser, and returns what parser.parse_args() returns.
     The emulator takes its options with their values, the words after --,
     and the words that are not options and that <parser> does not take. An
-    option of <parser> that the emulator would take raises ScriptError. An
-    emulator from before --list-options takes every word, and <parser>
-    parses none."""
+    option of <parser> that the emulator would take raises ScriptError."""
     options = Emu._options()
-    if options is None:
-        return parser.parse_args([])
     for action in Emu._actions(parser):
         # The -h and --help of argparse: -h is the test's, --help the
         # emulator's.

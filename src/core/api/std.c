@@ -12,10 +12,12 @@
 #include "core/ria/regs.h"
 #include "core/sys/xram.h"
 #include "core/sys/pix.h"
+#include "osal/dir.h"
 #include "osal/fs.h"
 #include "machine.h"
 #include "drivers.h"
 
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -168,12 +170,14 @@ bool std_sst_refused(void)
 }
 
 /* A savestate sent to another machine for netplay (SST_SHARED) does not
- * record files opened by path, because that path may not exist on the other
- * machine, and loading the state closes them. A SAVE: file is recorded by its
- * name, which opens the same save on every machine. */
+ * record files of a drive that is the host's own, because their paths may not
+ * exist on the other machine, and loading the state closes them. A device's
+ * descriptor and a SAVE: file are recorded, because they open the same on
+ * every machine. */
 static bool std_left_out(const std_open_t *o, unsigned flags)
 {
-    return (flags & SST_SHARED) && std_row(o)->open == fs_std_open;
+    const drive_ops_t *drive = std_row(o)->drive;
+    return (flags & SST_SHARED) && drive && !drive->portable;
 }
 
 static bool std_carried(const std_open_t *o, unsigned flags)
@@ -427,19 +431,22 @@ static bool std_xram_get(sst_cursor_t *c, unsigned flags)
     X(IN_FN, std_xram_lo)                                                 \
     X(IN_FN, std_xram_hi)                                                 \
     X(SKIP, std_xram_err, "a saver streams nothing, so the load sets -1") \
-    X(SKIP, std_driver_table, "fixed at build")
+    X(SKIP, std_driver_table, "fixed at build")                           \
+    X(SKIP, std_cur, "set by the DIR_ chunk's chdir of the cwd")
 SST_TABLE(std, STD_SST_ROWS)
 
 /* This machine's stdio driver table: one row for each driver in its
  * drivers.h's RP6502_STD_DRIVERS, made of that driver's STD and STD_SST. The
- * row order is the order open() tries them, so the filesystem catch-all is
- * last. STD_SST is kept only on a machine whose drivers.h says it makes
- * savestates, so on one that does not, nothing links what it names. The list
- * is expanded as it stands rather than through DRIVERS_FORWARD, because the
- * rows' commas would split it. */
+ * row order is the order a drive name is tried in, and the last row is the
+ * boot drive, the current drive until a CHDIR changes it. STD_SST is kept
+ * only on a machine whose drivers.h says it makes savestates, so on one that
+ * does not, nothing links what it names. The list is expanded as it stands
+ * rather than through DRIVERS_FORWARD, because the rows' commas would split
+ * it. */
 static const std_driver_t std_driver_table[] = {
 #define DRIVER(row) {row}
 #define STD(...) __VA_ARGS__,
+#define DRIVE(ops) .drive = &ops,
 #ifdef RP6502_SST
 #define STD_SST(...) .sst = {__VA_ARGS__},
 #endif
@@ -454,13 +461,42 @@ const std_driver_t *std_drivers(size_t *count)
     return std_driver_table;
 }
 
-// The row that claims path, or -1 when none does.
+uint8_t std_cur = sizeof std_driver_table / sizeof std_driver_table[0] - 1;
+
+/* The row a path of the API goes to: the first row that claims a path with a
+ * drive name, and the current drive for a path without one, since every
+ * row's name ends with a ':'. -1 when no row claims the drive name, which is
+ * ENODEV. */
 static int std_row_for(const char *path)
 {
+    if (path[strcspn(path, ":/\\")] != ':')
+        return std_cur;
     for (size_t i = 0; i < sizeof std_driver_table / sizeof std_driver_table[0]; i++)
         if (std_driver_table[i].handles(path))
             return (int)i;
     return -1;
+}
+
+bool std_only_portable(void)
+{
+    for (size_t i = 0; i < sizeof std_driver_table / sizeof std_driver_table[0]; i++)
+        if (std_driver_table[i].drive && !std_driver_table[i].drive->portable)
+            return false;
+    return true;
+}
+
+const drive_ops_t *HOST_IN_FLASH_FUNC std_drive_at(uint8_t row)
+{
+    return std_driver_table[row].drive;
+}
+
+const drive_ops_t *HOST_IN_FLASH_FUNC std_drive_for(const char *path, uint8_t *row)
+{
+    int i = std_row_for(path);
+    if (i < 0)
+        return NULL;
+    *row = (uint8_t)i;
+    return std_driver_table[i].drive;
 }
 
 bool std_api_open(void)
@@ -495,7 +531,7 @@ bool std_api_open(void)
         return api_return_errno(API_EMFILE);
     int i = std_row_for(path);
     if (i < 0)
-        return api_return_errno(API_ENOENT);
+        return api_return_errno(API_ENODEV);
     if ((API_A & FS_WR) && !std_driver_table[i].write)
         return api_return_errno(API_EACCES);
     if (std_driver_table[i].file && std_files_open() >= STD_FILES_MAX)
@@ -559,6 +595,17 @@ bool std_exec_refused(void)
         if (std_opens[i].refs && std_row(&std_opens[i])->refuses_exec)
             return true;
     return false;
+}
+
+bool std_exec_path_refused(const char *path)
+{
+    int i = std_row_for(path);
+    return i >= 0 && std_driver_table[i].refuses_exec;
+}
+
+bool std_exec_cwd_refused(void)
+{
+    return std_driver_table[std_cur].refuses_exec;
 }
 
 /* fildes2 is in A and fildes on the xstack, the last argument in A as for
@@ -844,8 +891,11 @@ void std_reset(void)
     }
 }
 
+/* The boot drive, the last row, is a drive: core/api/dir.c makes it
+ * current and asks it for its folder with no check. */
 void HOST_IN_FLASH_FUNC std_init(void)
 {
+    assert(std_driver_table[sizeof std_driver_table / sizeof std_driver_table[0] - 1].drive);
     std_reset();
 }
 

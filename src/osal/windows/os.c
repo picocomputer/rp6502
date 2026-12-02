@@ -16,11 +16,6 @@
 #include <time.h>
 #include <wchar.h>
 #include <windows.h>
-/* initguid.h comes before knownfolders.h so that this file defines
- * FOLDERID_SavedGames itself, and no uuid library is needed for it. */
-#include <initguid.h>
-#include <knownfolders.h>
-#include <shlobj.h>
 
 /* The value is the same on every SDK; only the newer ones declare it. */
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -275,18 +270,6 @@ void os_ensure_parent_dir(const char *filepath)
     if (w)
         win_make_parents(w);
     free(w);
-}
-
-/* KF_FLAG_CREATE makes Saved Games when a profile lacks it. The folder inside
- * it is made by the first SAVE: open that creates a file. */
-char *os_save_dir(void)
-{
-    PWSTR base = NULL;
-    char *dir = NULL;
-    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_SavedGames, KF_FLAG_CREATE, NULL, &base)))
-        dir = win_join_utf8(base, "\\rp6502");
-    CoTaskMemFree(base);
-    return dir;
 }
 
 FILE *os_fopen(const char *path, const char *mode)

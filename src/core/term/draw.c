@@ -283,7 +283,8 @@ static bool draw_sst_get_smooth(sst_cursor_t *c, unsigned flags)
 
 /* The screen of a smooth scroll, on or not, indexes the store's screens,
  * and the ghost and the rows of one that is on index the cells and the row
- * words. It counts its cancels from its grid's count as it is. */
+ * words. It counts its cancels from its grid's count as it is, and keeps
+ * the frame it was saved with. */
 static bool draw_sst_smooth_ok(sst_cursor_t *c)
 {
     vterm_smooth_t *sm = &vterm_smoothing;
@@ -293,6 +294,8 @@ static bool draw_sst_smooth_ok(sst_cursor_t *c)
         return sst_refuse(c, "a smooth scroll out of range");
     if (sm->grid)
         sm->cancels = sm->grid->cancels;
+    // Its frame is the saved one, which the canvas's load publishes again.
+    sm->taken = true;
     return true;
 }
 
@@ -476,6 +479,14 @@ void draw_publish(void)
     const bool smooth = draw_smooth_shows(g);
     if (smooth)
     {
+        // A scroll's first frame is the one after the frame its words reach
+        // the fabric in, not after the byte that started it: draw_out_chars
+        // or draw_task can finish the publish a frame or more after that
+        // byte, and a frame that took the last words before the scroll
+        // moved on would leave its first scanline unseen. The count is read
+        // with the publish open, as the cursor's word opened it.
+        if (!sm->taken)
+            sm->frame = draw_frame() + 1;
         mode0_regs.smooth_ghost = MODE0_ROW(screen_mem_row(s, sm->ghost) - mode0_cells,
                                             screen_mem_size(s, sm->ghost));
         mode0_regs.smooth_frame = (uint32_t)sm->frame;
@@ -488,14 +499,17 @@ void draw_publish(void)
     // The words now describe one picture.
     mode0_regs.publish = 1;
     draw_stale = false;
-    // A fabric that met a frame start part way through the publish kept the
-    // last frame's words for that frame, and reads the publish word back 0.
-    // When that frame was a smooth scroll's first, no frame has shown the
-    // scroll on its way, so it starts a frame later and goes again.
-    if (smooth && !mode0_regs.publish && draw_frame() == sm->frame)
+    // Taken whole, no frame started while the publish was open, so the
+    // frame after the count read in it is the first to show the scroll. A
+    // fabric that met a frame start part way through kept the last frame's
+    // words for that frame, and reads the publish word back 0: a scroll not
+    // yet taken goes again, from the frame after the next publish.
+    if (smooth && !sm->taken)
     {
-        sm->frame++;
-        draw_stale = true;
+        if (mode0_regs.publish)
+            sm->taken = true;
+        else
+            draw_stale = true;
     }
 }
 

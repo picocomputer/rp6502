@@ -32,14 +32,12 @@
 #include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
-#ifdef __EMSCRIPTEN__
-#include "osal/emscripten/os.h"
-#endif
 
 #define DIR_NAME_MAX 256 /* an entry's name, not a path */
 
-/* FS: is the only drive here, so a path without it, such as a host path from
- * the command line, is already a host path. */
+/* FS: is the only drive this row is given, since the FAT row before it
+ * claims SAVE:. So a path without FS:, such as a host path from the command
+ * line, is already a host path. */
 static const char *strip_drive(const char *path)
 {
     return strncasecmp(path, "FS:", 3) == 0 ? path + 3 : path;
@@ -275,28 +273,19 @@ static void posix_closedir(void *d)
     closedir((DIR *)d);
 }
 
+/* Indexed by core/api/dir.c's descriptor. */
 static struct
 {
-    bool used;
     void *dp;
     char path[API_PATH_MAX + 1];
 } dirs[DIR_MAX_OPEN];
 
-#define OSAL_DIR_SST(X) \
-    X(SKIP, dirs, "the DIR row reopens each by the path kept here")
+#define OSAL_DIR_SST(X)                                            \
+    X(SKIP, dirs, "the DIR row reopens each by the path kept here") \
+    X(SKIP, fs_drive, "fixed at build")
 SST_TABLE(osal_dir, OSAL_DIR_SST)
 
-bool drive_validate(int des, api_errno *err)
-{
-    if (des < 0 || des >= DIR_MAX_OPEN || !dirs[des].used)
-    {
-        *err = API_EBADF;
-        return false;
-    }
-    return true;
-}
-
-bool drive_stat(const char *path, f_stat_t *info, api_errno *err)
+static bool drive_stat(const char *path, f_stat_t *info, api_errno *err)
 {
     char *u8 = path_to_utf8(path, err);
     if (!u8)
@@ -330,7 +319,7 @@ bool drive_stat(const char *path, f_stat_t *info, api_errno *err)
     return ok;
 }
 
-static bool dir_open_into(int i, const char *path, api_errno *err)
+static bool drive_opendir(int des, const char *path, api_errno *err)
 {
     char *u8 = path_to_utf8(path, err);
     if (!u8)
@@ -341,57 +330,27 @@ static bool dir_open_into(int i, const char *path, api_errno *err)
     free(u8);
     if (!ok)
         return false;
-    dirs[i].used = true;
-    dirs[i].dp = dp;
-    dirs[i].path[0] = 0;
+    dirs[des].dp = dp;
+    dirs[des].path[0] = 0;
     char *abs = os_dir_realpath(here ? "." : path);
     if (abs)
     {
         if (strlen(abs) <= API_PATH_MAX)
-            strcpy(dirs[i].path, abs);
+            strcpy(dirs[des].path, abs);
         free(abs);
     }
     return true;
 }
 
-bool drive_opendir(const char *path, int *des, api_errno *err)
+static bool drive_dir_path(int des, char *buf, size_t size)
 {
-    int i = 0;
-    for (; i < DIR_MAX_OPEN; i++)
-        if (!dirs[i].used)
-            break;
-    if (i == DIR_MAX_OPEN)
-    {
-        *err = API_EMFILE;
-        return false;
-    }
-    if (!dir_open_into(i, path, err))
-        return false;
-    *des = i;
-    return true;
-}
-
-bool drive_dir_path(int des, char *buf, size_t size)
-{
-    if (des < 0 || des >= DIR_MAX_OPEN || !dirs[des].used ||
-        !dirs[des].path[0] || strlen(dirs[des].path) >= size)
+    if (!dirs[des].path[0] || strlen(dirs[des].path) >= size)
         return false;
     strcpy(buf, dirs[des].path);
     return true;
 }
 
-bool drive_reopendir(int des, const char *path, api_errno *err)
-{
-    if (dirs[des].used)
-    {
-        posix_closedir(dirs[des].dp);
-        dirs[des].used = false;
-        dirs[des].dp = NULL;
-    }
-    return dir_open_into(des, path, err);
-}
-
-bool drive_readdir(int des, f_stat_t *info, api_errno *err)
+static bool drive_readdir(int des, f_stat_t *info, api_errno *err)
 {
     /* One OEM byte becomes at most three UTF-8 bytes, so this holds any name
      * whose converted form fits DIR_NAME_MAX below. */
@@ -415,16 +374,15 @@ bool drive_readdir(int des, f_stat_t *info, api_errno *err)
     return true;
 }
 
-bool drive_closedir(int des, api_errno *err)
+static bool drive_closedir(int des, api_errno *err)
 {
     (void)err;
     posix_closedir(dirs[des].dp);
-    dirs[des].used = false;
     dirs[des].dp = NULL;
     return true;
 }
 
-bool drive_rewinddir(int des, api_errno *err)
+static bool drive_rewinddir(int des, api_errno *err)
 {
     (void)err;
     posix_rewinddir(dirs[des].dp);
@@ -434,7 +392,7 @@ bool drive_rewinddir(int des, api_errno *err)
 /* POSIX removes a file regardless of its permissions, while f_unlink refuses
  * one marked read-only, which here is one without S_IWUSR. remove(3) removes
  * a file or an empty directory, as f_unlink does. */
-bool drive_unlink(const char *path, api_errno *err)
+static bool drive_unlink(const char *path, api_errno *err)
 {
     char *u8 = path_to_utf8(path, err);
     if (!u8)
@@ -448,17 +406,13 @@ bool drive_unlink(const char *path, api_errno *err)
     }
     ok = ok && posix_ok(remove(u8) == 0, err);
     free(u8);
-#ifdef __EMSCRIPTEN__
-    if (ok)
-        os_estimate_stale();
-#endif
     return ok;
 }
 
 /* RENAME follows rename(2), with EACCES when a file and a directory would
  * replace each other. It also refuses to replace a read-only file, as FAT
  * does. */
-bool drive_rename(const char *oldname, const char *newname, api_errno *err)
+static bool drive_rename(const char *oldname, const char *newname, api_errno *err)
 {
     char *u8old = path_to_utf8(oldname, err);
     if (!u8old)
@@ -485,28 +439,20 @@ bool drive_rename(const char *oldname, const char *newname, api_errno *err)
     }
     ok = ok && posix_ok(rename(u8old, u8new) == 0, err);
     free(u8old), free(u8new);
-#ifdef __EMSCRIPTEN__
-    if (ok)
-        os_estimate_stale();
-#endif
     return ok;
 }
 
-bool drive_mkdir(const char *path, api_errno *err)
+static bool drive_mkdir(const char *path, api_errno *err)
 {
     char *u8 = path_to_utf8(path, err);
     if (!u8)
         return false;
     bool ok = posix_ok(mkdir(u8[0] ? u8 : ".", 0777) == 0, err);
     free(u8);
-#ifdef __EMSCRIPTEN__
-    if (ok)
-        os_estimate_stale();
-#endif
     return ok;
 }
 
-bool drive_chdir(const char *path, api_errno *err)
+static bool drive_chdir(const char *path, api_errno *err)
 {
     char *u8 = path_to_utf8(path, err);
     if (!u8)
@@ -523,7 +469,7 @@ bool drive_chdir(const char *path, api_errno *err)
  * mask holds, because a chmod of something that is not there is an error on
  * every other machine, and skipping the lookup would let the mask decide
  * whether a missing file exists. */
-bool drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err)
+static bool drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err)
 {
     char *u8 = path_to_utf8(path, err);
     if (!u8)
@@ -548,7 +494,7 @@ bool drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err)
  * it is why this is utimensat rather than utime: UTIME_OMIT says exactly
  * that, and it also keeps the access time from being rewritten by a call that
  * was never about it. POSIX cannot set the creation time the API carries. */
-bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
+static bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
 {
     struct timespec ts[2];
     ts[0].tv_sec = ts[1].tv_sec = 0;
@@ -576,7 +522,7 @@ bool drive_utime(const char *path, const f_stat_t *info, api_errno *err)
     return ok;
 }
 
-bool drive_getcwd(char *buf, size_t size, api_errno *err)
+static bool drive_getcwd(char *buf, size_t size, api_errno *err)
 {
     char *u8 = getcwd(NULL, 0); /* getcwd allocates an answer of its own length */
     if (!posix_ok(u8 != NULL, err))
@@ -592,24 +538,25 @@ bool drive_getcwd(char *buf, size_t size, api_errno *err)
     return ok;
 }
 
-/* Only the Pico has volume labels. The emulator neither reads nor renames the
- * host's, so both label calls refuse. */
-bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
+/* The host's own drive has no labels: the emulator neither reads nor renames
+ * the host's, so both calls refuse with ENOSYS. FatFs volumes, SAVE: among
+ * them, have labels (osal/fat/dir.c). */
+static bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err)
 {
     (void)path, (void)label, (void)size;
     *err = API_ENOSYS;
     return false;
 }
 
-bool drive_setlabel(const char *path, api_errno *err)
+static bool drive_setlabel(const char *path, api_errno *err)
 {
     (void)path;
     *err = API_ENOSYS;
     return false;
 }
 
-std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect,
-                            api_errno *err)
+static std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect,
+                                   api_errno *err)
 {
     /* A query of no name asks about the drive in use, which is what f_getfree
      * does with "". Asked after the conversion, so that "FS:" is a drive query
@@ -622,29 +569,30 @@ std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_
     free(u8);
     if (!ok)
         return STD_ERROR;
-#ifdef __EMSCRIPTEN__
-    /* The browser's filesystem reports made-up sizes. What the page may store
-     * is the quota the browser gives it, less what it already uses. */
-    uint64_t quota, usage;
-    os_estimate_start();
-    std_rw_result r = os_estimate_poll(&quota, &usage, err);
-    if (r != STD_OK)
-        return r;
-    uint64_t tot = quota / 512;
-    uint64_t fre = (usage < quota ? quota - usage : 0) / 512;
-#else
     uint64_t unit = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
     uint64_t tot = ((uint64_t)vfs.f_blocks * unit) / 512;
     uint64_t fre = ((uint64_t)vfs.f_bavail * unit) / 512;
-#endif
     *tot_sect = tot > 0xFFFFFFFF ? 0xFFFFFFFF : (uint32_t)tot;
     *fre_sect = fre > 0xFFFFFFFF ? 0xFFFFFFFF : (uint32_t)fre;
     return STD_OK;
 }
 
-/* A POSIX filesystem takes filenames as bytes; there is no page to set. */
-void oem_fs_code_page(uint16_t cp)
-{
-    (void)cp;
-}
+const drive_ops_t fs_drive = {
+    .stat = drive_stat,
+    .unlink = drive_unlink,
+    .rename = drive_rename,
+    .mkdir = drive_mkdir,
+    .chdir = drive_chdir,
+    .chmod = drive_chmod,
+    .utime = drive_utime,
+    .getfree = drive_getfree,
+    .getcwd = drive_getcwd,
+    .getlabel = drive_getlabel,
+    .setlabel = drive_setlabel,
+    .opendir = drive_opendir,
+    .readdir = drive_readdir,
+    .closedir = drive_closedir,
+    .rewinddir = drive_rewinddir,
+    .dir_path = drive_dir_path,
+};
 

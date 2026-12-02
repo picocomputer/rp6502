@@ -4,7 +4,12 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+/*
+ * pocket_sdram against the chip model.
+ */
+
 #include "Vtb_psdram.h"
+#include "Vtb_psdram___024root.h"
 
 #include "utest.h"
 
@@ -12,6 +17,25 @@
 
 static Vtb_psdram *dut;
 static long g_clocks;
+
+/* A word address is {bank, row, column}, 2, 13 and 10 bits, and a
+ * line's is the same without the column's low three bits. */
+static const uint32_t COL_BITS = 10;
+static const uint32_t AW = 15 + COL_BITS;
+static const uint32_t WORD_MASK = (1u << AW) - 1;
+static const uint32_t LINE_MASK = WORD_MASK >> 3;
+static const uint32_t COL_MASK = (1u << COL_BITS) - 1;
+static const uint32_t LINE_COLS = 1u << (COL_BITS - 3);
+
+static uint32_t word_at(uint32_t bank, uint32_t row, uint32_t col)
+{
+    return bank << (AW - 2) | row << COL_BITS | col;
+}
+
+static uint32_t line_at(uint32_t bank, uint32_t row, uint32_t lcol)
+{
+    return word_at(bank, row, lcol << 3) >> 3;
+}
 
 static void clock_cycle()
 {
@@ -31,9 +55,10 @@ static uint32_t rng()
     return rng_state;
 }
 
-static void wr(uint32_t addr, uint16_t data)
+static void wr(uint32_t addr, uint16_t data, uint8_t mask = 3)
 {
     dut->w_avail = 1;
+    dut->w_mask = mask;
     dut->w_addr = addr;
     dut->w_data = data;
     int guard = 0;
@@ -41,6 +66,7 @@ static void wr(uint32_t addr, uint16_t data)
         clock_cycle();
     clock_cycle();
     dut->w_avail = 0;
+    dut->w_mask = 3;
 }
 
 /* The read client is asked for a pair of words and answers with both,
@@ -144,24 +170,76 @@ static bool same(const line_t &a, const line_t &b)
     return true;
 }
 
-UTEST(psdram, load_soak_and_refresh)
+/* pocket_sdram has no reset and runs its power-up sequence only once, so
+ * this case comes first and the rest use the SDRAM it initialised. The
+ * pause is 200 us, and the init is eight refreshes with no other until
+ * the controller is ready. The model is fatal on DQM low in the pause,
+ * and on fewer refreshes than its part asks for. */
+UTEST(psdram, init_sequence)
 {
     dut->rst_n = 0;
     for (int i = 0; i < 4; i++)
         clock_cycle();
     dut->rst_n = 1;
 
+    /* 200 us at 50.4 MHz is 10080 clocks. */
+    while (g_clocks < 10080)
+    {
+        ASSERT_FALSE(dut->tb_psdram_ready);
+        ASSERT_EQ(dut->tb_psdram_refreshes, 0u);
+        clock_cycle();
+    }
     int guard = 0;
-    while (!dut->tb_psdram_ready && guard++ < 40000)
+    while (!dut->tb_psdram_ready && guard++ < 1000)
         clock_cycle();
     ASSERT_TRUE(dut->tb_psdram_ready);
+    ASSERT_EQ(dut->tb_psdram_refreshes, 8u);
+}
+
+/* Every address bit is its own bit of the chip: a word written at each
+ * one lands at that index of the model's array, which is {bank, row,
+ * column}, and none overwrites another. */
+UTEST(psdram, column_aliasing)
+{
+    auto &mem = dut->rootp->tb_psdram__DOT__chip__DOT__mem;
+    std::map<uint32_t, uint16_t> ref;
+    ref[0] = 0xC0DE;
+    for (uint32_t b = 0; b < AW; b++)
+        ref[1u << b] = (uint16_t)(0x5A00 | b);
+    ref[WORD_MASK] = 0xFFFE;
+    for (auto &e : ref)
+        wr(e.first, e.second);
+    for (auto &e : ref)
+    {
+        ASSERT_EQ(rd(e.first), e.second);
+        ASSERT_EQ(mem[e.first], e.second);
+    }
+}
+
+/* A write's mask reaches the chip. */
+UTEST(psdram, masked_writes)
+{
+    const uint32_t a = word_at(1, 0x0F0F, COL_MASK);
+    wr(a, 0xAAAA);
+    wr(a, 0x1234, 1);
+    ASSERT_EQ(rd(a), 0xAA34);
+    wr(a, 0x5678, 2);
+    ASSERT_EQ(rd(a), 0x5634);
+    wr(a, 0x9ABC, 0);
+    ASSERT_EQ(rd(a), 0x5634);
+}
+
+UTEST(psdram, load_soak_and_refresh)
+{
     long soak_start = g_clocks;
 
     std::map<uint32_t, uint16_t> ref;
 
+    /* The last rows of bank 0. */
+    const uint32_t soak = word_at(0, 8191 - (3000 >> COL_BITS), 0);
     for (uint32_t i = 0; i < 3000; i++)
     {
-        uint32_t a = 0x7FF400u + i; /* crosses rows within bank 0 */
+        uint32_t a = soak + i; /* crosses rows within bank 0 */
         uint16_t v = (uint16_t)rng();
         wr(a, v);
         ref[a] = v;
@@ -169,7 +247,7 @@ UTEST(psdram, load_soak_and_refresh)
 
     for (int i = 0; i < 4000; i++)
     {
-        uint32_t a = rng() & 0x1FFFFFF;
+        uint32_t a = rng() & WORD_MASK;
         if (rng() & 1)
         {
             uint16_t v = (uint16_t)rng();
@@ -197,13 +275,15 @@ UTEST(psdram, load_soak_and_refresh)
     dut->rd_pend = 0;
 
     for (uint32_t i = 0; i < 3000; i += 37)
-        ASSERT_EQ(rd(0x7FF400u + i), ref[0x7FF400u + i]);
+        ASSERT_EQ(rd(soak + i), ref[soak + i]);
 
     /* pocket_sdram refreshes once every 390 clocks, 7.7 us at 50.4 MHz,
      * and the bound checked here is once every 504 clocks, 10 us. */
     long elapsed = g_clocks - soak_start;
     ASSERT_GT((long)dut->tb_psdram_refreshes, elapsed / 504);
 
+    /* With no traffic the controller sleeps and leaves its refreshes to
+     * the chip. */
     uint32_t slept_before = dut->tb_psdram_sref_clocks;
     uint32_t refreshed_before = dut->tb_psdram_refreshes;
     for (int i = 0; i < 4000; i++)
@@ -215,7 +295,7 @@ UTEST(psdram, load_soak_and_refresh)
     wr(a, 0x1234);
     ASSERT_EQ(rd(a), 0x1234);
     for (uint32_t i = 0; i < 3000; i += 37)
-        ASSERT_EQ(rd(0x7FF400u + i), ref[0x7FF400u + i]);
+        ASSERT_EQ(rd(soak + i), ref[soak + i]);
 }
 
 static void idle_for(int n)
@@ -226,14 +306,26 @@ static void idle_for(int n)
         clock_cycle();
 }
 
-/* This test uses the SDRAM that load_soak_and_refresh initialised,
- * because pocket_sdram has no reset and runs its power-up sequence only
- * once. */
+/* With no traffic, the controller sleeps and leaves the refreshes to
+ * the chip. The model is fatal on a gap past nine intervals. */
+UTEST(psdram, refresh_pace_with_no_traffic)
+{
+    (void)rd(0x000100u);
+    uint32_t slept = dut->tb_psdram_sref_clocks;
+    uint32_t refreshed = dut->tb_psdram_refreshes;
+    const long N = 39000;
+    for (long i = 0; i < N; i++)
+        clock_cycle();
+    long refs = (long)(dut->tb_psdram_refreshes - refreshed);
+    ASSERT_GT((long)(dut->tb_psdram_sref_clocks - slept), N - 400);
+    ASSERT_LT(refs, 3L);
+}
+
 UTEST(psdram, sporadic_asset_reads)
 {
     std::map<uint32_t, uint16_t> ref;
-    const uint32_t rom = 0x000000u;  /* STAGE+0, bank 0: the ROM image */
-    const uint32_t oem = 0x1FE8000u; /* byte 0x3FD0000, bank 3 */
+    const uint32_t rom = 0x100000u;  /* byte 0x200000, bank 0: the ROM image */
+    const uint32_t oem = word_at(3, 0x1FA0, 0); /* bank 3 */
     for (uint32_t i = 0; i < 48; i++)
     {
         uint16_t v = (uint16_t)rng();
@@ -334,9 +426,10 @@ UTEST(psdram, line_placement)
         const uint32_t rows[] = {0, 1, 0x0AAA, 0x1555, 8190, 8191};
         for (uint32_t row : rows)
         {
-            const uint32_t cols[] = {0, 1, 63, 126, 127};
+            const uint32_t cols[] = {0, 1, LINE_COLS / 2 - 1,
+                                     LINE_COLS - 2, LINE_COLS - 1};
             for (uint32_t col : cols)
-                ref[bank << 20 | row << 7 | col] = random_line();
+                ref[line_at(bank, row, col)] = random_line();
         }
     }
     for (auto &e : ref)
@@ -359,8 +452,8 @@ UTEST(psdram, line_placement)
             continue;
         uint32_t base = e.first << 3;
         uint16_t below = 0, above = 0;
-        bool has_below = (base & 0x3FF) != 0;
-        bool has_above = (base & 0x3FF) != 0x3F8;
+        bool has_below = (base & COL_MASK) != 0;
+        bool has_above = (base & COL_MASK) != (COL_MASK & ~7u);
         if (has_below)
             wr(base - 1, below = (uint16_t)rng());
         if (has_above)
@@ -395,9 +488,10 @@ UTEST(psdram, mixed_clients)
         /* A third of the pool shares two rows, so rows are hit as
          * well as missed. */
         if (i < LINES / 3)
-            pool[i] = (i & 1 ? 0x2ABCDu << 7 : 0x00123u << 7) | (uint32_t)i;
+            pool[i] = ((i & 1 ? 0x2ABCDu : 0x00123u) * LINE_COLS
+                       | (uint32_t)i) & LINE_MASK;
         else
-            pool[i] = (rng() & 0x3FFF80) | (uint32_t)i;
+            pool[i] = (rng() & LINE_MASK & ~(LINE_COLS - 1)) | (uint32_t)i;
         line_t l = random_line();
         ASSERT_TRUE(line_wr(pool[i], l));
         for (uint32_t k = 0; k < 8; k++)
@@ -510,9 +604,9 @@ UTEST(psdram, line_soak_and_refresh)
     for (int i = 0; i < 6000; i++)
     {
         /* Bank 2, and each line is in a new row half of the time. */
-        uint32_t line = 2u << 20 | (rng() & 0x7FFu) << 3 | (rng() & 7);
+        uint32_t line = line_at(2, 0, 0) | (rng() & 0x7FFu) << 3 | (rng() & 7);
         if (rng() & 1)
-            line = 2u << 20 | 0x155u << 7 | (rng() & 127);
+            line = line_at(2, 0x155, rng() & (LINE_COLS - 1));
         if (ref.count(line) && (rng() & 1))
         {
             line_start(line, false, line_t{});
@@ -563,7 +657,7 @@ UTEST(psdram, line_soak_and_refresh)
 UTEST(psdram, sporadic_lines)
 {
     const uint32_t lo = 0x000040u;  /* bank 0 */
-    const uint32_t hi = 0x3E0000u;  /* byte 0x3E00000, bank 3 */
+    const uint32_t hi = line_at(3, 0x1C00, 0);  /* bank 3 */
     std::map<uint32_t, line_t> ref;
     for (uint32_t i = 0; i < 12; i++)
     {
@@ -677,7 +771,7 @@ UTEST(psdram, held_read_vs_lines)
             else if (step == 2)
                 line_start(line, false, line_t{});
             else
-                line_start(0x2AA55Au, true, random_line());
+                line_start(0x2AA55Au & LINE_MASK, true, random_line());
             int guard = 0;
             while (!dut->tb_psdram_line_done && guard++ < 2000)
             {
@@ -779,7 +873,8 @@ static bool pair_is(const std::map<uint32_t, uint16_t> &ref)
  * the clock it is asked for. The lines on either side are not held. */
 UTEST(psdram, a_visit_holds_the_whole_line)
 {
-    const uint32_t lines[] = {0x0AB3C1u, 0x0AB3FFu, 0x2AB380u, 0x3FFFFFu};
+    const uint32_t lines[] = {0x0AB3C1u, 0x0AB3FFu, 0x2AB380u & LINE_MASK,
+                              LINE_MASK};
     std::map<uint32_t, uint16_t> ref;
     for (uint32_t line : lines)
         for (uint32_t k = 0; k < 8; k++)
@@ -802,7 +897,7 @@ UTEST(psdram, a_visit_holds_the_whole_line)
             ask((line - 1) << 3 | 7);
             dut->eval();
             ASSERT_FALSE(dut->tb_psdram_rvalid);
-            ask((line + 1) << 3 & 0x1FFFFFFu);
+            ask((line + 1) << 3 & WORD_MASK);
             dut->eval();
             ASSERT_FALSE(dut->tb_psdram_rvalid);
             dut->rd_pend = 0;
@@ -824,8 +919,8 @@ UTEST(psdram, any_write_drops_the_held_line)
         line << 3 | 7,        /* the same line */
         (line - 1) << 3 | 7,  /* the line below */
         (line + 1) << 3,      /* the line above */
-        (line + 0x80) << 3,   /* another row */
-        0x1F00000u,           /* another bank */
+        (line + LINE_COLS) << 3,   /* another row */
+        word_at(3, 0x1C00, 0),     /* another bank */
     };
     std::map<uint32_t, uint16_t> ref;
     for (uint32_t t : targets)
@@ -896,7 +991,7 @@ UTEST(psdram, any_write_drops_the_held_line)
 UTEST(psdram, the_held_line_is_never_stale)
 {
     const uint32_t pool[] = {0x0D1240u, 0x0D1241u, 0x0D1242u, 0x0D127Fu,
-                             0x0D7740u, 0x3A0001u};
+                             0x0D7740u, 0x3A0001u & LINE_MASK};
     const int LINES = (int)(sizeof(pool) / sizeof(pool[0]));
     std::map<uint32_t, uint16_t> ref;
     for (int i = 0; i < LINES; i++)
@@ -1009,6 +1104,7 @@ int main(int argc, const char *const argv[])
 {
     Verilated::commandArgs(argc, const_cast<char **>(argv));
     dut = new Vtb_psdram;
+    dut->w_mask = 3;
     int rc = utest_main(argc, argv);
     dut->final();
     delete dut;

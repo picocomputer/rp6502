@@ -91,12 +91,19 @@ int oem_vsnprintf(char *dst, size_t dst_size, const char *utf8_fmt, va_list va);
 #define OEM_CONFIG_CODE_PAGE CONFIG_INT(S, oem, code_page, uint16_t, 0, \
     oem_check_code_page, oem_apply_code_page, STR_CP, oem_code_page_response, \
     STR_HELP_SET_CP, NULL)
-extern const sst_table_t oem_sst;
-
 #define OEM_DRIVER DRIVER(                                  \
     INIT(oem_init)                                          \
     RESET(oem_reset)                                        \
-    OEM_CONFIG_CODE_PAGE                                    \
-    SST("OEM_", oem))
+    OEM_CONFIG_CODE_PAGE)
+
+/* The code page the filesystem was given, oem_fs_code_page. It is a driver
+ * of its own because a savestate's load must give it back before the rows
+ * that reopen what is open on a FatFs drive, whose names are in that page,
+ * while OEM_DRIVER's init must follow FONT_DRIVER's. The oem.c a machine
+ * links keeps it. */
+extern const sst_table_t oem_fs_sst;
+
+#define OEM_FS_DRIVER DRIVER(                               \
+    SST("OEM_", oem_fs))
 
 #endif /* _CORE_STR_OEM_H_ */

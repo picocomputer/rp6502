@@ -5,7 +5,9 @@
  */
 
 #include "core/com/manifold.h"
+#include "core/api/proc.h"
 #include "core/com/com.h"
+#include "core/com/dcon.h"
 #include "core/com/manifold_tx.h"
 #include "core/sys/ria.h"
 #include "core/sys/ring.h"
@@ -181,11 +183,11 @@ void manifold_set_wire(void (*tx)(const char *buf, int len),
 }
 
 /* The UART is the only terminal here besides term.c. The UART's sinks are the
- * tx tap, the host wire and term.c; COM_TERM_SCREEN's is term.c alone. The
- * terminal takes bytes until one has to wait for a smooth scroll still
- * moving, unless force, or after one that changes its speed, and the other
- * sinks get only what it took, so every terminal shows the same output at
- * the same time. Returns how many of buf went out. */
+ * tx tap, the host wire, the debug console and term.c; COM_TERM_SCREEN's is
+ * term.c alone. The terminal takes bytes until one has to wait for a smooth
+ * scroll still moving, unless force, or after one that changes its speed,
+ * and the other sinks get only what it took, so every terminal shows the
+ * same output at the same time. Returns how many of buf went out. */
 static size_t manifold_emit(uint8_t to, const char *buf, size_t len, bool force)
 {
     size_t took = len;
@@ -197,16 +199,18 @@ static size_t manifold_emit(uint8_t to, const char *buf, size_t len, bool force)
             manifold_tx_tap(buf, (int)took);
         if (manifold_wire_tx)
             manifold_wire_tx(buf, (int)took);
+        dcon_write(buf, took);
     }
     return took;
 }
 
 /* What waits goes out, oldest first and in runs for the same terminals, as
- * far as the line and the terminal take it, each run's bytes at the speed
- * the terminal keeps as it starts: the terminal ends a run after a byte that
- * changes it. With force, it all goes out at once, line or no line, and a
- * byte the terminal holds goes out all the same, which ends the scroll it
- * waits for. */
+ * far as the line, the terminal and a paced debug console take it, each
+ * run's bytes at the speed the terminal keeps as it starts: the terminal
+ * ends a run after a byte that changes it. With force, it goes out line or
+ * no line, and a byte the terminal holds goes out all the same, which ends
+ * the scroll it waits for; only a paced debug console holds it, and a
+ * caller that must see it all go out calls again until it has. */
 static void manifold_drain(bool force)
 {
     const bool paced = !force && manifold_paced;
@@ -215,11 +219,24 @@ static void manifold_drain(bool force)
     {
         const uint32_t speed = term_speed(&vterm);
         const uint64_t ticks = manifold_tx_byte_ticks(speed);
-        const size_t room = paced ? manifold_line_room(manifold_tx_free, ticks) : SIZE_MAX;
+        size_t room = paced ? manifold_line_room(manifold_tx_free, ticks) : SIZE_MAX;
         if (!room)
             return;
-        char run[MANIFOLD_TX_SIZE];
         const uint8_t to = manifold_tx_at(0).to;
+        if (to & COM_TERM_UART)
+        {
+            /* A line the debug console holds is busy, not free, as one
+             * held for a scroll is. */
+            const size_t dcon = dcon_room();
+            if (room > dcon)
+                room = dcon;
+            if (!room)
+            {
+                manifold_line_idle(&manifold_tx_free);
+                return;
+            }
+        }
+        char run[MANIFOLD_TX_SIZE];
         size_t n = 0;
         for (; n < len && n < room; n++)
         {
@@ -252,7 +269,8 @@ static void manifold_drain(bool force)
 }
 
 /* A write from inside a task cannot wait for frames, so a byte that must go
- * in ends a smooth scroll it would wait for. */
+ * in ends a smooth scroll it would wait for. manifold_tx_put calls again
+ * until there is room. */
 void manifold_tx_make_room(void)
 {
     manifold_drain(true);
@@ -305,10 +323,12 @@ size_t manifold_write(int fd, const char *buf, size_t n)
 }
 
 /* What waits goes out now, ending a smooth scroll it waits for: the machine
- * cannot run frames until the scroll is over while a task waits here. */
+ * cannot run frames until the scroll is over while a task waits here. A
+ * paced debug console holds it until its tool reads or is let go. */
 void manifold_flush(void)
 {
-    manifold_drain(true);
+    while (manifold_tx_len())
+        manifold_drain(true);
 }
 
 bool manifold_drained(void)
@@ -331,14 +351,19 @@ void manifold_uart_push(const char *s, size_t n)
     RING_IN(&manifold_uart_ring, s, (uint32_t)n);
 }
 
-/* A stream wire is not read while the ring is full. A console wire is left for
- * COM_HOLD_MS and then read into the full ring, where the bytes are dropped,
- * because a Ctrl-C typed behind the type-ahead has to be seen even though the
- * rest of what was typed is lost. */
+/* The UART's input comes from the host wire and then the debug console,
+ * whose tool types as a person does, so a Ctrl-C raises the SIGINT. With
+ * neither, nothing comes and the line is left as it is. A
+ * stream wire and the debug console are not read while the ring is full. A
+ * console wire is left for COM_HOLD_MS and then read into the full ring,
+ * where the bytes are dropped, because a Ctrl-C typed behind the type-ahead
+ * has to be seen even though the rest of what was typed is lost. */
 void manifold_task(void)
 {
     manifold_drain(false);
-    if (!manifold_wire_rx)
+    if (dcon_break())
+        proc_break();
+    if (!manifold_wire_rx && !dcon_attached())
         return;
     char buf[MANIFOLD_RING_SIZE];
     size_t room = RING_AVAIL(&manifold_uart_ring);
@@ -348,25 +373,29 @@ void manifold_task(void)
         size_t line = manifold_line_room(manifold_rx_free, MANIFOLD_BYTE_TICKS);
         if (room > line)
             room = line;
+        if (room > sizeof buf)
+            room = sizeof buf;
         if (!room)
             return;
-        size_t n = manifold_wire_rx(buf, room < sizeof buf ? room : sizeof buf);
-        if (!n)
+        const size_t n = manifold_wire_rx ? manifold_wire_rx(buf, room) : 0;
+        if (manifold_wire_stream)
+            RING_IN(&manifold_uart_ring, buf, (uint32_t)n);
+        else
+            manifold_uart_push(buf, n);
+        const size_t d = dcon_read(buf, room - n);
+        manifold_uart_push(buf, d);
+        if (!n && !d)
         {
             manifold_line_idle(&manifold_rx_free);
             return;
         }
         if (manifold_paced)
-            manifold_rx_free += n * MANIFOLD_BYTE_TICKS;
-        if (manifold_wire_stream)
-            RING_IN(&manifold_uart_ring, buf, (uint32_t)n);
-        else
-            manifold_uart_push(buf, n);
+            manifold_rx_free += (n + d) * MANIFOLD_BYTE_TICKS;
         return;
     }
     /* A full ring holds the sender up, so its line saves up no time. */
     manifold_line_idle(&manifold_rx_free);
-    if (manifold_wire_stream)
+    if (!manifold_wire_rx || manifold_wire_stream)
         return;
     if (!manifold_wire_held)
     {

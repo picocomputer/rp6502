@@ -5,6 +5,7 @@
 
 import argparse
 import os
+import re
 import sys
 from contextlib import contextmanager
 
@@ -32,6 +33,7 @@ API_OP = 0xFFEF
 API_CALL = 0xFFF1
 API_A = 0xFFF4
 API_X = 0xFFF6
+API_SREG = 0xFFF8
 
 VIA_T1_LO = 0xFFD4
 VIA_T1_HI = 0xFFD5
@@ -60,15 +62,22 @@ OP_WRITE_XRAM = 0x19
 OP_LSEEK = 0x1A
 OP_REMOVE = 0x1B
 OP_RENAME = 0x1C
+OP_LSEEK_LLVM = 0x1D
 OP_SYNCFS = 0x1E
 OP_STAT = 0x1F
 OP_OPENDIR = 0x20
 OP_READDIR = 0x21
 OP_CLOSEDIR = 0x22
+OP_TELLDIR = 0x23
+OP_SEEKDIR = 0x24
+OP_REWINDDIR = 0x25
+OP_CHMOD = 0x26
+OP_UTIME = 0x27
 OP_MKDIR = 0x28
 OP_CHDIR = 0x29
 OP_CHDRIVE = 0x2A
 OP_GETCWD = 0x2B
+OP_SETLABEL = 0x2C
 OP_GETLABEL = 0x2D
 OP_GETFREE = 0x2E
 OP_GMTIME = 0x3A
@@ -88,6 +97,33 @@ O_EXCL = 0x80
 
 # These are cc65's whence values, which differ from POSIX's.
 SEEK_CUR, SEEK_END, SEEK_SET = 0, 1, 2
+# LSEEK_LLVM takes the POSIX ones.
+LLVM_SEEK_SET, LLVM_SEEK_CUR, LLVM_SEEK_END = 0, 1, 2
+
+# The attribute bits of a STAT or a READDIR, and of CHMOD.
+AM_RDO, AM_HID, AM_SYS, AM_DIR, AM_ARC = 0x01, 0x02, 0x04, 0x10, 0x20
+
+# The layout of the entry STAT and READDIR leave on the xstack, which pops in
+# this order (osal/dir.h's f_stat_t): the offset of each field.
+STAT_FSIZE, STAT_FDATE, STAT_FTIME = 0, 4, 6
+STAT_CRDATE, STAT_CRTIME, STAT_FATTRIB = 8, 10, 12
+STAT_ALTNAME, STAT_FNAME = 13, 26
+
+# ERRNO_OPT 2 selects llvm-mos's errno numbers.
+ERRNO_OPT_LLVM = 2
+
+
+def _errnos():
+    """The llvm-mos errno of each name, as src/core/api/api.c defines it, so
+    a test's names never drift from the firmware's."""
+    path = os.path.join(ROOT, "src", "core", "api", "api.c")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    return {m[1]: int(m[2]) for m in
+            re.finditer(r"#define API_LLVM_(E[A-Z0-9]+) (\d+)\b", text)}
+
+
+ERRNO = _errnos()
 
 
 class AsmError(Exception):
@@ -146,6 +182,25 @@ OPCODES = _table()
 BRANCHES = {n: op for n, (op, _, rel) in OPCODES.items() if rel}
 
 
+class _Half:
+    """The low or the high byte of a symbol's address, as an immediate
+    operand: lda_imm(lo("name"))."""
+
+    def __init__(self, name, high):
+        self.name = name
+        self.high = high
+
+
+def lo(name):
+    """The low byte of the address of the symbol <name>, for an immediate."""
+    return _Half(name, False)
+
+
+def hi(name):
+    """The high byte of the address of the symbol <name>, for an immediate."""
+    return _Half(name, True)
+
+
 class Asm:
     def __init__(self, org=ORG):
         self.org = org
@@ -153,6 +208,9 @@ class Asm:
         self._sym = {}
         self._fix = []
         self._n = 0
+        self._strings = {}
+        self._pool = []
+        self._tail = []
         self.rom = rp6502.ROM()
 
     def symbol(self, name):
@@ -173,17 +231,39 @@ class Asm:
     def data(self, by):
         self._b += bytes(by)
 
+    def byte(self, v):
+        """A byte: a number, or lo() or hi() of a symbol, fixed up."""
+        self._b += bytes((self._byte("byte", v),))
+
+    def word(self, v):
+        """A little-endian address: a number, or a symbol's, fixed up."""
+        self._b += bytes(self._addr("word", v))
+
+    def string(self, text):
+        """The symbol of a NUL-terminated copy of <text>, kept in a pool that
+        code() puts after the program. Equal texts share one copy."""
+        if isinstance(text, str):
+            text = text.encode("latin-1")
+        if text not in self._strings:
+            name = f"str.{len(self._strings) + 1}"
+            self._strings[text] = name
+            self._pool.append((name, text + b"\0"))
+        return self._strings[text]
+
     def here(self):
         return self.org + len(self._b)
 
     def _byte(self, name, v):
+        if isinstance(v, _Half):
+            self._fix.append((len(self._b), v.name, "hi" if v.high else "lo"))
+            return 0
         if not isinstance(v, int) or not 0 <= v <= 0xFF:
             raise AsmError(f"{name}: {v!r} is not a byte")
         return v
 
     def _addr(self, name, v):
         if isinstance(v, str):
-            self._fix.append((len(self._b), v, False))
+            self._fix.append((len(self._b), v, "abs"))
             return 0, 0
         if not isinstance(v, int) or not 0 <= v <= 0xFFFF:
             raise AsmError(f"{name}: {v!r} is not an address")
@@ -191,7 +271,7 @@ class Asm:
 
     def _rel(self, name, v):
         if isinstance(v, str):
-            self._fix.append((len(self._b), v, True))
+            self._fix.append((len(self._b), v, "rel"))
             return 0
         raise AsmError(f"{name}: a branch goes to a symbol, not {v!r}")
 
@@ -207,7 +287,19 @@ class Asm:
             raise AsmError(f"{mnemonic} over {d} bytes, out of reach")
         self._b[at] = d
 
+    def at_end(self, fn):
+        """Runs fn(self) in code(), after the program and before the string
+        pool, for tables that are only complete once the program is."""
+        self._tail.append(fn)
+
     def code(self):
+        tail, self._tail = self._tail, []
+        for fn in tail:
+            fn(self)
+        for name, text in self._pool:
+            self.symbol(name)
+            self.data(text)
+        self._pool = []
         end = self.org + len(self._b)
         if end > 0x10000:
             raise AsmError(f"program runs past $FFFF: "
@@ -215,9 +307,13 @@ class Asm:
         missing = sorted({n for _, n, _ in self._fix if n not in self._sym})
         if missing:
             raise AsmError("undefined symbol: " + ", ".join(missing))
-        for at, name, rel in self._fix:
+        for at, name, kind in self._fix:
             target = self._sym[name]
-            if rel:
+            if kind == "lo":
+                self._b[at] = target & 0xFF
+            elif kind == "hi":
+                self._b[at] = target >> 8
+            elif kind == "rel":
                 d = target - (self.org + at + 1)
                 if not -128 <= d <= 127:
                     raise AsmError(
@@ -243,6 +339,15 @@ class Asm:
                       for k, v in table.items() if type(v) is int]
         rp6502.Symbols.write(os.path.splitext(str(path))[0] + ".sym", lines)
         return size
+
+    def far(self, mnemonic, target):
+        """A branch that reaches anywhere: the opposite branch over a JMP."""
+        opposite = {"beq": "bne", "bne": "beq", "bcc": "bcs", "bcs": "bcc",
+                    "bmi": "bpl", "bpl": "bmi", "bvc": "bvs", "bvs": "bvc"}
+        if mnemonic not in opposite:
+            raise AsmError(f"{mnemonic} has no opposite")
+        with self.branch(opposite[mnemonic]):
+            self.jmp_abs(target)
 
     def __len__(self):
         return len(self._b)
@@ -337,7 +442,10 @@ def _bind():
                 self._b += bytes((self._rel(op.__name__, target),))
         elif width == 1:
             def op(self, v):
-                self._b += bytes((opcode, self._byte(op.__name__, v)))
+                # The opcode goes first, so a fixup of the operand is at
+                # its byte.
+                self._b += bytes((opcode,))
+                self._b += bytes((self._byte(op.__name__, v),))
         else:
             def op(self, a):
                 self._b += bytes((opcode,))
@@ -394,6 +502,809 @@ def puthex16(tmp):
         p.lda_abs(tmp)
         p.jmp_abs("puthex")
     return puthex16
+
+
+
+# ---- the test payload -----------------------------------------------------
+#
+# A byte of the payload is 7 past the one before it, and each chunk of 128
+# bytes starts a further 37 on. With 7 alone the bytes would repeat every 256
+# bytes, so chunk n + 2 would equal chunk n and a read that returned an
+# earlier chunk's bytes could pass. With the 37 added, each chunk starts 165
+# past the one before, and 165 is odd, so no chunk of the first 256 (32 KiB)
+# repeats another.
+
+PAYLOAD_SEED = 13
+PAYLOAD_CHUNK = 128
+
+
+def payload_state(offset):
+    """The byte at <offset> of the payload, and its place in its chunk."""
+    chunks, place = divmod(offset, PAYLOAD_CHUNK)
+    step = 7 * PAYLOAD_CHUNK + 37
+    return (PAYLOAD_SEED + chunks * step + 7 * place) & 0xFF, place
+
+
+def payload(count, start=0):
+    """<count> bytes of the payload from <start>."""
+    return bytes(payload_state(start + i)[0] for i in range(count))
+
+
+class Payload:
+    """6502 routines that make and check the payload a byte at a time. Its
+    place is two bytes of zero page at <zp>, the byte there and its place in
+    its chunk, and a 16-bit count follows them. A check that finds a byte
+    that differs stores 1 at <bad>."""
+
+    def __init__(self, p, zp, bad):
+        self.p = p
+        self.VAL, self.PLACE, self.CNT = zp, zp + 1, zp + 2
+        self.bad = bad
+
+    def install(self):
+        p, VAL, PLACE, CNT = self.p, self.VAL, self.PLACE, self.CNT
+
+        # A is the byte at the place, which then moves on one.
+        p.symbol("pay_next")
+        p.lda_zp(VAL)
+        p.pha()
+        p.clc()
+        p.adc_imm(7)
+        p.sta_zp(VAL)
+        p.inc_zp(PLACE)
+        p.lda_zp(PLACE)
+        p.cmp_imm(PAYLOAD_CHUNK)
+        with p.branch("bne"):
+            p.stz_zp(PLACE)
+            p.lda_zp(VAL)
+            p.clc()
+            p.adc_imm(37)
+            p.sta_zp(VAL)
+        p.pla()
+        p.rts()
+
+        # A is the byte at the place, which then moves back one.
+        p.symbol("pay_back")
+        p.lda_zp(VAL)
+        p.pha()
+        p.sec()
+        p.sbc_imm(7)
+        p.sta_zp(VAL)
+        p.lda_zp(PLACE)
+        with p.branch("bne"):
+            p.lda_imm(PAYLOAD_CHUNK)
+            p.sta_zp(PLACE)
+            p.lda_zp(VAL)
+            p.sec()
+            p.sbc_imm(37)
+            p.sta_zp(VAL)
+        p.dec_zp(PLACE)
+        p.pla()
+        p.rts()
+
+        # Z is set when the count is zero; otherwise it counts one down.
+        p.symbol("pay_count")
+        p.lda_zp(CNT)
+        p.ora_zp(CNT + 1)
+        with p.branch("beq"):
+            p.lda_zp(CNT)
+            with p.branch("bne"):
+                p.dec_zp(CNT + 1)
+            p.dec_zp(CNT)
+            p.lda_imm(1)
+        p.rts()
+
+        def loop(name, body):
+            p.symbol(name)
+            top = p.local(name)
+            p.symbol(top)
+            p.jsr_abs("pay_count")
+            with p.branch("bne"):
+                p.rts()
+            body()
+            p.bra(top)
+
+        def fill():
+            p.jsr_abs("pay_next")
+            p.sta_abs(RW0_DATA)
+
+        def check(port):
+            def body():
+                p.jsr_abs("pay_next")
+                p.cmp_abs(port)
+                with p.branch("beq"):
+                    p.store(self.bad, 1)
+            return body
+
+        def push():
+            p.jsr_abs("pay_back")
+            p.sta_abs(XSTACK)
+
+        loop("pay_xfill", fill)
+        loop("pay_xcheck", check(RW0_DATA))
+        loop("pay_popcheck", check(XSTACK))
+        loop("pay_push", push)
+
+    def seek(self, offset):
+        val, place = payload_state(offset)
+        self.p.store(self.VAL, val)
+        self.p.store(self.PLACE, place)
+
+    def count(self, n):
+        self.p.store(self.CNT, n & 0xFF)
+        self.p.store(self.CNT + 1, n >> 8)
+
+    def rw0(self, addr):
+        self.p.store(RW0_STEP, 1)
+        self.p.store(RW0_ADDR, addr & 0xFF)
+        self.p.store(RW0_ADDR + 1, addr >> 8)
+
+    def xfill(self, addr, count, start=0):
+        """Writes <count> bytes of the payload from <start> into xram at
+        <addr>."""
+        self.rw0(addr)
+        self.seek(start)
+        self.count(count)
+        self.p.jsr_abs("pay_xfill")
+
+    def xcheck(self, addr, count, start=0):
+        """Compares <count> bytes of xram at <addr> with the payload from
+        <start>."""
+        self.rw0(addr)
+        self.seek(start)
+        self.count(count)
+        self.p.jsr_abs("pay_xcheck")
+
+    def popcheck(self, count, start=0):
+        """Pops <count> bytes off the xstack and compares them with the
+        payload from <start>."""
+        self.seek(start)
+        self.count(count)
+        self.p.jsr_abs("pay_popcheck")
+
+    def push(self, count, start=0):
+        """Pushes <count> bytes of the payload from <start>, last byte
+        first, so a write of the xstack writes them in order."""
+        self.seek(start + count - 1)
+        self.count(count)
+        self.p.jsr_abs("pay_push")
+
+
+# ---- checks ---------------------------------------------------------------
+#
+# A test ROM that runs many checks and prints one line for each:
+#
+#   <PREFIX> <name> PASS
+#   <PREFIX> <name> FAIL got=<token> want=<token>
+#   <PREFIX> <name> SKIP <reason>
+#
+# A token is ok, ok=<value>, an errno name of ERRNO, e<number> for an errno
+# with no name, or mismatch when the check found data that differs. A check
+# is a block of code between check() and the end of its with statement; it
+# makes its calls and ends with the result of the last one, as Check.res()
+# or Check.step() takes it, compared with the check's Want.
+
+
+class Want:
+    """What a check wants: OK, OK(value), RANGE(lo, hi) or ERR("ENAME")."""
+
+    ANY, VALUE, RANGE, ERR = 0, 1, 2, 3
+
+    def __init__(self, kind, lo=0, hi=0):
+        self.kind, self.lo, self.hi = kind, lo, hi
+
+    def __call__(self, value):
+        return Want(Want.VALUE, value)
+
+
+OK = Want(Want.ANY)
+
+
+def RANGE(lo, hi):
+    return Want(Want.RANGE, lo, hi)
+
+
+def ERR(name):
+    return Want(Want.ERR, ERRNO[name])
+
+
+# How a value prints.
+FMT = {"dec": 0, "hex2": 1, "hex4": 2, "hex8": 3}
+
+# The powers of ten that the decimal printing subtracts.
+_POW10 = [10 ** n for n in range(9, 0, -1)]
+
+
+class Check:
+    """One check while its code is emitted."""
+
+    def __init__(self, checks, out):
+        self.c = checks
+        self.p = checks.p
+        self.out = out
+        self.placed = False
+
+    def res(self, wide=False):
+        """Takes A and X, and with <wide> SREG, as the check's result: an
+        error when all of them are $FF, with the errno of the call."""
+        self.p.jsr_abs("chk_res32" if wide else "chk_res")
+
+    def step(self, wide=False):
+        """Takes the result as res() does, and on an error ends the check
+        there with that error."""
+        self.res(wide)
+        go = self.p.local("step")
+        self.p.bcc(go)
+        self.p.jmp_abs(self.out)
+        self.p.symbol(go)
+
+    def bad(self):
+        """Marks the check as having found data that differs."""
+        self.p.store(self.c.BAD, 1)
+
+    def fail_if(self, branch):
+        """Emits <branch>, a branch mnemonic, to code that marks the check
+        bad: p.cmp_imm(5); k.fail_if("bne")."""
+        skip = {"bne": "beq", "beq": "bne", "bcc": "bcs", "bcs": "bcc",
+                "bmi": "bpl", "bpl": "bmi"}[branch]
+        with self.p.branch(skip):
+            self.bad()
+
+    def err_is(self, name):
+        """Marks the check bad unless the call that just returned failed
+        with errno <name>. The result stays as it was."""
+        p = self.p
+        bad, good = p.local("err_is"), p.local("err_is")
+        p.cpx_imm(0xFF)
+        p.bne(bad)
+        p.cmp_imm(0xFF)
+        p.bne(bad)
+        p.lda_abs(API_ERRNO)
+        p.cmp_imm(ERRNO[name])
+        p.beq(good)
+        p.symbol(bad)
+        self.bad()
+        p.symbol(good)
+
+    @contextmanager
+    def cleanup(self):
+        """Code that runs after the check's calls whether or not one failed,
+        such as the closes of what it opened. It must not take a result."""
+        self.p.symbol(self.out)
+        self.placed = True
+        yield
+
+
+class Checks:
+    """The check DSL of a test ROM. <zp> is 32 bytes of zero page, <ram> 512
+    bytes of RAM. Each line goes to <fd> with WRITE_XSTACK. With <log>, a
+    tuple (start, end, status) of xram addresses, each line is also kept in
+    xram from start up to end, with a NUL after it, for a machine whose
+    console is out of reach."""
+
+    def __init__(self, p, prefix, zp, ram, fd=1, log=None):
+        self.p = p
+        self.prefix = prefix
+        self.fd = fd
+        self.log = log
+        self.PTR, self.DESC, self.RES = zp, zp + 2, zp + 4
+        self.RESERR, self.BAD, self.NUM = zp + 8, zp + 9, zp + 10
+        self.LINEN, self.PASSN, self.FAILN = zp + 14, zp + 15, zp + 16
+        self.SKIPN, self.LOGPOS, self.FMT = zp + 17, zp + 18, zp + 20
+        self.T0, self.T1, self.DIG = zp + 21, zp + 22, zp + 23
+        self.KIND, self.TMP4 = zp + 24, zp + 25
+        self.LINE, self.PASSED = ram, ram + 256
+        self.names = []
+        self._descs = []
+        self._needs = []
+        p.at_end(self._tables)
+
+    # -- the routines, emitted once ----------------------------------------
+
+    def install(self):
+        p = self.p
+        PTR, DESC, RES, NUM = self.PTR, self.DESC, self.RES, self.NUM
+        LINE, LINEN = self.LINE, self.LINEN
+
+        # A line holds 254 bytes of text, which leaves room for its newline.
+        p.symbol("line_chr")
+        p.ldx_zp(LINEN)
+        p.cpx_imm(0xFE)
+        with p.branch("beq"):
+            p.sta_abx(LINE)
+            p.inc_zp(LINEN)
+        p.rts()
+
+        p.symbol("line_str")
+        p.ldy_imm(0)
+        p.symbol("line_str.top")
+        p.lda_izy(PTR)
+        with p.branch("beq"):
+            p.jsr_abs("line_chr")
+            p.iny()
+            p.bne("line_str.top")
+        p.rts()
+
+        p.symbol("line_begin")
+        p.stz_zp(LINEN)
+        self._text(self.prefix + " ")
+        p.rts()
+
+        # The line, the check's name and a space.
+        p.symbol("line_name")
+        p.jsr_abs("line_begin")
+        p.ldy_imm(0)
+        p.lda_izy(DESC)
+        p.sta_zp(PTR)
+        p.iny()
+        p.lda_izy(DESC)
+        p.sta_zp(PTR + 1)
+        p.jsr_abs("line_str")
+        p.lda_imm(ord(" "))
+        p.jmp_abs("line_chr")
+
+        p.symbol("line_hex")
+        p.pha()
+        p.lsr_a()
+        p.lsr_a()
+        p.lsr_a()
+        p.lsr_a()
+        p.jsr_abs("line_nib")
+        p.pla()
+        p.and_imm(0x0F)
+        p.symbol("line_nib")
+        p.cmp_imm(10)
+        with p.branch("bcc"):
+            p.adc_imm(6)
+        p.adc_imm(ord("0"))
+        p.jmp_abs("line_chr")
+
+        # NUM as FMT has it: decimal, or hex of 2, 4 or 8 digits.
+        p.symbol("line_num")
+        p.lda_zp(self.FMT)
+        p.beq("line_num.dec")
+        p.cmp_imm(1)
+        p.beq("line_num.h2")
+        p.cmp_imm(2)
+        p.beq("line_num.h4")
+        p.lda_zp(NUM + 3)
+        p.jsr_abs("line_hex")
+        p.lda_zp(NUM + 2)
+        p.jsr_abs("line_hex")
+        p.symbol("line_num.h4")
+        p.lda_zp(NUM + 1)
+        p.jsr_abs("line_hex")
+        p.symbol("line_num.h2")
+        p.lda_zp(NUM)
+        p.jmp_abs("line_hex")
+        p.symbol("line_num.dec")
+        p.stz_zp(self.DIG)
+        p.ldy_imm(0)
+        p.symbol("line_num.pow")
+        p.ldx_imm(0)
+        p.symbol("line_num.sub")
+        p.sec()
+        for i in range(4):
+            p.lda_zp(NUM + i)
+            p.sbc_aby(f"pow10.{i}")
+            p.sta_zp(self.TMP4 + i)
+        with p.branch("bcc"):
+            for i in range(4):
+                p.lda_zp(self.TMP4 + i)
+                p.sta_zp(NUM + i)
+            p.inx()
+            p.bra("line_num.sub")
+        p.txa()
+        p.ora_zp(self.DIG)
+        with p.branch("beq"):
+            p.txa()
+            p.ora_imm(ord("0"))
+            p.sta_zp(self.DIG)
+            p.jsr_abs("line_chr")
+        p.iny()
+        p.cpy_imm(len(_POW10))
+        p.bne("line_num.pow")
+        p.lda_zp(NUM)
+        p.ora_imm(ord("0"))
+        p.jmp_abs("line_chr")
+
+        # The name of the errno in A, or e and its number.
+        p.symbol("line_err")
+        p.sta_zp(self.T0)
+        p.ldy_imm(0)
+        p.symbol("line_err.top")
+        p.lda_aby("errtab.num")
+        p.beq("line_err.none")
+        p.cmp_zp(self.T0)
+        p.beq("line_err.found")
+        p.iny()
+        p.bra("line_err.top")
+        p.symbol("line_err.found")
+        p.lda_aby("errtab.lo")
+        p.sta_zp(PTR)
+        p.lda_aby("errtab.hi")
+        p.sta_zp(PTR + 1)
+        p.jmp_abs("line_str")
+        p.symbol("line_err.none")
+        p.lda_imm(ord("e"))
+        p.jsr_abs("line_chr")
+        p.lda_zp(self.T0)
+        p.sta_zp(NUM)
+        p.stz_zp(NUM + 1)
+        p.stz_zp(NUM + 2)
+        p.stz_zp(NUM + 3)
+        p.stz_zp(self.FMT)
+        p.jmp_abs("line_num")
+
+        # The line goes to the log, then out with a newline.
+        p.symbol("line_end")
+        p.ldx_zp(LINEN)
+        p.lda_imm(0x0A)
+        p.sta_abx(LINE)
+        p.inc_zp(LINEN)
+        if self.log:
+            start, end, status = self.log
+            last = end - 1
+            p.lda_zp(self.LOGPOS)
+            p.sta_abs(RW1_ADDR)
+            p.lda_zp(self.LOGPOS + 1)
+            p.sta_abs(RW1_ADDR + 1)
+            p.store(RW1_STEP, 1)
+            p.ldx_imm(0)
+            p.symbol("line_end.log")
+            p.cpx_zp(LINEN)
+            p.beq("line_end.nul")
+            p.lda_zp(self.LOGPOS + 1)
+            p.cmp_imm(last >> 8)
+            with p.branch("bne"):
+                p.lda_zp(self.LOGPOS)
+                p.cmp_imm(last & 0xFF)
+                p.beq("line_end.nul")
+            p.lda_abx(LINE)
+            p.sta_abs(RW1_DATA)
+            p.inc_zp(self.LOGPOS)
+            with p.branch("bne"):
+                p.inc_zp(self.LOGPOS + 1)
+            p.inx()
+            p.bra("line_end.log")
+            p.symbol("line_end.nul")
+            p.stz_abs(RW1_DATA)
+        p.call(OP_DROP_XSTACK)
+        p.ldx_zp(LINEN)
+        p.symbol("line_end.push")
+        p.dex()
+        p.lda_abx(LINE)
+        p.sta_abs(XSTACK)
+        p.txa()
+        p.bne("line_end.push")
+        p.call_a(OP_WRITE_XSTACK, self.fd)
+        p.rts()
+
+        # X and Y are the check's descriptor. Carry set: it was skipped.
+        p.symbol("chk_begin")
+        p.stx_zp(DESC)
+        p.sty_zp(DESC + 1)
+        for a in (self.BAD, self.RESERR, RES, RES + 1, RES + 2, RES + 3):
+            p.stz_zp(a)
+        p.ldy_imm(13)
+        p.lda_izy(DESC)
+        p.sta_zp(self.T0)
+        p.symbol("chk_begin.need")
+        p.iny()
+        p.lda_zp(self.T0)
+        with p.branch("bne"):
+            p.clc()
+            p.rts()
+        p.lda_izy(DESC)
+        p.tax()
+        p.lda_abx(self.PASSED)
+        p.beq("chk_begin.unmet")
+        p.dec_zp(self.T0)
+        p.bra("chk_begin.need")
+        p.symbol("chk_begin.unmet")
+        p.stx_zp(self.T1)
+        p.jsr_abs("line_name")
+        self._text("SKIP needs ")
+        p.ldx_zp(self.T1)
+        p.lda_abx("names.lo")
+        p.sta_zp(PTR)
+        p.lda_abx("names.hi")
+        p.sta_zp(PTR + 1)
+        p.jsr_abs("line_str")
+        p.jsr_abs("line_end")
+        p.inc_zp(self.SKIPN)
+        p.sec()
+        p.rts()
+
+        # The result of a call in A and X, or A, X and SREG. Carry set: an
+        # error, whose errno is in RESERR. A and X are left as they were.
+        p.symbol("chk_res")
+        p.sta_zp(RES)
+        p.stx_zp(RES + 1)
+        p.stz_zp(RES + 2)
+        p.stz_zp(RES + 3)
+        p.and_zp(RES + 1)
+        p.bra("chk_res.test")
+        p.symbol("chk_res32")
+        p.sta_zp(RES)
+        p.stx_zp(RES + 1)
+        p.lda_abs(API_SREG)
+        p.sta_zp(RES + 2)
+        p.lda_abs(API_SREG + 1)
+        p.sta_zp(RES + 3)
+        p.and_zp(RES + 2)
+        p.and_zp(RES + 1)
+        p.and_zp(RES)
+        p.symbol("chk_res.test")
+        p.cmp_imm(0xFF)
+        with p.branch("beq"):
+            p.stz_zp(self.RESERR)
+            p.lda_zp(RES)
+            p.clc()
+            p.rts()
+        p.lda_abs(API_ERRNO)
+        p.sta_zp(self.RESERR)
+        p.lda_zp(RES)
+        p.sec()
+        p.rts()
+
+        def desc_num(at):
+            p.ldy_imm(at)
+            for i in range(4):
+                p.lda_izy(DESC)
+                p.sta_zp(NUM + i)
+                if i < 3:
+                    p.iny()
+
+        p.symbol("chk_end")
+        p.ldy_imm(3)
+        p.lda_izy(DESC)
+        p.sta_zp(self.FMT)
+        p.ldy_imm(4)
+        p.lda_izy(DESC)
+        p.sta_zp(self.KIND)
+        p.lda_zp(self.BAD)
+        p.bne("chk_end.fail")
+        p.lda_zp(self.KIND)
+        p.cmp_imm(Want.ERR)
+        with p.branch("bne"):
+            p.lda_zp(self.RESERR)
+            p.ldy_imm(5)
+            p.cmp_izy(DESC)
+            p.beq("chk_end.pass")
+            p.bra("chk_end.fail")
+        p.lda_zp(self.RESERR)
+        p.bne("chk_end.fail")
+        p.lda_zp(self.KIND)
+        p.beq("chk_end.pass")
+        p.cmp_imm(Want.VALUE)
+        p.bne("chk_end.range")
+        p.ldy_imm(5)
+        p.ldx_imm(0)
+        p.symbol("chk_end.value")
+        p.lda_zpx(RES)
+        p.cmp_izy(DESC)
+        p.bne("chk_end.fail")
+        p.iny()
+        p.inx()
+        p.cpx_imm(4)
+        p.bne("chk_end.value")
+        p.bra("chk_end.pass")
+        p.symbol("chk_end.range")
+        p.ldy_imm(5)
+        p.sec()
+        for i in range(4):
+            p.lda_zp(RES + i)
+            p.sbc_izy(DESC)
+            if i < 3:
+                p.iny()
+        p.bcc("chk_end.fail")
+        p.ldy_imm(9)
+        p.sec()
+        for i in range(4):
+            p.lda_izy(DESC)
+            p.sbc_zp(RES + i)
+            if i < 3:
+                p.iny()
+        p.bcc("chk_end.fail")
+        p.symbol("chk_end.pass")
+        p.ldy_imm(2)
+        p.lda_izy(DESC)
+        p.tax()
+        p.lda_imm(1)
+        p.sta_abx(self.PASSED)
+        p.inc_zp(self.PASSN)
+        p.jsr_abs("line_name")
+        self._text("PASS")
+        p.jmp_abs("line_end")
+        p.symbol("chk_end.fail")
+        p.inc_zp(self.FAILN)
+        p.jsr_abs("line_name")
+        self._text("FAIL got=")
+        # got
+        p.lda_zp(self.BAD)
+        with p.branch("beq"):
+            self._text("mismatch")
+            p.bra("chk_end.want")
+        p.lda_zp(self.RESERR)
+        with p.branch("beq"):
+            p.jsr_abs("line_err")
+            p.bra("chk_end.want")
+        self._text("ok")
+        p.lda_zp(self.KIND)
+        p.beq("chk_end.want")
+        p.cmp_imm(Want.ERR)
+        p.beq("chk_end.want")
+        p.lda_imm(ord("="))
+        p.jsr_abs("line_chr")
+        for i in range(4):
+            p.lda_zp(RES + i)
+            p.sta_zp(NUM + i)
+        p.jsr_abs("line_num")
+        p.symbol("chk_end.want")
+        self._text(" want=")
+        p.lda_zp(self.KIND)
+        p.cmp_imm(Want.ERR)
+        with p.branch("bne"):
+            p.ldy_imm(5)
+            p.lda_izy(DESC)
+            p.jsr_abs("line_err")
+            p.jmp_abs("line_end")
+        self._text("ok")
+        p.lda_zp(self.KIND)
+        with p.branch("bne"):
+            p.jmp_abs("line_end")
+        p.lda_imm(ord("="))
+        p.jsr_abs("line_chr")
+        desc_num(5)
+        p.jsr_abs("line_num")
+        p.lda_zp(self.KIND)
+        p.cmp_imm(Want.RANGE)
+        with p.branch("beq"):
+            p.jmp_abs("line_end")
+        self._text("..")
+        desc_num(9)
+        p.jsr_abs("line_num")
+        p.jmp_abs("line_end")
+
+    def _text(self, s):
+        p = self.p
+        name = p.string(s)
+        p.lda_imm(lo(name))
+        p.sta_zp(self.PTR)
+        p.lda_imm(hi(name))
+        p.sta_zp(self.PTR + 1)
+        p.jsr_abs("line_str")
+
+    def _tables(self, p):
+        # Byte i of each power of ten, so one index walks all four.
+        for i in range(4):
+            p.symbol(f"pow10.{i}")
+            p.data([n >> (8 * i) & 0xFF for n in _POW10])
+        errnos = sorted(ERRNO.items(), key=lambda kv: kv[1])
+        p.symbol("errtab.num")
+        p.data([num for _, num in errnos] + [0])
+        for half in (lo, hi):
+            p.symbol(f"errtab.{half.__name__}")
+            for name, _ in errnos:
+                p.byte(half(p.string(name)))
+        for half in (lo, hi):
+            p.symbol(f"names.{half.__name__}")
+            for name in self.names:
+                p.byte(half(p.string(name)))
+        for desc, name, index, fmt, want, needs in self._descs:
+            p.symbol(desc)
+            p.word(p.string(name))
+            p.data([index, fmt, want.kind])
+            p.data((want.lo & 0xFFFFFFFF).to_bytes(4, "little"))
+            p.data((want.hi & 0xFFFFFFFF).to_bytes(4, "little"))
+            p.data([len(needs)] + needs)
+
+    # -- what a test ROM emits ---------------------------------------------
+
+    def line_begin(self):
+        self.p.jsr_abs("line_begin")
+
+    def line_text(self, s):
+        self._text(s)
+
+    def line_buf(self, addr):
+        """The NUL-terminated text at <addr>."""
+        p = self.p
+        p.store(self.PTR, addr & 0xFF)
+        p.store(self.PTR + 1, addr >> 8)
+        p.jsr_abs("line_str")
+
+    def line_dec8(self, addr):
+        p = self.p
+        p.lda_abs(addr)
+        p.sta_zp(self.NUM)
+        for i in (1, 2, 3):
+            p.stz_zp(self.NUM + i)
+        p.stz_zp(self.FMT)
+        p.jsr_abs("line_num")
+
+    def line_end(self):
+        self.p.jsr_abs("line_end")
+
+    def reset(self):
+        """Counts nothing passed, failed or skipped, and no check passed."""
+        p = self.p
+        for a in (self.PASSN, self.FAILN, self.SKIPN):
+            p.stz_zp(a)
+        p.ldx_imm(0)
+        top = p.local("reset")
+        p.symbol(top)
+        p.stz_abx(self.PASSED)
+        p.inx()
+        p.bne(top)
+
+    def log_start(self):
+        """Empties the xram log."""
+        start, end, status = self.log
+        p = self.p
+        p.store(self.LOGPOS, start & 0xFF)
+        p.store(self.LOGPOS + 1, start >> 8)
+        self.log_status(0)
+
+    def log_status(self, value):
+        """Sets the byte the log's reader waits on."""
+        start, end, status = self.log
+        p = self.p
+        p.store(RW1_ADDR, status & 0xFF)
+        p.store(RW1_ADDR + 1, status >> 8)
+        p.store(RW1_DATA, value)
+
+    def done(self):
+        """The line DONE pass=N fail=N skip=N."""
+        self.line_begin()
+        self.line_text("DONE pass=")
+        self.line_dec8(self.PASSN)
+        self.line_text(" fail=")
+        self.line_dec8(self.FAILN)
+        self.line_text(" skip=")
+        self.line_dec8(self.SKIPN)
+        self.line_end()
+
+    @contextmanager
+    def section(self, needs=()):
+        """Checks that each need the checks <needs> to have passed."""
+        saved = self._needs
+        self._needs = list(needs)
+        yield
+        self._needs = saved
+
+    @contextmanager
+    def check(self, name, want=OK, needs=(), fmt="dec"):
+        """Emits the check <name>; the body of the with statement makes its
+        calls and takes the result with Check.res() or Check.step()."""
+        p = self.p
+        if name in self.names:
+            raise AsmError(f"check {name} is there twice")
+        index = len(self.names)
+        if index > 0xFF:
+            raise AsmError("more than 256 checks")
+        self.names.append(name)
+        wanted = []
+        for need in self._needs + list(needs):
+            if need not in self.names[:-1]:
+                raise AsmError(f"{name} needs {need}, which is not before it")
+            wanted.append(self.names.index(need))
+        desc = f"chk.{index}"
+        self._descs.append((desc, name, index, FMT[fmt], want, wanted))
+        p.ldx_imm(lo(desc))
+        p.ldy_imm(hi(desc))
+        p.jsr_abs("chk_begin")
+        run, after = p.local("run"), p.local("after")
+        p.bcc(run)
+        p.jmp_abs(after)
+        p.symbol(run)
+        k = Check(self, p.local("out"))
+        yield k
+        if not k.placed:
+            p.symbol(k.out)
+        p.jsr_abs("chk_end")
+        p.symbol(after)
 
 
 def main():

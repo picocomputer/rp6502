@@ -1,4 +1,4 @@
-# drc_gate.py in src/host/pocket/gen fails the build when its count of
+# drc_gate.py in src/host/fpga/gen fails the build when its count of
 # findings for a rule in the Design Assistant report is above the number
 # given here. The fitter can copy a register, and the report names the
 # copy with a ~DUPLICATE suffix. The gate counts the copy and the
@@ -31,16 +31,15 @@
 #       synchronizer: settle_t, go_t, ret_t, ask_t, got_t, save_ans_t or
 #       load_ans_t. The toggles and blob_seen are single bits that land on
 #       the first flop of a synchronizer, a flop whose name ends in _s1.
-D101 722
+D101 717
 #
 # D102  Each finding is a multi-bit crossing that is synchronized but
 #       may land misaligned:
 #
 #         17  the level buses from D101, on their pocket_bridge flops
-#          8  the Gray-coded pointers of the pocket_fifo queues in
-#             pocket_bridge, pocket_dbg, pocket_dbglog and pocket_i2s,
-#             which the report lists as seven or eight depending on
-#             which of them the fitter copies
+#          4  the Gray-coded pointers of the pocket_fifo queues in
+#             pocket_bridge and pocket_i2s, which the report lists as
+#             three or four depending on which of them the fitter copies
 #          1  pocket_bridge's upd_g_74, a Gray-coded count of slot
 #             updates
 #          1  pocket_file's r_op
@@ -49,7 +48,7 @@ D101 722
 #       A Gray-coded pointer or count changes one bit per step, so a
 #       sample taken during a change reads the old value or the new one.
 #       D101 gives the argument for the level buses and for r_op.
-D102 28
+D102 24
 #
 # D103  The three findings are the bits of r_op, pocket_file's command
 #       opcode, which is decoded on clk_74a into the read, write,

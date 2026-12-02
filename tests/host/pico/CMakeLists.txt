@@ -1,3 +1,5 @@
+include(${RP6502_SRC}/host/pico/fatfs.cmake)
+
 # msc.c with FatFs, built for the host against TinyUSB's headers, which need a
 # GNU-compatible compiler.
 if(NOT MSVC)
@@ -13,7 +15,8 @@ if(NOT MSVC)
                 ${RP6502_SRC}/host/pico/ria ${RP6502_SRC}/host/pico
                 ${RP6502_VENDOR} ${RP6502_VENDOR}/tinyusb/src
             DEFS CFG_TUSB_MCU=OPT_MCU_NONE CFG_TUSB_OS=OPT_OS_NONE
-                RP6502_EXFAT=0 PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
+                ${RP6502_RIA_FATFS_DEFINITIONS}
+                PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
         rp6502_add_test(vcp
             SOURCES test_vcp.c ${RP6502_SRC}/host/pico/ria/usb/vcp.c
             INCLUDES ${CMAKE_CURRENT_LIST_DIR}/vcp ${CMAKE_CURRENT_LIST_DIR}/stub
@@ -24,22 +27,38 @@ if(NOT MSVC)
     endif()
 endif()
 
-# The NDEF parsing of the NFC reader, which needs nothing of the Pico.
+# The NDEF parsing of the NFC reader, which needs nothing of the Pico, built
+# as the RIA's machine.h builds it, with its FatFs settings.
 set_source_files_properties(${RP6502_GEN}/unicode_oem.c PROPERTIES GENERATED TRUE)
 rp6502_add_test(ndef
     SOURCES test_ndef.c ${RP6502_SRC}/host/pico/ria/usb/ndef.c
         ${RP6502_SRC}/core/str/unicode.c ${RP6502_GEN}/unicode_oem.c
-    INCLUDES ${RP6502_SRC}/host/pico ${RP6502_SRC}/host/pocket ${RP6502_GEN}
-        ${RP6502_VENDOR})
+    INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico
+        ${RP6502_GEN} ${RP6502_VENDOR}
+    DEFS ${RP6502_RIA_FATFS_DEFINITIONS})
 add_dependencies(test_ndef rp6502_gen_c)
 
-# path.c with FatFs on a disk in RAM.
+# path.c with FatFs as the RIA builds it, on a disk in RAM, with SAVE, the
+# volume that only its name reaches.
 rp6502_add_test(path
     SOURCES test_path.c ${RP6502_SRC}/host/pico/ria/sys/path.c
         ${RP6502_VENDOR}/fatfs/ff.c ${RP6502_VENDOR}/fatfs/ffunicode.c
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico/ria
         ${RP6502_SRC}/host/pico ${RP6502_VENDOR}
-    DEFS RP6502_EXFAT=0 PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
+    DEFS ${RP6502_RIA_FATFS_DEFINITIONS}
+        PICO_PROGRAM_NAME="RP6502-RIA" RP6502_LOCALE=EN)
+
+# The Pico's SAVE:, osal/fat/sav.c over osal/pico/sav.c, its .sav on a USB
+# drive in RAM, with FatFs as the Pico builds it.
+set_source_files_properties(${RP6502_GEN}/sav_template.c PROPERTIES GENERATED TRUE)
+rp6502_add_test(pico_sav
+    SOURCES test_picosav.c
+        ${RP6502_SRC}/osal/pico/sav.c ${RP6502_SRC}/osal/fat/sav.c
+        ${RP6502_GEN}/sav_template.c
+        ${RP6502_VENDOR}/fatfs/ff.c ${RP6502_VENDOR}/fatfs/ffunicode.c
+    INCLUDES ${RP6502_ROOT}/tests/host/fat/stub ${RP6502_VENDOR}
+    DEFS RP6502_EXFAT=0 RP6502_FF_VOLUMES=2 RP6502_FF_LOCK=4 FAT_SAV_FIL=1)
+add_dependencies(test_pico_sav rp6502_gen_c)
 
 # The RIA's terminal, which follows the VGA's in text cells, built as the
 # RIA's machine.h builds it.
@@ -76,13 +95,13 @@ rp6502_add_test(vga_reply SPLIT
     INCLUDES ${CMAKE_CURRENT_LIST_DIR}/vga_reply ${CMAKE_CURRENT_LIST_DIR}/vga
         ${CMAKE_CURRENT_LIST_DIR}/stub ${RP6502_SRC}/host/pico)
 
-# The human input devices of a debug probe, rtt_hid.c as RP6502_RTT_HID
+# The human input devices of a debug probe, probe_hid.c as RP6502_PROBE_HID
 # builds it, with the test as the debugger and the bench's descriptors as the
 # devices.
-rp6502_add_test(rtt_hid
-    SOURCES test_rtt_hid.c ${RP6502_SRC}/core/hid/parse.c
+rp6502_add_test(probe_hid
+    SOURCES test_probe_hid.c ${RP6502_SRC}/core/hid/parse.c
     LIBS emu_core TIMEOUT 60
-    DEFS RP6502_RTT_HID=1)
+    DEFS RP6502_PROBE_HID=1)
 
 # A paste of the machine's own text, through the RIA's keyboard row
 # (KEYMAP_COM_SOURCE) and its queue, keys typed through keymap.c and its

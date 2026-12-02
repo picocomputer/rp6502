@@ -44,8 +44,10 @@ bool machine_boot_rom(const char *path);
 
 /* The name to boot a ROM file by, from its host path in UTF-8, allocated for
  * the caller to free, or NULL. A path that has a drive path in the code page
- * becomes that drive path. A program could not open any other path, so that
- * file is installed on the null drive and the result is its ":name". */
+ * becomes that drive path. A program could not open any other path, nor
+ * any path where the machine gives it no drive of the host's, as on the
+ * web, so that file becomes the null drive's one ROM, in place of the one
+ * before, and the result is its ":name" (core/rom/nodrive.h). */
 char *machine_rom_path(const char *host);
 
 /* Back to the start, for tests. */

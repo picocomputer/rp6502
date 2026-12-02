@@ -32,9 +32,10 @@ The Pocket has no installed ROMs, so each ROM runs from its file.
 Saves
 -----
 
-A program saves through SAVE:, and those files are stored in
-Saves/rp6502/common/. That folder is also the working directory, so a
-file that a program opens by its plain name goes there too. The working
-directory cannot be changed on the Pocket. The Pocket does not create
-this folder, so the package has a .keep file in it, which keeps the
-folder in the zip file.
+A program saves to SAVE:, its only drive and its working directory. SAVE:
+is a whole drive with folders, kept in one file per ROM in
+Saves/rp6502/common/, named after the ROM: hopper.rp6502 saves to
+hopper.sav. The file is made when the program first writes to SAVE:, and
+grows as it fills. Copy it to keep the program's saves, or delete it to
+start again. The Pocket does not create the folder, so the package has a
+.keep file in it, which keeps the folder in the zip file.

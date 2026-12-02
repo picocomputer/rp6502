@@ -44,19 +44,21 @@ bool mouse_xreg(uint16_t word);
 
 bool mouse_is_mapped(void);
 
-/* Host motion in Q16.16 counts, where 65536 is one count of the block's x and
- * y and the fraction is carried between calls. Fixed point rather than float
+/* One event of the host's mouse, which reaches the block in a single write,
+ * so a program never reads its motion with the buttons from before it.
+ *
+ * Motion is in Q16.16 counts, where 65536 is one count of the block's x and
+ * y and the fraction is carried between events. Fixed point rather than float
  * because a savestate carries these counters and netplay compares two
- * machines' blobs byte for byte. */
+ * machines' blobs byte for byte.
+ *
+ * Buttons are in HID order: bit 0 left, bit 1 right, bit 2 middle.
+ *
+ * The wheel and pan bytes are counters a program reads by subtracting the
+ * value it saw last, so dwheel and dpan add to them and wrap. */
 #define MOUSE_ONE 65536
-void mouse_host_move(int32_t dx, int32_t dy);
-
-/* The wheel and pan bytes are counters a program reads by subtracting the
- * value it saw last, so these add to them and wrap. */
-void mouse_host_wheel(int dwheel, int dpan);
-
-/* Buttons in HID order: bit 0 left, bit 1 right, bit 2 middle. */
-void mouse_host_buttons(uint8_t buttons);
+void mouse_host_event(int32_t dx, int32_t dy, uint8_t buttons, int dwheel,
+                      int dpan);
 
 bool mouse_mount(int slot, const mouse_connection_t *desc);
 

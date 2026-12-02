@@ -275,7 +275,8 @@ term_grid_t *vterm_get_shown(const term_t *t)
 
 /* ---- smooth scroll ----------------------------------------------------- */
 
-// Only the size showing moves.
+// Only the size showing moves. Its frame is the one after this one until a
+// machine that draws it publishes it (draw.c), which may be in a later frame.
 void vterm_smooth(term_t *t, term_grid_t *g, uint8_t top, uint8_t bot, bool up, uint8_t ghost)
 {
     if (!vga_connected() || g != vterm_get_shown(t))

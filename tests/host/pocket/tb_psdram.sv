@@ -2,6 +2,9 @@
  * Copyright (c) 2026 Rumbledethumps
  *
  * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * pocket_sdram and the chip model, with the controller's own CKE and
+ * DQM.
  */
 
 module tb_psdram (
@@ -16,6 +19,7 @@ module tb_psdram (
     input logic w_avail,
     input logic [24:0] w_addr,
     input logic [15:0] w_data,
+    input logic [1:0] w_mask,
     output logic tb_psdram_wtake,
 
     input logic line_pend,
@@ -48,7 +52,7 @@ module tb_psdram (
         .w_avail(w_avail),
         .w_addr(w_addr),
         .w_data(w_data),
-        .w_mask(2'b11),
+        .w_mask(w_mask),
         .pocket_sdram_wtake(tb_psdram_wtake),
         .line_pend(line_pend),
         .line_we(line_we),

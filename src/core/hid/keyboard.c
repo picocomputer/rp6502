@@ -68,7 +68,10 @@ static void HOST_IN_RAM_FUNC keyboard_merge_keys(void)
 
 /* Word 0's low four bits are not keys. Bit 0 says nothing is pressed and bits
  * 1 to 3 are the locks, so both are restated every time the block is
- * published. */
+ * published. The byte that holds bit 0 is written last, since a program may
+ * read the block while it is written: once bit 0 says nothing is pressed,
+ * every key reads up, and once it says something is, that key reads
+ * down. */
 static void HOST_IN_RAM_FUNC keyboard_publish(void)
 {
     bool any_key = false;
@@ -80,7 +83,14 @@ static void HOST_IN_RAM_FUNC keyboard_publish(void)
         keyboard_keys[0] |= 1;
     keyboard_keys[0] |= (keyboard_locks & 7) << 1; // NUMLOCK CAPSLOCK SCROLLLOCK
     if (keyboard_xram != 0xFFFF)
-        memcpy((uint8_t *)&xram[keyboard_xram], keyboard_keys, sizeof(keyboard_keys));
+    {
+        /* Each store through xram, which is volatile, lands in order. */
+        volatile uint8_t *at = &xram[keyboard_xram];
+        const uint8_t *keys = (const uint8_t *)keyboard_keys;
+        for (size_t i = 1; i < sizeof(keyboard_keys); i++)
+            at[i] = keys[i];
+        at[0] = keys[0];
+    }
 }
 
 void HOST_IN_FLASH_FUNC keyboard_init(void)

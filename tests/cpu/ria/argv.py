@@ -9,7 +9,7 @@ from pathlib import Path
 
 import rp6502
 from rp6502_asm import OP_ARGV, OP_EXEC, XSTACK, Asm, putc, putnib, puthex
-from rp6502_rom import main, rom, save_dir, script
+from rp6502_rom import main, rom, work_dir, script
 
 BAR = ord("|")
 
@@ -88,7 +88,7 @@ def test_argv():
     """Empty arguments keep their places, which CMake cannot pass because it
     drops an empty string from a list. Then a copy of the ROM is loaded by a
     relative path, and its argv[0] is the absolute path with its drive."""
-    here = save_dir()
+    here = work_dir()
     here.mkdir(exist_ok=True)
     shutil.copy(rom("argv"), here / "x.rp6502")
     os.chdir(here)

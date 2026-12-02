@@ -37,32 +37,24 @@ uint32_t os_random(void)
     return (uint32_t)(s ^ (s >> 32));
 }
 
-/* app in an XDG base directory: $var when it is set and absolute, as the XDG
- * Base Directory spec requires, else fallback under $HOME. */
-static char *xdg_dir(const char *var, const char *fallback, const char *app)
+/* rp6502-emu in the XDG config directory: $XDG_CONFIG_HOME when it is set
+ * and absolute, as the XDG Base Directory spec requires, else ~/.config. */
+char *os_config_dir(void)
 {
-    const char *base = getenv(var);
+    static const char app[] = "/rp6502-emu";
+    const char *base = getenv("XDG_CONFIG_HOME");
     const char *mid = "";
     if (!base || base[0] != '/')
     {
         base = getenv("HOME");
-        mid = fallback;
+        mid = "/.config";
     }
     if (!base || !base[0])
         return NULL;
-    size_t sz = strlen(base) + strlen(mid) + strlen(app) + 1;
+    size_t sz = strlen(base) + strlen(mid) + sizeof app;
     char *dir = malloc(sz);
     if (dir)
         snprintf(dir, sz, "%s%s%s", base, mid, app);
     return dir;
 }
 
-char *os_config_dir(void)
-{
-    return xdg_dir("XDG_CONFIG_HOME", "/.config", "/rp6502-emu");
-}
-
-char *os_save_dir(void)
-{
-    return xdg_dir("XDG_DATA_HOME", "/.local/share", "/rp6502");
-}

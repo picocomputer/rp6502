@@ -42,6 +42,7 @@ struct Bench
     std::vector<uint8_t> rom;
     int rd_prev = 0, rd_hold = 0;
     int gf_prev = 0, gf_hold = 0;
+    int of_prev = 0, of_hold = 0;
 
     template <typename S> void io(S &s)
     {
@@ -58,6 +59,8 @@ struct Bench
         tb_snap_io(s, rd_hold);
         tb_snap_io(s, gf_prev);
         tb_snap_io(s, gf_hold);
+        tb_snap_io(s, of_prev);
+        tb_snap_io(s, of_hold);
     }
 };
 static Bench tb;
@@ -102,10 +105,34 @@ static void tick()
         int g = dut->tb_pocket_ds_getfile;
         if (g && !tb.gf_prev)
         {
+            /* The host writes the whole 256-byte response struct, the
+             * slot's card path at its start, as measured on a Pocket. */
+            static const char name[] = "/Assets/rp6502/common/test.rp6502";
+            auto &chip = dut->rootp->tb_pocket__DOT__chip__DOT__mem;
+            uint32_t at = dut->tb_pocket_resp_struct;
+            for (uint32_t i = 0; i < 256; i += 2)
+            {
+                uint8_t lo = i < sizeof name ? (uint8_t)name[i] : 0;
+                uint8_t hi = i + 1 < sizeof name ? (uint8_t)name[i + 1] : 0;
+                chip[(at + i) >> 1] = (uint16_t)(lo | (hi << 8));
+            }
             dut->target_dataslot_done = 0;
+            dut->target_dataslot_err = 0;
             tb.gf_hold = 4;
         }
         tb.gf_prev = g;
+
+        /* The card holds no .sav, so the launch's Open File of the ROM's
+         * one answers 3, not found, and SAVE: mounts as an empty volume.
+         * tb_apfcard.h has the whole of the host's file commands. */
+        int o = dut->tb_pocket_ds_openfile;
+        if (o && !tb.of_prev)
+        {
+            dut->target_dataslot_done = 0;
+            dut->target_dataslot_err = 3;
+            tb.of_hold = 4;
+        }
+        tb.of_prev = o;
 
         int r = dut->tb_pocket_ds_read;
         if (r && !tb.rd_prev)
@@ -125,6 +152,7 @@ static void tick()
                     chip[(br + i) >> 1] = (uint16_t)(lo | (hi << 8));
                 }
             dut->target_dataslot_done = 0;
+            dut->target_dataslot_err = 0;
             tb.rd_hold = 4;
         }
         tb.rd_prev = r;
@@ -132,6 +160,8 @@ static void tick()
             dut->target_dataslot_done = 1;
 
         if (tb.gf_hold && !--tb.gf_hold)
+            dut->target_dataslot_done = 1;
+        if (tb.of_hold && !--tb.of_hold)
             dut->target_dataslot_done = 1;
     }
     if (sedge)
@@ -185,7 +215,16 @@ static bool run_until_quiet(long *presses = nullptr)
 
         if (dut->tb_pocket_tx_valid || dut->tb_pocket_rv_tx_valid)
             moved = true;
-        if (dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__resb)
+        /* A ROM the host has posted and the firmware has not yet loaded
+         * replaces whatever ran before it, so a run counts only from the
+         * load on. Without this, a load into a machine whose last program
+         * had already stopped reads as quiet at the first frame edge, with
+         * the 6502 held in reset for the load. main_stage clears
+         * mmio_rom_len only once the load has succeeded or failed, before
+         * the 6502 is released. */
+        if (dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__soc__DOT__mmio_rom_len)
+            ran = false;
+        else if (dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__resb)
             ran = true;
         int vs = dut->tb_pocket_vs;
         bool frame_edge = vs && !prev;
@@ -612,6 +651,45 @@ UTEST(pocket, a_reset_and_a_reload_boot_clean)
     ASSERT_TRUE(run_until_quiet(nullptr));
     run_and_check(utest_result, "mode3_1bpp", 0x41437F1B, false);
     ASSERT_TRUE(rom_holds(fw, FW_CODE));
+}
+
+/* The glyphs of the console's cells, row after row, as mode0 holds
+ * them. */
+static std::string console_glyphs()
+{
+    auto &cell = dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__mode0__DOT__cell0;
+    std::string glyphs;
+    for (size_t i = 0; i < sizeof cell.m_storage; i++)
+        glyphs += (char)cell[i];
+    return glyphs;
+}
+
+/* An empty card file in the ROM slot is a ROM of 0 bytes, which the
+ * loader refuses on the console as it refuses an empty .rp6502 on every
+ * machine, and the 6502 never runs. */
+UTEST(pocket, an_empty_rom_is_refused)
+{
+    static const char refusal[] = "?ROM data invalid";
+    power_on(utest_result);
+    host_load({});
+    dut->reset_n = 1;
+
+    bool ran = false, said = false;
+    for (int frame = 0; frame < 60 && !said; frame++)
+    {
+        for (long n = 0; n < 840000L;)
+        {
+            long sys_before = tb.sys;
+            tick();
+            if (tb.sys == sys_before)
+                continue;
+            n++;
+            ran |= (bool)dut->rootp->tb_pocket__DOT__core__DOT__machine__DOT__resb;
+        }
+        said = console_glyphs().find(refusal) != std::string::npos;
+    }
+    ASSERT_TRUE(said);
+    ASSERT_FALSE(ran);
 }
 
 /* The image's register layout version, the word after its reset jump. */

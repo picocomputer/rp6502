@@ -40,35 +40,48 @@ static inline void f_stat_root(f_stat_t *info)
     info->fname[0] = '/';
 }
 
-bool drive_stat(const char *path, f_stat_t *info, api_errno *err);
-bool drive_unlink(const char *path, api_errno *err);
-bool drive_rename(const char *oldname, const char *newname, api_errno *err);
-bool drive_mkdir(const char *path, api_errno *err);
-bool drive_chdir(const char *path, api_errno *err);
-bool drive_chmod(const char *path, uint8_t attr, uint8_t mask, api_errno *err);
-bool drive_utime(const char *path, const f_stat_t *info, api_errno *err);
+/* The calls of one drive, which a row of the STD table names with .drive
+ * (core/api/std.h). core/api/dir.c routes each path to its row, an
+ * unqualified one to the current drive, and calls through here. A path
+ * arrives as the program wrote it, with any drive name still on it.
+ *
+ * A directory descriptor is core/api/dir.c's: opendir is given the free slot
+ * des, and each drive keeps its open directories in its own pool, indexed by
+ * that slot. readdir, closedir, rewinddir and dir_path are only called with a
+ * slot that this drive opened. */
+typedef struct drive_ops
+{
+    bool (*stat)(const char *path, f_stat_t *info, api_errno *err);
+    bool (*unlink)(const char *path, api_errno *err);
+    bool (*rename)(const char *oldname, const char *newname, api_errno *err);
+    bool (*mkdir)(const char *path, api_errno *err);
+    bool (*chdir)(const char *path, api_errno *err);
+    bool (*chmod)(const char *path, uint8_t attr, uint8_t mask, api_errno *err);
+    bool (*utime)(const char *path, const f_stat_t *info, api_errno *err);
+    /* Counts in 512 byte sectors. STD_PENDING means the counts are not ready
+     * yet, and core/api/dir.c dispatches the op again with the same path, so
+     * a call made while a query is in flight polls that query rather than
+     * starting another. */
+    std_rw_result (*getfree)(const char *path, uint32_t *tot_sect, uint32_t *fre_sect,
+                             api_errno *err);
+    bool (*getcwd)(char *buf, size_t size, api_errno *err);
+    bool (*getlabel)(const char *path, char *label, size_t size, api_errno *err);
+    bool (*setlabel)(const char *path, api_errno *err);
+    /* opendir also reopens a slot for a savestate load. It does not restore
+     * the read position; core/api/dir.c winds the entry count it kept. */
+    bool (*opendir)(int des, const char *path, api_errno *err);
+    bool (*readdir)(int des, f_stat_t *info, api_errno *err);
+    bool (*closedir)(int des, api_errno *err);
+    bool (*rewinddir)(int des, api_errno *err);
+    /* An absolute path, because a savestate load restores the working
+     * directory separately and the guest may have moved it since. */
+    bool (*dir_path)(int des, char *buf, size_t size);
+    /* The drive is the same on every machine, as SAVE: is. A drive that is
+     * not is the host's own, and its working directory is the host
+     * process's. */
+    bool portable;
+} drive_ops_t;
 
-/* Counts in 512 byte sectors. STD_PENDING means the counts are not ready yet,
- * and core/api/dir.c dispatches the op again with the same path, so a call
- * made while a query is in flight polls that query rather than starting
- * another. */
-std_rw_result drive_getfree(const char *path, uint32_t *tot_sect, uint32_t *fre_sect, api_errno *err);
-
-bool drive_getcwd(char *buf, size_t size, api_errno *err);
-bool drive_getlabel(const char *path, char *label, size_t size, api_errno *err);
-bool drive_setlabel(const char *path, api_errno *err);
-bool drive_opendir(const char *path, int *des, api_errno *err);
-bool drive_readdir(int des, f_stat_t *info, api_errno *err);
-bool drive_closedir(int des, api_errno *err);
-bool drive_rewinddir(int des, api_errno *err);
-bool drive_validate(int des, api_errno *err);
-
-/* drive_dir_path answers with an absolute path, because a savestate load
- * restores the working directory separately and the guest may have moved it
- * since. drive_reopendir does not restore the read position; core/api/dir.c
- * winds the entry count it kept. */
-bool drive_dir_path(int des, char *buf, size_t size);
-bool drive_reopendir(int des, const char *path, api_errno *err);
 void oem_fs_code_page(uint16_t cp);
 
 char *os_dir_realpath(const char *path);

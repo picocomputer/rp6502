@@ -1,5 +1,6 @@
-list(PREPEND RP6502_MACHINE_SOURCES
-    ${RP6502_BENCH}/hazard3.vlt ${RP6502_BENCH}/machine.vlt)
+set(RP6502_MACHINE_SOURCES
+    ${RP6502_BENCH}/hazard3.vlt ${RP6502_BENCH}/machine.vlt
+    ${RP6502_RTL_SOURCES})
 
 function(rp6502_model out)
     cmake_parse_arguments(V "TRACE" "TOP;PREFIX" "RTL;ARGS;INCLUDE_DIRS;DEPENDS" ${ARGN})
@@ -73,9 +74,12 @@ function(rp6502_add_module_test name)
     target_link_libraries(test_${name} PRIVATE ${_model})
 endfunction()
 
+# A FIRMWARE test boots HOST's firmware, the Pocket's unless it names
+# another; the C macro SW_BIN is its path. INCLUDES are the bench's own
+# folders, after the shared ones.
 function(rp6502_add_machine_test name)
-    cmake_parse_arguments(M "TRACE;FIRMWARE;SPLIT;SAVABLE" "TOP;PREFIX;TIMEOUT"
-        "SOURCES;DEFS;RTL;DEPENDS" ${ARGN})
+    cmake_parse_arguments(M "TRACE;FIRMWARE;SPLIT;SAVABLE"
+        "TOP;PREFIX;TIMEOUT;HOST" "SOURCES;DEFS;RTL;DEPENDS;INCLUDES" ${ARGN})
     if(NOT M_SOURCES)
         set(M_SOURCES test_${name}.cpp)
     endif()
@@ -91,14 +95,18 @@ function(rp6502_add_machine_test name)
         list(APPEND _labels firmware)
     endif()
     set(_args SOURCES ${M_SOURCES} LABELS ${_labels}
-        INCLUDES ${RP6502_BENCH} ${RP6502_GEN} ${RP6502_SRC})
+        INCLUDES ${RP6502_BENCH} ${RP6502_GEN} ${RP6502_SRC} ${M_INCLUDES})
     if(M_SPLIT)
         list(APPEND _args SPLIT)
     endif()
     set(_deps ${M_DEPENDS})
     if(M_FIRMWARE)
-        list(APPEND _args DEFS SW_BIN="${SW_BIN}" ${M_DEFS})
-        list(APPEND _deps sw_bin)
+        if(NOT M_HOST)
+            set(M_HOST pocket)
+        endif()
+        string(TOUPPER ${M_HOST} _HOST)
+        list(APPEND _args DEFS SW_BIN="${SW_BIN_${_HOST}}" ${M_DEFS})
+        list(APPEND _deps sw_bin_${M_HOST})
     elseif(M_DEFS)
         list(APPEND _args DEFS ${M_DEFS})
     endif()
