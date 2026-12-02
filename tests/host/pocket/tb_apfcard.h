@@ -95,26 +95,6 @@ struct tb_apfcard
     int fail_write = 0;
     int fail_open = 0;
 
-    template <typename S> void io(S &s)
-    {
-        tb_snap_io(s, files);
-        tb_snap_io(s, ghosts);
-        tb_snap_io(s, stale);
-        tb_snap_io(s, dirs);
-        tb_snap_io(s, bound);
-        tb_snap_io(s, phantom);
-        tb_snap_io(s, size);
-        tb_snap_io(s, opens);
-        tb_snap_io(s, resizes);
-        tb_snap_io(s, reads);
-        tb_snap_io(s, writes);
-        tb_snap_io(s, getfiles);
-        tb_snap_io(s, stray);
-        tb_snap_io(s, resized);
-        tb_snap_io(s, fail_write);
-        tb_snap_io(s, fail_open);
-    }
-
     /* A fresh configuration of the core: every slot bound to nothing, as a
      * deferload slot is until an Open File, and nothing counted. */
     void power_on()

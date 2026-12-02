@@ -21,7 +21,7 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     # sw/sleep.c's savestate answers, and fpga_host.h's clock and menu
     # settings through time.c and cfg.c: the firmware's own C through
     # mmio.h's seam, tests/host/fpga/mmio_test.h, in milliseconds, where
-    # test_pfile ran each on the whole core.
+    # test_pocket ran each on the whole core.
     rp6502_add_test(psav HOST
         SOURCES test_psav.cpp
             ${RP6502_SRC}/host/pocket/sw/sav.c
@@ -95,18 +95,13 @@ rp6502_add_module_test(psst
     DEPENDS rp6502_gen_assets rp6502_gen_c
     TIMEOUT 300)
 
+# pocket_link, its bytes and core/com/link_frame.c's framing on it, and
+# the debug console's proxy, core/com/dcon_link.c, on the link port, with
+# rings small enough to wrap.
 rp6502_add_module_test(plink
     TOP pocket_link
     RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_link.sv
-    SOURCES test_plink.cpp ${RP6502_SRC}/core/com/link_frame.c
-    TIMEOUT 120)
-
-# The debug console's proxy, core/com/dcon_link.c, on the link port, with
-# rings small enough to wrap.
-rp6502_add_module_test(pdcon
-    TOP pocket_link
-    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_link.sv
-    SOURCES test_pdcon.cpp ${RP6502_SRC}/core/com/dcon.c
+    SOURCES test_plink.cpp test_pdcon.cpp ${RP6502_SRC}/core/com/dcon.c
         ${RP6502_SRC}/core/com/dcon_link.c ${RP6502_SRC}/core/com/link_frame.c
     INCLUDES ${RP6502_SRC}/host/sokol
     DEFS RP6502_CONSOLE_DEBUG=1 RP6502_CONSOLE_DEBUG_OUT=64
@@ -135,32 +130,22 @@ rp6502_add_module_test(pbridge
         ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_pbridge.sv
     TIMEOUT 300)
 
-# The whole-core tests start from snapshots of a machine that has booted,
-# which they keep in snap/ under this folder's build folder. How the
-# snapshots work, and what a test must do to keep them right, is in
-# tests/bench/tb_snap.h.
+# The whole core with the firmware: one machine booted once, each case
+# forked from it (tests/bench/tb_fork.h), on tb_pocket.h's host. The canvas
+# and reload cases, the file cases and the sleep cases are its three
+# sources.
 if(RP6502_SOFT_CPU)
-    rp6502_add_machine_test(pocket FIRMWARE SAVABLE SHARDS 1
+    rp6502_add_machine_test(pocket FIRMWARE JOBS 4
         TOP tb_pocket
+        SOURCES test_pocket.cpp test_pfile.cpp test_psleep.cpp
         RTL ${POCKET_STACK}
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
-        DEPENDS rp6502_test_corpus
-        TIMEOUT 1200)
-
-    rp6502_add_machine_test(psleep FIRMWARE SAVABLE SHARDS 2
-        TOP tb_pocket
-        RTL ${POCKET_STACK}
-        DEFS FILE_ROM="${FILE_ROM}" AUD_SST_ROM="${AUD_SST_ROM}"
+            STORAGE_ROM="${STORAGE_ROM}" ARGV_ROM="${ARGV_ROM}"
+            FILE_ROM="${FILE_ROM}" AUD_SST_ROM="${AUD_SST_ROM}"
             AUD_SST_ODD_ROM="${AUD_SST_ODD_ROM}" SLEEPCP_ROM="${SLEEPCP_ROM}"
             WAKECLK_ROM="${WAKECLK_ROM}"
-        DEPENDS file_roms aud_roms sleepfile_roms wakeclk_roms
-        TIMEOUT 1200)
-
-    rp6502_add_machine_test(pfile FIRMWARE SAVABLE SHARDS 3
-        TOP tb_pocket
-        RTL ${POCKET_STACK}
-        DEFS STORAGE_ROM="${STORAGE_ROM}" ARGV_ROM="${ARGV_ROM}"
-        DEPENDS storage_roms argv_roms
+        DEPENDS rp6502_test_corpus storage_roms argv_roms file_roms aud_roms
+            sleepfile_roms wakeclk_roms
         TIMEOUT 1500)
 endif()
 

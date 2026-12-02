@@ -427,5 +427,3 @@ UTEST(pdcon, bad_control_lines_are_ignored)
     ASSERT_FALSE(dcon_break());
     ASSERT_EQ(0ul, ask_st().pace);
 }
-
-UTEST_MAIN()

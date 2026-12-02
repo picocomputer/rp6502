@@ -9,13 +9,11 @@ option(RP6502_RTL_TRACE "Build every model with --trace-fst" OFF)
 
 # The Verilator runtime, compiled once for every model here. verilate()
 # compiles it into each model's library, which made it a quarter of this
-# tree's build. verilated_save.cpp serves the --savable models; a model that
-# is not savable never reaches it, so it costs them nothing at link.
+# tree's build.
 set(RP6502_VERILATOR_RUNTIME
     ${VERILATOR_ROOT}/include/verilated.cpp
     ${VERILATOR_ROOT}/include/verilated_dpi.cpp
-    ${VERILATOR_ROOT}/include/verilated_threads.cpp
-    ${VERILATOR_ROOT}/include/verilated_save.cpp)
+    ${VERILATOR_ROOT}/include/verilated_threads.cpp)
 if(RP6502_RTL_TRACE)
     list(APPEND RP6502_VERILATOR_RUNTIME
         ${VERILATOR_ROOT}/include/verilated_fst_c.cpp)
@@ -165,7 +163,7 @@ endfunction()
 # tests/bench/mut.h and links mut_rtl, the Pocket's firmware on wiring.
 # INCLUDES are the bench's own folders, after the shared ones.
 function(rp6502_add_machine_test name)
-    cmake_parse_arguments(M "FIRMWARE;SAVABLE;MUT"
+    cmake_parse_arguments(M "FIRMWARE;MUT"
         "TOP;PREFIX;TIMEOUT;HOST;SHARDS;MACHINE;JOBS"
         "SOURCES;DEFS;RTL;DEPENDS;INCLUDES"
         ${ARGN})
@@ -209,17 +207,11 @@ function(rp6502_add_machine_test name)
         add_dependencies(test_${name} ${_deps})
     endif()
 
-    # A savable model can be written out and read back whole, which
-    # tb_snap.h does to start a test from a machine that has booted.
-    set(_savable)
-    if(M_SAVABLE)
-        set(_savable --savable)
-    endif()
     rp6502_model(_model
         TOP ${M_TOP}
         PREFIX ${M_PREFIX}
         RTL ${RP6502_MACHINE_SOURCES} ${M_RTL}
-        ARGS ${RP6502_RTL_VERILATOR_ARGS} ${_savable}
+        ARGS ${RP6502_RTL_VERILATOR_ARGS}
         INCLUDE_DIRS ${RP6502_VENDOR}/hazard3/hdl
         DEPENDS rp6502_gen_assets)
     target_link_libraries(test_${name} PRIVATE ${_model})

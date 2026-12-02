@@ -2,351 +2,42 @@
  * Copyright (c) 2026 Rumbledethumps
  *
  * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * The Pocket's file commands on the whole core, test_pocket's machine:
+ * each case loads its program into the machine booted once, on the card
+ * tb_pocket.h serves.
  */
 
-#include "Vtb_pocket.h"
-#include "Vtb_pocket___024root.h"
-
 #include "tb_asm.h"
-#include "tb_apfcard.h"
+#include "tb_pocket.h"
 #include "tb_rom.h"
-#include "tb_stage.h"
-#include "tb_shard.h"
 #include "utest.h"
 
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
-#include <set>
 #include <string>
 #include <vector>
-
-static Vtb_pocket *dut;
-static long a_next, s_next, g_sys;
-static uint32_t dt_pipe[2];
-static uint32_t g_dt[64];
-
-/* The card, tb_apfcard.h's model of the host's file commands. */
-static tb_apfcard g_card;
-static std::string g_console;
-static std::string g_rv;
-
-/* Each data slot request line from pocket_file is high for one clk_74a
- * cycle. The handlers clock the DUT through tick(), so tick() latches
- * each rising edge, and a request raised while a handler runs is served
- * by the next step(). */
-enum { REQ_NONE = 0, REQ_OPEN, REQ_GETFILE, REQ_READ, REQ_WRITE };
-static int g_req, g_servicing;
-static int g_prev_r, g_prev_w, g_prev_o, g_prev_g;
-
-static void tick()
-{
-    long next = a_next < s_next ? a_next : s_next;
-    bool sedge = next == s_next;
-    bool aedge = next == a_next;
-    if (sedge)
-    {
-        dut->clk_sys = 1;
-        if ((g_sys & 1) == 0)
-            dut->clk_vid = 1;
-    }
-    if (aedge)
-    {
-        /* mf_datatable registers both the address and the output of
-         * port A on clk_74a, so datatable_q holds the word for an address
-         * two clk_74a edges after the address is presented. */
-        dut->datatable_q = dt_pipe[1];
-        dt_pipe[1] = dt_pipe[0];
-        dt_pipe[0] = g_dt[dut->tb_pocket_dt_addr & 63];
-        dut->clk_74a = 1;
-    }
-    dut->eval();
-    if (sedge && dut->tb_pocket_tx_valid)
-        g_console += (char)dut->tb_pocket_tx_data;
-    if (sedge && dut->tb_pocket_rv_tx_valid)
-        g_rv += (char)dut->tb_pocket_rv_tx_data;
-
-    {
-        int r = dut->tb_pocket_ds_read, w = dut->tb_pocket_ds_write,
-            o = dut->tb_pocket_ds_openfile, g = dut->tb_pocket_ds_getfile;
-        if (o && !g_prev_o)
-            g_req = REQ_OPEN;
-        else if (g && !g_prev_g)
-            g_req = REQ_GETFILE;
-        else if (r && !g_prev_r)
-            g_req = REQ_READ;
-        else if (w && !g_prev_w)
-            g_req = REQ_WRITE;
-        g_prev_r = r;
-        g_prev_w = w;
-        g_prev_o = o;
-        g_prev_g = g;
-    }
-    if (sedge)
-    {
-        dut->clk_sys = 0;
-        dut->clk_vid = 0;
-        s_next += 330;
-        g_sys++;
-    }
-    if (aedge)
-    {
-        dut->clk_74a = 0;
-        a_next += 224;
-    }
-    dut->eval();
-}
-
-static void a_edge()
-{
-    long t = a_next;
-    while (a_next == t)
-        tick();
-}
-
-static void host_write(uint32_t addr, uint32_t w)
-{
-    dut->bridge_wr = 1;
-    dut->bridge_addr = addr;
-    dut->bridge_wr_data = w;
-    a_edge();
-    dut->bridge_wr = 0;
-    for (int k = 0; k < 39; k++)
-        a_edge();
-}
-
-static uint32_t host_read(uint32_t addr)
-{
-    dut->bridge_addr = addr;
-    a_edge();
-    dut->bridge_rd = 1;
-    a_edge();
-    dut->bridge_rd = 0;
-    /* io_bridge_peripheral.v takes the data for a read only after
-     * bridge_addr has moved on to the next word, so the address is moved
-     * here before bridge_rd_data is sampled. */
-    dut->bridge_addr = addr + 4;
-    for (int k = 0; k < 6; k++)
-        a_edge();
-    return dut->tb_pocket_bridge_rd_data;
-}
-
-/* Byte 0 of each word is in bits 31:24, because core_top.sv holds
- * bridge_endian_little low. */
-static void host_put_bytes(uint32_t base, const uint8_t *p, size_t n)
-{
-    for (size_t i = 0; i < n; i += 4)
-    {
-        uint32_t w = 0;
-        for (size_t k = 0; k < 4; k++)
-            if (i + k < n)
-                w |= (uint32_t)p[i + k] << (24 - 8 * k);
-        host_write(base + (uint32_t)i, w);
-    }
-}
-
-static void host_get_bytes(uint32_t base, uint8_t *p, size_t n)
-{
-    for (size_t i = 0; i < n; i += 4)
-    {
-        uint32_t w = host_read(base + (uint32_t)i);
-        for (size_t k = 0; k < 4; k++)
-            if (i + k < n)
-                p[i + k] = (uint8_t)(w >> (24 - 8 * k));
-    }
-}
-
-static void dt_set(uint32_t slot, uint32_t size)
-{
-    g_dt[slot * 2] = slot;
-    g_dt[slot * 2 + 1] = size;
-}
-
-static long g_host_delay = 5000;
-
-static void host_wait(long n)
-{
-    while (n-- > 0)
-        tick();
-}
-
-static void target_answer(int err)
-{
-    host_wait(g_host_delay);
-    dut->target_dataslot_done = 1;
-    dut->target_dataslot_err = err;
-    for (int k = 0; k < 4; k++)
-        a_edge();
-}
-
-static void do_openfile()
-{
-    dut->target_dataslot_done = 0;
-    uint32_t slot = dut->tb_pocket_ds_id;
-    uint8_t param[264];
-    host_get_bytes(dut->tb_pocket_param_struct, param, sizeof param);
-    int rc = g_card.open(slot, param);
-    if (slot < TB_APF_SLOTS)
-        dt_set(slot, g_card.size[slot]);
-    target_answer(rc);
-}
-
-static void do_slotread()
-{
-    dut->target_dataslot_done = 0;
-    std::vector<uint8_t> chunk;
-    int rc = g_card.read(dut->tb_pocket_ds_id, dut->tb_pocket_ds_slotoffset,
-                         dut->tb_pocket_ds_length, chunk);
-    if (!rc)
-        host_put_bytes(dut->tb_pocket_ds_bridgeaddr, chunk.data(), chunk.size());
-    target_answer(rc);
-}
-
-static void do_slotwrite()
-{
-    dut->target_dataslot_done = 0;
-    std::vector<uint8_t> chunk(dut->tb_pocket_ds_length, 0);
-    host_get_bytes(dut->tb_pocket_ds_bridgeaddr, chunk.data(), chunk.size());
-    target_answer(g_card.write(dut->tb_pocket_ds_id, dut->tb_pocket_ds_slotoffset, chunk));
-}
-
-static int g_getfile_seen;
-static int g_getfile_wrote;
-
-static void do_getfile()
-{
-    dut->target_dataslot_done = 0;
-    std::string name = g_card.getfile(dut->tb_pocket_ds_id);
-    std::vector<uint8_t> resp(256, 0);
-    for (size_t i = 0; i < name.size() && i + 1 < resp.size(); i++)
-        resp[i] = (uint8_t)name[i];
-    host_put_bytes(dut->tb_pocket_resp_struct, resp.data(), resp.size());
-    target_answer(0);
-    /* pocket_file copies wrote_q into wrote_flag when its completion
-     * toggle, ret_t, crosses into clk_sys, a few clk_sys cycles after
-     * target_dataslot_done rises. */
-    for (int k = 0; k < 64; k++)
-        a_edge();
-    g_getfile_seen++;
-    if (dut->rootp->tb_pocket__DOT__core__DOT__file__DOT__wrote_flag)
-        g_getfile_wrote++;
-}
-
-static void step()
-{
-    tick();
-    if (!g_req || g_servicing)
-        return;
-    int req = g_req;
-    g_req = REQ_NONE;
-    g_servicing = 1;
-    switch (req)
-    {
-    case REQ_OPEN: do_openfile(); break;
-    case REQ_GETFILE: do_getfile(); break;
-    case REQ_READ: do_slotread(); break;
-    default: do_slotwrite(); break;
-    }
-    g_servicing = 0;
-}
-
-static std::vector<uint8_t> read_file(const char *path)
-{
-    std::vector<uint8_t> v;
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return v;
-    uint8_t buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
-        v.insert(v.end(), buf, buf + n);
-    fclose(f);
-    return v;
-}
-
-/* The card path of the ROM the host stages, and of its .sav, by the rule
- * every machine names one by. */
-#define PFILE_ROM_PATH "/Assets/rp6502/common/pfile.rp6502"
-#define PFILE_SAV_PATH "/Saves/rp6502/common/pfile.sav"
-
-/* A fresh core on card, with rom staged in slot 0, past its first passes. */
-static void boot(const std::vector<uint8_t> &rom, const tb_apfcard &card)
-{
-    dut = new Vtb_pocket;
-    a_next = s_next = g_sys = 0;
-    g_console.clear();
-    g_rv.clear();
-    g_card = card;
-    g_card.power_on();
-    g_card.files[PFILE_ROM_PATH] = rom;
-    g_card.bind(0, PFILE_ROM_PATH);
-    memset(g_dt, 0, sizeof g_dt);
-
-    dut->rst_n = 0;
-    dut->arst_n = 0;
-    dut->reset_n = 0;
-    dut->dataslot_allcomplete = 0;
-    dut->target_dataslot_done = 1;
-    dut->target_dataslot_err = 0;
-    for (int i = 0; i < 40; i++)
-        tick();
-
-    tb_stage_poke_firmware(dut->rootp->tb_pocket__DOT__chip__DOT__mem,
-                           SW_BIN);
-
-    dut->rst_n = 1;
-    dut->arst_n = 1;
-    /* pocket_sdram takes no write until its 200 us power-up wait is
-     * over, and the bridge's write FIFO holds eight entries, so a load
-     * started before tb_pocket_ready overflows the FIFO. */
-    for (int i = 0; i < 40000 && !dut->tb_pocket_ready; i++)
-        tick();
-
-    host_put_bytes(TB_STAGE_ROM_BASE, rom.data(), rom.size());
-    dt_set(0, (uint32_t)rom.size());
-    dut->rtc_epoch = 1000000000u;
-    dut->rtc_valid = 1;
-    dut->datatable_q = g_dt[1];
-    dut->dataslot_allcomplete = 1;
-    dut->reset_n = 1;
-    for (int i = 0; i < 4000; i++)
-        tick();
-}
-
-static void boot(const std::vector<uint8_t> &rom)
-{
-    boot(rom, tb_apfcard{});
-}
-
-static void teardown()
-{
-    dut->final();
-    delete dut;
-    dut = nullptr;
-}
 
 /* What every .sav the backing leaves holds to (src/host/pocket/sw/sav.c):
  * none of the bytes a resize added is left as the card had them. */
 static void sav_check(int *utest_result, tb_apfcard &card)
 {
-    ASSERT_GT(card.files[PFILE_SAV_PATH].size(), 0u);
-    ASSERT_EQ(card.stale_bytes(PFILE_SAV_PATH), (size_t)0);
+    ASSERT_GT(card.files[TB_POCKET_SAV_PATH].size(), 0u);
+    ASSERT_EQ(card.stale_bytes(TB_POCKET_SAV_PATH), (size_t)0);
 }
 
-TB_MAIN();
-
-/* Steps until the soft CPU's stream, g_rv, the one the link port carries,
+/* Steps until the soft CPU's stream, the one the link port carries,
  * holds want at or past from, which a program's stdout goes to. */
 static bool said(const std::string &want, long steps, size_t from = 0)
 {
-    for (long i = 0; i < steps && g_rv.find(want, from) == std::string::npos; i++)
+    for (long i = 0; i < steps && tb.rv.find(want, from) == std::string::npos;
+         i++)
         step();
-    if (g_rv.find(want, from) != std::string::npos)
+    if (tb.rv.find(want, from) != std::string::npos)
         return true;
-    fprintf(stderr, "stream: [%s] opens=%d reads=%d writes=%d\n", g_rv.c_str(),
-            g_card.opens, g_card.reads, g_card.writes);
+    fprintf(stderr, "stream: [%s] opens=%d reads=%d writes=%d\n",
+            tb.rv.c_str(), tb.card.opens, tb.card.reads, tb.card.writes);
     return false;
 }
 
@@ -369,24 +60,22 @@ UTEST(pfile, every_file_call_reaches_the_card)
     ASSERT_GT(rom.size(), 0u);
     static const char *const saves[] = {"/Saves", "/Saves/rp6502",
                                         "/Saves/rp6502/common"};
-    tb_apfcard card;
     for (const char *d : saves)
-        card.dirs.erase(d);
-    boot(rom, card);
+        tb.card.dirs.erase(d);
+    hot_load(rom);
     ASSERT_TRUE(said("STORAGE save.refused EIO frames=", 40000000L));
     for (const char *d : saves)
-        g_card.dirs.insert(d);
-    size_t at = g_rv.find("frames=") + 7;
-    ASSERT_LE(atoi(g_rv.c_str() + at), REFUSED_FRAMES);
+        tb.card.dirs.insert(d);
+    size_t at = tb.rv.find("frames=") + 7;
+    ASSERT_LE(atoi(tb.rv.c_str() + at), REFUSED_FRAMES);
     ASSERT_TRUE(said("STORAGE DONE", 120000000L));
-    ASSERT_TRUE(said("\n", 4000000L, g_rv.find("STORAGE DONE")));
-    if (g_rv.find(" fail=0 skip=0") == std::string::npos)
-        fprintf(stderr, "stream: [%s]\n", g_rv.c_str());
-    ASSERT_TRUE(g_rv.find(" fail=0 skip=0") != std::string::npos);
-    sav_check(utest_result, g_card);
-    ASSERT_EQ(g_card.getfiles, 1);
-    ASSERT_EQ(g_card.stray, 0);
-    teardown();
+    ASSERT_TRUE(said("\n", 4000000L, tb.rv.find("STORAGE DONE")));
+    if (tb.rv.find(" fail=0 skip=0") == std::string::npos)
+        fprintf(stderr, "stream: [%s]\n", tb.rv.c_str());
+    ASSERT_TRUE(tb.rv.find(" fail=0 skip=0") != std::string::npos);
+    sav_check(utest_result, tb.card);
+    ASSERT_EQ(tb.card.getfiles, 1);
+    ASSERT_EQ(tb.card.stray, 0);
 }
 
 /* argv[0] is the ROM's ":name" on the null drive, which the start's Get
@@ -396,22 +85,19 @@ UTEST(pfile, the_get_file_names_the_program)
 {
     std::vector<uint8_t> rom = read_file(ARGV_ROM);
     ASSERT_GT(rom.size(), 0u);
-    g_getfile_seen = 0;
-    g_getfile_wrote = 0;
-    boot(rom);
+    hot_load(rom);
 
-    for (long i = 0; i < 60000000L && g_console.find("]") == std::string::npos;
+    for (long i = 0; i < 60000000L && tb.console.find("]") == std::string::npos;
          i++)
         step();
 
-    if (g_console.find(":pfile.rp6502|") == std::string::npos
-        || g_getfile_wrote != g_getfile_seen)
-        fprintf(stderr, "seen=%d wrote=%d console=[%s]\n", g_getfile_seen,
-                g_getfile_wrote, g_console.c_str());
-    ASSERT_TRUE(g_console.find(":pfile.rp6502|") != std::string::npos);
-    ASSERT_GE(g_getfile_seen, 1);
-    ASSERT_EQ(g_getfile_wrote, g_getfile_seen);
-    teardown();
+    if (tb.console.find(":test.rp6502|") == std::string::npos
+        || tb.getfile_wrote != tb.getfile_seen)
+        fprintf(stderr, "seen=%d wrote=%d console=[%s]\n", tb.getfile_seen,
+                tb.getfile_wrote, tb.console.c_str());
+    ASSERT_TRUE(tb.console.find(":test.rp6502|") != std::string::npos);
+    ASSERT_GE(tb.getfile_seen, 1);
+    ASSERT_EQ(tb.getfile_wrote, tb.getfile_seen);
 }
 
 #define PFILE_FD 0x0200
@@ -481,13 +167,12 @@ static std::vector<uint8_t> twice_rom(void)
  * is of the bytes the host just wrote. */
 UTEST(pfile, a_window_filled_again_is_read_again)
 {
-    boot(twice_rom());
-    for (long i = 0; i < 40000000L && g_console.find('\n') == std::string::npos;
+    hot_load(twice_rom());
+    for (long i = 0; i < 40000000L && tb.console.find('\n') == std::string::npos;
          i++)
         step();
-    if (g_console != "old!new!old!\r\n")
-        fprintf(stderr, "console: [%s] opens=%d reads=%d\n", g_console.c_str(),
-                g_card.opens, g_card.reads);
-    ASSERT_TRUE(g_console == "old!new!old!\r\n");
-    teardown();
+    if (tb.console != "old!new!old!\r\n")
+        fprintf(stderr, "console: [%s] opens=%d reads=%d\n",
+                tb.console.c_str(), tb.card.opens, tb.card.reads);
+    ASSERT_TRUE(tb.console == "old!new!old!\r\n");
 }
