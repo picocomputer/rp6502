@@ -72,10 +72,10 @@
 # which Main draws as a space and the text, and never selects. The text
 # has the row's 28 columns but the space, OSD_TEXT_WIDTH, and none of a
 # comma or semicolon, which end a CONF_STR field or entry, or a quote or
-# backslash, which a Verilog string would take for its own. The welcome screen's
-# https://picocomputer.github.io/ is 31 columns, so the OSD gives the
-# address without its scheme and slash. The generated entries must leave
-# the rest of CONF_STR room in Main's 10240 bytes, CONF_MAX.
+# backslash, which a Verilog string would take for its own. The welcome
+# screen's https://picocomputer.github.io/ is 31 columns, so the OSD gives
+# the address without its scheme and slash. The generated entries must
+# leave the rest of CONF_STR room in Main's 10240 bytes, CONF_MAX.
 
 import re
 

@@ -105,7 +105,8 @@ Each host folder keeps its own credits, `credits.h`, `credits.txt`,
 `credits.js` or, for the MiSTer, the Credits section of
 `release/branch/README.md`, in whatever form that host shows them,
 listing by hand what its machine contains and under what licence, as
-`drivers.h` lists its drivers. A change to what a host builds in updates that host's credits.
+`drivers.h` lists its drivers. A change to what a host builds in updates
+that host's credits.
 
 To build firmware, select Folder:rp6502. Select either the Debug or Release
 variant, and `-DPICO_BOARD=pico2` for a RIA without the radio (the Pico

@@ -81,12 +81,13 @@ module emu
      * machine's name, TITLE_CONF, and the docs' address, DOCS_CONF, both
      * from mister_version_pkg. With Load ROM, the savestates, Settings,
      * Reset and the blanks between them the page is 12 of the menu's 16
-     * rows, the last of which is Main's Exit, so it never scrolls. FS1 is Load ROM, a file at ioctl index 1 with its save, S,
-     * mounted on SD slot 0, which Main copies into the DDR3 itself at the
-     * ROM slot, SLOT_CONF from mister_version_pkg, and tells the core
-     * only its size, up to 128 MB less a byte. Status bits 2:1 are the
-     * Savestate Slot, and 3 and 4 Save state and Load state, which Main
-     * pulses and mister_core latches; d0 greys both until status_menumask
+     * rows, the last of which is Main's Exit, so it never scrolls. FS1 is
+     * Load ROM, a file at ioctl index 1 with its save, S, mounted on SD
+     * slot 0, which Main copies into the DDR3 itself at the ROM slot,
+     * SLOT_CONF from mister_version_pkg, and tells the core only its size,
+     * up to 128 MB less a byte. Status bits 2:1 are the Savestate Slot,
+     * and 3 and 4 Save state and Load state, which Main pulses and
+     * mister_core latches; d0 greys both until status_menumask
      * bit 0, a Load ROM has come. I is the popups the firmware raises
      * through info. Status bit 0 is the OSD's reset, and Main raises it
      * while it loads a core's boot ROMs. P1 is the Settings page, whose
