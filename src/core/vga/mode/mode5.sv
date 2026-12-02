@@ -170,11 +170,15 @@ module mode5
     logic [16:0] pix_byte_addr;
     always_comb pix_byte_addr = row_addr
         + {5'd0, 12'({3'd0, px_i} << bpp_log) >> 3};
-    /* The pixel's byte, stepped with the pixel rather than made from the
-     * row's address adder each time, so that adder is not in the path to
-     * the palette. It is taken from the adder as the row starts, in the
-     * clocks the first word takes to arrive. */
-    logic [1:0] pb;
+    /* The pixel's place in the cached word, its byte over its bit in the
+     * byte, and its right-hand neighbour's a step on, with the carry out
+     * of the word. Both are kept as the pixel steps rather than made from
+     * px_i and the row's address adder each clock, so neither the shift
+     * nor an adder stands in front of the selects to the palette. The
+     * byte is taken from the adder as the row starts, in the clocks the
+     * first word takes to arrive. */
+    logic [4:0] wb;
+    logic [5:0] wbj;
     logic [16:0] end_byte;
     always_comb end_byte = row_addr
         + {5'd0, 12'({3'd0, px_end} << bpp_log) >> 3};
@@ -201,37 +205,27 @@ module mode5
      * doubled sprite goes out a pixel at a time, each as its own pair. */
     logic [3:0] step;
     always_comb step = 4'(4'd1 << bpp_log);
-    logic [2:0] bit_off;
-    always_comb bit_off = 3'(px_i << bpp_log);
-    logic [3:0] bit_off_j;
-    always_comb bit_off_j = {1'b0, bit_off} + step;
-    logic adv_byte;
-    always_comb adv_byte = bit_off_j[3];
-    logic [1:0] byte_j;
-    always_comb byte_j = pb + {1'b0, adv_byte};
+    /* Two steps on, where a pair moves the pixel. */
+    logic [5:0] wbjj;
+    always_comb wbjj = {1'b0, wbj[4:0]} + {2'd0, step};
     logic px_last, px_j_last;
     always_comb px_last = px_i == px_end;
     always_comb px_j_last = px_i + 9'd1 == px_end;
     logic pair_ok;
-    always_comb pair_ok = !px_last && !(adv_byte && pb == 2'b11)
-        && !d_hdbl;
+    always_comb pair_ok = !px_last && !wbj[5] && !d_hdbl;
     logic two;
     always_comb two = d_hdbl ? !(lead || (px_last && tail)) : pair_ok;
     /* Whether the pixels going out are the cached word's last, so the
      * word read ahead can take its place on the same clock. */
-    logic [3:0] bit_off_jj;
-    always_comb bit_off_jj = {1'b0, bit_off_j[2:0]} + step;
     logic word_done;
-    always_comb word_done = pair_ok
-        ? byte_j == 2'b11 && bit_off_jj[3]
-        : pb == 2'b11 && adv_byte;
+    always_comb word_done = pair_ok ? wbjj[5] : wbj[5];
 
     logic [7:0] cur_byte, cur_byte_j;
-    always_comb cur_byte = rq_q0[{pb, 3'b000}+:8];
-    always_comb cur_byte_j = rq_q0[{byte_j, 3'b000}+:8];
+    always_comb cur_byte = rq_q0[{wb[4:3], 3'b000}+:8];
+    always_comb cur_byte_j = rq_q0[{wbj[4:3], 3'b000}+:8];
     logic [7:0] pix_idx, pix_idx_j;
-    always_comb pix_idx = sub_idx(cur_byte, bit_off, {1'b0, bpp_log}, 1'b0);
-    always_comb pix_idx_j = sub_idx(cur_byte_j, bit_off_j[2:0],
+    always_comb pix_idx = sub_idx(cur_byte, wb[2:0], {1'b0, bpp_log}, 1'b0);
+    always_comb pix_idx_j = sub_idx(cur_byte_j, wbj[2:0],
                                     {1'b0, bpp_log}, 1'b0);
     /* The cache resolves XRAM and builtin palettes alike into a
      * finished color; this engine only names the question. */
@@ -280,6 +274,13 @@ module mode5
         end
     end
 
+    /* The pixel's place in the word, and its neighbour's a step on at
+     * that depth. */
+    task automatic set_wb(input logic [4:0] w, input logic [1:0] bpp);
+        wb <= w;
+        wbj <= {1'b0, w} + {2'd0, 4'(4'd1 << bpp)};
+    endtask
+
     task automatic next_sprite();
         if (lq_end) begin
             mode5_done <= 1'b1;
@@ -296,8 +297,7 @@ module mode5
             px_i <= px_i + (pair_ok ? 9'd2 : 9'd1);
             dst <= d_hflip ? dst - (two ? 10'd2 : 10'd1)
                            : dst + (two ? 10'd2 : 10'd1);
-            pb <= pb + {1'b0, adv_byte}
-                + {1'b0, pair_ok && bit_off_jj[3]};
+            set_wb(pair_ok ? wbjj[4:0] : wbj[4:0], bpp_log);
         end
     endtask
 
@@ -321,7 +321,8 @@ module mode5
         px_end = '0;
         pal_xram = 1'b0;
         row_addr = '0;
-        pb = '0;
+        wb = '0;
+        wbj = 6'd1;
         px_i = '0;
         dst = '0;
         lead = 1'b0;
@@ -356,6 +357,7 @@ module mode5
                         d_w <= {dec_n4w, 2'b00};
                         d_h <= {dec_n4h, 2'b00};
                         bpp_log <= dec_bpp;
+                        set_wb({wb[4:3], 3'(px_i << dec_bpp)}, dec_bpp);
                         bytes_per_row <= 10'((12'({4'd0, dec_n4w} << dec_bpp)
                                               + 12'd1) >> 1);
                         d_hflip <= custom && lq_dsc[76];
@@ -372,6 +374,7 @@ module mode5
                 end
                 M5_CLIP: begin
                     px_i <= a_img;
+                    set_wb({wb[4:3], 3'(a_img << bpp_log)}, bpp_log);
                     px_end <= 9'(d_w - 10'd1) - b_img;
                     dst <= d_hflip ? x_top : (d_x < 0 ? 10'd0 : d_x[9:0]);
                     lead <= d_hdbl && a_cut[0];
@@ -390,7 +393,7 @@ module mode5
                 end
                 M5_PIX: begin
                     if (!q_v)
-                        pb <= pix_byte_addr[1:0];
+                        set_wb({pix_byte_addr[1:0], wb[2:0]}, bpp_log);
                     if (emit)
                         step_pixel();
                     /* else: the cache is filling on this channel, or
@@ -404,8 +407,8 @@ module mode5
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_mode5;
     always_comb unused_mode5 = ^{attr[15:6], attr[2], lq_dsc[75:74],
-                                     pix_byte_addr[16], bit_off_jj[2:0],
-                                     end_byte[16], end_byte[1:0]};
+                                     pix_byte_addr[16], end_byte[16],
+                                     end_byte[1:0]};
     /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule
