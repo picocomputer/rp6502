@@ -3,40 +3,29 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# Programs that grow, cut and grow again the .sav that SAVE: is a volume in,
-# for test_pfile.cpp, which holds the card's .sav to the Pocket backing's
-# rules (src/host/pocket/sw/sav.c). Each prints NAME DONE at its end, or NAME
-# FAILED e=<errno> at the first call that fails, and stops.
+# A program that grows, cuts and grows again the .sav that SAVE: is a
+# volume in, for test_mister.cpp, which holds the .sav it makes to Main's
+# rules. It prints SAVGROW DONE at its end, or SAVGROW FAILED e=<errno> at
+# the first call that fails, and stops.
 #
 # savgrow writes A.TMP, A_BYTES of A_BYTE, and removes it, which frees the
 # volume's last clusters, so the .sav is cut back to the first of them;
 # then it writes B.TMP, B_BYTES of B_BYTE, over the same clusters, which
-# grows it again. savfar writes FAR_BYTES of FAR_BYTE at FAR_AT in FAR.TMP.
-# savretry writes R.TMP, R_BYTES of R_BYTE, once letting every call fail,
-# for a card that fails the .sav's first write, then again, where every
-# call must work.
+# grows it again.
 
-from rp6502_asm import (API_A, API_ERRNO, OP_CLOSE, OP_LSEEK, OP_OPEN,
-                        OP_REMOVE, OP_WRITE_XSTACK, O_CREAT, O_TRUNC,
-                        O_WRONLY, XSTACK, Asm, putc, putnib, puthex)
+from rp6502_asm import (API_A, API_ERRNO, OP_CLOSE, OP_OPEN, OP_REMOVE,
+                        OP_WRITE_XSTACK, O_CREAT, O_TRUNC, O_WRONLY, XSTACK,
+                        Asm, putc, putnib, puthex)
 from rp6502_rom import main
 
 A_BYTE = 0xC3
 A_BYTES = 48 * 1024
 B_BYTE = 0x3C
 B_BYTES = 20 * 1024
-FAR_BYTE = 0x5A
-FAR_BYTES = 512
-FAR_AT = 64 * 1024
-R_BYTE = 0x96
-R_BYTES = 4 * 1024
 
 # Each write is CHUNK bytes, the most a count of up to 255 chunks needs.
 CHUNK = 256
 
-# core/api/std.c maps cc65's whence values 2, 0 and 1 to SEEK_SET, SEEK_CUR
-# and SEEK_END.
-SEEK_SET_CC65 = 2
 
 FD = 0x0200
 LEFT = 0x0201
@@ -61,16 +50,15 @@ def check(p):
         p.jmp_abs("failed")
 
 
-def create(p, path, checked=True):
+def create(p, path):
     p.push_str(path)
     p.store(API_A, O_WRONLY | O_CREAT | O_TRUNC)
     p.call(OP_OPEN)
     p.sta_abs(FD)
-    if checked:
-        check(p)
+    check(p)
 
 
-def fill(p, byte, count, checked=True):
+def fill(p, byte, count):
     """count bytes of byte to FD, CHUNK at a time."""
     assert count % CHUNK == 0 and count // CHUNK <= 255
     loop = p.local("fill")
@@ -86,18 +74,16 @@ def fill(p, byte, count, checked=True):
     p.lda_abs(FD)
     p.sta_abs(API_A)
     p.call(OP_WRITE_XSTACK)
-    if checked:
-        check(p)
+    check(p)
     p.dec_abs(LEFT)
     p.bne(loop)
 
 
-def close(p, checked=True):
+def close(p):
     p.lda_abs(FD)
     p.sta_abs(API_A)
     p.call(OP_CLOSE)
-    if checked:
-        check(p)
+    check(p)
 
 
 def done(p, name):
@@ -121,34 +107,5 @@ def savgrow():
     return p
 
 
-def savfar():
-    p = Asm()
-    start(p, "SAVFAR")
-    create(p, "FAR.TMP")
-    p.pushl(FAR_AT)
-    p.push(SEEK_SET_CC65)
-    p.lda_abs(FD)
-    p.sta_abs(API_A)
-    p.call(OP_LSEEK)
-    check(p)
-    fill(p, FAR_BYTE, FAR_BYTES)
-    close(p)
-    done(p, "SAVFAR")
-    return p
-
-
-def savretry():
-    p = Asm()
-    start(p, "SAVRETRY")
-    create(p, "R.TMP", False)
-    fill(p, R_BYTE, R_BYTES, False)
-    close(p, False)
-    create(p, "R.TMP")
-    fill(p, R_BYTE, R_BYTES)
-    close(p)
-    done(p, "SAVRETRY")
-    return p
-
-
-ROMS = {"savgrow": savgrow, "savfar": savfar, "savretry": savretry}
+ROMS = {"savgrow": savgrow}
 main(globals())

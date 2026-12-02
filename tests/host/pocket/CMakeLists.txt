@@ -16,6 +16,30 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
             ${RP6502_SRC}/core/str/path.c
         INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_GEN})
     add_dependencies(test_pproc rp6502_gen_c)
+
+    # sw/sav.c through sw/fs.c's file commands to tb_apfcard.h's card,
+    # sw/sleep.c's savestate answers, and fpga_host.h's clock and menu
+    # settings through time.c and cfg.c: the firmware's own C through
+    # mmio.h's seam, tests/host/fpga/mmio_test.h, in milliseconds, where
+    # test_pfile ran each on the whole core.
+    rp6502_add_test(psav HOST
+        SOURCES test_psav.cpp
+            ${RP6502_SRC}/host/pocket/sw/sav.c
+            ${RP6502_SRC}/host/pocket/sw/fs.c
+            ${RP6502_SRC}/host/pocket/sw/sleep.c
+            ${RP6502_SRC}/host/fpga/sw/stage.c
+            ${RP6502_SRC}/host/fpga/sw/time.c
+            ${RP6502_SRC}/host/fpga/sw/cfg.c
+            ${RP6502_SRC}/core/tim/tim.c
+            ${RP6502_SRC}/core/tim/tz.c
+            ${RP6502_SRC}/core/sys/div64.c
+            ${RP6502_SRC}/core/str/unicode.c ${RP6502_GEN}/unicode_oem.c
+            ${RP6502_ROOT}/tests/host/fpga/mmio_test.c
+        INCLUDES ${RP6502_SRC}/host/pocket ${RP6502_GEN} ${RP6502_VENDOR}
+            ${RP6502_ROOT}/tests/host/fpga
+        DEFS RP6502_MMIO_TEST=1 PICO_PROGRAM_NAME="RP6502-FPGA"
+            RP6502_LOCALE=EN ${RP6502_OSAL_FAT_SAVE_DEFINITIONS})
+    add_dependencies(test_psav rp6502_gen_c)
     return()
 endif()
 
@@ -137,9 +161,7 @@ if(RP6502_SOFT_CPU)
         RTL ${POCKET_STACK}
         DEFS FILETEST_ROM="${FILETEST_ROM}"
             ARGV_ROM="${ARGV_ROM}" SLEEPFILE_ROM="${SLEEPFILE_ROM}"
-            SAVGROW_ROM="${SAVGROW_ROM}" SAVFAR_ROM="${SAVFAR_ROM}"
-            SAVRETRY_ROM="${SAVRETRY_ROM}"
-        DEPENDS filetest_roms argv_roms sleepfile_roms savgrow_roms
+        DEPENDS filetest_roms argv_roms sleepfile_roms
         TIMEOUT 1500)
 endif()
 

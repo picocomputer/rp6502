@@ -143,7 +143,7 @@ rp6502_test_roms(probe_roms host/pocket/probe.py probe)
 rp6502_test_roms(wakeclk_roms host/pocket/wakeclk.py wakeclk)
 rp6502_test_roms(sleepasset_roms host/pocket/sleepasset.py sleepasset)
 rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp)
-rp6502_test_roms(savgrow_roms host/pocket/savgrow.py savgrow savfar savretry)
+rp6502_test_roms(savgrow_roms host/mister/savgrow.py savgrow)
 
 # The emulator's machine as a test links it, with no LTO (emu.cmake).
 if(TARGET emu_core)
