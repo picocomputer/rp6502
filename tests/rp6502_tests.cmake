@@ -433,3 +433,39 @@ function(rp6502_add_test name)
         set_tests_properties(${_entries} PROPERTIES TIMEOUT ${T_TIMEOUT})
     endif()
 endfunction()
+
+# rp6502_add_mut_test(<name> SOURCES <file>... [DEFS <def>...]
+#                     [DEPENDS <target>...] [TIMEOUT <seconds>]
+#                     [RTL <reason> [RTL_MACHINE <machine>]
+#                      [RTL_SHARDS <n>] [RTL_TIMEOUT <seconds>]])
+# A test of tests/bench/mut.h's machine under test. The sokol tree runs it
+# on the emulator's machine, mut_emu. The rtl tree runs it as well, on the
+# Pocket's firmware on the verilated machine (mut_rtl), only when RTL names
+# what only the fabric can fail; that build has MUT_RTL defined, and the
+# RTL_ keywords are its entry's.
+function(rp6502_add_mut_test name)
+    cmake_parse_arguments(M ""
+        "TIMEOUT;RTL;RTL_MACHINE;RTL_SHARDS;RTL_TIMEOUT"
+        "SOURCES;DEFS;DEPENDS" ${ARGN})
+    set(_args SOURCES ${M_SOURCES})
+    if(M_DEPENDS)
+        list(APPEND _args DEPENDS ${M_DEPENDS})
+    endif()
+    if(RP6502_TEST_TREE STREQUAL "sokol")
+        if(M_DEFS)
+            list(APPEND _args DEFS ${M_DEFS})
+        endif()
+        if(M_TIMEOUT)
+            list(APPEND _args TIMEOUT ${M_TIMEOUT})
+        endif()
+        rp6502_add_test(${name} LIBS mut_emu ${_args})
+    elseif(RP6502_TEST_TREE STREQUAL "rtl" AND M_RTL AND RP6502_SOFT_CPU)
+        list(APPEND _args DEFS ${M_DEFS} MUT_RTL)
+        foreach(kw MACHINE SHARDS TIMEOUT)
+            if(M_RTL_${kw})
+                list(APPEND _args ${kw} ${M_RTL_${kw}})
+            endif()
+        endforeach()
+        rp6502_add_machine_test(${name} FIRMWARE MUT ${_args})
+    endif()
+endfunction()

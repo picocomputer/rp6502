@@ -7,12 +7,6 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
 
     rp6502_add_test(features LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
-    rp6502_add_test(time LIBS mut_emu
-        SOURCES test_time.cpp
-        DEFS TIME_ROM="${STRFTIME_ROM}"
-        DEPENDS strftime_roms
-        TIMEOUT 60)
-
     rp6502_add_test(clock LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
     set_source_files_properties(${RP6502_GEN}/unicode_oem.c
@@ -40,19 +34,14 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
             ${RP6502_VENDOR}
         DEFS ${LAYOUT_TEST_DEFS})
     add_dependencies(test_layout rp6502_gen_c)
-
-    rp6502_add_test(xreg LIBS mut_emu
-        SOURCES test_xreg.cpp
-        DEFS XREG_ROM="${XREG_ROM}"
-        DEPENDS xreg_roms
-        TIMEOUT 60)
-
-    rp6502_add_test(exitop LIBS mut_emu
-        SOURCES test_exitop.cpp
-        DEFS EXITOP_ROM="${EXITOP_ROM}"
-        DEPENDS xreg_roms
-        TIMEOUT 60)
 endif()
+
+rp6502_add_mut_test(time SOURCES test_time.cpp
+    DEFS TIME_ROM="${STRFTIME_ROM}" DEPENDS strftime_roms TIMEOUT 60)
+rp6502_add_mut_test(xreg SOURCES test_xreg.cpp
+    DEFS XREG_ROM="${XREG_ROM}" DEPENDS xreg_roms TIMEOUT 60)
+rp6502_add_mut_test(exitop SOURCES test_exitop.cpp
+    DEFS EXITOP_ROM="${EXITOP_ROM}" DEPENDS xreg_roms TIMEOUT 60)
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     rp6502_add_machine_test(hello TIMEOUT 120 MACHINE mister)

@@ -205,7 +205,7 @@ static void run_rows(int *utest_result, const char *only)
     {
         if (only ? strcmp(row.name, only) != 0 : false)
             continue;
-#ifdef MODES_ON_RTL
+#ifdef MUT_RTL
         if (!corpus_how(&row, "machine", v, sizeof v))
             continue;
 #endif
@@ -219,7 +219,7 @@ static void run_rows(int *utest_result, const char *only)
     ASSERT_GT(ran, 0);
 }
 
-#ifndef MODES_ON_RTL
+#ifndef MUT_RTL
 UTEST(modes, every_fixture_draws_its_frame)
 {
     run_rows(utest_result, NULL);
@@ -277,7 +277,7 @@ UTEST(machine, mode0_session)
 
 MUT_MAIN()
 
-#ifndef MODES_ON_RTL
+#ifndef MUT_RTL
 /* The pointer over column x of row y of the 80-column console, a frame. */
 static void console_pointer(int x, int y, uint8_t buttons)
 {

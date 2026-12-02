@@ -1,17 +1,5 @@
-if(RP6502_TEST_TREE STREQUAL "rtl")
-    if(RP6502_SOFT_CPU)
-        rp6502_add_machine_test(rw FIRMWARE MUT MACHINE mister
-            SOURCES test_rw.cpp
-            TIMEOUT 900)
-    endif()
-elseif(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(rw LIBS mut_emu
-        SOURCES test_rw.cpp
-        TIMEOUT 60)
-endif()
+rp6502_add_mut_test(rw SOURCES test_rw.cpp TIMEOUT 60
+    RTL "the RW ports' step, wrap and defaults, which the fabric holds"
+    RTL_MACHINE mister RTL_TIMEOUT 900)
 
-if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(xram LIBS mut_emu
-        SOURCES test_xram.cpp
-        TIMEOUT 60)
-endif()
+rp6502_add_mut_test(xram SOURCES test_xram.cpp TIMEOUT 60)
