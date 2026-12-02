@@ -146,7 +146,7 @@ function(rp6502_fpga_sw)
     rp6502_log_flags(SW_LOG_FLAGS)
     # AUD_NATIVE_RATE is the 48 kHz the fabric mixes at, which pcm_step
     # divides by.
-    set(SW_CFLAGS -march=rv32imac_zicsr_zifencei -mabi=ilp32
+    set(SW_CFLAGS -march=rv32imac_zicsr -mabi=ilp32
         -msave-restore
         -Os -ffreestanding
         --specs=picolibc.specs -DPICOLIBC_INTEGER_PRINTF_SCANF
