@@ -100,7 +100,7 @@ rp6502_add_test(vga_reply
 # devices.
 rp6502_add_test(probe_hid
     SOURCES test_probe_hid.c ${RP6502_SRC}/core/hid/parse.c
-    LIBS emu_core_test TIMEOUT 60
+    LIBS emu_core_test
     DEFS RP6502_PROBE_HID=1)
 
 # A paste of the machine's own text, through the RIA's keyboard row

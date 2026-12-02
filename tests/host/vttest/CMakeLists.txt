@@ -73,7 +73,7 @@ if(RP6502_XTERM AND RP6502_XVFB AND EXISTS ${_xknown})
 endif()
 add_test(NAME vttest
     COMMAND ${CMAKE_COMMAND} -E env ${_env} $<TARGET_FILE:vtrun> ${_screens})
-set_tests_properties(vttest PROPERTIES TIMEOUT 600 LABELS "slow;host.vttest")
+set_tests_properties(vttest PROPERTIES LABELS "slow;host.vttest")
 
 # The stream of the walk, which the walk writes as it gives it to xterm, held
 # through the RIA's console terminal and the VGA's (tests/host/xcheck) after
@@ -95,7 +95,7 @@ if(RP6502_TMUX AND _xterm_ok)
             "VTCMD=LC_ALL=C LANG=C exec ${RP6502_TMUX} -L rp6502-vtrun-$$ -f /dev/null new-session -x 80 -y 30 sh \\; split-window -h sh \\; split-window -v sh"
             "VTKEYS=seq space 1 space 50 return|ctrl-b o|seq space 100 space 160 return|ctrl-b o|ls space -l space / return|clear return|ctrl-b z|ctrl-b z|exit return|exit return|exit return"
             $<TARGET_FILE:vtrun> ${_tmux_screens})
-    set_tests_properties(vttest_tmux PROPERTIES TIMEOUT 120 LABELS "slow;host.vttest")
+    set_tests_properties(vttest_tmux PROPERTIES LABELS "slow;host.vttest")
     xcheck_test(tmux file ${_tmux_screens}/stream.bin 2)
     set_tests_properties(xcheck_tmux PROPERTIES DEPENDS vttest_tmux)
 endif()

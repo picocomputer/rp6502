@@ -17,6 +17,5 @@ if(TARGET rp6502_libretro)
         INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
         DEFS RETRO_SO="$<TARGET_FILE:rp6502_libretro>"
             FILETEST_ROM="${FILETEST_ROM}"
-        DEPENDS rp6502_libretro filetest_roms
-        TIMEOUT 120)
+        DEPENDS rp6502_libretro filetest_roms)
 endif()

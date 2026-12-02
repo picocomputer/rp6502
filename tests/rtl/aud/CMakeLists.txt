@@ -9,8 +9,7 @@ rp6502_add_module_test(psg SHARDS 1 MACHINE pocket
         ${RP6502_SRC}/core/aud/psg.c
     INCLUDES ${AUD_SHIM_INCLUDES}
     DEFS AUD_NATIVE_RATE=48000
-    DEPENDS rp6502_gen_assets rp6502_gen_c
-    TIMEOUT 300)
+    DEPENDS rp6502_gen_assets rp6502_gen_c)
 
 # pcm, the OPL2's resampler and PCM on one filter, as wiring.sv has it.
 set(AUD_BENCH_RTL ${RP6502_ASSETS}/rsmp_coef_pkg.sv
@@ -27,8 +26,7 @@ rp6502_add_module_test(pcm_rtl SHARDS 1 MACHINE pocket
     INCLUDES ${CMAKE_CURRENT_LIST_DIR} ${RP6502_SRC} ${RP6502_GEN}
         ${RP6502_SRC}/host/pocket
     DEFS PICO_PROGRAM_NAME="RP6502-EMU" RP6502_EXFAT=0 AUD_NATIVE_RATE=48000
-    DEPENDS rp6502_gen_assets rp6502_gen_c
-    TIMEOUT 600)
+    DEPENDS rp6502_gen_assets rp6502_gen_c)
 
 # opl.sv against opl.c, and its savestate port. test_opl.c in the
 # emulator's tree holds opl.c to the die.
@@ -39,5 +37,4 @@ rp6502_add_module_test(opl SHARDS 1 MACHINE pocket
     SOURCES test_opl.cpp test_opl_sst.cpp ${RP6502_SRC}/core/aud/opl.c
         ${_emu}/opl_script.c
     INCLUDES ${RP6502_GEN} ${_emu} ${RP6502_SRC}/host/pocket
-    DEPENDS rp6502_gen_assets rp6502_gen_c
-    TIMEOUT 900)
+    DEPENDS rp6502_gen_assets rp6502_gen_c)

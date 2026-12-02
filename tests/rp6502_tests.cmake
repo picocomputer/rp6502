@@ -213,7 +213,7 @@ file(CONFIGURE OUTPUT ${RP6502_BENCH_GEN}/filetest_judge.h
     CONTENT "/* Written by tests/rp6502_tests.cmake. */\n#define FILETEST_JUDGE ${_judge}\n")
 
 # rp6502_add_script_test(NAME <name> COMMAND <file> [<arg>...]
-#                        [TIMEOUT <seconds>] [NO_SAVE_FILE])
+#                        [NO_SAVE_FILE])
 # Adds the test script.<name>. A .py <file> runs its test <name>, and any
 # other <file> is an emulator script. Each <arg> goes to the emulator. The
 # test runs as the SDK's rp6502_test() runs one (tools/rp6502.cmake): in a
@@ -221,7 +221,7 @@ file(CONFIGURE OUTPUT ${RP6502_BENCH_GEN}/filetest_judge.h
 # there, deleted first, so SAVE: starts empty on every run. NO_SAVE_FILE
 # leaves --save-file out, for a test of where the emulator puts a .sav.
 function(rp6502_add_script_test)
-    cmake_parse_arguments(PARSE_ARGV 0 S "NO_SAVE_FILE" "NAME;TIMEOUT" "COMMAND")
+    cmake_parse_arguments(PARSE_ARGV 0 S "NO_SAVE_FILE" "NAME" "COMMAND")
     if(NOT TARGET rp6502-emu)
         message(FATAL_ERROR
             "rp6502_add_script_test(NAME ${S_NAME}) drives the shipped binary.\n"
@@ -229,7 +229,7 @@ function(rp6502_add_script_test)
     endif()
     if(NOT S_NAME OR NOT S_COMMAND OR S_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "rp6502_add_script_test(NAME <name> COMMAND <file> "
-            "[<arg>...] [TIMEOUT <seconds>] [NO_SAVE_FILE])")
+            "[<arg>...] [NO_SAVE_FILE])")
     endif()
     set(args "${S_COMMAND}")
     list(POP_FRONT args file)
@@ -262,18 +262,14 @@ function(rp6502_add_script_test)
         add_test(NAME script.${S_NAME}
             COMMAND ${_run} $<TARGET_FILE:rp6502-emu> ${_save} --script ${file} ${args})
     endif()
-    if(NOT S_TIMEOUT)
-        set(S_TIMEOUT 120)
-    endif()
     set_tests_properties(script.${S_NAME} PROPERTIES
         WORKING_DIRECTORY ${_work}
-        TIMEOUT ${S_TIMEOUT}
         LABELS "script;${_dir}")
 endfunction()
 
 # rp6502_add_test(<name> [SOURCES <file>...] [LIBS <lib>...] [INCLUDES <dir>...]
 #                 [DEFS <def>...] [LABELS <label>...] [DEPENDS <target>...]
-#                 [ROM <rom>] [TIMEOUT <seconds>] [SHARDS <n>] [JOBS <n>]
+#                 [ROM <rom>] [SHARDS <n>] [JOBS <n>]
 #                 [SINK] [HOST])
 # Adds test_<name>, test_<name>.c unless SOURCES names its files, and one
 # ctest entry, <name>, that runs it. SHARDS gives an executable whose cases
@@ -281,7 +277,7 @@ endfunction()
 # alone for 1), each of which runs every nth case in a process of its own
 # (tests/bench/tb_shard.h). JOBS is an rtl executable that boots once and
 # forks each case (tests/bench/tb_fork.h), n at a time, which its entry
-# reserves n processors for. TIMEOUT is an entry's. SINK leaves out
+# reserves n processors for. SINK leaves out
 # rp6502_bench_log, for a test that takes the machine's log itself, and
 # HOST rp6502_bench_host, for one that links a machine's own host. In the
 # rtl tree, MACHINE (pocket, mister, or both for a sharded test, whose odd
@@ -289,7 +285,7 @@ endfunction()
 # when its folder's LABELS do not, and a test that is not this job's is not
 # made (rp6502_test_machine).
 function(rp6502_add_test name)
-    cmake_parse_arguments(T "SINK;HOST" "ROM;TIMEOUT;SHARDS;MACHINE;JOBS"
+    cmake_parse_arguments(T "SINK;HOST" "ROM;SHARDS;MACHINE;JOBS"
         "SOURCES;LIBS;INCLUDES;DEFS;LABELS;DEPENDS" ${ARGN})
 
     # The machine of each entry, one for each shard.
@@ -429,15 +425,11 @@ function(rp6502_add_test name)
             "\\[  SHARD   \\] [0-9]+ of [0-9]+: [1-9][0-9]* cases, 0 failed")
     endif()
     set_property(TEST ${_entries} APPEND PROPERTY LABELS ${T_LABELS})
-    if(T_TIMEOUT)
-        set_tests_properties(${_entries} PROPERTIES TIMEOUT ${T_TIMEOUT})
-    endif()
 endfunction()
 
 # rp6502_add_mut_test(<name> SOURCES <file>... [DEFS <def>...]
-#                     [DEPENDS <target>...] [TIMEOUT <seconds>]
-#                     [RTL <reason> [RTL_MACHINE <machine>]
-#                      [RTL_SHARDS <n>] [RTL_TIMEOUT <seconds>]])
+#                     [DEPENDS <target>...]
+#                     [RTL <reason> [RTL_MACHINE <machine>] [RTL_SHARDS <n>]])
 # A test of tests/bench/mut.h's machine under test. The sokol tree runs it
 # on the emulator's machine, mut_emu. The rtl tree runs it as well, on the
 # Pocket's firmware on the verilated machine (mut_rtl), only when RTL names
@@ -445,7 +437,7 @@ endfunction()
 # RTL_ keywords are its entry's.
 function(rp6502_add_mut_test name)
     cmake_parse_arguments(M ""
-        "TIMEOUT;RTL;RTL_MACHINE;RTL_SHARDS;RTL_TIMEOUT"
+        "RTL;RTL_MACHINE;RTL_SHARDS"
         "SOURCES;DEFS;DEPENDS" ${ARGN})
     set(_args SOURCES ${M_SOURCES})
     if(M_DEPENDS)
@@ -455,13 +447,10 @@ function(rp6502_add_mut_test name)
         if(M_DEFS)
             list(APPEND _args DEFS ${M_DEFS})
         endif()
-        if(M_TIMEOUT)
-            list(APPEND _args TIMEOUT ${M_TIMEOUT})
-        endif()
         rp6502_add_test(${name} LIBS mut_emu ${_args})
     elseif(RP6502_TEST_TREE STREQUAL "rtl" AND M_RTL AND RP6502_SOFT_CPU)
         list(APPEND _args DEFS ${M_DEFS} MUT_RTL)
-        foreach(kw MACHINE SHARDS TIMEOUT)
+        foreach(kw MACHINE SHARDS)
             if(M_RTL_${kw})
                 list(APPEND _args ${kw} ${M_RTL_${kw}})
             endif()

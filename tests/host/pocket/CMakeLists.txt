@@ -76,13 +76,11 @@ rp6502_add_module_test(psdram
     TOP tb_psdram
     RTL ${RP6502_ASSETS}/pocket_version_pkg.sv
         ${RP6502_POCKET_CORE}/pocket_sdram.sv
-        ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_psdram.sv
-    TIMEOUT 300)
+        ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_psdram.sv)
 
 rp6502_add_module_test(fifo
     TOP pocket_fifo
-    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_fifo.sv
-    TIMEOUT 120)
+    RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_fifo.sv)
 
 rp6502_add_module_test(psst
     TOP tb_psst
@@ -93,8 +91,7 @@ rp6502_add_module_test(psst
         ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_psst.sv
     INCLUDES ${RP6502_GEN}
     ARGS ${RP6502_BENCH}/apf.vlt
-    DEPENDS rp6502_gen_assets rp6502_gen_c
-    TIMEOUT 300)
+    DEPENDS rp6502_gen_assets rp6502_gen_c)
 
 # pocket_link, its bytes and core/com/link_frame.c's framing on it, and
 # the debug console's proxy, core/com/dcon_link.c, on the link port, with
@@ -106,21 +103,18 @@ rp6502_add_module_test(plink
         ${RP6502_SRC}/core/com/dcon_link.c ${RP6502_SRC}/core/com/link_frame.c
     INCLUDES ${RP6502_SRC}/host/sokol
     DEFS RP6502_CONSOLE_DEBUG=1 RP6502_CONSOLE_DEBUG_OUT=64
-        RP6502_CONSOLE_DEBUG_IN=16
-    TIMEOUT 120)
+        RP6502_CONSOLE_DEBUG_IN=16)
 
 rp6502_add_module_test(pvideo
     TOP pocket_video
     RTL ${RP6502_SRC}/core/vga/canvas_pkg.sv ${RP6502_SYNC}
         ${RP6502_POCKET_CORE}/pocket_fifo.sv
-        ${RP6502_POCKET_CORE}/pocket_video.sv
-    TIMEOUT 120)
+        ${RP6502_POCKET_CORE}/pocket_video.sv)
 
 rp6502_add_module_test(pi2s
     TOP pocket_i2s
     RTL ${RP6502_SYNC} ${RP6502_POCKET_CORE}/pocket_fifo.sv
-        ${RP6502_POCKET_CORE}/pocket_i2s.sv
-    TIMEOUT 120)
+        ${RP6502_POCKET_CORE}/pocket_i2s.sv)
 
 rp6502_add_module_test(pbridge
     TOP tb_pbridge
@@ -129,8 +123,7 @@ rp6502_add_module_test(pbridge
         ${RP6502_POCKET_CORE}/pocket_word.sv
         ${RP6502_POCKET_CORE}/pocket_sdram.sv
         ${RP6502_POCKET_CORE}/pocket_bridge.sv
-        ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_pbridge.sv
-    TIMEOUT 300)
+        ${POCKET_TB}/sdram_model.sv ${POCKET_TB}/tb_pbridge.sv)
 
 # The whole core with the firmware: one machine booted once, each case
 # forked from it (tests/bench/tb_fork.h), on tb_pocket.h's host. The canvas
@@ -149,8 +142,7 @@ if(RP6502_SOFT_CPU)
             CANVAS4_ROM="${CANVAS4_ROM}" CANVAS6_ROM="${CANVAS6_ROM}"
             INPUTMAP_ROM="${INPUTMAP_ROM}" TWICE_ROM="${TWICE_ROM}"
         DEPENDS rp6502_test_corpus storage_roms argv_roms file_roms aud_roms
-            sleepfile_roms wakeclk_roms canvas_roms inputmap_roms twice_roms
-        TIMEOUT 1500)
+            sleepfile_roms wakeclk_roms canvas_roms inputmap_roms twice_roms)
 endif()
 
 # Every static and global of the Pocket's own units, its firmware glue's

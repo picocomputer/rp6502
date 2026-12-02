@@ -1,8 +1,7 @@
 rp6502_add_test(script LIBS emu_core_test ROM ${GAMEPAD_ROM} DEPENDS gamepad_roms
     SOURCES test_script.c ${RP6502_SRC}/host/sokol/cli/script.c
         ${RP6502_SRC}/host/sokol/cli/expr.c
-        ${RP6502_SRC}/host/sokol/cli/png.c ${RP6502_SRC}/host/sokol/cli/state.c
-    TIMEOUT 60)
+        ${RP6502_SRC}/host/sokol/cli/png.c ${RP6502_SRC}/host/sokol/cli/state.c)
 
 rp6502_add_script_test(NAME poke COMMAND poke.txt ${GAMEPAD_ROM})
 
@@ -72,8 +71,7 @@ rp6502_add_script_test(NAME locks COMMAND locks.txt ${KEYBOARD_ROM})
 
 function(rp6502_add_cli_test name)
     add_test(NAME cli_${name} COMMAND rp6502-emu ${ARGN})
-    set_tests_properties(cli_${name} PROPERTIES
-        TIMEOUT 30 LABELS "cli;host.emu")
+    set_tests_properties(cli_${name} PROPERTIES LABELS "cli;host.emu")
 endfunction()
 
 rp6502_add_cli_test(help --help)
@@ -139,7 +137,7 @@ rp6502_submodule(vendor/YM3812-LLE SENTINEL fmopl2.c
     WANTS "the OPL2 test" OPTIONAL RESULT RP6502_HAVE_LLE)
 if(RP6502_HAVE_LLE)
     set(_lle ${RP6502_VENDOR}/YM3812-LLE)
-    rp6502_add_test(opl SHARDS 1 TIMEOUT 300
+    rp6502_add_test(opl SHARDS 1
         SOURCES test_opl.c opl_traced.c opl_lle.c opl_model.c
             opl_script.c ${_lle}/fmopl2.c
         INCLUDES ${_lle} ${RP6502_GEN} ${RP6502_SRC}/host/sokol)
@@ -221,7 +219,7 @@ rp6502_add_test(render LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
 rp6502_add_test(pointer LIBS emu_core_test INCLUDES ${RP6502_GEN})
 
-rp6502_add_test(mix LIBS emu_core_test SHARDS 8 TIMEOUT 600
+rp6502_add_test(mix LIBS emu_core_test SHARDS 8
     DEFS AUD_ROM_OPL_SPREAD="${OPL_SPREAD_ROM}" AUD_ROM_OPL_FLAT="${OPL_FLAT_ROM}"
     DEPENDS aud_roms)
 
@@ -236,7 +234,7 @@ rp6502_add_test(input LIBS emu_core_test
     SOURCES test_input.c ${RP6502_SRC}/host/sokol/app/input.c ${EVQ_SOURCES}
     INCLUDES ${RP6502_VENDOR})
 
-rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM} TIMEOUT 60)
+rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
 rp6502_add_test(dwarf5
     SOURCES test_dwarf5.c

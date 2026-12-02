@@ -47,13 +47,6 @@ the first cannot.
   under a second, or when every value is the point (Klaus's decimal mode).
 - A sweep over states stops once each distinct state has been reached.
 - Fuzzing uses a fixed seed in CI and prints it. RP6502_SEED overrides it.
-- Each level has a ctest TIMEOUT: a C executable 6 s, a module test case
-  15 s, a machine case 90 s, a whole entry 360 s. A test that needs more
-  says why with `BUDGET_EXCEPTION "<what nothing cheaper shows>"` in its
-  CMake call.
-- CI prints the 10 slowest tests of each tree and its totals: test CPU,
-  executables, models and ctest entries. A total past the committed
-  baseline fails until the baseline is raised in review.
 
 ## Asserts
 

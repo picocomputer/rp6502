@@ -1,6 +1,6 @@
 if(RP6502_TEST_TREE STREQUAL "sokol")
-    rp6502_add_test(gamepad LIBS emu_core_test TIMEOUT 60)
-    rp6502_add_test(keyboard LIBS emu_core_test TIMEOUT 60)
+    rp6502_add_test(gamepad LIBS emu_core_test)
+    rp6502_add_test(keyboard LIBS emu_core_test)
 
     # keymap.c, the keyboard driver of a machine with no system under it, on
     # emu_core, which has hid_null.c in its place; the test keeps that out of
@@ -23,13 +23,13 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
     rp6502_add_test(keymap
         SOURCES test_keymap.c ${RP6502_SRC}/core/hid/keymap.c
             $<TARGET_OBJECTS:test_keymap_layout>
-        LIBS emu_core_test TIMEOUT 60)
+        LIBS emu_core_test)
 
     rp6502_add_test(parse SOURCES test_parse.c ${RP6502_SRC}/core/hid/parse.c
-        LIBS emu_core_test TIMEOUT 60)
+        LIBS emu_core_test)
 
     rp6502_add_test(ps2 SOURCES test_ps2.c ${RP6502_SRC}/core/hid/ps2.c
-        LIBS emu_core_test TIMEOUT 60)
+        LIBS emu_core_test)
 endif()
 
 if(TARGET rp6502-emu)

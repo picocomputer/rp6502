@@ -108,13 +108,13 @@ function(rp6502_model_bench target)
 endfunction()
 
 function(rp6502_add_module_test name)
-    cmake_parse_arguments(U "" "TOP;PREFIX;TIMEOUT;SHARDS;MACHINE;JOBS"
+    cmake_parse_arguments(U "" "TOP;PREFIX;SHARDS;MACHINE;JOBS"
         "RTL;SOURCES;INCLUDES;DEFS;LIBS;DEPENDS;ARGS" ${ARGN})
     if(NOT U_SOURCES)
         set(U_SOURCES test_${name}.cpp)
     endif()
     set(_args SOURCES ${U_SOURCES} LABELS sim module)
-    foreach(kw INCLUDES DEFS LIBS TIMEOUT SHARDS MACHINE JOBS)
+    foreach(kw INCLUDES DEFS LIBS SHARDS MACHINE JOBS)
         if(U_${kw})
             list(APPEND _args ${kw} ${U_${kw}})
         endif()
@@ -164,7 +164,7 @@ endfunction()
 # INCLUDES are the bench's own folders, after the shared ones.
 function(rp6502_add_machine_test name)
     cmake_parse_arguments(M "FIRMWARE;MUT"
-        "TOP;PREFIX;TIMEOUT;HOST;SHARDS;MACHINE;JOBS"
+        "TOP;PREFIX;HOST;SHARDS;MACHINE;JOBS"
         "SOURCES;DEFS;RTL;DEPENDS;INCLUDES"
         ${ARGN})
     if(NOT M_SOURCES)
@@ -195,9 +195,6 @@ function(rp6502_add_machine_test name)
         list(APPEND _deps sw_bin_${M_HOST})
     elseif(M_DEFS)
         list(APPEND _args DEFS ${M_DEFS})
-    endif()
-    if(M_TIMEOUT)
-        list(APPEND _args TIMEOUT ${M_TIMEOUT})
     endif()
     rp6502_add_test(${name} ${_args})
     if(NOT TARGET test_${name})

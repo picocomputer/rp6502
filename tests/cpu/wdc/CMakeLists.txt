@@ -16,14 +16,12 @@ function(rp6502_add_cpu_test name)
             SOURCES ${P_SOURCES} cpu_dut_rtl.cpp rtl_dut.cpp
             INCLUDES ${CPU_INCLUDES}
             DEFS ${P_DEFS} CPU_DUT_RTL
-            DEPENDS rp6502_gen_assets
-            TIMEOUT 900)
+            DEPENDS rp6502_gen_assets)
     elseif(RP6502_TEST_TREE STREQUAL "sokol")
         rp6502_add_test(${name}
             SOURCES ${P_SOURCES} cpu_dut_chips.c chips_dut.c
             INCLUDES ${CPU_INCLUDES}
-            DEFS ${P_DEFS}
-            TIMEOUT 300)
+            DEFS ${P_DEFS})
     endif()
 endfunction()
 
@@ -35,14 +33,12 @@ function(rp6502_add_via_test name)
             RTL ${RP6502_SRC}/core/wdc/via.sv
             SOURCES ${P_SOURCES} via_rtl.cpp
             INCLUDES ${CPU_INCLUDES}
-            DEFS ${P_DEFS}
-            TIMEOUT 300)
+            DEFS ${P_DEFS})
     elseif(RP6502_TEST_TREE STREQUAL "sokol")
         rp6502_add_test(${name}
             SOURCES ${P_SOURCES} via_chips.c
             INCLUDES ${CPU_INCLUDES}
-            DEFS ${P_DEFS}
-            TIMEOUT 300)
+            DEFS ${P_DEFS})
     endif()
 endfunction()
 

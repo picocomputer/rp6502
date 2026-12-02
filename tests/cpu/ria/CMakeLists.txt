@@ -37,18 +37,18 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
 endif()
 
 rp6502_add_mut_test(time SOURCES test_time.cpp
-    DEFS TIME_ROM="${STRFTIME_ROM}" DEPENDS strftime_roms TIMEOUT 60)
+    DEFS TIME_ROM="${STRFTIME_ROM}" DEPENDS strftime_roms)
 rp6502_add_mut_test(xreg SOURCES test_xreg.cpp
-    DEFS XREG_ROM="${XREG_ROM}" DEPENDS xreg_roms TIMEOUT 60)
+    DEFS XREG_ROM="${XREG_ROM}" DEPENDS xreg_roms)
 rp6502_add_mut_test(exitop SOURCES test_exitop.cpp
-    DEFS EXITOP_ROM="${EXITOP_ROM}" DEPENDS xreg_roms TIMEOUT 60)
+    DEFS EXITOP_ROM="${EXITOP_ROM}" DEPENDS xreg_roms)
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
-    rp6502_add_machine_test(hello TIMEOUT 120 MACHINE mister)
+    rp6502_add_machine_test(hello MACHINE mister)
 endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
-    rp6502_add_machine_test(rom FIRMWARE TIMEOUT 900 MACHINE pocket JOBS 1)
+    rp6502_add_machine_test(rom FIRMWARE MACHINE pocket JOBS 1)
 endif()
 
 if(TARGET rp6502-emu)

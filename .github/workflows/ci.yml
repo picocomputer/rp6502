@@ -28,6 +28,7 @@ jobs:
   # ---------------------------------------------------------------------------
   version:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     outputs:
       version: ${{ steps.v.outputs.version }}
       fwver: ${{ steps.v.outputs.fwver }}
@@ -62,6 +63,7 @@ jobs:
   # ---------------------------------------------------------------------------
   sdk-tools:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -80,6 +82,7 @@ jobs:
   pico:
     needs: [version]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-pico.zip
     steps:
@@ -184,6 +187,7 @@ jobs:
   # ---------------------------------------------------------------------------
   pico-windows:
     runs-on: windows-2025
+    timeout-minutes: 60
     env:
       CMAKE_INTERMEDIATE_DIR_STRATEGY: SHORT
     steps:
@@ -261,6 +265,7 @@ jobs:
           - { runner: ubuntu-22.04,     arch: x86_64 }
           - { runner: ubuntu-22.04-arm, arch: aarch64 }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     env:
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz
     steps:
@@ -324,6 +329,7 @@ jobs:
           - { target: linux-x86_64,  runner: ubuntu-22.04 }
           - { target: linux-aarch64, runner: ubuntu-22.04-arm }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -389,6 +395,7 @@ jobs:
         include:
           - { target: windows-x86_64 }
     runs-on: windows-2025
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -479,6 +486,7 @@ jobs:
           - { target: tvos-arm64,   gen: '',      tests: 'OFF',
               extra: -DCMAKE_SYSTEM_NAME=tvOS -DCMAKE_OSX_ARCHITECTURES=arm64 }
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -532,6 +540,7 @@ jobs:
   libretro-bundle:
     needs: [version, libretro, libretro-windows, libretro-apple, libretro-android]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-libretro.zip
     steps:
@@ -586,6 +595,7 @@ jobs:
           - { target: android-armeabi-v7a, abi: armeabi-v7a }
           - { target: android-x86_64,      abi: x86_64 }
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -632,6 +642,7 @@ jobs:
   macos:
     needs: [version]
     runs-on: macos-15
+    timeout-minutes: 60
     env:
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-macos.zip
     steps:
@@ -681,6 +692,7 @@ jobs:
     name: web
     needs: [version]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-web.zip
     steps:
@@ -737,6 +749,7 @@ jobs:
           - { arch: x64, runner: windows-2025, zip: windows-x64 }
           - { arch: arm64, runner: windows-11-arm, zip: windows-arm64 }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     env:
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-${{ matrix.zip }}.zip
     steps:
@@ -801,6 +814,7 @@ jobs:
   rtl-tests:
     name: RTL tests ${{ matrix.machine }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -858,6 +872,7 @@ jobs:
   pocket:
     needs: [version]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       # Every FPGA core is fit with 17.0.2 Lite, as it is locally; the
       # mister tag is that Quartus with Cyclone V. GitHub's registry holds
@@ -948,6 +963,7 @@ jobs:
   mister:
     needs: [version]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       QUARTUS_IMAGE: ghcr.io/raetro/quartus:mister@sha256:55442b161163dc7723e3d4917ce046fcb682478365fe9320756c9a4ae7d7d4ce
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-mister.zip
@@ -1052,6 +1068,7 @@ jobs:
             windows, pocket, mister, rtl-tests]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
@@ -1125,6 +1142,7 @@ jobs:
   libretro-branch:
     needs: release
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
@@ -1148,6 +1166,7 @@ jobs:
     needs: [version, release]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: write
     env:

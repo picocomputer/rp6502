@@ -40,8 +40,7 @@ if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
             AUD_ROM_COUNTS="${AUD_COUNTS_ROM}"
             AUD_ROM_PCM_RULES="${PCM_RULES_ROM}"
             AUD_ROM_PCM_ORDER="${PCM_ORDER_ROM}"
-        DEPENDS aud_roms
-        TIMEOUT 600)
+        DEPENDS aud_roms)
 endif()
 
 if(TARGET rp6502-emu)

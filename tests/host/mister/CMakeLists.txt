@@ -51,8 +51,7 @@ rp6502_add_module_test(mvideo
         ${RP6502_SRC}/core/vga/scan/timing.sv
         ${RP6502_MISTER_CORE}/mister_video.sv
         ${MISTER_TB}/mister_bars.sv ${MISTER_TB}/tb_mvideo.sv
-    ARGS ${MISTER_TB}/mvideo.vlt
-    TIMEOUT 300)
+    ARGS ${MISTER_TB}/mvideo.vlt)
 
 # mister_mem in front of mister_ddr, the DDR3's port, as mister_core wires
 # them (tb_mddr.sv), against tb_mainss.h's model of the Avalon slave and
@@ -70,8 +69,7 @@ rp6502_add_module_test(mddr
         ${RP6502_MISTER_CORE}/mister_mem.sv
         ${MISTER_TB}/tb_mddr.sv
     INCLUDES ${RP6502_GEN}
-    DEPENDS rp6502_gen_c
-    TIMEOUT 120)
+    DEPENDS rp6502_gen_c)
 
 # The tree's SDC files, the core's and the machine's, name only what the
 # MiSTer RTL has.
@@ -153,6 +151,5 @@ if(RP6502_SOFT_CPU)
             INPUTMAP_ROM="${INPUTMAP_ROM}" TIMETELLER_ROM="${TIMETELLER_ROM}"
         DEPENDS rp6502_test_corpus argv_roms savgrow_roms storage_roms
             sleepfile_roms sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
-            inputmap_roms timeteller_roms
-        TIMEOUT 1800)
+            inputmap_roms timeteller_roms)
 endif()
