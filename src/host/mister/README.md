@@ -21,8 +21,8 @@ MiSTer's side behind its host seam (`src/host/fpga/README.md`).
 
 ## Changes to propose to Main
 
-The core runs on stock Main. These small changes to Main_MiSTer would
-make it better, and are small enough to be likely accepted. They are
+The core runs on stock Main and the Template's `sys/`. These small changes
+to Main_MiSTer and `sys/` would make it better, and are small enough to be likely accepted. They are
 proposed upstream together, in one batch. Networking needs no change:
 it is PPP over the UART on stock Main (Decisions, below).
 
@@ -71,6 +71,20 @@ it is PPP over the UART on stock Main (Decisions, below).
   through the OSD's zone, the same time when that zone is the MiSTer's.
   On a stock Main the OSD's time zone must be the MiSTer's own
   (`/media/fat/linux/timezone`).
+
+- **`sys/`: the f2sdram terminator can leave a write burst short.**
+  `f2sdram_safe_terminator.sv` ends a write burst it finishes after a
+  reset when its counter reaches the last word (line 220,
+  `write_terminate_counter == burstcount_latch - 1`), whether or not
+  the DDR3 took that word, and its `burst_write_end` (line 129) ignores
+  `waitrequest` the same way. A reset while the DDR3 holds a burst's
+  last word leaves the burst a word short, which wedges the f2sdram port
+  until the HPS's next cold reset. Ending on the last word *accepted*
+  (count only when `!waitrequest_master`, as line 219 already does, and
+  compare after it) fixes it. Until then the core writes no bursts:
+  `core/mister_ddr.sv` sends a cache line as single-word writes, which
+  the terminator finishes or withdraws whole (`mddr`'s
+  `a_line_write_under_sys_reset_never_leaves_the_ddr3_short`).
 
 ## Decisions
 
