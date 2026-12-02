@@ -12,6 +12,7 @@
 #include "core/hid/tablet.h"
 #include "core/wdc/sram.h"
 #include "core/sys/xram.h"
+#include "core/vga/vga.h"
 #include "core/vga/vga_emu.h"
 #include "emu_boot.h"
 
@@ -96,6 +97,11 @@ void mut_pointer(int x, int y, uint8_t buttons, int w, int h)
 void mut_pointer_gone(void)
 {
     tablet_host_clear();
+}
+
+int mut_vsync_line(void)
+{
+    return vga_vsync_line();
 }
 
 mut_budget_t mut_measure(const char *name)

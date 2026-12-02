@@ -155,10 +155,24 @@ static void run_row(int *utest_result, const corpus_row_t *row, FILE *bless)
         draw_pointer(utest_result, row, how, &got);
     else
         draw_still(utest_result, row, settled, &got);
+    const int vsync = mut_vsync_line();
     if (getenv("RP6502_BUDGET"))
         mut_measure(row->name);
     if (bless)
-        fprintf(bless, "%s %08X%s%s\n", row->name, got, *row->how ? " " : "", row->how);
+    {
+        /* The row as it was, its vsync line the one drawn. */
+        fprintf(bless, "%s %08X", row->name, got);
+        for (const char *p = row->how; *p;)
+        {
+            const size_t len = strcspn(p, " ");
+            if (strncmp(p, "vsync=", 6))
+                fprintf(bless, " %.*s", (int)len, p);
+            p += len;
+            while (*p == ' ')
+                p++;
+        }
+        fprintf(bless, " vsync=%d\n", vsync);
+    }
     else
     {
         ASSERT_TRUE(row->blessed);
@@ -166,6 +180,8 @@ static void run_row(int *utest_result, const corpus_row_t *row, FILE *bless)
             fprintf(stderr, "%s: frame crc %08X, expected %08X\n", row->name, got,
                     row->crc);
         ASSERT_EQ(got, row->crc);
+        ASSERT_TRUE(corpus_how(row, "vsync", how, sizeof how) != NULL);
+        ASSERT_EQ(vsync, atoi(how));
     }
     if (corpus_how(row, "ref", how, sizeof how))
         match_ref(utest_result, row, how);

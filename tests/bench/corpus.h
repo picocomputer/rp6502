@@ -16,6 +16,7 @@
  *   smooth=n,f    the CRC is of a smooth scroll's n pictures, f frames each,
  *                 and the one it lands on;
  *   after=n       the frame settles only n frames after the boot;
+ *   vsync=n       the scanline the vsync pulse comes on, in lines of timing;
  *   rtl           tb_vga draws it against the C renderer;
  *   machine       the machine draws it on the fabric too. */
 

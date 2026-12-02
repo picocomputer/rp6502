@@ -47,6 +47,10 @@ extern "C"
     void mut_pointer(int x, int y, uint8_t buttons, int w, int h);
     void mut_pointer_gone(void);
 
+    /* The scanline the vsync pulse comes on, in lines of timing, as the
+     * machine has it for the program running. */
+    int mut_vsync_line(void);
+
     typedef enum
     {
         MUT_BUDGET_NONE,

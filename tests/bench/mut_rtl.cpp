@@ -343,6 +343,12 @@ void mut_pointer_gone(void)
     }
 }
 
+/* prog.sv's, as the firmware last wrote it. */
+int mut_vsync_line(void)
+{
+    return dut->rootp->wiring__DOT__vga__DOT__prog__DOT__vsync_shadow;
+}
+
 mut_budget_t mut_measure(const char *name)
 {
     budget_t b;
