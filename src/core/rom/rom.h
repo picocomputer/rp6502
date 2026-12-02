@@ -56,32 +56,24 @@ rom_pump_result rom_pump_next(rom_pump_t *p, rom_record_t *rec, api_errno *err);
 bool rom_pump_complete(const rom_pump_t *p); /* both reset-vector bytes arrived */
 void rom_pump_close(rom_pump_t *p);
 
-/* An installed ":name" and its host file (alias.c).
- *
- * host is a host path (osal/fs.h), and the install stores its absolute form.
- * name is in the code page, without the ":", and rom_alias_insert takes it
- * from the last part of host. An install replaces an earlier one of the same
- * name. Each insert returns the installed name, a string held in the alias
- * table, or NULL when it fails.
- *
- * rom_alias_resolve returns the absolute host path installed under path,
- * without copying it, or NULL when path is not an installed ":name".
- * rom_alias_open opens a ROM image for reading by any name rom_load accepts:
- * the host path of an install, or else path itself through fs_rom_open. */
-const char *rom_alias_insert(const char *host);
-const char *rom_alias_insert_as(const char *host, const char *name);
-bool rom_alias_remove(const char *name);
-const char *rom_alias_resolve(const char *path);
-int rom_alias_open(const char *path, api_errno *err);
-
-/* Load a .rp6502 into ram[]/xram[]. The path may be a drive path or an
- * installed ":name", which rom_load resolves. The named assets are not read:
+/* Load a .rp6502 into ram[]/xram[]. The path is a drive path, or a ":name"
+ * on the null drive, which fs_rom_open opens. The named assets are not read:
  * only the start of the asset directory is kept, so a ROM: open scans the file
  * for the entry on demand. Returns false on any format or CRC error. */
 bool rom_load(const char *path);
 
-/* The console message for the reason that the last rom_load failed. */
+/* rom_load on a descriptor already open on an image, which the host staged
+ * for an FPGA machine. The load owns fd from here, as rom_load owns what it
+ * opens. */
+bool rom_load_fd(int fd);
+
+/* The console message for the reason that the last rom_load or rom_load_fd
+ * failed. */
 const char *rom_load_error(void);
+
+/* Each machine that links rom.c defines this: one record of a load, landed
+ * where the bus would have left it. */
+void rom_deposit(const rom_record_t *rec, const uint8_t *buf);
 
 /* The loader hands its descriptor and asset-directory offset to the ROM: drive,
  * which owns the descriptor from here; rom_assets_reset closes it. */

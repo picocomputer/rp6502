@@ -19,8 +19,8 @@ target_compile_definitions(${RIA_TARGET} PRIVATE ${RP6502_PROJECT_DEFINITIONS})
 rp6502_log_definitions(${RIA_TARGET} PRIVATE)
 pico_add_extra_outputs(${RIA_TARGET})
 pico_set_binary_type(${RIA_TARGET} default)
-rp6502_pico_rtt_stdio(${RIA_TARGET})
-rp6502_pico_rtt_hid(${RIA_TARGET})
+rp6502_console_debug(${RIA_TARGET})
+rp6502_pico_probe_hid(${RIA_TARGET})
 
 # Sources that run in an interrupt, on the main loop's hot path, or while the
 # RIA rewrites its own flash, whole: the SDK's, TinyUSB's, FatFs, the storage
@@ -68,7 +68,11 @@ set(RIA_RAM_SOURCES
     ${RP6502_ROOT}/vendor/fatfs/ff.c
     ${RP6502_ROOT}/src/host/pico/ria/usb/msc.c
     ${RP6502_ROOT}/src/host/pico/ria/usb/usb.c
+    ${RP6502_ROOT}/src/osal/fat/fs.c
+    ${RP6502_ROOT}/src/osal/fat/sav.c
+    ${RP6502_ROOT}/src/osal/fat/save.c
     ${RP6502_ROOT}/src/osal/pico/fs.c
+    ${RP6502_ROOT}/src/osal/pico/sav.c
     ${RP6502_ROOT}/src/core/api/std.c
     ${RP6502_ROOT}/src/core/com/console.c
     ${RP6502_ROOT}/src/core/com/tty.c
@@ -240,9 +244,7 @@ target_sources(${RIA_TARGET} PRIVATE
     ${RP6502_ROOT}/src/core/api/attr.c
     ${RP6502_ROOT}/src/core/api/dir.c
     ${RP6502_ROOT}/src/core/api/ops.c
-    ${RP6502_ROOT}/src/core/api/save.c
     ${RP6502_ROOT}/src/core/api/xreg0.c
-    ${RP6502_ROOT}/src/core/rom/alias.c
     ${RP6502_ROOT}/src/core/rom/asset.c
     ${RP6502_ROOT}/src/core/rom/pump.c
     ${RP6502_ROOT}/src/core/tim/clk.c

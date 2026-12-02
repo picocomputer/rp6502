@@ -47,9 +47,14 @@ set(RP6502_LOG_LEVEL ERROR CACHE STRING
     "What every log category says: NONE, ERROR, WARN, INFO, DEBUG")
 
 include(${RP6502_SRC}/core/emu.cmake)
-# This machine's own directory, because core/sys/sys.c includes drivers.h by
-# bare name and emu.cmake puts no machine directory on the path.
+# The core is the sokol machine, so it takes the drivers.h beside that
+# machine rather than a copy that could drift from it. Its own machine.h,
+# found first, changes only what a game player is not: it has no drive of
+# the host's, so SAVE: is its only drive, and no EXEC. core/sys/sys.c
+# includes both by bare name, and emu.cmake puts no machine directory on the
+# path.
 target_include_directories(emu_core PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+target_include_directories(emu_core PUBLIC ${RP6502_SRC}/host/sokol)
 # libretro gives a core no clipboard, so the machine keeps it as code page
 # bytes in the host's buffer (clip.c), which every program of this machine
 # links, its tests included.
@@ -60,10 +65,11 @@ rp6502_submodule(vendor/libretro-common SENTINEL include/libretro.h
     SPARSE include WANTS "the libretro API header")
 set(RP6502_LIBRETRO_INCLUDE ${RP6502_VENDOR}/libretro-common/include)
 
-# Both arms take the synchronous transport, so a savestate never has to cancel
-# a read that is still in flight. On POSIX it also means a frontend unloading
-# this shared library leaves no glibc AIO helper thread holding a buffer inside
-# it. Windows uses a handle flag rather than helper threads either way.
+# The file driver here only loads the content; a program has no host files.
+# Both arms take the synchronous transport, so on POSIX a frontend unloading
+# this shared library leaves no glibc AIO helper thread holding a buffer
+# inside it. Windows uses a handle flag rather than helper threads either
+# way.
 if(WIN32)
     include(${RP6502_SRC}/osal/windows/windows.cmake)
     rp6502_osal_windows(emu_core TRANSPORT sync)
@@ -128,4 +134,5 @@ if(RP6502_TESTS)
     include(${RP6502_ROOT}/tests/rp6502_tests.cmake)
     add_subdirectory(${RP6502_ROOT}/tests/host/libretro tests/host/libretro)
     add_subdirectory(${RP6502_ROOT}/tests/cpu tests/cpu)
+    add_subdirectory(${RP6502_ROOT}/tests/filetest tests/filetest)
 endif()

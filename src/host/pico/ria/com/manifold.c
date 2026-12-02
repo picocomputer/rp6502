@@ -6,6 +6,7 @@
 
 #include "core/api/proc.h"
 #include "core/com/com.h"
+#include "core/com/dcon.h"
 #include "core/com/manifold_tx.h"
 #include "core/sys/ria.h"
 #include "ria/sys/pix.h"
@@ -16,7 +17,6 @@
 #include "ria/com/manifold.h"
 #include "core/com/rln.h"
 #include "ria/com/com_telnet.h"
-#include "rtt.h"
 #include "machine.h"
 #include <pico/stdlib.h>
 #include <pico/stdio/driver.h>
@@ -57,7 +57,7 @@ static void HOST_IN_RAM_FUNC manifold_term_feed(char ch)
         manifold_term_out(&ch, 1, true);
 }
 
-void HOST_IN_RAM_FUNC manifold_uart_drain_rx(void)
+static void HOST_IN_RAM_FUNC manifold_uart_drain_wire(void)
 {
     while (uart_is_readable(MANIFOLD_UART))
     {
@@ -66,10 +66,15 @@ void HOST_IN_RAM_FUNC manifold_uart_drain_rx(void)
             ria_trigger_sigint();
         RING_PUT(&manifold_uart_rx, c);
     }
-    /* A debug probe types on the UART's wire. Unlike the wire, it holds what
-     * the ring has no room for. */
+}
+
+void HOST_IN_RAM_FUNC manifold_uart_drain_rx(void)
+{
+    manifold_uart_drain_wire();
+    /* The debug console types on the UART's wire. Unlike the wire, it holds
+     * what the ring has no room for. */
     char ch;
-    while (RING_AVAIL(&manifold_uart_rx) && rtt_read(&ch, 1))
+    while (RING_AVAIL(&manifold_uart_rx) && dcon_read(&ch, 1))
     {
         if (ch == 0x03)
             ria_trigger_sigint();
@@ -88,9 +93,12 @@ int HOST_IN_RAM_FUNC manifold_uart_peek(size_t offset)
     return offset < RING_LEN(&manifold_uart_rx) ? *RING_AT(&manifold_uart_rx, offset) : -1;
 }
 
+/* What the wire brought goes. What the debug console's tool typed and the
+ * ring has not taken stays in the tool's ring, as on every host, so input
+ * typed before a reboot the tool asks for reaches the console after it. */
 void HOST_IN_FLASH_FUNC manifold_uart_clear(void)
 {
-    manifold_uart_drain_rx();
+    manifold_uart_drain_wire();
     RING_SKIP(&manifold_uart_rx, RING_LEN(&manifold_uart_rx));
 }
 
@@ -126,8 +134,11 @@ static void HOST_IN_RAM_FUNC manifold_uart_drain_tx(void)
     bool vga = vga_connected();
     while (RING_LEN(&manifold_uart_tx))
     {
-        if (vga ? !manifold_vga_writable()
-                : (uart_get_hw(MANIFOLD_UART)->fr & UART_UARTFR_TXFF_BITS))
+        /* A paced debug console holds the wire, and everything behind it,
+         * until its tool has read. */
+        if (!dcon_room() ||
+            (vga ? !manifold_vga_writable()
+                 : (uart_get_hw(MANIFOLD_UART)->fr & UART_UARTFR_TXFF_BITS)))
             break;
         char ch = (char)*RING_AT(&manifold_uart_tx, 0);
         /* A byte that would scroll a region the VGA is still moving waits,
@@ -139,8 +150,8 @@ static void HOST_IN_RAM_FUNC manifold_uart_drain_tx(void)
             manifold_vga_write(0x03, ch);
         else
             uart_putc_raw(MANIFOLD_UART, ch);
-        /* A debug probe hears the UART's wire, at the wire's pace. */
-        rtt_write(&ch, 1);
+        /* The debug console hears the UART's wire, at the wire's pace. */
+        dcon_write(&ch, 1);
         manifold_term_feed(ch);
     }
 }
@@ -277,6 +288,12 @@ static stdio_driver_t manifold_stdio_driver = {
 
 void HOST_IN_FLASH_FUNC manifold_init(void)
 {
+#if RP6502_CONSOLE_DEBUG
+    /* The debug console's block, which no boot clears, so a tool that asks
+     * for pacing and reboots the RIA captures the boot paced. */
+    static uint32_t __uninitialized_ram(manifold_dcon)[DCON_SIZE / 4];
+    dcon_init(manifold_dcon, true, NULL);
+#endif
     /* The Tx pin doubles as the VGA's backchannel. A VGA that stayed up while
      * the RIA reset may still be driving it, so the pin stays an input until
      * vga.c finds out who owns it. */
@@ -324,7 +341,7 @@ void HOST_IN_RAM_FUNC manifold_task(void)
     else if (break_detect)
         proc_break();
     break_detect = current_break;
-    if (rtt_break())
+    if (dcon_break())
         proc_break();
 }
 

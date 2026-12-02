@@ -1,0 +1,106 @@
+# drc_gate.py in src/host/fpga/gen fails the build when its count of
+# findings for a rule in the Design Assistant report is above the number
+# given here. The fitter can copy a register, and the report names the
+# copy with a ~DUPLICATE suffix. The gate counts the copy and the
+# register as one node, so a number here can be lower than the structure
+# count in the report.
+#
+# The core line below makes emu:emu| ours: RP6502.sv, rtl/pll and
+# mister_core, which is the machine's wiring, mister_mem, mister_ddr, the
+# loaders, mister_uart and mister_video. The rest is sys/, the framework
+# pinned in sys.pin, which is upstream and never edited. A finding counts
+# here only when one of its nodes is ours. The gate prints the count of
+# sys/'s own findings as vendor and does not gate them, since it drifts
+# by one or two between fits of the same design. Template's own fit,
+# Template_MiSTer at the same tree built with 17.0.2, reports the same
+# sys/ findings, rule for rule.
+#
+# These are the findings of Quartus 17.0.2's fit, the Quartus the core
+# is built with.
+#
+# sys_top.sdc puts clk_sys, the HDMI PLL's clock, the audio PLL's clock,
+# FPGA_CLK1_50, FPGA_CLK2_50 and FPGA_CLK3_50 in exclusive clock groups,
+# so the timing analyzer times none of the crossings below. clk_sys
+# is outclk_0 of rtl/pll, which the report names
+# emu:emu|pll:pll|...|general[0].gpll~FRACTIONAL_PLL_O_VCOPH0. hps_io is on
+# clk_sys too: it hands clk_sys to sys_top as the HPS bus's clock
+# (HPS_BUS[36]), so status, buttons, the RTC and the ioctl download reach
+# mister_core in its own clock domain, and the report finds none of them.
+# clk_a2 and clk_ph are rtl/pll's other two outputs, which the report
+# names by the same VCOPH0 and sys_top.sdc puts in clk_sys's group, so
+# the machine's paths between them are timed. Ours cross a clock only in
+# D101, D102 and D103: RESET into run and mister_ddr's reset_1 and
+# reset_2, LED_USER, and AUDIO_L and AUDIO_R.
+core emu:emu|
+#
+# C104  A clock source drives a port that is not a clock input. Ours are
+#       two:
+#         clk_sys       through clk_vid, since CLK_VIDEO is clk_sys, into
+#                       the clkselects that make hdmi_tx_clk and
+#                       vga_tx_clk and ascal's lltune[6] into comb~0; and
+#                       into xram's ph, the
+#                       machine's register that samples clk_ph as data on
+#                       clk_a2 to tell clk_a2's two edges in a clk_sys
+#                       period apart, as the Pocket's C104 does: the phase
+#                       is the PLL's, and the path from the clk_ph net
+#                       into ph is timed as any other
+#         FPGA_CLK2_50  rtl/pll's reference, through emu's CLK_50M
+#       sys_top.v wires every port in both, and Template's fit has the
+#       same two with its PLL.
+C104 2
+#
+# D101  Bits that cross a clock without a synchronizer. Ours are 34:
+#
+#         32  mister_core_aud_l and mister_core_aud_r, AUDIO_L and
+#             AUDIO_R, registered on clk_sys whenever the machine has a
+#             sample, into audio_out's cl1 and cr1 on clk_audio. audio_out
+#             takes each through cl1 and cl2 and keeps it only when the
+#             two agree, so a sample caught mid-change is dropped, not
+#             taken; every MiSTer core's audio crosses so, and D102 lists
+#             the two buses again
+#          1  hps_io's ioctl_download, on clk_sys, into mcp23009 on
+#             FPGA_CLK2_50 as LED_USER, which sys_top.v sends over I2C
+#             to the I/O board's LED: the LED is lit while Main loads
+#             boot.rom. A level that drives an LED
+#          1  reset_req, on FPGA_CLK2_50, into run and reset_1 among
+#             sys/'s alsa, audio_out, pll_cfg_hdmi and pll_hdmi
+#
+#       run and reset_1: RESET is sysmem's reset_out from reset_req, held
+#       for many clocks. RP6502.sv ORs it with status[0] and buttons[1],
+#       and mister_core registers the OR on clk_sys as run, so no glitch
+#       of the OR reaches the reset. run only clears the reset
+#       synchronizer mrst_s1 and mrst_n asynchronously, and the machine
+#       takes its reset from mrst_n, which leaves reset on a clk_sys edge
+#       two clocks after run rises. A run that goes metastable can only
+#       move the reset by a clock. reset_1 is the first of mister_ddr's
+#       flops of RESET, and D103 says why it is used directly.
+D101 34
+#
+# D102  Multi-bit crossings that are synchronized but may land
+#       misaligned. Ours are AUDIO_L and AUDIO_R into audio_out's cl1 and
+#       cr1, and D101 says why a misaligned sample is never taken.
+D102 2
+#
+# D103  Bits taken through a synchronizer that the rule does not accept.
+#       Ours is one structure: reset_req into mister_ddr's reset_1 and
+#       reset_2, among sys/'s alsa, pll_hdmi_adj and sysmem's own two
+#       flops of RESET for each port. The rule wants a synchronizer's
+#       first flop to feed only its second, and reset_1 also feeds
+#       ddr_hold. mister_ddr takes RESET through reset_1, reset_2 and
+#       reset_3, flops of clk_sys, and holds the DDR3's port while any is
+#       high. sysmem's f2sdram_safe_terminator takes the port on its own
+#       second flop of RESET, and a request that reaches the port after
+#       that is lost. A hold from reset_2 would rise on the same clock as
+#       the terminator, with nothing to spare; from reset_1 it rises a
+#       clock ahead, and that clock is the margin that covers a reset_1
+#       caught mid-change, or a terminator flop that sees RESET a clock
+#       early. That margin is why reset_1 feeds the port's issue directly.
+#       reset_3 keeps the hold a clock past the terminator's release, for
+#       the same margin on RESET's fall.
+D103 1
+#
+# S104  A source drives a register's clock and another of its ports.
+#       Ours is xram's ph of C104: its clock, clk_a2, and its data,
+#       clk_ph, are two outputs of one PLL, which the report names by one
+#       source. The Pocket's S104 is the same register.
+S104 1

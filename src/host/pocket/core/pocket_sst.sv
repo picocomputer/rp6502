@@ -68,10 +68,10 @@
 
 module pocket_sst #(
     /* BLOB_BASE and BLOB_WINDOW are core_top's savestate_addr and
-     * savestate_maxloadsize. The window is the last thing in the SDRAM
-     * and runs to its end, 64 MB. */
-    parameter logic [31:0] BLOB_BASE = 32'h03EC_1000,
-    parameter logic [31:0] BLOB_WINDOW = 32'h0013_F000
+     * savestate_maxloadsize. The window is the last thing in the bottom
+     * 2 MB of the SDRAM and runs to the ROM slot's start. */
+    parameter logic [31:0] BLOB_BASE = 32'h0009_1000,
+    parameter logic [31:0] BLOB_WINDOW = 32'h0016_F000
 ) (
     input logic clk_sys,
     input logic stb,
@@ -81,8 +81,9 @@ module pocket_sst #(
     output logic [31:0] pocket_sst_rdata,
     input logic w_queued,
 
-    /* The SDRAM's read client, as pocket_sdram.sv has it. The port is
-     * this module's while pocket_sst_rd_pend is high. */
+    /* The SDRAM's read client, as pocket_sdram.sv has it, through
+     * pocket_stage, which gives the port to this module while
+     * pocket_sst_rd_pend is high. */
     output logic pocket_sst_rd_pend,
     output logic [23:0] pocket_sst_rd_addr,
     input logic rd_rvalid,

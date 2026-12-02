@@ -12,6 +12,7 @@
  * them. */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 bool unicode_has_page(uint16_t cp);
@@ -35,6 +36,11 @@ uint32_t ff_wtoupper(uint32_t uni);
  * U+FFFD. */
 unsigned char unicode_from_codepoint(uint32_t cp, uint16_t page);
 unsigned char unicode_from_utf8_next(const char **p, uint16_t page);
+
+/* A whole UTF-8 string into dst, NUL-terminated and cut to dstsz-1 bytes,
+ * one OEM byte for each sequence. Returns the length uncut, as snprintf
+ * does. */
+size_t unicode_from_utf8(const char *u8, uint16_t page, char *dst, size_t dstsz);
 
 /* The code point of the UTF-8 sequence at *p, which moves *p past it: 0 at
  * the NUL, which it stays on, and UNICODE_MALFORMED for a sequence that is

@@ -1,7 +1,8 @@
+include(${CMAKE_CURRENT_LIST_DIR}/fatfs.cmake)
 set(RP6502_PROJECT_DEFINITIONS
     RP6502_NAME="Picocomputer 6502"
     RP6502_LOCALE=EN
-    RP6502_EXFAT=0
+    ${RP6502_RIA_FATFS_DEFINITIONS}
     RP6502_CREATOR=0
 )
 
@@ -25,22 +26,18 @@ function(rp6502_pico_memory TARGET)
     rp6502_linker_named(${TARGET} ${RP6502_ROOT}/src/core/sys/xram.c)
 endfunction()
 
-# The console on a debug probe, for the bench; see rtt.h. A release has none.
-option(RP6502_RTT_STDIO "Put the console on a debug probe, as SEGGER RTT" OFF)
-function(rp6502_pico_rtt_stdio TARGET)
-    if(RP6502_RTT_STDIO)
-        target_sources(${TARGET} PRIVATE ${RP6502_ROOT}/src/host/pico/rtt.c)
-        target_compile_definitions(${TARGET} PRIVATE RP6502_RTT_STDIO=1)
-    endif()
-endfunction()
+# The console in a block of memory that a debug probe reads and writes, for
+# the bench: RP6502_CONSOLE_DEBUG; see core/com/dcon.h. A release has none.
+include(${RP6502_ROOT}/src/core/dcon.cmake)
 
 # Keyboards, mice and gamepads on a debug probe, for the bench; see
-# rtt_hid.h. They are the RIA's, so the VGA takes none. A release has none.
-option(RP6502_RTT_HID "Take human input devices from a debug probe" OFF)
-function(rp6502_pico_rtt_hid TARGET)
-    if(RP6502_RTT_HID)
-        target_sources(${TARGET} PRIVATE ${RP6502_ROOT}/src/host/pico/rtt_hid.c)
-        target_compile_definitions(${TARGET} PRIVATE RP6502_RTT_HID=1)
+# probe_hid.h. They are the RIA's, so the VGA takes none. A release has
+# none.
+option(RP6502_PROBE_HID "Take human input devices from a debug probe" OFF)
+function(rp6502_pico_probe_hid TARGET)
+    if(RP6502_PROBE_HID)
+        target_sources(${TARGET} PRIVATE ${RP6502_ROOT}/src/host/pico/probe_hid.c)
+        target_compile_definitions(${TARGET} PRIVATE RP6502_PROBE_HID=1)
     endif()
 endfunction()
 

@@ -136,10 +136,11 @@ static uint8_t arg_xstack_at(uint16_t i)
     return at < XSTACK_SIZE ? xstack[at] : 0;
 }
 
-/* The data is checked where it lies on the XSTACK and copied only once it
- * passes, so a refused request leaves the running program's arguments as
- * they were. */
-bool arg_pull_xstack(uint16_t first_max)
+/* The data is checked where it lies on the XSTACK, and argv[0] is read
+ * there, so a request refused for what argv[0] names leaves the running
+ * program's arguments as they were. regs.c keeps a zero past the XSTACK's
+ * end, which ends a last string that leaves out its terminator. */
+const char *arg_peek_xstack(uint16_t first_max)
 {
     const uint16_t size = (uint16_t)(XSTACK_SIZE - xstack_ptr);
     uint16_t count = 0;
@@ -147,6 +148,7 @@ bool arg_pull_xstack(uint16_t first_max)
            (arg_xstack_at(count * 2) || arg_xstack_at(count * 2 + 1)))
         count++;
     uint16_t pos = (count + 1) * 2;
+    const uint16_t first = pos;
     bool valid = count && pos < XSTACK_SIZE;
     for (uint16_t i = 0; valid && i < count; i++)
     {
@@ -160,11 +162,13 @@ bool arg_pull_xstack(uint16_t first_max)
     }
     // The last string may leave out its terminator.
     valid = valid && (pos == size || pos == size + 1);
-    if (valid)
-    {
-        memcpy(arg_buf, &xstack[xstack_ptr], size);
-        memset(&arg_buf[size], 0, XSTACK_SIZE - size);
-    }
+    return valid ? (const char *)&xstack[xstack_ptr + first] : NULL;
+}
+
+void arg_take_xstack(void)
+{
+    const uint16_t size = (uint16_t)(XSTACK_SIZE - xstack_ptr);
+    memcpy(arg_buf, &xstack[xstack_ptr], size);
+    memset(&arg_buf[size], 0, XSTACK_SIZE - size);
     xstack_ptr = XSTACK_SIZE;
-    return valid;
 }

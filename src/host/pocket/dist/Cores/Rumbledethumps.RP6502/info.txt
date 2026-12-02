@@ -1,2 +1,11 @@
 Rumbledethumps' Picocomputer 6502
 https://picocomputer.github.io/
+
+Made with
+* Hazard3 by Luke Wren
+* Pocket framework by Analogue
+* FatFs by ChaN
+* picolibc by Keith Packard
+* libgcc by the GNU Project
+
+Credits and licenses are in credits.txt beside this file.

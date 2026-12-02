@@ -6,6 +6,7 @@
 
 #include "core/api/api.h"
 #include "core/api/arg.h"
+#include "core/api/std.h"
 #include "core/ria/regs.h"
 #include "ria/api/proc.h"
 #include "core/aud/bel.h"
@@ -117,7 +118,8 @@ static bool proc_nfc_find(const char *text, char *path, size_t path_size,
             return false;
         strncpy(path, abs, path_size - 1);
         path[path_size - 1] = '\0';
-        if (!proc_nfc_is_file(path))
+        // SAVE: holds no program, as an exec of one finds (std.h).
+        if (std_exec_path_refused(path) || !proc_nfc_is_file(path))
             return false;
     }
     else
@@ -190,23 +192,6 @@ void proc_nfc(const uint8_t *tag_data, size_t len)
     rln_stop();
     mon_stop();
     com_clean_line();
-
-    // Change to the directory containing the ROM before loading
-    char *slash = NULL;
-    for (char *p = path; *p; p++)
-        if (path_is_sep(*p))
-            slash = p;
-    if (slash && slash > path)
-    {
-        // For a ROM in the drive root, chdir target is "DRV:/" (keep the slash);
-        // for a subdir it is "DRV:/dir" (strip the last slash).
-        char *term = (*(slash - 1) == ':') ? slash + 1 : slash;
-        char saved = *term;
-        *term = '\0';
-        f_chdrive(path);
-        f_chdir(path);
-        *term = saved;
-    }
 
     printf("NFC ");
     putchar('"');

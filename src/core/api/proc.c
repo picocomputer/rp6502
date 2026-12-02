@@ -158,8 +158,14 @@ bool HOST_IN_RAM_FUNC proc_key_chord(uint8_t keycode, bool ctrl, bool alt)
     return false;
 }
 
+/* With no exec, no launcher can be other than the program running, so a
+ * stop always ends the chain. */
 void proc_stop(void)
 {
+#if !RP6502_HAS_EXEC
+    set_path(&proc_running_path, NULL);
+    proc_chain_end();
+#else
     /* A load the exiting program or the user already asked for is on its
      * way, so the launcher must not be scheduled over it. */
     bool inflight = proc_exec_inflight();
@@ -182,6 +188,7 @@ void proc_stop(void)
         }
     }
     proc_chain_end();
+#endif
 }
 
 void proc_chain_end(void)
@@ -209,18 +216,34 @@ bool HOST_IN_FLASH_FUNC proc_api_argv(void)
 }
 
 /* op 0x09. The xstack holds the new argv, whose argv[0] is the path of the
- * .rp6502. The op succeeds as soon as the argv parses and argv[0] fits in a
- * path, because by the time a load can fail, the program that called EXEC has
- * already stopped; the error is printed on the console. A refused argv leaves
- * the argv empty, as a layout that does not parse does. The program's open
- * descriptors pass to the next, so one that cannot, ROM: or SAVE:, refuses
- * the exec with EBUSY and leaves the argv as it was. */
+ * .rp6502. The op succeeds as soon as the argv parses, argv[0] fits in a
+ * path and its row may hold a program, because by the time a load can
+ * fail, the program that called EXEC has already stopped; the error is
+ * printed on the console. Every refusal leaves the program running with its
+ * argv as it was, and they come in this order:
+ * - an open descriptor that cannot pass to the next program, ROM: or SAVE::
+ *   EBUSY;
+ * - SAVE: as the current drive, whatever the path, since the program
+ *   leaves SAVE: as it stops: EACCES;
+ * - a layout that does not parse, or an argv[0] longer than a path: EINVAL;
+ * - an argv[0] on ROM: or SAVE:, which hold no program: EACCES, as an exec
+ *   from a filesystem that refuses it gives. */
 bool HOST_IN_FLASH_FUNC proc_api_exec(void)
 {
+#if !RP6502_HAS_EXEC
+    return api_return_errno(API_ENOSYS);
+#else
     if (std_exec_refused())
         return api_return_errno(API_EBUSY);
-    if (!arg_pull_xstack(API_PATH_MAX))
+    if (std_exec_cwd_refused())
+        return api_return_errno(API_EACCES);
+    const char *rom = arg_peek_xstack(API_PATH_MAX);
+    if (!rom)
         return api_return_errno(API_EINVAL);
+    if (std_exec_path_refused(rom))
+        return api_return_errno(API_EACCES);
+    arg_take_xstack();
     proc_exec_start();
     return api_return_ax(0);
+#endif
 }

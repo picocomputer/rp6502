@@ -53,6 +53,12 @@ bool host_mac_keys(void)
     return false;
 }
 
+/* Each program's .sav is beside its ROM (osal/fat/save.h). */
+const char *host_save_file(void)
+{
+    return NULL;
+}
+
 
 
 uint32_t host_crc32(uint32_t crc, const void *buf, size_t len)

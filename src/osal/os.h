@@ -42,12 +42,6 @@ void os_sleep_ns(uint64_t ns);
 char *os_config_dir(void);
 void os_ensure_parent_dir(const char *filepath);
 
-/* The folder that the host's guidelines give for an application's saved data,
- * as a host path in UTF-8, allocated for the caller to free, or NULL when the
- * guidelines give none. This only builds the path; the first SAVE: open that
- * creates a file creates any missing part of the folder. */
-char *os_save_dir(void);
-
 /* fopen of a host path in UTF-8. The Windows CRT's fopen reads the ANSI code
  * page, so Windows converts the path and calls _wfopen. */
 FILE *os_fopen(const char *path, const char *mode);

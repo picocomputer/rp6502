@@ -1,0 +1,76 @@
+# Copyright (c) 2026 Rumbledethumps
+#
+# SPDX-License-Identifier: BSD-3-Clause
+"""What filetest.rp6502 prints on each machine and drive where that differs
+from the reference, a FatFs volume such as SAVE:.
+
+An entry is name: (token, why). The token is what the check prints after
+got= when it fails, SKIP for a check that may skip, or ok=* for a success
+with any value. Every entry says why; run.py -v prints it. An entry whose
+check passes is stale, and fails the run, so the table never outlives the
+difference it records.
+
+A FAIL on a "fat" drive is a bug in the tree: fix it there, never here. A
+Windows entry is only for a documented Win32 difference.
+"""
+
+# Differences from the reference, by the kind of drive.
+KINDS = {
+    "fat": {},
+    "posix": {  # src/osal/posix
+        "chmod.hid": ("ok=21", "only RDO maps to POSIX; a leading dot hides a file"),
+        "utime.crtime": ("ok=*", "POSIX cannot set a creation time"),
+        "open.writers": ("ok", "POSIX has no share locks"),
+        "open.readers": ("ok", "POSIX has no share locks"),
+        "getlabel.ok": ("ENOSYS", "the host's own drive has no label"),
+    },
+    "windows": {  # src/osal/windows
+        "open.writers": ("ok", "opened FILE_SHARE_READ|WRITE|DELETE"),
+        "open.readers": ("ok", "opened FILE_SHARE_READ|WRITE|DELETE"),
+        "getlabel.ok": ("ENOSYS", "the host's own drive has no label"),
+    },
+}
+
+# A machine built without RP6502_HAS_EXEC.
+NO_EXEC = {name: ("ENOSYS", "built with RP6502_HAS_EXEC 0")
+           for name in ("exec.busy", "exec.save", "exec.cwdsave")}
+
+# Each machine's drives and their kinds, and its own entries. A drive
+# named <letter>: is any one letter, as Windows names its drives.
+MACHINES = {
+    "sokol-linux": {"exec": True, "drives": {"FS:": "posix", "SAVE:": "fat"}},
+    "sokol-macos": {"exec": True, "drives": {"FS:": "posix", "SAVE:": "fat"}},
+    "sokol-windows": {"exec": True, "drives": {"<letter>:": "windows", "SAVE:": "fat"}},
+    "libretro": {"exec": False, "drives": {"SAVE:": "fat"}},
+    "pico": {"exec": True, "drives": {"MSC<n>:": "fat", "SAVE:": "fat"}},
+    "pocket": {"exec": False, "drives": {"SAVE:": "fat"}},
+    "mister": {"exec": False, "drives": {"SAVE:": "fat"}},
+}
+MACHINES["pocket-rtl"] = MACHINES["pocket"]
+MACHINES["mister-rtl"] = MACHINES["mister"]
+
+
+def kind_of(machine, drive):
+    """The kind of <drive>, such as SAVE: or MSC0:, on <machine>, or None
+    when the machine has no such drive."""
+    drives = MACHINES[machine]["drives"]
+    name = drive.upper()
+    for pattern, kind in drives.items():
+        if pattern == name:
+            return kind
+        if pattern == "<letter>:" and len(name) == 2 and name[0].isalpha() and name[1] == ":":
+            return kind
+        if pattern == "MSC<n>:" and name.startswith("MSC") and name.endswith(":") \
+                and name[3:-1].isdigit():
+            return kind
+    return None
+
+
+def table(machine, kind):
+    """The entries of <kind> on <machine>: the kind's, then NO_EXEC where
+    the machine has no exec, then the machine's own; a later one wins."""
+    out = dict(KINDS[kind])
+    if not MACHINES[machine]["exec"]:
+        out.update(NO_EXEC)
+    out.update(MACHINES[machine].get("checks", {}))
+    return out

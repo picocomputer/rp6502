@@ -22,6 +22,12 @@
  *   TASK_PUMPED(f)  from the main loop, and from sys_pump while FatFs waits
  *   TASK_ALWAYS(f)  as TASK_PUMPED, and also while flashing, so it and all
  *                   it reaches then must be in RAM
+ *   LAUNCH(f)       when a program is about to start, its ROM loaded, in
+ *                   list order: f takes argv[0] as the program will have
+ *                   it and returns NULL, or the console's line that says
+ *                   why the program cannot start. The first refusal ends
+ *                   the walk and the start, and the row that refuses
+ *                   leaves nothing of its own behind (sys_launch)
  *   RUN(f)          when a program starts, in list order
  *   STOP(f)         when a program stops, in reverse order: also when it
  *                   asks for an exec, so what it hands the next program
@@ -42,6 +48,9 @@
  *                   core/api/std.h, other than its sst
  *   STD_SST(...)    the fields of that row's sst, which a machine that
  *                   makes no savestate leaves out
+ *   DRIVE(ops)      the row is a drive, whose directory calls are the
+ *                   drive_ops_t ops of osal/dir.h: the row's .drive, and a
+ *                   walk can count the drives with it
  *
  * The tasks of a row run in the order the row lists them. A walk defines the
  * labels it uses, then opens with core/sys/driver_walk.h, which makes every

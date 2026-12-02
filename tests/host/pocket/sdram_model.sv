@@ -3,8 +3,9 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * This module is a behavioral model of the Pocket's SDRAM, an
- * AS4C32M16MSA-6BIN, which is a 512 Mbit x16 SDR part. The part is from
+ * This module is a behavioral model of the Pocket's SDRAM, a x16 SDR
+ * part with four banks of 8192 rows of 1024 columns: an
+ * AS4C32M16MSA-6BIN, which is a 512 Mbit mobile part. The part is from
  * Analogue's docs,
  * https://www.analogue.co/developer/docs/openfpga/external-hardware, and
  * its behaviour from Alliance's datasheet,
@@ -16,6 +17,13 @@
  *   tRP   18 ns    1 clk      tRAS max 100 us  5040 clk
  *   tRC   60 ns    4 clk      tRFC      80 ns     5 clk
  *   tDPL   2 tCK   2 clk      tXSR      80 ns     5 clk
+ *
+ * pocket_sdram's header says it holds DQM high through the 200 us pause
+ * after power-up, which ends with the first command, and the model holds
+ * it to that. The part asks for 8192 refreshes every 64 ms. The model is
+ * fatal when DQM is low in the pause, and when the chip goes REF_GAP
+ * clocks awake with no refresh: nine intervals of 393 clocks, 7.8 us,
+ * which allows the eight a controller may owe.
  *
  * clk is the chip's own clock. On the Pocket it is the controller's
  * clock inverted, so a bench gives the model its clock inverted, and
@@ -52,13 +60,18 @@ module sdram_model (
     output logic [31:0] sdram_model_sref_clocks
 );
 
+    localparam int REF_GAP = 9 * 393;
+    /* The refreshes the part asks for between the PRECHARGE ALL and the
+     * MODE REGISTER SET. */
+    localparam int MIN_INIT_REF = 2;
+
     logic [15:0] mem[1 << 25] /*verilator public_flat_rw*/;
 
     logic [12:0] row[4];
     logic row_open[4];
 
     logic saw_pall;
-    logic [1:0] saw_ref;
+    logic [3:0] saw_ref;
     logic saw_mrs;
     logic saw_emrs;
 
@@ -109,7 +122,8 @@ module sdram_model (
             saw_ref <= '0;
             saw_mrs <= 1'b0;
             saw_emrs <= 1'b0;
-            pasr <= 3'b110; /* one sixteenth: the least it can be */
+            /* one sixteenth: the least it can be. */
+            pasr <= 3'b110;
             for (int b = 0; b < 4; b++)
                 bank_lost[b] <= 1'b0;
             since_ref <= 100;
@@ -143,6 +157,10 @@ module sdram_model (
 
             if (dq_oe && (rd_v0 || rd_v1))
                 $fatal(1, "sdram_model: DQ driven against read data");
+            if (!saw_pall && cmd == 3'b111 && dqm != 2'b11)
+                $fatal(1, "sdram_model: DQM low in the power-up pause");
+            if (saw_mrs && !in_sref && since_ref > REF_GAP)
+                $fatal(1, "sdram_model: no refresh in %0d clocks", since_ref);
 
             if (in_sref) begin
                 sdram_model_sref_clocks <= sdram_model_sref_clocks + 32'd1;
@@ -209,8 +227,8 @@ module sdram_model (
                         if (since_pre[b] < 1)
                             $fatal(1, "sdram_model: tRP violated before refresh");
                     since_ref <= 0;
-                    if (saw_ref != 2'd3)
-                        saw_ref <= saw_ref + 2'd1;
+                    if (saw_ref != 4'd15)
+                        saw_ref <= saw_ref + 4'd1;
                     sdram_model_refreshes <= sdram_model_refreshes + 32'd1;
                 end
                 3'b000:
@@ -224,8 +242,9 @@ module sdram_model (
                     pasr <= a[2:0];
                     saw_emrs <= 1'b1;
                 end else begin
-                    if (saw_ref < 2'd2)
-                        $fatal(1, "sdram_model: MRS before two refreshes");
+                    if (saw_ref < 4'(MIN_INIT_REF))
+                        $fatal(1, "sdram_model: MRS after %0d refreshes, not %0d",
+                               saw_ref, MIN_INIT_REF);
                     if (a != 13'b000_0_00_010_0_000)
                         $fatal(1, "sdram_model: unexpected mode %b", a);
                     saw_mrs <= 1'b1;

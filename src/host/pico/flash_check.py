@@ -58,6 +58,8 @@ PRUNE = {
     'process_remove_event': 'usbh_process_event drops attach and remove events after tuh_keep_only_driver',
     'enum_new_device': 'usbh_process_event drops attach events after tuh_keep_only_driver',
     'enum_resume': 'tuh_keep_only_driver clears its attempt, and only a failed enumeration sets it',
+    'sav_disk_read': 'SAVE:, which only a running program has mounted, and flashing is the monitor\'s',
+    'sav_disk_write': 'SAVE:, which only a running program has mounted, and flashing is the monitor\'s',
 }
 
 STDIO = ['manifold_stdio_out_chars', 'manifold_stdio_out_flush', 'manifold_stdio_in_chars']
@@ -90,6 +92,7 @@ INDIRECT = {
     '_out_fct': ('the vfctprintf printer', PRINTF),
     'weak_raw_vprintf': ('panic prints through vprintf', STDIO),
     'manifold_term_feed': ('the console\'s terminal; its FLASHING hook clears the pointer', []),
+    'dcon_room': ('the debug console\'s poll hook: the Pico\'s manifolds pass none', []),
     'com_read': ('the console sources, RP6502_COM_SOURCES',
                  ['typed_read', 'manifold_uart_read', 'com_telnet_read']),
     'async_context_acquire_lock_blocking': ('the poll context type', ASYNC),

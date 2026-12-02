@@ -10,7 +10,7 @@ import rp6502
 from rp6502_asm import (API_A, API_ERRNO, API_X, OP_DROP_XSTACK,
                         OP_ERRNO_OPT, OP_EXEC, OP_EXIT, XSTACK, Asm, putc,
                         puthex, putnib)
-from rp6502_rom import main, rom, save_dir
+from rp6502_rom import main, rom, work_dir
 
 TMP = 0x0200
 
@@ -74,7 +74,7 @@ def prog():
 def test_execrel():
     """y.rp6502 is a copy of argv.rp6502, which prints its argv table. The
     first byte is argv[0]'s offset, 4, and argv[0] comes back absolute."""
-    here = save_dir() / "exec"
+    here = work_dir() / "exec"
     here.mkdir(parents=True, exist_ok=True)
     shutil.copy(rom("argv"), here / "y.rp6502")
     os.chdir(here)

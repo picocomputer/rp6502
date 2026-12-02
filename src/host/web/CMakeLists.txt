@@ -33,16 +33,17 @@ include(${RP6502_ROOT}/version.cmake)
 set(RP6502_OSAL ${RP6502_SRC}/osal/emscripten)
 include(${RP6502_SRC}/core/emu.cmake)
 # The web build is the sokol machine in a browser, so it takes the drivers.h
-# beside that machine rather than a copy that could drift from it.
+# and machine.h beside that machine rather than copies that could drift from
+# them. Its own machine.h, found first, changes only what a page is not: it
+# has no drive of the host's, so SAVE: is its only drive, and no EXEC.
+target_include_directories(emu_core BEFORE PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_include_directories(emu_core PUBLIC ${RP6502_SRC}/host/sokol)
-# The browser has no <aio.h>, so the file driver takes the synchronous
-# transport. With the db setting, page.js mounts IDBFS with autoPersist at
-# /saves, which queues a save to IndexedDB after a close that wrote and after
-# each directory change. A syncfs from a program returns once FS.syncfs,
-# started through os.c, has finished.
+# The browser has no <aio.h>, so the file driver, which loads the ROM from
+# the page's /roms, takes the synchronous transport. SAVE:'s .sav is the
+# sectors the page keeps in IndexedDB with the db setting (sav.c, sav.js).
 include(${RP6502_SRC}/osal/posix/posix.cmake)
-rp6502_osal_posix(emu_core TRANSPORT sync)
-target_sources(emu_core PRIVATE ${RP6502_OSAL}/os.c)
+rp6502_osal_posix(emu_core TRANSPORT sync NO_SAV)
+target_sources(emu_core PRIVATE ${RP6502_OSAL}/os.c ${RP6502_OSAL}/sav.c)
 # The web page's clipboard is its own (app/clip.c).
 target_sources(emu_core PRIVATE ${RP6502_SRC}/core/hid/clip_utf8.c)
 # console.c is named here rather than by posix.cmake because it installs
@@ -86,12 +87,15 @@ target_link_options(rp6502-emu PRIVATE
     "-sMODULARIZE=1"
     "-sEXPORT_NAME=rp6502"
     "-sABORT_ON_WASM_EXCEPTIONS=1"
-    "-lidbfs.js"
-    "-sEXPORTED_RUNTIME_METHODS=FS,MEMFS,IDBFS,addRunDependency,removeRunDependency"
+    "-sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency"
+    "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/sav.js"
+    "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/credits.js"
     "SHELL:--pre-js ${CMAKE_CURRENT_LIST_DIR}/page.js"
     "SHELL:--extern-pre-js ${CMAKE_CURRENT_LIST_DIR}/player-pre.js"
     "SHELL:--extern-post-js ${CMAKE_CURRENT_LIST_DIR}/player.js")
 set_property(TARGET rp6502-emu APPEND PROPERTY LINK_DEPENDS
+    ${CMAKE_CURRENT_LIST_DIR}/sav.js
+    ${CMAKE_CURRENT_LIST_DIR}/credits.js
     ${CMAKE_CURRENT_LIST_DIR}/page.js
     ${CMAKE_CURRENT_LIST_DIR}/player-pre.js
     ${CMAKE_CURRENT_LIST_DIR}/player.js)
@@ -114,3 +118,6 @@ add_custom_target(web_bundle ALL
     VERBATIM)
 add_dependencies(web_bundle rp6502-emu)
 
+# The web player's own tests, which Node runs (ctest in build/web).
+enable_testing()
+add_subdirectory(${RP6502_ROOT}/tests/host/web tests/host/web)

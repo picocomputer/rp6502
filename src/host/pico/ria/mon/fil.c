@@ -10,6 +10,7 @@
 #include "core/sys/ria.h"
 #include "core/com/com.h"
 #include "core/sys/sys.h"
+#include "core/api/dir.h"
 #include "core/api/proc.h"
 #include "core/str/path.h"
 #include "core/str/str.h"
@@ -19,7 +20,7 @@
 #include "host/host.h"
 #include "ria/sys/ria.h"
 #include "osal/fs.h"
-#include "osal/pico/fs.h"
+#include "osal/fat/fat.h"
 #include "machine.h"
 #include <assert.h>
 #include <fatfs/ff.h>
@@ -119,6 +120,7 @@ static int HOST_IN_FLASH_FUNC fil_cwd_response(char *buf, size_t buf_size,
     if (state < 0)
         return state;
     char *cwd = (char *)buf1k;
+    cwd[0] = '\0'; // f_getcwd of the current drive
     FRESULT result = f_getcwd(cwd, BUF1K_SIZE);
     mon_add_response_fatfs(result);
     if (result != FR_OK)
@@ -140,8 +142,6 @@ static int HOST_IN_FLASH_FUNC fil_dir_path_response(char *buf,
 
 void HOST_IN_FLASH_FUNC fil_mon_chdir(const char *args)
 {
-    FRESULT result;
-    DIR dir;
     if (!*args)
     {
         mon_add_response_fn(fil_cwd_response);
@@ -153,25 +153,11 @@ void HOST_IN_FLASH_FUNC fil_mon_chdir(const char *args)
         mon_add_response_utf8(S(STR_ERR_INVALID_ARGUMENT));
         return;
     }
-    result = f_opendir(&dir, path);
-    mon_add_response_fatfs(result);
-    if (result == FR_OK)
-    {
-        result = f_closedir(&dir);
-        mon_add_response_fatfs(result);
-    }
-    if (result == FR_OK)
-    {
-        result = f_chdir(path);
-        mon_add_response_fatfs(result);
-    }
-    // f_chdir leaves the current drive alone, so a path with a drive also
-    // makes that drive current, as CHDIR of the API does.
-    if (result == FR_OK && strchr(path, ':'))
-    {
-        result = f_chdrive(path);
-        mon_add_response_fatfs(result);
-    }
+    // dir_chdir, as CHDIR of the API, also makes a drive that the path
+    // names current.
+    api_errno err;
+    if (!dir_chdir(path, &err))
+        mon_add_response_errno(err);
 }
 
 void HOST_IN_FLASH_FUNC fil_mon_mkdir(const char *args)
@@ -194,19 +180,9 @@ void HOST_IN_FLASH_FUNC fil_mon_chdrive(const char *args)
         mon_add_response_utf8(S(STR_ERR_INVALID_ARGUMENT));
         return;
     }
-    DIR dir;
-    FRESULT result = f_opendir(&dir, tok);
-    mon_add_response_fatfs(result);
-    if (result == FR_OK)
-    {
-        result = f_closedir(&dir);
-        mon_add_response_fatfs(result);
-    }
-    if (result == FR_OK)
-    {
-        result = f_chdrive(tok);
-        mon_add_response_fatfs(result);
-    }
+    api_errno err;
+    if (!dir_chdir(tok, &err))
+        mon_add_response_errno(err);
 }
 
 static int HOST_IN_FLASH_FUNC fil_dir_entry_response(char *buf,
@@ -468,11 +444,11 @@ void HOST_IN_FLASH_FUNC fil_mon_copy(const char *args)
         return;
     }
     // Both files use spare file objects of the 6502's pool, idle while the monitor runs
-    fil_copy_rd = fs_fat_spare();
+    fil_copy_rd = fat_fil_spare();
     fr = fil_copy_rd ? f_open(fil_copy_rd, src_path, FA_READ) : FR_TOO_MANY_OPEN_FILES;
     if (fr == FR_OK)
     {
-        fil_copy_wr = fs_fat_spare();
+        fil_copy_wr = fat_fil_spare();
         fr = fil_copy_wr ? f_open(fil_copy_wr, dst_path, FA_CREATE_NEW | FA_WRITE) : FR_TOO_MANY_OPEN_FILES;
         if (fr != FR_OK)
             f_close(fil_copy_rd);

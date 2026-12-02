@@ -115,51 +115,92 @@
         const settings = {...options, rom};
         roots.add(root);
         style(root);
-        const player = {
-            root,
-            settings,
-            spawn,
-            style: () => style(root),
-            isActive: () => active === player && root.isConnected,
-            activate() {
+        let held = null, ended = null, restarting = null;
+        // One run of the player in root. An upload starts another in its
+        // place, which the object returned below goes on to stand for.
+        const start = () => {
+            const player = {
+                root,
+                settings,
+                spawn,
+                style: () => style(root),
+                isActive: () => active === player && root.isConnected,
+                activate() {
+                    active = player;
+                    title ??= document.title;
+                    document.title = settings.title || title;
+                },
+                uploadSave: (file) => handle.uploadSave(file),
+            };
+            if (!active?.isActive())
                 active = player;
-                title ??= document.title;
-                document.title = settings.title || title;
-            },
+            // A throw in preRun, or a trap in main() before sokol starts,
+            // rejects the factory promise with no call to onAbort.
+            create({
+                rp6502: player,
+                instantiateWasm(imports, done) {
+                    compile().then((module) => {
+                        player.module = module;
+                        return WebAssembly.instantiate(module, imports);
+                    }).then((instance) => done(instance, player.module),
+                            (e) => player.fail?.('Emulator failed to start: ' + e.message));
+                    return {};
+                },
+            }).catch((e) => player.fail?.('Emulator crashed: ' + e.message));
+            return player;
         };
-        if (!active?.isActive())
-            active = player;
-        // A throw in preRun, or a trap in main() before sokol starts, rejects
-        // the factory promise with no call to onAbort.
-        create({
-            rp6502: player,
-            instantiateWasm(imports, done) {
-                compile().then((module) => {
-                    player.module = module;
-                    return WebAssembly.instantiate(module, imports);
-                }).then((instance) => done(instance, player.module),
-                        (e) => player.fail?.('Emulator failed to start: ' + e.message));
-                return {};
-            },
-        }).catch((e) => player.fail?.('Emulator crashed: ' + e.message));
-        let held = player, done = null;
-        return {
+        // The run in held ends, and gives back the title it set.
+        const stop = () => {
+            const was = held;
+            held = null;
+            if (active === was) {
+                active = null;
+                if (title !== null)
+                    document.title = title;
+            }
+            return was.destroy();
+        };
+        held = start();
+        const gone = () => Promise.reject(new Error(ended ? 'rp6502: the player was destroyed'
+                                                          : 'The game is starting again.'));
+        const handle = {
             element: root,
             destroy() {
-                if (!done) {
+                if (!ended) {
                     roots.delete(root);
-                    if (active === held) {
-                        active = null;
-                        if (title !== null)
-                            document.title = title;
-                    }
-                    done = held.destroy();
-                    // The returned object holds no reference to the instance
-                    // after destroy(), so the instance can be freed.
-                    held = null;
+                    // The returned object holds no reference to the
+                    // instance after destroy(), so the instance can be
+                    // freed.
+                    ended = held ? stop() : restarting;
                 }
-                return done;
+                return ended;
+            },
+            // SAVE:'s volume, the ROM's .sav, saved as a file in the browser.
+            downloadSave() {
+                return held ? held.download() : gone();
+            },
+            // A .sav in place of the saves this player keeps, and the player
+            // starts again on it.
+            uploadSave(file) {
+                if (!held)
+                    return gone();
+                const was = held;
+                return was.upload(file).then(() => {
+                    if (held !== was)
+                        return;
+                    const wasActive = active === was;
+                    restarting = stop().then(() => {
+                        restarting = null;
+                        if (ended)
+                            return;
+                        held = start();
+                        if (wasActive)
+                            held.activate();
+                    });
+                    return restarting;
+                });
             },
         };
+        return handle;
     };
 })();

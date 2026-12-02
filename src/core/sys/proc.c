@@ -15,16 +15,18 @@
 #include "core/com/com.h"
 #include "core/str/str.h"
 #include "osal/dir.h"
-#include "osal/fs.h"
 #include "osal/os.h"
 #include <stdlib.h>
 #include <string.h>
 
-static bool queued;
-
 /* The line that the last proc_boot printed, for a host that also shows it
  * somewhere other than the console. */
 static const char *boot_error = "";
+
+#if RP6502_HAS_EXEC
+/* An exec on its way: the request stopped the program, and proc_exec_task
+ * loads the next. A machine with no exec has none. */
+static bool queued;
 
 /* proc_exec_task loads what argv[0] names, so an exec on its way with no
  * argv[0] is refused. The ARG row loads before this one. */
@@ -39,8 +41,13 @@ static bool proc_queued_valid(sst_cursor_t *c)
     X(BOOL, queued)                                                       \
     X(VALIDATE, proc_queued_valid)                                        \
     X(SKIP, boot_error, "read right after the boot that sets it")
+#else
+#define PROC_SST(X)                                                       \
+    X(SKIP, boot_error, "read right after the boot that sets it")
+#endif
 SST_TABLE(proc, PROC_SST)
 
+#if RP6502_HAS_EXEC
 void proc_exec_init(void)
 {
     queued = false;
@@ -59,6 +66,7 @@ void proc_exec_request(void)
     queued = true;
     sys_stop();
 }
+#endif
 
 /* Measured in size_t, because arg_append computes with uint16_t and the host
  * does not limit these lengths. argv[0] is a path, so it is limited to
@@ -76,7 +84,8 @@ static bool argv_fits(const char *argv0, int argc, char *const *args)
     return size <= XSTACK_SIZE;
 }
 
-/* A ':name' is an installed ROM that rom_load resolves, not a path. */
+/* A ':name' is a ROM on the null drive, which fs_rom_open opens by that
+ * name, not a path. */
 static char *argv0_path(const char *rom)
 {
     return (rom[0] == ':') ? NULL : os_dir_realpath(rom);
@@ -100,20 +109,27 @@ static bool argv0_absolute(void)
     return ok;
 }
 
-bool proc_set_argv(const char *rom, int argc, char *const *args)
+/* argv as the program will have it, with argv0 already made absolute, or
+ * none when it does not fit. */
+static void set_argv(const char *argv0, int argc, char *const *args, bool fits)
 {
-    char *abs = argv0_path(rom);
-    const char *argv0 = abs ? abs : rom;
     arg_clear();
-    bool ok = argv_fits(argv0, argc, args);
-    if (ok)
+    if (fits)
     {
         arg_append(argv0);
         for (int i = 0; i < argc; i++)
             arg_append(args[i]);
     }
-    free(abs);
     proc_run();
+}
+
+bool proc_set_argv(const char *rom, int argc, char *const *args)
+{
+    char *abs = argv0_path(rom);
+    const char *argv0 = abs ? abs : rom;
+    bool ok = argv_fits(argv0, argc, args);
+    set_argv(argv0, argc, args, ok);
+    free(abs);
     return ok;
 }
 
@@ -138,6 +154,7 @@ void proc_start_by_name(void)
 {
     proc_cancel_launcher();
     sys_stop_now();
+#if RP6502_HAS_EXEC
     /* Cleared after that stop and not before, because the stop reaches
      * proc_stop, which reads proc_exec_inflight to decide whether the
      * launcher comes back. An exec it leaves queued ends with the chain. */
@@ -146,6 +163,7 @@ void proc_start_by_name(void)
         queued = false;
         proc_chain_end();
     }
+#endif
 }
 
 bool proc_boot(const char *rom, int argc, char *const *args, unsigned flags)
@@ -155,26 +173,50 @@ bool proc_boot(const char *rom, int argc, char *const *args, unsigned flags)
         proc_start_by_name();
     else
         sys_stop_now();
+#if RP6502_HAS_EXEC
     queued = false;
+#endif
     boot_error = "";
-    if (argc < 0 ? !argv0_absolute() : !proc_argv_fits(rom, argc, args))
-        return proc_boot_failed(S(STR_ERR_ROM_ARGV_OVERFLOW), argc);
+    /* argv[0] as the program will have it, absolute: an exec's is made so in
+     * argv, and a boot by name's here, each once. */
+    char *abs = NULL;
+    const char *argv0 = rom;
     if (argc < 0)
-        rom = arg_index(0);
+    {
+        if (!argv0_absolute())
+            return proc_boot_failed(S(STR_ERR_ROM_ARGV_OVERFLOW), argc);
+        rom = argv0 = arg_index(0);
+    }
+    else
+    {
+        abs = argv0_path(rom);
+        if (abs)
+            argv0 = abs;
+        if (!argv_fits(argv0, argc, args))
+        {
+            free(abs);
+            return proc_boot_failed(S(STR_ERR_ROM_ARGV_OVERFLOW), argc);
+        }
+    }
     if (flags & PROC_REFILL)
     {
         sram_init();
         xram_init();
     }
-    if (!rom_load(rom))
-        return proc_boot_failed(rom_load_error(), argc);
-    if (argc >= 0)
-        proc_set_argv(rom, argc, args);
-    fs_save_start();
+    /* What the program has from its start, SAVE: among it, is the LAUNCH
+     * walk's, so one that cannot be had stops the start as a ROM that
+     * cannot load does. */
+    const char *why = rom_load(rom) ? sys_launch(argv0) : rom_load_error();
+    if (!why && argc >= 0)
+        set_argv(argv0, argc, args, true);
+    free(abs);
+    if (why)
+        return proc_boot_failed(why, argc);
     sys_run();
     return true;
 }
 
+#if RP6502_HAS_EXEC
 void proc_exec_start(void)
 {
     proc_exec_request();
@@ -192,6 +234,7 @@ void proc_exec_break(void)
     queued = false;
     proc_chain_end();
 }
+#endif
 
 void proc_shutdown(void)
 {
@@ -199,16 +242,21 @@ void proc_shutdown(void)
     sys_commit();
 }
 
-bool proc_exec_inflight(void)
-{
-    return queued;
-}
-
 /* The session's end waits for the program's output to go out at the
  * console line's pace, and the program has exited once that is done. */
 bool proc_exited(void)
 {
-    return !sys_running() && !proc_exec_inflight() && !com_ending();
+#if RP6502_HAS_EXEC
+    if (queued)
+        return false;
+#endif
+    return !sys_running() && !com_ending();
+}
+
+#if RP6502_HAS_EXEC
+bool proc_exec_inflight(void)
+{
+    return queued;
 }
 
 void proc_exec_task(void)
@@ -220,3 +268,4 @@ void proc_exec_task(void)
      * does not do that while an exec is in flight. */
     proc_boot(arg_index(0), -1, NULL, 0);
 }
+#endif

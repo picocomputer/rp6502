@@ -11,9 +11,9 @@ src/core is the bulk of what makes a Picocomputer.
 We do not use the TinyUSB in the Pi Pico SDK.
 We have overrides for many of our submodules. See: vendor/*_rp6502
 
-We do not waste memory defending against bad code. Every byte is precious but
-it's always better to fix bad code even if it's a few more bytes than a hack.
-Prefer improving the architecture over a wrapper or other hack.
+When code is wrong, fix it properly rather than defending against it or
+working around it. Prefer improving the architecture over a wrapper or other
+hack.
 
 Do not commit or push unless specifically asked to. Do not look for answers
 in git history unless asked to.

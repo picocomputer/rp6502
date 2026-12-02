@@ -100,7 +100,7 @@ CASES = [
     (["let base = # NOPE"], "let wants name = expr"),
     # other.sym also has LATER, so after the load LATER is both a script
     # variable and a symbol.
-    (["let LATER = 1", "sys stop", 'load ":other.rp6502"',
+    (["let LATER = 1", "sys stop", 'load "../symbols/other.rp6502"',
       "poke xram:LATER $00"], "ambiguous name 'LATER'"),
     # A path is only for the text of a lookup. Outside one, / divides.
     (["poke xram:$1000 src/game.c/events"],
@@ -109,7 +109,7 @@ CASES = [
     (["poke xram:$1000 (1 + sizeof( ))"], "bad expression '1 + sizeof( )'"),
 ] + [([f"poke xram:$1000 {shown(form, text)}"], message)
      for form, text, message in LOOKUPS] + [
-    (["sys stop", 'load ":old.rp6502"', f"poke xram:$1000 {shown(form, text)}"],
+    (["sys stop", 'load "../symbols/old.rp6502"', f"poke xram:$1000 {shown(form, text)}"],
      message) for form, text, message in OLD_LOOKUPS]
 
 

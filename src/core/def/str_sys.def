@@ -153,13 +153,10 @@ X(STR_7_COLON, "7:")
 X(STR_8_COLON, "8:")
 X(STR_9_COLON, "9:")
 XR(STR_ROM_COLON, "ROM:")
-XR(STR_SAVE_COLON, "SAVE:")
 XR(STR_CON_COLON, "CON:")
 XR(STR_TTY_COLON, "TTY:")
 XR(STR_NFC_COLON, "NFC:")
 XR(STR_PCM_COLON, "PCM:")
-X(STR_SAVE_DEVICES, "CONPRNAUXNUL")
-X(STR_SAVE_PORTS, "COMLPT")
 
 // Settings interface
 X(STR_SET_PHI2_RESPONSE, "PHI2: \a%ld (kHz)\n")
@@ -204,19 +201,3 @@ XR(STR_UF2_FLASH_FAILED, "?Flashing UF2 failed, recover via BOOTSEL\n")
 X(STR_DISK_PROG_FORMAT, "\rFormat %d%%")
 X(STR_DISK_PROG_ERASE, "\rErase %d%%")
 X(STR_DISK_PROG_VERIFY, "\rVerify %d%%")
-
-// The only bit of help we don't localize.
-X(STR_HELP_ABOUT,
-  "Picocomputer 6502 - \aCopyright (c) 2026 Rumbledethumps.\n"
-  "     Pi Pico SDKs - \aCopyright (c) 2020 Raspberry Pi (Trading) Ltd.\n"
-  "      Tiny printf - \aCopyright (c) 2014-2019 Marco Paland, PALANDesign.\n"
-  "          TinyUSB - \aCopyright (c) 2018 hathach (tinyusb.org)\n"
-  "            FatFs - \aCopyright (c) 20xx ChaN.\n"
-  "         littlefs - \aCopyright (c) 2022 The littlefs authors.\n"
-  "                    \aCopyright (c) 2017 Arm Limited.\n")
-
-// W-only continuation of STR_HELP_ABOUT.
-X(STR_HELP_ABOUT_W,
-  "   CYW43xx driver - \aCopyright (c) 2019-2022 George Robotics Pty Ltd.\n"
-  "          BTstack - \aCopyright (c) 2009 BlueKitchen GmbH\n"
-  "             lwIP - \aCopyright (c) 2001-2002 Swedish Institute of Computer Science.\n")

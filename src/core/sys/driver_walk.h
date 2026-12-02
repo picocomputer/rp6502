@@ -28,6 +28,9 @@
 #ifndef TASK_ALWAYS
 #define TASK_ALWAYS(f)
 #endif
+#ifndef LAUNCH
+#define LAUNCH(f)
+#endif
 #ifndef RUN
 #define RUN(f)
 #endif
@@ -73,4 +76,7 @@
 #endif
 #ifndef STD_SST
 #define STD_SST(...)
+#endif
+#ifndef DRIVE
+#define DRIVE(ops)
 #endif

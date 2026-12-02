@@ -1,0 +1,14 @@
+# A sys stop leaves the machine with no exit code of its own, and a state load
+# of a running program takes that back: the loaded program runs, and its exit
+# is one that wait exit sees.
+
+run 10
+state save "running.sst"
+sys stop
+state load "running.sst"
+run 1
+type "bb"
+eof
+wait "bb\neof\n"
+wait exit
+expect exit EXIT_CODE

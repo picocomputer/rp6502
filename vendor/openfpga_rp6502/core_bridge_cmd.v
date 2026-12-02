@@ -5,14 +5,13 @@
 // rp6502: Analogue's template, vendor/openfpga's core_bridge_cmd.v from
 // https://github.com/open-fpga/core-template, with the changes marked
 // rp6502. The commands are Analogue's,
-// https://www.analogue.co/developer/docs/openfpga/host-target-commands,
-// where Debug Event Log (0x0152) is documented but the template does not
-// have it. The deadlines are ours: nothing documents what the host does
-// with a command it does not answer.
+// https://www.analogue.co/developer/docs/openfpga/host-target-commands.
+// The deadline is ours: nothing documents what the host does with a
+// command it does not answer.
 //
-// rp6502: when a data slot command or target command 0x0152 is dispatched,
-// all of target_0 is written in TARG_ST_IDLE, with 0x0000 in the upper
-// half, and "cm" (0x636D) is written there one cycle later. Since the host
+// rp6502: when a data slot command is dispatched, all of target_0 is
+// written in TARG_ST_IDLE, with 0x0000 in the upper half, and "cm"
+// (0x636D) is written there one cycle later. Since the host
 // reads target_0 at any cycle, a write of the lower half alone would leave
 // the previous command's upper half, normally "ok" (0x6F6B), beside the new
 // command code for that cycle, which marks the new command as finished.
@@ -105,15 +104,6 @@ input   wire    [31:0]  target_dataslot_slotoffset,
 input   wire    [31:0]  target_dataslot_bridgeaddr,
 input   wire    [31:0]  target_dataslot_length,
 
-// rp6502: target_debug_done rises when a 0x0152 command finishes or times
-// out, and it stays high until it is cleared in TARG_ST_DEBUGEVENT for the
-// next 0x0152 command, as target_dataslot_done does for the data slot
-// commands, so a producer that paces itself against it waits for the fall
-// before it waits for the rise.
-input   wire            target_debug_event,
-input   wire    [31:0]  target_debug_id,
-output  reg             target_debug_done,
-
 input   wire    [31:0]  target_buffer_param_struct, // bus address of the memory region APF will fetch additional parameter struct from
 input   wire    [31:0]  target_buffer_resp_struct,  // bus address of the memory region APF will write its response struct to
                                                     // this should be mapped by the developer, the buffer is not implemented in this file
@@ -201,8 +191,6 @@ localparam  [3:0]   ST_DONE_ERR     = 'd15;
 localparam  [3:0]   TARG_ST_IDLE        = 'd0;
 localparam  [3:0]   TARG_ST_READYTORUN  = 'd1;
 localparam  [3:0]   TARG_ST_DATASLOTOP  = 'd2;
-localparam  [3:0]   TARG_ST_DEBUGEVENT   = 'd3;
-localparam  [3:0]   TARG_ST_WAITRESULT_DBG  = 'd13;
 localparam  [3:0]   TARG_ST_WAITRESULT_RTR  = 'd14;
 localparam  [3:0]   TARG_ST_WAITRESULT_DSO  = 'd15;
     reg     [3:0]   tstate;
@@ -212,11 +200,6 @@ localparam  [3:0]   TARG_ST_WAITRESULT_DSO  = 'd15;
     reg             target_dataslot_write_1, target_dataslot_write_queue;
     reg             target_dataslot_getfile_1, target_dataslot_getfile_queue;
     reg             target_dataslot_openfile_1, target_dataslot_openfile_queue;
-    reg             target_debug_event_1, target_debug_event_queue;
-    // A 0x0152 command that the host does not finish times out, because
-    // this state machine also dispatches the data slot commands, and they
-    // wait in their queues until it returns to TARG_ST_IDLE.
-    reg     [23:0]  target_debug_timeout;
     // A data slot command that the host does not finish times out after
     // 2^26 clocks, about 0.9 s at 74.25 MHz, with result 7.
     // 2^26 clocks is half of the 2^27-clock deadline in pocket_file, and
@@ -246,9 +229,6 @@ initial begin
     target_dataslot_write_queue <= 0;
     target_dataslot_getfile_queue <= 0;
     target_dataslot_openfile_queue <= 0;
-    target_debug_event_queue <= 0;
-    target_debug_done <= 0;
-    target_debug_timeout <= 0;
     target_dso_timeout <= 0;
     target_dataslot_ack <= 0;
     target_dataslot_done <= 0;
@@ -264,7 +244,6 @@ always @(posedge clk) begin
     target_dataslot_write_1 <= target_dataslot_write;
     target_dataslot_getfile_1 <= target_dataslot_getfile;
     target_dataslot_openfile_1 <= target_dataslot_openfile;
-    target_debug_event_1 <= target_debug_event;
     
     if(status_setup_done & ~status_setup_done_1) begin
         status_setup_done_queue <= 1;
@@ -280,9 +259,6 @@ always @(posedge clk) begin
     end
     if(target_dataslot_openfile & ~target_dataslot_openfile_1) begin
         target_dataslot_openfile_queue <= 1;
-    end
-    if(target_debug_event & ~target_debug_event_1) begin
-        target_debug_event_queue <= 1;
     end
     
     
@@ -572,30 +548,7 @@ always @(posedge clk) begin
             target_24 <= target_buffer_param_struct; // pointer to the bram that will hold the parameter struct
                                                     // which must contain the desired filename and flag/size before command execution
             tstate <= TARG_ST_DATASLOTOP;
-            
-        end else if(target_debug_event_queue) begin
-            target_debug_event_queue <= 0;
-            target_0 <= {16'h0000, 16'h0152};
-            
-            target_20 <= target_debug_id;
-            
-            tstate <= TARG_ST_DEBUGEVENT;
         end 
-    end
-    TARG_ST_DEBUGEVENT: begin
-        target_0[31:16] <= 16'h636D;
-        
-        target_debug_done <= 0;
-        target_debug_timeout <= 0;
-        tstate <= TARG_ST_WAITRESULT_DBG;
-    end
-    TARG_ST_WAITRESULT_DBG: begin
-        target_debug_timeout <= target_debug_timeout + 1'b1;
-        if(target_0[31:16] == 16'h6F6B || &target_debug_timeout) begin
-            // The timeout is 2^24 clocks, about 226 ms at 74.25 MHz.
-            target_debug_done <= 1;
-            tstate <= TARG_ST_IDLE;
-        end
     end
     TARG_ST_READYTORUN: begin
         target_0 <= 32'h636D_0140;
@@ -603,7 +556,7 @@ always @(posedge clk) begin
     end
     TARG_ST_DATASLOTOP: begin
         target_0[31:16] <= 16'h636D;
-
+        
         target_dataslot_done <= 0;
         target_dataslot_err <= 0;
         target_dso_timeout <= 0;

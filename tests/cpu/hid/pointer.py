@@ -295,10 +295,10 @@ TABLET_SCRIPT = r"""
 # tablet.rp6502 maps the tablet block at TABLET. Each contact is flags, y_lo,
 # x_lo, yx_hi.
 let contact = TABLET + 4
-# Until something moves it, the pointer is at the middle of the boot canvas,
-# 320,240 of 640x480.
+# Until something moves it, the pointer is across the middle of the boot
+# canvas and three quarters of the way down, 320,360 of 640x480.
 run 10
-peek xram:contact $00 $F0 $40 $01
+peek xram:contact $00 $68 $40 $11
 
 # Bit 0 of status is the program's. Mapping sets it to share the tablet,
 # and the tablet never writes it after.

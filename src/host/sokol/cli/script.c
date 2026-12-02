@@ -11,7 +11,7 @@
 #include "host/sokol/cli/state.h"
 #include "core/api/api.h"
 #include "core/com/console.h"
-#include "core/rom/rom.h"
+#include "core/rom/nodrive.h"
 #include "core/str/oem.h"
 #include "core/sys/sys.h"
 #include "host/host.h"
@@ -86,7 +86,8 @@ static uint32_t script_rng_seed;
 static bool script_rng_set;
 
 /* A machine that sys stop or sys break stopped has no exit code of its own,
- * so EXIT and the exit checks wait for the next load or sys run. */
+ * so EXIT and the exit checks wait for the next load, sys run, or state
+ * load of a running machine. */
 static bool script_halted;
 
 /* Where an address points. Without a prefix, or with ram:, it is the 6502's
@@ -1955,42 +1956,15 @@ static bool script_command(const char *line)
         if (saving ? !state_save_file(path, &why) : !state_load_file(path, &why))
             return script_error("cannot %s '%s': %s", saving ? "save" : "load",
                                 path, why);
+        /* A loaded machine that runs has a program that will make an exit
+         * of its own, whatever stopped the machine before. */
+        if (!saving && sys_running())
+            script_halted = false;
         return true;
     }
 
-    /* The script is UTF-8. An installed ROM's path stays a host path in
-     * UTF-8, while a name or a path that the machine resolves is converted to
-     * OEM, which only ever shortens it. */
-    if (!strcasecmp(cmd, "install"))
-    {
-        char path[SCRIPT_LINE_MAX];
-        if (!script_string(&p, path, sizeof path) || !path[0])
-            return script_error("install wants a quoted path");
-        char *as = script_more(&p) ? script_word(&p) : NULL;
-        if (!script_end(p))
-            return false;
-        if (as && *as == ':')
-            as++;
-        if (as)
-            oem_from_utf8(as, as, strlen(as) + 1);
-        if (!(as ? rom_alias_insert_as(path, as) : rom_alias_insert(path)))
-            return script_error("cannot install '%s'", path);
-        return true;
-    }
-
-    if (!strcasecmp(cmd, "remove"))
-    {
-        char *name = script_word(&p);
-        if (!name || !*name)
-            return script_error("remove wants an installed name");
-        if (!script_end(p))
-            return false;
-        oem_from_utf8(name, name, strlen(name) + 1);
-        if (!rom_alias_remove(name))
-            return script_error("nothing installed as '%s'", name);
-        return true;
-    }
-
+    /* The script is UTF-8, and the path, a drive path, is converted to OEM,
+     * which only ever shortens it. */
     if (!strcasecmp(cmd, "load"))
     {
         char path[SCRIPT_LINE_MAX], oem[SCRIPT_LINE_MAX];
@@ -2003,6 +1977,9 @@ static bool script_command(const char *line)
          * so a load happens only between programs. */
         if (sys_active())
             return script_error("load wants a stopped machine");
+        /* The program runs from a drive, so nothing names the ROM on no
+         * drive from before, and its savestates name none. */
+        nodrive_clear();
         if (!proc_boot(oem, 0, NULL, 0))
         {
             const char *why = proc_boot_error();
@@ -2010,23 +1987,17 @@ static bool script_command(const char *line)
         }
         script_halted = false;
         sys_commit();
-        /* The symbols now come from the new program's .sym. An installed
-         * :NAME has its .sym beside the file that was installed. */
+        /* The symbols now come from the new program's .sym. The machine
+         * takes either slash, so the .sym lookup does too. */
         char host[SCRIPT_LINE_MAX];
-        const char *rom = rom_alias_resolve(oem);
-        if (!rom)
-        {
-            /* The machine takes either slash, so the .sym lookup does too. */
-            snprintf(host, sizeof host, "%s", strncasecmp(path, "FS:", 3) ? path : path + 3);
+        snprintf(host, sizeof host, "%s", strncasecmp(path, "FS:", 3) ? path : path + 3);
 #ifndef _WIN32
-            for (char *s = host; *s; s++)
-                if (*s == '\\')
-                    *s = '/';
+        for (char *s = host; *s; s++)
+            if (*s == '\\')
+                *s = '/';
 #endif
-            rom = host;
-        }
         char why[SCRIPT_LINE_MAX];
-        if (!script_symbols(rom, why, sizeof why))
+        if (!script_symbols(host, why, sizeof why))
             return script_error("%s", why);
         return true;
     }
@@ -2234,8 +2205,6 @@ void script_usage(FILE *out)
             "  shot \"file.png\"           write the canvas\n"
             "  wav \"file.wav\" [frames]   record that many frames of sound (default 1)\n"
             "  state save \"file\" / state load \"file\"   the machine, written down\n"
-            "  install \"path\" [NAME]     put a file on the null drive as :NAME\n"
-            "  remove <NAME>             take it back off\n"
             "  load \"path\"               boot a program on a stopped machine\n"
             "  sys run|stop|break        start, stop, or interrupt the machine\n"
             "  reply [on|off]            answer every command on stdout, for a\n"

@@ -22,10 +22,8 @@
  */
 
 #include "osal/fs.h"
-#include "core/rom/rom.h"
+#include "core/rom/nodrive.h"
 #include "core/str/oem.h"
-#include "core/str/str.h"
-#include "host/host.h"
 #include "osal/os.h"
 #include "osal/dir.h"
 #include "osal/windows/dir.h"
@@ -62,13 +60,9 @@ static struct win_file
     /* What a savestate needs to open this file again in a later session. The
      * path is made absolute so a later chdir cannot change it.
      * GetFullPathNameW works on the text alone and never reads the
-     * filesystem, so it resolves a name that does not exist yet. A save
-     * records SAVE:name instead, which opens again in the SAVE: folder of
-     * that later session. */
+     * filesystem, so it resolves a name that does not exist yet. */
     char path[API_PATH_MAX + 1];
 } win_files[WIN_MAX_FILES + 1];
-
-static wchar_t *win_save_dir;
 
 static struct win_file *win_fil(int fd)
 {
@@ -96,20 +90,15 @@ static bool g_immediate;
 #define FS_XFER_SST(X)
 #endif
 
-/* win_save_dir is set at each program start. A savestate's SAVE: files reopen
- * by name in the loading machine's folder, so it is not carried. */
 #define OSAL_FS_SST(X)                                                    \
     X(SKIP, win_files, "the STD row carries each through fs_std_ident")   \
-    X(SKIP, win_save_dir)                                                 \
     FS_XFER_SST(X)
 SST_TABLE(osal_fs, OSAL_FS_SST)
 
+/* A drive letter. */
 bool fs_std_handles(const char *path)
 {
-    (void)path;
-    /* FS_DRIVER comes last in every RP6502_STD_DRIVERS, so this catch-all
-     * sees only what the drivers before it declined. */
-    return true;
+    return win_has_drive(path);
 }
 
 /* A directory fails here as ERROR_ACCESS_DENIED, because opening one needs
@@ -183,18 +172,13 @@ static int win_adopt(HANDLE h, uint8_t flags, const char *keep, api_errno *err)
 
 int fs_std_open(const char *path, uint8_t flags, api_errno *err)
 {
-    /* An installed file opens for reading only, and a savestate records it by
-     * its ":name". */
-    const char *host = flags == FS_RD ? rom_alias_resolve(path) : NULL;
-    wchar_t *w = host ? win_utf8_to_wide(host, err) : path_to_wide(path, err);
+    wchar_t *w = path_to_wide(path, err);
     if (!w)
         return -1;
     HANDLE h = win_create(w, flags, err);
     free(w);
     if (h == INVALID_HANDLE_VALUE)
         return -1;
-    if (host)
-        return win_adopt(h, flags, path, err);
     /* A relative name would open again against whatever folder is current
      * at the load, so no name is recorded for a file with no absolute name,
      * and an ident of it fails rather than recording another file's name. */
@@ -202,53 +186,6 @@ int fs_std_open(const char *path, uint8_t flags, api_errno *err)
     int fd = win_adopt(h, flags, abs ? abs : "", err);
     free(abs);
     return fd;
-}
-
-void fs_save_start(void)
-{
-    api_errno ignored;
-    const char *dir = host_save_dir();
-    wchar_t *w = win_utf8_to_wide(dir ? dir : ".", &ignored);
-    free(win_save_dir);
-    win_save_dir = w ? win_full_path(w, &ignored) : NULL;
-    free(w);
-}
-
-void fs_save_free(void)
-{
-    free(win_save_dir), win_save_dir = NULL;
-}
-
-int fs_save_open(const char *name, uint8_t flags, api_errno *err)
-{
-    if (!win_save_dir)
-    {
-        *err = API_ENODEV;
-        return -1;
-    }
-    size_t dn = wcslen(win_save_dir), nn = strlen(name);
-    wchar_t *w = malloc((dn + 1 + nn + 1) * sizeof *w);
-    if (!w)
-    {
-        *err = API_ENOMEM;
-        return -1;
-    }
-    wcscpy(w, win_save_dir);
-    if (w[dn - 1] != L'\\' && w[dn - 1] != L'/')
-        w[dn++] = L'\\';
-    /* save_std_open passes only ASCII, so each byte becomes one UTF-16 unit. */
-    for (size_t i = 0; i <= nn; i++)
-        w[dn + i] = (wchar_t)name[i];
-    if (flags & FS_CREAT)
-        win_make_parents(w);
-    HANDLE h = win_create(w, flags, err);
-    free(w);
-    if (h == INVALID_HANDLE_VALUE)
-        return -1;
-    char keep[STR_SAVE_COLON_LEN + SAVE_NAME_MAX + 1];
-    memcpy(keep, STR_SAVE_COLON, STR_SAVE_COLON_LEN);
-    strcpy(keep + STR_SAVE_COLON_LEN, name);
-    return win_adopt(h, flags, keep, err);
 }
 
 bool fs_std_ident(int desc, sst_cursor_t *c)
@@ -271,8 +208,7 @@ int fs_std_reopen(sst_cursor_t *c, uint8_t mode, api_errno *err)
         *err = API_EINVAL;
         return -1;
     }
-    int fd = save_std_handles(path) ? save_std_open(path, mode, err)
-                                    : fs_std_open(path, mode, err);
+    int fd = fs_std_open(path, mode, err);
     if (fd < 0)
         return -1;
     win_files[fd].pos = pos;
@@ -297,9 +233,11 @@ int fs_rom_open(const char *path, uint8_t flags, api_errno *err)
 {
     if (flags != FS_RD)
     {
-        *err = (flags == (FS_WR | FS_CREAT | FS_EXCL)) ? API_EACCES : API_EINVAL;
+        *err = API_EINVAL;
         return -1;
     }
+    if (path[0] == ':')
+        return nodrive_open(path, err);
     return win_rom_open(path_to_wide(path, err), err);
 }
 
@@ -308,7 +246,7 @@ int fs_rom_open_host(const char *host, api_errno *err)
     return win_rom_open(win_utf8_to_wide(host, err), err);
 }
 
-/* No symlink is followed, so an install keeps the path it was given, made
+/* No symlink is followed, so a file keeps the name it was given, made
  * absolute. */
 char *fs_host_realpath(const char *host)
 {
@@ -323,11 +261,31 @@ char *fs_host_realpath(const char *host)
     return out;
 }
 
-bool fs_rom_remove(const char *name, api_errno *err)
+/* GetFullPathNameW puts a relative path in the working directory, which the
+ * drive's chdir moves. A ":name" is the host's file of the ROM on no
+ * drive. */
+bool fs_host_path(const char *path, char *buf, size_t size)
 {
-    (void)name;
-    *err = API_EACCES;
-    return false;
+    char *out = NULL;
+    if (path[0] == ':')
+    {
+        const char *host = nodrive_file(path);
+        out = host ? strdup(host) : NULL;
+    }
+    else
+    {
+        api_errno ignored;
+        wchar_t *w = path_to_wide(path, &ignored);
+        wchar_t *full = w ? win_full_path(w, &ignored) : NULL;
+        free(w);
+        out = full ? win_wide_to_utf8(full) : NULL;
+        free(full);
+    }
+    size_t len = out ? strlen(out) : size;
+    if (len < size)
+        memcpy(buf, out, len + 1);
+    free(out);
+    return len < size;
 }
 
 void fs_std_immediate(bool on)

@@ -165,7 +165,10 @@ UTEST(state, a_shared_blob_is_the_same_shape)
     fe.savestate_context = RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
     ASSERT_TRUE(fe.serialize(other, n));
     ASSERT_EQ(fe.serialize_size(), n);
-    ASSERT_NE(memcmp(blob, other, n), 0); /* the path slots are empty under SST_SHARED */
+    /* SST_SHARED leaves out the paths of the host's own drive, and a game
+     * player gives its program none: SAVE: is the only drive, and its
+     * working directory is carried either way. */
+    ASSERT_EQ(memcmp(blob, other, n), 0);
     ASSERT_TRUE(fe.unserialize(other, n));
     fe.savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
     fe.unload_game();

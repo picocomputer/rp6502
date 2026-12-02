@@ -10,6 +10,9 @@ if(ipo_ok AND CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 include(${RP6502_SRC}/core/gen.cmake)
+# SAVE:, a FatFs volume in the running program's .sav, whose template is
+# generated with the rest.
+include(${RP6502_SRC}/osal/fat/fat.cmake)
 rp6502_gen_c()
 
 add_library(emu_core STATIC
@@ -38,8 +41,9 @@ add_library(emu_core STATIC
     ${RP6502_SRC}/core/hid/hostkey.c
     ${RP6502_SRC}/core/hid/paste_host.c
     ${RP6502_SRC}/core/hid/typed.c
-    ${RP6502_SRC}/core/rom/alias.c
+    ${RP6502_SRC}/core/rom/nodrive.c
     ${RP6502_SRC}/core/rom/rom.c
+    ${RP6502_SRC}/core/rom/deposit.c
     ${RP6502_SRC}/core/rom/asset.c
     ${RP6502_SRC}/core/rom/pump.c
     ${RP6502_SRC}/core/sys/buf1k.c
@@ -74,7 +78,6 @@ add_library(emu_core STATIC
     ${RP6502_SRC}/core/api/attr.c
     ${RP6502_SRC}/core/api/dir.c
     ${RP6502_SRC}/core/api/ops.c
-    ${RP6502_SRC}/core/api/save.c
     ${RP6502_SRC}/core/str/path.c
     ${RP6502_SRC}/core/str/oem.c
     ${RP6502_SRC}/core/str/unicode.c
@@ -118,15 +121,16 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_dependencies(emu_core rp6502_gen_c)
+include(${RP6502_SRC}/core/dcon.cmake)
+rp6502_console_debug_library(emu_core)
+rp6502_osal_fat_save(emu_core)
 target_include_directories(emu_core PUBLIC
     ${RP6502_GEN}
     ${RP6502_SRC}
     ${RP6502_VENDOR}
 )
 target_compile_definitions(emu_core PUBLIC
-    ROM_ALIAS_MAX=16 # --install is documented as repeatable to sixteen.
     _GNU_SOURCE
-    RP6502_EXFAT=0
     RP6502_LOCALE=EN
     PICO_PROGRAM_NAME="RP6502-EMU")
 include(${RP6502_SRC}/core/log.cmake)
