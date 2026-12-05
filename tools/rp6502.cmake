@@ -2,20 +2,14 @@
 rp6502
 ------
 
-The CMake tools of a Picocomputer 6502 project. ``CMakeLists.txt``
-includes this file before ``project()``:
+Documentation: https://picocomputer.github.io/sdk.html
 
-.. code-block:: cmake
+Update
+^^^^^^
 
-  include(${CMAKE_CURRENT_LIST_DIR}/tools/rp6502.cmake)
-  project(hello C ASM)
-
-The include loads the compiler for the variable that the configure preset
-sets: cc65 for ``CC65_TARGET_SYSTEM``, llvm-mos for ``LLVM_MOS_PLATFORM``,
-or none for ``RP6502_BASIC``, a project of BASIC programs only. The include
-also adds BASIC as a language for ``project()``, enables testing, and sets
-``RP6502_TOOLS_DIR`` to the ``tools/`` folder. With testing enabled, no
-target can have the name ``test``.
+``cmake -P tools/rp6502.cmake`` updates the scripts in ``tools/``, the
+emulator, the web player and BASIC that ``tools/`` has, and the VS Code
+files. Commit the scripts; Git ignores the rest.
 
 Commands
 ^^^^^^^^
@@ -30,64 +24,31 @@ Commands
 
 Functions named ``_rp6502_*`` are internal.
 
-Tool Versions
-^^^^^^^^^^^^^
+Include
+^^^^^^^
 
-The native emulator, the web player and BASIC come from the releases of
-``picocomputer/rp6502`` and ``picocomputer/msbasic``. Configure fetches each
-of them once into ``tools/`` under the file name of its release, such as
-``tools/rp6502-0.40-web.zip``, and unpacks it into ``build/tools/``. Three
-settings select the versions:
-
-``RP6502_EMU_VERSION``
-  The native emulator of each executable target, BASIC target and test.
-
-``RP6502_WEB_VERSION``
-  The web player of each :command:`rp6502_web` target.
-
-``RP6502_BASIC_VERSION``
-  The BASIC of each :command:`rp6502_basic` target.
-
-A version starts with a digit, such as ``0.40``. The tag of its release is
-``v0.40``. Without a version, a target or a test gets the newest release in
-``tools/``, and configure fetches the latest release when ``tools/`` has
-none.
-
-The value of a setting comes from the cache, which ``-D`` and presets set.
-Without a cache value, it comes from the property of the target or the
-test. Without a property, it comes from the variable in the folder of the
-target, or in the folder that calls :command:`rp6502_test`. A variable
-applies to that folder and to the folders that it adds after it is set, as
-any CMake variable does.
+``CMakeLists.txt`` includes this file before ``project()``:
 
 .. code-block:: cmake
 
-  set(RP6502_EMU_VERSION 0.40)
-  set_target_properties(paint PROPERTIES RP6502_EMU_VERSION 0.39)
-  set_tests_properties(picker PROPERTIES RP6502_EMU_VERSION 0.39)
+  cmake_minimum_required(VERSION 3.28)
+  include(${CMAKE_CURRENT_LIST_DIR}/tools/rp6502.cmake)
+  project(hello C ASM)
 
-``RP6502_EMU``, ``RP6502_WEB`` and ``RP6502_BASIC`` are settings of the
-same kind. Each is the path of a file that replaces the emulator, the web
-player or BASIC of a release: an emulator executable, the zip of a web
-player, or a ``basic.rp6502``. A file found at any level comes before any
-version. A relative path is a path from the top source folder.
-``RP6502_BASIC`` is also the switch of a BASIC project, so a CMake true
-value, such as ``ON``, is not a file path.
+The configure preset picks the compiler: cc65 for ``CC65_TARGET_SYSTEM``,
+llvm-mos for ``LLVM_MOS_PLATFORM``, or none for ``RP6502_BASIC``, a
+project of BASIC programs only. BASIC is a language for ``project()`` in
+every project. Testing is on, so no target can be named ``test``.
 
-Each target folder and each test folder has ``rp6502-emu``
-(``rp6502-emu.exe`` on Windows), a link to the emulator of the target or
-the test.
+Tool Versions
+^^^^^^^^^^^^^
 
-Update
-^^^^^^
-
-``cmake -P tools/rp6502.cmake`` replaces each file that ``tools/SHA256SUMS``
-of ``RP6502_TOOLS_REPO`` lists, after a check of the hash. It then fetches
-the latest release of each of the emulator for the host, the web player
-and BASIC that ``tools/`` has. It also updates ``.vscode/tasks.json``,
-``.vscode/launch.json``, ``.gitignore`` and the ``rp6502_map()`` calls of
-``CMakeLists.txt`` when those files exist. Commit the scripts. Git ignores
-the emulator, the web player and BASIC.
+``RP6502_EMU_VERSION``, ``RP6502_WEB_VERSION`` and ``RP6502_BASIC_VERSION``
+pick a release, such as ``0.45``; without one, the newest in ``tools/``,
+else the latest release.
+``RP6502_EMU``, ``RP6502_WEB`` and ``RP6502_BASIC`` name a file to use
+instead. Each comes from the cache, else the target or test property, else
+the folder variable.
 #]=======================================================================]
 
 # Ubuntu 24.04 has CMake 3.28. Do not require a later version.
@@ -103,23 +64,7 @@ get_filename_component(RP6502_PROJECT_DIR "${RP6502_TOOLS_DIR}" DIRECTORY)
 # The folder of cc65-config.cmake, for find_package(cc65).
 set(cc65_DIR "${RP6502_TOOLS_DIR}")
 
-#[=======================================================================[.rst:
-.. command:: rp6502_align
-
-  Checks that addresses are even.
-
-  .. code-block:: cmake
-
-    rp6502_align(<target> <regex>)
-
-  The value of each line in ``<target>.sym`` whose whole name matches
-  ``<regex>``, a Python regular expression, must be even and in the range
-  $0-$FFFF. For each line that fails, the build of ``<target>`` reports
-  an error at the ``#define`` of the symbol, or at its line in
-  ``<target>.sym`` when it is not a ``#define``. A negative
-  lookahead exempts names, as in ``"XRAM_(?!LOGO$).*"``. Each call adds
-  one ``<regex>``. Call this before :command:`rp6502_executable`.
-#]=======================================================================]
+# rp6502_align(<target> <regex>)
 function(rp6502_align target)
     if (NOT ARGC EQUAL 2)
         message(FATAL_ERROR "rp6502_align(<target> <regex>)")
@@ -133,8 +78,8 @@ function(rp6502_align target)
     set_property(TARGET ${target} APPEND PROPERTY RP6502_ALIGN "${ARGV1}")
 endfunction()
 
-# Migration: this stub converts rp6502_map() to rp6502_align() for older
-# projects, and ignores the header.
+# Migration stub: old rp6502_map() calls become rp6502_align(); the header
+# is ignored.
 function(rp6502_map target header regex)
     set(pattern "${regex}")
     if (ARGC EQUAL 4)
@@ -143,40 +88,15 @@ function(rp6502_map target header regex)
     # The escapes let the line in the warning paste into CMakeLists.txt.
     string(REPLACE "\\" "\\\\" shown "${pattern}")
     string(REPLACE "\"" "\\\"" shown "${shown}")
-    message(WARNING
+    message(DEPRECATION
         "rp6502_map(${target} ${header} ...): change it to rp6502_align(${target} \"${shown}\").")
     rp6502_align(${target} "${pattern}")
 endfunction()
 
-#[=======================================================================[.rst:
-.. command:: rp6502_asset
-
-  Adds ``<file>`` to the ROM of ``<target>``.
-
-  .. code-block:: cmake
-
-    rp6502_asset(<target> <address> <file>)
-    rp6502_asset(<target> RAM(<x>) <file>)
-    rp6502_asset(<target> XRAM(<x>) <file>)
-
-  A numeric ``<address>``, decimal or hex that starts with ``0x`` or ``$``,
-  loads ``<file>`` into RAM ($0-$FFFF) or XRAM ($10000-$1FFFF) when the ROM
-  loads. Any other ``<address>`` is a file name in the ROM, which a program
-  opens as ``ROM:<address>``. A relative ``<file>`` is a path from the
-  current source folder. For a generated file, such as the output of a
-  custom command, ``<file>`` is the full path, as in
-  ``${CMAKE_CURRENT_BINARY_DIR}/logo.bin``. For a file that the link writes,
-  use :command:`rp6502_byproduct`. Call this before
-  :command:`rp6502_executable` or :command:`rp6502_basic`.
-
-  ``RAM(<x>)`` and ``XRAM(<x>)`` load ``<file>`` into RAM or XRAM at
-  ``<x>``, which ``rp6502.py`` reads when the build packages the asset.
-  ``<x>`` is a number in the same forms, or a name or a path in
-  ``<target>.sym``, such as ``XRAM_LOGO`` or ``src/title.c/XRAM_LOGO``. A
-  CMake variable goes in as ``${<variable>}``. With :command:`rp6502_basic`,
-  ``<x>`` must be a number, because a BASIC ROM has no ``.sym`` file.
-#]=======================================================================]
+# rp6502_asset(<target> <address> | RAM(<x>) | XRAM(<x>) <file>)
+# With rp6502_basic(), <x> must be a number: a BASIC ROM has no .sym file.
 function(rp6502_asset target)
+    _rp6502_same_folder(${target} "rp6502_asset(${target})")
     get_target_property(executable_called ${target} RP6502_EXECUTABLE_CALLED)
     if (executable_called)
         message(FATAL_ERROR
@@ -198,7 +118,7 @@ function(rp6502_asset target)
         if (NOT opened STREQUAL "(" OR NOT closed STREQUAL ")")
             message(FATAL_ERROR "rp6502_asset(${target} ${addr}(<address>) <in_file>)")
         endif()
-        # rp6502.py reads <x> as a number, or as a name or a path in <target>.sym.
+        # <x> may name a symbol in <target>.sym.
         set(addr "${addr}(${token})")
         set(sym TRUE)
         list(GET args 4 in_file)
@@ -230,11 +150,11 @@ function(rp6502_asset target)
     set(create COMMAND ${CMAKE_COMMAND} -E make_directory "${out_dir}" ${create})
     add_custom_command(
         OUTPUT "${out_file}"
-        DEPENDS "${src_file}"
+        DEPENDS "${src_file}" "${RP6502_TOOLS_DIR}/rp6502.py"
         ${create}
         VERBATIM
     )
-    # The asset is never compiled as a source, whatever the file name.
+    # Never compile the asset, whatever its extension.
     set_source_files_properties("${out_file}" PROPERTIES HEADER_FILE_ONLY TRUE)
     get_target_property(roms ${target} RP6502_ASSET_ROMS)
     list(LENGTH roms index)
@@ -253,46 +173,17 @@ function(rp6502_asset target)
     set_property(TARGET ${target} APPEND PROPERTY RP6502_ASSET_NAMES "${addr}")
 endfunction()
 
-#[=======================================================================[.rst:
-.. command:: rp6502_executable
-
-  Packages the linker output of a target as an RP6502 ROM.
-
-  .. code-block:: cmake
-
-    rp6502_executable(<target> [DATA <addr>] [NMI <addr>]
-                      [RESET <addr>] [IRQ <addr>] [<rom>...])
-
-  The linker output goes into ``<target>/`` in the current build folder,
-  and building ``<target>`` also writes ``<target>.rp6502`` and
-  ``<target>.sym`` there. The folder also holds ``rp6502-emu``, the emulator
-  of the target. The ROM holds the linker output, the assets that
-  :command:`rp6502_asset` and :command:`rp6502_byproduct` add, and each
-  ``<rom>``, a path from the current source folder. The ``.sym`` file holds
-  each integer ``#define`` of the C sources, each linker symbol, and the
-  size of each variable of the C sources, with the count of each array.
-  Call :command:`rp6502_asset`, :command:`rp6502_byproduct`, and
-  :command:`rp6502_align` for the target before this command.
-
-  ``DATA <addr>``
-    Where the linker output loads. Without ``DATA``, the ROM leaves the
-    linker output out.
-
-  ``NMI <addr>``, ``RESET <addr>``, ``IRQ <addr>``
-    The vectors at $FFFA, $FFFC and $FFFE. ``RESET`` is required.
-
-  An ``<addr>`` of ``file`` reads a 16-bit address from the start of the
-  linker output, in the order of the keywords above. An ``<addr>`` of
-  ``default`` is 0x200 for cc65 and ``file`` for llvm-mos.
-#]=======================================================================]
+# rp6502_executable(<target> [DATA <addr>] [NMI <addr>] RESET <addr>
+#                   [IRQ <addr>] [<rom>...])
+# <addr> is a number, "file" or "default".
 function(rp6502_executable target)
+    _rp6502_same_folder(${target} "rp6502_executable(${target})")
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "DATA;RESET;IRQ;NMI" "")
     if (arg_KEYWORDS_MISSING_VALUES)
         message(FATAL_ERROR
             "rp6502_executable(${target} ...): ${arg_KEYWORDS_MISSING_VALUES} needs an address.")
     endif()
-    # An address of 0 is valid, so a keyword counts as given when it is
-    # defined, whatever its value.
+    # DEFINED, not truthy: an address of 0 is valid.
     foreach(key DATA RESET IRQ NMI)
         string(TOLOWER "${key}_addr" var)
         if (DEFINED arg_${key})
@@ -316,8 +207,8 @@ function(rp6502_executable target)
             list(APPEND all_extra_roms "${CMAKE_CURRENT_SOURCE_DIR}/${rom}")
         endif()
     endforeach()
-    # An asset made from a byproduct of the link, or in RAM() or XRAM(), is
-    # made after the link, because its address can be in the .sym file.
+    # Link byproducts and RAM()/XRAM() assets are made after the link,
+    # since they need the link output or the .sym file.
     get_target_property(asset_roms ${target} RP6502_ASSET_ROMS)
     get_target_property(byproducts ${target} RP6502_BYPRODUCTS)
     set(pre_link)
@@ -344,7 +235,6 @@ function(rp6502_executable target)
             math(EXPR index "${index} + 1")
         endforeach()
     endif()
-    # The merge command of rp6502.py
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     _rp6502_target_folder(${target} folder)
     set(rom_file "${folder}/${target}.rp6502")
@@ -373,14 +263,11 @@ function(rp6502_executable target)
         ${executable_inputs}
         -- ${all_extra_roms}
     )
-    # As sources, the assets are built before the link, and a change to one
-    # links the target again. The ROM is a post-build step, so any build of
-    # the target writes it.
+    # As sources, assets build before the link and relink on change.
     if (pre_link)
         target_sources(${target} PRIVATE ${pre_link})
     endif()
-    # The source file of an asset with a symbol address is a source of the
-    # target too, but is never compiled.
+    # Sources of .sym-address assets: dependencies only, never compiled.
     if (sym_sources)
         set_source_files_properties(${sym_sources} PROPERTIES HEADER_FILE_ONLY TRUE)
         target_sources(${target} PRIVATE ${sym_sources})
@@ -388,10 +275,10 @@ function(rp6502_executable target)
     if (post_link_roms)
         list(REMOVE_ITEM all_extra_roms ${post_link_roms})
     endif()
+    # rp6502.py too, so a tools update remakes the ROM.
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
-        ${all_extra_roms} ${sym_sources})
-    # The .sym file is written first, because rp6502.py reads some asset
-    # addresses from it.
+        ${all_extra_roms} ${sym_sources} "${RP6502_TOOLS_DIR}/rp6502.py")
+    # Write .sym first; rp6502.py reads some asset addresses from it.
     set(sym_file "${folder}/${target}.sym")
     if (CMAKE_C_COMPILER_ID STREQUAL "cc65")
         set(linked "$<TARGET_FILE:${target}>.dbg")
@@ -425,30 +312,8 @@ function(rp6502_executable target)
         RP6502_SYM "${sym_file}")
 endfunction()
 
-#[=======================================================================[.rst:
-.. command:: rp6502_basic
-
-  Packages BASIC programs as an RP6502 ROM.
-
-  .. code-block:: cmake
-
-    rp6502_basic(<target> [<autorun>])
-
-  Building the executable target ``<target>`` writes ``<target>.rp6502``
-  in ``<target>/`` in the current build folder. The ROM holds BASIC and the
-  assets of ``<target>``. The programs are assets that
-  :command:`rp6502_asset` adds before this call, as in
-  ``rp6502_asset(<target> game.bas src/game.bas)``. One program starts
-  another with ``RUN "ROM:<file>"``. The project lists BASIC as a
-  language, as in ``project(<name> BASIC)`` or
-  ``project(<name> C ASM BASIC)``, and a project with no compiler sets
-  ``RP6502_BASIC`` in the configure preset. ``RP6502_BASIC_VERSION`` and
-  ``RP6502_BASIC`` select BASIC, as `Tool Versions`_ tells.
-
-  ``<autorun>``
-    The asset that BASIC runs at start, through an added ``autorun.bas``
-    asset. Without an ``autorun.bas`` asset, BASIC starts at the prompt.
-#]=======================================================================]
+# rp6502_basic(<target> [<autorun>])
+# Call after the rp6502_asset() calls that add the programs.
 function(rp6502_basic target)
     set(caller "rp6502_basic(${target})")
     if (ARGC GREATER 2 OR NOT TARGET ${target})
@@ -484,56 +349,21 @@ function(rp6502_basic target)
     _rp6502_target_folder(${target} folder)
     set(rom "${folder}/${target}.rp6502")
     set_target_properties(${target} PROPERTIES LINKER_LANGUAGE BASIC SUFFIX "")
-    # The link writes the ROM, and Ninja requires a rule that declares it.
+    # The link writes the ROM; Ninja needs a rule that declares it.
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E true
         BYPRODUCTS "${rom}"
         VERBATIM)
-    # The end of configure adds BASIC, because its version can be set later.
+    # BASIC is added at the end of configure; its version can be set later.
     set_target_properties(${target} PROPERTIES
         RP6502_EXECUTABLE_CALLED TRUE
         RP6502_BASIC_TARGET TRUE
         RP6502_ROM "${rom}")
 endfunction()
 
-#[=======================================================================[.rst:
-.. command:: rp6502_web
-
-  Packages a ROM as a web page that runs the ROM in the emulator.
-
-  .. code-block:: cmake
-
-    rp6502_web(<target> [OUTPUT <name>.zip]
-               [PAGE <file> | <folder>] [CONFIG <text>])
-
-  ``<target>`` must already have a ROM from :command:`rp6502_executable`
-  or :command:`rp6502_basic`. Building ``<target>`` also writes
-  ``web/<name>.zip`` in the build folder, with the same files unpacked in
-  ``web/<name>/``. At the root are the ROM, the page as ``index.html``,
-  and ``rp6502.js`` and ``rp6502.wasm`` from the web player.
-  ``RP6502_WEB_VERSION`` and ``RP6502_WEB`` select the web player. See
-  `Tool Versions`_.
-
-  ``OUTPUT <name>.zip``
-    The name of the zip, by default ``<target>.zip``.
-
-  ``PAGE <file> | <folder>``
-    The page file, or a folder copied with all subfolders, where the root
-    ``index.html`` is the page. The default is the ``index.html`` of the
-    web player. The page must load the emulator with
-    ``<script src="rp6502.js">`` and then call
-    ``rp6502(container, rom, options)``. A script inserted right after the
-    ``rp6502.js`` tag replaces the ``rom`` of every ``rp6502()`` call with
-    the ROM of ``<target>``, and merges ``CONFIG`` into the ``options`` of
-    every call.
-
-  ``CONFIG <text>``
-    JavaScript, the keys and values of an object, which replace or add
-    keys of the ``options`` of every ``rp6502()`` call in the page.
-    ``github``, for the links under a footer, is the GitHub repository of
-    the git remote ``origin`` unless ``<text>`` names another. With the
-    default page, ``title`` is blank unless ``<text>`` sets it.
-#]=======================================================================]
+# rp6502_web(<target> [OUTPUT <name>.zip] [PAGE <file> | <folder>]
+#            [CONFIG <text>])
+# Call after rp6502_executable() or rp6502_basic().
 function(rp6502_web target)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "OUTPUT;PAGE;CONFIG" "")
     set(caller "rp6502_web(${target})")
@@ -542,6 +372,10 @@ function(rp6502_web target)
             "${caller}: ${arg_UNPARSED_ARGUMENTS} follows no keyword. rp6502_web(<target> "
             "[OUTPUT <name>.zip] [PAGE <file> | <folder>] [CONFIG <text>])")
     endif()
+    if (arg_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "${caller}: ${arg_KEYWORDS_MISSING_VALUES} needs a value.")
+    endif()
+    set(rom_file "")
     if (TARGET ${target})
         get_target_property(rom_file ${target} RP6502_ROM)
     endif()
@@ -610,13 +444,11 @@ function(rp6502_web target)
         string(REGEX REPLACE "\\.git$" "" repo "${CMAKE_MATCH_1}")
         string(APPEND merge ", {github: '${repo}'}")
     endif()
-    # web.py takes the last value of a key in the text, so CONFIG is written
-    # after the other options, in the order of the merge.
+    # Object.assign() keeps the last value of a key, so CONFIG goes last.
     set(config)
     set(options "options")
     if (DEFINED arg_CONFIG)
-        # Migration: run, the old name of autoplay, is accepted until the
-        # projects that use it change to autoplay.
+        # Migration: accept run, the old name of autoplay.
         set(key "(^|[^A-Za-z0-9_$])")
         set(run "${key}run[ \t\r\n]*:[ \t\r\n]*['\"]([A-Za-z]*)['\"]")
         if (arg_CONFIG MATCHES "${run}")
@@ -639,8 +471,7 @@ function(rp6502_web target)
         set(config "    const config = {\n${arg_CONFIG}\n};\n")
         set(options "Object.assign(options, config)")
     endif()
-    # The script follows the rp6502.js tag, so it replaces rp6502() before any
-    # call in the page.
+    # Inserted after the rp6502.js tag, so it wraps rp6502() before any call.
     string(CONCAT script
         "\n<script>\n"
         "// rp6502_web()\n"
@@ -651,8 +482,8 @@ function(rp6502_web target)
         "    return call(container, rom, ${options});\n"
         "})(rp6502);\n"
         "</script>")
-    # The end of configure writes the page, because the version of the web
-    # player can be set later.
+    # The page is written at the end of configure, when the web version is
+    # final.
     set_property(GLOBAL PROPERTY RP6502_WEB_TARGET_${name} "${target}")
     set_property(GLOBAL PROPERTY RP6502_WEB_DIR_${name} "${dir}")
     set_property(GLOBAL PROPERTY RP6502_WEB_PAGE_${name} "${page}")
@@ -665,8 +496,7 @@ function(rp6502_web target)
     if (folder)
         set(copy_folder COMMAND "${CMAKE_COMMAND}" -E copy_directory "${folder}" "${stage}")
     endif()
-    # The zip is a post-build step of the ROM target, and a change to the
-    # page, the folder or the web player links the target again.
+    # The zip is a POST_BUILD step; page or player changes relink the target.
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
         "${dir}/index.html" "${dir}/sources.txt" ${folder_files})
     add_custom_command(TARGET ${target} POST_BUILD
@@ -686,44 +516,7 @@ function(rp6502_web target)
     )
 endfunction()
 
-#[=======================================================================[.rst:
-.. command:: rp6502_test
-
-  Adds a test that runs in the emulator, in the form of ``add_test()``.
-
-  .. code-block:: cmake
-
-    rp6502_test(NAME <name> COMMAND <file> [<arg>...])
-
-  ``<file>`` is a path from the current source folder. A ``.py`` file runs
-  in Python; any other file runs as an emulator script. Each ``<arg>`` is
-  an emulator option or a ROM, such as
-  ``$<TARGET_PROPERTY:hello,RP6502_ROM>``, and the words after ``--`` are
-  passed to the ROM. Test names must be unique in the project.
-
-  Each test has its own folder, ``test/<name>/`` in the build folder, and
-  runs there. A script runs as
-  ``rp6502-emu --save-file save.sav --script <file> <arg>...``.
-  A Python test runs as ``python <file> --save-file save.sav <arg>...``,
-  with ``tools/`` in ``PYTHONPATH`` and the emulator's path in
-  ``RP6502_EMU``. A Python test may take options of its own; read them
-  with ``rp6502.parse_args()`` from ``tools/rp6502.py``.
-
-  Every ROM the test runs keeps ``SAVE:`` in ``save.sav`` in the test's
-  folder. It starts empty on every run and stays after the run. When a
-  Python test starts an emulator while another is running, the new one
-  gets ``save_1.sav``, the next ``save_2.sav``, and so on, each starting
-  empty too.
-
-  Two runs of the same test never overlap; the second waits for the first.
-  Tests do not touch each other's folders. The test's output and exit code
-  are passed through, except that with CMake before 3.29 any failing test
-  exits with 1.
-
-  The tests also add a setup test, ``rp6502.build``, which ctest runs
-  before the other tests. It builds the project, under a lock of ``test/``,
-  so two runs of ctest at once do not build at once.
-#]=======================================================================]
+# rp6502_test(NAME <name> COMMAND <file> [<arg>...])
 function(rp6502_test)
     cmake_parse_arguments(PARSE_ARGV 0 arg "" "NAME" "COMMAND")
     if (NOT DEFINED arg_NAME OR NOT DEFINED arg_COMMAND OR arg_UNPARSED_ARGUMENTS
@@ -745,8 +538,8 @@ function(rp6502_test)
         message(FATAL_ERROR "${caller}: the project already has a test named ${name}.")
     endif()
     set_property(GLOBAL APPEND PROPERTY RP6502_TESTS "${name}")
-    # The end of configure links the emulator, from the settings of this
-    # folder.
+    # The emulator is linked at the end of configure, by this folder's
+    # settings.
     set_property(GLOBAL PROPERTY RP6502_TEST_DIR_${name} "${CMAKE_CURRENT_SOURCE_DIR}")
     # ctest does not make the working folder.
     set(dir "${CMAKE_BINARY_DIR}/test/${name}")
@@ -768,26 +561,8 @@ function(rp6502_test)
     set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED rp6502.build)
 endfunction()
 
-#[=======================================================================[.rst:
-.. command:: rp6502_byproduct
-
-  Adds ``<file>``, which the link of ``<target>`` writes, to the ROM of
-  ``<target>``.
-
-  .. code-block:: cmake
-
-    rp6502_byproduct(<target> <address> <file>)
-    rp6502_byproduct(<target> RAM(<x>) <file>)
-    rp6502_byproduct(<target> XRAM(<x>) <file>)
-
-  ``<address>`` is as in :command:`rp6502_asset`. A relative ``<file>`` is a
-  path from the folder of the linker output, ``<target>/`` in the current
-  build folder. The build packages the file after the link, so a
-  ``POST_BUILD`` command of the target can write it. Add that command before
-  :command:`rp6502_executable`. A ``POST_BUILD`` command runs only when the
-  target links, so add its input files to the ``LINK_DEPENDS`` property of
-  the target. Call this before :command:`rp6502_executable`.
-#]=======================================================================]
+# rp6502_byproduct(<target> <address> | RAM(<x>) | XRAM(<x>) <file>)
+# Call before rp6502_executable().
 function(rp6502_byproduct target)
     set(args ${ARGN})
     list(LENGTH args argc)
@@ -802,8 +577,19 @@ endfunction()
 
 # Internal helpers of the commands above
 
-# cc65 links a flat image at a fixed address;
-# llvm-mos writes the address into the start of the output file.
+# Custom commands and source file properties reach only same-folder targets.
+function(_rp6502_same_folder target caller)
+    if (NOT TARGET ${target})
+        message(FATAL_ERROR "${caller}: ${target} is not a target. Call add_executable(${target}) first.")
+    endif()
+    get_target_property(dir ${target} SOURCE_DIR)
+    if (NOT dir STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+        message(FATAL_ERROR
+            "${caller}: call it in ${dir}/CMakeLists.txt, where add_executable(${target}) is.")
+    endif()
+endfunction()
+
+# cc65 links at a fixed address; llvm-mos writes the address into the file.
 function(_rp6502_default_address var)
     if(CMAKE_C_COMPILER_ID STREQUAL "cc65")
         set(${var} 0x200 PARENT_SCOPE)
@@ -812,9 +598,7 @@ function(_rp6502_default_address var)
     endif()
 endfunction()
 
-# Puts the output of <target> in <current build folder>/<target>/, and sets
-# <out_var> to that folder. A file at that path, the linker output of older
-# tools, is deleted.
+# Sets <out_var> to <build>/<target>/; removes a file there left by older tools.
 function(_rp6502_target_folder target out_var)
     set(folder "${CMAKE_CURRENT_BINARY_DIR}/${target}")
     if(EXISTS "${folder}" AND NOT IS_DIRECTORY "${folder}")
@@ -826,9 +610,7 @@ function(_rp6502_target_folder target out_var)
     set(${out_var} "${folder}" PARENT_SCOPE)
 endfunction()
 
-# Sets <out_var> to the setting <name> of <item>, a TARGET or a TEST in the
-# source folder <dir>: the cache, else the property, else the variable. With
-# FILE, a CMake boolean constant counts as no value.
+# Cache, else property, else variable. With FILE, a boolean counts as unset.
 function(_rp6502_setting name want kind item dir out_var)
     set(cache)
     if(DEFINED CACHE{${name}})
@@ -855,10 +637,7 @@ function(_rp6502_setting name want kind item dir out_var)
     set(${out_var} "" PARENT_SCOPE)
 endfunction()
 
-# Sets <file_var> to the emulator, the zip of the web player or the
-# basic.rp6502 of <tool> (EMU, WEB or BASIC) for <item>, a TARGET or a TEST
-# in the source folder <dir>, and <source_var> to "file <path>" or
-# "release <repo> v<version>". The file of EMU is empty when the host has no
+# <tool> is EMU, WEB or BASIC. EMU's file is empty when the host has no
 # emulator.
 function(_rp6502_resolve tool kind item dir file_var source_var)
     _rp6502_setting(RP6502_${tool} FILE ${kind} ${item} "${dir}" file)
@@ -910,9 +689,7 @@ function(_rp6502_resolve tool kind item dir file_var source_var)
     set(${source_var} "${source}" PARENT_SCOPE)
 endfunction()
 
-# Sets <file_var> to the file in tools/ of release <version> of <tool>, and
-# <version_var> and <repo_var> to the version and repository. An empty
-# <version> is the newest release in tools/, else the latest release.
+# An empty <version> is the newest in tools/, else the latest release.
 function(_rp6502_release tool version file_var version_var repo_var)
     if(tool STREQUAL "BASIC")
         set(repo "${RP6502_BASIC_REPO}")
@@ -924,7 +701,7 @@ function(_rp6502_release tool version file_var version_var repo_var)
         if(tool STREQUAL "WEB")
             set(name "rp6502-@-web.zip")
         else()
-            # The emulator's names, in the order this host prefers them.
+            # In this host's order of preference.
             set(name)
             foreach(suffix IN LISTS RP6502_HOST_SUFFIX)
                 list(APPEND name "rp6502-@-${suffix}")
@@ -942,16 +719,19 @@ function(_rp6502_release tool version file_var version_var repo_var)
             return()
         endif()
     endif()
-    if(version STREQUAL "")
-        foreach(each IN LISTS name)
-            string(REPLACE "." "\\." pattern "${each}")
-            string(REPLACE "@" "(.+)" pattern "^${pattern}(\\.unsupported)?$")
-            _rp6502_newest("${pattern}" newest)
-            if(version STREQUAL "" OR newest VERSION_GREATER version)
-                set(version "${newest}")
-            endif()
-        endforeach()
-    endif()
+    # .unsupported counts only when no working file exists.
+    foreach(ending IN ITEMS "" "(\\.unsupported)")
+        if(version STREQUAL "")
+            foreach(each IN LISTS name)
+                string(REPLACE "." "\\." pattern "${each}")
+                string(REPLACE "@" "(.+)" pattern "^${pattern}${ending}$")
+                _rp6502_newest("${pattern}" newest)
+                if(version STREQUAL "" OR newest VERSION_GREATER version)
+                    set(version "${newest}")
+                endif()
+            endforeach()
+        endif()
+    endforeach()
     if(version STREQUAL "")
         _rp6502_latest("${repo}" "${versions}" ${required} version)
     endif()
@@ -965,8 +745,7 @@ function(_rp6502_release tool version file_var version_var repo_var)
     set(${repo_var} "${repo}" PARENT_SCOPE)
 endfunction()
 
-# Sets <out_var> to the newest version among the names in tools/ that match
-# <regex>, where the first group is the version, or to "" for none.
+# Newest version in tools/ matching <regex> (group 1 is the version), or "".
 function(_rp6502_newest regex out_var)
     file(GLOB names RELATIVE "${RP6502_TOOLS_DIR}" "${RP6502_TOOLS_DIR}/*")
     set(newest "")
@@ -980,9 +759,8 @@ function(_rp6502_newest regex out_var)
     set(${out_var} "${newest}" PARENT_SCOPE)
 endfunction()
 
-# Sets <out_var> to the version of the latest release of <repo>, read from
-# the name in its SHA256SUMS that matches <regex>. A failure stops configure
-# when <required> is true, and otherwise sets <out_var> to "".
+# Latest version of <repo>, read from its SHA256SUMS; "" on failure unless
+# <required>.
 function(_rp6502_latest repo regex required out_var)
     get_property(version GLOBAL PROPERTY RP6502_LATEST_${repo})
     if("${version}" STREQUAL "")
@@ -1017,13 +795,9 @@ function(_rp6502_latest repo regex required out_var)
     set(${out_var} "${version}" PARENT_SCOPE)
 endfunction()
 
-# Sets <out_var> to tools/<name> of release v<version> of <repo>, fetched
-# when tools/ lacks it. <names> is the name, or several in the order they
-# are preferred: the first that tools/ has, else the first the release has,
-# as a Windows on Arm machine prefers the arm64 emulator and takes the x64
-# one from a release that has no other. A release with none of them stops
-# configure for a <required> file, and otherwise writes
-# tools/<first name>.unsupported.
+# <names> in order of preference: first in tools/, else first in the release
+# (Windows on Arm takes x64 when there is no arm64). None and not <required>:
+# writes tools/<first name>.unsupported.
 function(_rp6502_fetch_release repo version names required out_var)
     list(GET names 0 name)
     set(record "${RP6502_TOOLS_DIR}/${name}.unsupported")
@@ -1083,9 +857,7 @@ function(_rp6502_fetch_release repo version names required out_var)
     set(${out_var} "${file}" PARENT_SCOPE)
 endfunction()
 
-# Downloads <url> to <file>, checked against <sha256> when it is not empty.
-# Sets <out_var> to ok, missing for HTTP 404, or failed, and <text_var> to
-# the reason.
+# Sets <out_var> to ok, missing (HTTP 404) or failed; <text_var> to the reason.
 function(_rp6502_download url file sha256 out_var text_var)
     file(DOWNLOAD "${url}" "${file}"
         STATUS status
@@ -1126,8 +898,7 @@ function(_rp6502_download url file sha256 out_var text_var)
     set(${text_var} "${url}: ${text}" PARENT_SCOPE)
 endfunction()
 
-# Unpacks <archive> once into build/tools/<name without .zip or .tar.gz>/
-# in the project, and sets <out_var> to that folder.
+# Unpacks <archive> once into build/tools/<stem>/.
 function(_rp6502_unpack archive out_var)
     get_filename_component(name "${archive}" NAME)
     string(REGEX REPLACE "\\.(zip|tar\\.gz)$" "" stem "${name}")
@@ -1152,8 +923,7 @@ function(_rp6502_unpack archive out_var)
     set(${out_var} "${folder}" PARENT_SCOPE)
 endfunction()
 
-# Makes <link> a hard link to <file>, or a copy where the file system has no
-# links, and keeps a link with the size and time of <file>. An empty <file>
+# Hard link, else copy; kept when size and time match. An empty <file>
 # removes <link>.
 function(_rp6502_link file link)
     if(file STREQUAL "")
@@ -1171,8 +941,7 @@ function(_rp6502_link file link)
     endif()
     get_filename_component(folder "${link}" DIRECTORY)
     file(MAKE_DIRECTORY "${folder}")
-    # The rename comes last, so a command line that holds <link> runs the
-    # old file or the new file, and never a part of one.
+    # Rename last, so a running <link> is never half-written.
     set(tmp "${link}.tmp")
     file(REMOVE_RECURSE "${tmp}" "${tmp}.d")
     file(CREATE_LINK "${file}" "${tmp}" RESULT result)
@@ -1190,12 +959,12 @@ function(_rp6502_link file link)
     endif()
 endfunction()
 
-# Adds BASIC to the link of the BASIC target <target> in the source folder <dir>.
+# Adds BASIC to the link of the BASIC target <target> of source folder <dir>.
 function(_rp6502_basic_finish target dir)
     _rp6502_resolve(BASIC TARGET ${target} "${dir}" basic source)
     get_target_property(binary ${target} BINARY_DIR)
-    # The file changes only with BASIC, so a Makefile relinks for a new BASIC
-    # that is older than the ROM.
+    # Changes only with BASIC, so make relinks for a new BASIC older than
+    # the ROM.
     set(record "${binary}/CMakeFiles/${target}.basic/basic.txt")
     file(CONFIGURE OUTPUT "${record}" CONTENT "${basic}\n")
     get_target_property(assets ${target} RP6502_ASSET_ROMS)
@@ -1257,14 +1026,12 @@ function(_rp6502_web_finish zip)
     string(REPLACE ";" "\n" listed "${folder_files}")
     file(CONFIGURE OUTPUT "${dir}/sources.txt"
         CONTENT "${web_player} ${web_hash}\n${listed}\n" @ONLY)
-    # The publish workflow reads this file to screenshot the player with the
-    # same emulator.
+    # The publish workflow reads this to screenshot with the same emulator.
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/CMakeFiles/${name}.emulator"
         CONTENT "${source}\n" @ONLY)
 endfunction()
 
-# Gives each target and test its emulator, BASIC and web player at the end
-# of configure, after every setting is made.
+# Runs at the end of configure, after every setting is made.
 function(_rp6502_finish)
     get_property(targets GLOBAL PROPERTY RP6502_TARGETS)
     foreach(target IN LISTS targets)
@@ -1289,14 +1056,12 @@ function(_rp6502_finish)
         _rp6502_link("${emu}" "${folder}/${RP6502_EMU_NAME}")
     endforeach()
     if(tests)
-        # ctest does not build the ROMs. The build runs under the lock of
-        # test/, so two runs of ctest do not build at once.
+        # ctest does not build ROMs; the test/ lock keeps two ctest runs apart.
         add_test(NAME rp6502.build COMMAND "${CMAKE_COMMAND}"
             -P "${RP6502_TOOLS_DIR}/rp6502.cmake" -- build "${CMAKE_BINARY_DIR}")
         set_tests_properties(rp6502.build PROPERTIES FIXTURES_SETUP rp6502.build)
     endif()
-    # A new emulator, web player or BASIC in tools/ runs configure again at
-    # the next build.
+    # A new release in tools/ reruns configure at the next build.
     file(GLOB releases CONFIGURE_DEPENDS
         "${RP6502_TOOLS_DIR}/rp6502-*" "${RP6502_TOOLS_DIR}/msbasic-*")
 endfunction()
@@ -1315,23 +1080,15 @@ function(_rp6502_read_sums file out_var)
     set(${out_var} "${entries}" PARENT_SCOPE)
 endfunction()
 
-# Sets RP6502_HOST_SUFFIX to the end of the name of the file that holds
-# the emulator for this host, or several in the order they are preferred,
-# RP6502_HOST_MEMBER to the emulator in that file, and RP6502_EMU_NAME to
-# the name of the links to the emulator.
-#
-# A Windows on Arm machine prefers the arm64 build, and takes the x64 one,
-# which Windows runs by emulation, from a release that has no arm64 build.
-# Releases before the arm64 build named the x64 one windows.zip.
-# Windows is asked for the machine's processor in the registry, because a
-# CMake built for x64 sees AMD64 everywhere else on that machine. WSL on
-# such a machine is aarch64 Linux, and runs the Windows build by interop.
+# Sets RP6502_HOST_SUFFIX (preferred first), RP6502_HOST_MEMBER and
+# RP6502_EMU_NAME.
+# Windows on Arm falls back to x64; old releases named x64 windows.zip.
+# The registry is read because an x64 CMake sees AMD64 everywhere else.
 function(_rp6502_host)
     set(suffix)
     set(member "rp6502-emu")
     set(exe "rp6502-emu")
-    # Windows and Apple hosts are tested with CMAKE_HOST_WIN32 and
-    # CMAKE_HOST_APPLE, because OS_NAME is macOS on a Mac and not Darwin.
+    # Not OS_NAME: it is macOS, not Darwin, on a Mac.
     if(CMAKE_HOST_WIN32)
         cmake_host_system_information(RESULT arch QUERY WINDOWS_REGISTRY
             "HKLM/SYSTEM/CurrentControlSet/Control/Session Manager/Environment"
@@ -1347,20 +1104,9 @@ function(_rp6502_host)
         set(member "rp6502-emu.app/Contents/MacOS/rp6502-emu")
     else()
         cmake_host_system_information(RESULT host QUERY OS_NAME)
-        cmake_host_system_information(RESULT release QUERY OS_RELEASE)
         cmake_host_system_information(RESULT machine QUERY OS_PLATFORM)
         if(host STREQUAL "Linux")
-            # WSL runs the Windows build through interop, which finds a
-            # Windows program by its contents and not by .exe.
-            if(release MATCHES "[Mm]icrosoft")
-                set(suffix "windows-x64.zip;windows.zip")
-                if(machine STREQUAL "aarch64")
-                    set(suffix "windows-arm64.zip;windows-x64.zip;windows.zip")
-                endif()
-                set(member "rp6502-emu.exe")
-            else()
-                set(suffix "linux-${machine}.tar.gz")
-            endif()
+            set(suffix "linux-${machine}.tar.gz")
         endif()
     endif()
     set(RP6502_HOST_SUFFIX "${suffix}" PARENT_SCOPE)
@@ -1370,10 +1116,9 @@ endfunction()
 
 # Internal helpers of the tool update
 
-# Fetches tools/<name>, and checks the file against <hash> when <hash> is not
-# empty. The rename comes last, so a failed fetch leaves the working tool in
-# place.
+# Fetches tools/<name> to <name>.tmp, checked against <hash> if given.
 function(_rp6502_fetch_tool name hash)
+    set_property(GLOBAL APPEND PROPERTY RP6502_FETCHED "${RP6502_TOOLS_DIR}/${name}.tmp")
     set(url "https://raw.githubusercontent.com/${RP6502_TOOLS_REPO}/${RP6502_TOOLS_REF}/tools/${name}")
     set(out "${RP6502_TOOLS_DIR}/${name}")
     message(STATUS "Fetching tools/${name}")
@@ -1386,43 +1131,44 @@ function(_rp6502_fetch_tool name hash)
     list(GET status 1 text)
     file(SIZE "${out}.tmp" size)
     if(NOT code EQUAL 0 OR size EQUAL 0)
-        file(REMOVE "${out}.tmp")
+        _rp6502_fetch_drop()
         message(FATAL_ERROR "Cannot fetch ${url}\n${text}")
     endif()
     if(hash)
         file(SHA256 "${out}.tmp" got)
         string(TOLOWER "${hash}" hash)
         if(NOT got STREQUAL hash)
-            file(REMOVE "${out}.tmp")
+            _rp6502_fetch_drop()
             message(FATAL_ERROR
                 "Wrong contents for tools/${name}\n"
                 "expected ${hash}\n"
                 "     got ${got}")
         endif()
     endif()
-    file(RENAME "${out}.tmp" "${out}")
 endfunction()
 
-# Sets <out_var> to the name=hash list of tools/SHA256SUMS in the tools
-# repository.
+# Removes every .tmp fetched so far, before a failed fetch stops the update.
+function(_rp6502_fetch_drop)
+    get_property(files GLOBAL PROPERTY RP6502_FETCHED)
+    file(REMOVE ${files})
+endfunction()
+
+# Sets <out_var> to the name=hash list of tools/SHA256SUMS.
 function(_rp6502_fetch_sums out_var)
     _rp6502_fetch_tool(SHA256SUMS "")
-    _rp6502_read_sums("${RP6502_TOOLS_DIR}/SHA256SUMS" files)
-    file(REMOVE "${RP6502_TOOLS_DIR}/SHA256SUMS")
+    _rp6502_read_sums("${RP6502_TOOLS_DIR}/SHA256SUMS.tmp" files)
+    file(REMOVE "${RP6502_TOOLS_DIR}/SHA256SUMS.tmp")
     if(NOT files)
         message(FATAL_ERROR "tools/SHA256SUMS lists nothing to fetch.")
     endif()
     set(${out_var} "${files}" PARENT_SCOPE)
 endfunction()
 
-# Fetches the latest release of the emulator for this host, the web player,
-# and BASIC, for each one that tools/ has. A configure fetches a tool that
-# tools/ lacks when the project uses it.
+# Updates the emulator, web player and BASIC that tools/ already has.
 function(_rp6502_update)
     set(emu)
     if(RP6502_HOST_SUFFIX)
-        # An .unsupported record counts too, so the update tries the latest
-        # release for this host again.
+        # .unsupported counts, so the latest release is tried again.
         foreach(suffix IN LISTS RP6502_HOST_SUFFIX)
             file(GLOB found
                 "${RP6502_TOOLS_DIR}/rp6502-*-${suffix}"
@@ -1453,7 +1199,6 @@ function(_rp6502_update)
     endif()
 endfunction()
 
-# Adds the update task to .vscode/tasks.json.
 function(_rp6502_hook_tasks_json)
     set(file "${RP6502_PROJECT_DIR}/.vscode/tasks.json")
     if(NOT EXISTS "${file}")
@@ -1463,8 +1208,7 @@ function(_rp6502_hook_tasks_json)
     if(json MATCHES "RP6502: update tools")
         return()
     endif()
-    # The task is spliced in as text, because string(JSON) rejects the trailing
-    # commas that VS Code accepts and drops every comment on a rewrite.
+    # Spliced as text: string(JSON) rejects trailing commas and drops comments.
     set(task [==[
 
         {
@@ -1499,8 +1243,7 @@ function(_rp6502_hook_tasks_json)
     message(STATUS "Added the update task to .vscode/tasks.json")
 endfunction()
 
-# Renames the old entries of .vscode/launch.json, replaces the RP6502-EMU
-# entry of older tools, and adds or replaces RP6502-WEB.
+# Renames old launch.json entries, replaces old RP6502-EMU, adds RP6502-WEB.
 function(_rp6502_hook_launch_json)
     set(file "${RP6502_PROJECT_DIR}/.vscode/launch.json")
     if(NOT EXISTS "${file}")
@@ -1514,8 +1257,7 @@ function(_rp6502_hook_launch_json)
         file(WRITE "${file}" "${json}")
         message(STATUS "Renamed the entries of .vscode/launch.json")
     endif()
-    # Older tools wrote an RP6502-EMU entry that starts the emulator through
-    # rp6502.py. The new entry starts the rp6502-emu of the launch target.
+    # Older tools' RP6502-EMU ran the emulator through rp6502.py.
     set(old_emu [==[
         {
             "name": "RP6502-EMU",
@@ -1574,8 +1316,7 @@ function(_rp6502_hook_launch_json)
         message(NOTICE
             "Change the RP6502-EMU entry of .vscode/launch.json by hand to this:\n${emu}")
     endif()
-    # The entry is inserted as text at the end of the configurations, so the
-    # entry that F5 starts does not change.
+    # Appended last, so the entry F5 starts does not change.
     set(entry [==[
         {
             "name": "RP6502-WEB",
@@ -1601,8 +1342,7 @@ function(_rp6502_hook_launch_json)
             },
         },
 ]==])
-    # Older tools wrote an RP6502-WEB entry that runs rp6502.py web. This
-    # rp6502.py has no web subcommand, so that entry is replaced.
+    # Older tools' RP6502-WEB ran rp6502.py web, which no longer exists.
     set(old_entry [==[
         {
             "name": "RP6502-WEB",
@@ -1625,8 +1365,7 @@ function(_rp6502_hook_launch_json)
     if(json MATCHES "\"RP6502-WEB\"")
         return()
     endif()
-    # The scan finds the bracket that closes the configurations, outside
-    # strings and comments, and the last character before it outside comments.
+    # Finds the ] closing configurations and the last code before it.
     set(end_at -1)
     string(FIND "${json}" "\"configurations\"" at)
     if(at GREATER_EQUAL 0)
@@ -1698,8 +1437,7 @@ function(_rp6502_hook_launch_json)
     message(STATUS "Added the web entry to .vscode/launch.json")
 endfunction()
 
-# Replaces the .gitignore lines of the emulator of older tools with lines
-# for the emulator, the web player and BASIC.
+# Swaps old emulator lines of .gitignore for emulator, web and BASIC lines.
 function(_rp6502_hook_gitignore)
     set(file "${RP6502_PROJECT_DIR}/.gitignore")
     if(NOT EXISTS "${file}")
@@ -1718,9 +1456,7 @@ function(_rp6502_hook_gitignore)
     endif()
 endfunction()
 
-# Rewrites each rp6502_map() call of the top CMakeLists.txt as the
-# rp6502_align() call that the rp6502_map() stub makes. A call in another
-# form keeps the warning of the stub.
+# Rewrites rp6502_map() calls as rp6502_align(); other forms keep the warning.
 function(_rp6502_hook_cmakelists)
     set(file "${RP6502_PROJECT_DIR}/CMakeLists.txt")
     if(NOT EXISTS "${file}")
@@ -1747,8 +1483,7 @@ function(_rp6502_hook_cmakelists)
     endif()
 endfunction()
 
-# The words after -- of cmake -P, which choose what the script does: none
-# updates the tools.
+# Sets <out> to the words after -- of cmake -P.
 function(_rp6502_script_args out)
     set(words)
     set(found FALSE)
@@ -1763,10 +1498,8 @@ function(_rp6502_script_args out)
     set(${out} "${words}" PARENT_SCOPE)
 endfunction()
 
-# Runs <command> while this process holds the lock of <folder>, so a second
-# run of the same test or build waits for the first. The output of the
-# command passes through, and its exit code is the script's, or 1 for a
-# failure with CMake before 3.29, which cannot choose its exit code.
+# Runs <command> holding the lock of <folder>, so runs take turns.
+# CMake before 3.29 cannot choose its exit code, so failures exit 1.
 function(_rp6502_locked folder)
     file(LOCK "${folder}" DIRECTORY GUARD PROCESS RESULT_VARIABLE busy TIMEOUT 0)
     if(NOT busy STREQUAL "0")
@@ -1790,10 +1523,9 @@ function(_rp6502_locked folder)
     message(FATAL_ERROR "Exit code ${code}")
 endfunction()
 
-# This code runs at include, after every function above is defined.
+# Code run at include.
 
-# cmake -P with words after -- runs a command of rp6502_test(), and never
-# updates the tools:
+# cmake -P with words after -- runs for rp6502_test(), never the update:
 #   test <folder> <command>...  a test, with <folder>/save.sav removed first
 #   build <folder>              cmake --build <folder>, one at a time
 if(CMAKE_SCRIPT_MODE_FILE)
@@ -1818,9 +1550,15 @@ endif()
 if(CMAKE_SCRIPT_MODE_FILE AND NOT RP6502_TOOLS_RELOADED)
     file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" rp6502_tools_before)
     _rp6502_fetch_sums(rp6502_tools_files)
+    # Fetch and check all before renaming any, so tools/ is never half updated.
+    set(rp6502_tools_names)
     foreach(entry IN LISTS rp6502_tools_files)
         string(REGEX MATCH "^(.+)=([0-9a-fA-F]+)$" ignored "${entry}")
+        list(APPEND rp6502_tools_names "${CMAKE_MATCH_1}")
         _rp6502_fetch_tool("${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")
+    endforeach()
+    foreach(name IN LISTS rp6502_tools_names)
+        file(RENAME "${RP6502_TOOLS_DIR}/${name}.tmp" "${RP6502_TOOLS_DIR}/${name}")
     endforeach()
     set(RP6502_TOOLS_FETCHED TRUE)
     file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" rp6502_tools_after)
@@ -1852,12 +1590,10 @@ if(CMAKE_SCRIPT_MODE_FILE)
     return()
 endif()
 
-# ctest finds the tests of rp6502_test() only when the top folder enables
-# testing.
+# ctest finds tests only when the top folder enables testing.
 enable_testing()
 
-# The end of the top folder gives each target and test its tools, after
-# every setting of a version is made.
+# Deferred to the end of the top folder, after every version is set.
 get_property(rp6502_deferred GLOBAL PROPERTY RP6502_DEFERRED)
 if(NOT rp6502_deferred)
     set_property(GLOBAL PROPERTY RP6502_DEFERRED TRUE)
@@ -1877,8 +1613,7 @@ elseif(NOT RP6502_BASIC)
         "or RP6502_BASIC for a BASIC project.")
 endif()
 
-# BASIC is a CMake language in every project, so a BASIC program is an
-# executable target that cmake.launchTargetPath in VS Code resolves.
+# BASIC is a CMake language so cmake.launchTargetPath resolves its programs.
 set(rp6502_basic_dir "${CMAKE_BINARY_DIR}/CMakeFiles/rp6502-basic")
 file(WRITE "${rp6502_basic_dir}/CMakeDetermineBASICCompiler.cmake" [=[
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -1894,9 +1629,8 @@ set(CMAKE_BASIC_SOURCE_FILE_EXTENSIONS "")
 set(CMAKE_BASIC_OUTPUT_EXTENSION .rp6502)
 set(CMAKE_BASIC_COMPILER_ENV_VAR "")
 ]=])
-# The executable is an empty file. The ROM is <TARGET>.rp6502, the name that
-# a launch configuration makes from the target path, as for C. BASIC comes
-# first, so a help asset of the program replaces the help of BASIC.
+# The executable is empty; the ROM is <TARGET>.rp6502, as for C.
+# BASIC comes first, so the program's help asset replaces BASIC's.
 file(WRITE "${rp6502_basic_dir}/CMakeBASICInformation.cmake"
 "set(CMAKE_BASIC_LINK_EXECUTABLE \"<CMAKE_BASIC_COMPILER> \\\"${RP6502_TOOLS_DIR}/rp6502.py\\\" create -o <TARGET>.rp6502 --replace help <LINK_FLAGS> <OBJECTS>\" \"<CMAKE_COMMAND> -E touch <TARGET>\")
 set(CMAKE_BASIC_INFORMATION_LOADED 1)
