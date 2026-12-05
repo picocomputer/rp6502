@@ -15,6 +15,7 @@ Commands
 ^^^^^^^^
 
 * :command:`rp6502_align` checks that addresses are even.
+* :command:`rp6502_argv_malloc` gives ``main()`` its arguments.
 * :command:`rp6502_asset` adds a file to a ROM.
 * :command:`rp6502_byproduct` adds a byproduct of the link to a ROM.
 * :command:`rp6502_executable` packages the linker output as a ROM.
@@ -76,6 +77,24 @@ function(rp6502_align target)
         )
     endif()
     set_property(TARGET ${target} APPEND PROPERTY RP6502_ALIGN "${ARGV1}")
+endfunction()
+
+# rp6502_argv_malloc(<target>)
+# main() gets argc and argv in memory from malloc()
+function(rp6502_argv_malloc target)
+    if (NOT ARGC EQUAL 1)
+        message(FATAL_ERROR "rp6502_argv_malloc(<target>)")
+    endif()
+    if (NOT TARGET ${target})
+        message(FATAL_ERROR "rp6502_argv_malloc(${target}): ${target} is not a target. Call add_executable(${target}) first.")
+    endif()
+    if (DEFINED CC65_TARGET_SYSTEM)
+        target_link_options(${target} PRIVATE rp6502-argv-malloc.o)
+    elseif (DEFINED LLVM_MOS_PLATFORM)
+        target_link_options(${target} PRIVATE -l:rp6502-argv-malloc.o)
+    else()
+        message(FATAL_ERROR "rp6502_argv_malloc(${target}): BASIC has no argv.")
+    endif()
 endfunction()
 
 # Migration stub: old rp6502_map() calls become rp6502_align(); the header
