@@ -223,6 +223,14 @@ static bool rln_lastkey_action;
  * line starts where the cursor is then. Its keys wait with it. */
 static bool rln_laying_out;
 
+/* The read's reader waits for its line all the time, as the monitor does.
+ * A reader that asks for its line by reading (rln_hold_line_end) does not,
+ * and its typed line end is held, with the source it came from, until its
+ * next read (rln_want_line). Nothing typed after it is taken meanwhile. */
+#define RLN_NOT_HELD UINT8_MAX
+static bool rln_wanted;
+static uint8_t rln_held_end;
+
 static bool rln_has_grid(void)
 {
     return vterm.grid_count > TERM_SCREEN_GRIDS;
@@ -479,6 +487,8 @@ static bool rln_sst_valid(sst_cursor_t *c)
         return sst_refuse(c, "a prompt column with no width");
     if (rln_press_unit != RLN_UNIT_NONE && !rln_callback)
         return sst_refuse(c, "a press with no line it was in");
+    if (rln_held_end != RLN_NOT_HELD && (rln_held_end >= RLN_POKE || !rln_callback))
+        return sst_refuse(c, "a line end held for no line");
     if (rln_sel_anchor > rln_buflen || rln_sel_end > rln_buflen ||
         rln_press_unit > RLN_UNIT_CLICK || (rln_screen > 1 && rln_screen != RLN_NO_ROW))
         return sst_refuse(c, "a selection past its line");
@@ -542,6 +552,8 @@ static bool rln_sst_valid(sst_cursor_t *c)
     X(BOOL, rln_action_taken)                                           \
     X(BOOL, rln_lastkey_action)                                         \
     X(BOOL, rln_laying_out)                                             \
+    X(BOOL, rln_wanted)                                                 \
+    X(U8, rln_held_end)                                                 \
     X(BYTES, rln_line_ends)                                             \
     X(U16, rln_pinned_width)                                            \
     X(U16, rln_pinned_height)                                           \
@@ -1160,6 +1172,7 @@ static void rln_read_end(bool completed)
     rln_unselect();
     rln_press_unit = RLN_UNIT_NONE;
     rln_callback = NULL;
+    rln_held_end = RLN_NOT_HELD;
     rln_idle_timeout_ms = 0;
     for (unsigned i = 0; i < RLN_SOURCE_COUNT; i++)
         if (rln_paste_in[i] >= RLN_PASTE_HELD)
@@ -1612,12 +1625,16 @@ static void rln_toggle_overwrite(void)
  * takes it. */
 
 // Enter, a line end the source remembers so the other half of a pair is
-// absorbed (rln_item).
+// absorbed (rln_item). A typed one waits for the read's reader to wait for
+// the line (rln_want_line); a poked one ends the line at once.
 static void rln_enter(com_source_t src, uint8_t ch)
 {
     rln_line_ends[src] = ch;
     rln_action_taken = true;
-    rln_finish_line(true);
+    if (rln_wanted || src == RLN_POKE)
+        rln_finish_line(true);
+    else
+        rln_held_end = (uint8_t)src;
 }
 
 static void rln_dispatch_C0(com_source_t src, uint8_t ch)
@@ -2271,6 +2288,8 @@ static void rln_start(rln_read_callback_t callback, rln_history_t *history, rln_
     rln_last_render_buflen = 0;
     rln_line_src = COM_SOURCE_ANY;
     rln_laying_out = false;
+    rln_wanted = true;
+    rln_held_end = RLN_NOT_HELD;
 }
 
 void rln_read_line(rln_read_callback_t callback, rln_history_t *history, rln_kill_t *kill)
@@ -2293,12 +2312,39 @@ com_source_t rln_line_source(void)
     return rln_line_src;
 }
 
+/* The line end held for the read ends its line, as it would have when it
+ * was taken. */
+static void rln_end_held(void)
+{
+    rln_line_src = rln_held_end;
+    rln_held_end = RLN_NOT_HELD;
+    rln_finish_line(true);
+}
+
+void rln_hold_line_end(void)
+{
+    rln_wanted = false;
+}
+
+void rln_want_line(void)
+{
+    if (!rln_callback || rln_held_end == RLN_NOT_HELD)
+        return;
+    rln_end_held();
+    rln_out_send(false);
+}
+
 bool rln_read_flush(void)
 {
-    if (!rln_callback || !rln_buflen)
+    if (rln_callback && rln_held_end != RLN_NOT_HELD)
+        rln_end_held();
+    else if (!rln_callback || !rln_buflen)
         return false;
-    rln_line_src = COM_SOURCE_ANY;
-    rln_finish_line(false);
+    else
+    {
+        rln_line_src = COM_SOURCE_ANY;
+        rln_finish_line(false);
+    }
     rln_out_send(false);
     return true;
 }
@@ -2311,8 +2357,13 @@ static bool HOST_IN_RAM_FUNC rln_take_items(void)
 {
     if (!rln_out_send(false) || !rln_callback)
         return false;
-    if (rln_laying_out && (rln_laying_out = !rln_lay_out_now()))
+    /* The pass that lays the line out takes nothing, so a poke waiting for
+     * the layout comes ahead of what was typed (RLN_DRIVER). */
+    if (rln_laying_out)
+    {
+        rln_laying_out = !rln_lay_out_now();
         return false;
+    }
     char item[TIO_ITEM_MAX];
     com_source_t src;
     size_t len;
@@ -2324,6 +2375,8 @@ static bool HOST_IN_RAM_FUNC rln_take_items(void)
             rln_selection_follow();
         }
         if (!rln_callback)
+            return true;
+        if (rln_held_end != RLN_NOT_HELD)
             return true;
         if (!rln_take_entry())
         {
@@ -2353,6 +2406,8 @@ void HOST_IN_RAM_FUNC rln_task(void)
 void HOST_IN_FLASH_FUNC rln_init(void)
 {
     rln_callback = NULL;
+    rln_wanted = true;
+    rln_held_end = RLN_NOT_HELD;
     rln_max_length = 255; // fits in 2^8 with nul
     rln_caps = RLN_CAPS_OFF;
     rln_suppress_newline = false;
@@ -2574,11 +2629,21 @@ void rln_poke(const char *str)
 }
 
 // int ria_rln_poke(const char *poke);
+// With no read in progress, the poke starts the console's. The string stays
+// on the xstack while the call waits for the line to be laid out.
 bool HOST_IN_FLASH_FUNC rln_api_poke(void)
 {
+    const size_t at = xstack_ptr;
     const char *poke = api_pop_str_end(XSTACK_SIZE);
     if (!poke)
         return api_return_errno(API_EINVAL);
+    if (!rln_callback && !console_rln_start())
+        return api_return_errno(API_EBUSY);
+    if (rln_laying_out && (rln_laying_out = !rln_lay_out_now()))
+    {
+        xstack_ptr = at;
+        return api_working();
+    }
     rln_poke(poke);
     return api_return_ax(0);
 }
