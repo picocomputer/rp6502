@@ -629,6 +629,41 @@ UTEST(term, osc_takes_many_items)
     ASSERT_EQ(mode0_color(ink(5, 0)->bg_color), color_256[0]);
 }
 
+/* rxvt-unicode's rgba:r/g/b/a sets a color with an alpha, which is opaque
+ * when it is more than half, at any number of digits. A spec without one
+ * is opaque, a "?" answers without one, and a reset puts back the
+ * transparent defaults.
+ * catches: an alpha dropped, rounded the wrong way, or read from a spec
+ * that has none, or the longest spec cut off. */
+UTEST(term, osc_rgba_sets_the_alpha)
+{
+    const uint16_t red = SCANVIDEO_PIXEL_FROM_RGB8(255, 0, 0);
+    fresh();
+    feed("\33]4;1;rgba:ff/00/00/7f;2;rgba:ff/00/00/80\7\33[31mA\33[32mB");
+    feed("\33]4;1;rgba:f/0/0/7;2;rgba:f/0/0/8\7\33[31mC\33[32mD");
+    feed("\33]4;1;rgba:ffff/0000/0000/7fff;2;rgba:ffff/0000/0000/8000\7\33[31mE\33[32mF");
+    for (int x = 0; x < 6; x += 2)
+    {
+        ASSERT_EQ(mode0_color(ink(x, 0)->fg_color), red);
+        ASSERT_EQ(mode0_color(ink(x + 1, 0)->fg_color), SCANVIDEO_ALPHA_MASK | red);
+    }
+    /* Neither a missing nor an extra alpha is taken, nor #rrggbbaa. */
+    feed("\33]4;3;rgba:ff/00/00\7\33]4;3;rgb:ff/00/00/00\7\33]4;3;#ff000000\7\33[33mG");
+    ASSERT_EQ(mode0_color(ink(6, 0)->fg_color), color_256[3]);
+    /* The default colors, and the cursor, which follows the default
+     * foreground, alpha and all. */
+    feed("\33]10;rgba:ff/00/00/00\7\33]11;rgba:00/00/ff/00\7\33[0mH");
+    ASSERT_EQ(mode0_color(ink(7, 0)->fg_color), red);
+    ASSERT_EQ(mode0_color(ink(7, 0)->bg_color), SCANVIDEO_PIXEL_FROM_RGB8(0, 0, 255));
+    ASSERT_EQ(vterm_specials[VTERM_COLOR_CURSOR - VTERM_PALETTE], red);
+    ASSERT_STREQ(ask("\33]11;?\7"), "\33]11;rgb:0000/0000/ffff\7");
+    feed("\33]11;#0000ff\7I");
+    ASSERT_EQ(mode0_color(ink(8, 0)->bg_color), rgb(0, 0, 255));
+    feed("\33]111\7J");
+    ASSERT_EQ(mode0_color(ink(9, 0)->bg_color), color_256[0]);
+    ASSERT_EQ(color_256[0] & SCANVIDEO_ALPHA_MASK, 0);
+}
+
 UTEST(term, osc_ignores_line_feeds_inside)
 {
     fresh();

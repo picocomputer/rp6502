@@ -95,12 +95,12 @@
 #define TERM_MAX_GRIDS 3
 /* 16 parameters, as Linux's NPAR. More are dropped; the sequence still runs. */
 #define TERM_CSI_PARAM_MAX_LEN 16
-/* One OSC item, such as "rgb:ffff/ffff/ffff", or the bytes of a DCS string.
- * Longer ones are ignored. */
 /* The colors one OSC can ask for. They are answered when the OSC ends, and
  * this many answers are what the machine holds unread. */
 #define TERM_OSC_ASK_MAX 6
-#define TERM_OSC_SPEC_MAX 20
+/* One OSC item, such as "rgba:ffff/ffff/ffff/ffff", the longest color, or
+ * the bytes of a DCS string. Longer ones are ignored. */
+#define TERM_OSC_SPEC_MAX 24
 
 // What a DCS string is, in osc_stage: one kept in osc_spec, or DECRSPS's
 // DECCIR or DECTABSR, taken a byte at a time.
