@@ -43,6 +43,8 @@ typedef struct
     bool version;
     bool list_options;
     const char *ini;
+    uint32_t seed;
+    bool have_seed;
     uint32_t memseed;
     bool have_memseed;
     uint8_t memfill;

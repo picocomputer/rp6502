@@ -77,6 +77,7 @@ endfunction()
 rp6502_add_cli_test(help --help)
 
 foreach(_case
+    "seed;--seed;x"
     "memseed;--memseed;x"
     "memseed_range;--memseed;4294967296"
     "memfill_random;--memfill;random"

@@ -4,8 +4,12 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-/* The one generator every machine runs, written once so two machines given the
- * same seed answer with the same stream. Thirty-two bits because that is all
+/* The program's random numbers. random.c is the generator of every machine
+ * that has to repeat a stream, from a seed the user gives or from a savestate
+ * that a frontend replays, and of one with no random hardware to draw from.
+ * It is written once so two machines given the same seed answer with the same
+ * stream. Any other may leave random.c out and define sys_random alone, as
+ * the Pico does over its hardware. Thirty-two bits because that is all
  * anyone reads: the 6502's lrand syscall masks the result to 31 bits.
  */
 

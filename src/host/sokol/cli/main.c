@@ -92,8 +92,9 @@ static int run_dap(const cli_options *o)
 #endif
 
 
-/* host_seed returns the first seed of the program's RNG, chosen once from the
- * OS. A script's seed command restarts the RNG from a seed of its own. */
+/* host_seed returns the first seed of the program's RNG: --seed's, or one
+ * chosen once from the OS. A script's seed command restarts the RNG from a
+ * seed of its own. */
 static uint32_t run_seed;
 static bool run_seed_taken;
 
@@ -219,6 +220,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "rp6502-emu: --frames only applies to --screenshot or --crc; "
                         "a script's frames are its own (see 'run')\n");
         return 2;
+    }
+
+    if (o.have_seed)
+    {
+        run_seed = o.seed;
+        run_seed_taken = true;
     }
 
     /* The command-line settings are applied as config before sys_init.
