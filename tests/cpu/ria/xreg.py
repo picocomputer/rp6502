@@ -19,6 +19,8 @@ ATTR_EXIT_CODE = 0x07
 ATTR_SIGINT = 0x08
 ATTR_CLK_RUN_MS = 0x10
 
+RIA_VSYNC = 0xFFE3
+
 # Where the program keeps the first LRAND draw.
 DRAW = 0x0200
 
@@ -81,6 +83,14 @@ def xreg():
     # scanline count.
     for attr in range(ATTR_CLK_RUN_MS, ATTR_CLK_RUN_MS + 4):
         opn_errno(OP_ATTR_GET, attr)
+
+    # ATTR_BEL: 0 mutes the bell and 1 unmutes it. EINVAL is 7, the BEL
+    # character, and errno keeps it after the first call that sets it, so
+    # nearly every result below prints a BEL. The bell is muted before them.
+    opn(OP_ATTR_GET, ATTR_BEL)
+    push(0, 0, 0, 0)
+    opn(OP_ATTR_SET, ATTR_BEL)
+    opn(OP_ATTR_GET, ATTR_BEL)
 
     # A program's write to VGA channel 15, the control channel, fails with
     # EACCES.
@@ -178,20 +188,6 @@ def xreg():
         pushw(at)
         op1()
 
-    # ATTR_BEL: 0 mutes the bell and 1 unmutes it.
-    opn(OP_ATTR_GET, ATTR_BEL)
-    push(0, 0, 0, 0)
-    opn(OP_ATTR_SET, ATTR_BEL)
-    opn(OP_ATTR_GET, ATTR_BEL)
-    p.lda_imm(0x07)  # BEL, muted
-    p.putc_a()
-    push(0, 0, 0, 2)  # out of range
-    opn(OP_ATTR_SET, ATTR_BEL)
-    push(0, 0, 0, 1)
-    opn(OP_ATTR_SET, ATTR_BEL)
-    p.lda_imm(0x07)  # BEL, rings
-    p.putc_a()
-
     # The machine has no code page 1252, so that set fails with EINVAL and
     # 850 stays.
     for page in (850, 1252, 437):
@@ -269,6 +265,24 @@ def xreg():
     push(0, 0, 0)
     pushw(0x1000)
     op1()
+
+    # ATTR_BEL takes no 2, and the bell stays muted. The attribute acts at
+    # once and the console prints at its line's pace, so the BELs already
+    # sent have a frame to go out before it is unmuted. Then the last byte is
+    # the one BEL that rings.
+    push(0, 0, 0, 2)
+    opn(OP_ATTR_SET, ATTR_BEL)
+    for _ in range(2):
+        p.lda_abs(RIA_VSYNC)
+        tick = p.symbol(p.local("tick"))
+        p.cmp_abs(RIA_VSYNC)
+        p.beq(tick)
+    push(0, 0, 0, 1)
+    p.call_a(OP_ATTR_SET, ATTR_BEL)
+    p.call_a(OP_ATTR_GET, ATTR_BEL)
+    p.putc_a()
+    p.lda_imm(0x07)
+    p.putc_a()
     p.stp()
     return p
 
