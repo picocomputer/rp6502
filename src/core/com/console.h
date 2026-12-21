@@ -34,6 +34,12 @@ void console_reset(void);
 bool console_waiting(void);
 void console_eof(void);
 
+/* The console's read, started as a read of CON: starts it, for a program's
+ * poke to be its first input (rln_api_poke). False, with nothing started,
+ * while a read is outstanding, a line is still to be handed over or read,
+ * or input has ended. */
+bool console_rln_start(void);
+
 /* Everything written to the console has reached its terminals, the RIA's
  * copy included, the VGA is no longer at work on it (vga_console_busy), and
  * no smooth scroll is still moving: what a sync of the console waits for,

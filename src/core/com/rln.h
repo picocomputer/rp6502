@@ -90,21 +90,31 @@ typedef struct
 // That line end is dropped, so the line waits for the person's Enter.
 void rln_read_line(rln_read_callback_t callback, rln_history_t *history, rln_kill_t *kill);
 
+// A read starts with its reader waiting for the line all the time. A reader
+// that asks for its line by reading, as the console does for a program,
+// calls rln_hold_line_end as the read starts: the line end typed for it is
+// then held, and nothing typed after it is taken, until the reader's next
+// read calls rln_want_line, which ends the line with that line end. Between
+// reads the line stays open to the program's pokes.
+void rln_hold_line_end(void);
+void rln_want_line(void);
+
 // Read a line typed by a script, such as the monitor's UPLOAD chunk headers:
 // the line is laid out plainly, as rln_set_plain does, and it has no
 // history. The callback gets a timeout after timeout_ms with no input.
 void rln_read_line_script(rln_read_callback_t callback, uint32_t timeout_ms);
 
 // The source whose line end finished the line, for the callback to read the
-// bytes that follow from that source alone. COM_SOURCE_ANY when a poke, a
-// flush or the idle timeout finished it.
+// bytes that follow from that source alone. COM_SOURCE_ANY when a poke, the
+// idle timeout, or a flush with no line end held for the line finished it.
 com_source_t rln_line_source(void);
 
 // Give up a read in progress: the callback never fires.
 void rln_read_cancel(void);
 
-// Finish a read now, handing the line over through the callback. Returns
-// false when no read was in progress, or when the line is still empty.
+// Finish a read now, handing the line over through the callback, with a
+// line end held for it as that line end. Returns false when no read was in
+// progress, or when the line is still empty and no line end is held for it.
 bool rln_read_flush(void);
 
 // 6502 applications may configure the max length
@@ -238,7 +248,11 @@ bool rln_selected(void);
  * and no entry of its own at the front of the keyboard's queue. */
 bool rln_idle(void);
 
-// 6502 API entry points.
+// 6502 API entry points. A poke with no read in progress starts the
+// console's, as a read of CON: starts it, and is its first input, ahead of
+// anything typed. It waits for the line to be laid out. With a line still
+// to be handed to the program, or read by it, or the console's input ended,
+// it fails with EBUSY.
 bool rln_api_lastkey(void);
 bool rln_api_peek(void);
 bool rln_api_poke(void);
@@ -249,6 +263,9 @@ const char *rln_line(void);
 
 extern const sst_table_t rln_sst;
 
+/* Before API_DRIVER in every machine's list: the task pass that lays a
+ * read's line out takes nothing typed, so a poke waiting for the layout
+ * comes first. */
 #define RLN_DRIVER DRIVER(                                  \
     INIT(rln_init)                                          \
     TASK_FATFS(rln_task)                                    \
