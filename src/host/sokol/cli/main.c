@@ -47,6 +47,10 @@
 #include "host/sokol/dbg/dbgui.h"
 #endif
 
+/* The exit code of a --headless run that --frames ended, which is the one
+ * timeout(1) gives. */
+#define HEADLESS_TIMEOUT 124
+
 static uint32_t g_fb[VGA_MAX_WIDTH * VGA_MAX_HEIGHT];
 
 /* What the window shows the machine by. */
@@ -215,10 +219,10 @@ int main(int argc, char **argv)
     }
 #endif
 
-    if (o.have_frames && !o.screenshot && !o.crc)
+    if (o.have_frames && !o.screenshot && !o.crc && !o.headless)
     {
-        fprintf(stderr, "rp6502-emu: --frames only applies to --screenshot or --crc; "
-                        "a script's frames are its own (see 'run')\n");
+        fprintf(stderr, "rp6502-emu: --frames only applies to --headless, --screenshot "
+                        "or --crc; a script's frames are its own (see 'run')\n");
         return 2;
     }
 
@@ -406,10 +410,18 @@ int main(int argc, char **argv)
         /* Paced the way a window paces, without one: a deadline a frame ahead
          * and a sleep up to it. A stall of more than three frames, such as a
          * blocking console read, moves the deadline to now rather than being
-         * made up in a burst of frames. --phi2 0 drops the sleep. */
+         * made up in a burst of frames. --phi2 0 drops the sleep. A program
+         * still running after the last of --frames is stopped there. */
         uint64_t deadline = os_mono_ns() + VGA_FRAME_NS;
+        int frames = 0;
+        bool timed_out = false;
         while (!proc_exited() && !os_console_break_asked())
         {
+            if (o.have_frames && frames++ == o.frames)
+            {
+                timed_out = true;
+                break;
+            }
             vga_run_frame();
             console_idle();
             if (o.unpaced)
@@ -425,6 +437,12 @@ int main(int argc, char **argv)
         fflush(stdout);
         if (os_console_break_asked())
             os_console_break_exit(); /* does not return */
+        if (timed_out)
+        {
+            fprintf(stderr, "rp6502-emu: the program was still running after %d frames\n",
+                    o.frames);
+            return HEADLESS_TIMEOUT;
+        }
         return proc_get_exit_code();
     }
 
