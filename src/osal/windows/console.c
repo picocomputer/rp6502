@@ -131,13 +131,6 @@ static BOOL WINAPI con_ctrl(DWORD type)
     return FALSE;
 }
 
-static bool con_to_nul(int fd)
-{
-    return freopen("NUL", fd ? "w" : "r", fd == 0   ? stdin
-                                          : fd == 1 ? stdout
-                                                    : stderr) != NULL;
-}
-
 void os_console_init(void)
 {
     SetConsoleCtrlHandler(con_ctrl, TRUE);
@@ -151,31 +144,11 @@ void os_console_init(void)
      * program prints a newline, so these go to NUL too. */
     for (int fd = 0; fd < 3; fd++)
         if (_get_osfhandle(fd) == -1 || _get_osfhandle(fd) == -2)
-            if (!con_to_nul(fd))
+            if (freopen("NUL", fd ? "w" : "r", fd == 0   ? stdin
+                                              : fd == 1 ? stdout
+                                                        : stderr) == NULL)
                 break;
     atexit(con_restore);
-}
-
-/* Windows before 11 24H2 does not read the manifest's consoleAllocationPolicy
- * and opens a console for a start from Explorer. This process is then the only
- * one on it, where a shell's console has the shell too. A stream on it goes to
- * NUL, because a write to a console that has gone fails, and a failed write of
- * stdout ends the run. */
-void os_console_release(void)
-{
-    DWORD pid;
-    if (con_raw_on || GetConsoleProcessList(&pid, 1) != 1)
-        return;
-    bool on_console[3];
-    for (int fd = 0; fd < 3; fd++)
-    {
-        DWORD mode;
-        on_console[fd] = GetConsoleMode((HANDLE)_get_osfhandle(fd), &mode);
-    }
-    for (int fd = 0; fd < 3; fd++)
-        if (on_console[fd] && !con_to_nul(fd))
-            return;
-    FreeConsole();
 }
 
 void os_console_raw(bool on)

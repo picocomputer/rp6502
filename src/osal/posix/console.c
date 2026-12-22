@@ -160,11 +160,6 @@ void os_console_init(void)
     atexit(con_restore);
 }
 
-/* Only Windows opens a console for a program. */
-void os_console_release(void)
-{
-}
-
 void os_console_raw(bool on)
 {
     if (on == con_raw_on || !os_console_stdin_is_terminal())

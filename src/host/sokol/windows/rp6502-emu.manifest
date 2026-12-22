@@ -5,8 +5,7 @@
      The emulator is a console program, so a shell waits for it and it has the
      shell's console. Windows would also open a console for one started without
      a shell, such as from Explorer. The detached policy, which Windows 11 24H2
-     and later read, stops that. osal/windows/console.c closes it on the ones
-     before. -->
+     and later read, stops that. An older one shows the console. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>

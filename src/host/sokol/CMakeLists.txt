@@ -102,8 +102,25 @@ if(WIN32)
     # by name at run time.
     target_link_libraries(rp6502-emu PRIVATE d3d11 dxgi shell32 hid user32 ole32 avrt)
     # A console program, which a shell waits for and gives its console. The
-    # manifest keeps Windows from opening one when no shell started it.
-    if(MSVC)
+    # manifest keeps Windows from opening one when no shell started it, but
+    # Windows before 11 24H2 does not read that and shows a console window
+    # behind the emulator's.
+    #
+    # RP6502_EMU_NO_CONSOLE is for shipping a game with the emulator, where
+    # that window would only puzzle the player. It links a GUI program, which
+    # never has a console on any Windows. The cost is the command line: a
+    # shell does not wait for it, and --help and the rest print nothing there.
+    # Output that is redirected to a file or a pipe still arrives.
+    option(RP6502_EMU_NO_CONSOLE "Windows: link the emulator with no console" OFF)
+    if(RP6502_EMU_NO_CONSOLE)
+        # mainCRTStartup keeps main() as the entry point rather than the
+        # WinMain a GUI program would otherwise want.
+        if(MSVC)
+            target_link_options(rp6502-emu PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+        else()
+            target_link_options(rp6502-emu PRIVATE -mwindows)
+        endif()
+    elseif(MSVC)
         target_sources(rp6502-emu PRIVATE ${RP6502_SOKOL_OS}/rp6502-emu.manifest)
     endif()
     # Windows is the only platform without getopt

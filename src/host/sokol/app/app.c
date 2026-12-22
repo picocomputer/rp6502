@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "osal/console.h"
 #include "osal/dir.h"
 #include "osal/os.h"
 #include "host/sokol/app/gfx.h"
@@ -479,7 +478,6 @@ void app_prepare(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt,
  * there. The web player's is in its entry.c. */
 int entry_run(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt)
 {
-    os_console_release();
     int win_w, win_h;
     app_prepare(fb, scale, have_scale, exit_on_halt, &win_w, &win_h);
     sapp_run(&(sapp_desc){
