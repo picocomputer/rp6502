@@ -8,6 +8,7 @@
 #include "core/sys/driver.h"
 #include "core/api/api.h"
 #include "core/str/str.h"
+#include "core/sys/ria.h"
 #include "core/sys/sys.h"
 #include "machine.h"
 
@@ -93,7 +94,10 @@ void HOST_IN_RAM_FUNC api_task(void)
             api_active_op = op;
     }
     if (api_active_op && !ops_dispatch(api_active_op))
+    {
         api_active_op = 0;
+        ria_op_done();
+    }
 }
 
 /* api_task dispatches the op in flight whether or not the machine runs, so

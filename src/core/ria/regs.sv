@@ -63,7 +63,8 @@ module regs (
      * that arrives after the request is served is not offered to the
      * 6502 until another 6502 read sets the request. A read of word 26
      * takes back the byte the 6502 has not read. A write of word 27
-     * sets SIGINT and a read of it clears SIGINT. */
+     * sets the pending SIGINT and finished op whose bits it has, and a
+     * read of it clears SIGINT. */
     input logic b_we,
     input logic b_re,
     input logic [7:0] b_word,
@@ -97,16 +98,19 @@ module regs (
      * byte, so RIA_ATTR_SIGINT and the interrupt are one latch, as on the
      * other machines: the OS sets it with a write of word 27 for a Ctrl-C
      * and takes it with a read of word 27 for the attribute, and the reset
-     * of word 17 at the start of a ROM clears it with the rest. */
+     * of word 17 at the start of a ROM clears it with the rest. Bit 5 is an
+     * op that finished, which the OS sets the same way just before it
+     * releases the 6502. */
     logic [7:0] irq_pending /*verilator public_flat_rd*/;
     logic [7:0] irq_enabled /*verilator public_flat_rd*/;
     logic [7:0] pend_next;
-    logic sig_set, sig_take;
+    logic [7:0] os_set;
+    logic sig_take;
     /* A vsync that comes on a clock that is not calm waits for one. */
     logic vsync_due, vsync_now;
     always_comb vsync_now = (vsync_pulse || vsync_due) && calm;
     always_comb begin
-        sig_set = b_we && b_word == 8'd27;
+        os_set = b_we && b_word == 8'd27 ? b_wdata[7:0] & 8'h60 : 8'h00;
         sig_take = b_re && b_word == 8'd27;
         pend_next = irq_pending;
         if (en && cs && !we && rs == 5'h10)
@@ -117,8 +121,7 @@ module regs (
             pend_next = pend_next & ~8'h40;
         if (vsync_now)
             pend_next = pend_next | 8'h80;
-        if (sig_set)
-            pend_next = pend_next | 8'h40;
+        pend_next = pend_next | os_set;
     end
     always_comb regs_irq = (irq_pending & irq_enabled) != 8'h00;
 

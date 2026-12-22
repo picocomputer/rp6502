@@ -114,6 +114,7 @@ int main(void)
             {
                 proc_exit((int16_t)API_AX);
                 api_return_ax(0);
+                api_set_regs_released();
             }
         }
         sys_task();

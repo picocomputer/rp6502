@@ -44,7 +44,7 @@ void ria_trigger_vsync(void);
 typedef struct
 {
     uint64_t PINS;       /* the last bus cycle, published for the debug UI */
-    uint8_t irq_enabled; /* $FFF0 enable mask (VSYNC/SIGINT) */
+    uint8_t irq_enabled; /* $FFF0 enable mask, of RIA_IRQ_ bits */
     uint8_t irq_pending; /* latched sources, asserting IRQB while also enabled */
 } ria_t;
 

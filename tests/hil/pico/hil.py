@@ -18,6 +18,7 @@ from pathlib import Path
 
 import rig
 import roms
+from irq_rom import irq_result
 import screen
 
 import build
@@ -572,6 +573,30 @@ def second_login(host, port):
         data = b""
     s.close()
     return f"connected, got {data!r}" if data else "refused (closed)"
+
+
+def test_irq(r):
+    """An interrupt handler makes 60000 calls, each started by the interrupt
+    of the one before, while VSYNC interrupts and the program writes XRAM.
+    Every call interrupts once. Then VSYNC alone for 30 s, none taken
+    twice."""
+    b = r.board
+    bad = []
+    for name, calls in (("hil-irq", 60000), ("hil-irq-vsync", 0)):
+        b.run_in_ram(r.rom(name))
+        got = None
+        for line in b.lines(50):
+            if line is None:
+                break
+            if "irq" in line:
+                got = irq_result(line)
+                break
+        b.stop()
+        print(f"{name}: {got}", flush=True)
+        if got != (calls, 0, 0):
+            bad.append(f"{name}: {got} for {(calls, 0, 0)}")
+    if bad:
+        raise Fail("; ".join(bad))
 
 
 def test_update(r):

@@ -48,55 +48,77 @@ static volatile int16_t rw_pos;
 static volatile int16_t rw_end;
 static ria_callback_t action_callback;
 
-#define RIA_IRQ_VSYNC 0x80
-#define RIA_IRQ_SIGINT 0x40
-
+/* The interrupts belong to core 1, where act_loop alone changes the enable
+ * mask, the pending sources, $FFF0 while no transfer runs, and IRQB, so the
+ * 6502's read of $FFF0 clears exactly what it read and nothing puts it back.
+ * Core 0 asks through irq_ask, which act_loop looks at whenever no 6502 access
+ * waits. */
 static volatile uint8_t irq_enabled;
-static volatile uint8_t vsync_pending;
-static volatile uint8_t sigint_pending;
+static volatile uint8_t irq_pending;
 
-void ria_trigger_vsync(void)
+/* Each source is a byte that core 0 sets to its RIA_IRQ_ bit, from the main
+ * loop or an interrupt, and act_loop clears as it takes it. The command is the
+ * main loop's alone, and act_loop clears it once it is done. */
+enum irq_command {
+    irq_command_none = 0,
+    irq_command_sync, // nothing but the wait
+    irq_command_take_sigint,
+    irq_command_stop,
+    irq_command_run,
+};
+static volatile union
 {
-    if (action_state == action_state_idle)
+    uint32_t any;
+    struct
     {
-        vsync_pending = RIA_IRQ_VSYNC;
-        __dmb();
-        REGS(0xFFF0) = vsync_pending | sigint_pending;
-        if (irq_enabled & RIA_IRQ_VSYNC)
-            gpio_put(CPU_IRQB_PIN, false);
-    }
+        uint8_t vsync;
+        uint8_t sigint;
+        uint8_t op;
+        uint8_t command;
+    };
+} irq_ask;
+
+static void HOST_IN_RAM_FUNC irq_command(enum irq_command command)
+{
+    __dmb();
+    irq_ask.command = command;
+    while (irq_ask.command != irq_command_none)
+        tight_loop_contents();
+    __dmb();
 }
 
-// sigint_pending is set even during a transfer, but $FFF0 is written only
-// when no transfer is running, because the loop that the 6502 runs for a
-// transfer is written at $FFF0. ria_task rewrites $FFF0 and IRQB from the
-// pending flags once the transfer ends.
+void HOST_IN_RAM_FUNC ria_trigger_vsync(void)
+{
+    irq_ask.vsync = RIA_IRQ_VSYNC;
+}
+
 void HOST_IN_RAM_FUNC ria_trigger_sigint(void)
 {
-    sigint_pending = RIA_IRQ_SIGINT;
-    if (action_state == action_state_idle)
-    {
-        __dmb();
-        REGS(0xFFF0) = vsync_pending | sigint_pending;
-        if (irq_enabled & RIA_IRQ_SIGINT)
-            gpio_put(CPU_IRQB_PIN, false);
-    }
+    irq_ask.sigint = RIA_IRQ_SIGINT;
+}
+
+/* With interrupts off, so the release follows the latch by less than the 6502
+ * takes to enter its handler. */
+void HOST_IN_RAM_FUNC ria_op_done(void)
+{
+    uint32_t irqs = save_and_disable_interrupts();
+    irq_ask.op = RIA_IRQ_OP;
+    __dmb();
+    api_set_regs_released();
+    restore_interrupts(irqs);
 }
 
 bool HOST_IN_RAM_FUNC ria_get_sigint(void)
 {
-    if (!sigint_pending)
+    if (!irq_ask.sigint && !(irq_pending & RIA_IRQ_SIGINT))
         return false;
-    sigint_pending = 0;
+    irq_command(irq_command_take_sigint);
     return true;
 }
 
 void ria_run(void)
 {
-    irq_enabled = 0;
-    vsync_pending = 0;
-    sigint_pending = 0;
-    REGS(0xFFF0) = 0;
+    irq_command(irq_command_run);
 }
 
 static int HOST_IN_FLASH_FUNC ria_verify_error_response(char *buf,
@@ -113,6 +135,9 @@ static int HOST_IN_FLASH_FUNC ria_verify_error_response(char *buf,
  * compares the bytes above $FFF9 against what the write put there. */
 static void HOST_IN_FLASH_FUNC ria_action_start(void)
 {
+    // act_loop may still be writing $FFF0 for an interrupt that came before
+    // action_state changed.
+    irq_command(irq_command_sync);
     saved_reset_vec = REGSW(0xFFFC);
     REGSW(0xFFFC) = 0xFFF0;
     if (action_state == action_state_write)
@@ -195,15 +220,7 @@ static void HOST_IN_FLASH_FUNC ria_verify_start(void)
 void HOST_IN_RAM_FUNC ria_task(void)
 {
     if (action_state == action_state_idle)
-    {
-        // A trigger on core 0 can race the clear in act_loop on core 1 and
-        // leave $FFF0 or IRQB out of step with the pending flags, so both are
-        // rewritten from the flags on every idle pass.
-        uint8_t live = vsync_pending | sigint_pending;
-        REGS(0xFFF0) = live;
-        gpio_put(CPU_IRQB_PIN, (live & irq_enabled) == 0);
         return;
-    }
     if (action_result == RIA_ACTION_RESULT_NONE)
     {
         if (time_reached(action_watchdog_timer))
@@ -338,8 +355,7 @@ static void ria_uart_rx_clear(void)
 
 void ria_stop(void)
 {
-    irq_enabled = 0;
-    gpio_put(CPU_IRQB_PIN, true);
+    irq_command(irq_command_stop);
 }
 
 /* sys_commit calls sys_stop, which lowers RESB, before it calls the break
@@ -359,6 +375,58 @@ static inline __attribute__((always_inline)) void ria_aud_push(uint16_t addr, ui
         return;
     if (!RING_PUT(&ria_aud.ring, pix))
         ria_aud.lost++;
+}
+
+/* $FFF0 and IRQB from the pending sources. The loop that the 6502 runs for a
+ * transfer is at $FFF0, so they wait out the transfer, and the start of the
+ * program after it clears them. */
+static inline __attribute__((always_inline)) void irq_publish(uint8_t pending)
+{
+    irq_pending = pending;
+    if (action_state != action_state_idle)
+        return;
+    REGS(0xFFF0) = pending;
+    gpio_put(CPU_IRQB_PIN, (pending & irq_enabled) == 0);
+}
+
+/* What core 0 asked for. A source is cleared before it is latched, so one that
+ * comes again after that is kept. */
+static inline __attribute__((always_inline)) void irq_serve(uint32_t ask)
+{
+    uint8_t pending = irq_pending;
+    const uint8_t command = ask >> 24;
+    switch (command)
+    {
+    case irq_command_take_sigint:
+        irq_ask.sigint = 0;
+        ask &= ~((uint32_t)RIA_IRQ_SIGINT << 8);
+        pending &= ~RIA_IRQ_SIGINT;
+        break;
+    case irq_command_run:
+        irq_ask.vsync = 0;
+        irq_ask.sigint = 0;
+        irq_ask.op = 0;
+        ask = 0;
+        pending = 0;
+        __attribute__((fallthrough));
+    case irq_command_stop:
+        irq_enabled = 0;
+        break;
+    }
+    if (ask & RIA_IRQ_VSYNC)
+        irq_ask.vsync = 0;
+    if (ask & RIA_IRQ_SIGINT << 8)
+        irq_ask.sigint = 0;
+    if (ask & RIA_IRQ_OP << 16)
+        irq_ask.op = 0;
+    __dmb();
+    pending |= (ask & RIA_IRQ_VSYNC) | (ask >> 8 & RIA_IRQ_SIGINT) | (ask >> 16 & RIA_IRQ_OP);
+    irq_publish(pending);
+    if (command)
+    {
+        __dmb();
+        irq_ask.command = irq_command_none;
+    }
 }
 
 #define CASE_READ(addr) (addr & 0x1F)
@@ -432,15 +500,7 @@ __attribute__((optimize("O3"), flatten)) static void __scratch_x("act_loop") act
                     __attribute__((fallthrough));
                 case CASE_READ(0xFFF0): // IRQ event read + selective clear
                     if (action_state == action_state_idle)
-                    {
-                        if (data & RIA_IRQ_VSYNC)
-                            vsync_pending = 0;
-                        if (data & RIA_IRQ_SIGINT)
-                            sigint_pending = 0;
-                        uint8_t live = vsync_pending | sigint_pending;
-                        REGS(0xFFF0) = live;
-                        gpio_put(CPU_IRQB_PIN, (live & irq_enabled) == 0);
-                    }
+                        irq_publish(irq_pending & ~data);
                     break;
                 case CASE_WRITE(0xFFEF): // OS function call
                     API_OP = data;       // get ahead of DMA
@@ -450,6 +510,7 @@ __attribute__((optimize("O3"), flatten)) static void __scratch_x("act_loop") act
                         API_STACK = 0;
                         xstack_ptr = XSTACK_SIZE;
                         api_return_ax(0);
+                        api_set_regs_released();
                     }
                     else if (data == 0xFF) // exit()
                     {
@@ -542,6 +603,12 @@ __attribute__((optimize("O3"), flatten)) static void __scratch_x("act_loop") act
                 }
                 }
             }
+        }
+        else
+        {
+            const uint32_t ask = irq_ask.any;
+            if (ask)
+                irq_serve(ask);
         }
     }
 }
