@@ -131,36 +131,51 @@ static BOOL WINAPI con_ctrl(DWORD type)
     return FALSE;
 }
 
-void os_console_attach(void)
+static bool con_to_nul(int fd)
+{
+    return freopen("NUL", fd ? "w" : "r", fd == 0   ? stdin
+                                          : fd == 1 ? stdout
+                                                    : stderr) != NULL;
+}
+
+void os_console_init(void)
 {
     SetConsoleCtrlHandler(con_ctrl, TRUE);
-    HANDLE pre_out = GetStdHandle(STD_OUTPUT_HANDLE);
-    HANDLE pre_err = GetStdHandle(STD_ERROR_HANDLE);
-    HANDLE pre_in = GetStdHandle(STD_INPUT_HANDLE);
-    if (AttachConsole(ATTACH_PARENT_PROCESS))
-    {
-        if (!pre_out || pre_out == INVALID_HANDLE_VALUE)
-            freopen("CONOUT$", "w", stdout);
-        if (!pre_err || pre_err == INVALID_HANDLE_VALUE)
-            freopen("CONOUT$", "w", stderr);
-        if (!pre_in || pre_in == INVALID_HANDLE_VALUE)
-            freopen("CONIN$", "r", stdin);
-    }
     /* A launcher may start this process with one of the three closed, and the
      * CRT hands the next file opened the lowest free descriptor. Pointing each
      * closed one at NUL first keeps a later fopen from becoming the descriptor
-     * that stdio reads and writes. Started from Explorer, with no console to
-     * attach to, the three are not closed but tied to no stream, which
-     * _get_osfhandle answers with -2. A flush of stdout then goes to the CRT's
+     * that stdio reads and writes. Started from Explorer, with no console,
+     * the three are not closed but tied to no stream, which _get_osfhandle
+     * answers with -2. A flush of stdout then goes to the CRT's
      * invalid parameter handler, which ends the process, the first time the
      * program prints a newline, so these go to NUL too. */
     for (int fd = 0; fd < 3; fd++)
         if (_get_osfhandle(fd) == -1 || _get_osfhandle(fd) == -2)
-            if (freopen("NUL", fd ? "w" : "r", fd == 0   ? stdin
-                                              : fd == 1 ? stdout
-                                                        : stderr) == NULL)
+            if (!con_to_nul(fd))
                 break;
     atexit(con_restore);
+}
+
+/* Windows before 11 24H2 does not read the manifest's consoleAllocationPolicy
+ * and opens a console for a start from Explorer. This process is then the only
+ * one on it, where a shell's console has the shell too. A stream on it goes to
+ * NUL, because a write to a console that has gone fails, and a failed write of
+ * stdout ends the run. */
+void os_console_release(void)
+{
+    DWORD pid;
+    if (con_raw_on || GetConsoleProcessList(&pid, 1) != 1)
+        return;
+    bool on_console[3];
+    for (int fd = 0; fd < 3; fd++)
+    {
+        DWORD mode;
+        on_console[fd] = GetConsoleMode((HANDLE)_get_osfhandle(fd), &mode);
+    }
+    for (int fd = 0; fd < 3; fd++)
+        if (on_console[fd] && !con_to_nul(fd))
+            return;
+    FreeConsole();
 }
 
 void os_console_raw(bool on)

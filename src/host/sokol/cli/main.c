@@ -151,7 +151,7 @@ static const char *save_file_from(const char *file)
 
 int main(int argc, char **argv)
 {
-    os_console_attach();
+    os_console_init();
 #ifdef _WIN32
     argv = entry_argv_utf8(&argc);
     if (!argv)

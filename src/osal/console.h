@@ -16,7 +16,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-void os_console_attach(void);
+/* Called once, first thing: the break handlers, and standard streams that a
+ * launcher left closed. */
+void os_console_init(void);
+
+/* A window is about to open. A console that the system opened for this process
+ * alone closes, unless it is in raw mode as the machine's console. */
+void os_console_release(void);
+
 bool os_console_is_terminal(void);
 bool os_console_stdin_is_terminal(void);
 bool os_console_stderr_is_terminal(void);

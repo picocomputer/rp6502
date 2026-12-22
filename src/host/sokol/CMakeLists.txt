@@ -101,13 +101,10 @@ if(WIN32)
     # The XInput runtime is not linked here because windows/gamepad.c loads it
     # by name at run time.
     target_link_libraries(rp6502-emu PRIVATE d3d11 dxgi shell32 hid user32 ole32 avrt)
-    # The GUI subsystem keeps Windows from opening a console for the program,
-    # and mainCRTStartup keeps main() as the entry point rather than the
-    # WinMain the GUI subsystem would otherwise want.
+    # A console program, which a shell waits for and gives its console. The
+    # manifest keeps Windows from opening one when no shell started it.
     if(MSVC)
-        target_link_options(rp6502-emu PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
-    else()
-        target_link_options(rp6502-emu PRIVATE -mwindows)
+        target_sources(rp6502-emu PRIVATE ${RP6502_SOKOL_OS}/rp6502-emu.manifest)
     endif()
     # Windows is the only platform without getopt
     rp6502_submodule(vendor/wingetopt SENTINEL src/getopt.c
