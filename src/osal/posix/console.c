@@ -141,7 +141,7 @@ static void con_hook(int sig)
         signal(sig, SIG_IGN);
 }
 
-void os_console_attach(void)
+void os_console_init(void)
 {
     /* An open before this would land on any of 0, 1 and 2 the launcher left
      * closed, and the console would then read the file that got fd 0. */

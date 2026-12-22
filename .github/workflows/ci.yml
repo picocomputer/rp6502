@@ -19,6 +19,10 @@ env:
   PICO_SDK_VERSION: "2.3.1"
   PICO_TOOLS_TAG: "v2.3.1-0"
   ARM_TOOLCHAIN: "15.2.Rel1"
+  # Every FPGA core is fit with 17.0.2 Lite, as it is locally; the mister tag
+  # is that Quartus with Cyclone V, pinned by digest so the Quartus a fit runs
+  # on cannot change under it.
+  QUARTUS_IMAGE: raetro/quartus:mister@sha256:55442b161163dc7723e3d4917ce046fcb682478365fe9320756c9a4ae7d7d4ce
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -861,24 +865,73 @@ jobs:
       - name: Run simulation tests
         run: ctest --test-dir build/rtl --output-on-failure --parallel $(nproc)
 
+  # quartus: the one download of the Quartus image, for the pocket and mister
+  # jobs. A registry limits how often the image's 5.7 GB layer can be asked
+  # for, and refused one of the two when each pulled its own. They take it
+  # from the cache instead, and so does the next run, which downloads nothing
+  # while the cache holds it.
+  #
+  # The cache holds the container's files in one stream and the image's
+  # settings beside it. docker import reads the stream as it is unpacked,
+  # where docker load would first write all of it to the runner's disk.
+  # ---------------------------------------------------------------------------
+  quartus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Look for the image
+        id: image
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/quartus
+          key: quartus-${{ env.QUARTUS_IMAGE }}
+          lookup-only: true
+
+      - name: Download the image
+        if: steps.image.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          mkdir -p ~/quartus
+          # From GitHub's registry, inside GitHub's network, or the same image
+          # from Docker Hub when GitHub's refuses. The digest makes them the
+          # same.
+          image="ghcr.io/$QUARTUS_IMAGE"
+          docker pull "$image" || {
+            image="docker.io/$QUARTUS_IMAGE"
+            docker pull "$image"
+          }
+          docker image inspect "$image" | jq -r '.[0].Config
+            | (.Env[] | "ENV " + .), "WORKDIR " + .WorkingDir,
+              "ENTRYPOINT " + (.Entrypoint | tojson)' > ~/quartus/settings
+          container=$(docker create "$image")
+          docker export "$container" | zstd -T0 -q -o ~/quartus/files.tar.zst
+          docker rm "$container"
+          docker rmi "$image"
+          ls -l ~/quartus
+
+      - name: Keep the image
+        if: steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/quartus
+          key: quartus-${{ env.QUARTUS_IMAGE }}
+
+  # ---------------------------------------------------------------------------
   # pocket: the bitstream, and whether it closed. Quartus writes one out either
   # way, so the slack is the thing being tested here — the .rbf_r is a
   # by-product.
   #
-  # A fit is minutes and needs a 6 GB Quartus image, and it used to be
-  # gated on whether the diff touched anything the fit reads. Answering that
-  # took a job of its own that configured two trees to find out, and the
-  # answer was not worth what it cost to ask.
+  # A fit is minutes and needs a 6 GB Quartus image, and most pushes change
+  # nothing it reads: the firmware is not in a bitstream. So each FPGA job
+  # first builds fit_key, a checksum of every byte the fit is made from, which
+  # needs no Quartus. A fit of that key that passed its gates is in the cache,
+  # and the job packages it, or it is not, and the job fits and keeps it. A
+  # tag always fits, so a release is dated and fitted as itself.
   pocket:
-    needs: [version]
+    needs: [version, quartus]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # Every FPGA core is fit with 17.0.2 Lite, as it is locally; the
-      # mister tag is that Quartus with Cyclone V. GitHub's registry holds
-      # the same image as Docker Hub, inside GitHub's network, pinned by
-      # digest so the Quartus a fit runs on cannot change under it.
-      QUARTUS_IMAGE: ghcr.io/raetro/quartus:mister@sha256:55442b161163dc7723e3d4917ce046fcb682478365fe9320756c9a4ae7d7d4ce
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-pocket.zip
     steps:
       - uses: actions/checkout@v7
@@ -894,10 +947,31 @@ jobs:
             build-essential cmake ninja-build python3
             gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf
 
+      - name: Take the fit's key
+        id: fit
+        run: |
+          set -euxo pipefail
+          cmake --preset release \
+            -DRP6502_VERSION="${{ needs.version.outputs.fwver }}" \
+            -DRP6502_CI="${{ needs.version.outputs.fwci }}"
+          cmake --build --preset release --target fit_key
+          echo "key=$(cat "$GITHUB_WORKSPACE/build/pocket/fit.key")" >> "$GITHUB_OUTPUT"
+        working-directory: src/host/pocket
+
+      - name: Look for a fit of that key
+        id: fitted
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/pocket/bitstream/output_files
+            build/pocket/bitstream/signoff.stamp
+            build/pocket/bitstream/core.bin
+          key: fit-pocket-${{ env.QUARTUS_IMAGE }}-${{ steps.fit.outputs.key }}
+
       # Quartus as shims into its container; the action says why.
       - uses: ./.github/actions/quartus
-        with:
-          image: ${{ env.QUARTUS_IMAGE }}
+        if: steps.fitted.outputs.cache-hit != 'true'
 
       # One preset and the default target. The pocket tree is Quartus and the
       # RISC-V compiler and nothing else — no Verilator, which this runner
@@ -909,13 +983,23 @@ jobs:
       # without the firmware boots a soft CPU fetching zeros, which looks
       # exactly like dead hardware and is not.
       - name: Build core package
+        env:
+          FITTED: ${{ steps.fitted.outputs.cache-hit == 'true' && 'ON' || 'OFF' }}
         run: |
           set -euxo pipefail
-          cmake --preset release \
-            -DRP6502_VERSION="${{ needs.version.outputs.fwver }}" \
-            -DRP6502_CI="${{ needs.version.outputs.fwci }}"
+          cmake --preset release -DRP6502_FITTED="$FITTED"
           cmake --build --preset release
         working-directory: src/host/pocket
+
+      - name: Keep the fit
+        if: github.ref_type != 'tag' && steps.fitted.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/pocket/bitstream/output_files
+            build/pocket/bitstream/signoff.stamp
+            build/pocket/bitstream/core.bin
+          key: fit-pocket-${{ env.QUARTUS_IMAGE }}-${{ steps.fit.outputs.key }}
 
       # The fit's reports, kept whether the build passes or fails. A timing
       # failure names its paths only in rp6502.paths.rpt and the .sta.rpt,
@@ -961,11 +1045,10 @@ jobs:
   # The exported tree, build/mister/RP6502_MiSTer with its releases/, is
   # what mister-branch publishes to the branch mister on a tag.
   mister:
-    needs: [version]
+    needs: [version, quartus]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      QUARTUS_IMAGE: ghcr.io/raetro/quartus:mister@sha256:55442b161163dc7723e3d4917ce046fcb682478365fe9320756c9a4ae7d7d4ce
       ARCHIVE: rp6502-${{ needs.version.outputs.version }}-mister.zip
     steps:
       - uses: actions/checkout@v7
@@ -987,19 +1070,50 @@ jobs:
           git fetch -q --depth 1 "$url" "$commit"
           git rev-parse "$commit:sys"
 
-      - uses: ./.github/actions/quartus
-        with:
-          image: ${{ env.QUARTUS_IMAGE }}
-
-      - name: Build core package
+      - name: Take the fit's key
+        id: fit
         run: |
           set -euxo pipefail
           cmake --preset release \
             -DRP6502_MISTER_SYS_REPO="$RUNNER_TEMP/Template_MiSTer" \
             -DRP6502_VERSION="${{ needs.version.outputs.fwver }}" \
             -DRP6502_CI="${{ needs.version.outputs.fwci }}"
+          cmake --build --preset release --target fit_key
+          echo "key=$(cat "$GITHUB_WORKSPACE/build/mister/fit.key")" >> "$GITHUB_OUTPUT"
+        working-directory: src/host/mister
+
+      - name: Look for a fit of that key
+        id: fitted
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/mister/bitstream/output_files
+            build/mister/bitstream/signoff.stamp
+            build/mister/bitstream/build_id.v
+          key: fit-mister-${{ env.QUARTUS_IMAGE }}-${{ steps.fit.outputs.key }}
+
+      - uses: ./.github/actions/quartus
+        if: steps.fitted.outputs.cache-hit != 'true'
+
+      - name: Build core package
+        env:
+          FITTED: ${{ steps.fitted.outputs.cache-hit == 'true' && 'ON' || 'OFF' }}
+        run: |
+          set -euxo pipefail
+          cmake --preset release -DRP6502_FITTED="$FITTED"
           cmake --build --preset release
         working-directory: src/host/mister
+
+      - name: Keep the fit
+        if: github.ref_type != 'tag' && steps.fitted.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/mister/bitstream/output_files
+            build/mister/bitstream/signoff.stamp
+            build/mister/bitstream/build_id.v
+          key: fit-mister-${{ env.QUARTUS_IMAGE }}-${{ steps.fit.outputs.key }}
 
       # The fit's reports, kept whether the build passes or fails, as the
       # pocket job keeps its own.

@@ -60,6 +60,16 @@ static bool cli_number(const char *s, long long *out)
     return true;
 }
 
+/* A seed is any 32-bit number. */
+static bool cli_seed(const char *s, uint32_t *seed)
+{
+    long long v;
+    if (!cli_number(s, &v) || v < 0 || v > UINT32_MAX)
+        return false;
+    *seed = (uint32_t)v;
+    return true;
+}
+
 static bool cli_bad(const char *opt, const char *value)
 {
     fprintf(stderr, "rp6502-emu: bad %s '%s'\n", opt, value);
@@ -72,7 +82,8 @@ static bool cli_bad(const char *opt, const char *value)
 enum
 {
     OPT_HELP = 256, OPT_SCREENSHOT, OPT_FRAMES, OPT_SCALE, OPT_FILTER, OPT_SCRIPT,
-    OPT_SAVE_FILE, OPT_BGCOLOR, OPT_PHI2, OPT_CP, OPT_MEMSEED, OPT_MEMFILL,
+    OPT_SAVE_FILE, OPT_BGCOLOR, OPT_PHI2, OPT_CP, OPT_SEED, OPT_MEMSEED,
+    OPT_MEMFILL,
     OPT_MUTE, OPT_DEBUG, OPT_DAP, OPT_VERSION, OPT_INI,
     OPT_CRC, OPT_HEADLESS, OPT_STDIN, OPT_ASPECT, OPT_LIST_OPTIONS,
 #ifndef __EMSCRIPTEN__
@@ -94,6 +105,7 @@ static const struct option longopts[] = {
     {"bgcolor",      required_argument, NULL, OPT_BGCOLOR},
     {"phi2",         required_argument, NULL, OPT_PHI2},
     {"cp",           required_argument, NULL, OPT_CP},
+    {"seed",         required_argument, NULL, OPT_SEED},
     {"memseed",      required_argument, NULL, OPT_MEMSEED},
     {"memfill",      required_argument, NULL, OPT_MEMFILL},
     {"mute",         no_argument,       NULL, OPT_MUTE},
@@ -118,7 +130,9 @@ void cli_usage(FILE *out, const char *argv0)
             "                            a value, and exit\n"
             "  --screenshot <file.png>   render headlessly to PNG and exit\n"
             "  --crc                     render headlessly, print the canvas CRC-32 and exit\n"
-            "  --frames <n>              frames to run before the screenshot or crc (default 120)\n"
+            "  --frames <n>              frames to run before the screenshot or crc (default 120);\n"
+            "                            with --headless, the most to run: a program still\n"
+            "                            running then is stopped, with exit code 124\n"
             "  --scale <n>               window scale, fractional ok (default 1.5)\n"
             "  --filter <f>              nearest|linear|sharp (default sharp)\n"
             "  --aspect <a>              4:3|16:9|16:10: a 640x480, 640x360 or 640x400\n"
@@ -140,6 +154,8 @@ void cli_usage(FILE *out, const char *argv0)
             "                            0 runs unpaced, warping time\n"
             "  --cp <n>                  OEM code page (437/720/737/771/775/850/852/855/\n"
             "                            857/860-866/869, default 437)\n"
+            "  --seed <n>                seed of the program's random numbers,\n"
+            "                            0-4294967295 (default: host entropy)\n"
             "  --memseed <n>             seed of the random RAM and XRAM fill,\n"
             "                            0-4294967295 (default: host entropy)\n"
             "  --memfill <byte>          fill RAM and XRAM with one byte, as $FF or 255,\n"
@@ -286,15 +302,16 @@ int cli_parse_args(int argc, char **argv, cli_options *o)
             o->code_page = (int)v;
             break;
         }
+        case OPT_SEED:
+            if (!cli_seed(optarg, &o->seed))
+                return cli_bad("--seed", optarg), 2;
+            o->have_seed = true;
+            break;
         case OPT_MEMSEED:
-        {
-            long long v;
-            if (!cli_number(optarg, &v) || v < 0 || v > UINT32_MAX)
+            if (!cli_seed(optarg, &o->memseed))
                 return cli_bad("--memseed", optarg), 2;
-            o->memseed = (uint32_t)v;
             o->have_memseed = true;
             break;
-        }
         case OPT_MEMFILL:
         {
             long long v;

@@ -16,6 +16,7 @@ rp6502_add_script_test(NAME state_load_after_stop COMMAND
 rp6502_add_script_test(NAME capture COMMAND capture.txt ${STDIO_ROM})
 
 rp6502_add_script_test(NAME headless_eof COMMAND headless_eof.py ${STDIO_ROM})
+rp6502_add_script_test(NAME headless_frames COMMAND headless_eof.py ${STDIO_ROM})
 
 # A pty stands in for the host's terminal.
 if(NOT WIN32)
@@ -77,6 +78,7 @@ endfunction()
 rp6502_add_cli_test(help --help)
 
 foreach(_case
+    "seed;--seed;x"
     "memseed;--memseed;x"
     "memseed_range;--memseed;4294967296"
     "memfill_random;--memfill;random"
@@ -84,7 +86,7 @@ foreach(_case
     "phi2;--phi2;fast"
     "scale;--scale;abc"
     "cp;--cp;4o7"
-    "frames_without_screenshot;--frames;10"
+    "frames_with_window;--frames;10"
     "headless_with_script;--headless;--script;-"
     "headless_with_crc;--headless;--crc"
     "aspect;--aspect;5:4"

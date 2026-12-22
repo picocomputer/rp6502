@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """The ROMs of the hardware tests, in the assembler of the test suite."""
 
+from irq_rom import irq_rom
 from rp6502_asm import (API_A, API_ERRNO, API_X, OP_ATTR_GET, OP_ATTR_SET,
                         OP_CLOSE, OP_EXIT, OP_OPEN, OP_READ_XRAM, OP_REMOVE,
                         OP_WRITE_XRAM, O_CREAT, O_RDONLY, O_TRUNC, O_WRONLY,
@@ -924,4 +925,5 @@ def dcon():
 
 ROMS = {"hil-tput": tput, "hil-audio": audio, "hil-bus": bus, "hil-term": term,
         "hil-term-loaded": term_loaded, "hil-sizes": sizes, "hil-wide": wide,
-        "hil-dcon": dcon}
+        "hil-dcon": dcon, "hil-irq": lambda: irq_rom(60000),
+        "hil-irq-vsync": lambda: irq_rom(0, 1800)}

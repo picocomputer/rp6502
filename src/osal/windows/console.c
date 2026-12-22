@@ -131,27 +131,15 @@ static BOOL WINAPI con_ctrl(DWORD type)
     return FALSE;
 }
 
-void os_console_attach(void)
+void os_console_init(void)
 {
     SetConsoleCtrlHandler(con_ctrl, TRUE);
-    HANDLE pre_out = GetStdHandle(STD_OUTPUT_HANDLE);
-    HANDLE pre_err = GetStdHandle(STD_ERROR_HANDLE);
-    HANDLE pre_in = GetStdHandle(STD_INPUT_HANDLE);
-    if (AttachConsole(ATTACH_PARENT_PROCESS))
-    {
-        if (!pre_out || pre_out == INVALID_HANDLE_VALUE)
-            freopen("CONOUT$", "w", stdout);
-        if (!pre_err || pre_err == INVALID_HANDLE_VALUE)
-            freopen("CONOUT$", "w", stderr);
-        if (!pre_in || pre_in == INVALID_HANDLE_VALUE)
-            freopen("CONIN$", "r", stdin);
-    }
     /* A launcher may start this process with one of the three closed, and the
      * CRT hands the next file opened the lowest free descriptor. Pointing each
      * closed one at NUL first keeps a later fopen from becoming the descriptor
-     * that stdio reads and writes. Started from Explorer, with no console to
-     * attach to, the three are not closed but tied to no stream, which
-     * _get_osfhandle answers with -2. A flush of stdout then goes to the CRT's
+     * that stdio reads and writes. Started from Explorer, with no console,
+     * the three are not closed but tied to no stream, which _get_osfhandle
+     * answers with -2. A flush of stdout then goes to the CRT's
      * invalid parameter handler, which ends the process, the first time the
      * program prints a newline, so these go to NUL too. */
     for (int fd = 0; fd < 3; fd++)

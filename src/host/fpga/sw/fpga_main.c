@@ -87,6 +87,8 @@ static void main_stage(void)
     const char *why = ok ? sys_launch(argv0 ? argv0 : "") : main_refusal(fd, err);
     if (!why)
     {
+        /* What was typed while no program ran is not for this one. */
+        com_rx_clear();
         sys_run();
         return;
     }
@@ -112,6 +114,7 @@ int main(void)
             {
                 proc_exit((int16_t)API_AX);
                 api_return_ax(0);
+                api_set_regs_released();
             }
         }
         sys_task();

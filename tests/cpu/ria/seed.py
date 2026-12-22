@@ -81,6 +81,24 @@ def test_seed():
             assert drew(e) == lrand(value), f"seed {seed} drew {drew(e):08X}"
 
 
+def test_seed_option():
+    """--seed sets the stream from the start, status shows it, a load goes on
+    with it, and the script's seed replaces it.
+    catches: an option that the first draw's own seed replaces, or that seeds
+    memory too."""
+    with rp6502.Emu("--seed", "5", "--memseed", "7", rom("seed")) as e:
+        s = e.status()
+        assert (s["SEED"], s["MEMSEED"]) == (5, 7), s
+        e.cmd("wait exit")
+        assert drew(e) == lrand(5), f"{drew(e):08X} is not lrand(5)"
+        e.cmd(f'load {quoted(rom("seed"))}')
+        e.cmd("wait exit")
+        second = (5 * 1664525 + 1013904223) & 0xFFFFFFFF
+        assert drew(e) == lrand(second), f"{drew(e):08X} is not the second draw"
+        e.cmd("seed 9")
+        assert e.status()["SEED"] == 9, e.status()
+
+
 def fails(lines, want, *args):
     """Sends lines to an emulator of its own, because a failure ends the run,
     and checks that the last line fails with want. Returns the status line
@@ -203,7 +221,8 @@ def test_discard():
 
 
 ROMS = {"seed": prog}
-TESTS = {"seed": test_seed, "seed_range": test_seed_range,
+TESTS = {"seed": test_seed, "seed_option": test_seed_option,
+         "seed_range": test_seed_range,
          "leftover": test_leftover, "failure_line": test_failure_line,
          "exit_checks": test_exit_checks, "discard": test_discard,
          "memfill": test_memfill, "status": test_status,

@@ -42,6 +42,10 @@ rp6502_add_mut_test(xreg SOURCES test_xreg.cpp
     DEFS XREG_ROM="${XREG_ROM}" DEPENDS xreg_roms)
 rp6502_add_mut_test(exitop SOURCES test_exitop.cpp
     DEFS EXITOP_ROM="${EXITOP_ROM}" DEPENDS xreg_roms)
+rp6502_add_mut_test(opirq SOURCES test_opirq.cpp
+    RTL "the soft CPU's latch and release of a finished op beside a running 6502"
+    RTL_MACHINE pocket
+    DEFS OPIRQ_ROM="${OPIRQ_ROM}" DEPENDS opirq_roms)
 
 if(RP6502_TEST_TREE STREQUAL "rtl")
     rp6502_add_machine_test(hello MACHINE mister)
@@ -61,6 +65,7 @@ if(TARGET rp6502-emu)
     rp6502_add_script_test(NAME chain_break COMMAND chain.py)
     rp6502_add_script_test(NAME clk COMMAND clk.py)
     rp6502_add_script_test(NAME seed COMMAND seed.py)
+    rp6502_add_script_test(NAME seed_option COMMAND seed.py)
     rp6502_add_script_test(NAME seed_range COMMAND seed.py)
     rp6502_add_script_test(NAME leftover COMMAND seed.py)
     rp6502_add_script_test(NAME failure_line COMMAND seed.py)

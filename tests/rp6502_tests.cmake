@@ -140,6 +140,7 @@ rp6502_test_roms(smooth_roms cpu/term/smooth.py
     smooth_full smooth_box smooth_snow smooth_split smooth_forty)
 rp6502_test_roms(zeroread_roms cpu/ria/zeroread.py zeroread)
 rp6502_test_roms(xreg_roms cpu/ria/xreg.py xreg exitop)
+rp6502_test_roms(opirq_roms cpu/ria/opirq.py opirq)
 rp6502_test_roms(codepage_roms rtl/vga/codepage.py
     codepage_boot codepage_kept)
 rp6502_test_roms(storage_roms host/fpga/storage.py storage)

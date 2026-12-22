@@ -84,76 +84,84 @@ add_custom_command(OUTPUT ${EXPORT_STAMP}
     COMMENT "Exporting the MiSTer tree"
     VERBATIM)
 add_custom_target(mister_export DEPENDS ${EXPORT_STAMP})
+# The tree but for releases/, which the release adds after the fit.
+file(GLOB FIT_TREE RELATIVE ${RP6502_MISTER_TREE} ${RP6502_MISTER_TREE}/*)
+list(TRANSFORM FIT_TREE PREPEND ${E}/)
+rp6502_quartus_fit_key(mister DEPENDS ${EXPORT_STAMP}
+    INPUTS ${E}/sys ${E}/rtl ${E}/files.qip ${FIT_TREE})
+
+set(FIT_DIR ${CMAKE_BINARY_DIR}/bitstream)
 
 # mister_elab analyses and elaborates the exported tree in a fresh copy,
 # a quick check after an RTL edit. The release build does not wait on it:
 # its own synthesis of the same tree begins with the same elaboration. Quartus rewrites a project it opens, so the
 # copy is not the export. build_id.v, which RP6502.sv includes, is written
 # by the flow's pre-flow script, run here by hand.
-if(NOT (QUARTUS_MAP AND QUARTUS_SH))
-    message(STATUS "No Quartus 17.0.2 - no MiSTer Quartus targets.")
-    return()
-endif()
-set(ELAB_DIR ${CMAKE_BINARY_DIR}/elab)
-add_custom_command(OUTPUT ${ELAB_DIR}.stamp
-    COMMAND ${CMAKE_COMMAND} -E rm -rf ${ELAB_DIR}
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${ELAB_DIR}
-    COMMAND ${CMAKE_COMMAND} -E chdir ${ELAB_DIR}
-        ${QUARTUS_SH} -t sys/build_id.tcl compile RP6502 RP6502
-    COMMAND ${CMAKE_COMMAND} -E chdir ${ELAB_DIR}
-        ${QUARTUS_MAP} --analysis_and_elaboration RP6502
-    COMMAND ${CMAKE_COMMAND} -E touch ${ELAB_DIR}.stamp
-    DEPENDS ${EXPORT_STAMP}
-    COMMENT "Elaborating the MiSTer tree"
-    JOB_POOL quartus
-    VERBATIM)
-add_custom_target(mister_elab DEPENDS ${ELAB_DIR}.stamp)
+if(NOT RP6502_FITTED)
+    if(NOT (QUARTUS_MAP AND QUARTUS_SH))
+        message(STATUS "No Quartus 17.0.2 - no MiSTer Quartus targets.")
+        return()
+    endif()
+    set(ELAB_DIR ${CMAKE_BINARY_DIR}/elab)
+    add_custom_command(OUTPUT ${ELAB_DIR}.stamp
+        COMMAND ${CMAKE_COMMAND} -E rm -rf ${ELAB_DIR}
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${ELAB_DIR}
+        COMMAND ${CMAKE_COMMAND} -E chdir ${ELAB_DIR}
+            ${QUARTUS_SH} -t sys/build_id.tcl compile RP6502 RP6502
+        COMMAND ${CMAKE_COMMAND} -E chdir ${ELAB_DIR}
+            ${QUARTUS_MAP} --analysis_and_elaboration RP6502
+        COMMAND ${CMAKE_COMMAND} -E touch ${ELAB_DIR}.stamp
+        DEPENDS ${EXPORT_STAMP}
+        COMMENT "Elaborating the MiSTer tree"
+        JOB_POOL quartus
+        VERBATIM)
+    add_custom_target(mister_elab DEPENDS ${ELAB_DIR}.stamp)
 
-# rbf builds a copy of the export in bitstream/ that keeps its db/, with
-# the stock flow's steps, as quartus_sh --flow compile runs them for
-# MiSTer's maintainers: sys/build_id.tcl, its pre-flow script, then
-# synthesis, the fit, the assembler and the timing analyzer, each with the
-# flow's own options. They run one by one rather than as the flow so that
-# the gates can count the synthesis netlist between synthesis and the
-# fit, as the Pocket's do; the tree and its qsf are the same either way.
-# Every file of the export is copied over the last build's, the qsf that
-# Quartus rewrote among them. The gates then judge the reports. The drc
-# baseline is seeded from this core's own fit; until it exists, ninja
-# refuses rbf, and the build of bitstream/fit.stamp alone gives the fit to
-# seed it from.
-if(NOT (QUARTUS_FIT AND QUARTUS_ASM AND QUARTUS_STA AND QUARTUS_DRC))
-    message(STATUS "Quartus 17.0.2 incomplete - no rbf target.")
-    return()
+    # rbf builds a copy of the export in bitstream/ that keeps its db/, with
+    # the stock flow's steps, as quartus_sh --flow compile runs them for
+    # MiSTer's maintainers: sys/build_id.tcl, its pre-flow script, then
+    # synthesis, the fit, the assembler and the timing analyzer, each with the
+    # flow's own options. They run one by one rather than as the flow so that
+    # the gates can count the synthesis netlist between synthesis and the
+    # fit, as the Pocket's do; the tree and its qsf are the same either way.
+    # Every file of the export is copied over the last build's, the qsf that
+    # Quartus rewrote among them. The gates then judge the reports. The drc
+    # baseline is seeded from this core's own fit; until it exists, ninja
+    # refuses rbf, and the build of bitstream/fit.stamp alone gives the fit to
+    # seed it from.
+    if(NOT (QUARTUS_FIT AND QUARTUS_ASM AND QUARTUS_STA AND QUARTUS_DRC))
+        message(STATUS "Quartus 17.0.2 incomplete - no rbf target.")
+        return()
+    endif()
+    set(BASELINE ${CMAKE_CURRENT_LIST_DIR}/quartus/drc_baseline.txt)
+    if(NOT EXISTS ${BASELINE})
+        message(WARNING "No ${BASELINE}: rbf cannot run until it is seeded. "
+            "Build bitstream/fit.stamp and seed it from "
+            "bitstream/output_files/RP6502.drc.rpt.")
+    endif()
+    file(MAKE_DIRECTORY ${FIT_DIR})
+    rp6502_quartus_gates(NAME "MiSTer" DIR ${FIT_DIR}
+        PROJECT RP6502 TOOLS QUARTUS
+        # the 5CSEBA6U23I7 has 553 M10K blocks
+        MAX_M10K 553 MAX_REGISTERS 50000
+        ROOT ${FIT_DIR}
+        DRC_BASELINE ${BASELINE}
+        SDC ${RP6502_RTL_SDC}
+        COUNTS ${CMAKE_CURRENT_LIST_DIR}/quartus/sdc_counts.txt
+        IGNORED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_ignored.txt
+        ACCEPTED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_filters.txt
+        CORNERS ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_corners.txt
+        MAP COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${FIT_DIR}
+            COMMAND ${QUARTUS_SH} -t sys/build_id.tcl compile RP6502 RP6502
+            COMMAND ${QUARTUS_MAP} --read_settings_files=on
+                --write_settings_files=off RP6502 -c RP6502
+        FIT COMMAND ${QUARTUS_FIT} --read_settings_files=off
+                --write_settings_files=off RP6502 -c RP6502
+            COMMAND ${QUARTUS_ASM} --read_settings_files=off
+                --write_settings_files=off RP6502 -c RP6502
+            COMMAND ${QUARTUS_STA} RP6502 -c RP6502
+        DEPENDS ${EXPORT_STAMP})
 endif()
-set(BASELINE ${CMAKE_CURRENT_LIST_DIR}/quartus/drc_baseline.txt)
-if(NOT EXISTS ${BASELINE})
-    message(WARNING "No ${BASELINE}: rbf cannot run until it is seeded. "
-        "Build bitstream/fit.stamp and seed it from "
-        "bitstream/output_files/RP6502.drc.rpt.")
-endif()
-set(FIT_DIR ${CMAKE_BINARY_DIR}/bitstream)
-file(MAKE_DIRECTORY ${FIT_DIR})
-rp6502_quartus_gates(NAME "MiSTer" DIR ${FIT_DIR}
-    PROJECT RP6502 TOOLS QUARTUS
-    # the 5CSEBA6U23I7 has 553 M10K blocks
-    MAX_M10K 553 MAX_REGISTERS 50000
-    ROOT ${FIT_DIR}
-    DRC_BASELINE ${BASELINE}
-    SDC ${RP6502_RTL_SDC}
-    COUNTS ${CMAKE_CURRENT_LIST_DIR}/quartus/sdc_counts.txt
-    IGNORED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_ignored.txt
-    ACCEPTED ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_filters.txt
-    CORNERS ${CMAKE_CURRENT_LIST_DIR}/quartus/sys_corners.txt
-    MAP COMMAND ${CMAKE_COMMAND} -E copy_directory ${E} ${FIT_DIR}
-        COMMAND ${QUARTUS_SH} -t sys/build_id.tcl compile RP6502 RP6502
-        COMMAND ${QUARTUS_MAP} --read_settings_files=on
-            --write_settings_files=off RP6502 -c RP6502
-    FIT COMMAND ${QUARTUS_FIT} --read_settings_files=off
-            --write_settings_files=off RP6502 -c RP6502
-        COMMAND ${QUARTUS_ASM} --read_settings_files=off
-            --write_settings_files=off RP6502 -c RP6502
-        COMMAND ${QUARTUS_STA} RP6502 -c RP6502
-    DEPENDS ${EXPORT_STAMP})
 add_custom_target(rbf DEPENDS ${FIT_DIR}/signoff.stamp)
 
 # The release: _Computer/RP6502_<date>.rbf and games/RP6502/boot.rom, the

@@ -25,9 +25,6 @@ static ria_t ria;
     X(U8, ria.irq_pending)
 SST_TABLE(ria, RIA_SST)
 
-#define RIA_IRQ_VSYNC 0x80
-#define RIA_IRQ_SIGINT 0x40
-
 /* Every read is answered from regs[], as the Pico's register file answers it,
  * so regs[0x10] is kept in step with the flags the RIA holds. */
 static void ria_irq_publish(void)
@@ -55,13 +52,20 @@ void ria_trigger_vsync(void)
     ria_irq_publish();
 }
 
+void ria_op_done(void)
+{
+    ria.irq_pending |= RIA_IRQ_OP;
+    ria_irq_publish();
+    api_set_regs_released();
+}
+
 bool ria_irq_asserted(void)
 {
     return (ria.irq_pending & ria.irq_enabled) != 0;
 }
 
 /* api_task refuses to latch op 0x00 and op 0xFF, so those two are serviced here,
- * inside the write that requested them. Every other op is latched and dispatched
+ * inside the write that requested them, and latch no interrupt. Every other op is latched and dispatched
  * by api_task, called once here so a quick one finishes without waiting for the
  * machine's next task pass. */
 static void ria_syscall(uint8_t op)
@@ -72,6 +76,7 @@ static void ria_syscall(uint8_t op)
     case 0x00: /* DROP_XSTACK */
         xstack_ptr = XSTACK_SIZE;
         (void)api_return_ax(0);
+        api_set_regs_released();
         return;
     case 0xFF: /* EXIT */
     {
@@ -79,6 +84,7 @@ static void ria_syscall(uint8_t op)
          * return value. */
         int16_t code = (int16_t)API_AX;
         (void)api_return_ax(0);
+        api_set_regs_released();
         proc_exit(code);
         return;
     }

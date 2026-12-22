@@ -5,8 +5,8 @@
  */
 
 /* The bus between the 6502 and the machine, as everything above it needs to
- * see it: the SIGINT a Ctrl-C latches, and the byte waiting for the 6502 in
- * the UART's receive register. */
+ * see it: the interrupts, the SIGINT a Ctrl-C latches, and the byte waiting for
+ * the 6502 in the UART's receive register. */
 
 #ifndef _CORE_SYS_RIA_H_
 #define _CORE_SYS_RIA_H_
@@ -18,6 +18,18 @@
 extern "C"
 {
 #endif
+
+    /* The interrupt sources: the bits of $FFF0, both its enable mask and its
+     * pending sources. */
+#define RIA_IRQ_VSYNC 0x80
+#define RIA_IRQ_SIGINT 0x40
+#define RIA_IRQ_OP 0x20
+
+    /* An op has finished, its results in place: latches RIA_IRQ_OP and
+     * releases the 6502. The latch comes first, so the 6502 cannot start
+     * another op before it, and the release comes too soon after it for a
+     * handler to find the op still busy. */
+    void ria_op_done(void);
 
     /* Consumes the flag rather than only reading it, so a caller that asks
      * without meaning to act on it swallows the Ctrl-C. */
