@@ -1,5 +1,6 @@
-It's always worth the tokens to read ~/picocomputer.github.io at the start
-of every session.
+The manual is ~/picocomputer.github.io/docs/source. At the start of every
+session, read its four central pages: sdk.rst, api.rst, ria.rst, and vga.rst.
+They are always worth the tokens. Read the other pages as the work needs them.
 
 This is a RP2350 project, not RP2040 as some legacy filenames may suggest.
 
