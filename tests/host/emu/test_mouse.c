@@ -164,7 +164,7 @@ static const char *cols(int x0, int x1, int y)
     vterm_mouse_task();
     tablet_host_pointer(x1, y * 16 + 7, 0, true);
     vterm_mouse_task();
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     if (!vterm_selection.shows)
         return "none";
     snprintf(out, sizeof out, "%d-%d", vterm_selection.start_col, vterm_selection.end_col);
@@ -187,7 +187,7 @@ static const char *path(int x0, int y0, const int (*to)[2], int n)
     }
     tablet_host_pointer(to[n - 1][0], to[n - 1][1], 0, true);
     vterm_mouse_task();
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     if (!vterm_selection.shows)
         return "none";
     snprintf(out, sizeof out, "%d-%d", vterm_selection.start_col, vterm_selection.end_col);
@@ -543,7 +543,7 @@ UTEST(mouse, the_line_fills_the_primary_when_the_mouse_lets_go)
     edge(5, 2, 0);
     loop();
     ASSERT_STREQ(primary(), "abc");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     click(7, 2);
     click(7, 2);
     loop();
@@ -551,7 +551,7 @@ UTEST(mouse, the_line_fills_the_primary_when_the_mouse_lets_go)
     click(7, 2);
     loop();
     ASSERT_STREQ(primary(), "abc def");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     click(9, 2);
     loop();
     ASSERT_STREQ(primary(), "abc def");
@@ -570,7 +570,7 @@ UTEST(mouse, a_drag_out_of_the_line_stops_at_its_ends)
     loop();
     ASSERT_STREQ(line_copy(), "ab");
     ASSERT_TRUE(selected(2, 2, 4, 2));
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     drag(4, 2, 30, 5);
     loop();
     ASSERT_STREQ(line_copy(), "c def");
@@ -606,7 +606,7 @@ UTEST(mouse, a_drag_in_the_line_ends_at_the_nearest_gap)
         vterm_mouse_task();
         loop();
         ASSERT_STREQ(line_copy(), drags[i].got);
-        machine_us(300 * 1000);
+        machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     }
 }
 
@@ -635,8 +635,8 @@ static const char *typed_x(void)
 #define OVERWRITE() typed_push("\33[2~", 4)
 
 /* A click in the line in insert mode puts the bar at the gap nearest the
- * pointer, as xterm's click: before the character from its pixels 0 to 4,
- * after it from 5 to 7. In overwrite mode it puts the block on the
+ * pointer: before the character from its pixels 0 to 3, after it from 4 to
+ * 7, its middle, as a drag's end is. In overwrite mode it puts the block on the
  * character, wherever in it the click is, the mode an Insert key typed
  * before the click and still to take sets. Past the line's end, both put
  * the cursor at the end. */
@@ -648,7 +648,7 @@ UTEST(mouse, a_click_in_the_line_places_the_cursor_by_the_mode)
         editing();
         click_px(8 * 4 + px, 2);
         loop();
-        ASSERT_STREQ(typed_x(), px < 5 ? "abXc def" : "abcX def");
+        ASSERT_STREQ(typed_x(), px < 4 ? "abXc def" : "abcX def");
         editing();
         OVERWRITE();
         click_px(8 * 4 + px, 2);
@@ -680,8 +680,34 @@ UTEST(mouse, a_double_click_takes_the_word_on_either_side_of_its_character)
         click_px(8 * 4 + px, 2);
         loop();
         ASSERT_STREQ(line_copy(), "abc def");
-        machine_us(300 * 1000);
+        machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     }
+}
+
+/* A click goes on from the last when the hand moved less than a character
+ * between them, onto the next cell too, and is then on the text the last
+ * was on; a character away or more it is a click of its own.
+ * catches: a double click whose presses are either side of a cell's edge
+ * counted as two clicks, and selected nothing. */
+UTEST(mouse, a_click_near_the_last_goes_on_from_it)
+{
+    start();
+    show(TEXT);
+    click_px(8 * 6, 0);
+    click_px(8 * 6 - 1, 0);
+    ASSERT_TRUE(selected(6, 0, 11, 0));
+    click_px(8 * 6 + 3, 0);
+    ASSERT_TRUE(selected(0, 0, 0, 1));
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
+    click_px(8 * 6, 0);
+    click_px(8 * 6 + VTERM_MOUSE_CLICK_PX, 0);
+    ASSERT_FALSE(vterm_selection.shows);
+
+    editing();
+    click_px(8 * 6, 2);
+    click_px(8 * 6 - 1, 2);
+    loop();
+    ASSERT_STREQ(line_copy(), "def");
 }
 
 /* The right button with the line's selection showing has no primary to
@@ -767,7 +793,7 @@ UTEST(mouse, a_selection_on_the_screen_takes_back_the_line_s_still_to_take)
     editing();
     typed_push("g", 1);
     drag(2, 2, 5, 2);
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     drag(0, 1, 6, 1);
     loop();
     ASSERT_TRUE(selected(0, 1, 6, 1));
@@ -1037,7 +1063,7 @@ UTEST(mouse, highlight_tracking_tells_the_whole_highlight)
     at(2, 0, 0);
     ASSERT_STREQ(typed(), "\33[T#\"'\"#\"");
     show("\33[?1006h");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     at(6, 1, TABLET_FLAG_LEFT);
     ASSERT_STREQ(typed(), "\33[<0;7;2M");
     show("\33[1;7;2;1;10T");
@@ -1151,7 +1177,7 @@ UTEST(mouse, highlight_tracking_counts_clicks)
     at(5, 0, 0);
     ASSERT_STREQ(typed(), "\33[T&!0!&!");
     ASSERT_STREQ(primary(), " world foo");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     at(14, 1, TABLET_FLAG_LEFT);
     ASSERT_STREQ(typed(), "\33[M /\"");
     ASSERT_FALSE(vterm_selection.shows);
@@ -1174,7 +1200,7 @@ UTEST(mouse, highlight_tracking_counts_from_the_last_drag)
     show("\33[1;3;2;2;3T");
     at(2, 1, 0);
     ASSERT_STREQ(typed(), "");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     click(2, 1);
     ASSERT_STREQ(typed(), "\33[M #\"\33[M##\"");
     at(2, 1, TABLET_FLAG_LEFT);
@@ -1195,7 +1221,7 @@ UTEST(mouse, highlight_tracking_counts_from_the_last_drag)
     at(4, 0, 0);
     ASSERT_STREQ(typed(), "\33[T!\"'\"%\"");
     ASSERT_STREQ(primary(), "second");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     keyboard_set_key(HID_KEY_SHIFT_LEFT, true);
     drag(8, 1, 9, 1);
     keyboard_set_key(HID_KEY_SHIFT_LEFT, false);

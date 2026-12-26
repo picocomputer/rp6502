@@ -77,7 +77,12 @@
 
 /* A press within this of the last release, on the machine's clock, goes on
  * from it: a double click, then a triple. */
-#define VTERM_MOUSE_CLICK_MS 250
+#define VTERM_MOUSE_CLICK_MS 300
+
+/* And nearer than this to the last press, across and down, in the pixels of
+ * a 640-wide screen: a hand that moved less than a character between the
+ * clicks is on the same place, the next cell or not. */
+#define VTERM_MOUSE_CLICK_PX 8
 
 /* A press drags once the pointer is this far from it, across or down, in
  * the pixels of a 640-wide screen: nearer, the hand only moved as it

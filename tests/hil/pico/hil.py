@@ -33,7 +33,7 @@ HID_ROUND_TRIPS = 100
 # The keys of the console tests, by HID usage, and the lines Desk.lay_out
 # types: the tallest console's 32 rows and two to spare.
 HID_KEY_C, HID_KEY_V, HID_KEY_X = 0x06, 0x19, 0x1B
-# Under the quarter second in which the RIA counts a click into a run
+# Under the time in which the RIA counts a click into a run
 # (VTERM_MOUSE_CLICK_MS).
 CLICK_S = 0.2
 HID_KEY_LEFT = 0x50
