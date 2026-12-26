@@ -187,6 +187,7 @@ typedef struct
     uint8_t stage;
     uint8_t recovery_stage;
     bool cancelling;
+    bool control_out; // a control request of this driver is queued or in flight
     void *buffer;
     uint32_t data_xferred;
     uint32_t cmd_xferred;
@@ -295,25 +296,39 @@ static void msc_recovery_xfer_cb(tuh_xfer_t *xfer);
 static void msc_cbi_adsc_complete(tuh_xfer_t *xfer);
 static void msc_get_max_lun_complete_cb(tuh_xfer_t *xfer);
 
+// Queues a control request of this driver, which has one at a time.
+static bool msc_control_xfer(msc_interface_t *p_msc, tuh_xfer_t *xfer)
+{
+    p_msc->control_out = tuh_control_xfer(xfer);
+    return p_msc->control_out;
+}
+
 static void msc_cancel_inflight(uint8_t dev_addr)
 {
     msc_interface_t *p_msc = msc_get_itf(dev_addr);
 
     // A control request of this driver still in usbh's queue is dropped
-    // without a callback. tuh_edpt_abort_xfer on EP0 aborts the control
-    // transfer in flight to this device, if there is one, and calls its
-    // complete_cb synchronously with XFER_RESULT_ABORTED. msc_recovery_xfer_cb,
-    // msc_cbi_adsc_complete and msc_get_max_lun_complete_cb return early while
-    // cancelling is set, so an abort of one of their transfers does not advance
-    // recovery, complete the command or register volumes. When the transfer is
-    // usbh's CLEAR_FEATURE(ENDPOINT_HALT), usbh then completes the halted bulk
-    // transfer as STALLED, and msc_class_driver_xfer_cb drops it the same way.
-    tuh_control_xfer_drop(dev_addr, msc_recovery_xfer_cb, 0);
-    tuh_control_xfer_drop(dev_addr, msc_cbi_adsc_complete, 0);
-    tuh_control_xfer_drop(dev_addr, msc_get_max_lun_complete_cb, 0);
-    p_msc->cancelling = true;
-    tuh_edpt_abort_xfer(dev_addr, 0);
-    p_msc->cancelling = false;
+    // without a callback. One that was not there to drop is the transfer in
+    // flight to this device, and tuh_edpt_abort_xfer on EP0 aborts it and
+    // calls its complete_cb synchronously with XFER_RESULT_ABORTED.
+    // msc_recovery_xfer_cb, msc_cbi_adsc_complete and
+    // msc_get_max_lun_complete_cb return early while cancelling is set, so
+    // the abort does not advance recovery, complete the command or register
+    // volumes.
+    //
+    // EP0 is aborted only for a request of this driver. With none in flight
+    // to the device, the abort ends the oldest request queued for it, which
+    // on a device with other interfaces is another driver's.
+    bool dropped = tuh_control_xfer_drop(dev_addr, msc_recovery_xfer_cb, 0);
+    dropped |= tuh_control_xfer_drop(dev_addr, msc_cbi_adsc_complete, 0);
+    dropped |= tuh_control_xfer_drop(dev_addr, msc_get_max_lun_complete_cb, 0);
+    if (!dropped && p_msc->control_out)
+    {
+        p_msc->cancelling = true;
+        tuh_edpt_abort_xfer(dev_addr, 0);
+        p_msc->cancelling = false;
+    }
+    p_msc->control_out = false;
 
     tuh_edpt_abort_xfer(dev_addr, p_msc->ep_in);
     tuh_edpt_abort_xfer(dev_addr, p_msc->ep_out);
@@ -343,7 +358,7 @@ static bool msc_clear_endpoint_halt(uint8_t daddr, uint8_t ep_addr)
         .buffer = NULL,
         .complete_cb = msc_recovery_xfer_cb,
         .user_data = 0};
-    return tuh_control_xfer(&xfer);
+    return msc_control_xfer(msc_get_itf(daddr), &xfer);
 }
 
 static uint8_t msc_recovery_ep(msc_interface_t const *p_msc, uint8_t stage)
@@ -378,6 +393,7 @@ static void msc_recovery_xfer_cb(tuh_xfer_t *xfer)
 {
     uint8_t const daddr = xfer->daddr;
     msc_interface_t *p_msc = msc_get_itf(daddr);
+    p_msc->control_out = false;
     if (p_msc->cancelling || p_msc->recovery_stage == RECOVERY_IDLE)
         return;
     uint8_t const stage = p_msc->recovery_stage;
@@ -413,7 +429,7 @@ static void msc_start_recovery(uint8_t daddr)
             .complete_cb = msc_recovery_xfer_cb,
             .user_data = 0};
         p_msc->recovery_stage = RECOVERY_RESET;
-        if (!tuh_control_xfer(&xfer))
+        if (!msc_control_xfer(msc_get_itf(daddr), &xfer))
             msc_recovery_clear_from(daddr, RECOVERY_CLEAR_IN);
         return;
     }
@@ -440,7 +456,7 @@ static void msc_start_recovery(uint8_t daddr)
         .complete_cb = msc_recovery_xfer_cb,
         .user_data = 0};
     p_msc->recovery_stage = RECOVERY_RESET;
-    if (!tuh_control_xfer(&xfer))
+    if (!msc_control_xfer(msc_get_itf(daddr), &xfer))
         msc_recovery_clear_from(daddr, RECOVERY_CLEAR_IN);
 }
 
@@ -510,6 +526,7 @@ static void msc_cbi_adsc_complete(tuh_xfer_t *xfer)
     uint8_t const daddr = xfer->daddr;
     msc_interface_t *p_msc = msc_get_itf(daddr);
     msc_epbuf_t *epbuf = msc_get_epbuf(daddr);
+    p_msc->control_out = false;
     if (p_msc->cancelling)
         return;
 
@@ -581,7 +598,7 @@ static bool msc_scsi_submit(uint8_t daddr, msc_cbw_t const *cbw, void *data)
         .complete_cb = msc_cbi_adsc_complete,
         .user_data = 0};
 
-    if (!tuh_control_xfer(&xfer))
+    if (!msc_control_xfer(msc_get_itf(daddr), &xfer))
     {
         p_msc->stage = MSC_STAGE_IDLE;
         return false;
@@ -1484,7 +1501,10 @@ static void HOST_IN_FLASH_FUNC msc_get_max_lun_complete_cb(tuh_xfer_t *xfer)
     uint8_t daddr = xfer->daddr;
     msc_interface_t *p_msc = msc_get_itf(daddr);
     msc_epbuf_t *epbuf = msc_get_epbuf(daddr);
-    if (p_msc->cancelling)
+    p_msc->control_out = false;
+    // usbh fails a removed device's queued requests before it closes the
+    // drivers, and a device on its way out is not mounted.
+    if (p_msc->cancelling || !tuh_connected(daddr))
         return;
 
     // A device with a single LUN may STALL GET_MAX_LUN, so a failed request leaves
@@ -1533,7 +1553,7 @@ bool HOST_IN_FLASH_FUNC msc_class_driver_set_config(uint8_t daddr, uint8_t itf_n
         .buffer = epbuf->max_lun_buf,
         .complete_cb = msc_get_max_lun_complete_cb,
         .user_data = 0};
-    if (!tuh_control_xfer(&xfer))
+    if (!msc_control_xfer(msc_get_itf(daddr), &xfer))
     {
         p_msc->mounted = true;
         msc_mount_cb(daddr);

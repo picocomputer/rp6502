@@ -255,8 +255,9 @@ TPUT_STEPS = ("open PCM:48000,16,2", f"open {TPUT_FILE}", "write_xram",
               "read_xram", "close")
 
 
-def tput():
-    """XRAM transfer speed with every sound engine playing. For each block
+def tput(audio=True):
+    """XRAM transfer speed with every sound engine playing, or with
+    audio=False none of them, which is the drive's speed alone. For each block
     size, write_xram writes TPUT_TOTAL bytes to TPUT_FILE in the current
     directory, timed from the open to the close. Then read_xram reads them
     back, and only the reads are timed. After each read, write_xram gives
@@ -266,12 +267,13 @@ def tput():
     p = Asm()
     p.push(ERRNO_OPT_CC65)
     p.call_a(OP_ATTR_SET, ATTR_ERRNO_OPT)
-    zero_xram(p, TPUT_PCM_AT, TPUT_PCM_LEN)
-    p.store(STEP, TPUT_STEPS.index("open PCM:48000,16,2"))
-    audio_start(p, TPUT_PSG, TPUT_OPL)
-    fail_on_error(p)  # the open of PCM: ends audio_start
+    if audio:
+        zero_xram(p, TPUT_PCM_AT, TPUT_PCM_LEN)
+        p.store(STEP, TPUT_STEPS.index("open PCM:48000,16,2"))
+        audio_start(p, TPUT_PSG, TPUT_OPL)
+        fail_on_error(p)  # the open of PCM: ends audio_start
     p.say(f"{TPUT_FILE}, {TPUT_TOTAL // 1024} KB per block size, "
-          "PSG, OPL2, and PCM playing\r\n")
+          + ("PSG, OPL2, and PCM playing\r\n" if audio else "no audio\r\n"))
     p.say("block   write KB/s  read KB/s\r\n")
     for bs in TPUT_SIZES:
         for at, v in ((BS, bs), (N, TPUT_TOTAL // bs)):
@@ -331,11 +333,12 @@ def tput():
     p.lda_zp(RET)
     p.ldx_zp(RET + 1)
     fail_unless_ax(p, BS)
-    p.pushw(TPUT_PCM_AT)
-    p.pushw(TPUT_PCM_LEN)
-    p.lda_zp(PCM_FD)
-    p.sta_abs(API_A)
-    p.call(OP_WRITE_XRAM)
+    if audio:
+        p.pushw(TPUT_PCM_AT)
+        p.pushw(TPUT_PCM_LEN)
+        p.lda_zp(PCM_FD)
+        p.sta_abs(API_A)
+        p.call(OP_WRITE_XRAM)
     count_down(p, loop)
     p.lda_zp(FD)
     p.sta_abs(API_A)
@@ -923,7 +926,7 @@ def dcon():
     return p
 
 
-ROMS = {"hil-tput": tput, "hil-audio": audio, "hil-bus": bus, "hil-term": term,
+ROMS = {"hil-tput": tput, "hil-tputquiet": lambda: tput(audio=False), "hil-audio": audio, "hil-bus": bus, "hil-term": term,
         "hil-term-loaded": term_loaded, "hil-sizes": sizes, "hil-wide": wide,
         "hil-dcon": dcon, "hil-irq": lambda: irq_rom(60000),
         "hil-irq-vsync": lambda: irq_rom(0, 1800)}

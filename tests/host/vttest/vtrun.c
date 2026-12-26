@@ -97,7 +97,10 @@
                            * the 5 s after a RIS */
 #define VT_STEP_LIMIT 4000 /* screens before giving up on a walk gone wrong */
 #define VT_TEST_LIMIT 60   /* screens one test may take before it is left */
-#define VT_TIME_LIMIT 480  /* seconds for the whole walk, under ctest's 600 */
+#define VT_DEAD_MS 5000    /* vttest neither writing, pausing nor reading for
+                            * this long has hung, and the walk fails there */
+#define VT_PAUSE_LIMIT 500 /* pauses before one wait for a key gives up */
+#define VT_ROUND 16        /* pauses that repeat before vttest is polling for a key */
 
 static int vt_master = -1;
 
@@ -1112,7 +1115,7 @@ static int vt_step;                  /* and the next step of it */
 
 static int vt_slave = -1;
 static int vt_stuck_ms = VT_STUCK_MS; /* 0 when vttest's pauses tell (vtsleep.c) */
-static time_t vt_start;
+static bool vt_hung; /* the walk stopped because vttest did */
 
 /* The pipe vtsleep.c's pauses tell vtrun on, when it is preloaded. */
 static int vt_pause_tell = -1;
@@ -1163,11 +1166,44 @@ static bool vt_reading(void)
  * A pause ends with what vttest wrote before it read and answered, and
  * with all this side has sent it there for it to read: vttest reads what is
  * there after a pause, and only that. Nothing here waits on the clock for
- * vttest, which is as slow as the machine is busy. */
+ * vttest, which is as slow as the machine is busy.
+ *
+ * vttest also waits for a key without sleeping in a read: it pauses, takes
+ * what is there, and comes round again when that was nothing (get_reply).
+ * It writes the same bytes each time round and reads nothing, so VT_ROUND
+ * pauses in which what it wrote before each repeats, every one, two or four
+ * of them, with nothing read or owed, are that loop, and it wants a key. A
+ * test that draws the same thing a few times over with pauses between does
+ * not go round that often. The pause is left in place, and the next call
+ * ends it once the key is there to be read.
+ *
+ * vttest that does none of this has hung. The walk says where and what
+ * vttest sleeps in, and fails at once instead of waiting it out. */
+static void vt_hang(const char *why)
+{
+    char path[64], line[256] = "gone";
+    snprintf(path, sizeof path, "/proc/%d/syscall", (int)vt_pid);
+    FILE *f = fopen(path, "r");
+    if (f)
+    {
+        if (fgets(line, sizeof line, f))
+            line[strcspn(line, "\n")] = 0;
+        fclose(f);
+    }
+    vt_log("hung at %s: %s; vttest's syscall: %s\n", vt_path, why, line);
+    fprintf(stderr, "vtrun: hung at %s: %s; vttest's syscall: %s\n", vt_path, why, line);
+    vt_hung = true;
+}
+
 static bool vt_drain(void)
 {
-    int quiet = 0;
-    pid_t paused = 0; /* the process in a pause, until it ends */
+    static pid_t paused; /* the process in a pause, until it ends */
+    int quiet = 0, pauses = 0;
+    uint32_t wrote = 0;           /* a CRC of what came before a pause */
+    uint32_t round[VT_ROUND];     /* and of the pauses before it */
+    int rounds = 0;               /* since vttest last read */
+    uint64_t read_before = 0;
+    bool fresh = false; /* a pause not yet looked at */
     for (;;)
     {
         struct pollfd p[2] = {{.fd = vt_master, .events = POLLIN},
@@ -1181,6 +1217,7 @@ static bool vt_drain(void)
             ssize_t n = read(vt_master, buf, sizeof buf);
             if (n <= 0)
                 return false;
+            wrote = host_crc32(wrote, buf, (size_t)n);
             vt_feed(buf, (size_t)n);
             quiet = 0;
             continue;
@@ -1191,6 +1228,7 @@ static bool vt_drain(void)
              * was written before the pause. */
             if (read(vt_pause_tell, &paused, sizeof paused) != sizeof paused)
                 return false;
+            fresh = true;
             quiet = 0;
             continue;
         }
@@ -1199,18 +1237,40 @@ static bool vt_drain(void)
         siginfo_t end = {0};
         if (!waitid(P_PID, (id_t)vt_pid, &end, WEXITED | WNOHANG | WNOWAIT) && end.si_pid)
             return false;
-        if (time(NULL) - vt_start > VT_TIME_LIMIT)
-            return true;
         if (paused)
         {
+            if (fresh)
+            {
+                fresh = false;
+                const uint64_t read_now = vt_read_count();
+                if (read_now != read_before || vt_unread())
+                    rounds = 0;
+                read_before = read_now;
+                round[rounds++ % VT_ROUND] = wrote;
+                wrote = 0;
+                for (int period = 1; rounds >= VT_ROUND && period <= 4; period *= 2)
+                {
+                    int i = 0;
+                    while (i < VT_ROUND && round[i] == round[(i + period) % VT_ROUND])
+                        i++;
+                    if (i == VT_ROUND)
+                        return true;
+                }
+                if (++pauses > VT_PAUSE_LIMIT)
+                {
+                    vt_hang("it pauses over and over and never waits for a key");
+                    return false;
+                }
+            }
             if (vt_delivered())
             {
                 kill(paused, SIGUSR1);
                 paused = 0;
+                quiet = 0;
+                continue;
             }
-            continue;
         }
-        if (vt_reading())
+        else if (vt_reading())
         {
             /* vttest can write a screen and start to read between the poll
              * and this look at it, and what it wrote is then still to be
@@ -1223,11 +1283,15 @@ static bool vt_drain(void)
         }
         /* Another program than vttest, whose sleeps do not tell, waits
          * anyway once it has been quiet a while. vttest with vtsleep.c is
-         * only ever reading, pausing or at work, so it is waited for, to the
-         * walk's limit. */
+         * only ever reading, pausing or at work, and its work is short. */
         quiet += VT_POLL_MS;
-        if (vt_stuck_ms && quiet >= vt_stuck_ms)
-            return true;
+        if (vt_stuck_ms ? quiet >= vt_stuck_ms : quiet >= VT_DEAD_MS)
+        {
+            if (vt_stuck_ms)
+                return true;
+            vt_hang("it neither writes, pauses nor reads");
+            return false;
+        }
     }
 }
 
@@ -1638,6 +1702,9 @@ int main(int argc, char **argv)
         args[n++] = geometry;
         args[n] = NULL;
         setenv("TERM", "vt102", 1);
+        /* vttest asks the terminal for UTF-8 or ISO 2022 by the locale it
+         * is run in, so the walk has one of its own, not the person's. */
+        setenv("LC_ALL", "C", 1);
         if (preload)
         {
             char fd[16];
@@ -1673,7 +1740,6 @@ int main(int argc, char **argv)
     }
     int steps = 0;
     int status = 0;
-    vt_start = time(NULL);
     if (getenv("VTCMD"))
     {
         /* Another program than vttest, which may never block in a read:
@@ -1697,12 +1763,6 @@ int main(int argc, char **argv)
     }
     while (steps++ < VT_STEP_LIMIT && vt_wait())
     {
-        if (time(NULL) - vt_start > VT_TIME_LIMIT)
-        {
-            vt_log("time limit, at %s\n", vt_path);
-            status = 1;
-            break;
-        }
         char name[96], key[160], number[24];
         int highest = 0;
         if (vt_menu_on_screen(key, sizeof key, number, sizeof number, &highest))
@@ -1817,6 +1877,8 @@ int main(int argc, char **argv)
         vt_log("step limit\n");
         status = 1;
     }
+    if (vt_hung)
+        status = 1;
 done:
     kill(pid, SIGKILL);
     close(vt_slave);

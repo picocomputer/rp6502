@@ -144,8 +144,13 @@ INDIRECT = {
                               'enumeration, which the USB FLASHING hook ended',
                               ['msc_recovery_xfer_cb', 'msc_cbi_adsc_complete', 'edpt_halt_cleared',
                                'usb_string_fetch_cb', 'control_xfer_sync_complete']),
+    'control_xfer_cancel_pending': ('the callback of a control request ended while still queued, '
+                                    'by a device\'s removal or the drives\' abort: the same '
+                                    'requests as control_xfer_complete',
+                                    ['msc_recovery_xfer_cb', 'msc_cbi_adsc_complete', 'edpt_halt_cleared',
+                                     'usb_string_fetch_cb', 'control_xfer_sync_complete']),
     'usbh_process_event': ('FUNC_CALL events: this build never queues one', []),
-    'usbh_task_run': ('call_after: only enumeration sets it, and the USB FLASHING hook ended it', []),
+    'usbh_task_loop': ('call_after: only enumeration sets it, and the USB FLASHING hook ended it', []),
     'flash_range_erase': (BOOTROM, []),
     'flash_range_program': (BOOTROM, []),
     'flash_enable_xip_via_boot2': (BOOTROM, []),

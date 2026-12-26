@@ -43,7 +43,13 @@
 /* The C0 controls, as bitmaps of their codes. Linux acts on the ACTION set
  * and draws the rest as glyphs. With CRM (CSI 3 h) it draws everything but
  * the ALWAYS set. Inside a sequence the IN_SEQ set runs and
- * the sequence goes on, as in xterm. */
+ * the sequence goes on, as in xterm.
+ *
+ * ENQ (0x05) is drawn, on purpose, and is not in ACTION. A VT100 and xterm
+ * answer it with the answerback message and draw nothing. Here it is the
+ * code page's club, one of the four card suits at 0x03 to 0x06, which a DOS
+ * machine prints and ANSI art uses. An answerback would be empty, so acting
+ * on ENQ would gain nothing and lose the club alone of the four. */
 #define TERM_C0_ACTION 0x0D00FF81u
 #define TERM_C0_ALWAYS 0x0800F501u
 #define TERM_C0_IN_SEQ 0x0000FF80u
@@ -1759,7 +1765,7 @@ static void term_print(term_t *t, uint8_t byte)
 // A byte in the ground state. Bytes 0x20-0x7E and 0x80-0xFF are glyphs. A C0
 // control Linux has no action for is drawn too, and with CRM (CSI 3 h)
 // every one but NUL, BS, LF, FF, CR, SO, SI and ESC is, DEL included. ENQ is
-// drawn: there is no answerback.
+// drawn, the club: see TERM_C0_ACTION.
 static void term_ground(term_t *t, uint8_t ch)
 {
     if (ch >= 0x20 && ch != TERM_DEL)
@@ -2278,8 +2284,8 @@ static void term_vt52_byte(term_t *t, uint8_t ch)
     }
 }
 
-// The row and column of ESC Y. A row off the screen leaves the cursor's row
-// alone; a column off it goes to the last column.
+// The row and column of ESC Y. Either one off the screen leaves the cursor's
+// alone.
 static void term_vt52_address(term_t *t, uint8_t ch)
 {
     if (term_seq_control(t, ch))

@@ -172,13 +172,15 @@ UTEST(term, c0_without_an_action_is_drawn)
     fresh();
     feed("\x01\x05\x10\x19\x1c\x1f|");
     ASSERT_EQ(ch(0, 0), '\x01');
+    /* ENQ is the code page's club and is drawn, as on a DOS machine. It is
+     * not a VT100's answerback request: see TERM_C0_ACTION in term.c. */
     ASSERT_EQ(ch(1, 0), '\x05');
     ASSERT_EQ(ch(2, 0), '\x10');
     ASSERT_EQ(ch(3, 0), '\x19');
     ASSERT_EQ(ch(4, 0), '\x1c');
     ASSERT_EQ(ch(5, 0), '\x1f');
     ASSERT_EQ(ch(6, 0), '|');
-    ASSERT_STREQ(answer(), ""); /* ENQ has no answerback */
+    ASSERT_STREQ(answer(), "");
 }
 
 UTEST(term, crm_draws_the_controls)
@@ -803,6 +805,16 @@ UTEST(term, vt52_mode)
     ASSERT_TRUE(mode0_glyph_is_dec(cell(11, 5)->glyph));
     ASSERT_EQ(attrs(12, 5), 0);
     ASSERT_EQ(ch(15, 5), 'x');
+}
+
+/* catches: an ESC Y column off the screen sent to the last column, as a VT52
+ * did, where a later terminal's VT52 mode leaves the column alone. */
+UTEST(term, a_vt52_address_off_the_screen_leaves_that_axis_alone)
+{
+    fresh();
+    feed("\33[?2l\33Y%*Z\33Y'qc\33Y~#r\33<");
+    ASSERT_EQ(ch(11, 7), 'c'); /* row 7, the column where Z left it */
+    ASSERT_EQ(ch(3, 7), 'r');  /* column 3, the row unchanged */
 }
 
 /* ---- line sizes, DECALN, SL/SR and the reverse screen ---- */
