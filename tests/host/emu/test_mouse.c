@@ -194,22 +194,42 @@ static const char *path(int x0, int y0, const int (*to)[2], int n)
     return out;
 }
 
-/* A move straight up or down inside the press's character is a move away
- * from the press too, and takes that character, even from its last pixel
- * column, whose margin is only for a pointer past it; and a drag that has
- * moved keeps it when the pointer comes back to the press's pixel. */
-UTEST(mouse, any_move_from_the_press_takes_its_character)
+/* A press drags once the pointer is VTERM_MOUSE_SLOP from it, any way: a
+ * move straight up or down inside the press's character takes that
+ * character, even from its last pixel column, whose margin is only for a
+ * pointer past it; and a drag keeps it when the pointer comes back to the
+ * press's pixel. Nearer than the slop the press is a click, which selects
+ * nothing, however it moves and wherever it lets go, across the character's
+ * edge too. On the 40-column terminal a canvas pixel is two of the slop's. */
+UTEST(mouse, a_press_drags_once_the_pointer_leaves_its_slop)
 {
     start();
     show(TEXT);
-    static const int down[][2] = {{9, 10}};
+    static const int down[][2] = {{9, 7 + VTERM_MOUSE_SLOP}};
     ASSERT_STREQ(path(9, 7, down, 1), "1-2");
     static const int up[][2] = {{15, 2}};
     ASSERT_STREQ(path(15, 7, up, 1), "1-2");
-    static const int back[][2] = {{12, 7}, {9, 7}};
+    static const int back[][2] = {{9 + VTERM_MOUSE_SLOP, 7}, {9, 7}};
     ASSERT_STREQ(path(9, 7, back, 2), "1-2");
     static const int still[][2] = {{9, 7}};
     ASSERT_STREQ(path(9, 7, still, 1), "none");
+    static const int near[][2] = {{9 + VTERM_MOUSE_SLOP - 1, 7 - VTERM_MOUSE_SLOP + 1}};
+    ASSERT_STREQ(path(9, 7, near, 1), "none");
+    static const int round[][2] = {{10, 8}, {8, 6}, {11, 5}};
+    ASSERT_STREQ(path(9, 7, round, 3), "none");
+    static const int over[][2] = {{16, 7}};
+    ASSERT_STREQ(path(14, 7, over, 1), "none");
+    static const int under[][2] = {{9, 16}};
+    ASSERT_STREQ(path(9, 15, under, 1), "none");
+
+    ASSERT_TRUE(xreg1(0, 0, vga_canvas_320_240));
+    ASSERT_TRUE(xreg1(0, 3, 0) && xreg1(0, 4, 240) && xreg1(0, 1, 0));
+    show("\33[H\33[2Jtop row\r\n");
+    static const int one[][2] = {{10, 3}};
+    ASSERT_STREQ(path(9, 3, one, 1), "none");
+    static const int two[][2] = {{9, 5}};
+    ASSERT_STREQ(path(9, 3, two, 1), "1-2");
+    ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
 }
 
 /* A press in its character's last pixel column, then a drag on, does not
@@ -222,15 +242,15 @@ UTEST(mouse, the_press_s_character_has_a_pixel_of_margin)
     ASSERT_STREQ(cols(15, 16, 0), "none");
     ASSERT_STREQ(cols(15, 19, 0), "none");
     ASSERT_STREQ(cols(15, 20, 0), "2-3");
-    ASSERT_STREQ(cols(14, 16, 0), "1-2");
+    ASSERT_STREQ(cols(13, 16, 0), "1-2");
     ASSERT_STREQ(cols(16, 15, 0), "none");
     ASSERT_STREQ(cols(16, 12, 0), "none");
     ASSERT_STREQ(cols(16, 11, 0), "1-2");
-    ASSERT_STREQ(cols(17, 15, 0), "2-3");
+    ASSERT_STREQ(cols(18, 15, 0), "2-3");
     /* The margin is the press's own way: back from the last column, or on
      * from the first, the character is taken. */
-    ASSERT_STREQ(cols(15, 14, 0), "1-2");
-    ASSERT_STREQ(cols(8, 9, 0), "1-2");
+    ASSERT_STREQ(cols(15, 12, 0), "1-2");
+    ASSERT_STREQ(cols(8, 11, 0), "1-2");
 }
 
 /* On a row of double width a character is 16 pixels: its middle is 8 in,
@@ -239,7 +259,7 @@ UTEST(mouse, a_wide_character_has_its_middle_at_8_pixels)
 {
     start();
     show("\33[H\33[2J\33#6hello world\r\n");
-    ASSERT_STREQ(cols(4, 5, 0), "0-1");
+    ASSERT_STREQ(cols(4, 7, 0), "0-1");
     ASSERT_STREQ(cols(4, 23, 0), "0-1");
     ASSERT_STREQ(cols(4, 24, 0), "0-2");
     ASSERT_STREQ(cols(15, 16, 0), "none");
@@ -557,9 +577,9 @@ UTEST(mouse, a_drag_out_of_the_line_stops_at_its_ends)
 }
 
 /* A drag in the line by characters selects as a drag on the screen does:
- * the press's character as soon as the pointer moves, but for a pixel of
- * margin, and up to the gap nearest the pointer. A press that does not
- * move selects nothing. */
+ * the press's character as soon as the press drags, but for a pixel of
+ * margin, and up to the gap nearest the pointer. A press that stays in its
+ * slop selects nothing. */
 UTEST(mouse, a_drag_in_the_line_ends_at_the_nearest_gap)
 {
     /* "abc def" from column 2: c at column 4, the space at 5, d at 6. */
@@ -570,10 +590,11 @@ UTEST(mouse, a_drag_in_the_line_ends_at_the_nearest_gap)
         int x0, x1;
         const char *got;
     } drags[] = {
-        {8 * 4 + 6, 8 * 4 + 6, ""},  {8 * 4 + 6, 8 * 4 + 7, "c"},  {8 * 4 + 6, 8 * 5 + 3, "c"},
-        {8 * 4 + 6, 8 * 5 + 4, "c "}, {8 * 4 + 7, 8 * 5, ""},      {8 * 4 + 7, 8 * 5 + 4, " "},
-        {8 * 6 + 1, 8 * 6, "d"},      {8 * 6 + 1, 8 * 5 + 4, "d"}, {8 * 6 + 1, 8 * 5 + 3, " d"},
-        {8 * 6, 8 * 5 + 7, ""},       {8 * 6, 8 * 5 + 3, " "},
+        {8 * 4 + 6, 8 * 4 + 6, ""},  {8 * 4 + 6, 8 * 5, ""},       {8 * 4 + 6, 8 * 5 + 1, "c"},
+        {8 * 4 + 6, 8 * 5 + 3, "c"}, {8 * 4 + 6, 8 * 5 + 4, "c "}, {8 * 4 + 7, 8 * 5, ""},
+        {8 * 4 + 7, 8 * 5 + 4, " "}, {8 * 6 + 1, 8 * 5 + 7, ""},   {8 * 6 + 1, 8 * 5 + 6, "d"},
+        {8 * 6 + 1, 8 * 5 + 4, "d"}, {8 * 6 + 1, 8 * 5 + 3, " d"}, {8 * 6, 8 * 5 + 7, ""},
+        {8 * 6, 8 * 5 + 3, " "},
     };
     for (unsigned i = 0; i < sizeof drags / sizeof *drags; i++)
     {

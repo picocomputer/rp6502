@@ -95,14 +95,21 @@ static bool vterm_focus_told = true;
  *
  * By characters, a selection's ends are the gaps between characters, as
  * Windows Terminal's are: the press's character is the selection's start,
- * taken whole as soon as the pointer moves from the press, by a pixel, any
- * way, but not when the press was in its last pixel column and the
- * pointer goes on past it, or its first and the pointer goes back before
- * it; and the end the drag moves is the gap nearest the pointer, so a
- * further character joins once the pointer passes its middle. A press that
- * does not move selects nothing. The pointer is on the row it is over,
- * past the row's text too. An end that extends, or a highlight a program
- * started, holds at its gap.
+ * taken whole as soon as the press drags, but not when the press was in
+ * its last pixel column and the pointer goes on past it, or its first and
+ * the pointer goes back before it; and the end the drag moves is the gap
+ * nearest the pointer, so a further character joins once the pointer
+ * passes its middle. The pointer is on the row it is over, past the row's
+ * text too. An end that extends, or a highlight a program started, holds
+ * at its gap.
+ *
+ * A press drags once the pointer is VTERM_MOUSE_SLOP from where the button
+ * went down, across or down, and from then on wherever it goes, back to
+ * the press too. Until then it is a click, which selects nothing: a hand
+ * moves the mouse a little as it clicks, and that is no drag. The test is
+ * distance alone, as the drag box of Windows, GTK and Qt is, and as VTE
+ * and Windows Terminal start a selection; how long the button is held
+ * tells nothing, a slow click being as common as a quick drag.
  *
  * The points are the store's marks (screen.h), on the screen the gesture
  * is on: rows of memory, as the selection is, so output that scrolls the
@@ -145,7 +152,9 @@ typedef struct
     bool clicked;    // the last press was a left click that counts, and no other button went down or up since
     bool line;       // the last press selected in the line editor's line (core/com/rln.h)
     bool ended_left; // the last drag ended was the left button's (vterm_mouse_ended), xterm's lastButton
-    bool dragged;    // the pointer has moved since the last press, which then drags
+    bool dragged;    // the pointer has left the last press's slop, which then drags
+    int16_t press_x; // the canvas pixel the button last went down at, which the slop is about
+    int16_t press_y;
     union
     {
         struct
@@ -248,6 +257,8 @@ static bool vterm_mouse_sst_valid(sst_cursor_t *c)
     X(BOOL, vterm_mouse_gesture.line)                                         \
     X(BOOL, vterm_mouse_gesture.ended_left)                                   \
     X(BOOL, vterm_mouse_gesture.dragged)                                      \
+    X(I16, vterm_mouse_gesture.press_x)                                       \
+    X(I16, vterm_mouse_gesture.press_y)                                       \
     X(STRUCT, vterm_mouse_gesture.ext_start, VTERM_MOUSE_CELL_ROWS)           \
     X(STRUCT, vterm_mouse_gesture.ext_end, VTERM_MOUSE_CELL_ROWS)             \
     X(STRUCT, vterm_mouse_gesture.save_start, VTERM_MOUSE_CELL_ROWS)          \
@@ -856,7 +867,7 @@ static void vterm_mouse_chars(const vterm_mouse_view_t *v, vterm_mouse_cell_t at
         edge.x += !back;
     }
     /* Nothing is selected until the pointer is away from the point held
-     * from: for a press, once the drag has moved, by any pixel, any way. */
+     * from: for a press, once it drags (vterm_mouse_away). */
     vterm_mouse_pos_t to = held;
     if (px >= 0 ? gs->dragged : d != 0)
     {
@@ -926,9 +937,8 @@ static void vterm_mouse_start(const vterm_mouse_view_t *v, vterm_mouse_cell_t p,
 /* What the drag selects goes to the line editor, for a drag in its line:
  * the end it holds and the end it moves, each a gap by characters and a
  * cell by words and lines, which the line takes as it lays them out
- * (rln_mouse_drag), once the pointer has moved from the press: until then
- * the press is a click there (rln_mouse_press). Otherwise it is the
- * selection. */
+ * (rln_mouse_drag), once the press drags: until then the press is a click
+ * there (rln_mouse_press). Otherwise it is the selection. */
 static void vterm_mouse_show(const vterm_mouse_view_t *v)
 {
     const vterm_mouse_gesture_t *gs = &vterm_mouse_gesture;
@@ -1068,6 +1078,17 @@ static void vterm_mouse_line(const vterm_mouse_view_t *v, vterm_mouse_cell_t p, 
     rln_mouse_press(index, after, vterm_mouse_gesture.clicks);
 }
 
+/* Whether the pointer at canvas pixel x, y is out of the slop of the press,
+ * mode 0 placed. The slop is in the pixels of a 640-wide screen, so a hand
+ * moves as far on the 40-column terminal, where a canvas pixel is two of
+ * them. */
+static bool vterm_mouse_away(int x, int y)
+{
+    const int dx = abs(x - vterm_mouse_gesture.press_x);
+    const int dy = abs(y - vterm_mouse_gesture.press_y);
+    return (dx > dy ? dx : dy) * (VTERM_MOUSE_MAX_COLS / vterm_placement.cols) >= VTERM_MOUSE_SLOP;
+}
+
 /* The most entries of the keyboard's queue (typed.h) one change the
  * terminal takes can need while a line is read: a drag in the line
  * editor's line, two, its release, and the middle button's paste. */
@@ -1097,7 +1118,7 @@ static void vterm_mouse_act(const vterm_mouse_event_t *e, uint8_t was)
     if (vterm_mouse_gesture.button && (e->flags & VTERM_MOUSE_PRESENT) &&
         (e->moved || (up & vterm_mouse_gesture.button)))
     {
-        vterm_mouse_gesture.dragged |= e->moved;
+        vterm_mouse_gesture.dragged |= e->moved && vterm_mouse_away(e->x, e->y);
         vterm_mouse_drag(&v, p);
     }
     if (up & vterm_mouse_gesture.button)
@@ -1132,6 +1153,8 @@ static void vterm_mouse_act(const vterm_mouse_event_t *e, uint8_t was)
     {
         vterm_mouse_track_first = 0;
         vterm_mouse_track_last = VTERM_MOUSE_TRACK_ALL;
+        vterm_mouse_gesture.press_x = e->x;
+        vterm_mouse_gesture.press_y = e->y;
     }
     const int index = (down & TABLET_FLAG_LEFT) && !shift ? rln_index_at((uint8_t)at.y, (uint8_t)at.x)
                                                            : -1;
