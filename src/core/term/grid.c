@@ -1323,12 +1323,16 @@ void grid_do(term_t *t, term_grid_t *g, grid_op_t op, uint8_t ch)
         break;
     case GRID_VT52_Y:
     {
-        // A row off the screen leaves the cursor's row alone; a column off it
-        // goes to the last column.
+        // A row or a column off the screen leaves the cursor's alone, as a
+        // VT100 and later do in their VT52 mode (DEC STD 070). A VT52 itself
+        // sent a column off the screen to the last one.
         unsigned row = (unsigned)(t->csi_param[0] - 32);
+        unsigned col = (unsigned)(ch - 32);
         if (row >= g->height)
             row = pos->y;
-        grid_goto(g, (unsigned)(ch - 32), row);
+        if (col >= g->width)
+            col = pos->x;
+        grid_goto(g, col, row);
         break;
     }
     case GRID_SAVE:
