@@ -29,11 +29,13 @@ UPDATE_NAME = "hil-update.uf2"
 HID_KEY_A = 0x04
 HID_KEY_BACKSPACE = 0x2A
 HID_ROUND_TRIPS = 100
+USB_REBOOTS = 5
+USB_SETTLE = 20  # seconds for the USB devices to enumerate
 
 # The keys of the console tests, by HID usage, and the lines Desk.lay_out
 # types: the tallest console's 32 rows and two to spare.
 HID_KEY_C, HID_KEY_V, HID_KEY_X = 0x06, 0x19, 0x1B
-# Under the quarter second in which the RIA counts a click into a run
+# Under the time in which the RIA counts a click into a run
 # (VTERM_MOUSE_CLICK_MS).
 CLICK_S = 0.2
 HID_KEY_LEFT = 0x50
@@ -221,10 +223,20 @@ def test_tput(r):
     every OPL2 channel, and 48 kHz stereo PCM playing."""
     # On the reference drive of README.md, reads of 16 KB over 1100 KB/s
     # mean the whole read path is healthy.
+    tput_run(r, "hil-tput")
+
+
+def test_tputquiet(r):
+    """tput with no audio playing: the speed of the drive alone, to set
+    beside tput's."""
+    tput_run(r, "hil-tputquiet")
+
+
+def tput_run(r, name):
     b = r.board
     b.wait_for_drive(r.drive())
     b.command(f"CD {r.args.dir}")
-    rom = r.rom("hil-tput")
+    rom = r.rom(name)
     b.upload(rom, rom.name)
     rows, end = 0, "no output for 20 s"
     with Watch(r.probe) as w:
@@ -526,6 +538,44 @@ def test_pastelines(r):
     if got[0] != "]" + line or not got[1].startswith("?") or got[2] != "]" + part:
         raise Fail(f"the last rows read {got}, and the paste leaves {']' + line!r}, "
                    f"the monitor's answer, and {']' + part!r}")
+
+
+def usb_devices(b, want=None):
+    """The lines of STATUS that say what is on the RIA's USB port, once they
+    have been the same for two reads a second apart, and are `want` when
+    that is given. None when they do not settle in USB_SETTLE seconds."""
+    end, last = time.monotonic() + USB_SETTLE, None
+    while time.monotonic() < end:
+        now = [l for l in b.status() if re.match(r"(USB |MSC\d|VCP\d)", l)]
+        if now == last and want in (None, now):
+            return now
+        last = now
+        time.sleep(1)
+    return None
+
+
+def test_usb(r):
+    """What is on the RIA's USB port comes back after a reboot: the devices
+    STATUS lists, and the endpoints left, are the same after each of five
+    reboots as before the first. A ROM the machine boots into is stopped, so
+    the boot setting does not matter. Nobody plugs anything in or out."""
+    b = r.board
+    b.stop()
+    want = usb_devices(b)
+    if want is None:
+        raise Fail(f"the USB devices did not settle in {USB_SETTLE} s")
+    for line in want:
+        print(line, flush=True)
+    for n in range(1, USB_REBOOTS + 1):
+        b.write("REBOOT\r")
+        t0 = time.monotonic()
+        time.sleep(2)
+        b.reopen(30)
+        got = usb_devices(b, want)
+        if got is None:
+            raise Fail(f"reboot {n}: not the devices of before; STATUS has "
+                       + "; ".join(l for l in b.status() if l[:3] in ("USB", "MSC", "VCP")))
+        print(f"reboot {n}: the same after {time.monotonic() - t0:.1f} s", flush=True)
 
 
 def test_audio(r):
@@ -860,16 +910,22 @@ def main():
         r.probe.flash()
         time.sleep(2)
         r.board.reopen()
-    failed = 0
-    for run in range(1, a.runs + 1):
-        for name in a.tests:
-            print(f"== {name}" + (f" run {run}" if a.runs > 1 else ""), flush=True)
-            try:
-                TESTS[name](r)
-                print("PASS", flush=True)
-            except (Fail, RuntimeError, TimeoutError, OSError) as e:
-                print(f"FAIL: {e}", flush=True)
-                failed += 1
+    # Two failures in a row are the rig or the firmware, not a test: the
+    # rest would fail the same way, so the suite stops there for a person.
+    failed, row = 0, 0
+    for name, run in ((n, run) for run in range(1, a.runs + 1) for n in a.tests):
+        print(f"== {name}" + (f" run {run}" if a.runs > 1 else ""), flush=True)
+        try:
+            TESTS[name](r)
+            print("PASS", flush=True)
+            row = 0
+        except (Fail, RuntimeError, TimeoutError, OSError) as e:
+            print(f"FAIL: {e}", flush=True)
+            failed += 1
+            row += 1
+            if row == 2:
+                print("STOP: two tests failed in a row; the rest were not run", flush=True)
+                break
     r.board.close()
     return 1 if failed else 0
 

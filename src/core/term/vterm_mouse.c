@@ -81,8 +81,9 @@ static bool vterm_focus_told = true;
  *
  * The selecting, as xterm's: a press of the left button selects from where
  * it went down, by characters, and a drag takes the selection to where the
- * pointer is. A second and a third click on the same cell, each within
- * VTERM_MOUSE_CLICK_MS of the last release, select by words and by lines,
+ * pointer is. A second and a third click where the last was, each within
+ * VTERM_MOUSE_CLICK_MS of the last release and nearer than
+ * VTERM_MOUSE_CLICK_PX to the last press, select by words and by lines,
  * and a drag after them goes by words and by lines; a fourth and a fifth
  * select by characters, and a sixth by words again, as xterm's clicks go
  * with its default on2Clicks and on3Clicks. The right button, and Shift
@@ -95,14 +96,21 @@ static bool vterm_focus_told = true;
  *
  * By characters, a selection's ends are the gaps between characters, as
  * Windows Terminal's are: the press's character is the selection's start,
- * taken whole as soon as the pointer moves from the press, by a pixel, any
- * way, but not when the press was in its last pixel column and the
- * pointer goes on past it, or its first and the pointer goes back before
- * it; and the end the drag moves is the gap nearest the pointer, so a
- * further character joins once the pointer passes its middle. A press that
- * does not move selects nothing. The pointer is on the row it is over,
- * past the row's text too. An end that extends, or a highlight a program
- * started, holds at its gap.
+ * taken whole as soon as the press drags, but not when the press was in
+ * its last pixel column and the pointer goes on past it, or its first and
+ * the pointer goes back before it; and the end the drag moves is the gap
+ * nearest the pointer, so a further character joins once the pointer
+ * passes its middle. The pointer is on the row it is over, past the row's
+ * text too. An end that extends, or a highlight a program started, holds
+ * at its gap.
+ *
+ * A press drags once the pointer is VTERM_MOUSE_SLOP from where the button
+ * went down, across or down, and from then on wherever it goes, back to
+ * the press too. Until then it is a click, which selects nothing: a hand
+ * moves the mouse a little as it clicks, and that is no drag. The test is
+ * distance alone, as the drag box of Windows, GTK and Qt is, and as VTE
+ * and Windows Terminal start a selection; how long the button is held
+ * tells nothing, a slow click being as common as a quick drag.
  *
  * The points are the store's marks (screen.h), on the screen the gesture
  * is on: rows of memory, as the selection is, so output that scrolls the
@@ -145,7 +153,9 @@ typedef struct
     bool clicked;    // the last press was a left click that counts, and no other button went down or up since
     bool line;       // the last press selected in the line editor's line (core/com/rln.h)
     bool ended_left; // the last drag ended was the left button's (vterm_mouse_ended), xterm's lastButton
-    bool dragged;    // the pointer has moved since the last press, which then drags
+    bool dragged;    // the pointer has left the last press's slop, which then drags
+    int16_t press_x; // the canvas pixel the button last went down at, which the slop is about
+    int16_t press_y;
     union
     {
         struct
@@ -248,6 +258,8 @@ static bool vterm_mouse_sst_valid(sst_cursor_t *c)
     X(BOOL, vterm_mouse_gesture.line)                                         \
     X(BOOL, vterm_mouse_gesture.ended_left)                                   \
     X(BOOL, vterm_mouse_gesture.dragged)                                      \
+    X(I16, vterm_mouse_gesture.press_x)                                       \
+    X(I16, vterm_mouse_gesture.press_y)                                       \
     X(STRUCT, vterm_mouse_gesture.ext_start, VTERM_MOUSE_CELL_ROWS)           \
     X(STRUCT, vterm_mouse_gesture.ext_end, VTERM_MOUSE_CELL_ROWS)             \
     X(STRUCT, vterm_mouse_gesture.save_start, VTERM_MOUSE_CELL_ROWS)          \
@@ -817,7 +829,6 @@ static void vterm_mouse_press(const vterm_mouse_view_t *v, vterm_mouse_cell_t p,
     vterm_mouse_mark();
     vterm_mouse_gesture.button = button;
     vterm_mouse_gesture.line = false;
-    vterm_mouse_gesture.dragged = false;
 }
 
 /* By characters, the end the drag moves goes to the gap nearest point at,
@@ -856,7 +867,7 @@ static void vterm_mouse_chars(const vterm_mouse_view_t *v, vterm_mouse_cell_t at
         edge.x += !back;
     }
     /* Nothing is selected until the pointer is away from the point held
-     * from: for a press, once the drag has moved, by any pixel, any way. */
+     * from: for a press, once it drags (vterm_mouse_away). */
     vterm_mouse_pos_t to = held;
     if (px >= 0 ? gs->dragged : d != 0)
     {
@@ -926,9 +937,8 @@ static void vterm_mouse_start(const vterm_mouse_view_t *v, vterm_mouse_cell_t p,
 /* What the drag selects goes to the line editor, for a drag in its line:
  * the end it holds and the end it moves, each a gap by characters and a
  * cell by words and lines, which the line takes as it lays them out
- * (rln_mouse_drag), once the pointer has moved from the press: until then
- * the press is a click there (rln_mouse_press). Otherwise it is the
- * selection. */
+ * (rln_mouse_drag): until the press drags it is a click there
+ * (rln_mouse_press). Otherwise it is the selection. */
 static void vterm_mouse_show(const vterm_mouse_view_t *v)
 {
     const vterm_mouse_gesture_t *gs = &vterm_mouse_gesture;
@@ -937,8 +947,6 @@ static void vterm_mouse_show(const vterm_mouse_view_t *v)
         vterm_mouse_compute(v);
         return;
     }
-    if (!gs->dragged)
-        return;
     const vterm_mouse_pos_t start = vterm_mouse_pos(v, gs->ext_start);
     const vterm_mouse_pos_t end = vterm_mouse_pos(v, gs->ext_end);
     const vterm_mouse_pos_t held = gs->left ? end : start, to = gs->left ? start : end;
@@ -1051,21 +1059,50 @@ static void vterm_mouse_let_go(void)
 /* A press of the left button on the line the line editor is editing, at
  * point p and index of the line, selects in the line, judged against the
  * line as it is laid out now, and ends the primary's highlight. The
- * gesture holds from the press, as a drag on the screen does. The gap
- * nearer the pointer is the one xterm's click puts the cursor at, column
- * (x + (W - 1) / 2) / W on cells W pixels wide: after the character from
- * pixel 5 of 8, and pixel 9 of 16. */
+ * gesture holds from the press, as a drag on the screen does. The click
+ * puts the cursor at the gap nearer the pointer, after the character from
+ * its middle, pixel 4 of 8 and pixel 8 of 16, where the end a drag moves
+ * takes the character too (vterm_mouse_chars). */
 static void vterm_mouse_line(const vterm_mouse_view_t *v, vterm_mouse_cell_t p, uint8_t index)
 {
     const vterm_mouse_pos_t at = vterm_mouse_pos(v, p);
     const int w = vterm_mouse_cell_px(v, at.y);
-    const bool after = vterm_mouse_px(v, p, at) >= w - (w - 1) / 2;
+    const bool after = vterm_mouse_px(v, p, at) >= w / 2;
     vterm_mouse_press(v, p, TABLET_FLAG_LEFT, true, vterm_mouse_again(v, at));
     vterm_mouse_hold(v, p);
     vterm_mouse_gesture.line = true;
     if (vterm_selection.shows)
         vterm_unselect();
     rln_mouse_press(index, after, vterm_mouse_gesture.clicks);
+}
+
+/* How far canvas pixel x, y is from where the button last went down, the
+ * further of across and down, mode 0 placed: in the pixels of a 640-wide
+ * screen, so a hand moves as far on the 40-column terminal, where a canvas
+ * pixel is two of them. */
+static int vterm_mouse_far(int x, int y)
+{
+    const int dx = abs(x - vterm_mouse_gesture.press_x);
+    const int dy = abs(y - vterm_mouse_gesture.press_y);
+    return (dx > dy ? dx : dy) * (VTERM_MOUSE_MAX_COLS / vterm_placement.cols);
+}
+
+/* Whether the pointer at canvas pixel x, y is out of the slop of the press. */
+static bool vterm_mouse_away(int x, int y)
+{
+    return vterm_mouse_far(x, y) >= VTERM_MOUSE_SLOP;
+}
+
+/* Whether a press of the left button at canvas pixel x, y is the last
+ * press again, though the hand moved between them, onto the next cell even:
+ * that one counted, on the screen showing, this comes within
+ * VTERM_MOUSE_CLICK_MS of its release, and is nearer than
+ * VTERM_MOUSE_CLICK_PX to it. */
+static bool vterm_mouse_same(const vterm_mouse_view_t *v, int x, int y)
+{
+    return vterm_mouse_gesture.clicked && vterm_mouse_gesture.screen == v->code &&
+           !timer_mach_passed(vterm_mouse_gesture.click_by) &&
+           vterm_mouse_far(x, y) < VTERM_MOUSE_CLICK_PX;
 }
 
 /* The most entries of the keyboard's queue (typed.h) one change the
@@ -1085,20 +1122,23 @@ static void vterm_mouse_act(const vterm_mouse_event_t *e, uint8_t was)
         return;
     }
     const vterm_mouse_view_t v = vterm_mouse_view();
-    const vterm_mouse_pos_t at = vterm_mouse_at(&v, e->x, e->y);
-    const vterm_mouse_cell_t p = vterm_mouse_point(&v, at, e->x);
+    vterm_mouse_pos_t at = vterm_mouse_at(&v, e->x, e->y);
+    vterm_mouse_cell_t p = vterm_mouse_point(&v, at, e->x);
     /* A drag on a screen no longer showing goes no further. */
     if (vterm_mouse_gesture.button && vterm_mouse_gesture.screen != v.code)
         vterm_mouse_let_go();
     /* A contact that has gone, as a finger lifted, is nowhere, so its
      * release ends the drag where it last was. A drag in the line editor's
      * line stays in the line, and the line fills the primary with what it
-     * selected, once it takes the release (rln_mouse_release). */
+     * selected, once it takes the release (rln_mouse_release). Until the
+     * press drags, the pointer moves no end, in any unit: what the press
+     * selected, a word or a line or to where it extended, is as it was. */
     if (vterm_mouse_gesture.button && (e->flags & VTERM_MOUSE_PRESENT) &&
         (e->moved || (up & vterm_mouse_gesture.button)))
     {
-        vterm_mouse_gesture.dragged |= e->moved;
-        vterm_mouse_drag(&v, p);
+        vterm_mouse_gesture.dragged |= e->moved && vterm_mouse_away(e->x, e->y);
+        if (vterm_mouse_gesture.dragged)
+            vterm_mouse_drag(&v, p);
     }
     if (up & vterm_mouse_gesture.button)
     {
@@ -1132,6 +1172,17 @@ static void vterm_mouse_act(const vterm_mouse_event_t *e, uint8_t was)
     {
         vterm_mouse_track_first = 0;
         vterm_mouse_track_last = VTERM_MOUSE_TRACK_ALL;
+        /* A click that goes on from the last is where the last was, on its
+         * text: the second click of a double click is on the word of the
+         * first. */
+        if ((down & TABLET_FLAG_LEFT) && !extends && vterm_mouse_same(&v, e->x, e->y))
+        {
+            p = vterm_mouse_gesture.click;
+            at = vterm_mouse_pos(&v, p);
+        }
+        vterm_mouse_gesture.press_x = e->x;
+        vterm_mouse_gesture.press_y = e->y;
+        vterm_mouse_gesture.dragged = false;
     }
     const int index = (down & TABLET_FLAG_LEFT) && !shift ? rln_index_at((uint8_t)at.y, (uint8_t)at.x)
                                                            : -1;

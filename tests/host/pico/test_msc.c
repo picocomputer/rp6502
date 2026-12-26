@@ -126,6 +126,7 @@ typedef struct
     unsigned request_senses;
     unsigned sense_stalled; // REQUEST SENSE found bulk IN halted
     unsigned clears[4];     // CLEAR_FEATURE(ENDPOINT_HALT), by endpoint number
+    unsigned ep0_aborts;    // tuh_edpt_abort_xfer on EP0
     uint8_t image[BLOCKS * 512];
 } drive_t;
 
@@ -407,7 +408,14 @@ bool tuh_edpt_close(uint8_t daddr, uint8_t ep)
 bool tuh_edpt_abort_xfer(uint8_t daddr, uint8_t ep)
 {
     (void)daddr;
-    (void)ep;
+    if (!(ep & 0x0F))
+        drive.ep0_aborts++;
+    return true;
+}
+
+bool tuh_connected(uint8_t daddr)
+{
+    (void)daddr;
     return true;
 }
 
@@ -705,6 +713,10 @@ UTEST(msc, timed_out_read_resets_and_clears_every_pipe)
     EXPECT_GE(drive.clears[EP_IN & 0x0F], 1u);
     EXPECT_GE(drive.clears[EP_OUT & 0x0F], 1u);
     EXPECT_GE(drive.clears[EP_STATUS & 0x0F], 1u);
+    /* catches: EP0 aborted with no request of this driver in flight. usbh's
+     * abort then ends the oldest request queued for the device, which on a
+     * device with other interfaces is another driver's. */
+    EXPECT_EQ(drive.ep0_aborts, 0u);
     ASSERT_EQ((int)disk_read(0, buf, 100, 1), RES_OK);
 }
 

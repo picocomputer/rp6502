@@ -109,7 +109,7 @@ static bool entry_key_types(const sapp_event *e)
         return true;
     if (input_key_withheld(e))
         return false;
-    if (e->key_code < SAPP_KEYCODE_WORLD_1)
+    if (e->key_code < SAPP_KEYCODE_ESCAPE)
         return true;
     if ((e->key_code >= SAPP_KEYCODE_KP_DIVIDE && e->key_code <= SAPP_KEYCODE_KP_ADD) ||
         e->key_code == SAPP_KEYCODE_KP_EQUAL)
@@ -140,7 +140,7 @@ static void entry_input(const sapp_event *e)
             sapp_consume_event();
         break;
     case SAPP_EVENTTYPE_KEY_UP:
-        if (e->key_code >= SAPP_KEYCODE_WORLD_1 && js_focused())
+        if (e->key_code >= SAPP_KEYCODE_ESCAPE && js_focused())
             sapp_consume_event();
         break;
     default:

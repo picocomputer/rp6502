@@ -164,7 +164,7 @@ static const char *cols(int x0, int x1, int y)
     vterm_mouse_task();
     tablet_host_pointer(x1, y * 16 + 7, 0, true);
     vterm_mouse_task();
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     if (!vterm_selection.shows)
         return "none";
     snprintf(out, sizeof out, "%d-%d", vterm_selection.start_col, vterm_selection.end_col);
@@ -187,29 +187,49 @@ static const char *path(int x0, int y0, const int (*to)[2], int n)
     }
     tablet_host_pointer(to[n - 1][0], to[n - 1][1], 0, true);
     vterm_mouse_task();
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     if (!vterm_selection.shows)
         return "none";
     snprintf(out, sizeof out, "%d-%d", vterm_selection.start_col, vterm_selection.end_col);
     return out;
 }
 
-/* A move straight up or down inside the press's character is a move away
- * from the press too, and takes that character, even from its last pixel
- * column, whose margin is only for a pointer past it; and a drag that has
- * moved keeps it when the pointer comes back to the press's pixel. */
-UTEST(mouse, any_move_from_the_press_takes_its_character)
+/* A press drags once the pointer is VTERM_MOUSE_SLOP from it, any way: a
+ * move straight up or down inside the press's character takes that
+ * character, even from its last pixel column, whose margin is only for a
+ * pointer past it; and a drag keeps it when the pointer comes back to the
+ * press's pixel. Nearer than the slop the press is a click, which selects
+ * nothing, however it moves and wherever it lets go, across the character's
+ * edge too. On the 40-column terminal a canvas pixel is two of the slop's. */
+UTEST(mouse, a_press_drags_once_the_pointer_leaves_its_slop)
 {
     start();
     show(TEXT);
-    static const int down[][2] = {{9, 10}};
+    static const int down[][2] = {{9, 7 + VTERM_MOUSE_SLOP}};
     ASSERT_STREQ(path(9, 7, down, 1), "1-2");
     static const int up[][2] = {{15, 2}};
     ASSERT_STREQ(path(15, 7, up, 1), "1-2");
-    static const int back[][2] = {{12, 7}, {9, 7}};
+    static const int back[][2] = {{9 + VTERM_MOUSE_SLOP, 7}, {9, 7}};
     ASSERT_STREQ(path(9, 7, back, 2), "1-2");
     static const int still[][2] = {{9, 7}};
     ASSERT_STREQ(path(9, 7, still, 1), "none");
+    static const int near[][2] = {{9 + VTERM_MOUSE_SLOP - 1, 7 - VTERM_MOUSE_SLOP + 1}};
+    ASSERT_STREQ(path(9, 7, near, 1), "none");
+    static const int round[][2] = {{10, 8}, {8, 6}, {11, 5}};
+    ASSERT_STREQ(path(9, 7, round, 3), "none");
+    static const int over[][2] = {{16, 7}};
+    ASSERT_STREQ(path(14, 7, over, 1), "none");
+    static const int under[][2] = {{9, 16}};
+    ASSERT_STREQ(path(9, 15, under, 1), "none");
+
+    ASSERT_TRUE(xreg1(0, 0, vga_canvas_320_240));
+    ASSERT_TRUE(xreg1(0, 3, 0) && xreg1(0, 4, 240) && xreg1(0, 1, 0));
+    show("\33[H\33[2Jtop row\r\n");
+    static const int one[][2] = {{10, 3}};
+    ASSERT_STREQ(path(9, 3, one, 1), "none");
+    static const int two[][2] = {{9, 5}};
+    ASSERT_STREQ(path(9, 3, two, 1), "1-2");
+    ASSERT_TRUE(xreg1(0, 0, vga_canvas_console));
 }
 
 /* A press in its character's last pixel column, then a drag on, does not
@@ -222,15 +242,15 @@ UTEST(mouse, the_press_s_character_has_a_pixel_of_margin)
     ASSERT_STREQ(cols(15, 16, 0), "none");
     ASSERT_STREQ(cols(15, 19, 0), "none");
     ASSERT_STREQ(cols(15, 20, 0), "2-3");
-    ASSERT_STREQ(cols(14, 16, 0), "1-2");
+    ASSERT_STREQ(cols(13, 16, 0), "1-2");
     ASSERT_STREQ(cols(16, 15, 0), "none");
     ASSERT_STREQ(cols(16, 12, 0), "none");
     ASSERT_STREQ(cols(16, 11, 0), "1-2");
-    ASSERT_STREQ(cols(17, 15, 0), "2-3");
+    ASSERT_STREQ(cols(18, 15, 0), "2-3");
     /* The margin is the press's own way: back from the last column, or on
      * from the first, the character is taken. */
-    ASSERT_STREQ(cols(15, 14, 0), "1-2");
-    ASSERT_STREQ(cols(8, 9, 0), "1-2");
+    ASSERT_STREQ(cols(15, 12, 0), "1-2");
+    ASSERT_STREQ(cols(8, 11, 0), "1-2");
 }
 
 /* On a row of double width a character is 16 pixels: its middle is 8 in,
@@ -239,7 +259,7 @@ UTEST(mouse, a_wide_character_has_its_middle_at_8_pixels)
 {
     start();
     show("\33[H\33[2J\33#6hello world\r\n");
-    ASSERT_STREQ(cols(4, 5, 0), "0-1");
+    ASSERT_STREQ(cols(4, 7, 0), "0-1");
     ASSERT_STREQ(cols(4, 23, 0), "0-1");
     ASSERT_STREQ(cols(4, 24, 0), "0-2");
     ASSERT_STREQ(cols(15, 16, 0), "none");
@@ -523,7 +543,7 @@ UTEST(mouse, the_line_fills_the_primary_when_the_mouse_lets_go)
     edge(5, 2, 0);
     loop();
     ASSERT_STREQ(primary(), "abc");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     click(7, 2);
     click(7, 2);
     loop();
@@ -531,7 +551,7 @@ UTEST(mouse, the_line_fills_the_primary_when_the_mouse_lets_go)
     click(7, 2);
     loop();
     ASSERT_STREQ(primary(), "abc def");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     click(9, 2);
     loop();
     ASSERT_STREQ(primary(), "abc def");
@@ -550,16 +570,16 @@ UTEST(mouse, a_drag_out_of_the_line_stops_at_its_ends)
     loop();
     ASSERT_STREQ(line_copy(), "ab");
     ASSERT_TRUE(selected(2, 2, 4, 2));
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     drag(4, 2, 30, 5);
     loop();
     ASSERT_STREQ(line_copy(), "c def");
 }
 
 /* A drag in the line by characters selects as a drag on the screen does:
- * the press's character as soon as the pointer moves, but for a pixel of
- * margin, and up to the gap nearest the pointer. A press that does not
- * move selects nothing. */
+ * the press's character as soon as the press drags, but for a pixel of
+ * margin, and up to the gap nearest the pointer. A press that stays in its
+ * slop selects nothing. */
 UTEST(mouse, a_drag_in_the_line_ends_at_the_nearest_gap)
 {
     /* "abc def" from column 2: c at column 4, the space at 5, d at 6. */
@@ -570,10 +590,11 @@ UTEST(mouse, a_drag_in_the_line_ends_at_the_nearest_gap)
         int x0, x1;
         const char *got;
     } drags[] = {
-        {8 * 4 + 6, 8 * 4 + 6, ""},  {8 * 4 + 6, 8 * 4 + 7, "c"},  {8 * 4 + 6, 8 * 5 + 3, "c"},
-        {8 * 4 + 6, 8 * 5 + 4, "c "}, {8 * 4 + 7, 8 * 5, ""},      {8 * 4 + 7, 8 * 5 + 4, " "},
-        {8 * 6 + 1, 8 * 6, "d"},      {8 * 6 + 1, 8 * 5 + 4, "d"}, {8 * 6 + 1, 8 * 5 + 3, " d"},
-        {8 * 6, 8 * 5 + 7, ""},       {8 * 6, 8 * 5 + 3, " "},
+        {8 * 4 + 6, 8 * 4 + 6, ""},  {8 * 4 + 6, 8 * 5, ""},       {8 * 4 + 6, 8 * 5 + 1, "c"},
+        {8 * 4 + 6, 8 * 5 + 3, "c"}, {8 * 4 + 6, 8 * 5 + 4, "c "}, {8 * 4 + 7, 8 * 5, ""},
+        {8 * 4 + 7, 8 * 5 + 4, " "}, {8 * 6 + 1, 8 * 5 + 7, ""},   {8 * 6 + 1, 8 * 5 + 6, "d"},
+        {8 * 6 + 1, 8 * 5 + 4, "d"}, {8 * 6 + 1, 8 * 5 + 3, " d"}, {8 * 6, 8 * 5 + 7, ""},
+        {8 * 6, 8 * 5 + 3, " "},
     };
     for (unsigned i = 0; i < sizeof drags / sizeof *drags; i++)
     {
@@ -585,7 +606,7 @@ UTEST(mouse, a_drag_in_the_line_ends_at_the_nearest_gap)
         vterm_mouse_task();
         loop();
         ASSERT_STREQ(line_copy(), drags[i].got);
-        machine_us(300 * 1000);
+        machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     }
 }
 
@@ -614,8 +635,8 @@ static const char *typed_x(void)
 #define OVERWRITE() typed_push("\33[2~", 4)
 
 /* A click in the line in insert mode puts the bar at the gap nearest the
- * pointer, as xterm's click: before the character from its pixels 0 to 4,
- * after it from 5 to 7. In overwrite mode it puts the block on the
+ * pointer: before the character from its pixels 0 to 3, after it from 4 to
+ * 7, its middle, as a drag's end is. In overwrite mode it puts the block on the
  * character, wherever in it the click is, the mode an Insert key typed
  * before the click and still to take sets. Past the line's end, both put
  * the cursor at the end. */
@@ -627,7 +648,7 @@ UTEST(mouse, a_click_in_the_line_places_the_cursor_by_the_mode)
         editing();
         click_px(8 * 4 + px, 2);
         loop();
-        ASSERT_STREQ(typed_x(), px < 5 ? "abXc def" : "abcX def");
+        ASSERT_STREQ(typed_x(), px < 4 ? "abXc def" : "abcX def");
         editing();
         OVERWRITE();
         click_px(8 * 4 + px, 2);
@@ -659,8 +680,34 @@ UTEST(mouse, a_double_click_takes_the_word_on_either_side_of_its_character)
         click_px(8 * 4 + px, 2);
         loop();
         ASSERT_STREQ(line_copy(), "abc def");
-        machine_us(300 * 1000);
+        machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     }
+}
+
+/* A click goes on from the last when the hand moved less than a character
+ * between them, onto the next cell too, and is then on the text the last
+ * was on; a character away or more it is a click of its own.
+ * catches: a double click whose presses are either side of a cell's edge
+ * counted as two clicks, and selected nothing. */
+UTEST(mouse, a_click_near_the_last_goes_on_from_it)
+{
+    start();
+    show(TEXT);
+    click_px(8 * 6, 0);
+    click_px(8 * 6 - 1, 0);
+    ASSERT_TRUE(selected(6, 0, 11, 0));
+    click_px(8 * 6 + 3, 0);
+    ASSERT_TRUE(selected(0, 0, 0, 1));
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
+    click_px(8 * 6, 0);
+    click_px(8 * 6 + VTERM_MOUSE_CLICK_PX, 0);
+    ASSERT_FALSE(vterm_selection.shows);
+
+    editing();
+    click_px(8 * 6, 2);
+    click_px(8 * 6 - 1, 2);
+    loop();
+    ASSERT_STREQ(line_copy(), "def");
 }
 
 /* The right button with the line's selection showing has no primary to
@@ -746,7 +793,7 @@ UTEST(mouse, a_selection_on_the_screen_takes_back_the_line_s_still_to_take)
     editing();
     typed_push("g", 1);
     drag(2, 2, 5, 2);
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     drag(0, 1, 6, 1);
     loop();
     ASSERT_TRUE(selected(0, 1, 6, 1));
@@ -1016,7 +1063,7 @@ UTEST(mouse, highlight_tracking_tells_the_whole_highlight)
     at(2, 0, 0);
     ASSERT_STREQ(typed(), "\33[T#\"'\"#\"");
     show("\33[?1006h");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     at(6, 1, TABLET_FLAG_LEFT);
     ASSERT_STREQ(typed(), "\33[<0;7;2M");
     show("\33[1;7;2;1;10T");
@@ -1130,7 +1177,7 @@ UTEST(mouse, highlight_tracking_counts_clicks)
     at(5, 0, 0);
     ASSERT_STREQ(typed(), "\33[T&!0!&!");
     ASSERT_STREQ(primary(), " world foo");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     at(14, 1, TABLET_FLAG_LEFT);
     ASSERT_STREQ(typed(), "\33[M /\"");
     ASSERT_FALSE(vterm_selection.shows);
@@ -1153,7 +1200,7 @@ UTEST(mouse, highlight_tracking_counts_from_the_last_drag)
     show("\33[1;3;2;2;3T");
     at(2, 1, 0);
     ASSERT_STREQ(typed(), "");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     click(2, 1);
     ASSERT_STREQ(typed(), "\33[M #\"\33[M##\"");
     at(2, 1, TABLET_FLAG_LEFT);
@@ -1174,7 +1221,7 @@ UTEST(mouse, highlight_tracking_counts_from_the_last_drag)
     at(4, 0, 0);
     ASSERT_STREQ(typed(), "\33[T!\"'\"%\"");
     ASSERT_STREQ(primary(), "second");
-    machine_us(300 * 1000);
+    machine_us(VTERM_MOUSE_CLICK_MS * 1000);
     keyboard_set_key(HID_KEY_SHIFT_LEFT, true);
     drag(8, 1, 9, 1);
     keyboard_set_key(HID_KEY_SHIFT_LEFT, false);
