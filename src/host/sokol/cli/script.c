@@ -30,6 +30,7 @@
 #include "core/com/manifold.h"
 #include "core/com/rln.h"
 #include "core/com/tio.h"
+#include "core/dap/prof.h"
 #include "core/wdc/cpu.h"
 #include "core/wdc/sram.h"
 #include "core/wdc/via.h"
@@ -2025,6 +2026,36 @@ static bool script_command(const char *line)
         return true;
     }
 
+    if (!strcasecmp(cmd, "profile"))
+    {
+        char *what = script_word(&p);
+        if (!what || (strcasecmp(what, "start") && strcasecmp(what, "stop") &&
+                      strcasecmp(what, "dump")))
+            return script_error("profile wants start, stop or dump");
+        if (!strcasecmp(what, "dump"))
+        {
+            char path[SCRIPT_LINE_MAX]; /* a token cannot outrun its own line */
+            if (!script_string(&p, path, sizeof path))
+                return script_error("profile dump wants a quoted path");
+            if (!script_end(p))
+                return false;
+            FILE *out = os_fopen(path, "w");
+            if (!out)
+                return script_error("cannot write '%s'", path);
+            prof_write(out);
+            if (fclose(out))
+                return script_error("cannot write '%s'", path);
+            return true;
+        }
+        if (!script_end(p))
+            return false;
+        if (!strcasecmp(what, "start"))
+            prof_start();
+        else
+            prof_stop();
+        return true;
+    }
+
     return script_error("unknown command '%s'", cmd);
 }
 
@@ -2207,6 +2238,10 @@ void script_usage(FILE *out)
             "  state save \"file\" / state load \"file\"   the machine, written down\n"
             "  load \"path\"               boot a program on a stopped machine\n"
             "  sys run|stop|break        start, stop, or interrupt the machine\n"
+            "  profile start|stop        count each 6502 branch from now, clearing the\n"
+            "                            counts first, or stop counting\n"
+            "  profile dump \"file\"       write a line for each branch that ran: its\n"
+            "                            address, the times it ran and the times taken\n"
             "  reply [on|off]            answer every command on stdout, for a\n"
             "                            driver on the other end of a pipe\n"
             "  let name = expr           set a variable that later lines can use\n"

@@ -6,6 +6,7 @@
 
 #include "core/wdc/bus.h"
 #include "core/dap/dbg.h"
+#include "core/dap/prof.h"
 #include "core/wdc/sram.h"
 #include "core/ria/ria.h"
 #include "core/wdc/phi2.h"
@@ -180,11 +181,13 @@ static void run_until(uint64_t lines)
     bool ria_irq;
     bus_hoist(&addr, &data, &read, &via_irq, &ria_irq);
     const uint64_t end = bus_cycle_count + (uint64_t)n;
-    if (!dbg_is_active())
+    const bool dbg = dbg_is_active();
+    const bool prof = prof_is_on();
+    if (!dbg && !prof)
     {
         /* Two loops rather than one with a per-cycle test, because PHI2 runs
-         * at up to 8 MHz and the debug branch is worth keeping out of the
-         * common path. */
+         * at up to 8 MHz and the debug and profile branches are worth keeping
+         * out of the common path. Neither starts in the middle of a batch. */
         while (bus_cycle_count < end && sys_running())
         {
             bus_tick(&addr, &data, &read, &via_irq, &ria_irq);
@@ -205,7 +208,10 @@ static void run_until(uint64_t lines)
                 dbg_watch_access(addr, data, !read);
             uint16_t pc;
             uint8_t sp;
-            if (cpu_opcode_fetch(&pc, &sp))
+            const bool fetch = cpu_opcode_fetch(&pc, &sp);
+            if (prof)
+                prof_cycle(addr, data, fetch);
+            if (fetch && dbg)
                 dbg_at_instruction(pc, sp);
         }
     }
