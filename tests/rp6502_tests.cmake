@@ -92,29 +92,6 @@ if(NOT TARGET rp6502_test_roms)
     add_dependencies(rp6502_test_roms rp6502_test_corpus)
 endif()
 
-# rp6502_test_roms(<target> <file> <rom>...)
-# Adds <target>, which runs the test file <file>, a path from tests/. The file
-# writes each ROM <rom> and its .sym file into the ROM folder. The function
-# sets <ROM>_ROM to the path of each ROM.
-function(rp6502_test_roms target file)
-    set(outputs)
-    foreach(name IN LISTS ARGN)
-        set(path ${RP6502_TEST_ROM_DIR}/${name}.rp6502)
-        list(APPEND outputs ${path} ${RP6502_TEST_ROM_DIR}/${name}.sym)
-        string(TOUPPER "${name}" var)
-        string(MAKE_C_IDENTIFIER "${var}" var)
-        set(${var}_ROM ${path} PARENT_SCOPE)
-    endforeach()
-    add_custom_command(OUTPUT ${outputs}
-        COMMAND ${RP6502_PYTHON} ${RP6502_TESTS_DIR}/${file}
-            --emit ${RP6502_TEST_ROM_DIR}
-        DEPENDS ${RP6502_TESTS_DIR}/${file} ${RP6502_PYTHON_LIBS}
-        COMMENT "Assembling the ROMs of ${file}"
-        VERBATIM)
-    add_custom_target(${target} DEPENDS ${outputs})
-    add_dependencies(rp6502_test_roms ${target})
-endfunction()
-
 # rp6502_test_rom(<rom> <file> [<name>=<value>...])
 # Assembles <file>, a path from tests/, into <rom>.rp6502 of the ROM folder,
 # with its .sym file, for a test that takes a ROM. (An .asm test needs none:
@@ -156,7 +133,7 @@ rp6502_test_rom(pcm_rules cpu/aud/pcm_rules.asm)
 rp6502_test_rom(pcm_order cpu/aud/pcm_order.asm)
 rp6502_test_rom(aud_sst cpu/aud/aud_sst.asm)
 rp6502_test_rom(file cpu/fs/file.asm)
-rp6502_test_roms(filetest_roms filetest/filetest.py filetest)
+rp6502_test_rom(filetest filetest/filetest.asm)
 rp6502_test_rom(keyboard cpu/hid/keyboard.asm)
 rp6502_test_rom(mouse cpu/hid/mouse.asm)
 rp6502_test_rom(tablet cpu/hid/tablet.asm)

@@ -1,11 +1,11 @@
-# filetest.rp6502 (filetest.py) on each machine a build tree has; run.py
+# filetest.rp6502 (filetest.asm) on each machine a build tree has; run.py
 # judges what it prints by expect.py. README.md has the rest.
 
 if(TARGET rp6502-emu)
     # SAVE:, the .sav that each test is given, and the host's own drive in
     # the test's folder.
-    rp6502_add_script_test(NAME filetest_save COMMAND filetest.py)
-    rp6502_add_script_test(NAME filetest_fs COMMAND filetest.py)
+    rp6502_add_script_test(NAME filetest_save COMMAND filetest.asm)
+    rp6502_add_script_test(NAME filetest_fs COMMAND filetest.asm)
 endif()
 
 if(TARGET rp6502_libretro)
@@ -17,5 +17,5 @@ if(TARGET rp6502_libretro)
         INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
         DEFS RETRO_SO="$<TARGET_FILE:rp6502_libretro>"
             FILETEST_ROM="${FILETEST_ROM}"
-        DEPENDS rp6502_libretro filetest_roms)
+        DEPENDS rp6502_libretro filetest_rom)
 endif()

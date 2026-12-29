@@ -6704,6 +6704,7 @@ def run_tests(program, source, name):
     them. One that takes emu gets an emulator that runs the program, and one
     that takes rom gets the path of the ROM, to start it itself."""
     names = [name] if name else [n[5:] for n in program._scope.env if n.startswith("test_")]
+    sys.path.insert(0, os.path.dirname(os.path.abspath(source)))  # what a test imports can be beside it
     with tempfile.TemporaryDirectory() as folder:
         rom = os.path.join(folder, os.path.splitext(os.path.basename(source))[0] + ".rp6502")
         program.write(rom)

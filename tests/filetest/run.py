@@ -31,10 +31,14 @@ import time
 from pathlib import Path
 
 import expect
-import filetest
+from rp6asm import Program
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+# The ROM's source has the names of its tests and files.
+SOURCE = Program(ROOT / "tests/lib")
+SOURCE.source((HERE / "filetest.asm").read_text(encoding="utf-8"), HERE / "filetest.asm")
+TESTS = SOURCE.value("names")()
 ROM_NAME = "filetest.rp6502"
 
 LINE = re.compile(r"^FILETEST (\S+) (PASS|FAIL got=(\S+) want=(\S+)|SKIP (.*))$")
@@ -122,12 +126,12 @@ def judge(machine, run, verbose=False, exit_code=None, out=print):
     """Prints a line for each check of <run> and a summary, and returns
     True when the run passed: every check passed or was known, none is
     missing, and the ROM's counts agree with its lines."""
-    names = filetest.checks()
+    names = TESTS
     kind = expect.kind_of(machine, run.drive)
     problems = []
-    if run.version != filetest.FORMAT:
+    if run.version != SOURCE.value("FORMAT"):
         problems.append(f"the ROM prints format {run.version}, the runner reads "
-                        f"{filetest.FORMAT}: rebuild the ROM")
+                        f"{SOURCE.value('FORMAT')}: rebuild the ROM")
     if kind is None:
         out(f"filetest {machine} {run.drive}: the machine has no such drive in expect.py")
         return False
@@ -302,12 +306,13 @@ def emu_target(drive, work):
         for path in sorted(folder.rglob("*"), reverse=True):
             os.chmod(path, 0o700)
             path.rmdir() if path.is_dir() else path.unlink()
-    base = folder / filetest.BASE
-    (base / filetest.SUBDIR).mkdir(parents=True)
-    for path in (base / filetest.FILES["A"], base / filetest.FILES["C"],
-                 base / filetest.SUBDIR / filetest.SUBFILE):
+    base = folder / SOURCE.value("BASE")
+    sub = base / SOURCE.value("SUBDIR")
+    sub.mkdir(parents=True)
+    file_a = base / SOURCE.value("FILE_A")
+    for path in (file_a, base / SOURCE.value("FILE_C"), sub / SOURCE.value("SUBFILE")):
         path.write_bytes(b"left by a stopped run\n")
-    os.chmod(base / filetest.FILES["A"], 0o400)
+    os.chmod(file_a, 0o400)
     folder = folder.resolve()
     if os.name == "nt":
         return folder.as_posix(), folder
