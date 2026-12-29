@@ -2376,8 +2376,8 @@ class Parser:
             self.out = out
             statement.method = "_fault"
             text = f"this {word} has no .end"
-            if word == ".weak" and ASSIGN.match(statement.text):
-                text = f"write .weak, {statement.text} and .end on three lines"
+            if word in (".weak", ".optional") and ASSIGN.match(statement.text):
+                text = f"write {word}, {statement.text} and .end on three lines"
             statement.args = (text, None, True)
 
     def add(self, method, args, n, start, col=0, text=""):
@@ -3160,17 +3160,21 @@ def defines(statements):
     return False
 
 
-# What a Program has a list of for the lines of a .weak block alone, until it
+# What a Program has a list of for the lines of an .optional or .weak block alone, until it
 # is known whether they go in.
 APART = "_uses", "_open", "_unknown", "_touched", "_decisions", "_forks", "_assets", "_printed", "warnings"
 
 
 class Weak:
-    """A .weak block. made has a list for each of APART."""
+    """A .weak block, whose definitions give way to others, or an .optional
+    one, which goes in only if it is used. inner has the .weak ones in it, and
+    made a list for each of APART."""
 
-    __slots__ = ("where", "made", "items", "names", "errors", "replaced", "kept", "used")
+    __slots__ = ("optional", "inner", "where", "made", "items", "names", "errors", "replaced", "kept", "used")
 
-    def __init__(self, where):
+    def __init__(self, where, optional):
+        self.optional = optional
+        self.inner = []
         self.where = where
         self.made = {name: [] for name in APART}
         self.items = []
@@ -3529,7 +3533,7 @@ class Program:
         self._twins = {}  # for each of those, the same one of the last run
         self._stand = object()  # another one when values change, None while they do
         self._where = None
-        self._weak = None  # the .weak block that runs
+        self._weak = None  # the .weak or .optional block that runs
         self._weaks = []  # all of them
         self._weak_of = {}  # by id, what is only in one: itself and its Weak
         self._weak_defs = {}  # by the id of the env and the name, the first def in one and its Weak
@@ -3541,7 +3545,7 @@ class Program:
         self._late = []  # the Wheres of those that had a use by then, for which the source runs again
         for names, name, item in self._left if again else ():  # where Python asks for the last value
             names.setdefault(name, item)
-        self._left = []  # the names of the .weak blocks that are left out: the dict, the name and itself
+        self._left = []  # the names of the blocks that are left out: the dict, the name and itself
         self._doubtful = []  # the Forks in those blocks that may give the program other names
         self._touched = []  # the macros and the Places that lines of the source name
         self._places = []  # every Segment, Overlay and Region
@@ -3985,12 +3989,12 @@ class Program:
             return
         names = self._names_for(name)
         if self._weak and name[0] != "@" and not isinstance(item, (Scope, Place)):
-            if self._gives_way(name, item):
+            if not self._weak.optional and self._gives_way(name, item):
                 return
             self._weak_of[id(item)] = item, self._weak
             self._weak.names.append((names, name, item))
         first = names.get(name)
-        if not self._weak and id(first) in self._weak_of:
+        if (not self._weak or self._weak.optional) and id(first) in self._weak_of and not self._weak_of[id(first)][1].optional:
             self._gave_way[id(first)] = first, item
             if isinstance(first, Label):
                 self._weak_of[id(first)][1].replaced = name, item
@@ -4229,9 +4233,10 @@ class Program:
             env["__builtins__"] = Outside(self._scope)
         try:
             with Fork(self, (self._where.file, self._where.line)):
-                defs = {name: f for name, f in env.items() if hasattr(f, "__code__")} if self._weak else {}
+                defs = {name: f for name, f in env.items() if hasattr(f, "__code__")} \
+                    if self._weak and not self._weak.optional else {}
                 exec(code, env)
-                for name, f in env.items() if self._weak else ():
+                for name, f in env.items() if self._weak and not self._weak.optional else ():
                     if not hasattr(f, "__code__") or f is defs.get(name):
                         continue
                     first, block = self._weak_defs.setdefault((id(env), name), (f, self._weak))
@@ -4388,16 +4393,27 @@ class Program:
 
     @block(".weak")
     def _weak_block(self, text, body):
+        """Lines that give way to what the program or -D defines."""
+        self._apart(".weak", text, body)
+
+    @block(".optional")
+    def _optional_block(self, text, body):
         """Lines that go in only if something outside of them uses a name in
-        them, and that give way to what the program or -D defines."""
+        them."""
+        self._apart(".optional", text, body)
+
+    def _apart(self, word, text, body):
         self._no_fields()
         if text:
-            raise AsmError("write .weak on a line of its own", 0)
+            raise AsmError(f"write {word} on a line of its own", 0)
         if not defines(body):
-            raise AsmError("nothing can use this .weak block, because it defines no name")
+            raise AsmError("nothing can use this .optional block, because it defines no name" if word == ".optional"
+                           else "this .weak block defines no name that could be replaced")
         around = self._weak, self._fork, self._stream, self._xram
         outer = {name: getattr(self, name) for name in APART}
-        self._weak = block = Weak(self._where)
+        self._weak = block = Weak(self._where, word == ".optional")
+        if around[0] and not block.optional:
+            around[0].inner.append(block)
         self._weaks.append(block)
         self._fork = None
         vars(self).update(block.made)
@@ -4574,7 +4590,7 @@ class Program:
                 self._define(name, scope)
                 return
         item = Constant(name)
-        if self._weak and name[0] != "@" and self._gives_way(name, item):
+        if self._weak and not self._weak.optional and name[0] != "@" and self._gives_way(name, item):
             return
         self._add(item)
         try:
@@ -5213,6 +5229,7 @@ class Program:
 
     def _find_public(self):
         """Makes the public names of each place the ids of what they mean."""
+        apart = {*self._weak_names, *((id(names), name) for names, name, _ in self._left)}
         for segment in self._named.values():
             if segment.public is None:
                 continue
@@ -5233,7 +5250,7 @@ class Program:
                     symbol = None
                 outside = isinstance(symbol, Label) and segment not in symbol.stream.segment.around()
                 if (symbol is None or outside) and any(
-                        (id(scope.names), name) in self._weak_names for scope in segment.scope.levels()):
+                        (id(scope.names), name) in apart for scope in segment.scope.levels()):
                     continue  # it is not used, or the program has its own
                 if outside:
                     self._error(f"{name} is not in {segment.title} but in {symbol.stream.segment.title}", pos, segment.where)
@@ -5309,7 +5326,7 @@ class Program:
             self._start(self._log)
 
     def _misled(self):
-        """The Wheres in the .weak blocks that are left out where a wrong
+        """The Wheres in the blocks that are left out where a wrong
         answer may have left out a name too. The program has no place for
         such a block, so only the sizes in it count."""
         for block in self._weaks if self._doubtful else ():
@@ -5414,7 +5431,7 @@ class Program:
 
     def _gather(self):
         """Finds what the names mean now that the program has all of them,
-        and takes in the .weak blocks that it uses."""
+        and takes in the .weak and .optional blocks that belong in it."""
         for scope in self._scopes:
             for name in scope.public or ():
                 if scope.member(name) is None:
@@ -5439,8 +5456,8 @@ class Program:
         self._check_clashes()
 
     def _take_in(self, reported):
-        """Takes in each .weak block with a name that is used by what is in
-        the program already."""
+        """Takes in each .weak block that is not replaced, and each .optional
+        one with a name that is used by what is in the program already."""
         for names, name, item in self._waiting:
             if name in names:
                 self._gave_way[id(item)] = item, names[name]
@@ -5452,6 +5469,9 @@ class Program:
         def take(block):
             block.used = True
             made = block.made
+            for other in block.inner:
+                if not other.replaced:
+                    take(other)
             for name in "_uses", "_open":  # not for a value that is replaced
                 made[name] = [use for use in made[name] if id(use.item) not in self._gave_way]
             for name in APART:
@@ -5494,6 +5514,10 @@ class Program:
             elif isinstance(symbol, Label) and open_:
                 self._missing_part(block, use, i, reported)
 
+        inner = {id(other) for block in self._weaks for other in block.inner}
+        for block in self._weaks:
+            if not block.optional and not block.replaced and id(block) not in inner:
+                take(block)
         count = 0
         while todo or count < len(places):
             while todo:
@@ -5526,7 +5550,7 @@ class Program:
                         pos, use.where)
 
     def _leave_out(self):
-        """Forgets what is in no .weak block that is used, and the constants
+        """Forgets what is in a block that did not go in, and the constants
         that were replaced."""
         errors, self.errors = self.errors, []  # what these blocks get wrong is no matter
         for block in self._weaks:

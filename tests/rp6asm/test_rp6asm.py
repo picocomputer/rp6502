@@ -951,9 +951,9 @@ class Placement(unittest.TestCase):
         self.assertEqual(self.pieces(text), {0x10000: "01", 0x10100: "0203"})
 
     def test_xram_that_nothing_uses(self):
-        weak = ".weak\n.xram\nl: .byte 1\n * = $100\nm: .byte 2\n.end\n.end\n.xram\nn: .byte 3\n.end\n * = $300\n.byte <n{}"
-        self.assertEqual(self.pieces(weak.format("")), {0x10000: "03", 0x300: "00"})
-        self.assertEqual(self.pieces(weak.format(", <l")), {0x10000: "0103", 0x10100: "02", 0x300: "0100"})
+        block = ".optional\n.xram\nl: .byte 1\n * = $100\nm: .byte 2\n.end\n.end\n.xram\nn: .byte 3\n.end\n * = $300\n.byte <n{}"
+        self.assertEqual(self.pieces(block.format("")), {0x10000: "03", 0x300: "00"})
+        self.assertEqual(self.pieces(block.format(", <l")), {0x10000: "0103", 0x10100: "02", 0x300: "0100"})
 
     def test_align(self):
         self.assertEqual(self.pieces(" * = $301\n nop\n.align 4\na1: nop\n.align n\n nop\nn = 3"), {0x301: "ea0000ea00ea"})
@@ -1805,17 +1805,15 @@ class Namespaces(unittest.TestCase):
                 self.assertEqual(errors(text), want)
 
 
-class Weak(unittest.TestCase):
-    F = "\n.weak\nf: inx\n rts\n.end"
+class Optional(unittest.TestCase):
+    F = "\n.optional\nf: inx\n rts\n.end"
 
     def test_only_what_is_used(self):
-        library = "\n.weak\nhex: jsr put\n rts\n.end\n.weak\nput: sta $FFE1\n rts\n.end\n.weak\nclear: jmp clear\n.end"
+        library = "\n.optional\nhex: jsr put\n rts\n.end\n.optional\nput: sta $FFE1\n rts\n.end\n.optional\nclear: jmp clear\n.end"
         self.assertEqual(code("start: jsr hex" + library), bytes.fromhex("200302 200702 60 8DE1FF 60"))
         self.assertEqual(code("start: jsr put" + library), bytes.fromhex("200302 8DE1FF 60"))
         self.assertEqual(code("start: rts" + library), b"\x60")
-        self.assertEqual(code(library + "\nstart: jsr hex\nput = $F000"), bytes.fromhex("2000F0 60 200002"))
-        self.assertEqual(code("start: jsr hex" + library, put=0xF000), bytes.fromhex("200302 2000F0 60"))
-        self.assertEqual(code("start: rts\n.weak\np: jsr q\n.end\n.weak\nq: jsr p\n.end"), b"\x60")
+        self.assertEqual(code("start: rts\n.optional\np: jsr q\n.end\n.optional\nq: jsr p\n.end"), b"\x60")
 
     def test_what_is_a_use(self):
         for text, used in (
@@ -1831,6 +1829,124 @@ class Weak(unittest.TestCase):
                 self.assertEqual("f" in [line.name for line in program.symbols()], used)
                 self.assertEqual(any(b"\xE8\x60" in data for _, data in program.pieces), used)
 
+    def test_a_size_decides_what_is_used(self):
+        text = " .if e - s > 3\n jsr f\n .else\n jsr g\n .end\ns: .res {}\ne:" + self.F + "\n.optional\ng: iny\n rts\n.end"
+        self.assertEqual(code(text.format(2)), bytes.fromhex("200502 0000 C860"))
+        self.assertEqual(code(text.format(4)), bytes.fromhex("200702 00000000 E860"))
+        self.assertEqual(runs("start: jsr f" + self.F + "\n.optional\ng: jsr f\n.end")[0], 1)
+
+    def test_a_condition_decides_what_it_defines(self):
+        """The first guess leaves the name out, and then nothing uses the block."""
+        for body, end, want in (
+            (".if Q\nf: rts\n.end", "Q = 1", "200402 60 60"), ('.for i in range(Q)\n{"fg"[i]}: rts\n.end', "Q = 2", "200402 60 60 60"),
+            (".if e - start > 2\nf: rts\n.end", "e: nop", "200402 60 60 EA"), (".if Q\nf: rts\n.end", ".optional\nQ = 1\n.end", "200402 60 60"),
+            ("M = Q + 1\n.if M > 1\nf: rts\n.end", "Q = 1", "200402 60 60"),
+            ("t: .res 3\nu: .byte 1\n.if u - t > 2\nf: rts\n.end", "", "200802 60 000000 01 60"),
+        ):
+            with self.subTest(body):
+                self.assertEqual(runs(f"start: jsr f\n rts\n.optional\n{body}\n.end\n{end}"), (2, bytes.fromhex(want)))
+        text = "f: iny\nstart: jsr n.g\n.namespace n\ng: jsr f\n.optional\n.if Q\nf: rts\n.end\n.end\n.end\nQ = 1"
+        self.assertEqual(code(text), bytes.fromhex("C8 200402 200702 60"))
+        # What makes no name, or no difference, is not worth a run, and its mistakes are nobody's.
+        self.assertEqual(runs("start: rts\n.optional\nf: rts\n.if Q\n nop\n.end\n.end\nQ = 1"), (1, b"\x60"))
+        self.assertEqual(runs("start: rts\n.optional\n.if nothing\nf: rts\n.end\n.end"), (1, b"\x60"))
+        self.assertEqual(errors("start: jsr no\n.optional\n.if Q\nf: jsr nothing\n .byte 999\n.end\n.end\nQ = 1"), ["1:12: no is not defined"])
+
+    def test_in_other_blocks(self):
+        inner = ".optional\nf: jsr g\n.optional\ng: rts\n.end\n.end"
+        self.assertEqual(code(" jsr f\n" + inner), bytes.fromhex("200302 200602 60"))
+        self.assertEqual(code(" jsr g\n" + inner), bytes.fromhex("200302 60"))
+        text = ".macro r n\n.optional\n{n}_f: .byte {n}\n.end\n.end\na1 = 1\na2 = 2\n r a1\n r a2\n jsr a2_f"
+        self.assertEqual(code(text), bytes.fromhex("02 200002"))
+        text = ".macro m\n jsr f\n.optional\nf: rts\n.end\n.end\n m\n m"  # one for each use
+        self.assertEqual(code(text), bytes.fromhex("200302 60 200702 60"))
+        text = ".namespace s, public=(p)\np: jsr f\n.optional\nf: nop\n.end\n.end\n jsr s.p"
+        self.assertEqual(code(text), bytes.fromhex("200302 EA 200002"))
+        # The outer one says where the inner one goes.
+        text = " lda #<g\n.optional\n{}f: .byte 5\n{}.optional\n{}g: .byte 1\n{}.end\n.end"
+        self.assertEqual(build(text.format(" * = $3000\n", "", "", "")).pieces, [(0x200, b"\xA9\0"), (0x3000, b"\1")])
+        self.assertEqual(build(text.format(".xram\n * = $30\n", ".end\n", ".xram\n", ".end\n")).pieces, [(0x200, b"\xA9\x30"), (0x10030, b"\1")])
+        self.assertEqual(code(".optional\n.namespace s\np: nop\n.end\n.end\n rts"), b"\x60")
+        self.assertEqual(code("@l: nop\n.optional\nf: nop\n@l: bne @l\n: bne :-\n.end\n bne @l\n jsr f"),
+                         bytes.fromhex("EA EA D0FE D0FE D0F8 200102"))
+
+    def test_segments(self):
+        text = ".segment CODE, at=$200\n {}\n.optional\n.segment D, after=CODE\nd: rts\n.segment B, after=D, bss\nb: .bss 2\n.asset \"x\", 5\n.end\n iny"
+        program = build(text.format("nop"))
+        self.assertEqual((program.pieces, program.assets()), ([(0x200, b"\xEA\xC8")], {}))
+        self.assertNotIn(" D", program.memory())
+        for use in ("jsr d", "lda D.start"):
+            program = build(text.format(use))
+            self.assertEqual((program.bytes("D"), program.assets()), (b"\x60", {"x": b"\5"}))
+        self.assertEqual(build(text.format("nop") + "\n.segment D\n inx").bytes("D"), b"\x60\xE8")
+        self.assertNotIn("D", [line.name for line in build(text.format("nop")).symbols()])
+        text = " nop\n.optional\n.segment V, at=$80\nv: .byte 1\n.end\n.optional\n.segment W, {}\nw: .byte 2\n.end\n.byte w - w"
+        self.assertEqual(build(text.format("after=V")).pieces[-1][0], 0x81)
+        self.assertEqual(len(build(text.format("after=V").replace("w - w", "0")).pieces), 1)
+        text = " jsr f1\n" + "".join(
+            f".optional\n.region r, at=$1000\n.overlay o{i}, in=r\n.segment S{i}, in=o{i}\nf{i}: rts\n.asset \"a{i}\", o{i}\n.end\n" for i in (1, 2))
+        program = build(text)
+        self.assertEqual((program.pieces, program.assets()), ([(0x200, b"\x20\0\x10")], {"a1": b"\x60"}))
+        # Only the lines that are in the program have to agree.
+        block = ".optional\n.segment V, at=$80, bss\nv: .bss 1\n.end\n"
+        self.assertEqual(code(block + ".segment V, at=$90, bss\nw: .bss 1\n* = $200\n lda w"), b"\xA5\x90")
+        self.assertEqual(code(block + block.replace("$80", "$90").replace("v:", "w:") + "* = $200\n lda w"), b"\xA5\x90")
+        self.assertEqual(errors(block + ".segment V, at=$90, bss\n* = $200\n lda v"), [
+            "5:1: V has other arguments on line 2; to go on in it write .segment V"])
+        text = ".optional\n.segment V, after=W, bss\n.end\n.optional\n.segment W, at=$300\n .byte 9\n.end\n.segment V, at=$90, bss\n* = $200\n nop"
+        self.assertEqual(code(text), b"\xEA")
+        # Its public names need not all be used.
+        text = " jsr f\n{}.segment L, at=$300, public=(f, g)\n.optional\nf: rts\n.end\n.optional\ng: rts\n.end"
+        self.assertEqual(build(text.format("")).pieces, [(0x200, b"\x20\0\3"), (0x300, b"\x60")])
+        # Two blocks can both say where a segment goes, and each is in for its own use.
+        text = " jsr f2\n" + "".join(f".optional\n.segment V, at=$80, bss\nv{i}: .bss 1\n* = $30{i}\nf{i}: stz v{i}\n.end\n" for i in (1, 2))
+        self.assertEqual(build(text).pieces, [(0x200, bytes.fromhex("200203")), (0x302, b"\x64\x80")])
+
+    def test_error_only_when_used(self):
+        text = "{}\n.optional\nN = 1\n.if N < 2\nerror('N is too small')\n.end\nf: jsr nothing\n.end"
+        self.assertEqual(code(text.format(" rts")), b"\x60")
+        self.assertEqual(errors(text.format(" jsr f")), ["5:1: N is too small", "7:8: nothing is not defined"])
+
+    def test_macros_and_functions(self):
+        self.assertEqual(code(".optional\n.macro m\n nop\n.end\ndef g(): return 1\n.end\n m\n .byte g()"), b"\xEA\1")
+
+    def test_messages(self):
+        none = "nothing can use this .optional block, because it defines no name"
+        block = ".optional\nf: rts\n.end\n"
+        for text, *want in (
+            # Its names are the program's, whether something uses them or not.
+            (block + "f: nop", "4:1: f is already defined on line 2"), ("f: nop\n" + block, "3:1: f is already defined on line 1"),
+            (block + block, "5:1: f is already defined on line 2"), (block + "f = 3\n jsr f", "4:1: f is already defined on line 2"),
+            (".optional\n .byte 1\n@a: nop\n.if 1\n nop\n.end\n.end", "1:1: " + none), (".optional\n.end", "1:1: " + none),
+            (".optional k = 1\n lda #k", "1:1: write .optional, k = 1 and .end on three lines"),
+            (".optional k = 1\n.end", "1:11: write .optional on a line of its own"),
+            (".struct s\n.optional\n.end\n.end", "2:1: a .struct has only fields, written name: .res 2"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(errors(text), want)
+
+
+class Weak(unittest.TestCase):
+    def test_labels(self):
+        text = "start: jsr put\n rts\n.weak\nput: sta $FFE1\n rts\n.end"
+        self.assertEqual(code(text), bytes.fromhex("200402 60 8DE1FF 60"))
+        self.assertEqual(code(text + "\nput = $F000"), bytes.fromhex("2000F0 60"))
+        self.assertEqual(code("put = $F000\n" + text), bytes.fromhex("2000F0 60"))
+        self.assertEqual(code(text, put=0xF000), bytes.fromhex("2000F0 60"))
+        # It is in the program whether something uses it or not.
+        self.assertEqual(code("start: rts\n.weak\nf: inx\n rts\n.end"), bytes.fromhex("60 E8 60"))
+        text = ".namespace s\np: jsr f\n.weak\nf: nop\n.end\n.end"
+        self.assertEqual(code(text), bytes.fromhex("200302 EA"))
+        self.assertEqual(code(text + "\n.namespace s\nf: rts\n.end"), bytes.fromhex("200302 60"))
+
+    def test_with_optional(self):
+        """The one can be in the other."""
+        text = ".optional\nf: lda #N\n rts\n.weak\nN = 1\nrest: nop\n.end\n.end\n"
+        self.assertEqual(code(text + " iny"), b"\xC8")
+        self.assertEqual(code(text + " jsr f"), bytes.fromhex("A901 60 EA 200002"))
+        self.assertEqual(code(text + " jsr f\nN = 2"), bytes.fromhex("A902 60 EA 200002"))
+        self.assertEqual(code(".weak\nf: rts\n.end\n.optional\nf: iny\n.end\n jsr f"), bytes.fromhex("C8 200002"))
+
     def test_constants(self):
         text = ".weak\nN = 1\nM = N + 1\n.end\n lda #N\n ldx #M"
         self.assertEqual(code(text), bytes.fromhex("A901 A202"))
@@ -1843,94 +1959,14 @@ class Weak(unittest.TestCase):
         self.assertEqual(code("N = 3\n lda #N\n.weak\nN = nowhere\n.end"), b"\xA9\3")
         self.assertEqual(code(".weak\nN = 4\n.end\n.struct B\nb: .res N\n.end\n lda #B.size"), b"\xA9\4")
 
-    def test_a_size_decides_what_is_used(self):
-        text = " .if e - s > 3\n jsr f\n .else\n jsr g\n .end\ns: .res {}\ne:" + self.F + "\n.weak\ng: iny\n rts\n.end"
-        self.assertEqual(code(text.format(2)), bytes.fromhex("200502 0000 C860"))
-        self.assertEqual(code(text.format(4)), bytes.fromhex("200702 00000000 E860"))
-        self.assertEqual(runs("start: jsr f" + self.F + "\n.weak\ng: jsr f\n.end")[0], 1)
-
-    def test_a_condition_decides_what_it_defines(self):
-        """The first guess leaves the name out, and then nothing uses the block."""
-        for body, end, want in (
-            (".if Q\nf: rts\n.end", "Q = 1", "200402 60 60"), ('.for i in range(Q)\n{"fg"[i]}: rts\n.end', "Q = 2", "200402 60 60 60"),
-            (".if e - start > 2\nf: rts\n.end", "e: nop", "200402 60 60 EA"), (".if Q\nf: rts\n.end", ".weak\nQ = 1\n.end", "200402 60 60"),
-            ("M = Q + 1\n.if M > 1\nf: rts\n.end", "Q = 1", "200402 60 60"),
-            ("t: .res 3\nu: .byte 1\n.if u - t > 2\nf: rts\n.end", "", "200802 60 000000 01 60"),
-        ):
-            with self.subTest(body):
-                self.assertEqual(runs(f"start: jsr f\n rts\n.weak\n{body}\n.end\n{end}"), (2, bytes.fromhex(want)))
-        text = "f: iny\nstart: jsr n.g\n.namespace n\ng: jsr f\n.weak\n.if Q\nf: rts\n.end\n.end\n.end\nQ = 1"
-        self.assertEqual(code(text), bytes.fromhex("C8 200402 200702 60"))
-        # What makes no name, or no difference, is not worth a run, and its mistakes are nobody's.
-        self.assertEqual(runs("start: rts\n.weak\nf: rts\n.if Q\n nop\n.end\n.end\nQ = 1"), (1, b"\x60"))
-        self.assertEqual(runs("start: rts\n.weak\n.if nothing\nf: rts\n.end\n.end"), (1, b"\x60"))
-        self.assertEqual(errors("start: jsr no\n.weak\n.if Q\nf: jsr nothing\n .byte 999\n.end\n.end\nQ = 1"), ["1:12: no is not defined"])
-
-    def test_in_other_blocks(self):
-        inner = ".weak\nf: jsr g\n.weak\ng: rts\n.end\n.end"
-        self.assertEqual(code(" jsr f\n" + inner), bytes.fromhex("200302 200602 60"))
-        self.assertEqual(code(" jsr g\n" + inner), bytes.fromhex("200302 60"))
-        text = ".macro r n\n.weak\n{n}_f: .byte {n}\n.end\n.end\na1 = 1\na2 = 2\n r a1\n r a2\n jsr a2_f"
-        self.assertEqual(code(text), bytes.fromhex("02 200002"))
-        text = ".macro m\n jsr f\n.weak\nf: rts\n.end\n.end\n m\n m"  # one for each use
-        self.assertEqual(code(text), bytes.fromhex("200302 60 200702 60"))
-        text = ".namespace s, public=(p)\np: jsr f\n.weak\nf: nop\n.end\n.end\n jsr s.p"
-        self.assertEqual(code(text), bytes.fromhex("200302 EA 200002"))
-        self.assertEqual(code(text + "\n.namespace s\nf: rts\n.end"), bytes.fromhex("200602 200002 60"))
-        # The outer one says where the inner one goes.
-        text = " lda #<g\n.weak\n{}f: .byte 5\n{}.weak\n{}g: .byte 1\n{}.end\n.end"
-        self.assertEqual(build(text.format(" * = $3000\n", "", "", "")).pieces, [(0x200, b"\xA9\0"), (0x3000, b"\1")])
-        self.assertEqual(build(text.format(".xram\n * = $30\n", ".end\n", ".xram\n", ".end\n")).pieces, [(0x200, b"\xA9\x30"), (0x10030, b"\1")])
-        self.assertEqual(code(".weak\n.namespace s\np: nop\n.end\n.end\n rts"), b"\x60")
-        self.assertEqual(code("@l: nop\n.weak\nf: nop\n@l: bne @l\n: bne :-\n.end\n bne @l\n jsr f"),
-                         bytes.fromhex("EA EA D0FE D0FE D0F8 200102"))
-
     def test_macros_and_functions(self):
         weak = ".weak\n.macro m\n nop\n.end\ndef g(): return 1\n.end\n"
         self.assertEqual(code(weak + " m\n .byte g()"), b"\xEA\1")
         self.assertEqual(code(".macro m\n inx\n.end\ndef g(): return 2\n" + weak + " m\n .byte g()"), b"\xE8\2")
 
-    def test_segments(self):
-        text = ".segment CODE, at=$200\n {}\n.weak\n.segment D, after=CODE\nd: rts\n.segment B, after=D, bss\nb: .bss 2\n.asset \"x\", 5\n.end\n iny"
-        program = build(text.format("nop"))
-        self.assertEqual((program.pieces, program.assets()), ([(0x200, b"\xEA\xC8")], {}))
-        self.assertNotIn(" D", program.memory())
-        for use in ("jsr d", "lda D.start"):
-            program = build(text.format(use))
-            self.assertEqual((program.bytes("D"), program.assets()), (b"\x60", {"x": b"\5"}))
-        self.assertEqual(build(text.format("nop") + "\n.segment D\n inx").bytes("D"), b"\x60\xE8")
-        self.assertNotIn("D", [line.name for line in build(text.format("nop")).symbols()])
-        text = " nop\n.weak\n.segment V, at=$80\nv: .byte 1\n.end\n.weak\n.segment W, {}\nw: .byte 2\n.end\n.byte w - w"
-        self.assertEqual(build(text.format("after=V")).pieces[-1][0], 0x81)
-        self.assertEqual(len(build(text.format("after=V").replace("w - w", "0")).pieces), 1)
-        text = " jsr f1\n" + "".join(
-            f".weak\n.region r, at=$1000\n.overlay o{i}, in=r\n.segment S{i}, in=o{i}\nf{i}: rts\n.asset \"a{i}\", o{i}\n.end\n" for i in (1, 2))
-        program = build(text)
-        self.assertEqual((program.pieces, program.assets()), ([(0x200, b"\x20\0\x10")], {"a1": b"\x60"}))
-        # Only the lines that are in the program have to agree.
-        weak = ".weak\n.segment V, at=$80, bss\nv: .bss 1\n.end\n"
-        self.assertEqual(code(weak + ".segment V, at=$90, bss\nw: .bss 1\n* = $200\n lda w"), b"\xA5\x90")
-        self.assertEqual(code(weak + weak.replace("$80", "$90").replace("v:", "w:") + "* = $200\n lda w"), b"\xA5\x90")
-        self.assertEqual(errors(weak + ".segment V, at=$90, bss\n* = $200\n lda v"), [
-            "5:1: V has other arguments on line 2; to go on in it write .segment V"])
-        text = ".weak\n.segment V, after=W, bss\n.end\n.weak\n.segment W, at=$300\n .byte 9\n.end\n.segment V, at=$90, bss\n* = $200\n nop"
-        self.assertEqual(code(text), b"\xEA")
-        # Its public names need not all be used, and can be replaced.
-        text = " jsr f\n{}.segment L, at=$300, public=(f, g)\n.weak\nf: rts\n.end\n.weak\ng: rts\n.end"
-        self.assertEqual(build(text.format("")).pieces, [(0x200, b"\x20\0\3"), (0x300, b"\x60")])
-        self.assertEqual(code(text.format("f: nop\n")), b"\x20\3\2\xEA")
-        # Two blocks can both say where a segment goes, and each is in for its own use.
-        text = " jsr f2\n" + "".join(f".weak\n.segment V, at=$80, bss\nv{i}: .bss 1\n* = $30{i}\nf{i}: stz v{i}\n.end\n" for i in (1, 2))
-        self.assertEqual(build(text).pieces, [(0x200, bytes.fromhex("200203")), (0x302, b"\x64\x80")])
-
-    def test_error_only_when_used(self):
-        text = "{}\n.weak\nN = 1\n.if N < 2\nerror('N is too small')\n.end\nf: jsr nothing\n.end"
-        self.assertEqual(code(text.format(" rts")), b"\x60")
-        self.assertEqual(errors(text.format(" jsr f")), ["5:1: N is too small", "7:8: nothing is not defined"])
-
     def test_messages(self):
         half = " jsr open\n jsr close\n{}.weak\nopen: nop\nclose: nop\n.end"
-        none = "nothing can use this .weak block, because it defines no name"
+        none = "this .weak block defines no name that could be replaced"
         for text, *want in (
             (half.format("") + "\nopen: rts",
              "2:6: close is not defined; your open replaces the .weak block that had it (line 3), so define close too"),
@@ -2514,10 +2550,10 @@ def wave(a, b): return [b, a]
             "2:1: .once goes in a file, outside its blocks", "4:7: nothing goes after this"])
 
     def test_a_library(self):
-        """Weak blocks in a file that is included, and what -D replaces."""
-        self.write("lib.inc", ".once\n.weak\nRATE = 5\n.end\n.weak\nhex: lda #RATE\n rts\n.end\n.weak\ndec1: rts\n.end\n")
+        """Blocks in a file that is included, and what -D replaces."""
+        self.write("lib.inc", ".once\n.weak\nRATE = 5\n.end\n.optional\nhex: lda #RATE\n rts\n.end\n.optional\ndec1: rts\n.end\n")
         text = '.include "lib.inc"\n.include "lib.inc"\nstart: jsr hex\n'
-        for more, want in ("", "A905 60 200002"), ("RATE = 7", "A907 60 200002"), ("hex: rts", "200302 60"):
+        for more, want in ("", "A905 60 200002"), ("RATE = 7", "A907 60 200002"):
             program = rp6asm.Program(self.dir.name)
             program.source(text + more, os.path.join(self.dir.name, "p.asm"))
             self.assertEqual(program.build().pieces[0][1], bytes.fromhex(want))

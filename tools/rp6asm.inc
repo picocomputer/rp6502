@@ -381,7 +381,7 @@ def xstack_count(count):
 
 
 ; The string at A and X, and its 0, the last byte first. Y is lost too.
-.weak
+.optional
 .in RP6ASM
 xstack_push_string:
         sta     @find
@@ -403,7 +403,7 @@ xstack_push_string:
 .end
 
 ; A and X bytes from xstack_from, the last one first.
-.weak
+.optional
 .in RP6ASM
 xstack_push_bytes:
         tay
@@ -425,7 +425,7 @@ xstack_push_bytes:
 .end
 
 ; A and X bytes to xstack_to.
-.weak
+.optional
 .in RP6ASM
 xstack_pull_bytes:
         tay

@@ -29,7 +29,7 @@
 ; Waits Y * 1,286 cycles. The loop is where no branch crosses a page, which
 ; would make it slower.
 .in RP6ASM
-.weak
+.optional
 delay:  ldx     #0
 :       dex
         bne     :-

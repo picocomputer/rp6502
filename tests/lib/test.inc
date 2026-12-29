@@ -19,7 +19,7 @@ import rp6502
 ; Unused ones are left out.
 .segment RP6ASM, end=$FF00
 .in RP6ASM
-.weak
+.optional
 
 ; A to the console. X and Y are kept.
 putc:   bit     RIA_READY
