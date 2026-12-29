@@ -1,5 +1,5 @@
 ; Reads Ctrl-C both ways, from the attribute and by interrupt. What it saw
-; stays in RAM, where sigint.txt looks at it while it types each Ctrl-C.
+; stays in RAM, where the test looks at it.
 
 .include "test.inc"
 
@@ -49,3 +49,30 @@ irq:    pha
 
         * = IRQ_VECTOR
         .word   irq
+
+def test_sigint(emu):
+    emu("""
+        run 2
+        key c+ctrl
+        wait stage 1 2
+        # The attribute read 1 for the Ctrl-C, then 0: reading it cleared it.
+        peek latch $01 $00
+
+        # This Ctrl-C comes while interrupts are on and SIGINT is off, so it
+        # does not interrupt.
+        key c+ctrl
+        run 3
+        peek taken 0
+        # It still waits when the program turns SIGINT on, and the write that
+        # turns it on clears it, so no interrupt is taken for it.
+        poke go 1
+        wait stage 2 10
+        peek early 0
+
+        # Now a Ctrl-C interrupts. The handler's read of RIA_IRQ clears it, so
+        # the count stays at 1.
+        key c+ctrl
+        wait taken 1 2
+        run 2
+        peek flags RIA_IRQ_SIGINT 1
+        """)

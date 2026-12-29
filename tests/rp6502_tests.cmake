@@ -114,12 +114,12 @@ function(rp6502_test_roms target file)
     add_dependencies(rp6502_test_roms ${target})
 endfunction()
 
-# rp6502_test_asm(<file> [<name>=<value>...])
-# Assembles <file>, a path from tests/, into the ROM folder with rp6asm.py,
-# once for each call. The values replace constants of the source. Sets <NAME>_ROM,
-# for hello.asm HELLO_ROM, to the path of the ROM, and adds the target hello_rom.
-function(rp6502_test_asm file)
-    get_filename_component(name ${file} NAME_WE)
+# rp6502_test_rom(<rom> <file> [<name>=<value>...])
+# Assembles <file>, a path from tests/, into <rom>.rp6502 of the ROM folder,
+# with its .sym file, for a test that takes a ROM. (An .asm test needs none:
+# rp6502_add_script_test assembles it itself.) The values replace constants of
+# the source. Sets <ROM>_ROM to the path, and adds the target <rom>_rom.
+function(rp6502_test_rom name file)
     set(defines)
     foreach(define IN LISTS ARGN)
         list(APPEND defines -D "${define}")
@@ -143,10 +143,7 @@ function(rp6502_test_asm file)
     set(${var}_ROM ${out}.rp6502 PARENT_SCOPE)
 endfunction()
 
-rp6502_test_asm(cpu/hid/gamepad.asm)
-rp6502_test_asm(cpu/hid/gamepad_bounds.asm)
-rp6502_test_asm(cpu/ria/sigint.asm)
-rp6502_test_asm(cpu/ria/zeroread.asm)
+rp6502_test_rom(gamepad cpu/hid/gamepad.asm)
 rp6502_test_roms(aud_roms cpu/aud/aud.py
     psg psg_pre opl opl_exit opl_init opl_spread opl_flat aud_counts bel_off
     opl_bel pcm pcm_rules pcm_order aud_sst)
@@ -245,7 +242,8 @@ file(CONFIGURE OUTPUT ${RP6502_BENCH_GEN}/filetest_judge.h
 
 # rp6502_add_script_test(NAME <name> COMMAND <file> [<arg>...]
 #                        [NO_SAVE_FILE])
-# Adds the test script.<name>. A .py <file> runs its test <name>, and any
+# Adds the test script.<name>. An .asm <file> is a program with its tests
+# (tests/lib/asmtest.py), and it or a .py <file> runs its test <name>. Any
 # other <file> is an emulator script. Each <arg> goes to the emulator. The
 # test runs as the SDK's rp6502_test() runs one (tools/rp6502.cmake): in a
 # folder of its own, under that folder's lock, with --save-file save.sav
@@ -283,7 +281,13 @@ function(rp6502_add_script_test)
     file(RELATIVE_PATH _dir ${RP6502_TESTS_DIR} ${CMAKE_CURRENT_LIST_DIR})
     string(REPLACE "/" "." _dir "${_dir}")
 
-    if(file MATCHES "\\.py$")
+    if(file MATCHES "\\.asm$")
+        add_test(NAME script.${S_NAME}
+            COMMAND ${_run} ${CMAKE_COMMAND} -E env
+                RP6502_EMU=$<TARGET_FILE:rp6502-emu>
+                ${RP6502_PYTHON} ${RP6502_TEST_LIB}/asmtest.py ${file} ${S_NAME}
+                ${_save} ${args})
+    elseif(file MATCHES "\\.py$")
         add_test(NAME script.${S_NAME}
             COMMAND ${_run} ${CMAKE_COMMAND} -E env
                 RP6502_EMU=$<TARGET_FILE:rp6502-emu>

@@ -33,13 +33,9 @@ if(RP6502_TEST_TREE STREQUAL "sokol")
 endif()
 
 if(TARGET rp6502-emu)
-    # The fill gives the bytes that only the program's xreg clears a value.
-    rp6502_add_script_test(NAME gamepad COMMAND gamepad.txt
-        --memfill $55 ${GAMEPAD_ROM})
-    rp6502_add_script_test(NAME gamepad_bounds COMMAND gamepad_bounds.txt
-        ${GAMEPAD_BOUNDS_ROM})
-    rp6502_add_script_test(NAME gamepad_held COMMAND gamepad_held.txt
-        ${GAMEPAD_ROM})
+    rp6502_add_script_test(NAME gamepad COMMAND gamepad.asm)
+    rp6502_add_script_test(NAME gamepad_held COMMAND gamepad.asm)
+    rp6502_add_script_test(NAME gamepad_bounds COMMAND gamepad_bounds.asm)
     rp6502_add_script_test(NAME pointer COMMAND pointer.py)
     rp6502_add_script_test(NAME tablet COMMAND pointer.py)
     rp6502_add_script_test(NAME unmapped COMMAND unmapped.txt

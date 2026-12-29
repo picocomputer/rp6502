@@ -6264,8 +6264,10 @@ class Program:
     # -- Results
 
     def value(self, name):
-        """The value of a name in the finished program."""
+        """The value of a name in the finished program, or a def of its source."""
         self.build()
+        if callable(self._scope.env.get(name)):
+            return self._scope.env[name]
         return self._symbol(name, self._outermost).value
 
     def bytes(self, name):

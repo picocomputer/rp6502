@@ -19,3 +19,17 @@ start:  xreg    0, 0, 2, LAST + 1
         stx     result+3
         store   done, 1
         halt
+
+def test_gamepad_bounds(emu):
+    emu("""
+        # gamepad_bounds.asm keeps what its two xreg calls return at result and
+        # sets done when it is done.
+
+        wait done $01
+        # Four ten-byte records must end by $FFFF, so $FFD9 is refused with -1 and
+        # $FFD8 is taken with 0.
+        peek result $FF $FF $00 $00
+        # Player 3's record is the last ten bytes.
+        pad 3 connect
+        peek xram:LAST+3*RECORD $80
+        """)

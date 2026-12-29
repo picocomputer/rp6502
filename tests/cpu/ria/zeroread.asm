@@ -15,3 +15,14 @@ start:  stz     RIA_XSTACK
         stx     ret+1
         store   done, 1
         halt
+
+def test_zeroread(emu):
+    emu("""
+        wait done 1 10
+        peek ret 0 0
+
+        # Nothing is reading stdin now, so nothing echoes a typed key.
+        type "q"
+        run 2
+        expect-not console "q"
+        """)
