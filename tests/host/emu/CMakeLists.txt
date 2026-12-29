@@ -223,7 +223,7 @@ rp6502_add_test(pointer LIBS emu_core_test INCLUDES ${RP6502_GEN})
 
 rp6502_add_test(mix LIBS emu_core_test SHARDS 8
     DEFS AUD_ROM_OPL_SPREAD="${OPL_SPREAD_ROM}" AUD_ROM_OPL_FLAT="${OPL_FLAT_ROM}"
-    DEPENDS aud_roms)
+    DEPENDS opl_spread_rom opl_flat_rom)
 
 # The window's side of each, the event queue, the machine's end of it, and the events.
 set(EVQ_SOURCES ${RP6502_SRC}/host/sokol/app/evq.c ${RP6502_SRC}/host/sokol/app/evq_machine.c)

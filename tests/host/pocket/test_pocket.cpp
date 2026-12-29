@@ -123,7 +123,7 @@ static bool boot_once()
     return run_until_quiet();
 }
 
-/* The canvas canvas.py's ROM rom sets reaches pocket_video, which hands
+/* The canvas canvas.asm's ROM rom sets reaches pocket_video, which hands
  * the scaler a frame of that canvas's size and its slot. */
 static void canvas_reaches_the_scaler(int *utest_result, const char *rom,
                                       int w, int h)
@@ -335,7 +335,7 @@ static void run_frames(int n)
 
 UTEST(pocket, the_gamepad_the_dock_holds_reaches_xram)
 {
-    const uint16_t AT = (uint16_t)tb_sym(INPUTMAP_ROM, "AT_PADS");
+    const uint16_t AT = (uint16_t)tb_sym(INPUTMAP_ROM, "gamepads");
     /* Bits 31:28 of a controller's key word are its type, and apf.c
      * mounts type 2 as a gamepad. */
     static const uint32_t TYPE_PAD = 2u << 28;

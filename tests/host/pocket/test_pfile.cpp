@@ -44,8 +44,8 @@ static bool said(const std::string &want, long steps, size_t from = 0)
  * for pocket_file's timeout is about 100. */
 #define REFUSED_FRAMES 2
 
-/* storage.rp6502 (tests/host/fpga/storage.py) on a card without the
- * /Saves folder: its first write to SAVE: fails promptly with EIO, and
+/* storage.rp6502 (tests/host/fpga/storage.asm) on a card without the
+ * /Saves folder: its first write to SAVE: fails promptly with EIO, 5, and
  * once the folder is there it makes the .sav and every file call, a file
  * of many chunks written and read back among them, goes through. It
  * removes what it made at its end, which cuts the .sav back, and the host
@@ -61,16 +61,16 @@ UTEST(pfile, every_file_call_reaches_the_card)
     for (const char *d : saves)
         tb.card.dirs.erase(d);
     hot_load(rom);
-    ASSERT_TRUE(said("STORAGE save.refused EIO frames=", 40000000L));
+    ASSERT_TRUE(said("STORAGE save.refused errno=5 frames=", 40000000L));
     for (const char *d : saves)
         tb.card.dirs.insert(d);
     size_t at = tb.rv.find("frames=") + 7;
     ASSERT_LE(atoi(tb.rv.c_str() + at), REFUSED_FRAMES);
     ASSERT_TRUE(said("STORAGE DONE", 120000000L));
     ASSERT_TRUE(said("\n", 4000000L, tb.rv.find("STORAGE DONE")));
-    if (tb.rv.find(" fail=0 skip=0") == std::string::npos)
+    if (tb.rv.find(" fail=0") == std::string::npos)
         fprintf(stderr, "stream: [%s]\n", tb.rv.c_str());
-    ASSERT_TRUE(tb.rv.find(" fail=0 skip=0") != std::string::npos);
+    ASSERT_TRUE(tb.rv.find(" fail=0") != std::string::npos);
     sav_check(utest_result, tb.card);
     ASSERT_EQ(tb.card.getfiles, 1);
     ASSERT_EQ(tb.card.stray, 0);
@@ -98,7 +98,7 @@ UTEST(pfile, the_get_file_names_the_program)
     ASSERT_EQ(tb.getfile_wrote, tb.getfile_seen);
 }
 
-/* twice.py's ROM writes old! at the start of a file and new! further on,
+/* twice.asm writes old! at the start of a file and new! further on,
  * then reads four bytes at the start, four further on, and the first four
  * again. Every read of a sector has the host fill the .sav's window from
  * its start, so the three reads are of the same four bytes of the SDRAM

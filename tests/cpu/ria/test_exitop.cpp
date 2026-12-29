@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * EXIT ($FF in RIA_OP) stops the 6502 before it runs another instruction, so
- * the store of '!' right after it in xreg.py's exitop ROM never happens.
+ * the store of '!' right after it in exitop.asm never happens.
  * The C runtimes count on this: neither spins after it.
  */
 
