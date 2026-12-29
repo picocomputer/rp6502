@@ -71,7 +71,7 @@ the first cannot.
   instantiates the shapes that ship.
 - One bench library per tree. Test links never run LTO.
 - A test program is an .asm file for tools/rp6asm.py, with its tests at the
-  end of it, functions named test_<name> (tests/lib/asmtest.py). What programs
+  end of it, functions named test_<name> (rp6asm.py --test). What programs
   share is in tests/lib/test.inc. ROMs that a table makes come from a Python
   file that gives rp6asm the assembly as text.
 - ROMs that C and C++ tests run are made at build time (rp6502_test_rom). C and C++ read addresses from generated .sym files or headers,

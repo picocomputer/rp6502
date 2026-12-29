@@ -243,7 +243,7 @@ file(CONFIGURE OUTPUT ${RP6502_BENCH_GEN}/filetest_judge.h
 # rp6502_add_script_test(NAME <name> COMMAND <file> [<arg>...]
 #                        [NO_SAVE_FILE])
 # Adds the test script.<name>. An .asm <file> is a program with its tests
-# (tests/lib/asmtest.py), and it or a .py <file> runs its test <name>. Any
+# (rp6asm.py --test), and it or a .py <file> runs its test <name>. Any
 # other <file> is an emulator script. Each <arg> goes to the emulator. The
 # test runs as the SDK's rp6502_test() runs one (tools/rp6502.cmake): in a
 # folder of its own, under that folder's lock, with --save-file save.sav
@@ -285,8 +285,8 @@ function(rp6502_add_script_test)
         add_test(NAME script.${S_NAME}
             COMMAND ${_run} ${CMAKE_COMMAND} -E env
                 RP6502_EMU=$<TARGET_FILE:rp6502-emu>
-                ${RP6502_PYTHON} ${RP6502_TEST_LIB}/asmtest.py ${file} ${S_NAME}
-                ${_save} ${args})
+                ${RP6502_PYTHON} ${RP6502_ROOT}/tools/rp6asm.py ${file}
+                --test ${S_NAME} -I ${RP6502_TEST_LIB} ${_save} ${args})
     elseif(file MATCHES "\\.py$")
         add_test(NAME script.${S_NAME}
             COMMAND ${_run} ${CMAKE_COMMAND} -E env

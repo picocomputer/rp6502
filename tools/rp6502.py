@@ -1962,6 +1962,33 @@ class Emu:
             raise ScriptError(f"{line}: unexpected answer {reply!r}")
         return reply[3:]
 
+    def __call__(self, script) -> str:
+        """Sends the lines of a script and returns the answer to the last. A
+        fail raises ScriptError with the file and the line, for a script that
+        is written where it is called."""
+        caller = sys._getframe(1)
+        answer = ""
+        for n, line in enumerate(script.split("\n"), caller.f_lineno):
+            if line.strip() and not line.lstrip().startswith("#"):
+                try:
+                    answer = self.cmd(line.strip())
+                except ScriptError as e:
+                    e.args = (f"{caller.f_code.co_filename}:{n}: error: {e}", *e.args[1:])
+                    raise
+        return answer
+
+    def __getitem__(self, place):
+        """emu["count"] is the byte at an address of the script language, and
+        emu["xram:0", 32000] that many, as bytes."""
+        address, count = place if isinstance(place, tuple) else (place, 1)
+        data = bytes.fromhex(self.cmd(f"dump {address} {count}"))
+        return data if isinstance(place, tuple) else data[0]
+
+    def __setitem__(self, address, value):
+        """emu["step"] = 3 writes a byte, and a bytes object as many as it has."""
+        data = bytes([value]) if isinstance(value, int) else value
+        self.cmd(f"poke {address} {' '.join(map(str, data))}")
+
     def status(self) -> dict:
         """Sends status and returns its fields as a dict of ints, with ROM as a
         str."""

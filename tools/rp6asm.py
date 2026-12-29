@@ -48,11 +48,12 @@ import operator
 import os
 import re
 import sys
+import tempfile
 import unicodedata
 import warnings
 from collections.abc import Iterator
 
-from rp6502 import ROM, Symbols
+from rp6502 import ROM, Emu, ScriptError, Symbols
 
 DEFAULT_ADDRESS = 0x0200
 MAX_ERRORS = 20
@@ -6565,6 +6566,23 @@ def depfile(target, sources):
     return " \\\n  ".join([escaped(target) + ":", *map(escaped, sorted(sources))]) + "\n"
 
 
+def run_tests(program, source, name):
+    """Runs a test of a program, a def test_<name> in its source, or each of
+    them. One that takes emu gets an emulator that runs the program, and one
+    that takes rom gets the path of the ROM, to start it itself."""
+    names = [name] if name else [n[5:] for n in program._scope.env if n.startswith("test_")]
+    with tempfile.TemporaryDirectory() as folder:
+        rom = os.path.join(folder, os.path.splitext(os.path.basename(source))[0] + ".rp6502")
+        program.write(rom)
+        for name in names:
+            test = program.value("test_" + name)
+            if "rom" in inspect.signature(test).parameters:
+                test(rom)
+            else:
+                with Emu(rom) as emu:
+                    test(emu)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="rp6asm.py", description="Assembles a program for the Picocomputer 6502.")
@@ -6578,7 +6596,12 @@ def main(argv=None):
                         help="also write a listing, hello.lst: each line with its address and bytes, and the memory")
     parser.add_argument("-m", dest="memory", action="store_true", help="print what is where in memory")
     parser.add_argument("--depfile", metavar="FILE", help="also write which files were read, for make or Ninja")
-    args = parser.parse_args(argv)
+    parser.add_argument("--test", metavar="NAME", nargs="?", const="",
+                        help="run the def test_NAME of the source in the emulator, or every one, and write no files; "
+                        "the emulator gets the options that are not of this list")
+    args, words = parser.parse_known_args(argv)
+    if words and args.test is None:
+        parser.error(f"unrecognized arguments: {' '.join(words)}")
     out = args.out or os.path.splitext(args.source)[0] + ".rp6502"
     base = os.path.splitext(out)[0]
     gc.disable()  # a fifth of the time, and it finds next to nothing
@@ -6587,6 +6610,10 @@ def main(argv=None):
         with open(args.source, encoding="utf-8-sig") as f:  # some editors begin a file with a mark
             text = f.read()
         program.source(text, args.source)
+        if args.test is not None:
+            sys.argv[1:] = words  # Emu gives them to the emulator
+            run_tests(program, args.source, args.test)
+            return 0
         problem = clash([*program._sources, *program._read], [out, base + ".sym"] + [base + ".lst"] * args.listing)
         if problem:
             print(problem, file=sys.stderr)
@@ -6601,6 +6628,9 @@ def main(argv=None):
             with open(args.depfile, "w", encoding="utf-8") as f:
                 f.write(depfile(out, {args.source, *program._sources, *program._read}))
     except BuildError as e:
+        print(e, file=sys.stderr)
+        return 1
+    except ScriptError as e:
         print(e, file=sys.stderr)
         return 1
     except UnicodeDecodeError:

@@ -52,9 +52,9 @@ drawn:  say     "\x1b[K\n"
 pad:    .res RECORD
 player: .res 1
 
-def test_gamepad(emu):
-    emu.start("--memfill", "$55")
-    emu("""
+def test_gamepad(rom):
+    with rp6502.Emu("--memfill", "$55", rom) as emu:
+        emu("""
         run 40
         expect "Disconnected"
         expect-not "Select"

@@ -341,12 +341,15 @@ static bool script_error(const char *fmt, ...)
     fwrite(SCRIPT_STDOUT->buf, 1, SCRIPT_STDOUT->len, stdout);
     fflush(stdout);
     /* The message goes last, on a line of its own, so a program that clears
-     * or resets the screen can't wipe it. */
-    if ((SCRIPT_STDOUT->len && SCRIPT_STDOUT->buf[SCRIPT_STDOUT->len - 1] != '\n') ||
-        script_stderr_midline)
-        fputc('\n', stderr);
-    fprintf(stderr, "rp6502-emu: %s:%d: %s\nrp6502-emu: %s\n", script_path, script_line_no,
-            text, status);
+     * or resets the screen can't wipe it. A driver has it already. */
+    if (!script_replies)
+    {
+        if ((SCRIPT_STDOUT->len && SCRIPT_STDOUT->buf[SCRIPT_STDOUT->len - 1] != '\n') ||
+            script_stderr_midline)
+            fputc('\n', stderr);
+        fprintf(stderr, "rp6502-emu: %s:%d: %s\nrp6502-emu: %s\n", script_path,
+                script_line_no, text, status);
+    }
     script_pending = false;
     script_fail = true;
     script_run = false;

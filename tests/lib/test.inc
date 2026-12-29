@@ -2,6 +2,7 @@
 
 .once
 .include "rp6asm.inc"
+import rp6502
 
 ; A byte to an address: store STAGE, 1
 .macro store address, value
@@ -23,6 +24,9 @@
 @halt:  bra     @halt
 .end
 
+; The routines below, out of the way of the program. Unused ones are left out.
+.segment test_code, at=$FE00, max=$FF00
+.in test_code
 .weak
 
 ; A to the console. X and Y are kept.
@@ -67,6 +71,7 @@ say_next:
         pha
         rts
 
+.end
 .end
 
 ; A text to the console: say "Hello\n"
