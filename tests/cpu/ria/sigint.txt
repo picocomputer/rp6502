@@ -1,0 +1,26 @@
+# sigint.asm keeps what it sees of each Ctrl-C in RAM. stage is how far it has
+# got, and it waits for go before it turns the interrupt on.
+
+run 2
+key c+ctrl
+wait stage 1 2
+# The attribute read 1 for the Ctrl-C, then 0 because reading it cleared it.
+peek latch $01 $00
+
+# This Ctrl-C comes while interrupts are on and SIGINT is off, so it does
+# not interrupt.
+key c+ctrl
+run 3
+peek taken 0
+# It is still waiting when the program turns SIGINT on, and the write that
+# turns it on clears it, so no interrupt is taken for it.
+poke go 1
+wait stage 2 10
+peek early 0
+
+# Now a Ctrl-C interrupts. The handler's read of RIA_IRQ clears it, so the
+# count of interrupts stays at 1.
+key c+ctrl
+wait taken 1 2
+run 2
+peek flags RIA_IRQ_SIGINT 1

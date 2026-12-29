@@ -37,7 +37,7 @@ rp6502_add_test(input
         KEYBOARD_ROM="${KEYBOARD_ROM}"
         GAMEPAD_ROM="${GAMEPAD_ROM}"
         MOUSE_ROM="${MOUSE_ROM}" TABLET_ROM="${TABLET_ROM}"
-    DEPENDS rp6502_libretro keyboard_roms gamepad_roms pointer_roms)
+    DEPENDS rp6502_libretro keyboard_roms gamepad_rom pointer_roms)
 
 rp6502_add_test(options
     SOURCES test_options.c
@@ -45,7 +45,7 @@ rp6502_add_test(options
     INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
     DEFS ${RP6502_RETRO_DEFS} ROMS_DIR="${RP6502_TEST_CORPUS}"
         GAMEPAD_ROM="${GAMEPAD_ROM}"
-    DEPENDS rp6502_libretro gamepad_roms rp6502_test_corpus)
+    DEPENDS rp6502_libretro gamepad_rom rp6502_test_corpus)
 
 rp6502_add_test(pointer
     SOURCES test_pointer.c

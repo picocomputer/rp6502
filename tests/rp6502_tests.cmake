@@ -114,6 +114,39 @@ function(rp6502_test_roms target file)
     add_dependencies(rp6502_test_roms ${target})
 endfunction()
 
+# rp6502_test_asm(<file> [<name>=<value>...])
+# Assembles <file>, a path from tests/, into the ROM folder with rp6asm.py,
+# once for each call. The values replace constants of the source. Sets <NAME>_ROM,
+# for hello.asm HELLO_ROM, to the path of the ROM, and adds the target hello_rom.
+function(rp6502_test_asm file)
+    get_filename_component(name ${file} NAME_WE)
+    set(defines)
+    foreach(define IN LISTS ARGN)
+        list(APPEND defines -D "${define}")
+    endforeach()
+    set(out ${RP6502_TEST_ROM_DIR}/${name})
+    file(MAKE_DIRECTORY ${RP6502_TEST_ROM_DIR})
+    add_custom_command(OUTPUT ${out}.rp6502
+        BYPRODUCTS ${out}.sym ${out}.lst
+        COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tools/rp6asm.py
+            ${RP6502_TESTS_DIR}/${file} -o ${out}.rp6502 -l
+            --depfile ${out}.d -I ${RP6502_TEST_LIB} ${defines}
+        DEPENDS ${RP6502_TESTS_DIR}/${file} ${RP6502_ROOT}/tools/rp6asm.py
+            ${RP6502_ROOT}/tools/rp6502.py
+        DEPFILE ${out}.d
+        COMMENT "Assembling ${file}"
+        VERBATIM)
+    add_custom_target(${name}_rom DEPENDS ${out}.rp6502)
+    add_dependencies(rp6502_test_roms ${name}_rom)
+    string(TOUPPER "${name}" var)
+    string(MAKE_C_IDENTIFIER "${var}" var)
+    set(${var}_ROM ${out}.rp6502 PARENT_SCOPE)
+endfunction()
+
+rp6502_test_asm(cpu/hid/gamepad.asm)
+rp6502_test_asm(cpu/hid/gamepad_bounds.asm)
+rp6502_test_asm(cpu/ria/sigint.asm)
+rp6502_test_asm(cpu/ria/zeroread.asm)
 rp6502_test_roms(aud_roms cpu/aud/aud.py
     psg psg_pre opl opl_exit opl_init opl_spread opl_flat aud_counts bel_off
     opl_bel pcm pcm_rules pcm_order aud_sst)
@@ -123,7 +156,6 @@ rp6502_test_roms(file_roms cpu/fs/file.py file)
 rp6502_test_roms(filetest_roms filetest/filetest.py filetest)
 rp6502_test_roms(savedrive_roms cpu/fs/savedrive.py savequiet savewrite saveread
     savecp)
-rp6502_test_roms(gamepad_roms cpu/hid/gamepad.py gamepad gamepad_bounds)
 rp6502_test_roms(keyboard_roms cpu/hid/keyboard.py keyboard)
 rp6502_test_roms(pointer_roms cpu/hid/pointer.py mouse tablet console
     console_paced)
@@ -132,13 +164,11 @@ rp6502_test_roms(chain_roms cpu/ria/chain.py launcher child waiter waitlaunch)
 rp6502_test_roms(clk_roms cpu/ria/clk.py clk)
 rp6502_test_roms(seed_roms cpu/ria/seed.py seed)
 rp6502_test_roms(fds_roms cpu/ria/fds.py fds fds_child)
-rp6502_test_roms(sigint_roms cpu/ria/sigint.py sigint)
 rp6502_test_roms(stdio_roms cpu/ria/stdio.py stdio tty_pipe)
 rp6502_test_roms(strftime_roms cpu/ria/strftime.py strftime)
 rp6502_test_roms(tty_keys_roms cpu/ria/tty_keys.py tty_keys)
 rp6502_test_roms(smooth_roms cpu/term/smooth.py
     smooth_full smooth_box smooth_snow smooth_split smooth_forty)
-rp6502_test_roms(zeroread_roms cpu/ria/zeroread.py zeroread)
 rp6502_test_roms(xreg_roms cpu/ria/xreg.py xreg exitop)
 rp6502_test_roms(opirq_roms cpu/ria/opirq.py opirq)
 rp6502_test_roms(codepage_roms rtl/vga/codepage.py
