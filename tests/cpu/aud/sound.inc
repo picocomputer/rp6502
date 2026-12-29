@@ -26,23 +26,9 @@
         poke    opl+$B0, $31    ; key on, block 4, the frequency, high
 .end
 
-; Opens the PCM device for writing: open_pcm "48000,16,2". The file
-; descriptor, or -1, is in A and X.
-.macro open_pcm format
-        push    "PCM:", format
-        call    RIA_OP_OPEN, O_WRONLY
-.end
-
-; Writes to fd from XRAM: write_xram samples, 4096. How many bytes it took is
-; in A and X.
-.macro write_xram address, count
-        push    word(count), word(address)
-        call_on fd, RIA_OP_WRITE_XRAM
-.end
-
 ; Waits Y * 1,286 cycles. The loop is where no branch crosses a page, which
 ; would make it slower.
-.in test_code
+.in RP6ASM
 .weak
 delay:  ldx     #0
 :       dex

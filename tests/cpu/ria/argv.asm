@@ -8,7 +8,7 @@ from contextlib import chdir
 
         * = $0200
 start:  say     "argv["
-        call    RIA_OP_ARGV
+        argv
         tax                     ; how many bytes there are
         beq     done
 next:   lda     RIA_XSTACK

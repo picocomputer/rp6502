@@ -188,7 +188,7 @@ static std::string argv0_in_xram()
     const uint8_t *xram = (const uint8_t *)fe.get_memory_data(RETRO_MEMORY_VIDEO_RAM);
     if (!xram)
         return "";
-    const uint8_t *argv = xram + tb_sym(LOAD_ARGV_ROM, "argv");
+    const uint8_t *argv = xram + tb_sym(LOAD_ARGV_ROM, "table");
     unsigned at = argv[0] | (argv[1] << 8);
     if (at >= 0x100)
         return "";

@@ -5,13 +5,13 @@
 
         .xram
         * = $0100
-argv:   .bss 256
+table:  .bss 256
         .end
 
-start:  call    RIA_OP_ARGV
+start:  argv
         store   RIA_STEP0, 1
-        store   RIA_ADDR0, <argv
-        store   RIA_ADDR0+1, >argv
+        store   RIA_ADDR0, <table
+        store   RIA_ADDR0+1, >table
         ldx     #0
 :       lda     RIA_XSTACK
         sta     RIA_RW0

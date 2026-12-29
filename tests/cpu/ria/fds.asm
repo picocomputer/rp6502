@@ -13,42 +13,42 @@ from rp6asm import Program
 @ok:
 .end
 
-; argv is a table, with argv[0] at 4 and then the end, and the text of argv[0].
 .macro exec_child
-        push    word(4), word(0), "fds_child.rp6502", 0
-        call    RIA_OP_EXEC
+        xstack_push child_argv, #size(child_argv, child_argv_end)
+        exec
 .end
 
         * = $0200
-start:  call    RIA_OP_ISATTY, 1
+start:  isatty  #1
         want    1
 
 ; An open file on SAVE: refuses an EXEC.
-        push    "SAVE:held.dat", 0
-        call    RIA_OP_OPEN, O_WRONLY | O_CREAT
+        open    "SAVE:held.dat", #O_WRONLY | O_CREAT
         sta     fd
         exec_child
         want    $FF
-        call_on fd, RIA_OP_CLOSE
+        close   fd
         want    0
 
-        push    "CON:2", 0
-        call    RIA_OP_OPEN, O_RDWR
+        open    "CON:2", #O_RDWR
         sta     fd
-        stz     RIA_XSTACK
-        sta     RIA_XSTACK
-        call    RIA_OP_DUP2, 1
+        dup2    uint8(fd), #1
         want    1
-        call_on fd, RIA_OP_CLOSE
-        call    RIA_OP_ISATTY, 1
+        close   fd
+        isatty  #1
         want    1
 
         lda     wrong
         bne     failed
         exec_child
         inc     wrong           ; EXEC does not come back
-failed: stz     RIA_X
-        call_on wrong, RIA_OP_EXIT
+failed: exit    uint8(wrong)
+
+; A table, with argv[0] at 4 and then the end, and the text of argv[0].
+child_argv:
+        .word   4, 0
+        .byte   "fds_child.rp6502", 0
+child_argv_end:
 
 wrong:  .res 1
 fd:     .res 1
@@ -59,13 +59,14 @@ def fds_child(path):
         .include "../../lib/test.inc"
 
         ; Exits with 0 when all six bytes were written.
-        start:  push    "child\\n"
-                call    RIA_OP_WRITE_XSTACK, 1
+        start:  xstack_push "child\\n"
+                write_xstack #1
                 sec
                 sbc     #6
-                sta     RIA_A
-                stz     RIA_X
-                call    RIA_OP_EXIT
+                sta     missing
+                exit    uint8(missing)
+
+        missing: .res 1
         """)
     p.write(path)
 

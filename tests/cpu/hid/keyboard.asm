@@ -24,4 +24,4 @@ held:   lda     RIA_RW0
         lsr
         bcc     held
 
-        exit    2
+        exit    #2

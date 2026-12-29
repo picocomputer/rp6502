@@ -4,31 +4,14 @@
 .include "test.inc"
 
 TIME = 1735732800                       ; 2025-01-01 12:00:00 UTC
-TM_SIZE = 18                            ; struct tm
 
 .xram
         * = $0000
 result: .bss 64
 .end
 
-start:  push    word(TIME & $FFFF), word(TIME >> 16)
-        call    RIA_OP_GMTIME
-        ldx     #0
-pull:   lda     RIA_XSTACK
-        sta     tm,x
-        inx
-        cpx     #TM_SIZE
-        bne     pull
-
-        ; strftime() takes the struct as gmtime() gave it, with the format
-        ; in front.
-        ldx     #TM_SIZE
-again:  lda     tm-1,x
-        sta     RIA_XSTACK
-        dex
-        bne     again
-        push    "%Y-%m-%d %H:%M:%S", 0
-        call    RIA_OP_STRFTIME
+start:  gmtime  #TIME
+        strftime "%Y-%m-%d %H:%M:%S"    ; of the tm that gmtime left on XSTACK
 
         tax
         store   RIA_ADDR0, <result
@@ -42,5 +25,3 @@ copy:   lda     RIA_XSTACK
         dex
         bne     copy
 done:   stp
-
-tm:     .res TM_SIZE

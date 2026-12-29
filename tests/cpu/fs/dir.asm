@@ -4,14 +4,6 @@
 
 .include "test.inc"
 
-.struct Entry                   ; what READDIR leaves on XSTACK, before the name
-size_low: .res 2
-size_high: .res 2
-times:  .res 8
-attributes: .res 1
-altname: .res 13
-.end
-
         * = $0200
 opendir: .res 1
 readdir: .res 1
@@ -19,53 +11,43 @@ closedir: .res 1
 getlabel: .res 1
 getfree: .res 1
 dir:    .res 1
-entry:  .res Entry
+entry:  .res f_stat_t
 
-        * = $0300
-start:  push    0
-        call    RIA_OP_OPENDIR
+        * = $0400
+start:  f_opendir ""
         sta     dir
         stx     opendir
 
-; READDIR needs an empty XSTACK.
-next:   call    RIA_OP_DROP_XSTACK
-        call_on dir, RIA_OP_READDIR
+next:   f_readdir dir
         stx     readdir
-        cpx     #0
-        bne     close
+        bmi     close
+        xstack_pull entry, #f_stat_t.size
         ldx     #0
-fetch:  lda     RIA_XSTACK
-        sta     entry,x
-        inx
-        cpx     #Entry.size
-        bne     fetch
-        lda     RIA_XSTACK
+        lda     entry.fname
         beq     close           ; no name: the one before was the last
 name:   jsr     putc
-        lda     RIA_XSTACK
+        inx
+        lda     entry.fname,x
         bne     name
         say     " "
-        lda     entry.attributes
+        lda     entry.fattrib
         jsr     puthex
         say     " "
-        lda     entry.size_low+1
+        lda     entry.fsize+1
         jsr     puthex
-        lda     entry.size_low
+        lda     entry.fsize
         jsr     puthex
         say     "\r\n"
         jmp     next
 
-close:  call_on dir, RIA_OP_CLOSEDIR
+close:  f_closedir dir
         stx     closedir
 
-        call    RIA_OP_DROP_XSTACK      ; the rest of the last entry
-        push    0
-        call    RIA_OP_GETLABEL
+        f_getlabel ""
         stx     getlabel
-        push    0
-        call    RIA_OP_GETFREE
+        f_getfree ""
         stx     getfree
-        exit    0
+        exit    #0
 
 import os
 from pathlib import Path
@@ -85,7 +67,7 @@ def test_dir(rom):
             peek opendir 0
             peek readdir 0
             peek closedir 0
-            # GETLABEL needs the name of a drive.
+            # f_getlabel needs the name of a drive.
             peek getlabel $FF
             peek getfree 0
             """)

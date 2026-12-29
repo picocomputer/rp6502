@@ -26,7 +26,7 @@ left_synced:    .res 2
 write_4096:     .res 2
 set:            .res 2          ; SEEK_SET empties the buffer
 left_set:       .res 2
-close:          .res 2
+closed:         .res 2
 reopen:         .res 2
 write_800:      .res 2          ; 100 ms at 8000 Hz, which the close waits out
 vsync_before:   .res 1
@@ -47,70 +47,61 @@ done:           .res 1
         keep    word
 .end
 
-.macro seek whence
-        push    whence, 0       ; and the offset, 0, which can be short
-        call_on fd, RIA_OP_LSEEK
-.end
-
         * = $0300
-start:  push    2               ; the numbers of llvm-mos, EBUSY and EINVAL below
-        call    RIA_OP_ATTR_SET, RIA_ATTR_ERRNO_OPT
-        open_pcm "48001,16,2"
+start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+        open    "PCM:48001,16,2", #O_WRONLY
         keep    open_48001
         keep_errno errno_48001
-        open_pcm "48000,16,2"
+        open    "PCM:48000,16,2", #O_WRONLY
         keep    open_48000
         sta     fd
-        open_pcm "8000,8,1"
+        open    "PCM:8000,8,1", #O_WRONLY
         keep    open_busy
         keep_errno errno_busy
 
-        seek    SEEK_END
+        f_lseek #0, #SEEK_END, fd
         keep    room
-        write_xram samples, 8192
+        write_xram #samples, #8192, fd
         keep    write_8192
-        seek    SEEK_CUR
+        f_lseek #0, #SEEK_CUR, fd
         keep    left
 .for i in (1, 2)
         ldy     #25             ; 32,150 cycles, 771 bytes at 8 MHz
         jsr     delay
-        seek    SEEK_CUR
+        f_lseek #0, #SEEK_CUR, fd
         keep    left+2*i
 .end
-        call_on fd, RIA_OP_SYNCFS
+        syncfs  fd
         keep    sync
-        seek    SEEK_CUR
+        f_lseek #0, #SEEK_CUR, fd
         keep    left_synced
-        write_xram samples, 4096
+        write_xram #samples, #4096, fd
         keep    write_4096
-        seek    SEEK_SET
+        f_lseek #0, #SEEK_SET, fd
         keep    set
-        seek    SEEK_CUR
+        f_lseek #0, #SEEK_CUR, fd
         keep    left_set
-        call_on fd, RIA_OP_CLOSE
-        keep    close
+        close   fd
+        keep    closed
 
-        open_pcm "8000,8,1"
+        open    "PCM:8000,8,1", #O_WRONLY
         keep    reopen
         sta     fd
-        write_xram samples, 800
+        write_xram #samples, #800, fd
         keep    write_800
         lda     RIA_VSYNC
         sta     vsync_before
-        call_on fd, RIA_OP_CLOSE
+        close   fd
         keep    close_800
         lda     RIA_VSYNC
         sta     vsync_after
 
-        open_pcm "8000,8,1"
+        open    "PCM:8000,8,1", #O_WRONLY
         sta     fd
-        write_xram samples, 4096
+        write_xram #samples, #4096, fd
         keep    write_exit
         store   done, 1
-        exit    0
-
-EBUSY = 16
-EINVAL = 22
+        exit    #0
 
 def test_pcm_rules(emu):
     emu("wait done 1 60")
@@ -133,7 +124,7 @@ def test_pcm_rules(emu):
 
     check(sync=0, left_synced=0)
     check(write_4096=4096, set=0, left_set=0)
-    check(close=0)
+    check(closed=0)
     assert word("reopen") < 0x8000, f"open again: {word('reopen'):04X}"
     check(write_800=800, close_800=0)
     frames = (emu["vsync_after"] - emu["vsync_before"]) & 0xFF

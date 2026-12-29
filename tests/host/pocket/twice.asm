@@ -7,33 +7,27 @@
 FURTHER = $2000
 
         * = $0200
-start:  push    "twice.dat", 0
-        call    RIA_OP_OPEN, O_WRONLY | O_CREAT | O_TRUNC
+start:  open    "twice.dat", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
-        push    "old!"
-        call_on fd, RIA_OP_WRITE_XSTACK
-        push    SEEK_SET, <FURTHER, >FURTHER, 0, 0
-        call_on fd, RIA_OP_LSEEK
-        push    "new!"
-        call_on fd, RIA_OP_WRITE_XSTACK
-        call_on fd, RIA_OP_CLOSE
+        xstack_push "old!"
+        write_xstack fd
+        f_lseek #FURTHER, #SEEK_SET, fd
+        xstack_push "new!"
+        write_xstack fd
+        close   fd
 
-        push    "twice.dat", 0
-        call    RIA_OP_OPEN, O_RDONLY
+        open    "twice.dat", #O_RDONLY
         sta     fd
         jsr     show
-        push    SEEK_SET, <FURTHER, >FURTHER, 0, 0
-        call_on fd, RIA_OP_LSEEK
+        f_lseek #FURTHER, #SEEK_SET, fd
         jsr     show
-        push    SEEK_SET, 0, 0, 0, 0
-        call_on fd, RIA_OP_LSEEK
+        f_lseek #0, #SEEK_SET, fd
         jsr     show
         say     "\r\n"
         stp
 
 ; The next four bytes of the file to the console
-show:   push    4, 0
-        call_on fd, RIA_OP_READ_XSTACK
+show:   read_xstack #4, fd
         ldx     #4
 :       lda     RIA_XSTACK
         jsr     putc

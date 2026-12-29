@@ -83,9 +83,9 @@ start:  xreg    0, 1, 0, psg
         ldy     #255            ; past the bell's release of 20 ms
         jsr     delay
 
-        open_pcm "22050,16,2"
+        open    "PCM:22050,16,2", #O_WRONLY
         sta     fd
-        write_xram samples, size(samples, samples_end)
+        write_xram #samples, #size(samples, samples_end), fd
 
         lda     #'W'
         jsr     putc

@@ -10,25 +10,21 @@
 @good:
 .end
 
-start:  call    RIA_OP_CLOSE, 1
+start:  close   #1
         check   0
-        push    "lost\n"
-        call    RIA_OP_WRITE_XSTACK, 1
+        xstack_push "lost\n"
+        write_xstack #1
         check   $FF                     ; closed
-        call    RIA_OP_CLOSE, 3
+        close   #3
         check   $FF                     ; never open
-        call    RIA_OP_CLOSE, 4
+        close   #4
         check   $FF
-        push    "CON:1"
-        call    RIA_OP_OPEN, O_RDWR
+        open    "CON:1", #O_RDWR
         check   1                       ; the lowest free descriptor
-        push    "ok\n"
-        call    RIA_OP_WRITE_XSTACK, 1
+        xstack_push "ok\n"
+        write_xstack #1
 
-        lda     wrong
-        sta     RIA_A
-        stz     RIA_X
-        call    RIA_OP_EXIT
+        exit    uint8(wrong)
 
 wrong:  .byte 0
 

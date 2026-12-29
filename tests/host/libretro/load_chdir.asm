@@ -12,10 +12,8 @@ moved:  .bss 1
 start:  store   RIA_STEP0, 1
         store   RIA_ADDR0, <made
         store   RIA_ADDR0+1, >made
-        push    "SAVE:sub", 0
-        call    RIA_OP_MKDIR
+        f_mkdir "SAVE:sub"
         sta     RIA_RW0
-        push    "SAVE:sub", 0
-        call    RIA_OP_CHDIR
+        chdir   "SAVE:sub"
         sta     RIA_RW0
         stp

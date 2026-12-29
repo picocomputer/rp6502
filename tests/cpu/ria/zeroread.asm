@@ -8,9 +8,7 @@ done:   .res 1
 ret:    .res 2
 
         * = $0300
-start:  stz     RIA_XSTACK
-        stz     RIA_XSTACK
-        call    RIA_OP_READ_XSTACK, 0
+start:  read_xstack #0, #0
         sta     ret
         stx     ret+1
         store   done, 1

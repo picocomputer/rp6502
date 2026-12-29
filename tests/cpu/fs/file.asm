@@ -5,25 +5,22 @@
 .include "test.inc"
 
         * = $0200
-start:  push    "SAVE:T.DAT"
-        call    RIA_OP_OPEN, O_WRONLY | O_CREAT | O_TRUNC
+start:  open    "SAVE:T.DAT", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
-        push    "pocket file ok\r\n"
-        call_on fd, RIA_OP_WRITE_XSTACK
-        call_on fd, RIA_OP_CLOSE
+        xstack_push "pocket file ok\r\n"
+        write_xstack fd
+        close   fd
 
-        push    "SAVE:T.DAT"
-        call    RIA_OP_OPEN, O_RDONLY
+        open    "SAVE:T.DAT", #O_RDONLY
         sta     fd
-        push    <64, >64        ; more than the file has
-        call_on fd, RIA_OP_READ_XSTACK
+        read_xstack #100, fd    ; more than the file has
         tax                     ; how many bytes it read
-        beq     close
+        beq     done
 show:   lda     RIA_XSTACK
         jsr     putc
         dex
         bne     show
-close:  call_on fd, RIA_OP_CLOSE
+done:   close   fd
         halt
 
 fd:     .res 1

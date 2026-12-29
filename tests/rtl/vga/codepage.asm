@@ -9,33 +9,22 @@
 KEPT = 0
 .end
 
-OP_CODE_PAGE = $03              ; sets a code page, and returns the one in force
-
-.macro set_by_call page
-        store   RIA_A, <page
-        store   RIA_X, >page
-        call    OP_CODE_PAGE
-        jsr     print_ax
-.end
-
-.macro set_by_attribute page
-        stz     RIA_XSTACK
-        stz     RIA_XSTACK
-        store   RIA_XSTACK, >page
-        store   RIA_XSTACK, <page
-        call    RIA_OP_ATTR_SET, RIA_ATTR_CODE_PAGE
-        jsr     print_ax
-.end
+; Sets a code page, and returns the one in force
+code_page = ria_op($03, uint16, returns=uint16)
 
         * = $0200
 start:
 .if KEPT
-        set_by_call 866
-        set_by_call 999
-        set_by_attribute 866
-        set_by_attribute 1252
+        code_page #866
+        jsr     print_ax
+        code_page #999
+        jsr     print_ax
+        ria_attr_set #866, #RIA_ATTR_CODE_PAGE
+        jsr     print_ax
+        ria_attr_set #1252, #RIA_ATTR_CODE_PAGE
+        jsr     print_ax
 .end
-        call    RIA_OP_ATTR_GET, RIA_ATTR_CODE_PAGE
+        ria_attr_get #RIA_ATTR_CODE_PAGE
         jsr     print_ax
         stp
 

@@ -2,9 +2,8 @@
 ; What they return stays in RAM.
 
 .include "test.inc"
-import os, struct, time
+import os, time
 
-EACCES   = 13                   ; in the errno numbers of llvm-mos
 SET_TIME = 1735732800           ; 2025-01-01 12:00:00 UTC
 
 ; A 16-bit result, in A and X, to an address.
@@ -13,59 +12,39 @@ SET_TIME = 1735732800           ; 2025-01-01 12:00:00 UTC
         stx     address+1
 .end
 
-; The hour that a call makes of SET_TIME.
-.macro hour_of op, address
-        push    set_time
-        call    op
-        ldx     #5              ; tm_sec, tm_min and the low byte of tm_hour
-@next:  lda     RIA_XSTACK
-        dex
-        bne     @next
-        sta     address
-        call    RIA_OP_DROP_XSTACK
-.end
-
-set_time = struct.pack("<q", SET_TIME)
-
         * = $0200
-start:  push    word(2), word(0)        ; the errno numbers of llvm-mos
-        call    RIA_OP_ATTR_SET, RIA_ATTR_ERRNO_OPT
-        call    RIA_OP_ATTR_GET, RIA_ATTR_CODE_PAGE
+start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+        ria_attr_get #RIA_ATTR_CODE_PAGE
         keep    page
 
-; 2025-07-01 12:00:00, a Tuesday, as the nine words of a struct tm, after the
-; format.
-        push    "café %z".encode("cp437"), 0, struct.pack("<9h", 0, 0, 12, 1, 6, 125, 2, 181, 0)
-        call    RIA_OP_STRFTIME
+        xstack_push july, #tm.size
+        strftime "café %z".encode("cp437")
         keep    length
         say     "["
-        call    RIA_OP_WRITE_XSTACK, 1  ; the text it left on XSTACK
+        write_xstack #1         ; the text it left on XSTACK
         say     "]"
 
-        push    set_time
-        call    RIA_OP_TIME_SET
+        time_set #SET_TIME
         keep    refused
         lda     RIA_ERRNO
         ldx     RIA_ERRNO+1
         keep    errno
 
-        call    RIA_OP_TIME_GET
+        time
         keep    got
-        ldx     #0
-copy:   lda     RIA_XSTACK
-        sta     now,x
-        inx
-        cpx     #8
-        bne     copy
+        xstack_pull now, #8
 
-        hour_of RIA_OP_GMTIME, utc_hour
-        hour_of RIA_OP_LOCALTIME, local_hour
+        gmtime  #SET_TIME
+        xstack_pull utc, #tm.size
+        localtime #SET_TIME
+        xstack_pull local, #tm.size
 
-        push    word(850), word(0)
-        call    RIA_OP_ATTR_SET, RIA_ATTR_CODE_PAGE
-        call    RIA_OP_ATTR_GET, RIA_ATTR_CODE_PAGE
+        ria_attr_set #850, #RIA_ATTR_CODE_PAGE
+        ria_attr_get #RIA_ATTR_CODE_PAGE
         keep    new_page
-        exit    0
+        exit    #0
+
+july:       .word 0, 0, 12, 1, 6, 125, 2, 181, 0    ; 2025-07-01 12:00:00, a Tuesday
 
 page:       .res 2
 length:     .res 2
@@ -73,8 +52,8 @@ refused:    .res 2
 errno:      .res 2
 got:        .res 2
 now:        .res 8              ; seconds
-utc_hour:   .res 1
-local_hour: .res 1
+utc:        .res tm.size
+local:      .res tm.size
 new_page:   .res 2
 
 def test_clk(rom):
@@ -95,8 +74,8 @@ def test_clk(rom):
             peek errno EACCES 0
             peek got 0 0
             # 12:00 UTC is 04:00 in PST8.
-            peek utc_hour 12
-            peek local_hour 4
+            peek utc+tm.tm_hour 12
+            peek local+tm.tm_hour 4
             peek new_page 850&$FF 850>>8
             """)
         after = int(time.time())

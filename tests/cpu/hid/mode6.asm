@@ -118,5 +118,6 @@ right:  bbr1    pressed, loop
         stz     RIA_XSTACK
         lda     canvas
         sta     RIA_XSTACK
-        call    RIA_OP_XREG
+        store   RIA_OP, $01     ; the number of xreg
+        jsr     RIA_SPIN
         jmp     loop

@@ -119,7 +119,7 @@ def shipped(name):
     of those in rp6asm.inc."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rp6asm.inc")
     with contextlib.suppress(OSError), open(path) as f:
-        if re.search(rf"^(\.macro )?{re.escape(name)}\b", f.read(), re.M):
+        if re.search(rf"^(\.macro |def )?{re.escape(name)}\b", f.read(), re.M):
             return '; write .include "rp6asm.inc", which has it'
     return ""
 
@@ -625,7 +625,8 @@ def _compiled(tokens):
                 self.kind = NAME
                 return inside
             node.func = self.visit_Name(node.func, CALLED) if called else self.visit(node.func)
-            node.args = [self.passed(a) for a in node.args]
+            addresses = called and node.func.id in (f"{CALLED} size", f"{CALLED} cycles")
+            node.args = [self.visit(a) if addresses else self.passed(a) for a in node.args]
             for k in node.keywords:
                 k.value = self.passed(k.value)
             return node
@@ -2919,10 +2920,10 @@ def read_in(text):
 
 class Argument:
     """An argument of a macro as written: its value, or the error of a text
-    that is none, such as #5. name is for name=value, and spread is whether
-    it is a *list."""
+    that is none, such as #5. name is for name=value, spread is whether it
+    is a *list, and whole is the line up to its end."""
 
-    __slots__ = ("name", "text", "pos", "value", "error", "spread")
+    __slots__ = ("name", "text", "pos", "value", "error", "spread", "whole")
 
     def __init__(self, text, pos, end):
         m = KEYWORD_ARGUMENT.match(text, pos, end)
@@ -2931,7 +2932,8 @@ class Argument:
         # Any other * is the address.
         self.spread = not m and text[self.pos : self.pos + 1] == "*" and bool(VALUE_NEXT.match(text, self.pos + 1))
         self.pos += self.spread
-        self.text = text[self.pos : end].strip()
+        self.whole = text[:end].rstrip()
+        self.text = self.whole[self.pos :]
         self.value = self.error = None
         try:
             self.value = expression(tokenize(text[:end], self.pos), self.pos)
@@ -2942,8 +2944,31 @@ class Argument:
 
 
 @functools.lru_cache(None)
+def read_raw(text, pos):
+    """The form of the argument from pos on, "#", "(" or "", and the
+    expression in it."""
+    form = "#" if text[pos] == "#" else ""
+    tokens, end = tokenize(text, pos + len(form)), len(text)
+    if not form and len(tokens) > 2 and tokens[0].text == "(" and all(t.depth for t in tokens[1:-1]):
+        form = "("
+        tokens, end = tokens[1:-1], tokens[-1].pos
+    return form, expression(tokens, end)
+
+
+@functools.lru_cache(None)
 def read_arguments(text):
     return [Argument(text, pos, pos + len(part)) for pos, part in split_text(text)] if text else []
+
+
+def as_written(function, args):
+    """The Arguments that a function of Python has a raw for."""
+    code, marks = function.__code__, function.__annotations__
+    if raw not in marks.values():
+        return ()
+    names = code.co_varnames[: code.co_argcount]
+    rest = code.co_varnames[code.co_argcount + code.co_kwonlyargcount] if code.co_flags & inspect.CO_VARARGS else None
+    return [arg for i, arg in enumerate(args)
+            if marks.get(arg.name or (names[i] if i < len(names) else rest)) is raw]
 
 
 class Operand:
@@ -3253,6 +3278,10 @@ class Scope(Symbol):
                 if called or not callable(value):
                     return Known(value), scope
                 function = function or Known(value)
+            made = scope.program._functions.get((id(scope.names), name))
+            if made and called:
+                return made, scope
+            function = function or made
             if name in scope.names and not (called and isinstance(scope.names[name], Label)):
                 return scope.names[name], scope
             scope = scope.parent
@@ -3381,6 +3410,19 @@ def file(name):
     return running()._contents(name)
 
 
+class raw:
+    """What a function of Python gets for an argument when it asks for it as
+    written: def push(*values: raw). For #5 the form is "#" and the value 5,
+    for (pointer) the form is "(", and for anything else it is "".
+
+    The names in a dict that is the function's attribute names mean
+    something in such an argument, without the function's name before them."""
+
+    def __init__(self, form, value):
+        self.form = form
+        self.value = value
+
+
 def running():
     if not current:
         raise RuntimeError("no program is being assembled; from a script, call the asm() of a Program")
@@ -3507,6 +3549,7 @@ class Program:
         self._sizing = []  # all of them, each after those that its size needs
         self._streams = []
         self._scopes = []
+        self._functions = {}  # by the id of a Scope's names and the name, those that name = value made
         self._scope = self._outermost = Scope(self)
         self._twins[self._outermost] = last
         self._stream = None
@@ -3514,7 +3557,7 @@ class Program:
         self._begin_at(Known(DEFAULT_ADDRESS))
         self._unplaced = self._stream.segment  # for what comes before any place
         self._outermost.env.update(
-            asm=self.asm, error=self._complain, warning=self._warn, unsafe=self._unsafe,
+            asm=self.asm, raw=raw, error=self._complain, warning=self._warn, unsafe=self._unsafe,
             cycles=self.cycles, size=self.size, print=self._print, file=self._contents, word=self._two_bytes)
         self._assets = []
         self._uses = []
@@ -4391,21 +4434,27 @@ class Program:
         """The Macro or the function of Python that a word stands for, or
         None."""
         symbol = self._find((PASSED, word, None), scope)[0]
+        if isinstance(symbol, Known) and inspect.ismodule(symbol.value):  # a test can import time, an operation too
+            symbol = next(filter(None, (self._functions.get((id(s.names), word)) for s in scope.levels())), None)
         if isinstance(symbol, Macro):
             return symbol
         if symbol is not None and symbol.answer is not UNKNOWN and symbol is not FUNCTIONS.get(word):
             return symbol.answer if callable(symbol.answer) else None
 
-    def _argument(self, arg):
-        """The value of an argument, for Python."""
+    def _argument(self, arg, function=None):
+        """The value of an argument, for Python. With a function it is a raw."""
+        if function:
+            form, value = read_raw(arg.whole, arg.pos)
+            return raw(form, self._evaluate(value, self._scope.inner(getattr(function, "names", {}))))
         if arg.value:
             return self._evaluate(arg.value)
         return Text(self, arg.text, arg.error, self._where)
 
-    def _arguments(self, args):
+    def _arguments(self, args, function=None):
         """Each Argument with its value. A *list is one for each value."""
+        written = as_written(function, args) if function else ()
         for arg in args:
-            value = self._argument(arg)
+            value = self._argument(arg, function if arg in written and not arg.spread else None)
             if not arg.spread:
                 yield arg, value
                 continue
@@ -4414,7 +4463,7 @@ class Program:
             except TypeError:
                 raise AsmError(f"* goes before a list, and {value} is none", arg.pos) from None
             for v in several:
-                yield arg, v
+                yield arg, raw("", v) if arg in written else v
 
     def _use_macro(self, macro, args):
         self._touched.append(macro)
@@ -4450,7 +4499,7 @@ class Program:
     def _use_function(self, function, args):
         """A function of Python in the place of an instruction."""
         code = getattr(function, "__code__", None)
-        pairs = [*self._arguments(args)]
+        pairs = [*self._arguments(args, function if code else None)]
         values = [v for a, v in pairs if not a.name]
         named = {a.name: v for a, v in pairs if a.name}
         params = code.co_varnames[: code.co_argcount] if code else ()
@@ -4472,6 +4521,11 @@ class Program:
             self._calls.pop()
 
     def _no_macro(self, word, rest):
+        label = self._find((PASSED, word, None), self._scope)[0]
+        if isinstance(label, Label) and any((id(s.names), word) in self._functions for s in self._scope.levels()):
+            self._error(f"{word} is a label here, defined {label.where.seen_from(self._where)}, and an instruction too; "
+                        "give the label another name")
+            return
         following = re.match(r"\.?\w*", rest)[0].lower()
         if following in OPCODES or is_ours(following):
             self._error(f"a label needs its colon; write {word}:")
@@ -4528,7 +4582,11 @@ class Program:
                 item.source = self._later(value, item)
                 item.look()
         finally:
-            self._define(name, item)
+            if callable(item.answer) and name[0] != "@":
+                # As a def makes one, but Python's own function of that name, such as open(), stays what it is.
+                self._functions[id(self._scope.names), name] = Known(item.answer)
+            else:
+                self._define(name, item)
 
     @statement
     def org(self, address):
@@ -5553,6 +5611,8 @@ class Program:
             return self._find(ref, use.scope, use)[0] or MISSING
         if kind == CALLED and old is not MISSING:
             return old
+        if isinstance(old, Known) and callable(old.value) and isinstance(use.item, Constant):
+            return old  # name = f(function), and the name of a function is free for the program
         base, *members = name.split(".")
         for scope in use.scope.levels():
             if scope is level:
@@ -6267,8 +6327,9 @@ class Program:
     def value(self, name):
         """The value of a name in the finished program, or a def of its source."""
         self.build()
-        if callable(self._scope.env.get(name)):
-            return self._scope.env[name]
+        made = self._functions.get((id(self._scope.names), name))
+        if made or callable(self._scope.env.get(name)):
+            return made.value if made else self._scope.env[name]
         return self._symbol(name, self._outermost).value
 
     def bytes(self, name):

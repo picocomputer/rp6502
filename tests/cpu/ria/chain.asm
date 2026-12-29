@@ -11,7 +11,7 @@ CHILD = "child.rp6502"
 
         * = $0200
 start:  say     "launcher "
-        call    RIA_OP_ARGV     ; a table of four bytes and argv[0]
+        argv                    ; a table of four bytes and argv[0]
         ldx     #4
 table:  lda     RIA_XSTACK
         dex
@@ -22,25 +22,30 @@ name:   lda     RIA_XSTACK
         bra     name
 named:  say     "\n"
 
-        call    RIA_OP_ATTR_GET, RIA_ATTR_LAUNCHER
+        ria_attr_get #RIA_ATTR_LAUNCHER
         tax
         beq     first
         say     "back "
-        call    RIA_OP_ATTR_GET, RIA_ATTR_EXIT_CODE
+        ria_attr_get #RIA_ATTR_EXIT_CODE
         pha
         txa                     ; both bytes, high first
         jsr     puthex
         pla
         jsr     puthex
         say     "\n"
-        exit    0
+        exit    #0
 
-first:  push    word(1), word(0)
-        call    RIA_OP_ATTR_SET, RIA_ATTR_LAUNCHER
+first:  ria_attr_set #1, #RIA_ATTR_LAUNCHER
+        xstack_push child_argv, #size(child_argv, child_argv_end)
+        exec
+        exit    #1
+
 ; The child's argv: where its two texts are, a 0, and the texts.
-        push    word(6), word(6 + len(CHILD) + 1), word(0), CHILD, 0, "exec", 0
-        call    RIA_OP_EXEC
-        exit    1
+child_argv:
+        .word   @path - child_argv, @arg - child_argv, 0
+@path:  .byte   CHILD, 0
+@arg:   .byte   "exec", 0
+child_argv_end:
 
 def child(path):
     """With an argv[1], it EXECs itself without one. Then it exits with 7."""
@@ -48,20 +53,25 @@ def child(path):
     p.asm("""
         .include "../../lib/test.inc"
 
-        start:  call    RIA_OP_ARGV
+        start:  argv
                 lda     RIA_XSTACK      ; where argv[0] is
                 lda     RIA_XSTACK
                 lda     RIA_XSTACK      ; where argv[1] is, 0 if there is none
                 ora     RIA_XSTACK
                 bne     again
                 say     "child\\n"
-                exit    7
+                exit    #7
 
-        again:  call    RIA_OP_DROP_XSTACK
+        again:  xstack_drop
                 say     "child exec\\n"
-                push    word(4), word(0), "child.rp6502", 0
-                call    RIA_OP_EXEC
-                exit    1
+                xstack_push own_argv, #size(own_argv, own_argv_end)
+                exec
+                exit    #1
+
+        own_argv:
+                .word   4, 0
+                .byte   "child.rp6502", 0
+        own_argv_end:
         """)
     p.write(path)
 

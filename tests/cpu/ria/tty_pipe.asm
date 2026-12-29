@@ -4,28 +4,26 @@
 .include "test.inc"
 import subprocess
 
-start:  push    "TTY:"
-        call    RIA_OP_OPEN, O_RDONLY
+start:  open    "TTY:", #O_RDONLY
         sta     fd
 
-poll:   push    word(1)                 ; one byte
-        call_on fd, RIA_OP_READ_XSTACK
+poll:   read_xstack #1, fd      ; one byte
         tax
-        beq     poll                    ; nothing has come yet
+        beq     poll            ; nothing has come yet
         lda     RIA_XSTACK
         sta     char
         sta     RIA_XSTACK
-        call    RIA_OP_WRITE_XSTACK, 1
+        write_xstack #1
         lda     char
         cmp     #'.'
         bne     poll
 
-        call_on fd, RIA_OP_CLOSE
-        call    RIA_OP_ATTR_GET, RIA_ATTR_SIGINT
+        close   fd
+        ria_attr_get #RIA_ATTR_SIGINT
         tax
         bne     sigint
-        exit    7
-sigint: exit    9
+        exit    #7
+sigint: exit    #9
 
 fd:     .res 1
 char:   .res 1

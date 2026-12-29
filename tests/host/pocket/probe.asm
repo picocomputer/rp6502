@@ -7,49 +7,48 @@
 
 ; The file number and the length of a file: L0=03/0100
 .macro show_length tag, name
-        push    name, 0
-        call    RIA_OP_OPEN, O_RDONLY
+        open    name, #O_RDONLY
         sta     fd
         say     tag
         lda     fd
         jsr     puthex
         say     "/"
-        push    SEEK_END, 0, 0, 0, 0
-        call_on fd, RIA_OP_LSEEK
+        f_lseek #0, #SEEK_END, fd
         pha
         txa
         jsr     puthex
         pla
         jsr     puthex
         say     "\r\n"
-        jsr     close
+        jsr     close_fd
 .end
 
-; Opens a file and shows its number: N=03
-.macro show_open tag, name, flags
-        push    name, 0
-        call    RIA_OP_OPEN, flags
+; The file number that an open before it returned: N=03
+.macro show_number tag
         sta     fd
         say     tag
         lda     fd
         jsr     puthex
         say     "\r\n"
-        jsr     close
+        jsr     close_fd
 .end
 
         * = $0200
 start:  show_length "L0=", "t2.bin"
-        show_open   "N=", "n2.bin", O_WRONLY | O_CREAT
+        open        "n2.bin", #O_WRONLY | O_CREAT
+        show_number "N="
         show_length "L1=", "n2.bin"
-        show_open   "T=", "t2.bin", O_WRONLY | O_TRUNC
+        open        "t2.bin", #O_WRONLY | O_TRUNC
+        show_number "T="
         show_length "L2=", "t2.bin"
         say         "DONE\r\n"
         stp
 
-close:  lda     fd
+close_fd:
+        lda     fd
         cmp     #$FF
         beq     @done
-        call_on fd, RIA_OP_CLOSE
+        close   fd
 @done:  rts
 
 fd:     .res 1

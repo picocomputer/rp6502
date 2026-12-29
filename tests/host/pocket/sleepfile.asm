@@ -34,15 +34,13 @@ UNITS   = 64
         * = $0200
 start:
 .if CODE_PAGE
-        push    <CODE_PAGE, >CODE_PAGE
-        call    RIA_OP_ATTR_SET, RIA_ATTR_CODE_PAGE
+        ria_attr_set #CODE_PAGE, #RIA_ATTR_CODE_PAGE
 .end
-        push    NAME, 0
-        call    RIA_OP_OPEN, O_WRONLY | O_CREAT | O_TRUNC
+        open    NAME, #O_WRONLY | O_CREAT | O_TRUNC
         jsr     opened
         sta     fd
-write:  push    UNIT
-        call_on fd, RIA_OP_WRITE_XSTACK
+write:  xstack_push UNIT
+        write_xstack fd
         cpx     #$FF
         bne     :+
         say     "\r\nFILE WRITE FAILED e="
@@ -50,22 +48,19 @@ write:  push    UNIT
         stp
 :       dec     left
         bne     write
-        call_on fd, RIA_OP_CLOSE
+        close   fd
 
-        push    NAME, 0
-        call    RIA_OP_OPEN, O_RDONLY
+        open    NAME, #O_RDONLY
         jsr     opened
         sta     fd
 .if CODE_PAGE
-        push    "ROM:unit", 0
-        call    RIA_OP_OPEN, O_RDONLY
+        open    "ROM:unit", #O_RDONLY
         jsr     opened
         sta     other
 .end
         say     f"counting, reading {WHERE}\r\n"
 
-loop:   push    CHUNK, 0
-        call_on fd, RIA_OP_READ_XSTACK
+loop:   read_xstack #CHUNK, fd
         cpx     #$FF
         bne     read
         say     "\r\nREAD FAILED e="
@@ -73,8 +68,7 @@ loop:   push    CHUNK, 0
         jmp     loop
 read:   tax
         bne     some
-        push    SEEK_SET, 0, 0, 0, 0
-        call_on fd, RIA_OP_LSEEK
+        f_lseek #0, #SEEK_SET, fd
         jmp     loop
 
 ; The rest is read too, because the next call fails when bytes are left under

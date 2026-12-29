@@ -20,9 +20,6 @@
 
 .include "test.inc"
 
-LSEEK_LLVM  = $1D               ; RIA_OP_LSEEK, with 0 for the start of the file
-ERRNO_LLVM  = 2                 ; the errno numbers of llvm-mos
-ENOSYS      = 38                ; one of them
 READ_ONLY   = 1                 ; an attribute of a file
 STDOUT      = 1
 
@@ -117,13 +114,11 @@ frames: .res 1
 ; ---- The file calls
 
         * = $0200
-start:  push    ERRNO_LLVM, 0
-        call    RIA_OP_ATTR_SET, RIA_ATTR_ERRNO_OPT
+start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 
         lda     RIA_VSYNC
         sta     frames
-first:  push    "DIR", 0
-        call    RIA_OP_MKDIR
+first:  f_mkdir "DIR"
         cpx     #$FF
         bne     made
         lda     tries
@@ -147,14 +142,12 @@ again:  inc     tries
         tax
 made:   check   "mkdir.first", 0
 
-        push    "DIR", 0
-        call    RIA_OP_CHDIR
+        chdir   "DIR"
         check   "chdir", 0
-        call    RIA_OP_GETCWD
+        getcwd
         check   "getcwd", 1, 255
 
-        push    "BIG.DAT", 0
-        call    RIA_OP_OPEN, O_RDWR | O_CREAT | O_TRUNC
+        open    "BIG.DAT", #O_RDWR | O_CREAT | O_TRUNC
         sta     fd
         check   "open", 3, 15
 
@@ -166,31 +159,25 @@ made:   check   "mkdir.first", 0
         sta     RIA_XSTACK
         dex
         bne     :-
-        call_on fd, RIA_OP_WRITE_XSTACK
+        write_xstack fd
         check   "write.xstack", HEAD
-        push    <BIG, >BIG, <(sent+HEAD), >(sent+HEAD)
-        call_on fd, RIA_OP_WRITE_XRAM
+        write_xram #sent+HEAD, #BIG, fd
         check   "write.xram", BIG
-        push    0, <SIZE, >SIZE, 0, 0
-        call_on fd, LSEEK_LLVM
+        f_lseek #SIZE, #SEEK_SET, fd
         check32 "lseek.gap", SIZE
-        call_on fd, RIA_OP_SYNCFS
+        syncfs  fd
         check   "syncfs", 0
 
-        push    SEEK_SET, 0, 0, 0, 0
-        call_on fd, RIA_OP_LSEEK
+        f_lseek #0, #SEEK_SET, fd
         check32 "lseek.start", 0
-        push    <HEAD, >HEAD
-        call_on fd, RIA_OP_READ_XSTACK
+        read_xstack #HEAD, fd
         same    RIA_XSTACK, sent, HEAD
         check   "read.xstack", HEAD
-        push    <BIG, >BIG, <back, >back
-        call_on fd, RIA_OP_READ_XRAM
+        read_xram #back, #BIG, fd
         jsr     from_back
         same    RIA_RW0, sent+HEAD, BIG
         check   "read.xram", BIG
-        push    GAP, 0
-        call_on fd, RIA_OP_READ_XSTACK
+        read_xstack #GAP, fd
         pha
         ldy     #GAP
 zeros:  lda     RIA_XSTACK
@@ -200,21 +187,17 @@ zeros:  lda     RIA_XSTACK
         bne     zeros
         pla
         check   "read.gap", GAP
-        push    16, 0
-        call_on fd, RIA_OP_READ_XSTACK
+        read_xstack #16, fd
         check   "read.eof", 0
-        call_on fd, RIA_OP_CLOSE
+        close   fd
         check   "close", 0
 
-        push    "BIG.DAT", 0
-        call    RIA_OP_STAT
+        f_stat  "BIG.DAT"
         jsr     pull32
         check32 "stat", SIZE
-        push    READ_ONLY, "BIG.DAT", 0
-        call    RIA_OP_CHMOD, READ_ONLY
+        f_chmod "BIG.DAT", #READ_ONLY, #READ_ONLY
         check   "chmod.set", 0
-        push    0, "BIG.DAT", 0
-        call    RIA_OP_CHMOD, READ_ONLY
+        f_chmod "BIG.DAT", #0, #READ_ONLY
         check   "chmod.clear", 0
 
 ; 2020-01-02 03:04:06, made 2019-05-06 07:08:10
@@ -222,69 +205,56 @@ DATE        = 2020 - 1980 << 9 | 1 << 5 | 2
 TIME        = 3 << 11 | 4 << 5 | 6 // 2
 MADE_DATE   = 2019 - 1980 << 9 | 5 << 5 | 6
 MADE_TIME   = 7 << 11 | 8 << 5 | 10 // 2
-        push    <MADE_DATE, >MADE_DATE, <TIME, >TIME, <DATE, >DATE, "BIG.DAT", 0
-        store   RIA_X, >MADE_TIME
-        call    RIA_OP_UTIME, <MADE_TIME
+        f_utime "BIG.DAT", #DATE, #TIME, #MADE_DATE, #MADE_TIME
         check   "utime", 0
-        push    "BIG2.DAT", 0, "BIG.DAT", 0
-        call    RIA_OP_RENAME
+        rename  "BIG.DAT", "BIG2.DAT"
         check   "rename", 0
 
-        push    ".", 0
-        call    RIA_OP_OPENDIR
+        f_opendir "."
         sta     dir
         check   "opendir", 0, 7
-        call_on dir, RIA_OP_READDIR
+        f_readdir dir
         check   "readdir", 0
-        call_on dir, RIA_OP_TELLDIR
+        f_telldir dir
         check32 "telldir", 1
-        push    0, 0, 0, 0
-        call_on dir, RIA_OP_SEEKDIR
+        f_seekdir #0, dir
         check   "seekdir", 0
-        call_on dir, RIA_OP_REWINDDIR
+        f_rewinddir dir
         check   "rewinddir", 0
-        call_on dir, RIA_OP_CLOSEDIR
+        f_closedir dir
         check   "closedir", 0
 
-        push    "SAVE:", 0
-        call    RIA_OP_GETFREE
+        f_getfree "SAVE:"
         jsr     pull32          ; how much is free, before the total
         check32 "getfree", 1, $FFFFFFFE ; $FFFFFFFF is a failure
-        push    "SAVE:STORAGE", 0
-        call    RIA_OP_SETLABEL
+        f_setlabel "SAVE:STORAGE"
         check   "setlabel", 0
-        push    "SAVE:", 0
-        call    RIA_OP_GETLABEL
+        f_getlabel "SAVE:"
         check   "getlabel", 7
 
 ; The asset comes from the ROM as the host staged it.
-        push    "ROM:payload", 0
-        call    RIA_OP_OPEN, O_RDONLY
+        open    "ROM:payload", #O_RDONLY
         sta     fd
         check   "rom.open", 3, 15
-        push    <ASSET, >ASSET, <back, >back
-        call_on fd, RIA_OP_READ_XRAM
+        read_xram #back, #ASSET, fd
         jsr     from_back
         same    RIA_RW0, sent, ASSET
         check   "rom.read", ASSET
-        call_on fd, RIA_OP_CLOSE
+        close   fd
         check   "rom.close", 0
 
 ; These machines have no EXEC. The program goes on.
-        call    RIA_OP_EXEC
+        exec
         check   "exec", $FFFFFFFF
         lda     errno
         ldx     #0
         check   "exec.errno", ENOSYS
 
-        push    "BIG2.DAT", 0
-        call    RIA_OP_REMOVE
+        remove  "BIG2.DAT"
         check   "remove.file", 0
-        push    "..", 0
-        call    RIA_OP_CHDIR
+        chdir   ".."
         check   "chdir.up", 0
-        push    "DIR", 0
-        call    RIA_OP_REMOVE
+        remove  "DIR"
         check   "remove.dir", 0
 
         print   "STORAGE DONE pass="
@@ -294,7 +264,7 @@ MADE_TIME   = 7 << 11 | 8 << 5 | 10 // 2
         lda     failed
         jsr     decimal
         print   "\n"
-        exit    0
+        exit    #0
 
 
 ; ---- Subroutines
@@ -442,15 +412,12 @@ out:    phx
         inc     length
         cmp     #'\n'
         bne     @done
-        call    RIA_OP_DROP_XSTACK
-        ldx     length
+        phy
+        xstack_drop
+        xstack_push line, uint8(length)
+        write_xstack #STDOUT
         stz     length
-@push:  dex
-        lda     line,x
-        sta     RIA_XSTACK
-        txa
-        bne     @push
-        call    RIA_OP_WRITE_XSTACK, STDOUT
+        ply
 @done:  plx
         rts
 

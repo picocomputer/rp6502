@@ -26,14 +26,13 @@ overruns:  .res Answers
 underruns: .res Answers
 
 .macro ask attribute, answers
-        call    RIA_OP_ATTR_GET, attribute
+        ria_attr_get #attribute
         sta     answers.first
         stx     answers.first+1
-        call    RIA_OP_ATTR_GET, attribute
+        ria_attr_get #attribute
         sta     answers.second
         stx     answers.second+1
-        push    0
-        call    RIA_OP_ATTR_SET, attribute
+        ria_attr_set #0, #attribute
         sta     answers.set
         stx     answers.set+1
         lda     RIA_ERRNO
@@ -54,9 +53,9 @@ start:  xreg    0, 1, 1, opl
         ask     RIA_ATTR_OPL_OVERRUNS, overruns
 
 ; The silence plays out within a frame. Three frames later is after it.
-        open_pcm "48000,8,1"
+        open    "PCM:48000,8,1", #O_WRONLY
         sta     fd
-        write_xram silence, size(silence, silence_end)
+        write_xram #silence, #size(silence, silence_end), fd
         ldx     #3
 frame:  lda     RIA_VSYNC
 :       cmp     RIA_VSYNC

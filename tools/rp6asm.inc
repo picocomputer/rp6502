@@ -23,8 +23,8 @@ RIA_STEP1   = $FFE9
 RIA_ADDR1   = $FFEA             ; 2 bytes
 
 RIA_XSTACK  = $FFEC             ; write to push a byte, read to pull one
-RIA_ERRNO   = $FFED             ; 2 bytes: why the last call failed
-RIA_OP      = $FFEF             ; write one of RIA_OP_ below to start a call
+RIA_ERRNO   = $FFED             ; 2 bytes: why the last call failed, one of the E names below
+RIA_OP      = $FFEF             ; write the number of an operation to start it, as f_lseek.op
 RIA_IRQ     = $FFF0             ; write to turn interrupts on, read to see which came
 RIA_SPIN    = $FFF1             ; jsr here to wait for the call; the result is in A and X
 RIA_BUSY    = $FFF2             ; bit 7 set: the call still runs
@@ -38,68 +38,9 @@ RIA_IRQ_SIGINT  = $40           ; Ctrl-C
 RIA_IRQ_OP      = $20           ; a call has finished
 
 
-; ---- Calls, for RIA_OP
+; ---- Attributes, for ria_attr_get and ria_attr_set
 
-; The program
-RIA_OP_EXIT             = $FF
-RIA_OP_ARGV             = $08
-RIA_OP_EXEC             = $09
-RIA_OP_ATTR_GET         = $0A   ; the attributes are below
-RIA_OP_ATTR_SET         = $0B
-RIA_OP_DROP_XSTACK      = $00   ; empties XSTACK
-RIA_OP_XREG             = $01   ; see xreg below
-
-; Files
-RIA_OP_OPEN             = $14
-RIA_OP_CLOSE            = $15
-RIA_OP_READ_XSTACK      = $16   ; to XSTACK
-RIA_OP_READ_XRAM        = $17   ; to XRAM
-RIA_OP_WRITE_XSTACK     = $18
-RIA_OP_WRITE_XRAM       = $19
-RIA_OP_LSEEK            = $1A   ; whence is 0 for the current position, 1 for the end, 2 for the start
-RIA_OP_SYNCFS           = $1E
-RIA_OP_ISATTY           = $11
-RIA_OP_DUP              = $12
-RIA_OP_DUP2             = $13
-
-; Files by name
-RIA_OP_STAT             = $1F
-RIA_OP_REMOVE           = $1B
-RIA_OP_RENAME           = $1C
-RIA_OP_CHMOD            = $26
-RIA_OP_UTIME            = $27
-
-; Directories and drives
-RIA_OP_OPENDIR          = $20
-RIA_OP_READDIR          = $21
-RIA_OP_CLOSEDIR         = $22
-RIA_OP_TELLDIR          = $23
-RIA_OP_SEEKDIR          = $24
-RIA_OP_REWINDDIR        = $25
-RIA_OP_MKDIR            = $28
-RIA_OP_CHDIR            = $29
-RIA_OP_GETCWD           = $2B
-RIA_OP_SETLABEL         = $2C
-RIA_OP_GETLABEL         = $2D
-RIA_OP_GETFREE          = $2E
-
-; The line editor
-RIA_OP_RLN_LASTKEY      = $30
-RIA_OP_RLN_PEEK         = $31
-RIA_OP_RLN_POKE         = $32
-
-; Time
-RIA_OP_GMTIME           = $3A
-RIA_OP_LOCALTIME        = $3B
-RIA_OP_MKTIME           = $3C
-RIA_OP_STRFTIME         = $3D
-RIA_OP_TIME_SET         = $3E
-RIA_OP_TIME_GET         = $3F
-
-
-; ---- Attributes, for RIA_OP_ATTR_GET and RIA_OP_ATTR_SET
-
-RIA_ATTR_ERRNO_OPT          = $00   ; which numbers RIA_ERRNO uses; set this first
+RIA_ATTR_ERRNO_OPT          = $00   ; the numbers in RIA_ERRNO: 2 for those below
 RIA_ATTR_PHI2_KHZ           = $01   ; the speed of the 6502
 RIA_ATTR_CODE_PAGE          = $02
 RIA_ATTR_RLN_LENGTH         = $03   ; the most characters in a line that is typed
@@ -214,7 +155,419 @@ table:
 .end
         .byte   index, channel, device
 .end
-call:   lda     #RIA_OP_XREG
+call:   lda     #$01
         sta     RIA_OP
         jsr     RIA_SPIN
 .end
+
+
+; ---- Operations of the RIA
+
+; Each takes its values in the order of the ABI, as the API page of the manual
+; has them:
+;
+;         open    "scores.dat", #O_RDONLY
+;         bmi     failed
+;         sta     fd
+;         f_lseek #0, #SEEK_END, fd
+;
+; #5 is a constant. fd is a variable of the size that the operation takes, and
+; uint8(count) is one of another size. A string is "text", or the label of
+; text that ends with a 0, or (pointer). It has at most 255 bytes.
+;
+; What an operation returns is in A and X, and the high half of an int32 in
+; RIA_SREG. A structure or other data is on XSTACK, where xstack_pull gets it.
+;
+; data is what an operation takes from XSTACK. xstack_push puts it there, or
+; another operation left it there, so it is not one of the values. An int64
+; that is there already is left out too:
+;
+;         time
+;         localtime
+;         strftime "%H:%M"
+;
+; Strings, xstack_push and xstack_pull share a few routines. A program that
+; uses them says where those go, which must always be in memory:
+;
+;         .segment RP6ASM, after=CODE
+;
+; The number of an operation is open.op, and outside of its values its own
+; names are open.O_RDONLY and so on.
+
+; A size of number. int32 is one, and int32(place) says that this is what is
+; in memory at place.
+def ria_int(size, signed):
+    def variable(place):
+        return ria_variable(variable, place)
+
+    variable.size, variable.signed, variable.kind = size, signed, "int"
+    variable.title = f"{'an int' if signed else 'a uint'}{8 * size}"
+    return variable
+
+
+; What is no number: a string or data.
+def ria_other(kind):
+    def other():
+        pass
+
+    other.kind = kind
+    return other
+
+
+class ria_variable:
+    def __init__(self, type, place):
+        self.type, self.place = type, place
+
+
+; Whether a number of this many bytes can be the value.
+def ria_fits(value, size, signed):
+    low = -(1 << 8 * size - 1) if signed else 0
+    return low <= value < low + (1 << 8 * size)
+
+
+; Makes the macro for an operation, from its ABI. names are constants for its
+; values.
+def ria_op(op, *params, returns, **names):
+    def macro(*args: raw):
+        left_out = params[: len(params) - len(args)]    # on XSTACK already
+        if len(args) > len(params) or any(p.kind != "data" and p is not int64 for p in left_out):
+            given = [p for p in params if p.kind != "data"]
+            error(f"this takes {len(given)} value{'s' * (len(given) != 1)}, not {len(args)}")
+            return
+        for param, arg in zip(params[len(left_out):], args):
+            if param.kind == "data":
+                error("xstack_push goes before this, for the data; leave it out here")
+            elif param.kind == "string":
+                ria_string(arg)
+            elif arg is args[-1] and param.size <= 4:
+                for byte, register in zip(ria_value(arg, param), ("RIA_A", "RIA_X", "RIA_SREG", "RIA_SREG+1")):
+                    ria_store(byte, register)
+            else:
+                short = arg is args[0] and not left_out     # the first push of the call
+                for byte in reversed(ria_value(arg, param, short)):
+                    ria_store(byte, "RIA_XSTACK")
+        ria_store(("#", op), "RIA_OP")
+        if returns:                     # exit does not
+            asm("jsr RIA_SPIN")
+
+    macro.op, macro.params, macro.returns, macro.names = op, params, returns, names
+    vars(macro).update(names)
+    return macro
+
+
+; The bytes of a number, low byte first: "#" and a constant, or "" and an
+; address. A short one has only as many as it needs, and the RIA fills in the
+; rest.
+def ria_value(arg, param, short=False):
+    if arg.form == "#":
+        value, size = arg.value, param.size
+        if isinstance(value, int):      # the address of a label is not known yet
+            if not ria_fits(value, size, param.signed):
+                error(f"{value} does not fit in {param.title}")
+            while short and size > 1 and ria_fits(value, size - 1, param.signed):
+                size -= 1
+        return [("#", value >> 8 * i & 0xFF) for i in range(size)]
+
+    var = arg.value if isinstance(arg.value, ria_variable) else param(arg.value)
+    missing = param.size - var.type.size
+    if missing < 0:
+        error(f"this takes {param.title}, not {var.type.title}")
+    if missing and var.type.signed and not short:
+        error("only the first value can be a shorter signed one")
+    if short:                           # one 0 keeps an unsigned value positive
+        missing = 1 if missing and param.signed and not var.type.signed else 0
+    return [("", var.place + i) for i in range(var.type.size)] + [("#", 0)] * missing
+
+
+def ria_store(byte, to):
+    form, value = byte
+    if form and isinstance(value, int) and value == 0:
+        asm(f"stz {to}")
+    else:
+        asm(f"""
+            lda {form}value
+            sta {to}
+        """)
+
+
+; Pushes a string, with its 0.
+def ria_string(arg):
+    text = arg.value
+    if isinstance(text, (str, bytes)) and len(text) > 255:
+        error(f"this string has {len(text)} characters, and 255 is the most")
+    if arg.form == "(":
+        asm("""
+            lda text
+            ldx text+1
+        """)
+    elif isinstance(text, (str, bytes)):
+        asm("""
+            lda #<constant
+            ldx #>constant
+        .in RP6ASM
+        constant: .byte text, 0
+        .end
+        """)
+    else:
+        asm("""
+            lda #<text
+            ldx #>text
+        """)
+    asm("jsr xstack_push_string")
+
+
+; Data to XSTACK, so that it lies there as in memory. The second value is how
+; many bytes, up to 512; without it that is A and X.
+;
+;         xstack_push buffer, #100
+;         write_xstack fd
+;
+; Text needs no number: xstack_push "Hello"
+def xstack_push(source: raw, count: raw = None):
+    if isinstance(source.value, (str, bytes)):
+        text, count = source.value, raw("#", len(source.value))
+        asm("""
+        .in RP6ASM
+        constant: .byte text
+        .end
+            ldy #<constant
+            sty xstack_from
+            ldy #>constant
+            sty xstack_from+1
+        """)
+    else:
+        xstack_place(source, "xstack_from")
+    xstack_count(count)
+    asm("jsr xstack_push_bytes")
+
+
+; Data from XSTACK to memory.
+;
+;         read_xstack #100, fd
+;         xstack_pull buffer              ; as many bytes as it read
+;         f_stat  "scores.dat"
+;         xstack_pull entry, #f_stat_t.size
+def xstack_pull(target: raw, count: raw = None):
+    xstack_place(target, "xstack_to")
+    xstack_count(count)
+    asm("jsr xstack_pull_bytes")
+
+
+; Empties XSTACK.
+def xstack_drop():
+    asm("stz RIA_OP")
+
+
+; Y does it, because the count can be in A and X.
+def xstack_place(arg, to):
+    place, low, high = arg.value, "#<place", "#>place"
+    if arg.form == "(":
+        low, high = "place", "place+1"
+    asm(f"""
+        ldy {low}
+        sty {to}
+        ldy {high}
+        sty {to}+1
+    """)
+
+
+def xstack_count(count):
+    if count:
+        (low, first), (high, second) = ria_value(count, ria_int(2, False))
+        asm(f"""
+            lda {low}first
+            ldx {high}second
+        """)
+
+
+; The string at A and X, and its 0, the last byte first. Y is lost too.
+.weak
+.in RP6ASM
+xstack_push_string:
+        sta     @find
+        stx     @find+1
+        sta     @push
+        stx     @push+1
+        ldy     #$FF
+:       iny
+        lda     @find: $FFFF,y
+        bne     :-
+:       sta     RIA_XSTACK
+        dey
+        cpy     #$FF
+        beq     @end
+        lda     @push: $FFFF,y
+        bra     :-
+@end:   rts
+.end
+.end
+
+; A and X bytes from xstack_from, the last one first.
+.weak
+.in RP6ASM
+xstack_push_bytes:
+        tay
+        txa
+        clc
+        adc     xstack_from+1   ; the last page, of which Y has the bytes
+        sta     xstack_from+1
+@next:  tya
+        bne     :+
+        dex                     ; the page before it
+        bmi     @end
+        dec     xstack_from+1
+:       dey
+        lda     xstack_from: $FFFF,y
+        sta     RIA_XSTACK
+        bra     @next
+@end:   rts
+.end
+.end
+
+; A and X bytes to xstack_to.
+.weak
+.in RP6ASM
+xstack_pull_bytes:
+        tay
+        beq     :+
+        inx                     ; for the bytes that Y counts
+:       txa
+        beq     @end
+@next:  lda     RIA_XSTACK
+        sta     xstack_to: $FFFF
+        inc     xstack_to
+        bne     :+
+        inc     xstack_to+1
+:       dey
+        bne     @next
+        dex
+        bne     @next
+@end:   rts
+.end
+.end
+
+
+int8        = ria_int(1, True)
+int16       = ria_int(2, True)
+int24       = ria_int(3, True)
+int32       = ria_int(4, True)
+int64       = ria_int(8, True)
+uint8       = ria_int(1, False)
+uint16      = ria_int(2, False)
+uint24      = ria_int(3, False)
+uint32      = ria_int(4, False)
+uint64      = ria_int(8, False)
+string      = ria_other("string")
+data        = ria_other("data")
+
+; The program
+exit            = ria_op($FF, int16, returns=None)
+argv            = ria_op($08, returns=int16)
+exec            = ria_op($09, data, returns=int16)
+ria_attr_get    = ria_op($0A, uint8, returns=int32)
+ria_attr_set    = ria_op($0B, int32, uint8, returns=int16)
+
+; Files
+open            = ria_op($14, string, uint8, returns=int16,
+                    O_RDONLY=$01, O_WRONLY=$02, O_RDWR=$03,
+                    O_CREAT=$10,        ; make the file if there is none
+                    O_TRUNC=$20,        ; empty it
+                    O_APPEND=$40,       ; begin at its end
+                    O_EXCL=$80)         ; with O_CREAT: fail if there is one
+close           = ria_op($15, uint8, returns=int16)
+read_xstack     = ria_op($16, uint16, uint8, returns=int16)
+read_xram       = ria_op($17, uint16, uint16, uint8, returns=int16)
+write_xstack    = ria_op($18, data, uint8, returns=int16)
+write_xram      = ria_op($19, uint16, uint16, uint8, returns=int16)
+f_lseek         = ria_op($1D, int32, int8, uint8, returns=int32,
+                    SEEK_SET=0, SEEK_CUR=1, SEEK_END=2)
+syncfs          = ria_op($1E, uint8, returns=int16)
+isatty          = ria_op($11, uint8, returns=int16)
+dup             = ria_op($12, uint8, returns=int16)
+dup2            = ria_op($13, int16, uint8, returns=int16)
+
+; Files by name
+f_stat          = ria_op($1F, string, returns=int16)    ; and an f_stat_t
+remove          = ria_op($1B, string, returns=int16)
+rename          = ria_op($1C, string, string, returns=int16)
+f_chmod         = ria_op($26, string, uint8, uint8, returns=int16)
+f_utime         = ria_op($27, string, uint16, uint16, uint16, uint16, returns=int16)
+
+; Directories and drives
+f_opendir       = ria_op($20, string, returns=int16)
+f_readdir       = ria_op($21, uint8, returns=int16)     ; and an f_stat_t
+f_closedir      = ria_op($22, uint8, returns=int16)
+f_telldir       = ria_op($23, uint8, returns=int32)
+f_seekdir       = ria_op($24, int32, uint8, returns=int16)
+f_rewinddir     = ria_op($25, uint8, returns=int16)
+f_mkdir         = ria_op($28, string, returns=int16)
+chdir           = ria_op($29, string, returns=int16)
+getcwd          = ria_op($2B, returns=int16)
+f_setlabel      = ria_op($2C, string, returns=int16)
+f_getlabel      = ria_op($2D, string, returns=int16)
+f_getfree       = ria_op($2E, string, returns=int16)    ; and 4 bytes of free blocks, 4 of all
+
+; The line editor
+ria_rln_lastkey = ria_op($30, returns=int16)
+ria_rln_peek    = ria_op($31, returns=int16)
+ria_rln_poke    = ria_op($32, string, returns=int16)
+
+; Time, in seconds as an int64, or as a tm
+time            = ria_op($3F, returns=int16)            ; and the seconds
+time_set        = ria_op($3E, int64, returns=int16)
+gmtime          = ria_op($3A, int64, returns=int16)     ; and a tm
+localtime       = ria_op($3B, int64, returns=int16)     ; and a tm
+mktime          = ria_op($3C, data, returns=int16)      ; a tm; and the seconds
+strftime        = ria_op($3D, data, string, returns=int16)
+
+; What f_stat and f_readdir return on XSTACK
+.struct f_stat_t
+fsize:  .res    4
+fdate:  .res    2
+ftime:  .res    2
+crdate: .res    2
+crtime: .res    2
+fattrib: .res   1
+altname: .res   13
+fname:  .res    256
+.end
+
+; A date and time in parts
+.struct tm
+tm_sec: .res    2
+tm_min: .res    2
+tm_hour: .res   2
+tm_mday: .res   2               ; 1 to 31
+tm_mon: .res    2               ; 0 to 11
+tm_year: .res   2               ; years since 1900
+tm_wday: .res   2               ; 0 is Sunday
+tm_yday: .res   2               ; 0 to 365
+tm_isdst: .res  2
+.end
+
+; Why an operation failed, as RIA_ERRNO has it. A program that uses these
+; numbers selects them first:
+;
+;         ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+;
+; Until then, RIA_ERRNO is $FFFF after every failure.
+ENOENT      = 2
+EINTR       = 4
+EIO         = 5
+ENOEXEC     = 8
+EBADF       = 9
+EAGAIN      = 11
+ENOMEM      = 12
+EACCES      = 13
+EBUSY       = 16
+EEXIST      = 17
+ENODEV      = 19
+EINVAL      = 22
+EMFILE      = 24
+ENOSPC      = 28
+ESPIPE      = 29
+EDOM        = 33
+ERANGE      = 34
+ENOSYS      = 38
+EILSEQ      = 84
+EUNKNOWN    = 85

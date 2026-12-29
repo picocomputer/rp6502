@@ -23,16 +23,16 @@ counts: .res 2 * len(FROM_XRAM + FROM_XSTACK)   ; what each write returns
 done:   .res 1
 
         * = $0300
-start:  open_pcm "1,8,1"
+start:  open    "PCM:1,8,1", #O_WRONLY
         sta     fd
 .for i, count in enumerate(FROM_XRAM)
-        write_xram bytes_xram+sum(FROM_XRAM[:i]), count
+        write_xram #bytes_xram+sum(FROM_XRAM[:i]), #count, fd
         sta     counts+2*i
         stx     counts+2*i+1
 .end
 .for i, count in enumerate(FROM_XSTACK)
-        push    stream(sum(FROM_XRAM + FROM_XSTACK[:i]), count)
-        call_on fd, RIA_OP_WRITE_XSTACK
+        xstack_push bytes(stream(sum(FROM_XRAM + FROM_XSTACK[:i]), count))
+        write_xstack fd
         sta     counts+2*(len(FROM_XRAM)+i)
         stx     counts+2*(len(FROM_XRAM)+i)+1
 .end

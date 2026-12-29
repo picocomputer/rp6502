@@ -45,9 +45,9 @@ ended:
         bra     again
 .end
 .if SYNC
-        call    RIA_OP_SYNCFS, 1
+        syncfs  #1
 .end
-        call    RIA_OP_EXIT, 0
+        exit    #0
 
 text:   .byte   stream(STREAM), 0
 

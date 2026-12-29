@@ -13,11 +13,11 @@ go:     .res 1                  ; the script sets it
 
         * = $0300
 ; Read the latch until a Ctrl-C sets it, then once more.
-start:  call    RIA_OP_ATTR_GET, RIA_ATTR_SIGINT
+start:  ria_attr_get #RIA_ATTR_SIGINT
         cmp     #0
         beq     start
         sta     latch
-        call    RIA_OP_ATTR_GET, RIA_ATTR_SIGINT
+        ria_attr_get #RIA_ATTR_SIGINT
         sta     latch+1
         store   stage, 1
 

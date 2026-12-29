@@ -47,7 +47,7 @@ stall:  .byte 0                 ; frames since the last finished call
 .macro start_call
         stz     RIA_OP          ; DROP_XSTACK
         store   RIA_A, RIA_ATTR_CODE_PAGE
-        store   RIA_OP, RIA_OP_ATTR_GET
+        store   RIA_OP, ria_attr_get.op
 .end
 
 .segment code, at=$0300

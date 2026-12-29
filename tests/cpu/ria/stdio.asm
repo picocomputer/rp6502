@@ -6,21 +6,18 @@ import subprocess
 
 EXIT_CODE = 3
 
-start:  push    "err\n"
-        call    RIA_OP_WRITE_XSTACK, 2
+start:  xstack_push "err\n"
+        write_xstack #2
 
-next:   push    word(1)                 ; one byte
-        call    RIA_OP_READ_XSTACK, 0
+next:   read_xstack #1, #0      ; one byte
         tax
         beq     ended
-        lda     RIA_XSTACK
-        sta     RIA_XSTACK
-        call    RIA_OP_WRITE_XSTACK, 1
+        write_xstack #1         ; the byte that the read left on XSTACK
         bra     next
 
-ended:  push    "eof\n"
-        call    RIA_OP_WRITE_XSTACK, 1
-        exit    EXIT_CODE
+ended:  xstack_push "eof\n"
+        write_xstack #1
+        exit    #EXIT_CODE
 
 def test_stdio(rom):
     """stdin, stdout and stderr on pipes."""

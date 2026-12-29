@@ -4,6 +4,6 @@
 .include "test.inc"
 
 start:  say     "asking the time\n"
-again:  call    RIA_OP_TIME_GET
-        call    RIA_OP_DROP_XSTACK      ; the time, which nothing reads
+again:  time
+        xstack_drop                     ; the time, which nothing reads
         bra     again

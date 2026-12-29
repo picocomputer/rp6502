@@ -7,13 +7,11 @@
 go:     .res 1                  ; the script sets it
 
         * = $0300
-start:  push    0
-        call    RIA_OP_ATTR_SET, RIA_ATTR_BEL
+start:  ria_attr_set #0, #RIA_ATTR_BEL
         store   RIA_TX, '\a'
 wait:   lda     go
         beq     wait
-        push    1
-        call    RIA_OP_ATTR_SET, RIA_ATTR_BEL
+        ria_attr_set #1, #RIA_ATTR_BEL
         store   RIA_TX, '\a'
         halt
 

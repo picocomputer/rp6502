@@ -3,12 +3,6 @@
 
 .include "test.inc"
 
-; $9B is o-slash in 850 and the cent sign in 437, the page the machine starts
-; in, so the name is another name in either page.
-.macro push_name
-        push    "SAVE:/", $9B, ".dat"
-.end
-
         * = $0200
 go:     .res 1
 fd:     .res 1
@@ -16,18 +10,19 @@ count:  .res 2                  ; what the read returned
 errno:  .res 1
 text:   .res 2                  ; and what it read
 
-        * = $0300
-start:  push    <850, >850
-        call    RIA_OP_ATTR_SET, RIA_ATTR_CODE_PAGE
-        push_name
-        call    RIA_OP_OPEN, O_WRONLY | O_CREAT | O_TRUNC
-        sta     fd
-        push    "hi"
-        call_on fd, RIA_OP_WRITE_XSTACK
-        call_on fd, RIA_OP_CLOSE
+; $9B is o-slash in 850 and the cent sign in 437, the page the machine starts
+; in, so the name is another name in either page.
+name:   .byte "SAVE:/", $9B, ".dat", 0
 
-        push_name
-        call    RIA_OP_OPEN, O_RDONLY
+        * = $0300
+start:  ria_attr_set #850, #RIA_ATTR_CODE_PAGE
+        open    name, #O_WRONLY | O_CREAT | O_TRUNC
+        sta     fd
+        xstack_push "hi"
+        write_xstack fd
+        close   fd
+
+        open    name, #O_RDONLY
         sta     fd
         say     "ready\r\n"
 
@@ -36,13 +31,11 @@ wait:   lda     go
         cmp     #1
         bne     read
         stz     go
-        push    <437, >437
-        call    RIA_OP_ATTR_SET, RIA_ATTR_CODE_PAGE
+        ria_attr_set #437, #RIA_ATTR_CODE_PAGE
         say     "in 437\r\n"
         bra     wait
 
-read:   push    <8, >8
-        call_on fd, RIA_OP_READ_XSTACK
+read:   read_xstack #8, fd
         sta     count
         stx     count+1
         lda     RIA_ERRNO
@@ -51,7 +44,7 @@ read:   push    <8, >8
         sta     text
         lda     RIA_XSTACK
         sta     text+1
-        exit    0
+        exit    #0
 
 def test_savecp(emu):
     emu(r"""

@@ -5,6 +5,6 @@
 .include "test.inc"
 
 start:  store   RIA_TX, 'A'
-        store   RIA_OP, RIA_OP_EXIT
+        store   RIA_OP, exit.op
         store   RIA_TX, '!'
         stp

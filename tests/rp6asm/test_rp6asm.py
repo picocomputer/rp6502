@@ -1,0 +1,2599 @@
+#!/usr/bin/env python3
+"""Tests of tools/rp6asm.py.
+
+    python3 tests/rp6asm/test_rp6asm.py
+"""
+
+import argparse
+import contextlib
+import io
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.join(HERE, "..", "..", "tools")
+sys.path.insert(0, TOOLS)
+
+import rp6asm  # noqa: E402
+from rp6502 import Symbols  # noqa: E402
+
+EMU = os.environ.get("RP6502_EMU") or os.path.join(HERE, "../../build/sokol/linux/release/rp6502-emu")
+
+# The W65C02S, 16 opcodes a row from $00, "-" where there is none. Checked
+# against ca65 --cpu W65C02, which accepts and refuses the same operands.
+MATRIX = """
+brk | ora ($12,x) | - | - | tsb $12 | ora $12 | asl $12 | rmb0 $12 | php | ora #$12 | asl | - | tsb $1234 | ora $1234 | asl $1234 | bbr0 $12,*
+bpl * | ora ($12),y | ora ($12) | - | trb $12 | ora $12,x | asl $12,x | rmb1 $12 | clc | ora $1234,y | inc | - | trb $1234 | ora $1234,x | asl $1234,x | bbr1 $12,*
+jsr $1234 | and ($12,x) | - | - | bit $12 | and $12 | rol $12 | rmb2 $12 | plp | and #$12 | rol | - | bit $1234 | and $1234 | rol $1234 | bbr2 $12,*
+bmi * | and ($12),y | and ($12) | - | bit $12,x | and $12,x | rol $12,x | rmb3 $12 | sec | and $1234,y | dec | - | bit $1234,x | and $1234,x | rol $1234,x | bbr3 $12,*
+rti | eor ($12,x) | - | - | - | eor $12 | lsr $12 | rmb4 $12 | pha | eor #$12 | lsr | - | jmp $1234 | eor $1234 | lsr $1234 | bbr4 $12,*
+bvc * | eor ($12),y | eor ($12) | - | - | eor $12,x | lsr $12,x | rmb5 $12 | cli | eor $1234,y | phy | - | - | eor $1234,x | lsr $1234,x | bbr5 $12,*
+rts | adc ($12,x) | - | - | stz $12 | adc $12 | ror $12 | rmb6 $12 | pla | adc #$12 | ror | - | jmp ($1234) | adc $1234 | ror $1234 | bbr6 $12,*
+bvs * | adc ($12),y | adc ($12) | - | stz $12,x | adc $12,x | ror $12,x | rmb7 $12 | sei | adc $1234,y | ply | - | jmp ($1234,x) | adc $1234,x | ror $1234,x | bbr7 $12,*
+bra * | sta ($12,x) | - | - | sty $12 | sta $12 | stx $12 | smb0 $12 | dey | bit #$12 | txa | - | sty $1234 | sta $1234 | stx $1234 | bbs0 $12,*
+bcc * | sta ($12),y | sta ($12) | - | sty $12,x | sta $12,x | stx $12,y | smb1 $12 | tya | sta $1234,y | txs | - | stz $1234 | sta $1234,x | stz $1234,x | bbs1 $12,*
+ldy #$12 | lda ($12,x) | ldx #$12 | - | ldy $12 | lda $12 | ldx $12 | smb2 $12 | tay | lda #$12 | tax | - | ldy $1234 | lda $1234 | ldx $1234 | bbs2 $12,*
+bcs * | lda ($12),y | lda ($12) | - | ldy $12,x | lda $12,x | ldx $12,y | smb3 $12 | clv | lda $1234,y | tsx | - | ldy $1234,x | lda $1234,x | ldx $1234,y | bbs3 $12,*
+cpy #$12 | cmp ($12,x) | - | - | cpy $12 | cmp $12 | dec $12 | smb4 $12 | iny | cmp #$12 | dex | wai | cpy $1234 | cmp $1234 | dec $1234 | bbs4 $12,*
+bne * | cmp ($12),y | cmp ($12) | - | - | cmp $12,x | dec $12,x | smb5 $12 | cld | cmp $1234,y | phx | stp | - | cmp $1234,x | dec $1234,x | bbs5 $12,*
+cpx #$12 | sbc ($12,x) | - | - | cpx $12 | sbc $12 | inc $12 | smb6 $12 | inx | sbc #$12 | nop | - | cpx $1234 | sbc $1234 | inc $1234 | bbs6 $12,*
+beq * | sbc ($12),y | sbc ($12) | - | - | sbc $12,x | inc $12,x | smb7 $12 | sed | sbc $1234,y | plx | - | - | sbc $1234,x | inc $1234,x | bbs7 $12,*
+"""
+
+# The cycles of the same opcodes, with a + for each that can come on top.
+# Checked on the emulator's CPU core, but for wai and stp, which stop it: the
+# 3 is the datasheet's.
+TIMES = """
+7   6   -   -   5   3   5   5   3   2   2   -   6   4   6   5++
+2++ 5+  5   -   5   4   6   5   2   4+  2   -   6   4+  6+  5++
+6   6   -   -   3   3   5   5   4   2   2   -   4   4   6   5++
+2++ 5+  5   -   4   4   6   5   2   4+  2   -   4+  4+  6+  5++
+6   6   -   -   -   3   5   5   3   2   2   -   3   4   6   5++
+2++ 5+  5   -   -   4   6   5   2   4+  3   -   -   4+  6+  5++
+6   6   -   -   3   3   5   5   4   2   2   -   6   4   6   5++
+2++ 5+  5   -   4   4   6   5   2   4+  4   -   6   4+  6+  5++
+3+  6   -   -   3   3   3   5   2   2   2   -   4   4   4   5++
+2++ 6   5   -   4   4   4   5   2   5   2   -   4   5   5   5++
+2   6   2   -   3   3   3   5   2   2   2   -   4   4   4   5++
+2++ 5+  5   -   4   4   4   5   2   4+  2   -   4+  4+  4+  5++
+2   6   -   -   3   3   5   5   2   2   2   3   4   4   6   5++
+2++ 5+  5   -   -   4   6   5   2   4+  3   3   -   4+  7   5++
+2   6   -   -   3   3   5   5   2   2   2   -   4   4   6   5++
+2++ 5+  5   -   -   4   6   5   2   4+  4   -   -   4+  7   5++
+"""
+
+
+def build(text, **defines):
+    program = rp6asm.Program(**defines)
+    program.source(text, "t.asm")
+    return program.build()
+
+
+def code(text, **defines):
+    """The bytes of a program that is one piece."""
+    ((_, data),) = build(text, **defines).pieces
+    return data
+
+
+def runs(text):
+    """How often a source has to run, and the bytes of its one piece."""
+    with unittest.mock.patch.object(rp6asm.Program, "_begin", autospec=True, side_effect=rp6asm.Program._begin) as begin:
+        data = code(text)
+    return begin.call_count, data
+
+
+def errors(text):
+    """The mistakes in a text, each as "line:column: message"."""
+    try:
+        build(text)
+    except rp6asm.BuildError as e:
+        return ["%d:%d: %s" % error[1:4] for error in e.errors]
+    return []
+
+
+def full_errors(text):
+    """The same as the command prints them, with the notes."""
+    try:
+        build(text)
+    except rp6asm.BuildError as e:
+        return str(e).splitlines()
+    return []
+
+
+class Instructions(unittest.TestCase):
+    def test_every_opcode(self):
+        cells = [c.strip() for row in MATRIX.strip().splitlines() for c in row.split(" | ")]
+        self.assertEqual(len(cells), 256)
+        for opcode, cell in enumerate(cells):
+            if cell == "-":
+                continue
+            with self.subTest(cell):
+                op, _, operand = cell.partition(" ")
+                if operand == "*":
+                    want = bytes([opcode, 0xFE])
+                elif operand == "$12,*":
+                    want = bytes([opcode, 0x12, 0xFD])
+                elif "$1234" in operand:
+                    want = bytes([opcode, 0x34, 0x12])
+                else:
+                    want = bytes([opcode, 0x12] if operand else [opcode])
+                self.assertEqual(code(" " + cell), want)
+        # And rp6asm has nothing that is not in the matrix.
+        want = {}
+        for opcode, cell in enumerate(cells):
+            op, _, operand = cell.partition(" ")
+            form = operand.replace("$1234", "n").replace("$12", "n").replace("*", "n").replace("#n", "#")
+            if cell != "-":
+                want[op, form, "$1234" in operand] = opcode
+        want["brk", "#", False] = 0x00
+        have = {
+            (op, form, long): opcode
+            for op, forms in rp6asm.OPCODES.items() if op not in rp6asm.JUMPS
+            for form, codes in forms.items() if form != "a"
+            for long, opcode in zip((False, True), codes) if opcode is not None
+        }
+        self.assertEqual(have, want)
+
+    def test_every_time(self):
+        for opcode, cell in enumerate(TIMES.split()):
+            want = None if cell == "-" else (int(cell[0]), int(cell[0]) + len(cell) - 1)
+            self.assertEqual(rp6asm.CYCLES.get(opcode), want, f"${opcode:02X}")
+
+    def test_spellings(self):
+        self.assertEqual(code(" LDA #1\n ASL A\n asl\n Inc a"), bytes.fromhex("A901 0A 0A 1A"))
+        self.assertEqual(code(" brk\n brk #7"), bytes.fromhex("00 0007"))
+
+    def test_zero_page_by_value(self):
+        self.assertEqual(code(" lda v\n sta v,x\n lda v,y\nv = $FF"), bytes.fromhex("A5FF 95FF B9FF00"))
+        self.assertEqual(code(" lda v\nv = $100"), bytes.fromhex("AD0001"))
+        self.assertEqual(code(" lda v-1\nv = $1234"), bytes.fromhex("AD3312"))
+        self.assertEqual(code(" lda a:5\n lda z:v\nv = 9"), bytes.fromhex("AD0500 A509"))
+
+    def test_brackets_that_only_group(self):
+        self.assertEqual(code(" lda (v+1)*2,x\nv = $20"), bytes.fromhex("B542"))
+        self.assertEqual(code(" bbr0 (v+1),*\nv = 4"), bytes.fromhex("0F05FD"))
+
+
+class Branches(unittest.TestCase):
+    def test_a_bit_of_address_zero(self):
+        self.assertEqual(code("v = 0\n bbr0 v,*"), bytes.fromhex("0F 00 FD"))
+
+    def test_reach(self):
+        self.assertEqual(code(" beq far\n .res 127\nfar: nop")[:2], bytes.fromhex("F07F"))
+        self.assertEqual(code("back: .res 126\n bne back")[-2:], bytes.fromhex("D080"))
+        self.assertIn("(1 too many); write jeq", errors(" beq far\n .res 128\nfar: nop")[0])
+        self.assertIn("(1 too many); write jne", errors("back: .res 127\n bne back")[0])
+
+    def test_long_form_only_when_needed(self):
+        self.assertEqual(code(" jeq far\n .res 127\nfar: nop")[:2], bytes.fromhex("F07F"))
+        self.assertEqual(code(" jeq far\n .res 128\nfar: nop")[:5], bytes.fromhex("D003 4C8502"))
+        self.assertEqual(code(" jcs a:l\nl: nop")[:5], bytes.fromhex("9003 4C0502"))
+
+    def test_a_short_form_is_not_given_up_too_early(self):
+        # The jump reaches only when all of the lda are in zero page.
+        self.assertEqual(code(" jeq far\n" + " lda v\n" * 50 + "far: nop\nv = 5")[:4], bytes.fromhex("F064 A505"))
+
+    def test_random_layouts_settle_with_nothing_too_long(self):
+        rng = random.Random(1)
+        lines = [" jeq l%d", " jcs l%d", " lda l%d", " lda l%d,x", " .res k%d", " jne a:l%d", " .res 20 ; %d"]
+        for _ in range(20):
+            text = [f" * = {rng.choice((0x20, 0xC0, 0x200))}"]
+            for i in range(60):
+                text += [f"l{i}:", rng.choice(lines) % rng.randrange(60)]
+            text += [f"k{i} = {i % 7}" for i in range(60)]
+            for item in build("\n".join(text)).instructions():
+                if isinstance(item, rp6asm.Jump) and item.size == 5 and not item.always:
+                    self.assertFalse(-125 <= item.target.value - item.addr - 2 <= 124)
+                if isinstance(item, rp6asm.Op) and item.size == 3:
+                    self.assertGreater(item.operand.value, 0xFF)
+
+
+class Cycles(unittest.TestCase):
+    def test_what_the_addresses_decide(self):
+        for text, want in {
+            " lda $1201,x": (4, 5), " lda $1200,x": (4, 4), " sta $1201,x": (5, 5), " lda ($10),y": (5, 6),
+            " * = $2FD\n beq *+2": (2, 3), " * = $2FD\n beq *+3": (2, 4), " * = $2FE\n beq *": (2, 4),
+            " bra *": (3, 3), " * = $2F0\n bra $300": (4, 4), " bbr0 $12,*": (5, 6), " * = $2F0\n bbs7 $12,$300": (5, 7),
+            " jeq *": (2, 3), " jeq $900": (3, 5), " * = $2FB\n jeq $900": (4, 5),
+        }.items():
+            with self.subTest(text):
+                (instruction,) = build(text).instructions()
+                self.assertEqual(instruction.cycles, want)
+
+    def test_between_labels(self):
+        text = "a1: lda t+1,x\n sta $20\n.byte 1, 2\nb1: rts\n * = $400\nt:"
+        self.assertEqual(build(text + "\nc1 = cycles(a1, b1)\n .byte c1.min, c1.max").pieces[1][1], b"\7\x08")
+        self.assertEqual(errors(text + '\n.assert cycles(a1, b1).max < 8, f"{cycles(a1, b1)}"'), ["7:1: 7+"])
+        self.assertEqual(errors(text + "\n.assert cycles(a1, b1).max == 8 and cycles(a1, a1) == (0, 0)"), [])
+        self.assertEqual(errors(text + "\n.assert cycles(b1, a1).min"),
+                         ["7:9: cycles() goes from $0207 to $0200, which is before it"])
+        self.assertEqual(code(" .byte cycles(5, 9).max, 1"), b"\0\1")
+        program = build(text)
+        self.assertEqual(program.cycles(program.value("a1"), program.value("t")), (13, 14))
+
+    def test_size(self):
+        text = "a1: lda t\n jeq t\nb1: .byte size(a1, b1), size(1, 5)\n"
+        self.assertEqual(code(text + "t:")[-2:], b"\5\4")
+        self.assertEqual(code(text + " .res 200\nt:")[8:10], b"\x08\4")
+        self.assertEqual(code(".if size(s, e) == 3\n nop\n.end\ns: .res 3\ne:"), b"\xEA\0\0\0")
+        self.assertEqual(errors(" .byte size(1, 2, 3)\n .byte cycles(1).max"), [
+            "1:8: size() takes two addresses: size(start, end)", "2:8: cycles() takes two addresses: cycles(start, end)"])
+        self.assertEqual(errors(text + "t: .byte size(b1, a1)"), ["4:10: size() goes from $0205 to $0200, which is before it"])
+        # The name stays free for the program.
+        self.assertEqual(code(".macro size\n nop\n.end\ns: size\ne: .byte size(s, e)"), b"\xEA\1")
+        self.assertEqual(code(".macro m size\n .byte size\n.end\n m 3"), b"\3")
+
+    def test_python_can_decide_by_them(self):
+        text = "if cycles(a1, b1).max > 3: asm(' nop')\na1: lda {}\nb1:"
+        self.assertEqual(code(text.format("$1234")), bytes.fromhex("EA AD3412"))
+        self.assertEqual(code(text.format("$12")), bytes.fromhex("A512"))
+
+    def test_a_script_sees_every_instruction(self):
+        program = build(".macro m\n sta ($10),y\n.end\n lda #1\n m\n.byte 5\nl: bbr1 $10,l\n jmp (l,x)\n asl")
+        self.assertEqual(
+            [(i.addr, i.size, i.op, i.mode, str(i.cycles), i.segment, i.where.line) for i in program.instructions()], [
+                (0x200, 2, "lda", "#", "2", "anon_0200", 4), (0x202, 2, "sta", "(zp),y", "6", "anon_0200", 2),
+                (0x205, 3, "bbr1", "zp,rel", "5+", "anon_0200", 7), (0x208, 3, "jmp", "(abs,x)", "6", "anon_0200", 8),
+                (0x20B, 1, "asl", "", "2", "anon_0200", 9)])
+
+
+class Warnings(unittest.TestCase):
+    def warnings(self, text):
+        program = build(text + "\nt = $1234")
+        return ["%d:%d: %s" % m[1:4] for m in program._in_order(program.warnings)]
+
+    def test_a_character_as_an_address(self):
+        self.assertEqual(self.warnings(" nop\n lda 'A'"), [
+            "2:6: this is the address $41; write #'A' for the character, or z:'A' if you mean the address"])
+        self.assertEqual(self.warnings(" lda z:'A'\n lda a:'A'\n lda 'A'+$0500\n lda #'A'\n sta 'A'\n ldx 40"), [])
+
+    def test_a_prefix_that_takes_too_little(self):
+        self.assertEqual(self.warnings(" lda #<t+1\n lda  # >t - 1 ; hm"), [
+            "1:7: < takes only t, not t+1; write #<(t+1), or #(<t)+1 if you mean that",
+            "2:9: > takes only t, not t - 1; write #>(t - 1), or #(>t) - 1 if you mean that"])
+        self.assertEqual(len(self.warnings(" lda #<(t-1)+1\n lda #<max(1, 2)*3\n lda #<*+1")), 3)
+        for quiet in ("<(t+1)", "(<t)+1", "<t-<5", ">t-(<t)//9", "<-5", "<[1, 2+3][0]", ">t & 15", "<t if t+1 else 3", "<max(1, 2+3)"):
+            with self.subTest(quiet):
+                self.assertEqual(self.warnings(f" lda #{quiet}"), [])
+
+    def test_once_for_each_place(self):
+        self.assertEqual(len(self.warnings(".for i in range(3)\nt{i}: lda #<t{i}+1\n.end")), 1)
+        self.assertEqual(self.warnings(".macro ld v\n lda {v}\n.end\n ld #<t+1")[0][:4], "4:5:")
+
+    def test_in_the_order_of_the_source(self):
+        found = full_errors(" lda 'A'\n ldq #1\n lda 'B'")
+        self.assertEqual([line.split(": ")[1] for line in found], ["warning", "error", "warning"])
+        found = full_errors(" lda 'A'\n" + " ldq #1\n" * 21 + " lda 'B'")
+        self.assertEqual((len(found), found[-1]), (22, "and 1 more errors"))
+
+
+class Names(unittest.TestCase):
+    def test_locals_are_private(self):
+        text = "one: bra @on\n@on: nop\ntwo: bra @on\n nop\n@on: nop"
+        self.assertEqual(code(text), bytes.fromhex("8000 EA 8001 EA EA"))
+
+    def test_a_constant_does_not_end_locals(self):
+        self.assertEqual(code("@on: nop\nv = 1\n bra @on"), bytes.fromhex("EA 80FD"))
+
+    def test_anonymous(self):
+        self.assertEqual(
+            code(": bra :-\n bra :++\n: nop\n: bra :--"), bytes.fromhex("80FE 8001 EA 80FD"))
+
+    def test_forward_sizes(self):
+        self.assertEqual(code(" .res n, 1\n .byte [i * m for i in range(n)]\nn = m + 1\nm = 2"),
+                         bytes.fromhex("010101 000204"))
+
+    def test_long_chains(self):
+        # Each constant needs the one before, and each size the next one.
+        text = " lda #k999\nk0 = 5\n" + "".join(f"k{i} = k{i - 1}\n" for i in range(1, 1000))
+        self.assertEqual(code(text), bytes.fromhex("A905"))
+        text = "".join(f"a{i}: .res e{i + 1} - a{i + 1} + 1\ne{i}:\n" for i in range(99))
+        self.assertEqual(build(text + "a99: nop\ne99:").value("e0"), 0x200 + 100)
+
+    def test_a_constant_follows_what_moves(self):
+        self.assertEqual(code(" lda n\n jeq far\n .res 200\nfar: nop\nn = far")[:3], bytes.fromhex("ADD002"))
+
+    def test_address_in_a_constant(self):
+        self.assertEqual(code(' lda #n\nmsg: .byte "Hi"\nn = * - msg\nv = *\n .word v'), bytes.fromhex("A902 4869 0402"))
+
+    def test_address(self):
+        program = build(" * = $0300\n nop\n * = * + 4\nhere: .word here, *")
+        self.assertEqual(program.pieces, [(0x300, b"\xEA"), (0x305, bytes.fromhex("0503 0503"))])
+        self.assertEqual(program.value("here"), 0x305)
+
+    def test_defines(self):
+        self.assertEqual(code(" lda #SPEED", SPEED=3), bytes.fromhex("A903"))
+
+
+class Expressions(unittest.TestCase):
+    def test_values(self):
+        for text, want in {
+            "$FF, %101, 0x10, 0b11, 1_0, 007": "FF 05 10 03 0A 07",
+            "'A', ';', '\\''": "41 3B 27",
+            "<v, >v, ^v, <v+1, >v*2, -<v, <-v": "34 12 00 35 24 CC CC",
+            "5 % 3, 5 %%11, 6 * 2, 2 ** 3": "02 02 0C 08",
+            "1 if v > 5 else 2, v == $1234 and 7": "01 07",
+            "-1, -128": "FF 80",
+            '"a;b", "it\'s", b"\\xFF"': "613B62 69742773 FF",
+            'len("abc"), max(1, 2), sum([1, 2])': "03 02 03",
+            "[1, [2, 3]], (4, 5), range(2), [*range(2)]": "0102030405 0001 0001",
+            "<*, >*": "00 02",
+            'f"{v:X}"': "31323334",
+            "[1,   ; one\n  2]": "01 02",
+            "<(* if v else 9)": "00",
+            "[v for v in range(2)] + [<v]": "00 01 34",
+            'sorted(["bb", "a"], key=len)': "61 6262",
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(code(f" .byte {text}\nv = $1234"), bytes.fromhex(want))
+
+    def test_words(self):
+        self.assertEqual(code(" .word $1234, -1\n .dword $12345678"), bytes.fromhex("3412 FFFF 78563412"))
+
+    def test_a_value_can_be_read_twice(self):
+        for text in ("map(lambda q: q + 1, [0, w])", "[reversed([w, 1])]", "(i for i in (1, w))"):
+            with self.subTest(text):
+                self.assertEqual(code(f"t = {text}\n .byte t, t, 9\nw = 2")[-1:], b"\x09")
+                self.assertEqual(len(code(f"t = {text}\n .byte t, t, 9\nw = 2")), 5)
+        program = rp6asm.Program()
+        program.byte(i for i in range(3))
+        self.assertEqual(program.build().pieces, [(0x200, bytes(range(3)))])
+
+    def test_a_name_and_a_function(self):
+        self.assertEqual(code("sum: .byte sum([1, 2]), <sum"), bytes.fromhex("0300"))
+
+
+class InsideNames(unittest.TestCase):
+    """The names with a space that a program's names have in the syntax tree."""
+
+    def test_python_takes_them(self):
+        def refs(text):
+            return [ref[:2] for ref in rp6asm.read_value(text).refs]
+
+        self.assertEqual(refs("1 + score * sound.play"), [("name", "score"), ("name", "sound.play")])
+        self.assertEqual(refs("@next - :-- + 2"), [("local", "next"), ("back", "2")])
+        self.assertEqual(refs("(:++) - *"), [("ahead", "2"), ("current", "address")])
+        self.assertEqual(refs("wave(draw, unsafe(mix))"), [("function", "wave"), ("argument", "draw"), ("unsafe", "mix")])
+        self.assertEqual(refs("1 if draw is None else 2"), [("given", "draw")])
+        self.assertEqual(rp6asm.read_value("1 + score * sound.play").function.__code__.co_varnames,
+                         ("name score", "name sound.play"))
+
+    def test_no_conflicts(self):
+        # One word as a constant, an @name and a name inside a comprehension.
+        self.assertEqual(code("""
+_ = 2
+total = 3
+* = $0200
+next: nop
+@_: nop
+@total: .byte <@_ + _, <@total + total, [<@_ + _ for _ in range(2)], * - next
+"""), bytes([0xEA, 0xEA, 3, 5, 1, 2, 2]))
+
+
+class Errors(unittest.TestCase):
+    """Each wrong text with its line, column and a part of its message."""
+
+    def test_messages(self):
+        for text, *wanted in (
+            (" ldq #5", "1:2: ldq is not an instruction"),
+            (" lad #5", "1:2: lad is not an instruction"),
+            (" sta RIA_TX", '1:6: RIA_TX is not defined; write .include "rp6asm.inc", which has it'),
+            (" xreg 1", '1:2: xreg is not an instruction; write .include "rp6asm.inc", which has it'),
+            (" ldx (5)", "1:6: there is no ldx (address); there is ldx #value, ldx address, ldx address,y"),
+            (" lda (5),x", "1:6: no instruction has (address),x; through a pointer"),
+            (" lda (5,y)", "1:6: no instruction has (address,y); through a pointer"),
+            (" stx $1234,y", "1:6: $1234 is not in zero page"),
+            (" inx 5", "1:6: inx takes no operand"),
+            (" sta", "1:2: sta needs an operand: sta address,"),
+            (" lda 5,z", "1:6: after the comma in lda's operand comes x or y"),
+            (" lda #300", "1:7: 300 ($12C) does not fit in one byte"),
+            (" .byte 1, -200", "1:11: -200 does not fit in one byte, which holds down to -128"),
+            (" .word 70000", "1:8: 70000 ($11170) does not fit in two bytes"),
+            (" lda mesage\nmessage: rts", "1:6: mesage is not defined"),
+            (" lda Message\nmessage: rts", "1:6: Message is not defined"),
+            ("@a: nop\nb: jmp @a", "2:8: @a on line 1 cannot be seen from here"),
+            (" jmp :-", "1:6: :- finds nothing"),
+            ("start ldx #0\n bra start", "1:1: a label needs its colon; write start:"),
+            ("loop\n bra loop", "1:1: loop is not an instruction; if it is a label, it needs its colon: loop:"),
+            ("a1: nop\na1: nop", "2:1: a1 is already defined on line 1"),
+            ("v = 1\nv = 2", "2:1: v is already defined on line 1"),
+            ("x = 1", "1:1: x is a register"),
+            ("v = w\nw = v", "1:5: the value of v depends on itself, through w"),
+            ("v = v + 1\n lda #v", "1:5: the value of v depends on itself"),
+            ("v = 1 +\n lda v", "1:7: a value is missing after +"),
+            (' .byte "hi', '1:8: this text has no closing "'),
+            (" .byte 'hi'", '1:8: single quotes hold one character; for text write "hi"'),
+            (" lda (5,x", "1:6: this ( is never closed"),
+            (" .byte [1, 2\nv: ldq", "1:8: this [ is never closed", "2:4: ldq"),
+            (" lda #5 6", "1:9: did not expect 6 after 5"),
+            (" lda #", "1:7: a value is missing here"),
+            (" .byte 1 +", "1:10: a value is missing after +"),
+            (" .byte 5/2", "1:8: 2.5 is not a whole number; divide with //"),
+            (" .byte 0x1G", "1:8: 0x1G is not a number"),
+            (" .byte 1//0", "1:8: cannot work this out: "),
+            (" .byte table(3)", "1:8: there is no function table"),
+            (" .byt 5", "1:2: there is no .byt"),
+            (" .org $200", "1:2: there is no .org"),
+            (' .incbin "x"', '1:2: there is no .incbin'),
+            (".ifdef K", "1:1: there is no .ifdef"),
+            (" .setcpu 5", "1:2: there is no .setcpu"),
+            (" byte 5", "1:2: byte is not an instruction"),
+            ("!text 5", "1:1: a line cannot start with !"),
+            ("// hi", "1:1: a line cannot start with /; a comment starts with ;"),
+            ("- dex", "1:1: a line cannot start with -; write : for a label"),
+            ("v equ 5", "1:1: v is not an instruction"),
+            ("v += 5\n lda v", "1:1: write v = value"),
+            ("v = 1\nv += 5\n lda v", "2:1: v is a constant, and its value cannot change"),
+            ("jmp return\nreturn: rts\n sta in", "1:5: return is a word of Python", "2:1: return is a word", "3:6: in is"),
+            (" bbr0 $1234,*", "1:7: 4660 ($1234) is not in zero page"),
+            (" jsr s::v", "1:7: cannot read this expression at :"),
+            (" lda #.lobyte(5)", "1:7: cannot read this expression at ."),
+            (" .byte 1 .and 2, 1 <> 2", "1:11: and is a word of Python and cannot be a name"),
+            (" .byte 1 <> 2", "1:10: write != for <>"),
+            (" lda #<(1000 / 10)", "1:7: 100.0 is not a whole number; divide with //"),
+            (r" cmp #'\'", r"1:7: a backslash is '\\'"),
+            ('t = """', '1:5: a """text""" goes only in Python'),
+            (" .byte open(1)", "1:8: open() cannot be used in an expression"),
+            ("v: = 5", "1:4: write v = value, without the colon"),
+            ("my-label: dex\n jmp my-label", "1:1: my-label cannot be a name"),
+            ("caf\u00e9: dex", "1:1: caf\u00e9 cannot be a name"),
+            ("v : dex\n jmp v", "1:1: no space goes before the colon; write v:"),
+            ("my label: dex\n jmp label", "1:1: a label is one word; write my_label:"),
+            ("\u00a0dex", "1:1: this is no plain space but a no-break space (U+00A0)"),
+            (" lda \u200b5", "1:6: there is a character here that cannot be seen, zero width space (U+200B)"),
+            (" lda v #1\nv = 5", "1:8: # goes only before an instruction's whole operand; a comment"),
+            (" .byte #1", "1:8: # goes only before"),
+            (" lda #1 : ldx #2", "1:11: one instruction goes on each line"),
+            (" dex : dex", "1:8: one instruction goes on each line"),
+            (" asl a ldx #2", "1:8: one instruction goes on each line"),
+            (" .byte 1 : .byte 2", "1:12: one instruction goes on each line"),
+            (" bne -", "1:6: write :- for the : label before"),
+            ("v: bne v:", "1:9: the colon goes only where the label is defined; write v"),
+            (" lda.w 5", "1:5: leave out .w; before an address"),
+            (" lda !5", "1:6: there is no ! before an address; a: forces"),
+            (' lda "A"', "1:6: a number is needed here, not the text \"A\"; write #'A'"),
+            (" lda #'A ; it's", "1:7: a character is written between two quotes"),
+            (" .byte '\u00e9'", "1:8: \u00e9 is not an ASCII character"),
+            (' .byte "\u00e9"', "1:8: \u00e9 is not an ASCII character"),
+            (r' .byte "C:\xyz"', '1:8: cannot read this expression at "C:'),
+            (" .byte (await v)", "1:9: await cannot be used"),
+            (" .byte " + "-" * 20000 + "1", "1:8: this expression is too long"),
+            (" .byte high(5)", "1:8: there is no function high"),
+            (" .byte 1 && 2", "1:10: write and for &&"),
+            (" .byte (1]", "1:8: this ( is closed by a ]"),
+            (" lda [5],y", "1:6: a pointer goes in round brackets"),
+            (" lda (5,x),y", "1:6: no instruction has (address,x),y"),
+            (" bne a:*", "1:6: bne takes no a: before its address"),
+            (" sta a:($12),y", "1:6: sta (address),y has no absolute form"),
+            (" lda z:v\nv = $1234", "1:8: $1234 is not in zero page, $00 to $FF; leave out the z:"),
+            (" * = 4\n beq -4", "2:6: -4 is not an address"),
+            (" lda #1 << 99", "1:7: a number of 100 bits does not fit"),
+            (" .res -1", "1:7: -1 is not a size"),
+            (" .res 1, 2, v\nv = 1", "1:13: .res takes a count and at most one value"),
+            (" .res 9\n * = $0204\n nop", "2:2: anon_0204, $0204 to $0204, overlaps anon_0200, $0200 to $0208, by 1 byte"),
+            (" * = $FFFF\n lda #5", "2:2: this goes past $FFFF, the end of memory; write the .segment that it belongs in above this line"),
+            ("s: .res 10 - (e - s)\ne:", "1:9: the program cannot be laid out"),
+            (".if 1\n ldq\n.end\n ldx", "2:2: ldq", "4:2: ldx needs an operand"),
+            (".data", "1:1: there is no .data"),
+            (" .byte (1,\n  300", "1:8: this ( is never closed", "2:3: a name or an instruction"),
+            (" .byte [1,\n  2, w]", "2:6: w is not defined"),
+        ):
+            with self.subTest(text):
+                found = errors(text)
+                self.assertEqual(len(found), len(wanted), found)
+                for f, w in zip(found, wanted):
+                    self.assertTrue(f.startswith(w), f"{f!r}\nis not {w!r}")
+
+    def test_a_missing_hash_is_not_one(self):
+        self.assertEqual(code(" lda 5"), bytes.fromhex("A505"))
+
+    def test_a_call_from_python_names_its_line(self):
+        program = rp6asm.Program()
+        program.byte(300)
+        program.asm(" .byte 300")
+        program.asm(" nop\n .byte 300")
+        with self.assertRaises(rp6asm.BuildError) as raised:
+            program.build()
+        (file, first, *_), *others = raised.exception.errors
+        self.assertEqual(file, __file__)
+        self.assertEqual([line - first for _, line, *_ in others], [1, 3])
+
+
+class Python(unittest.TestCase):
+    def test_statements_are_methods(self):
+        program = rp6asm.Program()
+        program.org(0x300)
+        program.label("start")
+        program.op("lda", "text,x")
+        program.op("rts")
+        program.label("text")
+        program.byte("hi", [1, 2])
+        program.asm(" .word start")
+        self.assertEqual(program.build().pieces, [(0x300, bytes.fromhex("BD0403 60 6869 0102 0003"))])
+
+
+SOUND = """
+.namespace sound, public=(play, stop)
+play:   jsr mix
+stop:   rts
+mix:    rts
+.end
+"""
+
+
+class Blocks(unittest.TestCase):
+    def test_if(self):
+        text = ".if D == 5\n nop\n.elif D == 4\n inx\n.else\n .if D\n dex\n .end\n.end"
+        self.assertEqual([code(text + "\n iny", D=d) for d in (5, 4, 3, 0)], [b"\xEA\xC8", b"\xE8\xC8", b"\xCA\xC8", b"\xC8"])
+
+    def test_conditions(self):
+        self.assertEqual(code(".if D != 5\n nop\n.else\n inx\n.end", D=5), b"\xE8")
+
+    def test_if_asks_about_later_code(self):
+        text = ".if e - s > 256\n nop\n.end\ns: .res n\ne:"
+        self.assertEqual(code(text + "\nn = 256"), bytes(256))
+        self.assertEqual(code(text + "\nn = 257"), b"\xEA" + bytes(257))
+        self.assertEqual(code(' .if s == "a"\n nop\n .end\ns = "a"'), b"\xEA")
+
+    def test_for(self):
+        self.assertEqual(code(".for i in range(3)\n lsr a\n.end"), b"\x4A" * 3)
+        self.assertEqual(code('.for i, (n, v) in enumerate([("p", 5), ("q", 6)])\n{n}_{i} = v\n.end\n .byte p_0, q_1'), b"\5\6")
+        self.assertEqual(code(".for i in range(n)\n .byte i\n.end\nn = m + 1\nm = 1"), b"\0\1")
+
+    def test_a_turn_has_its_own_names(self):
+        text = "@out: nop\n.for i in range(2)\nk: .byte i, <k\n@l: bne @l\n bne @out\n.end\n .byte k\nk = 9"
+        self.assertEqual(code(text), bytes.fromhex("EA 0001 D0FE D0F9 0107 D0FE D0F3 09"))
+
+    def test_macro(self):
+        addw = """
+.macro addw ptr, n = 1          ; ptr = ptr + n
+        clc
+        lda     ptr
+        adc     #<n
+        sta     ptr
+.if n < 256
+        bcc     done
+        inc     ptr+1
+.else
+        lda     ptr+1
+        adc     #>n
+        sta     ptr+1
+.end
+done:
+.end
+"""
+        self.assertEqual(code(addw + " addw $20, 320\n addw $20\n addw n=2, ptr=$22"), bytes.fromhex(
+            "18 A520 6940 8520 A521 6901 8521 18 A520 6901 8520 9002 E621 18 A522 6902 8522 9002 E623"))
+
+    def test_macro_and_the_names_around_it(self):
+        # n of the caller, k of the source, and @l of each.
+        text = ".macro m v\n@l: .byte v, k\n bne @l\n.end\n.namespace s\nk = 1\n@l: m k\n m <@l\n bne @l\n.end\nk = 7"
+        self.assertEqual(code(text), bytes.fromhex("0107 D0FC 0007 D0FC D0F6"))
+        self.assertEqual(code(".macro m n\n.if n\n .byte n\n m n - 1\n.end\n.end\n m 3"), b"\3\2\1")
+
+    def test_braces(self):
+        text = ".macro var op, name\n {op} {name}: #0\nin_{name}: inc {name}\n.end\n var ldx, count\n .word count, in_count"
+        self.assertEqual(code(text), bytes.fromhex("A200 EE0102 0102 0202"))
+        self.assertEqual(code(".macro ld v\n lda {v}\n.end\n ld #5\n ld <k\nk = 1"), bytes.fromhex("A905 A501"))
+        self.assertEqual(code("i = 1\n .byte {1: 2, 3: 4}[i], len({i, 2}), t{i+1}\nt2 = 7"), b"\2\2\7")
+        self.assertEqual(code(".macro m n\n .word {n}, n\n.end\n m print\nprint:"), bytes.fromhex("0402 0402"))
+        self.assertEqual(code("k = 1\n .word (\n  t{k},\n  2)\nt1 = 7"), b"\7\0\2\0")
+
+    def test_braces_put_in_the_name_that_was_given(self):
+        # Wherever the name is defined. A variable gives its value.
+        text = ".macro var n\nz_{n}: .byte 0\n.end\n.macro twice q\n var q\n.end\n twice k\n .word z_k"
+        self.assertEqual(code("k = 5\n" + text), bytes.fromhex("00 0002"))
+        self.assertEqual(code(text + "\nk = 5"), bytes.fromhex("00 0002"))
+        self.assertEqual(code("k = 5\ndef var(n): asm('z_{n}: .byte n')\n var k\n .word z_k"), bytes.fromhex("05 0002"))
+        self.assertEqual(code(".macro var n\nz_{n}: .byte 0\n.end\n.for i in range(2)\n var i\n.end\n .word z_1"),
+                         bytes.fromhex("00 00 0102"))
+
+    def test_macros_with_our_names(self):
+        for name in "word store size file".split():
+            self.assertEqual(code(f".macro {name} x1\n .byte x1\n.end\n {name} 5\nl: jmp l"), b"\5\x4C\1\2")
+
+    def test_a_macro_with_a_name_made_up(self):
+        self.assertEqual(code(".for i in range(2)\n.macro set{i}\n lda #i\n.end\n.end\n set1"), b"\xA9\1")
+
+    def test_arguments(self):
+        self.assertEqual(code(".macro m p, q\n .byte p, q\n.end\n m max(1, 2), [3,\n 4]"), b"\2\3\4")
+        self.assertEqual(code(".macro m\n .byte 1\n.end\n nop\n" + " m\n" * 99), b"\xEA" + b"\1" * 99)
+        # What follows the dot of an argument that is defined further down.
+        self.assertEqual(code('.macro m t\n .byte t.upper()\n.end\n m n\nn = "b"'), b"B")
+        self.assertEqual(code(".macro m t\n .byte t.max\n.end\n m c1\na1: nop\nb1:\nc1 = cycles(a1, b1)"), b"\2\xEA")
+
+    def test_whether_an_argument_was_given(self):
+        text = ".macro m n=None, op=None\n.if n is not None\n{n}:\n.end\n.if op is None\n nop\n.else\n {op} #5\n.end\n.end\n"
+        self.assertEqual(runs(text + " m\n m first\n m op=lda\n lda first"), (1, bytes.fromhex("EA EA A905 AD0102")))
+        self.assertEqual(errors(".macro m n=None\n.if n is not None\n lda n\n.end\n.end\n m\n m zork"), ["7:4: zork is not defined"])
+
+    def test_any_number_of_arguments(self):
+        text = ".macro m p, *rest\n .byte p, len(rest), rest\n.for v in rest\n .byte <v\n.end\n.end\n m 1\n m 2, 3, k\nk = 4"
+        self.assertEqual(code(text), bytes.fromhex("0100 0202 0304 0304"))
+        self.assertEqual(errors(text + "\n m"), ["10:2: m needs p, and p is missing"])
+        self.assertEqual(errors(text + "\n m 1, q=2"), ["10:9: m has no q, only p, *rest"])
+        self.assertEqual(code(".macro bytes *names\n.for n in names\n{n}: .byte 0\n.end\n.end\n bytes p, q\n .word q"),
+                         bytes.fromhex("0000 0102"))
+        # A list that holds a value from further down, in an expression that waits for another.
+        self.assertEqual(code(".macro m p, *rest\n .byte [p] + [<v for v in rest]\n.end\n m k, l\nk = 5\nl:"), b"\5\2")
+        for text, want in (
+            ("*r, q", "1:14: nothing goes after the parameter with the *"), ("*r = 1", "1:10: a parameter is a name, name=value or *name"),
+            ("r, *r", "1:13: r is there twice"),
+        ):
+            with self.subTest(text):
+                self.assertTrue(errors(f".macro m {text}\n.end")[0].startswith(want))
+
+    def test_a_list_as_arguments(self):
+        text = ".macro m p, q=9, *r\n .byte p, q, [<v for v in r]\n.end\n.macro n1 *r\n m *r\n.end\n"
+        for use, want in (
+            (" n1 1", b"\1\x09"), (" n1 1, 2, 3, k", b"\1\2\3\5"), (" m 0, *[1, 2], *(3, 4)", b"\0\1\2\3\4"),
+            (" m *range(3), *[]", b"\0\1\2"), (" m *l", b"\7\x08"),
+            # Any other * is the address.
+            (" m <*, * - $1FF, * // $200", b"\0\1\1"), (" m * if 0 else 1", b"\1\x09"),
+        ):
+            with self.subTest(use):
+                self.assertEqual(code(text + use + "\nk = 5\nl = [7, 8]"), want)
+        self.assertEqual(code('def f(p, *v): asm(" .byte p, v")\n f *[1, 2], 3'), b"\1\2\3")
+        self.assertEqual(code(".macro m *r\n.for op in r\n {op}\n.end\n.end\n.macro n1 *r\n m *r\n.end\n n1 inx, iny"), b"\xE8\xC8")
+        self.assertEqual(errors(text + " m *5"), ["7:5: * goes before a list, and 5 is none"])
+
+    def test_a_mistake_in_an_argument_is_shown_where_it_was_given(self):
+        text = ".macro m p, *r\n.for v in r\n lda #v\n.end\n lda #<p\n.assert p != 5, \"not 5\"\n.end\n"
+        self.assertEqual(full_errors(text + ' m "ab"')[:2], [
+            't.asm:8:4: error: a number is needed here, not the text "ab"', "t.asm:5:2: note: used here"])
+        self.assertEqual(full_errors(text + " m k\nk = 5"), ["t.asm:8:4: error: not 5", "t.asm:6:1: note: used here"])
+        self.assertEqual(errors(text + " m 1, 300")[0][:20], "8:7: 300 ($12C) does")
+        # One of several, which has no column.
+        self.assertEqual(errors(text + " m 1, 2, 300")[0][:20], "8:2: 300 ($12C) does")
+
+    def test_a_namespace_as_an_argument(self):
+        scopes = ".namespace s\nk = 3\n.end\n.namespace r\nk = 4\n.end\n"
+        for text, want in (
+            (".macro m t\n .byte t.k, {t}.k\n.end\n m s\n m r", "03030404"), ("def m(t): asm(' .byte t.k')\n m r", "04"),
+            (".for t in (s, r)\n .byte t.k\n.end", "0304"), (" .byte [t.k for t in (s, r)]", "0304"),
+            ("t = r\n .byte t.k", "04"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(code(scopes + text), bytes.fromhex(want))
+        self.assertEqual(code(".macro m t\n .byte t.k\n.end\n m r\n" + scopes), b"\4")
+
+    def test_operand_labels(self):
+        self.assertEqual(code("@a: sta p: ($10),y\n lda @t: a:5\n bne @a\n .word p, @t"),
+                         bytes.fromhex("9110 AD0500 D0F9 0102 0302"))
+
+    def test_namespace(self):
+        self.assertEqual(code(" jsr sound.play\n jsr unsafe(sound.mix)" + SOUND), bytes.fromhex("200602 200A02 200A02 60 60"))
+        self.assertEqual(code(".namespace p\n.namespace q\nk = 3\n.end\nl: .byte q.k\n.end\n .byte p.q.k, <p.l"), b"\3\3\0")
+        self.assertEqual(code("@a: nop\n: nop\n.namespace s\n bne @a\n bne :-\n.end"), bytes.fromhex("EA EA D0FC D0FB"))
+
+    def test_a_list_of_namespaces(self):
+        text = ".namespace s1\nN = 2\n.end\n.namespace s2\nN = l1\n.end\nboth = (s1, s2)\n.for s in both\n .word s.N\n.end\n .word [s.N for s in both]\nl1: nop"
+        self.assertEqual(runs(text), (1, bytes.fromhex("0200 0802 0200 0802 EA")))
+        self.assertEqual(errors(text + "\n lda s1+1\n .byte both"), [
+            "13:6: a namespace is no number; a name in it is written namespace.name", "14:8: s1 is a namespace; a name in it is written s1.name"])
+
+    def test_python_in_a_namespace(self):
+        text = ".namespace o, public=(f, g)\ndef f(): asm(' nop')\ndef g(): return 7\nh = [1]\n.end\n o.f\n .byte o.g()"
+        self.assertEqual(code(text), b"\xEA\7")
+        self.assertIn("h is private to o", errors(text + ", o.h")[0])
+
+    def test_scoped_names_in_the_symbols(self):
+        names = [(line.name, line.value) for line in build(SOUND + "k = 5").symbols()]
+        self.assertEqual(names, [("sound.play", 0x200), ("sound.stop", 0x203), ("sound.mix", 0x204), ("k", 5), ("anon_0200", 0x200)])
+
+    def test_assert(self):
+        self.assertEqual(code(".assert e - s == 1\ns: nop\ne:"), b"\xEA")
+        self.assertEqual(errors('.assert e - s > 1, f"only {e - s}"\ns: nop\ne:'), ["1:1: only 1"])
+
+
+# BASIC's layout as it was with ld65: the places are its config's, the sizes and addresses those of
+# its map.
+BASIC = """
+.segment ZEROPAGE, at=0, max=$E7, bss
+.region zpcode, at=$E7, max=$100
+.overlay chrget, in=zpcode, holds=CHRGET
+.segment LOWBSS, at=$0580, size=$80, bss
+.region image, end=$FE34                ; loaded by a program in another ROM file
+.overlay IMAGE, in=image, holds=(HEADER, VECTORS, CODE, EXTRA, KEYWORDS, BUFFERS)
+.segment BUFFERS, bss
+.region below, end=IMAGE.start          ; the start-up code, and after it the sound
+.overlay STARTUP, in=below, end=below.end, min=$0300, holds=(INIT, INITFD, INITCHR)
+.overlay SOUND, in=below, end=below.end, holds=(SSZ, SVZ)
+.segment SVZ, bss
+.segment INITCHR
+chrget_copy: .byte chrget
+.region ovwin, end=SOUND.start, max=$8000
+.overlay TABLES, in=image, holds=(XMSG, XERR, FPX, XOV), public=() ; a file that the start-up code reads into extended RAM
+.asset "tables", word(tables), TABLES
+.xram
+ * = $C400
+tables: .bss TABLES.size
+.end
+def in_xram(label): return tables + (label - TABLES.start)
+xerr = in_xram(XERR.start)
+fpx = in_xram(FPX.start)
+.segment XOV
+.for c in "ABCDE"
+.overlay o{c}, in=ovwin, holds=OV{c}, public=()
+o{c}_copy: .byte o{c}
+.end
+.region gvars, at=$0900, holds=GVARS     ; the first variables of every mode
+.segment GVARS, bss
+.region modes, after=gvars
+.for c in "ABCDEFGHIJKL"
+.overlay MODE{c}, in=modes, holds=GS{c}
+.asset "mode{c}".format(c=c), GS{c}
+.end
+.asset "image", STARTUP, IMAGE
+.asset "sound", SOUND
+.for name, size in SIZES
+.in {name}
+.if name in ("ZEROPAGE", "LOWBSS", "BUFFERS", "SVZ", "GVARS")
+        .bss size
+.else
+        .res size
+.end
+.end
+.end
+"""
+SIZES = dict(ZEROPAGE=0xE7, CHRGET=0x19, LOWBSS=0x80, HEADER=0x988, VECTORS=0x13D, EXTRA=0x2FA, KEYWORDS=0x291, SVZ=0x268,
+             FPX=0x322, OVD=0x330, OVE=0x338, GVARS=0x9F)
+DIALECTS = {
+    4: (dict(INIT=0x37C, INITFD=0x1C, CODE=0x7028, BUFFERS=0xC8, SSZ=0x11F6, XMSG=0x11C, XERR=0x2C7, OVA=0x33E, OVB=0x28D,
+             OVC=0x310),
+        "1A50 1A73 1A4E 1A77 1A9A 1A75 1A83 1AA4 1A7F 1A26 1A4D 1A57", "24F4",
+        dict(INIT=0x7943, INITFD=0x7CBF, SSZ=0x6896, SVZ=0x7A8C, HEADER=0x7CF4, VECTORS=0x867C, CODE=0x87B9, EXTRA=0xF7E1,
+             KEYWORDS=0xFADB, BUFFERS=0xFD6C, OVA=0x6558, OVE=0x6558, GSL=0x99F, CHRGET=0xE7)),
+    5: (dict(INIT=0x379, INITFD=0x1F, CODE=0x74B1, BUFFERS=0xF0, SSZ=0x122B, XMSG=0x10B, XERR=0x2E5, OVA=0x33F, OVB=0x29A,
+             OVC=0x305),
+        "1A88 1AAB 1A86 1AAF 1AD2 1AAD 1ABB 1ADC 1AB7 1A5E 1A85 1A8F", "252C",
+        dict(INIT=0x7492, INITFD=0x780B, SSZ=0x63B0, SVZ=0x75DB, HEADER=0x7843, VECTORS=0x81CB, CODE=0x8308, EXTRA=0xF7B9,
+             KEYWORDS=0xFAB3, BUFFERS=0xFD44, OVA=0x6071, OVE=0x6071, GSL=0x99F, CHRGET=0xE7)),
+}
+
+PRIVATE = """
+.region w, at=$1000
+.overlay n, in=w, holds=N
+.overlay m, in=w, holds=(M, V), public=(go)
+.asset "o", n, m
+.segment V, bss
+v: .bss 2
+.segment M
+go: nop
+.namespace sc
+in2: nop
+.end
+mm: nop
+mn: nop
+@k: nop
+K = mm + 1
+H = *
+J = @k
+ jmp mm
+ sta v
+.segment N
+ {}
+"""
+
+
+class Placement(unittest.TestCase):
+    def pieces(self, text):
+        return {addr: data.hex() for addr, data in build(text).pieces}
+
+    def test_segments(self):
+        text = (".segment zp, at=$10\nv: .byte 3\n.segment MAIN, at=$0300\n lda v\n sta w\n"
+                ".in zp\nw: .res 2\n.end\n rts\n.segment zp\n .byte 4")
+        self.assertEqual(self.pieces(text), {0x300: "a510851160", 0x10: "03000004"})
+        # The place can come last, and lines can go before or after the rest of a segment.
+        text = (".segment D, at=$8C\n.segment E, after=D\n * = $200\n.in D, order=1\n .byte 3\n.end\n.in D\n .byte 2\n.end\n.in D, order=-1\n .byte 1\n.end\n"
+                ".in E\n .byte 4\n.end\n .byte D.start, E.start, E.size\n")
+        self.assertEqual(self.pieces(text), {0x200: "8c8f01", 0x8C: "010203", 0x8F: "04"})
+
+    def test_overlay_in_extended_ram(self):
+        text = (".xram\n * = $1000\nroom: .bss {}\nafter: .bss 1\n.end\n.overlay o, in=room, holds=(T)\n.asset \"o\", word(room), o\n"
+                ".segment T\n .byte 1, 2\nhello: {}\n.segment CODE, at=$0200\nstart: lda #<hello\n ldy #>hello\n {}\n")
+        program = build(text.format("o.size", ".byte 3", "rts"))
+        self.assertEqual(program.pieces, [(0x200, bytes.fromhex("A902 A010 60"))])
+        self.assertEqual(program.assets(), {"o": bytes.fromhex("0010 010203")})
+        self.assertIn("room, bss, for o", program.memory())
+        for words, wanted in (
+                (("2", ".byte 3", "rts"), "6:16: the overlay o is 1 byte too big: it is 3 bytes, and room has 2"),
+                (("o.size", "nop", "rts"), "10:8: code cannot run in extended RAM"),
+                (("o.size", ".byte 3", "lda hello"), "14:6: hello is in extended RAM")):
+            with self.subTest(words):
+                found = errors(text.format(*words))
+                self.assertEqual([f[: len(wanted)] for f in found], [wanted])
+
+    def test_its_line_twice(self):
+        text = ".segment A1, at=$0300, public=(l1, l2)\nl1: nop\n * = $1000\n.segment {}\nl2: rts"
+        for again in ("A1", "A1, public=(l2, l1), at=768", "A1,at = $0300 , public=(l1,l2)"):
+            with self.subTest(again):
+                self.assertEqual(self.pieces(text.format(again)), {0x300: "ea60"})
+        self.assertEqual(errors(".region r, at=5, holds=(D, E)\n.region r, at=5, holds=( D,E )\n.segment D\n.segment E"), [])
+        self.assertEqual(len(errors(".region r, at=5, holds=(D, E)\n.region r, at=5, holds=(E, D)\n.segment D\n.segment E")), 1)
+        for again in ("A1, at=$0300", "A1, at=$0301, public=(l1, l2)", "A1, bss", "A1, at=l1, public=(l1, l2)"):
+            with self.subTest(again):
+                self.assertEqual(errors(text.format(again)), [
+                    "4:1: A1 has other arguments on line 1; to go on in it write .segment A1"])
+        self.assertEqual(errors(".region r, at=5\n.region r, at=5\n.region r, at=6"), ["3:1: r has other arguments on line 1; give this region another name"])
+
+    def test_one_after_the_other(self):
+        text = (".segment A1, at=$0300\n nop\n.segment B, after=A1, bss\nb: .bss 5\n.segment D, after=r\n .byte 1\n"
+                ".region r, after=B\n.overlay e, in=r\n.overlay f, in=r\n.segment E, in=e\n .res 7\n.segment F, in=f\n .res 3\n"
+                ".asset \"e\", e, f\n.segment A1\n lda b\n")
+        self.assertEqual(self.pieces(text), {0x300: "eaad0403", 0x310: "01"})
+
+    def test_star(self):
+        """* = begins a segment with no name, which moves no other."""
+        text = " * = $10\np1: * = * + 2\np2: .res 1\n.segment A1, at=$0300\n nop\n * = $C000\n jmp p2\n.segment A1\n rts\n * = (* + 255) & $FF00\n .byte 7"
+        p = build(text)
+        self.assertEqual(dict(p.pieces), {0x12: b"\0", 0x300: b"\xEA\x60", 0xC000: b"\x4C\x12\0", 0x400: b"\7"})
+        self.assertEqual([(s.name, s.value, s.size) for s in p.symbols() if s.name[:4] == "anon"], [
+            ("anon_0012", 0x12, 1), ("anon_C000", 0xC000, 3), ("anon_0400", 0x400, 1)])
+        self.assertIn("$C000-$C002       3          anon_C000\n", p.memory())
+        self.assertEqual(errors(".segment A1, at=9\n * = $300\nl: nop\n * = $400\nl: nop"), [
+            "5:1: l is already defined on line 3; for one in each segment, put the lines of each in a .namespace"])
+        many = " * = 0\n" + "".join(f"v{i}: * = * + 1\n" for i in range(200)) + " * = $200\n lda v199"
+        self.assertEqual(runs(many), (1, b"\xA5\xC7"))
+
+    def test_a_region(self):
+        """Segments one after the other. Either end can say which, and without a holds= they come as in the source."""
+        lines = ".segment B{}\n .byte 2\n.segment A1{}\n .byte 1\n.segment V, bss{}\n .bss 3\n.segment C{}\n .byte 3\n .byte w.size, V.start"
+        for region, holder, want in (
+            (", holds=(A1, V, B, C)", "", "01 0000000203 0711"), (", holds=(A1, V, B, C)", ", in=w", "01 0000000203 0711"),
+            ("", ", in=w", "0201 000000 03 0712"),
+        ):
+            with self.subTest(region + holder):
+                p = build(f".region w, at=$10{region}\n" + lines.format(*[holder] * 4))
+                self.assertEqual([p.value(f"w.{x}") for x in ("start", "end", "size")], [0x10, 0x18, 8])
+                memory = bytearray(8)
+                for addr, data in p.pieces:
+                    memory[addr - 0x10:addr - 0x10 + len(data)] = data
+                self.assertEqual(memory.hex()[:-4], want.replace(" ", "")[:-4])
+                self.assertEqual(len(p.pieces), 2)  # what is bss is not loaded
+        p = build(".region w, end=$4000, size=$100, holds=A1\n.segment A1\n nop\n.segment B, after=w\n nop")
+        self.assertEqual(p.pieces, [(0x3F00, b"\xEA"), (0x4000, b"\xEA")])
+        self.assertEqual(errors(".region w, at=5, holds=(cave, cage)\n.overlay cage, holds=C\n.segment C"), ["1:25: there is no segment or overlay cave"])
+
+    def test_overlays(self):
+        text = (".region level, at=$4000, max=$6000{}\n.overlay castle{}\n.overlay cave{}\n.segment CVARS, bss{}\nmap: .bss 10\n"
+                ".segment CASTLE{}\ncastle_run: sta map\n rts\n.segment CAVE{}\n nop\n * = $200\nstart: jsr castle_run\n.word cave.start, level.size\n"
+                '.asset "all", castle, cave\n')
+        for words in (
+            ("", ", in=level, holds=(CASTLE, CVARS)", ", in=level, holds=CAVE", "", "", ""),
+            (", holds=(castle, cave)", ", holds=(CASTLE, CVARS)", ", in=level", "", "", ", in=cave"),
+            ("", ", in=level", ", in=level", ", in=castle", ", in=castle", ", in=cave"),
+        ):
+            with self.subTest(words):
+                p = build(text.format(*words))
+                self.assertEqual(p.rom().data.keys(), {*range(0x200, 0x207), 0xFFFC, 0xFFFD})
+                self.assertEqual(p.pieces, [(0x200, bytes.fromhex("200040 0040 0E00"))])
+                self.assertEqual(p.assets()["all"].hex(), "8d044060ea")  # nothing of what is bss
+        self.assertEqual((p.value("castle.size"), p.value("castle.end"), p.value("CVARS.start")), (14, 0x400E, 0x4004))
+        self.assertEqual((p.bytes("castle"), p.bytes("CASTLE"), p.bytes("CVARS")), (bytes.fromhex("8D044060"), bytes.fromhex("8D044060"), b""))
+        with self.assertRaisesRegex(rp6asm.AsmError, "level is a region; write level.start"):
+            p.bytes("level")
+
+    def test_data_and_bss(self):
+        """The two parts of the size of an overlay: what .byte and .asset give, and the rest."""
+        text = (".struct ball\nx1: .res 1\ny1: .res 2\n.end\n.word o.data, o.bss, o.size, O_DATA\nO_DATA = o.data\n.region r, at=$1001{size}\n.overlay o, in=r{size}\n"
+                ".segment V1, bss, in=o\nv1: .bss 3\n .align 8\n.segment C1, in=o\n nop\n{c1}.segment V2, in=o, bss\nv2: .bss ball * 2\n .align 16\n"
+                ".segment C2, in=o\n .byte 7\n{c2}.segment COPY, at=$3000\n.byte o\n.asset \"o\", o")
+        for c1, c2, size, data, bss, v1 in (
+            ("", "", "", 2, 13, 0x1003), ("", " .align 4\n", "", 3, 12, 0x1004), (" .align 8\n", " .align 8\n", ", size=$50", 15, 16, 0x1010),
+        ):
+            with self.subTest((c1, c2)):
+                p = build(text.format(c1=c1, c2=c2, size=size))
+                self.assertEqual((p.value("o.data"), p.value("o.bss"), p.value("o.size"), p.value("v1")), (data, bss, data + bss, v1))
+                self.assertEqual(p.value("v2.y1"), p.value("v2") + 1)
+                self.assertEqual(p.assets()["o"], p.bytes("o"))
+                self.assertEqual(dict(p.pieces), {
+                    0x200: b"".join(n.to_bytes(2, "little") for n in (data, bss, data + bss, data)), 0x3000: p.assets()["o"]})
+                self.assertEqual(len(p.assets()["o"]), data)
+                self.assertEqual([(s.kind, s.value) for s in p.symbols() if s.name in ("o.data", "o.bss")], [("define", data), ("define", bss)])
+        # An overlay can have none of one of them, and only an overlay has them.
+        p = build(".region r, at=9\n.overlay o, in=r, holds=V\n.segment V, bss\n .bss 5\n * = $200\n.byte o.data, o.bss")
+        self.assertEqual(p.pieces, [(0x200, b"\0\5")])
+
+    def test_a_bss_segment(self):
+        """It holds room, labels, .align and constants, and in a region it is a hole anywhere."""
+        text = (".region r, at=$300, holds=(V, C, W, D)\n.segment V, bss\nv: .bss 2\nn = 5\n .align 4\n.assert v == $300\nw: .bss n - 4\n"
+                ".segment C\n .byte 1, 2\n.segment W, bss\n .bss 0\nx1: .bss 3\n.segment D\n .byte <w, <x1")
+        self.assertEqual(self.pieces(text), {0x305: "0102", 0x30A: "0407"})
+
+    def test_bytes_of_a_segment(self):
+        """They can go in any data, also in what comes first or is copied itself."""
+        text = (".byte outer, size(c, d)\n.region w, at=$1000\n.overlay inner, in=w, holds=I\n.overlay outer, in=w, holds=O\n"
+                ".segment O\nc: .byte [inner, 5], T\nd:\n.segment I\nb: .byte 1, <b, >b, size(b, e)\ne:\n.segment T, at=$3000\n .byte 7\n")
+        self.assertEqual(self.pieces(text), {0x200: "0100100405" "07" "06", 0x3000: "07"})
+        # The size of a copy moves what follows, and that can change what is copied.
+        text = (" * = $F0\n.byte o\nv: .byte 1\n.region w, at=$1000\n.overlay o, in=w, holds=O\n.segment O\n lda v\n .res 14\n")
+        self.assertEqual(self.pieces(text), {0xF0: "ad0101" + "00" * 14 + "01"})
+        for text, want in (
+            (".segment A1, at=9\n nop\n .byte A1", "3:8: the bytes of the segment A1 cannot go in the segment A1 itself"),
+            (".region w, at=9\n.overlay o, in=w, holds=A1\n.segment A1\n .byte o", "4:8: the bytes of the overlay o cannot go in the overlay o itself"),
+            (".segment A1, at=9\n.byte B\n.segment B, at=$300\n.byte A1", "itself, through "),
+        ):
+            with self.subTest(text):
+                self.assertIn(want, "\n".join(errors(text)))
+                self.assertEqual(len(errors(text)), 1)
+
+    def test_an_include_gives_the_segment_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "a.asm"), "w") as f:
+                f.write(".segment Z, at=$10\nz: .byte 1\n * = $3000\n .byte 2\n")
+            p = rp6asm.Program(folder)
+            p.source(' nop\n.include "a.asm"\n lda z', "t.asm")
+            self.assertEqual(dict(p.build().pieces), {0x200: b"\xEA\xA5\x10", 0x10: b"\1", 0x3000: b"\2"})
+
+    def test_xram(self):
+        """One space, which goes on in each .xram until a * =. A .bss and an .align load nothing."""
+        text = (".xram\na1: .byte 1, 2, 3\n .align 4\nb1: .bss 2\nc1: .word b1, d1, *\n.end\n * = $300\n.byte >d1, size(a1, c1)\n"
+                ".xram\n .align 4\n * = $1000\nd1: .res 2, 7\n.end\n.byte 9\n.xram\n .bss 1\n .byte 5\n.end\n.if d1 > b1\n nop\n.end")
+        p = build(text)
+        self.assertEqual(p.pieces, [
+            (0x10000, b"\1\2\3"), (0x10006, b"\4\0\0\x10\x06\0"), (0x300, b"\x10\6\x09\xEA"), (0x11000, b"\7\7"), (0x11003, b"\5")])
+        self.assertEqual([s.name for s in p.symbols()], ["a1", "b1", "c1", "d1", "anon_0300"])
+        # The names around it go on, as in an .in, and a .struct gives its fields.
+        text = (".struct ball\np: .res 2\nq: .res 1\n.end\n.macro pic n\n lda #data\n.xram\ndata: .byte n\n.end\n.end\nf:\n@l: pic 5\n pic 6\n"
+                ".xram\nballs: .bss ball * 3\nv: .bss ball\n.end\n bra @l\n lda #v.q\n")
+        p = build(text)
+        self.assertEqual({addr: data.hex() for addr, data in p.pieces}, {0x200: "a900a90180faa90d", 0x10000: "0506"})
+        self.assertIn(("v", "address", 11, 3), [s[:4] for s in p.symbols()])
+
+        # After an .in, too, it goes on behind all that came since.
+        text = (".xram\n .byte 1\n.in D\n.xram\n * = $100\n .byte 2\n.end\n.end\n .byte 3\n.end\n.segment D, at=$300")
+        self.assertEqual(self.pieces(text), {0x10000: "01", 0x10100: "0203"})
+
+    def test_xram_that_nothing_uses(self):
+        weak = ".weak\n.xram\nl: .byte 1\n * = $100\nm: .byte 2\n.end\n.end\n.xram\nn: .byte 3\n.end\n * = $300\n.byte <n{}"
+        self.assertEqual(self.pieces(weak.format("")), {0x10000: "03", 0x300: "00"})
+        self.assertEqual(self.pieces(weak.format(", <l")), {0x10000: "0103", 0x10100: "02", 0x300: "0100"})
+
+    def test_align(self):
+        self.assertEqual(self.pieces(" * = $301\n nop\n.align 4\na1: nop\n.align n\n nop\nn = 3"), {0x301: "ea0000ea00ea"})
+        self.assertEqual(self.pieces(".segment A1, end=$1000\n .byte 1, 2, 3\n .align 4\n .byte 4, 5, 6, 7"), {0xFF8: "0102030004050607"})
+        # One after another costs no more passes over the program.
+        many = ".xram\n" + "".join(f"l{i}: .byte 1\n .align 2\n" for i in range(300)) + ".end\n.word l299"
+        with unittest.mock.patch.object(rp6asm.Program, "_place", autospec=True, side_effect=rp6asm.Program._place) as place:
+            self.assertEqual(build(many).value("l299"), 598)
+        self.assertLess(place.call_count, 9)
+
+    def test_an_address_in_xram(self):
+        def found(line):
+            return errors(f".xram\nl1: .res 4\nl2:\n * = $2000\nl3: .byte 1\n.end\nk = l1 + 1\nr1: nop\n {line}\n")
+        for line, name, col in (("lda l1", "l1", 6), ("sta l1+1,x", "l1", 6), ("jsr l2", "l2", 6), ("lda k", "k", 6), ("lda (l1),y", "l1", 7),
+                                ("jeq l1", "l1", 6), ("bne l1", "l1", 6), ("jmp (l1)", "l1", 7), ("inc l3", "l3", 6), ("bbr0 l1, r1", "l1", 7)):
+            with self.subTest(line):
+                why = f"and {line.split()[0]} reaches only RAM; put its address in RIA_ADDR0 and use RIA_RW0, or"
+                if line[0] == "j" and "(" not in line or line[:3] == "bne":
+                    why = "where code cannot run; to use it all the same,"
+                self.assertEqual(found(line), [f"9:{col}: {name} is in extended RAM, {why} write unsafe({name})"])
+        for line in ("lda #<l1", "lda unsafe(l1)", "jsr unsafe(l1)", "lda r1 + l2 - l1", "lda r1 + l3 - l1", ".word l1", "ldx #size(l1, l2)"):
+            with self.subTest(line):
+                self.assertEqual(found(line), [])
+        place = "l1 is in extended RAM, and this goes in RAM; to use its address all the same, write unsafe(l1)"
+        self.assertEqual(found("* = l1"), ["9:6: " + place])
+        self.assertEqual(found(".segment D, at=$300, max=l1\n nop"), ["9:27: " + place])
+        for line in ("* = unsafe(l1)", ".segment D, at=$300 + l2 - l1\n nop", ".xram\n * = l1 + $100\n .byte 1\n.end"):
+            with self.subTest(line):
+                self.assertEqual(found(line), [])
+
+    def test_a_segment_for_a_moment(self):
+        # The labels around it go on: the @names, and the ones with no name.
+        text = ("f: ldx #1\n@l: lda @m,x\n bne :+\n.in D\n@m: .byte 5\ng: rts\n: nop\n.end\n bne @l\n: rts\n"
+                ".segment D, at=$1000")
+        self.assertEqual(self.pieces(text), {0x200: "a201bd0010d002d0f960", 0x1000: "0560ea"})
+        # tty_fd: the operand is the variable, and one routine sets all of them.
+        text = (".macro fd op\n {op} v: #0\n.in SET\n sta v\n.end\n.end\n.in SET, order=1\n rts\n.end\n"
+                " fd lda\n fd cpy\n.segment SET, at=$1000")
+        self.assertEqual(self.pieces(text), {0x200: "a900c000", 0x1000: "8d01028d030260"})
+
+    def test_the_layout_of_basic(self):
+        for dialect, (sizes, modes, ovb, starts) in DIALECTS.items():
+            tables = {4: (0xC51C, 0xC7E3), 5: (0xC50B, 0xC7F0)}[dialect]
+            sizes = {**SIZES, **sizes, **{"GS" + c: int(s, 16) for c, s in zip("ABCDEFGHIJKL", modes.split())}}
+            with unittest.mock.patch.object(rp6asm.Program, "_begin", autospec=True, side_effect=rp6asm.Program._begin) as begin:
+                p = build(BASIC, SIZES=list(sizes.items()))
+            self.assertEqual(begin.call_count, 1)
+            self.assertEqual({n: p.value(n + ".start") for n in starts}, starts)
+            self.assertEqual({n: p.value(n + ".size") for n in sizes}, sizes)
+            self.assertEqual(p.value("ovwin.end"), p.value("SOUND.start"))
+            self.assertEqual(p.value("chrget_copy"), p.value("IMAGE.start") - 0x19)
+            self.assertEqual((p.value("xerr"), p.value("fpx")), tables)
+            self.assertEqual(p.value("oE_copy") - p.value("oA_copy"), sum(sizes["OV" + c] for c in "ABCD"))
+            files = {name: len(data) for name, data in p.assets().items()}
+            self.assertEqual(files["image"], p.value("STARTUP.size") + p.value("IMAGE.size") - sizes["BUFFERS"])
+            self.assertEqual((files["sound"], files["modeB"]), (sizes["SSZ"], sizes["GSB"]))
+            self.assertEqual(p.assets()["tables"][:2], b"\0\xC4")
+            self.assertEqual(files["tables"], 2 + sum(sizes[n] for n in ("XMSG", "XERR", "FPX", *("OV" + c for c in "ABCDE"))))
+            self.assertEqual(p.pieces, [])  # nothing is loaded at the start
+
+    def test_banks(self):
+        text = """
+.region bank, at=$8000, size=$2000
+.overlay art, in=bank, holds=ART, public=(draw)
+.overlay music, in=bank, holds=MUSIC, public=(play)
+.xram
+art_copy: .byte art
+music_copy: .byte music
+.end
+.macro farcall copy, routine
+ lda #<copy
+ ldx #>copy
+ jsr load
+ jsr routine
+.end
+* = $0200
+start: farcall art_copy, draw
+ farcall music_copy, play
+load: rts
+.segment ART
+ .res 300
+draw: bra *
+.segment MUSIC
+play: jmp play
+"""
+        p = build(text)
+        self.assertEqual(p.bytes("music").hex(), "4c0080")
+        rom = p.rom().data
+        self.assertEqual(bytes(rom[i] for i in range(0x200, 0x215)).hex(), "a900a200201402202c81" "a92ea201201402200080" "60")
+        self.assertEqual(bytes(rom[0x1012C + i] for i in range(5)).hex(), "80fe4c0080")
+        self.assertEqual(p.value("bank.size"), 0x2000)
+        self.assertNotIn(0x8000, rom)
+
+    def test_one_run_with_segments(self):
+        text = ".region a1, end=$1000, holds=(A1)\n.region b1, end=a1.start, holds=(B)\n lda b1.start\n"
+        text += ".in A1\nl1: jeq l2\n .res 100\n.end\n.in B\n lda b1.size\n lda a1.size\nl2: jmp l1\n.end"
+        with unittest.mock.patch.object(rp6asm.Program, "_begin", autospec=True, side_effect=rp6asm.Program._begin) as begin:
+            p = build(text)
+        self.assertEqual(begin.call_count, 1)
+        self.assertEqual((p.value("a1.start"), p.value("b1.start")), (0x1000 - 102, 0x1000 - 102 - 7))
+        self.assertEqual(self.pieces(".if z1.size > 1\n nop\n.end\n.segment z1, at=$10\n .res 2")[0x200], "ea")
+
+    def test_private_labels(self):
+        name = "is private to the overlay m; to use it all the same, write unsafe"
+        for line, want in (
+            ("jmp go", None), ("jmp mm", f"mm {name}(mm)"), ("lda #mn - mm", None), ("lda #size(mm, mn)", None),
+            ("lda #<K", f"K comes from mm, which {name}(K)"), ("lda #>K", f"K comes from mm, which {name}(K)"),
+            ("jmp unsafe(mm)", None), ("jmp unsafe(K)", None), (".assert mm > 5", None), ("jmp m.start", None), ("sta v", f"v {name}(v)"),
+            (".word mm - m.start, mm - go, M.start, w.end", None), ("jmp H", f"H {name}(H)"),
+            ("jmp J", f"J comes from @k, which {name}(J)"), ("jmp sc.in2", f"sc.in2 {name}(sc.in2)"),
+            ("jmp unsafe(sc.in2)", None), (".word [mm + i for i in range(2)]", f"mm {name}(mm)"),
+            ("n1 = mm\n .word n1 - mm", None), ("lda #cycles(mm, mn).max", None),
+            ("U = unsafe(mm)\n jmp U", None), (" jmp U2\nU = [unsafe(mm)+1]\nU2 = U[0]+1", None),
+            ("U = mm\nU2 = U+1\n jmp U2", f"U2 comes from mm, which {name}(U2)"),
+            (".for i, r in enumerate((go, mm))\n .word r+i\n.end", f"mm {name}(mm)"),
+            ("T = [mm]\n.for r in T\n jmp r\n.end", f"mm {name}(mm)"), (".for r in (K,)\n jmp r\n.end", f"K comes from mm, which {name}(K)"),
+            ("* = $FFFE\n .word mm", f"mm {name}(mm)"), ("* = $FFFE\n .word unsafe(mm)", None), ("* = mm", f"mm {name}(mm)"), ('.asset "a", word(mm)', f"mm {name}(mm)"),
+            # One report, and not another for each use of the region.
+            (".segment o1, at=mm + $4000\n nop\n jmp o1.start", f"mm {name}(mm)"),
+        ):
+            with self.subTest(line):
+                found = [e.split(": ", 1)[1] for e in errors(PRIVATE.replace("{}", line))]
+                self.assertEqual(found, [want] if want else [])
+
+    def test_a_public_namespace(self):
+        text = (".segment m, at=$1000, public=(s, t1)\n.namespace s, public=(p1, in1)\np1: nop\np2: nop\n.namespace in1\nq: nop\n.end\n.end\n"
+                ".macro t1\n.end\n * = $200\n")
+        self.assertEqual(self.pieces(text + " lda s.p1\n lda s.in1.q\n lda unsafe(s.p2)")[0x200], "ad0010ad0210ad0110")
+        self.assertEqual(errors(text + " lda s.p2"), ["12:6: p2 is private to s; to use it all the same, write unsafe(s.p2)"])
+
+    def test_a_chain_of_places(self):
+        """Each begins at a label in the one before. No jump is long that need not be."""
+        text = " nop\n" + "".join(f".segment r{i}, end={f'l{i - 1}' if i else '$F000'}\nl{i}: nop\n jeq l{i * 7 % 20}\n rts\n"
+                                for i in range(20))
+        self.assertEqual({len(data) for _, data in build(text).pieces}, {1, 4})
+
+    def test_messages(self):
+        for text, *wanted in (
+            (".segment v, at=$1000",),
+            (".segment v, at=0\n .res 300", "1:1: the segment v is 44 bytes too big: it ends at $012B, and zero page at $00FF"),
+            (".segment v, at=0, max=$180\n .res 300",), (" * = 0\n .res 300",),
+            (".segment v, at=$FF00\n nop", "2:2: this cannot be loaded: from $FF00 to $FFF9 are the registers"),
+            (" * = $FEFF\n nop\nl1: nop", "1:2: anon_FEFF is 1 byte too big: it ends at $FF00, and the registers begin at $FF00"),
+            (".segment v, at=$FFE0, bss\n .bss 3",),
+            (".segment v, at=$10000\n nop", "1:1: the segment v is 1 byte too big: it ends at $10000, and the last address is $FFFF; "
+             "for extended RAM write * = $0000 between .xram and .end"),
+            # Every address fits a place that a label inside it gives.
+            (".segment v, at=s1\ns1: rts", "1:16: the place of v depends on itself, through s1"),
+            (".segment v, end=s1\n nop\ns1:\n.segment w, after=v\n nop", "1:17: the place of v depends on itself, through s1"),
+            (".segment w, at=s1 + 9\n nop\n.region r, at=(s1 + 255) & $FF00, holds=v\n.segment v\ns1: rts",
+             "3:15: the place of r depends on itself, through s1"),
+            ("k = s1\n * = k\ns1: jmp s1", "2:6: the place of anon_0000 depends on itself, through s1"),
+            (".xram\n * = s1\ns1: .byte 1\n.end", "2:6: the place of the .xram at $0000 depends on itself, through s1"),
+            (".segment v, at=s2\ns1: nop\n.segment w, at=s1 + $100\ns2: nop\n .res 9", "1:1: the segment v cannot be placed: ", "3:1: the segment w cannot"),
+            (".segment v, at=$300 + s2 - s1, max=s1 + 9\ns1: nop\ns2: nop",),
+            (".segment v, at=$200\n nop\n .res 1\n.byte o\n.region w, after=v\n.overlay o, in=w, holds=O\n.segment O\n .byte 1\n .align 4\n .byte 2",
+             "4:7: this copy moves the overlay o itself, so the .align in it never settles; put the copy after it, or give the region at="),
+            (".segment ZEROPAGE, at=0\n.segment B\n nop", "2:1: nothing says where the segment B goes; write .segment B, at=address"),
+            (".region zp, at=0, holds=ZEROPAGE\n.segment ZEROPAGE\n.segment B\n .bss 1",
+             "3:1: nothing says where the segment B goes; write .segment B, at=address, bss"),
+            (" * = $10000\n nop", "1:2: anon_10000 is 1 byte too big: it ends at $10000, and the last address is $FFFF; for extended RAM"),
+            (".region w, at=9\n.segment v, in=w, at=5\n nop", "2:22: v is in the region w, which gives it its place; leave out at="),
+            (".xram\n nop\n rts\n .byte 1\n.end", "2:2: code cannot run in extended RAM; to keep an overlay there write .byte OVERLAY"),
+            (".bss 5", "1:1: .bss goes only in a segment that is bss; write .res here, or begin one above this line: .segment NAME, at=address, bss"),
+            (".segment v, at=9\n .bss 5\nl: .bss 6\n nop\n .bss 1", "2:2: the segment v is not bss, so .bss cannot go in it; "
+             "write .res, or put it in a segment of its own: .segment NAME, at=address, bss", "5:2: the segment v is not bss"),
+            (".segment v, at=9\nl: .bss 5\n .align 4", "2:4: the segment v is not bss, so .bss cannot go in it; "
+             "write .res, or put bss on the line that says where v goes"),
+            (".segment CODE\n lda l\nl: .bss 1", "1:1: nothing says where the segment CODE goes; write .segment CODE, at=$0200"),
+            (".segment BSS\n nop", "1:1: nothing says where the segment BSS goes; write .segment BSS, at=address"),
+            (".bss", "1:1: write how many bytes: .bss 32; a segment for them begins with .segment NAME, bss"), (".xram\n.bss\n.end", "2:1: write how many bytes"),
+            (".xram\n .bss 4, 5\n.end", "2:10: a .bss has no value; .res has one, and is loaded"),
+            (".struct b\nx1: .res 2\n.end\n.xram\n .bss b, 5\n.end", "5:10: for 5 of them write .bss b * 5"),
+            (".struct b\nx1: .bss 2\n.end", "2:5: a .struct has only fields"),
+            (".xram 5\n.end", "1:7: write .xram on a line of its own"),
+            (".xram\n.segment v\n nop\n.end", "2:1: this .segment is in an .xram; write .end above it"),
+            (".xram\nq1: .res 40\n * = $20\n .res 10\n.end",
+             "3:2: the .xram at $0020, $0020 to $0029, overlaps q1, $0000 to $0027, by 8 bytes"),
+            (".xram\n * = $FFF0\n .bss 10\n .res 20\n .byte 1\n.end", "4:2: extended RAM ends at $FFFF, and this .xram is 15 bytes too big"),
+            (".align 0", "1:8: 0 cannot be aligned to; .align takes 1 to $10000, as .align 256"), (".align 3, 4", "1:11: .align takes one number"),
+            (".segment v, end=$1000\n .byte 1\n .align 4\n .byte 1",
+             "3:9: this never settles: its size depends on its address, and its address on its size, because the segment v is placed by its end"),
+            (".region w, at=9, size=-5", "1:23: -5 is not a size"),
+            (".segment v, at=9\ngo: nop\n * = $300\n jsr v.go\n .byte v.load\n .byte f'{v.name}'",
+             "4:6: the segment v has no go; the name go is written alone, without the segment",
+             "5:8: the segment v has no load; it has start, end, size", "6:8: the segment v has no name; for a segment s"),
+            (".segment v, at=9\ngo: nop\n * = $300\ngo: nop",
+             "4:1: go is already defined on line 2; for one in each segment, put the lines of each in a .namespace"),
+            (".region z1, at=$F0, max=$100, holds=(D, E)\n.in D\n .res 20\n.end\n.in E\n .byte 5\n.end",
+             "1:25: the region z1 is 5 bytes too big: its end is $0105, and max= is $0100; it holds D 20, E 1"),
+            (".region z1, at=$F0, size=20, holds=(D, E)\n.in D\n .res 20\n.end\n.in E\n .byte 5\n.end",
+             "1:26: the region z1 is 1 byte too big: it is 21 bytes, and size= is 20; it holds D 20, E 1"),
+            (".region v, at=9, holds=(D)\n.segment D, size=4\n .res 5", "2:18: the segment D is 1 byte too big: it is 5 bytes, and size= is 4"),
+            (".segment v, at=9, size=4\n .res 5", "1:24: the segment v is 1 byte too big: it is 5 bytes, and size= is 4"),
+            (".segment v, end=$300, min=$2FF\n .res 5",
+             "1:27: the segment v is 4 bytes too big: it begins at $02FB, and min= is $02FF"),
+            (".segment v, end=3\n .res 5", "1:1: the segment v is 2 bytes too big: it would begin before address 0"),
+            (".region w, at=9, size=4\n.overlay v, in=w, holds=V\n.segment V\n .res 5\n.asset \"v\", v",
+             "1:23: the region w is 1 byte too big: it is 5 bytes, and size= is 4; its largest overlay is v"),
+            (".segment v\n nop", "1:1: nothing says where the segment v goes; write .segment v, at=address"),
+            (".segment CODE\n nop", "1:1: nothing says where the segment CODE goes; write .segment CODE, at=$0200"),
+            (".segment zeropage, max=9", "1:1: nothing says where the segment zeropage goes; write .segment zeropage, at=$00"),
+            (".segment A1, at=9\n.segment B, after=A1\n.segment BSS\n.bss 1",
+             "3:1: nothing says where the segment BSS goes; write .segment BSS, after=B, bss"),
+            (".region w, at=$300, holds=(C)\n.segment C\n nop\n.segment D\n nop",
+             "4:1: nothing says where the segment D goes; put it in the holds= of the region w on line 1"),
+            (".region w, at=$300\n.segment C, in=w\n nop\n.segment MYBSS\n .bss 1",
+             "4:1: nothing says where the segment MYBSS goes; write .segment MYBSS, in=w, bss"),
+            (".region v, at=5, holds=(CDOE)\n.segment CODE, at=9", "1:25: there is no segment or overlay CDOE"),
+            (".region v, at=5, holds=(A1)\n.region w, at=9, holds=(A1)\n.in A1\n nop\n.end", "2:25: A1 is in the region v already"),
+            (".region v, at=5, holds=(A1)\n.segment A1, at=9\n nop",
+             "2:17: A1 is in the region v, which gives it its place; leave out at="),
+            (".region v, at=5, holds=(A1)\n.region w, at=9\n.segment A1, in=w\n nop",
+             "3:17: A1 is in the region v by the holds= on line 1; write in=v here, or take it out there"),
+            (".region v, at=5, holds=(A1)\n.segment A1\n nop\n.segment B, in=v\n nop",
+             "4:16: the holds= of the region v on line 1 does not have B; put it in there"),
+            (".region v, at=5, holds=(A1, store(B))", "1:24: holds is written holds=name or holds=(first, second)"),
+            (".region v, at=5, holds=(A1, A1)\n.segment A1", "1:29: A1 is there twice"),
+            (".segment v, at=5, holds=(A1)", "1:19: a segment holds no others; write .region NAME, at=address, holds=(FIRST, SECOND)"),
+            (".overlay o", "1:1: nothing says where the overlay o goes; write .overlay o, in=REGION, holds=(SEGMENT)"),
+            (".overlay o, holds=O\n.segment O\n nop", "1:1: nothing says where the overlay o goes"),
+            (".region w, at=5\n.overlay o, in=w\n nop", "2:1: the overlay o has no segments; write .segment NAME, in=o above its lines"),
+            (".region w, at=5\n.overlay o, in=w, at=5", "2:19: an overlay begins where its region does; at= goes on the .region"),
+            (".overlay o, after=v", "1:13: an overlay begins where its region does; after= goes on the .region"),
+            (".overlay o, in=w, bss", "1:19: write bss on the line of a segment: .segment NAME, bss"),
+            (".overlay o in=w", "1:10: write .overlay o, in=w"), (".overlay 5", "1:10: write .overlay NAME, in=REGION"),
+            (".region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n nop",
+             '2:1: the bytes of the overlay o are not in the ROM; write .asset "o", o for a file that the program loads, '
+             "or o_copy: .byte o in a segment or an .xram"),
+            (".region w, at=5\n.overlay o, in=w, holds=(O, P)\n.segment O\n nop\n.segment P\n nop\n.asset \"o\", O",
+             '5:1: the bytes of the segment P are not in the ROM; write .asset "P", P'),
+            (".region w, at=5\n.region x1, at=9, holds=w", "2:25: the region w cannot be in the region x1; segments go in an overlay or a region"),
+            (".segment B, at=5\n.segment A1, in=B\n", "2:17: the segment A1 cannot be in the segment B; segments go in"),
+            (".region w, at=5\n.overlay o, in=w, holds=p\n.overlay p, in=w, holds=O\n.segment O\n.byte 1\n.asset \"p\", p",
+             "2:25: the overlay p cannot be in the overlay o; segments go in"),
+            (".region w, at=5\n.segment A1, in=w\n.overlay o, in=w, holds=O\n.segment O",
+             "3:16: w holds segments, so the overlay o needs a .region of its own"),
+            (".region w, at=5, holds=A1\n.overlay o, in=w, holds=O\n.segment O\n.segment A1",
+             "2:16: w holds segments, so the overlay o needs a .region of its own"),
+            (".region w, at=5, holds=(A1, o)\n.overlay o, in=w, holds=O\n.segment O\n.segment A1",
+             "1:29: w holds segments, so the overlay o needs a .region of its own"),
+            (".region w, at=5\n.overlay o, in=w, holds=C\n.overlay o, in=w, holds=D\n.segment C\n.segment D",
+             "3:1: o has other arguments on line 2; give this overlay another name"),
+            (".region w, at=5, holds=\"CODE\"", "1:24: holds is written holds=name or holds=(first, second), without quotes"),
+            (".region w, at=$200, holds=(C, D)\n.segment C\n nop\n.segment D\n nop\n.segment v, after=C\n nop",
+             "6:1: the segment v, $0201 to $0201, overlaps the region w, $0200 to $0201, by 1 byte; C is in the region w, so write after=w"),
+            (".segment v, after=o\n nop\n.region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n nop\n"
+             ".overlay p, in=w, holds=P\n.segment P\n .res 2\n.asset \"o\", o, p",
+             "1:1: the segment v, $0006 to $0006, overlaps the region w, $0005 to $0006, by 1 byte; o is in the region w, so write after=w"),
+            (".segment v, at=5, end=9\n nop", "1:23: write at= or end=, not both"),
+            (".segment v, in=ww\n.region w, at=5", "1:16: there is no overlay or region ww"),
+            (".segment v, after=ww\n.segment w, at=5", "1:19: there is no segment ww"),
+            (".region w\n", "1:1: nothing says where w goes; write .region w, at=address"),
+            (".region w, at=5\n.segment w\n nop", "2:1: w is a region on line 1; give the segment another name"),
+            (".region w, in=v", "1:12: a region cannot be in another region; write at=, after= or end="),
+            (".region w, at=5, bss", "1:18: write bss on the line of a segment: .segment NAME, bss"),
+            (".segment v, at=5\nv: nop", "2:1: v is already defined on line 1; a segment needs a name of its own"),
+            (".segment v, at=5, foo=3", "1:19: after the name of a .segment go at=, after=, end=, in=, bss, min="),
+            (".segment v at=5", "1:10: write .segment v, at=5"),
+            (".segment v, at=5, bss, bss", "1:24: bss is there twice"),
+            (".segment v, at=v.end", "1:1: the place of v depends on itself"),
+            (".segment v, after=v", "1:1: the place of v depends on itself"),
+            (".segment v, at=K\nK = w.end\n.segment w, end=v.start", "1:1: the place of v depends on itself, through"),
+            (".segment v, at=5, public=(p)\nq: nop", "1:27: p is not defined"),
+            ("p: nop\n.segment v, at=5, public=(p)", "2:27: p is not in the segment v but in anon_0200"),
+            (".segment v, at=$1FF\n .res 5\n * = $200\n nop",
+             "3:2: anon_0200, $0200 to $0200, overlaps the segment v, $01FF to $0203, by 1 byte"),
+            (".segment v, at=5\n .res 5\n.segment w, at=5\n nop",
+             "3:1: the segment w, $0005 to $0005, overlaps the segment v, $0005 to $0009, by 1 byte; to take turns there, each goes in an .overlay"),
+            (".segment v, at=5, bss\n .byte 5\n .word 1\nl: .byte \"\"", "2:2: the segment v is bss, so it holds no values; write .bss for room, or put them in another segment"),
+            (".segment v, at=5, bss\n lda #1\nl: rts\n .bss 1\n rts", "2:2: the segment v is bss, so no code can go in it; write the .segment for the code above", "5:2: "),
+            (".segment v, at=5, bss\n .res 5\n .res 5, 1\n .res 0", "2:2: the segment v is bss, and .res puts bytes in; write .bss with only a count"),
+            (".segment v, at=5, bss\n .bss 5, 1", "2:10: a .bss has no value; .res has one, and is loaded"),
+            (".region w, at=5\n.overlay o, in=w, holds=(A1, V, W1, B)\n.segment A1\n nop\n.segment V, bss\n .bss 1\n.segment W1, bss\n.segment B\n nop\n.asset \"o\", o",
+             "2:30: V is bss, and in an overlay that comes last; write holds=(A1, B, V, W1)"),
+            (".segment v, at=5\n .byte v.data\n .byte w.bss\n.region w, at=9", "2:8: the segment v has no data; only an overlay has .data and .bss",
+             "3:8: the region w has no bss; only an overlay has .data and .bss"),
+            # What has no place is not also at a wrong one.
+            (".region w, at=5, holds=(A1)\n.segment A1\n nop\n.segment B, in=w, bss\n .bss 944",
+             "4:16: the holds= of the region w on line 1 does not have B; put it in there"),
+            (".segment v\n .res 944\n.segment w, after=v\n .res 300", "1:1: nothing says where the segment v goes"),
+            (".segment v, after=ww\n .res 944", "1:19: there is no segment ww"),
+            (".overlay o, holds=O\n.segment O\n .res 944", "1:1: nothing says where the overlay o goes"),
+            (".segment v, end=$300\n nop\n .res -* % 256\n rts",
+             "3:7: this never settles: its size depends on its address, and its address on its size, because the segment v is"),
+            (".segment v, at=$FFFE\n .res 5", "2:2: this goes past $FFFF"),
+            (".region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n .res 5\n.segment v, at=$FFFC\n .byte o", "6:2: this goes past $FFFF"),
+            (".region w, at=$E000, size=$2000", "1:1: the region w is 256 bytes too big: it ends at $FFFF, and the registers begin at $FF00"),
+            (".segment v, at=$FE00, max=$FFFF, bss\n .bss $180", "1:27: the segment v is 128 bytes too big: it ends at $FF7F, and"),
+            (".segment v, at=$4000, max=$2000\n nop",
+             "1:27: the segment v: max= is an address, and $2000 is not after its start, $4000; for a number of bytes write size="),
+            (" nop\n.segment S1, at=$300, bss\nv: .bss 1\n.asset \"x\", S1", "4:13: S1 is bss, so it has no bytes"),
+            (".segment A, at=$300\n nop\n.asset \"x\", A", "1:1: A is a register and cannot be a name"),
+            (".segment CODE, at=$200\n nop\n.segment Code",
+             "3:1: nothing says where the segment Code goes; write .segment Code, at=$0200"),
+            ("* = $200\n nop\n.segment BSS, after=CODE, bss",
+             "3:21: there is no segment CODE; write .segment CODE, at=$0200 in place of the * = on line 1"),
+            (" nop\n.segment BSS, after=anon_0200", "2:21: there is no segment anon_0200; write .segment CODE, at=$0200 above the first line of code"),
+            (" nop\n* = $200\n nop", "2:1: the code on line 1 is at $0200 already; put this line above it"),
+            (".segment v, at=9\n nop\n.segment w, after=v\n nop\n.segment x1, after=v\n nop",
+             "5:1: the segment x1, $000A to $000A, overlaps the segment w, $000A to $000A, by 1 byte; both are after v, so write after=w here"),
+            (".segment v, at=$300\n .res 40\n.segment w, at=$304\n nop\n.segment x1, at=$308\n nop",
+             "3:1: the segment w, $0304", "5:1: the segment x1, $0308"),
+            (".region w, at=$400, size=4\n.overlay v, in=w, holds=V, end=$500\n.segment V\n nop\n.asset \"v\", V",
+             "2:32: the overlay v is not inside the region w, $0400 to $0403"),
+            (".segment v, at=5, space=xram", "1:19: what is in extended RAM goes between .xram and .end"), (".segment v, in=5", "1:16: in= takes the name of an overlay or a region"),
+            (".segment v, after=5", "1:19: after= takes the name of a segment"),
+            (".region v, at=5, holds=(5)", "1:24: holds is written holds=name or holds=(first, second)"),
+            (".segment v, at=5, public=(p q)", "1:26: public is written public=name or public=(first, second)"),
+            (".segment v, at=5\n lda v\n lda v+1\n lda v.stat", "2:6: v is a segment; write v.start for its address",
+             "3:6: v is a segment; write v.start for its address", "4:6: the segment v has no stat; it has start, end, size"),
+            (".segment v, at=5\np: nop\n.segment w, at=9\nq: nop\n .byte size(p, q), cycles(p, q).max",
+             "5:8: size() needs two places in one segment; this goes from the segment v to the segment w"),
+            ('.segment "v"', "1:10: write .segment NAME, at=address"),
+            (".in v, order=w\nw: nop\n.end\n.segment v, at=5", "1:14: order= is a whole number, which must be known here"),
+            (".window w, at=5\n.segment v, in=w", "1:1: there is no .window"),
+            (".segment v, at=5\n.byte store(v)", "2:7: there is no function store"),
+            (".segment v, at=5\n.byte foo(v)", "2:7: there is no function foo"),
+            (".segment v, at=5\n.byte foo(v)\ndef foo(a): return 1", "2:7: foo is only defined further down; a def comes before its first use"),
+            (".segment v, at=5\n.byte 2 | v * 2\n.byte v > 5\n.byte <v", "2:7: v is a segment; write v.start", "3:7: v is a segment", "4:7: v is a segment"),
+            (".byte *[1, 2]", "1:7: cannot read this expression at *; leave out the *: a list goes in as it is"),
+            (".struct b\n.align 2\n.end", "2:1: a .struct has only fields"),
+            (".vector irq=5", "1:1: there is no .vector"),
+        ):
+            with self.subTest(text):
+                found = errors(text)
+                self.assertEqual(len(found), len(wanted), found)
+                for f, w in zip(found, wanted):
+                    self.assertTrue(f.startswith(w), f"{f!r}\nis not {w!r}")
+
+    def test_cycles_in_a_region(self):
+        text = (" .byte cycles(b, e).max, cycles(a2.start, a2.end).max, size(b, e)\n.region w, at=$1000\n.asset \"x\", a1, a2\n"
+                ".overlay a1, in=w, holds=A1\n.overlay a2, in=w, holds=A2\n.segment A1\nb: nop\n nop\ne:\n.segment A2\n lda $1234\n")
+        self.assertEqual(self.pieces(text)[0x200], "040402")
+
+    def test_where_it_begins(self):
+        level = ".region w, at=$1000\n.overlay o, in=w, holds=O\n.asset \"x\", o\n.segment O\n"
+        for text, want in (
+            ("start: nop\n.xram\n .byte 1\n.end", None), (".region w, at=5, holds=C\n.segment C\n nop\nstart: nop", None),
+            (".region w, at=5, holds=C\n.segment C\n nop\nstart = w.start", None),
+            ("start = r1\nr1 = l1\n" + level + "l1: nop",
+             "1:9: error: the program begins in the overlay o, which is not loaded at the start; put start in a segment that is loaded"),
+            (level + "start: nop", "5:1: error: the program begins in the overlay o"),
+            (level + " nop\n * = $200\nstart = O.start", "7:9: error: the program begins in the overlay o"),
+            (level + " nop\n * = $200\nstart = w.start", "7:9: error: the program begins in the region w, which is not"),
+            (" rts\nstart:", "2:1: error: start has nothing after it; put it at the first instruction"),
+            (".segment CODE, at=$FFF\n rts\nstart:\n" + level + " nop", "3:1: error: start has nothing after it"),
+            (" rts\nstart:\n.segment V, at=$201, bss\n .bss 1", "2:1: error: start has nothing after it"),
+            (" rts\nstart = $5000", None),
+            (" nop\n.segment x1, at=5, bss\nstart: .bss 1",
+             "3:1: error: the program begins in the segment x1, which is bss; put start in a segment that is loaded"),
+            (".xram\nstart: .byte 1\n.end", "2:1: error: the program begins in the .xram at $0000, which is extended RAM; put start in"),
+            (level + "g: nop\n * = $FFFA\n .word 0, g, g", "7:2: error: the program begins in the overlay o, which is not loaded at "
+             "the start; put g in a segment that is loaded"),
+            (level + "g: nop\n * = $FFFC\n .byte <g, >g", "7:2: error: the program begins in the overlay o, which"),
+            # An interrupt can come after the program has loaded what it leads to.
+            ("g: nop\n" + level + "i: nop\n * = $FFFC\n .word g, i", None),
+        ):
+            with self.subTest(text):
+                if want:
+                    with self.assertRaises(rp6asm.BuildError) as raised:
+                        build(text).rom()
+                    self.assertIn(want, str(raised.exception))
+                else:
+                    build(text).rom()
+
+
+class Assets(unittest.TestCase):
+    SEGMENT = "\n.segment r1, at=$3000\nin1: .byte 7, 8\n * = $200\n nop\n"
+
+    def test_parts(self):
+        text = """
+.region w, end=$4000
+.overlay b1, in=w, holds=(B, V)
+.segment V, bss
+ .bss 3
+.segment B
+ .byte b1.size
+.overlay b2, in=w
+.segment C, in=b2
+ .byte b2.size
+.xram
+ * = $20
+ .byte b2
+.end
+.for n in range(2)
+.asset f"level{n}", n, word(later), [B, B]
+.end
+.asset "whole", word(B.start, ), b1, b2, "text", b"\\xFF", <later
+* = $0200
+start:
+later: nop
+"""
+        p = build(text)
+        self.assertEqual(p.assets(), {
+            "level0": b"\0\0\2\4\4", "level1": b"\1\0\2\4\4", "whole": b"\xFC\x3F\4\1text\xFF\0"})
+        rom = p.rom()
+        self.assertEqual(rom.assets, [*p.assets().items()])
+        # Neither overlay is loaded in the region.
+        self.assertEqual(rom.data, {0x200: 0xEA, 0x10020: 1, 0xFFFC: 0, 0xFFFD: 2})
+
+    def test_a_segment_in_an_asset_is_loaded_too(self):
+        p = build('start: nop\n.segment D, at=$300\n .byte 7\n.asset "d", D')
+        self.assertEqual((p.assets(), p.rom().data[0x300]), ({"d": b"\7"}, 7))
+
+    def test_a_loop_over_segments(self):
+        places = ".segment b1, at=$3000\n.segment b2, at=$4000\n * = $0200\n"
+        for loop in (
+            ".for r in [b1, b2]\n.in {r}\n .res 5\n.end\n .byte r.size\n.end",
+            "rs = [b1, b2]\ndef sizes(): return [r.size for r in rs]\n .byte sizes()\n.in b1\n .res 5\n.end\n.in b2\n .res 5\n.end",
+        ):
+            with self.subTest(loop):
+                self.assertEqual(dict(build(places + loop).pieces)[0x200], b"\5\5")
+        text = "rs = [b1, b2]\n.for r in rs\n .byte r.size\n.end\n.in b1\n .res 5\n.end\n.in b2\n .res 6\n.end\n" + places
+        self.assertEqual(dict(build(text).pieces)[0x200], b"\5\6")
+        self.assertEqual(errors(text.split("\n", 1)[1] + text.split("\n")[0]), [
+            "1:1: this goes through segments, regions or namespaces that are only defined further down; define them before this line"])
+
+    def test_a_segment_in_a_text(self):
+        text = ('.macro m r\n .byte f"ROM:{r}"\n.end\n.for r in [b1]\n.asset f"{r}", r\n.end\nstart: m b1\n'
+                ".segment b1, at=$3000\n nop")
+        p = build(text)
+        self.assertEqual((p.assets(), dict(p.pieces)[0x200]), ({"b1": b"\xEA"}, b"ROM:b1"))
+
+    def test_a_long_asset(self):
+        p = build('.asset "music", bytes(70000)\n nop')
+        self.assertEqual(len(p.assets()["music"]), 70000)
+
+    def test_vectors(self):
+        def vectors(text):
+            rom = build(text).rom().data
+            return bytes(rom.get(a, 0xEE) for a in range(0xFFFA, 0x10000)).hex()
+        text = "a1: nop\nstart: nop\nb1: nop\n"
+        self.assertEqual(vectors(text), "eeee0102eeee")
+        self.assertEqual(vectors(text + " * = $FFFA\n .word b1, a1, b1"), "020200020202")
+        with open(os.path.join(TOOLS, "rp6asm.inc")) as f:
+            text = f.read().replace(".once", "") + text
+        self.assertEqual(vectors(text + " * = IRQ_VECTOR\n .word b1"), "eeee01020202")
+        self.assertEqual(vectors(text + " * = NMI_VECTOR\n .word b1\n * = RESET_VECTOR\n .word a1"), "02020002eeee")
+
+    def test_in_the_symbols(self):
+        text = ".region w, at=$3000\n.segment v, in=w\n .res 5\n.struct P\nx: .res 2\ny: .res 1\n.end\n * = $200\np: .res P"
+        lines = {s.name: s[1:4] for s in build(text).symbols()}
+        self.assertEqual(lines, {
+            "w": ("address", 0x3000, 5), "w.start": ("address", 0x3000, None), "w.end": ("address", 0x3005, None),
+            "w.size": ("define", 5, None),
+            "v": ("address", 0x3000, 5), "v.start": ("address", 0x3000, None), "v.end": ("address", 0x3005, None),
+            "v.size": ("define", 5, None),
+            "P.x": ("define", 0, None), "P.y": ("define", 2, None), "P.size": ("define", 3, None),
+            "anon_0200": ("address", 0x200, 3), "p": ("address", 0x200, 3), "p.x": ("address", 0x200, 2), "p.y": ("address", 0x202, 1)})
+
+    def test_memory(self):
+        text = """
+.segment zp, at=$10, max=$20
+ .res 4
+.region w, end=$4000, min=$3000
+.overlay b1, in=w, holds=(B1, V1)
+.segment B1
+ .res 5
+.segment V1, bss
+ .bss 2
+.overlay b2, in=w, holds=B2
+.segment B2
+ .res 9
+.xram
+keys: .bss 32
+one: .align 4
+ .byte 1
+ .align 4
+ .byte 2
+.namespace n
+pic: .byte b2
+pic_end: .byte 1
+.end
+.end
+.region scr, at=$5001
+.region main, at=$5000, holds=(main_code, V)
+.segment main_code
+ nop
+.segment V, bss
+ .bss 7
+.asset "one", b1, main_code
+ * = $FFFE
+ .word 0
+ * = $0200
+ nop
+"""
+        self.assertEqual(build(text).memory(), """\
+RAM           bytes    left
+$0000-$000F      16          (free)
+$0010-$0013       4      12  zp
+$0014-$00FF     236          (free)
+$0100-$01FF     256          (the stack)
+$0200-$0200       1          anon_0200
+$0201-$3FF6   15862          (free)
+$3FF7-$3FFF       9    4087  w, a region
+$3FF7-$3FFD       7    4089    b1, an overlay, data 5 + bss 2, in the asset "one"
+$3FF7-$3FFB       5              B1
+$3FFC-$3FFD       2              V1, bss
+$3FF7-$3FFF       9    4087    b2, an overlay, data 9 + bss 0, in extended RAM
+$3FF7-$3FFF       9              B2
+$4000-$4FFF    4096          (free)
+$5000-$5007       8          main, a region
+$5000-$5000       1            main_code, also in the asset "one"
+$5001-$5007       7            V, bss
+$5001             0          scr, a region
+$5008-$FEFF   44792          (free)
+$FFFE-$FFFF       2          anon_FFFE
+
+XRAM          bytes
+$0000-$001F      32          keys, bss
+$0020-$0020       1          one
+$0021-$0023       3          (free)
+$0024-$0024       1          (no label)
+$0025-$002D       9          pic
+$002E-$002E       1          pic_end
+$002F-$FFFF   65489          (free)
+
+Assets        bytes
+                  6          one
+""")
+        # What is left of a region with size= is what each overlay can grow, and without a limit nothing says it.
+        text = (".region w, at=$4000{}\n.overlay b1, in=w, holds=B1\n.segment B1\n .res 32\n.overlay b2, in=w, holds=B2\n.segment B2\n .res 16\n"
+                ".asset \"a\", b1, b2")
+        for limit, left in ((", size=$100", ["224", "224", "240"]), (", max=$4100", ["224", "224", "240"]), ("", ["", "", ""])):
+            rows = [row for row in build(text.format(limit)).memory().splitlines() if ", a" in row]
+            self.assertEqual([row[19:27].strip() for row in rows], left)
+
+    def test_several_programs(self):
+        first = build(".asset \"help\", 1\nstart: nop")
+        second = build(" * = $5000\n rts\nstart: rts\n.asset \"b\", 2")
+        rom = first.rom(second)
+        self.assertEqual(rom.data, {0x200: 0xEA, 0x5000: 0x60, 0x5001: 0x60, 0xFFFC: 0, 0xFFFD: 2})
+        self.assertEqual(rom.assets, [("help", b"\1"), ("b", b"\2")])
+        for text, want in (
+            (" nop", "t.asm:1:2: error: anon_0200 and another program in the ROM are both loaded at $0200"),
+            (".segment b, at=$1FF\n nop\n rts\n * = $5002\nstart: nop",
+             "t.asm:3:2: error: the segment b and another program in the ROM are both loaded at $0200"),
+            ('.asset "HELP", 1', 't.asm:1:8: error: another program in the ROM has an asset "HELP" too'),
+            (" * = $FFFC\n .word 5", "t.asm:2:2: error: anon_FFFC and another program in the ROM are both loaded at $FFFC"),
+        ):
+            with self.subTest(text):
+                other = build(text)
+                for _ in range(2):  # the mistake does not stay in the program
+                    with self.assertRaises(rp6asm.BuildError) as raised:
+                        first.rom(other)
+                    self.assertEqual(str(raised.exception), want)
+                other.assets()
+        with self.assertRaisesRegex(TypeError, "take each other Program by itself"):
+            first.rom([second])
+
+    def test_messages(self):
+        for text, want in (
+            ('.asset "a"', '1:1: an .asset is written .asset "name", file("picture.bin")'),
+            (".asset r1, 1" + self.SEGMENT, "1:8: an asset begins with its name, a text"),
+            ('.asset "ROM:help", 1', '1:8: leave out ROM: here; the program opens the asset "help" as "ROM:help"'),
+            ('.asset " a", 1', "1:8: the name of an asset is 1 to 255 ASCII characters"),
+            ('.asset "lev{n}", 1', "1:8: to have { } filled in here, write an f before the text"),
+            ('.asset "h", 1\n.asset "H", 2', '2:8: there is an asset "H" already, on line 1'),
+            ('.asset "a", b', "1:13: b is not defined"),
+            ('.asset "a", file("no.bin")', "1:13: cannot read no.bin: "),
+            ('.asset "a", file(5)', "1:13: file() takes the name of a file"),
+            ('.asset "a", word(70000)', "1:13: 70000 ($11170) does not fit in two bytes"),
+            ('.asset "a", word(r1)' + self.SEGMENT, "1:13: r1 is a segment; write r1.start for its address"),
+            ('.asset "a", go\n.xram\ngo: .byte 1\n.end', "1:13: go is an address; an asset takes a segment, an overlay, file() or bytes, and word(go) is its address"),
+            ('.macro m n\n.asset "a", n\n.end\n.xram\ngo: .byte 1\n.end\nk = go + 1\n m k', "8:4: k is an address"),
+            ('.asset "a", w\n.region w, at=5', "1:13: w is a region; write w.start for its address, or the name of a segment or an overlay for its bytes"),
+            (".word r1" + self.SEGMENT.replace(" * = $200\n nop\n", ""), "1:7: r1 is a segment; write r1.start"),
+        ):
+            with self.subTest(text):
+                found = errors(text)
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0].startswith(want), f"{found[0]!r}\nis not {want!r}")
+
+
+class Structs(unittest.TestCase):
+    TEXT = """
+.struct Point
+x: .res 1
+y: .res 1
+.end
+.struct Enemy
+pos: .res Point
+name: .res 8
+.union
+.struct
+hp: .res 2
+ .res 1
+mp: .res 1
+.end
+raw: .res 8
+.end
+.struct inner
+a: .res 3
+b: .res 2
+.end
+.end
+"""
+
+    def test_fields(self):
+        text = self.TEXT + (
+            " .byte Point.y, Point.size, Enemy.pos.y, Enemy.name, Enemy.hp, Enemy.mp, Enemy.raw, Enemy.inner.b, Enemy.size\n"
+            "def f(e): asm(' .word e.mp')\n f boss\n lda boss.pos.x,x\n ldy #Enemy.name.size\n .byte boss.size\n"
+            "def g(): return Enemy.name + Enemy.inner.b\n .byte g()\nboss:\nother: .res Enemy")
+        data = code(text)
+        self.assertEqual(data[:9].hex(), "0102" "01020a0d0a1517")
+        self.assertEqual(data[9:18].hex(), "1f02" "bd1202" "a008" "1717")
+        self.assertEqual(len(data), 18 + 23)
+
+    def test_several(self):
+        text = ".struct Ball\nx: .res 1\ny: .res 2\n.end\n.struct Game\ntwo: .res 2 * Ball\nk: .res 1\n.end\nN = 4\n"
+        self.assertEqual(code(text + " .byte Ball * N == 12, Game.k, b1.y - b1, b1.size, b2 - b1\nb1: .res Ball * N\nb2:")[1:5], b"\6\1\x0C\x0C")
+
+    def test_names_that_python_has(self):
+        text = ".struct Q\npad: .res 1\nreal: .res 1\nto_bytes: .res 2\n.end\n.struct R\nz: .res 2\nq: .res Q\n.end\n"
+        self.assertEqual(code(text + "def f(e): return e.q.real, e.q.to_bytes\n .byte f(R), R.q.real"), b"\3\4\3")
+
+    def test_a_struct_in_the_symbols(self):
+        names = {s.name: (s.kind, s.value) for s in build(self.TEXT + "v: .res Point").symbols()}
+        self.assertEqual((names["Point.y"], names["v.y"], names["Enemy.inner.b"]), (("define", 1), ("address", 0x201), ("define", 21)))
+
+    def test_messages(self):
+        for text, *wanted in (
+            (".struct P\nq: .byte 1\n * = 5\n.end", "2:4: a .struct has only fields, written name: .res 2", "3:2: a .struct has only fields, written name: .res 2"),
+            (".struct P\nq: .res 1\nq: .res 1\n.end", "3:1: q is in this .struct already"),
+            (".struct P\nsize: .res 1\n.end", "2:1: size is the size of the .struct"),
+            (".struct P\n.region w, at=5\n.segment v, at=5\n.asset 'a', 1\n.in v\n.end\n.end", *(f"{n}:1: a .struct has only" for n in (2, 3, 4, 5))),
+            (".struct P\nq: .res 1\n.end\n .res P+3", "4:7: a .struct is no number; write .size after its name"),
+            (".struct P\nq: .res 1\n.end\n .res P, 3\n .byte P*3", "4:10: for 3 of them write .res P * 3",
+             "5:8: (P * 3) is a .struct"),
+            (".struct P\nq: .res L\n.end\nL = l1\nl1:", "2:9: the size of a field must be known here"),
+            (".struct\n.end", "1:8: a .struct is written .struct Name"),
+            (".struct P\nq: .res 1\n.end\nv: .res P\n lda v.w\n lda P\n lda P.w\nw: lda w.q",
+             "5:6: P has no w", "6:6: P is a .struct; write P.size", "7:6: P has no w", "8:8: w has no q"),
+            (" .res P\n.struct P\n.end", "1:7: define the .struct, and the number of them, before this line"),
+        ):
+            with self.subTest(text):
+                found = errors(text)
+                self.assertEqual(len(found), len(wanted), found)
+                for f, w in zip(found, wanted):
+                    self.assertTrue(f.startswith(w), f"{f!r}\nis not {w!r}")
+
+
+class PythonLines(unittest.TestCase):
+    COPY = '''
+def copy(src, dst, count):
+    """Copy count bytes, unrolled if that is worth it."""
+    if count <= 4:
+        for i in range(count):
+            asm("""
+        lda     src+i
+        sta     dst+i
+            """)
+    else:
+        asm("""
+        ldx     #count          ; 256 at most
+@next:  lda     src-1,x
+        sta     dst-1,x
+        dex
+        bne     @next
+        """)
+
+        copy    $20, dest, 2
+        copy    $20, dest, count=5
+dest = $30
+'''
+
+    def test_a_def_as_an_opcode(self):
+        self.assertEqual(code(self.COPY), bytes.fromhex("A520 8530 A521 8531 A205 B51F 952F CA D0F9"))
+
+    def test_a_def_as_a_value(self):
+        self.assertEqual(code("from math import sin, pi\ndef wave(n):\n    return [round(9 + 9 * sin(2 * pi * i / n)) for i in range(n)]\n"
+                              " .byte wave(4), max(wave(4))"), bytes([9, 18, 9, 0, 18]))
+        self.assertEqual(code("def twice(v):\n    return v * 2\nt: .word twice(u), [twice(z) for z in (t, 1)]\nu:"),
+                         bytes.fromhex("0C04 0004 0200"))
+
+    def test_names_come_from_the_functions_around(self):
+        text = "def outer(n):\n    k = n + 1\n    def inner(m):\n        asm(' .byte n, k, m, g, p')\n    inner(7)\ng = 9\n outer 3\np = 1"
+        self.assertEqual(code(text), bytes([3, 4, 7, 9, 1]))
+        self.assertEqual(code(".for i in range(2)\ndef f(): asm(' .byte i')\n f\n.end"), b"\0\1")
+
+    def test_values_are_those_of_the_moment(self):
+        text = "q = []\nq.append(1)\n .byte len(q), q, e - s + len(q)\nq.append(2)\ns: .byte q, [e - s, *q]\ne:"
+        self.assertEqual(code(text), bytes([1, 1, 6, 1, 2, 5, 1, 2]))
+
+    def test_python_sees_the_program(self):
+        self.assertEqual(code("k = 2\nif k == 2:\n    asm(' .byte k')\nfor i in range(e - s): asm(' .byte i')\ns: .word s\ne:"),
+                         bytes.fromhex("02 0001 0302"))
+        self.assertEqual(code("n = 0\ndef f():\n    return sound.play + 1, print\n .word f()[0]\nprint(end='')" + SOUND)[:2], b"\3\2")
+
+    def test_a_table_collected_on_the_way(self):
+        self.assertEqual(code(
+            "rows = []\ndef row(name, vec, tok=None):\n    rows.append((name, vec))\n"
+            "    if tok is not None:\n        asm('{tok} = $7F + len(rows)')\n"
+            ' row "A", END, T_A\n row "B", FOR-1\n row "C", 3, T_C\n'
+            " .word [vec for name, vec in rows]\n .byte [name for name, vec in rows], T_A, T_C\nEND: nop\nFOR: nop"),
+            bytes.fromhex("0B02 0B02 0300 414243 80 82 EAEA"))
+
+    def test_a_second_run_starts_afresh(self):
+        text = "q = []\n q.append(1)\n.if e > s\n .byte len(q)\n.end\ns: nop\ne:"
+        self.assertEqual(code(text), b"\1\xEA")
+
+    def test_where_python_ends(self):
+        self.assertEqual(code('def f(n):\n        return n\n\n        lda #f(1)'), b"\xA9\1")
+        self.assertEqual(code('if 1: T = """a\nlda ("""\nimport math\n        ldx #len(T)'), b"\xA2\7")
+        self.assertEqual(code("def f():\n    return 1\n  FOR: .byte f()"), b"\1")
+        self.assertEqual(code('def f():\n    asm(" nop")\n        f()\n        rts'), b"\xEA\x60")
+        self.assertEqual(code("def f():\n  # a comment\n\n  return [1,\n 2]\n        .byte f()"), b"\1\2")
+        self.assertEqual(code("class C:\n    k = e - s\nif C.k: asm(' .byte C.k')\ns: nop\ne:"), b"\1\xEA")
+
+    def test_a_loop_that_waits_for_a_later_value(self):
+        text = "if 1:\n    i = 0\n    while i < n: i += 1\n .word i\nn = "
+        self.assertEqual([runs(text + n) for n in ("0", "1", "700")], [(1, b"\0\0"), (2, b"\1\0"), (2, b"\xBC\2")])
+
+    def test_most_sources_run_twice(self):
+        half = "def bits(v):\n    n = 0\n    while v > 0:\n        v //= 2\n        n += 1\n    return n\n"
+        self.assertEqual(runs(half + " lda #bits(e - s)\ns: .res 40000\ne:"), (2, b"\xA9\x10" + bytes(40000)))
+        down = "def f(v):\n    n = 0\n    while not v <= 0:\n        v -= 1\n        n += 1\n    return n\n"
+        self.assertEqual(runs(down + " .word f(e - s)\ns: .res 5000\ne:")[1][:2], b"\x88\x13")
+        # A name that is private to each turn or use, @names, :, * and cycles().
+        self.assertEqual(runs(".for i in range(3)\nt:\n.if u - t > 4\n nop\n.end\n .res i + 3\nu:\n.end")[0], 2)
+        self.assertEqual(runs(".macro m n\n.if @u - * > n\n nop\n.end\n .res 4\n@u:\n.end\n m 3\n m 9"), (2, b"\xEA" + bytes(8)))
+        self.assertEqual(runs("l:\n.if :+ - @u > 1\n nop\n.end\n@u: .word 0\n:"), (2, b"\xEA\0\0"))
+        self.assertEqual(runs(".if cycles(s, e).max > 3\n nop\n.end\ns: inc $12\ne:"), (2, b"\xEA\xE6\x12"))
+        self.assertEqual(runs(".if s.e - s.b > 1\n nop\n.end\n.namespace s\nb: .word k\ne:\nk = 1\n.end"), (2, b"\xEA\1\0"))
+        # Turns that the first run did not have are taken to be like the last one.
+        self.assertEqual(runs(".for i in range(e - s)\nt: .byte i\n.if u - t > 1\n nop\n.end\nu:\n.end\ns: .res 3\ne:"),
+                         (2, bytes([0, 1, 2, 0, 0, 0])))
+
+    def test_conditions_that_wait_for_each_other(self):
+        def chain(n, last):
+            return "".join(f"a{i}:\n.if size(a{i + 1}, b{i + 1}) > 1\n jsr a{i + 1}\n.end\n rts\nb{i}:\n" for i in range(n)) + (
+                f"a{n}:{last}\nb{n}:")
+        self.assertEqual(runs(chain(30, " rts"))[0], 1)
+        times, data = runs(chain(30, " .word 0"))
+        self.assertEqual((times, len(data)), (2, 30 * 4 + 2))
+        near = ".macro jz t\n.if t < * + 130\n beq t\n.else\n bne n\n jmp t\nn:\n.end\n.end\n"
+        times, data = runs(near + "".join(f" jz l{i + 8}\n .res 11\nl{i}: nop\n" for i in range(38)) + "".join(
+            f"l{i}: nop\n" for i in range(38, 46)))
+        self.assertEqual((times, len(data)), (2, 38 * 14 + 8))
+
+    def test_clauses_that_did_not_run_yet(self):
+        # What a clause will put in is told from its lines.
+        before = ".macro three\n .res N\n.end\nN = 3\n"
+        for body in (" .res 3", " .byte 1, 2, 3", " .byte 1\n .word 2", " three", ".if N > 2\n .res N\n.else\n nop\n.end",
+                     ".for i in range(3)\n nop\n.end", " jeq a0\n nop"):
+            text = before + "".join(f"a{i}:\n.if size(a{i + 1}, b{i + 1}) > 2\n{body}\n.end\nb{i}:\n" for i in range(12))
+            times, data = runs(text + "a12: .res 3\nb12:")
+            self.assertEqual((times, len(data)), (2, 13 * 3), body)
+        turns = "".join(f"a{i}:\n.for i in range(size(a{i + 1}, b{i + 1}))\n nop\n.end\nb{i}:\n" for i in range(12))
+        self.assertEqual(runs(turns + "a12: .res 3\nb12:"), (2, b"\xEA" * 36 + bytes(3)))
+
+    def test_alignment_with_conditions(self):
+        rest = "".join(f" .res {i % 7 + 1}\n align *, 4\n .word e\n" for i in range(20)) + "e: rts"
+        best = runs(".macro align at, n\n .res -* % n, $EA\n.end\n" + rest)
+        self.assertEqual(best[0], 1)
+        for body in (".if * % n\n .res n - * % n, $EA\n.end", ".for i in range(-* % n)\n nop\n.end"):
+            self.assertEqual(runs(f".macro align at, n\n{body}\n.end\n" + rest), (2, best[1]))
+        # From Python it takes some runs to see what each answer puts in.
+        times, data = runs("def align(v, n):\n    for i in range(-v % n): asm(' nop')\n" + rest)
+        self.assertEqual(data, best[1])
+        self.assertLessEqual(times, 4)
+
+    def test_a_branch_from_python(self):
+        text = ("def jz(t, p):\n    if -126 <= t - p <= 129: asm(' beq t')\n"
+                "    else: asm('''\n bne n\n jmp t\nn:\n    ''')\n")
+        for count in (8, 40):
+            uses = "".join(f"l{i}:\n jz l{min(count, i + 5)}, *\n .res 23\n" for i in range(count))
+            self.assertLessEqual(runs(text + uses + f"l{count}: rts")[0], 3)
+
+    def test_a_wrong_guess_twice_is_no_contradiction(self):
+        self.assertEqual(code(".if e & 1\n .res 3, $EA\n.else\n nop\n nop\n nop\n.end\n.if * & 1\n nop\n.end\ne: rts"),
+                         b"\xEA" * 4 + b"\x60")
+        self.assertIn("contradicts itself", errors("s:\n.if e - s < 3\n .res 5\n.end\ne:")[0])
+
+    def test_guesses_leave_no_trace_in_the_listing(self):
+        listing = build(".if e - s > 0\n nop\n.end\ns: nop\ne:").listing("t.asm").splitlines()
+        self.assertEqual([listing[0].strip(), listing[2].strip()], [".if e - s > 0", ".end"])
+
+    def test_the_source_runs_five_times_at_most(self):
+        def chain(n):  # nobody can tell what a Python if would have put in
+            return "".join(f"a{i}:\nif b{i + 1} - a{i + 1} > 0: asm(' nop') ; more\nb{i}:\n" for i in range(n)) + f"a{n}: nop\nb{n}:"
+        self.assertEqual(runs(chain(4)), (5, b"\xEA" * 5))
+        self.assertIn("this condition still changes after the source ran 5 times; define what it depends on further up: if b1 - a1 > 0",
+                      errors(chain(5))[0])
+
+    def test_loops_without_end(self):
+        with unittest.mock.patch.object(rp6asm, "MAX_QUESTIONS", 500):
+            self.assertIn("Python asked for 500 values here", errors("if 1:\n    while e > s: pass\ns: nop\ne:")[0])
+            self.assertIn("contradicts itself", errors("s:\nif 1:\n    while e - s < 10: asm(' nop')\ne:")[0])
+
+    def test_no_guess_is_left_in_the_rom(self):
+        # With few runs or many, each .if agrees with the addresses in the end.
+        r = random.Random(1)
+        built = 0
+        for _ in range(60):
+            n = r.randint(3, 8)
+            text = conditions = ""
+            for i in range(n):
+                a, b = r.randrange(n), r.randrange(n)
+                op, k = r.choice("<>"), r.randint(1, 9)
+                question = r.choice([f"size(b{a}, e{a}) {op} {k}", f"b{a} - * {op} {k}", f"cycles(b{a}, e{a}).max {op} {k}"])
+                text += f"b{i}:\nq{i}:\n.if {question}\n .res {r.randint(1, 9)}\nt{i} = 1\n.else\n lda b{b}\nt{i} = 0\n.end\ne{i}:\n"
+                conditions += f".assert ({question.replace('*', f'q{i}')}) == (t{i} == 1)\n"
+            found = errors(text + conditions)
+            built += not found
+            self.assertFalse([e for e in found if "this is not true" in e], text)
+        self.assertGreater(built, 20)
+
+    def test_numbers_that_are_not_known_yet(self):
+        text = "def f(v): return int(v / 2), round(v / 2), divmod(v, 2), divmod(7, v)\n .byte f(e - s)\ns: .res 3\ne:"
+        self.assertEqual(code(text)[:6], bytes([1, 2, 1, 1, 2, 1]))
+
+    def test_decorators_and_unsafe(self):
+        text = "def same(f): return f\n@same\ndef g(): asm(f' lda #{unsafe(s.q)}')\n g\n.namespace s, public=(p)\np = 1\nq = 2\n.end"
+        self.assertEqual(code(text), b"\xA9\2")
+
+    def test_labels_in_a_def_are_private(self):
+        self.assertEqual(code('def d():\n    asm("""\nl: dex\n bne l\n    """)\nl: d\n d\n bra l'), bytes.fromhex("CAD0FD CAD0FD 80F8"))
+
+
+class Namespaces(unittest.TestCase):
+    def test_reopened(self):
+        text = ".namespace s, public=(p, q)\nk = 1\np: jsr r\n.end\n nop\n.namespace s\nq: jsr p\nr: lda #k\n jsr s.r\n.end\n jsr s.q"
+        self.assertEqual(code(text), bytes.fromhex("200702 EA 200002 A901 200702 200402"))
+        self.assertEqual(errors(text + "\n jsr s.r"), ["12:6: r is private to s; to use it all the same, write unsafe(s.r)"])
+        text = ".namespace s\n.namespace t\np: nop\n.end\n.end\n.namespace s\n.namespace t\n jsr p\n.end\n.end\n jsr s.t.p"
+        self.assertEqual(code(text), bytes.fromhex("EA 200002 200002"))
+        text = ".namespace s\nk = [1]\ndef f(): return k[0]\n.end\n.namespace s\n .byte f(), k[0]\n@l: bne @l\n.end\n@l: bne @l"
+        self.assertEqual(code(text), bytes.fromhex("0101 D0FE D0FE"))
+
+    def test_public_is_written_once(self):
+        first = ".namespace s\np: nop\n.end\n.namespace s, public=(p)\nq: nop\n.end\n"
+        self.assertEqual(code(first + ".namespace s, public=(p)\n.end"), b"\xEA\xEA")
+        self.assertEqual(errors(first + ".namespace s, public=(q)\n.end\n lda s.q"), [
+            "7:12: s has another public= on line 4; write it only once",
+            "9:6: q is private to s; to use it all the same, write unsafe(s.q)"])
+
+    def test_messages(self):
+        for text, *want in (
+            (".namespace s\np: nop\n.end\n.namespace s\np: nop\n.end", "5:1: p is already defined on line 2"),
+            ("s: nop\n.namespace s\n.end", "2:1: s is already defined on line 1"),
+            (".namespace s, public=(p+3)\np: nop\n.end", "1:22: public is written public=name or public=(first, second)"),
+            (".proc p\nq: nop\n.end\n jsr p", "1:1: there is no .proc", "3:1: this .end has no block to end"),
+            (".scope s\np: nop\n.end\n nop", "1:1: there is no .scope", "3:1: this .end has no block to end"),
+            (".namespace\n.end", "1:11: a .namespace is written .namespace name, or .namespace name, public=(first, second)"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(errors(text), want)
+
+
+class Weak(unittest.TestCase):
+    F = "\n.weak\nf: inx\n rts\n.end"
+
+    def test_only_what_is_used(self):
+        library = "\n.weak\nhex: jsr put\n rts\n.end\n.weak\nput: sta $FFE1\n rts\n.end\n.weak\nclear: jmp clear\n.end"
+        self.assertEqual(code("start: jsr hex" + library), bytes.fromhex("200302 200702 60 8DE1FF 60"))
+        self.assertEqual(code("start: jsr put" + library), bytes.fromhex("200302 8DE1FF 60"))
+        self.assertEqual(code("start: rts" + library), b"\x60")
+        self.assertEqual(code(library + "\nstart: jsr hex\nput = $F000"), bytes.fromhex("2000F0 60 200002"))
+        self.assertEqual(code("start: jsr hex" + library, put=0xF000), bytes.fromhex("200302 2000F0 60"))
+        self.assertEqual(code("start: rts\n.weak\np: jsr q\n.end\n.weak\nq: jsr p\n.end"), b"\x60")
+
+    def test_what_is_a_use(self):
+        for text, used in (
+            ("jmp f+1", 1), (".byte <f", 1), (".word [f, 1]", 1), (".if f > 0\n.end", 1), (".if 0\n jsr f\n.end", 0),
+            ("k = f", 1), (".assert f > 0", 1), ("if 1: asm(' jsr f')", 1), ("def g(): asm(' jsr f')", 0),
+            ("def g(): asm(' jsr f')\n g", 1), ("def g(n): return n\n .word g(f)", 1), ("if f: pass", 1),
+            (".macro m p\n jsr p\n.end\n m f", 1), (".macro m p\n nop\n.end\n m f", 0), (".macro m p\n jsr {p}\n.end\n m f", 1),
+            ('.for n in ["f"]\n jsr {n}\n.end', 1), ("* = $FFFE\n .word f\n* = $300", 1), ('.asset "x", word(f)', 1),
+            ("lda #cycles(f, f + 1).max", 1),
+        ):
+            with self.subTest(text):
+                program = build("start: nop\n" + text + self.F)
+                self.assertEqual("f" in [line.name for line in program.symbols()], used)
+                self.assertEqual(any(b"\xE8\x60" in data for _, data in program.pieces), used)
+
+    def test_constants(self):
+        text = ".weak\nN = 1\nM = N + 1\n.end\n lda #N\n ldx #M"
+        self.assertEqual(code(text), bytes.fromhex("A901 A202"))
+        self.assertEqual(code(text, N=4), bytes.fromhex("A904 A205"))
+        self.assertEqual(code("N = 4\n" + text), bytes.fromhex("A904 A205"))
+        self.assertEqual(runs(text + "\nN = 4"), (1, bytes.fromhex("A904 A205")))
+        self.assertEqual(runs(text + "\n.if 1\nN = 4\n.end"), (2, bytes.fromhex("A904 A205")))
+        self.assertEqual(code(" jsr f\n lda #K\n.weak\nf: nop\nK = 5\n.end\nf: rts"), bytes.fromhex("200502 A905 60"))
+        self.assertEqual(code(" jsr f\n lda #N\nf: rts\n.weak\nN = K + 1\nK = 2\nf: nop\n.end"), bytes.fromhex("200502 A903 60"))
+        self.assertEqual(code("N = 3\n lda #N\n.weak\nN = nowhere\n.end"), b"\xA9\3")
+        self.assertEqual(code(".weak\nN = 4\n.end\n.struct B\nb: .res N\n.end\n lda #B.size"), b"\xA9\4")
+
+    def test_a_size_decides_what_is_used(self):
+        text = " .if e - s > 3\n jsr f\n .else\n jsr g\n .end\ns: .res {}\ne:" + self.F + "\n.weak\ng: iny\n rts\n.end"
+        self.assertEqual(code(text.format(2)), bytes.fromhex("200502 0000 C860"))
+        self.assertEqual(code(text.format(4)), bytes.fromhex("200702 00000000 E860"))
+        self.assertEqual(runs("start: jsr f" + self.F + "\n.weak\ng: jsr f\n.end")[0], 1)
+
+    def test_a_condition_decides_what_it_defines(self):
+        """The first guess leaves the name out, and then nothing uses the block."""
+        for body, end, want in (
+            (".if Q\nf: rts\n.end", "Q = 1", "200402 60 60"), ('.for i in range(Q)\n{"fg"[i]}: rts\n.end', "Q = 2", "200402 60 60 60"),
+            (".if e - start > 2\nf: rts\n.end", "e: nop", "200402 60 60 EA"), (".if Q\nf: rts\n.end", ".weak\nQ = 1\n.end", "200402 60 60"),
+            ("M = Q + 1\n.if M > 1\nf: rts\n.end", "Q = 1", "200402 60 60"),
+            ("t: .res 3\nu: .byte 1\n.if u - t > 2\nf: rts\n.end", "", "200802 60 000000 01 60"),
+        ):
+            with self.subTest(body):
+                self.assertEqual(runs(f"start: jsr f\n rts\n.weak\n{body}\n.end\n{end}"), (2, bytes.fromhex(want)))
+        text = "f: iny\nstart: jsr n.g\n.namespace n\ng: jsr f\n.weak\n.if Q\nf: rts\n.end\n.end\n.end\nQ = 1"
+        self.assertEqual(code(text), bytes.fromhex("C8 200402 200702 60"))
+        # What makes no name, or no difference, is not worth a run, and its mistakes are nobody's.
+        self.assertEqual(runs("start: rts\n.weak\nf: rts\n.if Q\n nop\n.end\n.end\nQ = 1"), (1, b"\x60"))
+        self.assertEqual(runs("start: rts\n.weak\n.if nothing\nf: rts\n.end\n.end"), (1, b"\x60"))
+        self.assertEqual(errors("start: jsr no\n.weak\n.if Q\nf: jsr nothing\n .byte 999\n.end\n.end\nQ = 1"), ["1:12: no is not defined"])
+
+    def test_in_other_blocks(self):
+        inner = ".weak\nf: jsr g\n.weak\ng: rts\n.end\n.end"
+        self.assertEqual(code(" jsr f\n" + inner), bytes.fromhex("200302 200602 60"))
+        self.assertEqual(code(" jsr g\n" + inner), bytes.fromhex("200302 60"))
+        text = ".macro r n\n.weak\n{n}_f: .byte {n}\n.end\n.end\na1 = 1\na2 = 2\n r a1\n r a2\n jsr a2_f"
+        self.assertEqual(code(text), bytes.fromhex("02 200002"))
+        text = ".macro m\n jsr f\n.weak\nf: rts\n.end\n.end\n m\n m"  # one for each use
+        self.assertEqual(code(text), bytes.fromhex("200302 60 200702 60"))
+        text = ".namespace s, public=(p)\np: jsr f\n.weak\nf: nop\n.end\n.end\n jsr s.p"
+        self.assertEqual(code(text), bytes.fromhex("200302 EA 200002"))
+        self.assertEqual(code(text + "\n.namespace s\nf: rts\n.end"), bytes.fromhex("200602 200002 60"))
+        # The outer one says where the inner one goes.
+        text = " lda #<g\n.weak\n{}f: .byte 5\n{}.weak\n{}g: .byte 1\n{}.end\n.end"
+        self.assertEqual(build(text.format(" * = $3000\n", "", "", "")).pieces, [(0x200, b"\xA9\0"), (0x3000, b"\1")])
+        self.assertEqual(build(text.format(".xram\n * = $30\n", ".end\n", ".xram\n", ".end\n")).pieces, [(0x200, b"\xA9\x30"), (0x10030, b"\1")])
+        self.assertEqual(code(".weak\n.namespace s\np: nop\n.end\n.end\n rts"), b"\x60")
+        self.assertEqual(code("@l: nop\n.weak\nf: nop\n@l: bne @l\n: bne :-\n.end\n bne @l\n jsr f"),
+                         bytes.fromhex("EA EA D0FE D0FE D0F8 200102"))
+
+    def test_macros_and_functions(self):
+        weak = ".weak\n.macro m\n nop\n.end\ndef g(): return 1\n.end\n"
+        self.assertEqual(code(weak + " m\n .byte g()"), b"\xEA\1")
+        self.assertEqual(code(".macro m\n inx\n.end\ndef g(): return 2\n" + weak + " m\n .byte g()"), b"\xE8\2")
+
+    def test_segments(self):
+        text = ".segment CODE, at=$200\n {}\n.weak\n.segment D, after=CODE\nd: rts\n.segment B, after=D, bss\nb: .bss 2\n.asset \"x\", 5\n.end\n iny"
+        program = build(text.format("nop"))
+        self.assertEqual((program.pieces, program.assets()), ([(0x200, b"\xEA\xC8")], {}))
+        self.assertNotIn(" D", program.memory())
+        for use in ("jsr d", "lda D.start"):
+            program = build(text.format(use))
+            self.assertEqual((program.bytes("D"), program.assets()), (b"\x60", {"x": b"\5"}))
+        self.assertEqual(build(text.format("nop") + "\n.segment D\n inx").bytes("D"), b"\x60\xE8")
+        self.assertNotIn("D", [line.name for line in build(text.format("nop")).symbols()])
+        text = " nop\n.weak\n.segment V, at=$80\nv: .byte 1\n.end\n.weak\n.segment W, {}\nw: .byte 2\n.end\n.byte w - w"
+        self.assertEqual(build(text.format("after=V")).pieces[-1][0], 0x81)
+        self.assertEqual(len(build(text.format("after=V").replace("w - w", "0")).pieces), 1)
+        text = " jsr f1\n" + "".join(
+            f".weak\n.region r, at=$1000\n.overlay o{i}, in=r\n.segment S{i}, in=o{i}\nf{i}: rts\n.asset \"a{i}\", o{i}\n.end\n" for i in (1, 2))
+        program = build(text)
+        self.assertEqual((program.pieces, program.assets()), ([(0x200, b"\x20\0\x10")], {"a1": b"\x60"}))
+        # Only the lines that are in the program have to agree.
+        weak = ".weak\n.segment V, at=$80, bss\nv: .bss 1\n.end\n"
+        self.assertEqual(code(weak + ".segment V, at=$90, bss\nw: .bss 1\n* = $200\n lda w"), b"\xA5\x90")
+        self.assertEqual(code(weak + weak.replace("$80", "$90").replace("v:", "w:") + "* = $200\n lda w"), b"\xA5\x90")
+        self.assertEqual(errors(weak + ".segment V, at=$90, bss\n* = $200\n lda v"), [
+            "5:1: V has other arguments on line 2; to go on in it write .segment V"])
+        text = ".weak\n.segment V, after=W, bss\n.end\n.weak\n.segment W, at=$300\n .byte 9\n.end\n.segment V, at=$90, bss\n* = $200\n nop"
+        self.assertEqual(code(text), b"\xEA")
+        # Its public names need not all be used, and can be replaced.
+        text = " jsr f\n{}.segment L, at=$300, public=(f, g)\n.weak\nf: rts\n.end\n.weak\ng: rts\n.end"
+        self.assertEqual(build(text.format("")).pieces, [(0x200, b"\x20\0\3"), (0x300, b"\x60")])
+        self.assertEqual(code(text.format("f: nop\n")), b"\x20\3\2\xEA")
+        # Two blocks can both say where a segment goes, and each is in for its own use.
+        text = " jsr f2\n" + "".join(f".weak\n.segment V, at=$80, bss\nv{i}: .bss 1\n* = $30{i}\nf{i}: stz v{i}\n.end\n" for i in (1, 2))
+        self.assertEqual(build(text).pieces, [(0x200, bytes.fromhex("200203")), (0x302, b"\x64\x80")])
+
+    def test_error_only_when_used(self):
+        text = "{}\n.weak\nN = 1\n.if N < 2\nerror('N is too small')\n.end\nf: jsr nothing\n.end"
+        self.assertEqual(code(text.format(" rts")), b"\x60")
+        self.assertEqual(errors(text.format(" jsr f")), ["5:1: N is too small", "7:8: nothing is not defined"])
+
+    def test_messages(self):
+        half = " jsr open\n jsr close\n{}.weak\nopen: nop\nclose: nop\n.end"
+        none = "nothing can use this .weak block, because it defines no name"
+        for text, *want in (
+            (half.format("") + "\nopen: rts",
+             "2:6: close is not defined; your open replaces the .weak block that had it (line 3), so define close too"),
+            (".weak\n .byte 1\n@a: nop\n.if 1\n nop\n.end\n.end", "1:1: " + none), (".weak\n.end", "1:1: " + none),
+            (".weak\ndef f(): return 1\n.end\n.weak\ndef f(): return 2\n.end", "5:1: f is in another .weak block already; only one can have it"),
+            (".weak k = 1\n lda #k", "1:1: write .weak, k = 1 and .end on three lines"),
+            (half.format("open: rts\n"),
+             "2:6: close is not defined; your open replaces the .weak block that had it (line 4), so define close too"),
+            (".weak\nk = 1\n.end\n.weak\nk = 2\n.end\nk = 3", "5:1: k is already defined on line 2; only one .weak block can have it"),
+            (".weak\nk = 1\nk = 2\n.end", "3:1: k is already defined on line 2"),
+            (".weak\nk = 1\n.end\n.if k == 1\nk = 2\n.end", "2:1: this value never settles: what the source makes of it changes it"),
+            (".weak k = 1\n.end", "1:7: write .weak on a line of its own"),
+            (".weak\n lda (3\n.end\n nop", "2:6: this ( is never closed"),
+            (".struct s\n.weak\n.end\n.end", "2:1: a .struct has only fields, written name: .res 2"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(errors(text), want)
+        for text, name, want in (
+            (half.format(""), "open", "close is not defined; -D open replaces the .weak block that had it (line 3), so define close too"),
+            ("k = 1", "k", "-D cannot change k; put this line in a .weak block"),
+        ):
+            with self.assertRaises(rp6asm.BuildError) as raised:
+                build(text, **{name: 2})
+            self.assertEqual([e.text for e in raised.exception.errors], [want])
+
+
+class ScriptErrors(unittest.TestCase):
+    def test_messages(self):
+        for text, *wanted in (
+            (".if sped > 2\n.end\nspeed = 3", "1:5: sped is not defined"),
+            ("if sped > 2: pass\nspeed = 3", "1:1: sped is not defined"),
+            ('.if v == "on"\n.end\nv: nop', '1:5: this compares the number 512 with the text "on"'),
+            ('if v == "on": pass\nv: nop', '1:1: this compares the number 512 with the text "on"'),
+            (".if v = 5\n.end", "1:7: cannot read this expression at =; to compare, write =="),
+            ("s: .if e - s > 3\n nop\n.else\n .res 5\n.end\ne:", "1:4: this condition contradicts itself"),
+            (".for i in range(5 - (e - s))\n .byte i\n.end\ns: .res e2 - s2\ne:\ns2: .if e - s < 1\n nop\n .end\ne2:", "1:1: this value never settles"),
+            ("v = 3\nif True:\n    v = 4\n lda #v", "3:5: v is a constant, and its value cannot change"),
+            ("n = 0\ndef f():\n    global n\n    n += 1\n f\n lda #n", "4:5: n is a constant"),
+            ("if True: v = 4\nv: lda #v\n bne v", "2:9: v is a name of the program, defined on line 2, and a variable of Python"),
+            (".if 0\n.elsif 1\n nop\n.endif", "1:1: this .if has no .end", "2:1: there is no .elsif", "4:1: there is no .endif"),
+            (".if 0\n nop\n.else if 1\n nop\n.end if", "3:1: write .elif for .else if", "5:1: nothing goes after .end"),
+            (".macro m\n.if 0\n.esle\n.end\n.end", "3:1: there is no .esle"),
+            (".if 1:\n.else:\n.end\n.for i in [1]:\n.end", "1:1: no colon goes at the end of .if", "2:1: no", "4:1: no"),
+            (".macro m(p, q)\n.end\n m 1, 2", "1:9: write .macro m p, q, with no brackets"),
+            (".macro m p\n lda p\n.end\ndef f():\n    v = 3\n    m 3\n f", "6:5: m is in lines of Python"),
+            ("def f():\n    .byte 3\n f", "2:5: .byte is in lines of Python"),
+            (".macro use bank\n jsr bank.play\n.end\n use sond\n.namespace sound\nplay: rts\n.end", "2:6: sond is not defined"),
+            (".macro m\n .byte i\n.end\n.for i in [1]\n m\n.end", "2:8: i is a variable where this macro is used"),
+            (".macro m op\n {opp} #1\n {op #1\n.end\n m lda", "2:3: opp is not defined", "3:2: this { is never closed"),
+            (" .word [t{i} for i in range(3)]", "1:11: i is not known yet: { } is filled in before the line runs"),
+            (".macro f\n.end\ndef f(): pass", "1:1: f is a .macro and a def too"),
+            (" lda #f(1)\ndef f(n): return n", "1:7: f is only defined further down; a def comes before"),
+            ("if 1: total += 1\n .byte total", "1:1: total is not defined"),
+            ("import nowhere\nfrom nowhere import f\n f 3\n lda #f(3)\n ldq", "1:1: ModuleNotFoundError", "2:1: ModuleNotFoundError", "5:2: ldq"),
+            (" nop\nexit()", "2:1: a source cannot end rp6asm"),
+            ("s: nop\ne: .assert cycles(s, e) < 9", "2:12: write .max or .min after cycles"),
+            ("def f(): return 1//0\n" + " f\n" * 70, "1:1: ZeroDivisionError"),
+            (".for i in [1, 2]\nl{3}: nop\n.end", "2:1: l3 is already defined by this line, which runs more than once"),
+            (".for n in [1]\n.end\n lda n", "3:6: n is not defined"),
+            ("v = 1\n.namespace s\n .byte v\nv = 2\n.end", "3:8: v is used here with the value from outside"),
+            (".if 1\n nop", "1:1: this .if has no .end"),
+            (" nop\n.end", "2:1: this .end has no block"),
+            (".if 1\n.endif\n ldq", "1:1: this .if has no .end", "2:1: there is no .endif"),
+            (".if 1\n.else\n.elif 1\n.end", "3:1: this .elif comes after the .else"),
+            (".for i\n.end", "1:6: a .for is written"),
+            (".for i in 5\n.end", "1:6: a .for needs a list or a range, not int"),
+            (".for i, j in [1]\n.end", "1:6: there are 2 names for one value"),
+            (".macro lda\n.end", "1:8: lda is an instruction"),
+            (".macro m p, 3\n.end", "1:13: a parameter is a name"),
+            (".macro m p\n.end\n m\n m 1, 2\n m q=1", "3:2: m needs p", "4:7: m takes no more than 1: p", "5:6: m has no q"),
+            (" m 5\n.macro m p\n.end", "1:2: m is only defined further down"),
+            (" m\n.macro m\n.end", "1:2: m is only defined further down"),
+            (".macro m\nl: nop\n.end\n m\n jmp l", "5:6: l on line 2 cannot be seen from here"),
+            (".macro m\n m\n.end\n m", "2:2: m uses itself without end"),
+            (SOUND + " jsr sound.mix\n jsr sound.ply\n jsr sound",
+             "7:6: mix is private to sound; to use it all the same, write unsafe(sound.mix)",
+             "8:6: sound has no ply", "9:6: sound is a namespace"),
+            (".namespace s, public=(p, q)\np:\n.end", "1:26: q is not defined in s"),
+            ("def f(p): pass\n f\n lda f", "2:2: f() missing 1 required positional argument", "3:6: f is a function of Python"),
+            ("def f():\n    lda #5\n    return 3\n ldq", "2:5: lda is in lines of Python"),
+            ("if 1:\n        nop", "2:9: nop is in lines of Python"),
+            ("import os ; the files", "1:17: SyntaxError: invalid syntax; a comment on a line of Python starts with #"),
+            ("def f(:\n    pass\n ldq", "1:7: SyntaxError", "3:2: ldq"),
+            ("prnt(5)", "1:1: there is no function prnt"),
+            ('error("no " + "good")\ndef f(): error("bad")\n f', "1:1: no good", "3:2: bad"),
+            ('.include "nothing.inc"', "1:10: cannot read nothing.inc"),
+            ('.include "a", "b"', "1:15: .include takes one file"),
+            ("a1: lda t + cycles(a1, t).max,x\nt:", "1:9: this value depends on itself"),
+            ('if 1: n = {k: 1}\nk:', "1:1: a value that is not known yet cannot be in a set"),
+        ):
+            with self.subTest(text):
+                found = errors(text)
+                self.assertEqual(len(found), len(wanted), found)
+                for f, w in zip(found, wanted):
+                    self.assertTrue(f.startswith(w), f"{f!r}\nis not {w!r}")
+
+    def test_braces_in_python(self):
+        found, = errors('.for m in "A"\nn1.append(gs{m}.x)\n.end\n nop')  # the rest is not the same in every Python
+        self.assertTrue(found.endswith("; { } is filled in only in lines of assembly, and this one is Python"), found)
+
+    def test_a_def_that_cannot_be_read(self):
+        # Each Python has its own words and place for this. The uses of f are no news.
+        (error,) = errors("def f(n:\n    return n\n f 3\n lda #f(3)")
+        self.assertRegex(error, r"^[12]:\d+: SyntaxError: ")
+
+    def test_print_shows_in_the_last_run(self):
+        text = ("print('at', end1, f'{size(start, end1)}', sep='|')\nstart: nop\n.if end1 - start > 2\n nop\n.end\n nop\n nop\nend1:")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(runs(text)[0], 2)
+            errors("print(zz, 5)")
+        self.assertEqual(out.getvalue(), "at|516|4\n? 5\n")
+        self.assertIn("print() got an unexpected keyword argument 'sepp'", errors("print(1, sepp=2)")[0])
+
+    def test_what_has_no_end(self):
+        with unittest.mock.patch.object(rp6asm, "MAX_ITEMS", 1000):
+            goes_on = "the source goes on here after 1000 statements; a loop may have no end"
+            for text in ("while True: asm(' nop')", "while True: asm('')", ".for i in range(99)\n.for j in range(99)\n.end\n.end"):
+                self.assertRegex(" ".join(errors(text)), rf"^\d:\d+: {goes_on}$")
+            many = "this gives more than 1000 values, or has no end"
+            self.assertEqual(errors("import itertools\n.for i in itertools.count()\n.end"), ["2:11: " + many])
+            self.assertEqual(errors(" .byte range(9999)"), ["1:8: " + many])
+            self.assertEqual(errors("t = [0] * 9999\n .byte t"), ["1:5: " + many])
+            self.assertEqual(errors(".for i in range(n)\n.end\nn = 9999"), ["1:11: " + many])
+
+    def check_lines(self, text, *wanted):
+        found = full_errors(text)
+        self.assertEqual(len(found), len(wanted), found)
+        for f, w in zip(found, wanted):
+            self.assertTrue(f.startswith("t.asm:" + w), f"{f!r}\nis not {w!r}")
+
+    def test_the_body_of_a_macro_is_wrong(self):
+        self.check_lines(".macro m\n ldq #1\n.end\n nop\n m\n m", "2:2: error: ldq", "5:2: note: used here")
+
+    def test_the_argument_is_wrong(self):
+        self.check_lines(".macro m q\n lda #q\n.end\n.macro n z\n m z+1\n.end\n n 300",
+                         "7:4: error: 301 ($12D) does not fit", "2:2: note", "5:2: note")
+        self.check_lines(".macro m op\n {op} #1\n.end\n m ldq", "4:4: error: ldq is not", "2:2: note")
+        self.check_lines('def m(n):\n    asm("""\n  lda #n\n  lda #zz\n    """)\n m 300',
+                         "4:8: error: zz is not defined", "6:2: note", "6:4: error: 300", "3:3: note")
+
+    def test_python_fails(self):
+        self.check_lines("def f(n):\n    return [1][n]\ndef g(n):\n    return f(n)\n nop\n .byte g(3)",
+                         "2:5: error: IndexError: list index out of range", "4:5: note", "6:2: note")
+        self.check_lines("x1 = 1\nif 1:\n    y1 = 1//0", "3:5: error: ZeroDivisionError")
+
+    def test_columns_after_braces(self):
+        self.check_lines(".for i in [1000]\n .byte {i}-999, zz\n.end", "2:17: error: zz is not defined")
+
+    def test_a_warning(self):
+        program = build("def f(): warning('hm')\n f\n nop")
+        self.assertEqual(rp6asm.report(program.warnings), ["t.asm:2:2: warning: hm"])
+
+
+TARGET = 0x50
+
+
+def draw(program, n, *more):
+    program.asm(" .byte n, len(more), TARGET")
+
+
+class FromPython(unittest.TestCase):
+    def test_names(self):
+        p = rp6asm.Program()
+        local = 5
+        p.asm("start: .byte local, TARGET, K", K=7)
+        draw(p, 1)
+        draw(p, 2, 3)
+        p.asm(".if end - start > 3\n .byte 9\n.end\nend:")
+        self.assertEqual(p.build().pieces, [(0x200, bytes([5, 0x50, 7, 1, 0, 0x50, 2, 1, 0x50, 9]))])
+
+    def test_a_function_of_the_script_is_a_macro(self):
+        def put(n):
+            p.asm("l: .byte n, <l")
+        p = rp6asm.Program()
+        p.asm(" put 1\n put k\nk = 2")
+        self.assertEqual(p.build().pieces, [(0x200, bytes([1, 0, 2, 2]))])
+
+    def test_more_after_a_question(self):
+        p = rp6asm.Program()
+        p.asm("s: jmp later")
+        with self.assertRaises(rp6asm.BuildError):
+            p.value("s")
+        p.asm("later: nop")
+        n = p.value("later") - p.value("s")
+        p.asm(" lda #n")
+        self.assertEqual(p.build().pieces, [(0x200, bytes.fromhex("4C0302 EA A903"))])
+
+    def test_a_subclass_can_use_any_name(self):
+        class Mine(rp6asm.Program):
+            def call(self, op):
+                self.asm(" lda #op")
+
+            def label(self):
+                self.call(1)
+            text = run = find = where = scope = data = None
+        p = Mine()
+        p.label()
+        p.asm(".macro two n\nl: lda #n\n.end\n two 2")
+        self.assertEqual(p.build().pieces, [(0x200, bytes.fromhex("A901 A902"))])
+
+    def test_a_mistake_names_the_calls(self):
+        p = rp6asm.Program()
+
+        def store(v):
+            p.asm(" lda #v")
+
+        def poke():
+            store(300)
+        poke()
+        with self.assertRaises(rp6asm.BuildError) as raised:
+            p.build()
+        (error,) = raised.exception.errors
+        first = store.__code__.co_firstlineno
+        self.assertEqual((error.line - first, error.notes[0][1] - first, error.notes[1][1] - first), (1, 4, 5))
+
+    def test_a_line_break_in_a_text(self):
+        p = rp6asm.Program()
+        p.asm(""" .byte "a\n" """)
+        with self.assertRaisesRegex(rp6asm.BuildError, 'begin that with r"""'):
+            p.build()
+
+
+class Operations(unittest.TestCase):
+    """The macros of rp6asm.inc for the operations of the RIA."""
+
+    HEAD = '.include "rp6asm.inc"\n.segment RP6ASM, at=$1000\nv = $20\n * = $0200\nstart: '
+
+    def test_numbers(self):
+        """What goes on XSTACK and in the registers, with 0 for an stz."""
+        def pushed(data):
+            """The operands of the lda and stz up to the sta RIA_OP."""
+            out, i = [], 0
+            while data[i : i + 5] != b"\xA9" + data[i + 1 : i + 2] + b"\x8D\xEF\xFF":
+                op, to = data[i], data[i + 1 : i + 3] if data[i] == 0x9C else data[i + 3 : i + 5]
+                value = 0 if op == 0x9C else data[i + 1] if op == 0xA9 else f"v+{data[i + 1] - 0x20}"
+                out.append((value, {0xEC: "", 0xF4: "A=", 0xF6: "X="}[to[0]]))
+                i += 3 if op == 0x9C else 5
+            return " ".join(f"{to}{value:02X}" if isinstance(value, int) else to + value for value, to in out)
+
+        for line, want in (
+            # The first value is as short as its sign allows.
+            *((f"f_lseek #{value}, #0, #3", short + " 00 A=03") for value, short in (
+                ("0", "00"), ("127", "7F"), ("128", "00 80"), ("-128", "80"), ("-129", "FF 7F"), ("32767", "7F FF"),
+                ("32768", "00 80 00"), ("8388607", "7F FF FF"), ("8388608", "00 80 00 00"), ("-1", "FF"))),
+            ("read_xstack #255, #3", "FF A=03"), ("read_xstack #256, #3", "01 00 A=03"),
+            ("f_lseek v, #SEEK_END, v", "v+3 v+2 v+1 v+0 02 A=v+0"),
+            ("f_lseek uint16(v), #0, #3", "00 v+1 v+0 00 A=03"), ("f_lseek int16(v), #0, #3", "v+1 v+0 00 A=03"),
+            ("read_xstack uint8(v), #3", "v+0 A=03"),
+            # Those after it are whole.
+            ("read_xram #1, #2, #3", "01 00 02 A=03"), ("read_xram v, uint8(v), v", "v+1 v+0 00 v+0 A=v+0"),
+            ("exit #5", "A=05 X=00"), ("exit uint8(v)", "A=v+0 X=00"),
+            # 64 bits are pushed, also when they are the last.
+            ("localtime #200", "00 C8"), ("localtime v", " ".join(f"v+{i}" for i in reversed(range(8)))), ("localtime", ""),
+        ):
+            with self.subTest(line):
+                self.assertEqual(pushed(code(self.HEAD + line)), want)
+
+    def test_names(self):
+        """An operation's own names mean something in its values, and others
+        are free for the program, before and after it defines them."""
+        self.assertEqual(code(self.HEAD + "lda #open.O_CREAT\n lda #f_lseek.op"), bytes.fromhex("A910 A91D"))
+        self.assertEqual(errors(self.HEAD + "lda #SEEK_END"), ["5:13: SEEK_END is not defined"])
+        for name in ("open", "time", "data", "string", "int8", "SEEK_END"):
+            use = f" lda {name}\n f_lseek #0, #SEEK_END, #1\n xstack_pull {name}\n ldx #size({name}, {name}_end)\n"
+            label = f"{name}: nop\n{name}_end:"
+            with self.subTest(name):
+                self.assertEqual(errors(self.HEAD + use + label), [])
+                self.assertEqual(errors(self.HEAD + label + use + " nop"), [])
+        self.assertEqual(errors(self.HEAD + """bra next
+.macro m
+ xstack_pull data
+ lda open
+ bra next
+open: nop
+data: nop
+next:
+.end
+next: m"""), [])
+
+    def test_python_keeps_its_own(self):
+        """The names of operations are not in the way of Python."""
+        self.assertEqual(code("""import time
+.include "rp6asm.inc"
+.segment RP6ASM, at=$1000
+def mode():
+    time.time()
+    with open(rp6502.__file__) as f:
+        return f.mode
+import rp6502
+ * = $0200
+start: time
+ .byte mode()"""), bytes.fromhex("A93F 8DEFFF 20F1FF") + b"r")
+
+    def test_mistakes(self):
+        for line, want in (
+            ('open "x"', "8: this takes 2 values, not 1"), ("strftime", "8: this takes 1 value, not 0"),
+            ("close #300", "8: 300 does not fit in a uint8"), ("f_lseek #0, #128, #1", "8: 128 does not fit in an int8"),
+            ("close uint16(v)", "8: this takes a uint8, not a uint16"), ("write_xstack v, v",
+             "8: xstack_push goes before this, for the data; leave it out here"),
+            ("close nothing", "14: nothing is not defined"), ("close #", "15: a value is missing here"),
+            (f'remove "{"x" * 256}"', "8: this string has 256 characters, and 255 is the most"), (f'remove "{"x" * 255}"', None),
+        ):
+            with self.subTest(line[:40]):
+                self.assertEqual(errors(self.HEAD + line), [f"5:{want}"] if want else [])
+        self.assertEqual(errors(self.HEAD + "nop\nclose: nop\n close #1"), [
+            "7:2: close is a label here, defined on line 6, and an instruction too; give the label another name"])
+        found = errors('.include "rp6asm.inc"\nstart: remove "x"')
+        self.assertIn("nothing says where the segment RP6ASM goes", found[0])
+        self.assertEqual(errors('.include "rp6asm.inc"\nstart: close #1'), [])
+
+    def test_raw(self):
+        """A function gets what it marks as raw as it was written."""
+        program = build("""
+def show(one: raw, *rest: raw, last: raw = None):
+    for r in (one, *rest, last):
+        asm(".byte r.form, r.value")
+FIVE = 6
+start: show (FIVE), #FIVE+1, (1)+2, "a", last=#1
+""")
+        self.assertEqual(program.pieces[0][1], b"(\6#\7\3a#\1")
+
+
+class Start(unittest.TestCase):
+    def reset(self, text):
+        rom = build(text).rom()
+        return rom.data.get(0xFFFC, 0) | rom.data.get(0xFFFD, 0) << 8
+
+    def test_reset_vector(self):
+        self.assertEqual(self.reset(" nop\nstart: nop"), 0x201)
+        self.assertEqual(self.reset(" nop\n * = $FFFC\n .word $1234"), 0x1234)
+        self.assertEqual(self.reset("start: nop\nmain: nop\n * = $FFFC\n .word main"), 0x201)
+
+    def test_nothing_to_start(self):
+        for text, want in (
+            (" nop\nstart = 70000", "t.asm:2:9: error: start is where the program begins, and 70000"),
+            (" nop\nstart = 'A' * 1.0", "t.asm:2:9: error: start is where"),
+            (" nop\n * = $FFFD\n .byte 7", "t.asm:3:2: error: the reset vector is two bytes"),
+        ):
+            with self.subTest(text), self.assertRaises(rp6asm.BuildError) as raised:
+                build(text).rom()
+            self.assertTrue(str(raised.exception).startswith(want), raised.exception)
+        with self.assertRaises(rp6asm.BuildError):
+            build(" nop", start="x").rom()
+        self.assertFalse(build("main: nop").rom().has_reset_vector())
+
+
+class Command(unittest.TestCase):
+    START = "-D", "start=$0200"  # for a source where the label would be in the way
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def listing(self, name="p.lst"):
+        """The lines of a listing, without what it says about the memory."""
+        with open(os.path.join(self.dir.name, name)) as f:
+            return f.read().split("\n\nRAM  ")[0].splitlines()
+
+    def run_command(self, source, *args):
+        path = os.path.join(self.dir.name, "p.asm")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(source)
+        run = subprocess.run(
+            [sys.executable, os.path.join(TOOLS, "rp6asm.py"), "p.asm", *args],
+            cwd=self.dir.name, capture_output=True, text=True)
+        return run.returncode, run.stdout, run.stderr
+
+    def test_files(self):
+        status, out, err = self.run_command("\ufeffstart: lda #N\n", "-D", "N=$10", "-l", "-o", "q.rp6502")
+        self.assertEqual((status, out, err), (0, "", ""))
+        symbols = Symbols(os.path.join(self.dir.name, "q.sym"))
+        self.assertEqual((symbols.address("start"), symbols.define("N")), (0x200, 16))
+        self.assertEqual("".join(self.listing("q.lst")).split(), ["0200", "A9", "10", "2", "start:", "lda", "#N"])
+
+    def test_depfile(self):
+        self.write("a #b.inc", " .byte file(\"d$.bin\")\n")
+        self.write("d$.bin", "x")
+        self.run_command('.include "a #b.inc"', "--depfile", "p.d")
+        folder = os.path.realpath(self.dir.name).replace("\\", "/")
+        with open(os.path.join(self.dir.name, "p.d")) as f:
+            made, *sources = f.read().split(" \\\n  ")
+        self.assertEqual(os.path.realpath(made[:-1]).replace("\\", "/"), folder + "/p.rp6502")
+        self.assertEqual([s.strip().rsplit("/", 1)[1] for s in sources], [r"a\ \#b.inc", "d$$.bin", "p.asm"])
+
+    def test_errors(self):
+        status, _, err = self.run_command(" ldq\n lda w\n")
+        self.assertEqual(status, 1)
+        first, second = err.splitlines()
+        self.assertTrue(first.startswith("p.asm:1:2: error: ldq is not an instruction"))
+        self.assertEqual(second, "p.asm:2:6: error: w is not defined")
+        self.assertFalse(os.path.exists(os.path.join(self.dir.name, "p.rp6502")))
+
+    def test_a_warning_still_writes_the_rom(self):
+        self.assertEqual(self.run_command(" lda 'A'", *self.START), (
+            0, "", "p.asm:1:6: warning: this is the address $41; write #'A' for the character, "
+            "or z:'A' if you mean the address\n"))
+        self.assertTrue(os.path.exists(os.path.join(self.dir.name, "p.rp6502")))
+
+    def test_the_cycles_in_the_listing(self):
+        self.run_command(".macro m\n lda $1201,x\n pha\n sta $20\n.end\nl: beq l\n m\n .byte 1, 2, 3, 4, 5", "-l", *self.START)
+        self.assertEqual(self.listing()[5:], [
+            "0200  F0 FE        2+         l: beq l",
+            "0202  BD 01 12 48  10+         m", "0206  85 20",
+            "0208  01 02 03 04 05           .byte 1, 2, 3, 4, 5"])
+
+    def write(self, name, text):
+        path = os.path.join(self.dir.name, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_several_files(self):
+        self.write("inc/a.asm", '.include "b.asm"\n')
+        self.write("inc/b.asm", " .byte k, double(k)\n")
+        self.write("helper.py", "def double(n):\n    return n * 2\n")
+        source = 'from helper import double\nstart: nop\nk = 1\n.include "inc/a.asm"\nwarning("hm")\n'
+        self.assertEqual(self.run_command(source, "-l"), (0, "", "p.asm:5:1: warning: hm\n"))
+        self.assertEqual(self.listing()[3:], [
+            ' ' * 30 + '.include "inc/a.asm"', ' ' * 30 + '.include "b.asm"',
+            "0201  01 02                    .byte k, double(k)", ' ' * 30 + 'warning("hm")'])
+        self.write("inc/b.asm", " ldq\n")
+        status, _, err = self.run_command(source)
+        lines = [line.replace(os.sep, "/") for line in err.splitlines()]
+        self.assertTrue(lines[0].startswith("inc/b.asm:1:2: error: ldq"), err)
+        self.assertEqual(lines[1:], [
+            "inc/a.asm:1:1: note: used here", "p.asm:4:1: note: used here", "p.asm:5:1: warning: hm"])
+
+    SHAPES = '''
+import rp6asm
+from rp6asm import asm, warning
+rows = []
+def copy(src, dst, count):
+    def one(i): rp6asm.asm(" lda src+i\\n sta dst+i")
+    for i in range(count):
+        one(i)
+    rows.append(count)
+    if count > 9: warning("long")
+def fail():
+    asm("""
+        ldq
+    """)
+def wave(a, b): return [b, a]
+'''
+
+    def test_python_in_its_own_file(self):
+        self.write("shapes.py", self.SHAPES)
+        # The .if makes the source run again, which must not collect rows twice.
+        source = "from shapes import copy, wave, rows\n copy $20, $30, 2\n.byte wave(1, 2), rows\n.if n\n nop\n.end\nn = 1"
+        self.assertEqual(self.run_command(source, "-l", *self.START), (0, "", ""))
+        with open(os.path.join(self.dir.name, "p.lst")) as f:
+            self.assertIn("0208  02 01 02 ", f.read())
+        self.assertEqual(self.run_command("from shapes import *\n copy 1, 2, 10", *self.START)[2], "p.asm:2:2: warning: long\n")
+        status, _, err = self.run_command("import shapes\n shapes.fail")
+        self.assertEqual(err.splitlines()[1:], ["p.asm:2:2: note: used here"])
+        self.assertTrue(err.startswith("shapes.py:13:9: error: ldq"), err)
+        self.write("shapes.py", "x = 1\ndef f(n)\n    pass\n")
+        status, _, err = self.run_command("from shapes import f\n f 5")
+        self.assertRegex(err, r"^shapes.py:2:\d+: error: SyntaxError: .*\np.asm:1:1: note: used here\n$")
+
+    def test_python_in_its_own_file_from_a_script(self):
+        self.write("shapes.py", self.SHAPES)
+        for _ in range(2):  # each Program has a module of its own
+            p = rp6asm.Program(self.dir.name)
+            p.asm("from shapes import copy, rows\n copy 1, 2, 1\n .byte rows")
+            self.assertEqual(p.build().pieces, [(0x200, bytes.fromhex("A501 8502 01"))])
+        self.assertNotIn("shapes", sys.modules)
+        with self.assertRaisesRegex(RuntimeError, "no program is being assembled"):
+            rp6asm.asm(" nop")
+
+    def test_where_files_are_found(self):
+        self.write("lib/one.asm", "from two import two\n .byte two\n")
+        self.write("lib/two.py", "from three import two\n")
+        self.write("lib/three.py", "two = 2\n")
+        self.write("more/five.inc", "five = 5\n")
+        self.write("more/six.py", "six = 6\n")
+        self.write("pack/seven.py", "seven = 7\n")
+        source = '.include "lib/one.asm"\n.include "five.inc"\nimport six, pack.seven\n .byte five, six.six, pack.seven.seven\n nop'
+        self.assertEqual(self.run_command(source, "-l", "-I", "more", *self.START), (0, "", ""))
+        with open(os.path.join(self.dir.name, "p.lst")) as f:
+            self.assertIn("0201  05 06 07 ", f.read())
+        self.write("lib/one.asm", '.include "../more/five.inc"\n')
+        status, _, err = self.run_command(source, "-I", "more")
+        self.assertTrue(err.replace(os.sep, "/").startswith("p.asm:2:1: error: more/five.inc is included twice"), err)
+        self.assertIn("write .once on a line of its own in that file", err)
+
+    def test_python_in_the_listing(self):
+        # The bytes stand beside the line outside all functions that led to them.
+        self.write("early.py", "from rp6asm import asm\nasm(' iny')\n")
+        self.run_command("def f(n):\n    asm(' lda #n')\nfor i in range(2):\n    f(i)\nf(7)\nimport early", "-l", *self.START)
+        self.assertEqual([line[:21].rstrip() for line in self.listing()], [
+            "", "", "", "0200  A9 00 A9 01  4", "0204  A9 07        2", "0206  C8           2"])
+
+    def test_space_in_the_listing(self):
+        self.run_command(" nop\nv: .res 99\n rts", "-l", *self.START)
+        self.assertEqual(self.listing()[1:], [
+            "0201  00 00 00 00 00 00 00 00 v: .res 99", "      ...", "0264  60           6           rts"])
+        # Only the address of what is not loaded.
+        self.run_command(".segment V, at=9, bss\nv: .bss 99\n .align 16\nw: .bss 1\n.xram\n.byte 5\nx1: .bss 30\n .align 32\n"
+                         ".byte 6\n.end\n * = $200\n nop", "-l", *self.START)
+        self.assertEqual([line[:30].rstrip() for line in self.listing()], [
+            "", "0009", "006C", "0070", "", "0000  05", "0001", "001F", "0020  06", "", "", "0200  EA           2"])
+
+    def test_the_source_is_not_overwritten(self):
+        source = os.path.join(self.dir.name, "p.asm")
+        with open(source, "w") as f:
+            f.write(" nop")
+        for outputs in ([source, "q.sym"], ["q.rp6502", os.path.join(self.dir.name, ".", "p.asm")]):
+            self.assertIn("overwrite a file", rp6asm.clash(["none.inc", source], outputs))
+        self.assertIn("two files", rp6asm.clash([source], ["q.sym", "q.sym"]))
+        self.assertIsNone(rp6asm.clash([source], ["q.rp6502", "q.sym"]))
+        for name, line in ("p.rp6502", ' .byte file("p.rp6502")'), ("p.sym", '.include "p.sym"'):
+            self.write(name, "; 1")
+            status, _, err = self.run_command(line)
+            self.assertEqual((status, err.split(": this")[0]), (1, f"{name}: error"))
+            with open(os.path.join(self.dir.name, name)) as f:
+                self.assertEqual(f.read(), "; 1")
+
+    def test_define_arguments(self):
+        self.assertEqual(rp6asm.define_argument("N"), ("N", 1))
+        self.assertEqual(rp6asm.define_argument('N=len("abc")'), ("N", 3))
+        for text in ("a=5", "if=3", "N=", "N=v", "N=1//0"):
+            with self.subTest(text), self.assertRaises(argparse.ArgumentTypeError):
+                rp6asm.define_argument(text)
+
+    @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
+    def test_the_include(self):
+        """Our own file is found last, and xreg takes the shorter form."""
+        source = '.include "rp6asm.inc"\nstart: xreg {}\n * = $300\nl:\nk = $1000'
+        call = "A901 8DEFFF 20F1FF"
+
+        def one_by_one(pushed):
+            return "".join(f"A9{b:02x} 8DECFF" if b else "9CECFF" for b in pushed)
+
+        def loop(pushed):
+            count = len(pushed)
+            table = 0x200 + 13  # after the loop and the bra
+            return f"A2{count:02x} BD{table - 1 & 255:02x}{table - 1 >> 8:02x} 8DECFF CA D0F7 80{count:02x}" + pushed[::-1].hex()
+        for args, pushed, form in (
+            ("0, 0, 0, $1000", "0000001000", one_by_one), ("1, 2, 3", "010203", one_by_one),
+            ("1, 0, 0, 1", "0100000001", loop), ("1, 0, 1, 3, 3, $FF00, 0, 0, 160", "0100010003 0003FF00 00000000 00A0", loop),
+            # What is known only later counts as not zero, so the choice cannot change the address.
+            ("0, 0, 0, k", "0000001000", loop), ("0, 0, 0, l", "0000000300", loop),
+        ):
+            with self.subTest(args):
+                want = form(bytes.fromhex(pushed)) + call
+                self.assertEqual(build(source.format(args)).pieces, [(0x200, bytes.fromhex(want))])
+        # What a value has to be is said at the line with the xreg.
+        for value, want in (
+            ("$12345", "74565 does not fit in two bytes, which hold -32768 to 65535"), ("1.5", "1.5 is not a whole number"),
+            ('"ab"', 'a number is needed here, not the text "ab"'), ("[1, 2]", "a number is needed here, not a list"),
+        ):
+            for args, col in ((value, 22), ("k", 22), ("1, 2, 3, 4, 5, " + value, 8)):
+                with self.subTest(args=args):
+                    text = source.format("0, 0, 0, " + args).replace("$1000", value)
+                    found = errors(text)
+                    self.assertEqual(len(found), 1, found)
+                    self.assertTrue(found[0].startswith(f"2:{col}: {want}"), found)
+        self.write("rp6asm.inc", "k = 5\n")
+        self.assertEqual(self.run_command('.include "rp6asm.inc"\nstart: lda #k'), (0, "", ""))
+
+    def test_once(self):
+        """A file with a .once goes in only where its names cannot be seen."""
+        self.write("k.inc", "; five\n.once\nk = 5\n nop\n")
+        self.write("lib/sound.asm", '.include "../k.inc"\n .byte k\n')
+        self.write("lib/k.inc", '.include "../k.inc"\n')
+        two = '.include "k.inc"\n.include "lib/sound.asm"\n.include "lib/k.inc"\n'
+        for text, want in (
+            (two, "EA05"), ('.include "lib/sound.asm"\n.include "k.inc"\n .byte k', "EA0505"),
+            ('.include "k.inc"\n.namespace s\n.include "k.inc"\n .byte k\n.end', "EA05"),
+            ('.namespace s\n.include "k.inc"\n.include "k.inc"\n.end\n.namespace r\n.include "k.inc"\n.end\n.include "k.inc"', "EAEAEA"),
+            ('.once\n.include "p.asm"\n nop', "EA"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.run_command(text + "\n", *self.START), (0, "", ""))
+                with open(os.path.join(self.dir.name, "p.rp6502"), "rb") as f:
+                    self.assertIn(bytes.fromhex(want), f.read())
+                program = rp6asm.Program(self.dir.name)
+                program.source(text, os.path.join(self.dir.name, "p.asm"))
+                self.assertEqual(program.build().pieces[0][1].hex().upper(), want)
+        self.assertEqual(errors(".if 1\n.once\n.end\n.once 3"), [
+            "2:1: .once goes in a file, outside its blocks", "4:7: nothing goes after this"])
+
+    def test_a_library(self):
+        """Weak blocks in a file that is included, and what -D replaces."""
+        self.write("lib.inc", ".once\n.weak\nRATE = 5\n.end\n.weak\nhex: lda #RATE\n rts\n.end\n.weak\ndec1: rts\n.end\n")
+        text = '.include "lib.inc"\n.include "lib.inc"\nstart: jsr hex\n'
+        for more, want in ("", "A905 60 200002"), ("RATE = 7", "A907 60 200002"), ("hex: rts", "200302 60"):
+            program = rp6asm.Program(self.dir.name)
+            program.source(text + more, os.path.join(self.dir.name, "p.asm"))
+            self.assertEqual(program.build().pieces[0][1], bytes.fromhex(want))
+        for text, want in (
+            ('.include "lib.inc"\n* = $0200\nstart: jsr hex\n',
+             "p.asm:2:1: error: the code from lib.inc is at $0200 already; put this line above the .include\n"),
+            ('.segment CODE, at=$0200\nstart: jsr hex\n.segment CAVE, at=$0300, public=()\n.include "lib.inc"\n',
+             "p.asm:2:12: error: hex is private to the segment CAVE, since lib.inc is included there; "
+             "put the .include after another .segment, or write unsafe(hex)\n"),
+        ):
+            self.assertEqual(self.run_command(text), (1, "", want))
+
+    def test_file(self):
+        """Beside the source with the line, or the one that uses its function."""
+        self.write("one.bin", "1")
+        self.write("lib/two.bin", "2")
+        self.write("more/three.bin", "3")
+        self.write("lib/a.asm", ' .byte file("two.bin")\n.macro m n\n .byte file(n)\n.end\n')
+        self.write("lib/h.py", "from rp6asm import asm, file\ndef f(name): return file(name)[::-1]\ndef g(): asm('.byte file(\"two.bin\")')\n")
+        source = ('.include "lib/a.asm"\n m "one.bin"\nfrom lib.h import f, g\n .byte f("one.bin"), f("two.bin")\n g\n'
+                  '.asset "a", file("three.bin")\n nop\n')
+        self.assertEqual(self.run_command(source, "-I", "more", *self.START), (0, "", ""))
+        rom = rp6asm.ROM()
+        rom.add_rom_file(os.path.join(self.dir.name, "p.rp6502"))
+        self.assertEqual(bytes(rom.data[0x200 + i] for i in range(6)), b"21122\xEA")
+        self.assertEqual(rom.assets, [("a", b"3")])
+
+    def test_a_silent_include_in_the_listing(self):
+        self.write("a.inc", "K = 5\n.macro m\n nop\n.end\n")
+        self.assertEqual(self.run_command('.include "a.inc"\n m\n', "-l", *self.START), (0, "", ""))
+        self.assertEqual(self.listing(), [" " * 30 + '.include "a.inc"', "0200  EA           2           m"])
+
+    def test_the_memory_option(self):
+        status, out, err = self.run_command("start: nop\n", "-m", "-l")
+        self.assertEqual((status, err, out.split()[:3]), (0, "", ["RAM", "bytes", "left"]))
+        with open(os.path.join(self.dir.name, "p.lst")) as f:
+            self.assertTrue(f.read().endswith("nop\n\n" + out))
+
+    @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
+    def test_levels(self):
+        """Two programs in one ROM. The first loads its levels from assets."""
+        self.write("picture.bin", "0123456789")
+        self.write("driver.asm", '.segment driver, at=$7000\n nop\n.asset "credits", "two"\n')
+        with open(os.path.join(HERE, "levels.asm")) as f:
+            self.write("levels.asm", f.read())
+        first, second = rp6asm.Program(self.dir.name), rp6asm.Program(self.dir.name)
+        first.asm('.include "levels.asm"')
+        second.asm('.include "driver.asm"')
+        first.write(os.path.join(self.dir.name, "p.rp6502"), second)
+        run = subprocess.run(
+            [EMU, "--phi2", "0", "--script", "-", "p.rp6502"], cwd=self.dir.name, capture_output=True, text=True,
+            input='wait "castle"\nwait "cave"\nwait exit 60\nexpect exit 0\npeek xram:picture $30 $31\n'
+                  "peek xram:(picture_end - 1) $39\npeek (level.start + sizeof(CAVE) - 1) 0\npeek $7000 $EA\n")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
+    def test_keyboard(self):
+        with open(os.path.join(HERE, "keyboard.asm")) as f:
+            self.assertEqual(self.run_command(f.read()), (0, "", ""))
+        run = subprocess.run(
+            [EMU, "--phi2", "0", "--script", "-", "p.rp6502"], cwd=self.dir.name, capture_output=True, text=True,
+            input='wait "Press A"\npress b\nrun 5\nrelease b\npress a\nwait exit 60\nexpect exit 0\n')
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
+    def test_hello(self):
+        with open(os.path.join(HERE, "hello.asm")) as f:
+            text = f.read()
+        # The bytes in zero page must not disturb the start.
+        for source in (text, text.replace("* = $0200", "* = $20\nv: .res 2\n * = $0200")):
+            self.assertEqual(self.run_command(source), (0, "", ""))
+            run = subprocess.run(
+                [EMU, "--headless", "--phi2", "0", "--frames", "600", "p.rp6502"],
+                cwd=self.dir.name, stdin=subprocess.DEVNULL, capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (0, b"Hello, world!\r\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

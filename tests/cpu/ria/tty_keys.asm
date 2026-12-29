@@ -2,12 +2,10 @@
 
 .include "test.inc"
 
-start:  push    "TTY:"
-        call    RIA_OP_OPEN, O_RDONLY
+start:  open    "TTY:", #O_RDONLY
         sta     fd
 
-poll:   push    word(8)                 ; up to 8 bytes
-        call_on fd, RIA_OP_READ_XSTACK
+poll:   read_xstack #8, fd      ; up to 8 bytes
         tax
         beq     poll
 echo:   lda     RIA_XSTACK
@@ -18,7 +16,7 @@ echo:   lda     RIA_XSTACK
         bne     echo
         bra     poll
 
-done:   call_on fd, RIA_OP_CLOSE
+done:   close   fd
         stp
 
 fd:     .res 1

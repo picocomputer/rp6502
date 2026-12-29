@@ -8,36 +8,32 @@
 .include "test.inc"
 
         * = $0200
-start:  push    "SAVE:/x"
-        call    RIA_OP_OPEN, O_RDONLY
+start:  open    "SAVE:/x", #O_RDONLY
         sta     fd
-        cpx     #0
-        bne     write           ; -1: no save yet
+        bmi     write           ; -1: no save yet
 
-        push    <8, >8
-        call_on fd, RIA_OP_READ_XSTACK
+        read_xstack #8, fd
         say     "read "
         lda     RIA_XSTACK
         jsr     putc
         lda     RIA_XSTACK
         jsr     putc
         say     "\r\n"
-        exit    0
+        exit    #0
 
 write:  jsr     result
         say     " open\r\n"
         stz     RIA_ERRNO       ; the open left its error here
-        push    "SAVE:/x"
-        call    RIA_OP_OPEN, O_WRONLY | O_CREAT | O_TRUNC
+        open    "SAVE:/x", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
-        push    "hi"
-        call_on fd, RIA_OP_WRITE_XSTACK
+        xstack_push "hi"
+        write_xstack fd
         jsr     result
         say     " write\r\n"
-        call_on fd, RIA_OP_CLOSE
+        close   fd
         jsr     result
         say     " close\r\n"
-        exit    0
+        exit    #0
 
 ; What a call returned, X then A, and errno, in hex.
 result: pha

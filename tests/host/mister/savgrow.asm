@@ -14,8 +14,7 @@ B_BYTES = 20 * 1024
 
 ; Makes a file of count bytes that are all the same
 .macro fill name, byte, count
-        push    name, 0
-        call    RIA_OP_OPEN, O_WRONLY | O_CREAT | O_TRUNC
+        open    name, #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         jsr     check
         store   chunks, count // CHUNK
@@ -24,18 +23,17 @@ B_BYTES = 20 * 1024
 @push:  sta     RIA_XSTACK
         dex
         bne     @push
-        call_on fd, RIA_OP_WRITE_XSTACK
+        write_xstack fd
         jsr     check
         dec     chunks
         bne     @chunk
-        call_on fd, RIA_OP_CLOSE
+        close   fd
         jsr     check
 .end
 
         * = $0200
 start:  fill    "A.TMP", A_BYTE, A_BYTES
-        push    "A.TMP", 0
-        call    RIA_OP_REMOVE
+        remove  "A.TMP"
         jsr     check
         fill    "B.TMP", B_BYTE, B_BYTES
         say     "SAVGROW DONE\r\n"

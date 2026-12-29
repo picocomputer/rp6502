@@ -1,40 +1,32 @@
-; EXECs a name that is too long, and then one relative to the working
+; Runs exec with a name that is too long, and then one relative to the working
 ; directory, y.rp6502.
 
 .include "test.inc"
-import os
-from contextlib import chdir
-from rp6asm import Program
-
-EINVAL = 22                     ; in the errno numbers of llvm-mos
 
         * = $0200
-start:  push    word(2), word(0)        ; the errno numbers of llvm-mos
-        call    RIA_OP_ATTR_SET, RIA_ATTR_ERRNO_OPT
+start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 
-; argv[0] of 256 bytes is one more than a path may hold, so EXEC fails and the
+; argv[0] of 256 bytes is one more than a path may hold, so exec fails and the
 ; program carries on.
-        stz     RIA_XSTACK
-        ldx     #0
-        lda     #'y'
-long:   sta     RIA_XSTACK
-        dex
-        bne     long
-        push    word(4), word(0)
-        call    RIA_OP_EXEC
+        xstack_push b"\4\0\0\0" + b"y" * 256 + b"\0"
+        exec
         sta     result
         stx     result+1
         lda     RIA_ERRNO
         sta     errno
-        call    RIA_OP_DROP_XSTACK
+        xstack_drop
 
-        push    word(4), word(0), "y.rp6502", 0
-        call    RIA_OP_EXEC
-        exit    1               ; it came back, so it failed
+        xstack_push "\4\0\0\0y.rp6502\0"
+        exec
+        exit    #1              ; it came back, so it failed
 
         * = $0400
 result: .res 2
 errno:  .res 1
+
+import os
+from contextlib import chdir
+from rp6asm import Program
 
 def test_execrel(rom):
     folder = os.path.dirname(rom)

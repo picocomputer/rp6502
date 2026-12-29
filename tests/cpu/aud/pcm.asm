@@ -17,39 +17,32 @@ def tone(samples):
 table:  .word   tone(97 * 21)   ; whole cycles, so it repeats without a click
 table_end:
         .end
-LENGTH = size(table, table_end)
 
         * = $00
-place:  .res 2                  ; how far into the table
+place:  .res 2                  ; the next sample, in the table
+rest:   .res 2                  ; the bytes from there to its end
 fd:     .res 1
 frame:  .res 1
 
         * = $0300
-start:  open_pcm "22050,16,1"
+start:  open    "PCM:22050,16,1", #O_WRONLY
         sta     fd
+        store   place, <table
+        store   place+1, >table
 next:   lda     RIA_VSYNC
         sta     frame
 :       lda     RIA_VSYNC
         cmp     frame
         beq     :-
 
-fill:   clc                     ; from table + place
-        lda     place
-        adc     #<table
-        tay
-        lda     place+1
-        adc     #>table
-        sta     RIA_XSTACK
-        sty     RIA_XSTACK
-        sec                     ; the rest of the table
-        lda     #<LENGTH
+fill:   sec
+        lda     #<table_end
         sbc     place
-        tay
-        lda     #>LENGTH
+        sta     rest
+        lda     #>table_end
         sbc     place+1
-        sta     RIA_XSTACK
-        sty     RIA_XSTACK
-        call_on fd, RIA_OP_WRITE_XRAM
+        sta     rest+1
+        write_xram place, rest, fd
 
         clc                     ; the buffer took A and X
         adc     place
@@ -57,13 +50,13 @@ fill:   clc                     ; from table + place
         txa
         adc     place+1
         sta     place+1
-        cmp     #>LENGTH
+        cmp     #>table_end
         bne     next
         lda     place
-        cmp     #<LENGTH
+        cmp     #<table_end
         bne     next
-        stz     place           ; at the end, so on from the start
-        stz     place+1
+        store   place, <table   ; at the end, so on from the start
+        store   place+1, >table
         bra     fill
 
 from sound import *

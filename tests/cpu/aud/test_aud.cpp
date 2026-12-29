@@ -289,7 +289,7 @@ UTEST(aud, pcm_keeps_the_rules)
     ASSERT_EQ(word("write_4096"), 4096);
     ASSERT_EQ(word("set"), 0);
     ASSERT_EQ(word("left_set"), 0);
-    ASSERT_EQ(word("close"), 0);
+    ASSERT_EQ(word("closed"), 0);
     ASSERT_LT(word("reopen"), 0x8000);
     ASSERT_EQ(word("write_800"), 800);
     ASSERT_EQ(word("close_800"), 0);

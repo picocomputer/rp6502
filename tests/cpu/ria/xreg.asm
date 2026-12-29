@@ -15,13 +15,12 @@ show_errno:
         jmp     putc
 
 .macro get attribute
-        call    RIA_OP_ATTR_GET, attribute
+        ria_attr_get #attribute
         jsr     show
 .end
 
 .macro set attribute, value
-        push    word(value), 0, 0
-        call    RIA_OP_ATTR_SET, attribute
+        ria_attr_set #value, #attribute
         jsr     show
 .end
 
@@ -32,7 +31,7 @@ show_errno:
 
 ; The four bytes of a random number, to an address.
 .macro draw address
-        call    RIA_OP_ATTR_GET, RIA_ATTR_LRAND
+        ria_attr_get #RIA_ATTR_LRAND
         sta     address
         stx     address+1
         lda     RIA_SREG
@@ -52,7 +51,7 @@ start:  set     RIA_ATTR_ERRNO_OPT, 1   ; cc65
 ; firmware reads the run clock from the MTIME counter, and the emulator
 ; computes it from the scanline count.
 .for attribute in (RIA_ATTR_CLK_RUN_MS, RIA_ATTR_CLK_RUN_CS, RIA_ATTR_CLK_RUN_DS, RIA_ATTR_CLK_RUN_S)
-        call    RIA_OP_ATTR_GET, attribute
+        ria_attr_get #attribute
         jsr     show_errno
 .end
 
@@ -68,8 +67,9 @@ start:  set     RIA_ATTR_ERRNO_OPT, 1   ; cc65
         set_xreg 1, 15, 0, 0
         set_xreg 8, 0, 0, 0  ; no such device
         set_xreg 7, 0, 0, 0  ; the bus's idle message, which no program sends
-        push    $AA, word(0), 0, 0, 1   ; a byte too many misaligns the xstack
-        call    RIA_OP_XREG
+        xstack_push bytes([$AA, 0, 0, 0, 0, 1])     ; a byte too many misaligns the xstack
+        store   RIA_OP, $01     ; xreg
+        jsr     RIA_SPIN
         jsr     show
 
 ; A program starts on the console canvas, which is not programmable. Modes 1
@@ -164,18 +164,17 @@ compared:
 ; The struct tm of 2025-01-01 12:00:00 UTC, a Wednesday. tim_gmtime is the same
 ; C on every machine, but on the Pocket it is built for the RV32.
 TIME = 1735732800
-        push    word(TIME & $FFFF), word(TIME >> 16)
-        call    RIA_OP_GMTIME
+        gmtime  #TIME
         ldx     #18
 pull:   lda     RIA_XSTACK
         jsr     putc
         dex
         bne     pull
 
-; DROP_XSTACK needs no spin, so the bytes pushed right after it land on an
+; xstack_drop needs no spin, so the bytes pushed right after it land on an
 ; empty xstack, and the call sees only them.
-        push    $CC, $BB, $AA
-        store   RIA_OP, RIA_OP_DROP_XSTACK
+        xstack_push bytes([$CC, $BB, $AA])
+        xstack_drop
         set_xreg 0, 0, 0, $1000
 
 ; ATTR_BEL takes no 2, and the bell stays muted. The attribute acts at once and
@@ -189,9 +188,8 @@ frame:  lda     RIA_VSYNC
         beq     :-
         dex
         bne     frame
-        push    1, 0, 0, 0
-        call    RIA_OP_ATTR_SET, RIA_ATTR_BEL
-        call    RIA_OP_ATTR_GET, RIA_ATTR_BEL
+        ria_attr_set #1, #RIA_ATTR_BEL
+        ria_attr_get #RIA_ATTR_BEL
         jsr     putc
         lda     #$07
         jsr     putc
