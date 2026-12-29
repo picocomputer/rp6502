@@ -9,9 +9,9 @@ the emulator's."""
 
 import os
 import subprocess
+import sys
 
 import rp6502
-from rp6502_rom import main
 
 # Lookups in adventure.sym, as (form, text, message): "" is a plain name.
 # The emulator fails each with the message, as Python's KeyError does.
@@ -169,4 +169,4 @@ def test_both():
 
 
 TESTS = {"symbols_fail": test_both}
-main(globals())
+TESTS[sys.argv.pop(1)]()

@@ -37,9 +37,7 @@ set(RP6502_PYTHON ${Python3_EXECUTABLE} -X utf8 -B ${CMAKE_CURRENT_LIST_DIR}/bui
 # What every script run through RP6502_PYTHON may import, for DEPENDS.
 set(RP6502_PYTHON_LIBS
     ${CMAKE_CURRENT_LIST_DIR}/build.py
-    ${RP6502_ROOT}/tools/rp6502.py
-    ${RP6502_ROOT}/tests/lib/rp6502_asm.py
-    ${RP6502_ROOT}/tests/lib/rp6502_rom.py)
+    ${RP6502_ROOT}/tools/rp6502.py)
 
 # A script run by the build, after it has run once and whenever it or what it
 # reads changes:

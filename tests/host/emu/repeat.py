@@ -6,8 +6,12 @@
 as it starts, because with no window a file transfer completes before the call
 returns."""
 
+import sys
+from pathlib import Path
+
 import rp6502
-from rp6502_rom import ADVENTURE, main
+
+ADVENTURE = str(Path(__file__).resolve().parents[2] / "roms" / "adventure.rp6502")
 
 
 def test_repeat():
@@ -21,4 +25,4 @@ def test_repeat():
 
 
 TESTS = {"repeat": test_repeat}
-main(globals())
+TESTS[sys.argv.pop(1)]()

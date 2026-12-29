@@ -8,9 +8,9 @@ still arrives. A pipe is no terminal, so the line editor types plainly. An
 empty pipe gives the waiting read no bytes, not an empty line."""
 
 import subprocess
+import sys
 
 import rp6502
-from rp6502_rom import main
 
 
 def test_headless_eof():
@@ -50,4 +50,4 @@ def test_headless_frames():
 
 TESTS = {"headless_eof": test_headless_eof,
          "headless_frames": test_headless_frames}
-main(globals())
+TESTS[sys.argv.pop(1)]()

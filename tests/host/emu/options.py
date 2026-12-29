@@ -14,7 +14,6 @@ import subprocess
 import sys
 
 import rp6502
-from rp6502_rom import main
 
 
 def argv(*words):
@@ -154,4 +153,4 @@ def test_both():
 
 
 TESTS = {"options": test_both}
-main(globals())
+TESTS[sys.argv.pop(1)]()
