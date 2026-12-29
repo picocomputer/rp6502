@@ -21,7 +21,6 @@
 .include "test.inc"
 
 READ_ONLY   = 1                 ; an attribute of a file
-STDOUT      = 1
 
 ; The file: HEAD bytes from XSTACK, BIG from XRAM, and then GAP that a seek past
 ; the end makes, which are zeros. BIG is two of SAVE:'s clusters.

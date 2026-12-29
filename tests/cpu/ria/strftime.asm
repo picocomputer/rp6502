@@ -3,14 +3,14 @@
 
 .include "test.inc"
 
-TIME = 1735732800                       ; 2025-01-01 12:00:00 UTC
+NEW_YEAR = 1735732800                       ; 2025-01-01 12:00:00 UTC
 
 .xram
         * = $0000
 result: .bss 64
 .end
 
-start:  gmtime  #TIME
+start:  gmtime  #NEW_YEAR
         strftime "%Y-%m-%d %H:%M:%S"    ; of the tm that gmtime left on XSTACK
 
         tax

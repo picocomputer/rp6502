@@ -520,6 +520,11 @@ localtime       = ria_op($3B, int64, returns=int16)     ; and a tm
 mktime          = ria_op($3C, data, returns=int16)      ; a tm; and the seconds
 strftime        = ria_op($3D, data, string, returns=int16)
 
+; The files that are open when a program starts
+STDIN       = 0
+STDOUT      = 1
+STDERR      = 2
+
 ; What f_stat and f_readdir return on XSTACK
 .struct f_stat_t
 fsize:  .res    4
