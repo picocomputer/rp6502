@@ -475,7 +475,7 @@ class Errors(unittest.TestCase):
             (" lda #1 << 99", "1:7: a number of 100 bits does not fit"),
             (" .res -1", "1:7: -1 is not a size"),
             (" .res 1, 2, v\nv = 1", "1:13: .res takes a count and at most one value"),
-            (" .res 9\n * = $0204\n nop", "2:2: anon_0204, $0204 to $0204, overlaps anon_0200, $0200 to $0208, by 1 byte"),
+            (" * = $0200\n .res 9\n * = $0204\n nop", "3:2: anon_0204, $0204 to $0204, overlaps anon_0200, $0200 to $0208, by 1 byte"),
             (" * = $FFFF\n lda #5", "2:2: this goes past $FFFF, the end of memory; write the .segment that it belongs in above this line"),
             ("s: .res 10 - (e - s)\ne:", "1:9: the program cannot be laid out"),
             (".if 1\n ldq\n.end\n ldx", "2:2: ldq", "4:2: ldx needs an operand"),
@@ -782,6 +782,36 @@ J = @k
 
 
 class Placement(unittest.TestCase):
+    def test_no_address(self):
+        """What says no place goes in the first free room from $0200 on, one
+        after the other, and bss last."""
+        for text, want in (
+            ("start: nop", {0x200: "ea"}), (".segment CODE\n nop", {0x200: "ea"}),
+            (" nop\n.segment B\n inx\n.segment V, bss\nv: .bss 2\n.segment C\n lda v", {0x200: "eae8ad0502"}),
+            # A program at an address of its own keeps it, before or after.
+            ("* = $200\n nop\n.segment B\n inx", {0x200: "ea", 0x201: "e8"}), (" inx\n* = $200\n nop", {0x201: "e8", 0x200: "ea"}),
+            (" inx\n inx\n* = $201\n nop", {0x202: "e8e8", 0x201: "ea"}), (" inx\n* = $201\n nop", {0x200: "e8", 0x201: "ea"}),
+            (".segment B\n inx\n.region r, at=$200, size=$100", {0x300: "e8"}), (".xram\n .byte 1\n.end\n nop", {0x10000: "01", 0x200: "ea"}),
+            # after= one of them stays behind it, and what follows moves on.
+            (".segment B\n inx\n.segment C\n iny\n.segment D, after=B\n nop", {0x200: "e8eac8"}),
+            (".segment B\n inx\n.segment H, at=B.end, bss\n .bss 5\n.segment B\n inx", {0x200: "e8e8"}),
+            # The order is that of the .segment lines. A library's .in does not count for it.
+            (".in L\n iny\n.end\n.segment B\n inx", {0x200: "e8c8"}),
+            (".in L\n iny\n.end\n.segment B\n inx\n.segment L\n.segment C\n nop", {0x200: "e8c8ea"}),
+            (".region r, at=$400\n.in L\n iny\n.end\n.segment B, in=r\n inx\n.segment L, in=r", {0x400: "e8c8"}),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.pieces(text), want)
+        self.assertEqual(build(" nop\n.segment B\n inx\n* = $300\n iny").memory(), """RAM           bytes    left
+$0000-$00FF     256          (free)
+$0100-$01FF     256          (the stack)
+$0200-$0200       1          anon_0200
+$0201-$0201       1          B
+$0202-$02FF     254          (free)
+$0300-$0300       1          anon_0300
+$0301-$FEFF   64511          (free)
+""")
+
     def pieces(self, text):
         return {addr: data.hex() for addr, data in build(text).pieces}
 
@@ -1111,19 +1141,16 @@ play: jmp play
             (".segment v, at=$300 + s2 - s1, max=s1 + 9\ns1: nop\ns2: nop",),
             (".segment v, at=$200\n nop\n .res 1\n.byte o\n.region w, after=v\n.overlay o, in=w, holds=O\n.segment O\n .byte 1\n .align 4\n .byte 2",
              "4:7: this copy moves the overlay o itself, so the .align in it never settles; put the copy after it, or give the region at="),
-            (".segment ZEROPAGE, at=0\n.segment B\n nop", "2:1: nothing says where the segment B goes; write .segment B, at=address"),
             (".region zp, at=0, holds=ZEROPAGE\n.segment ZEROPAGE\n.segment B\n .bss 1",
-             "3:1: nothing says where the segment B goes; write .segment B, at=address, bss"),
+             "4:2: the segment B is not bss, so .bss cannot go in it; write .res, or put bss on its line, as in .segment B, bss"),
             (" * = $10000\n nop", "1:2: anon_10000 is 1 byte too big: it ends at $10000, and the last address is $FFFF; for extended RAM"),
             (".region w, at=9\n.segment v, in=w, at=5\n nop", "2:22: v is in the region w, which gives it its place; leave out at="),
             (".xram\n nop\n rts\n .byte 1\n.end", "2:2: code cannot run in extended RAM; to keep an overlay there write .byte OVERLAY"),
-            (".bss 5", "1:1: .bss goes only in a segment that is bss; write .res here, or begin one above this line: .segment NAME, at=address, bss"),
+            (".bss 5", "1:1: .bss goes only in a segment that is bss; write .res here, or begin one above this line: .segment NAME, bss"),
             (".segment v, at=9\n .bss 5\nl: .bss 6\n nop\n .bss 1", "2:2: the segment v is not bss, so .bss cannot go in it; "
-             "write .res, or put it in a segment of its own: .segment NAME, at=address, bss", "5:2: the segment v is not bss"),
+             "write .res, or put it in a segment of its own: .segment NAME, bss", "5:2: the segment v is not bss"),
             (".segment v, at=9\nl: .bss 5\n .align 4", "2:4: the segment v is not bss, so .bss cannot go in it; "
-             "write .res, or put bss on the line that says where v goes"),
-            (".segment CODE\n lda l\nl: .bss 1", "1:1: nothing says where the segment CODE goes; write .segment CODE, at=$0200"),
-            (".segment BSS\n nop", "1:1: nothing says where the segment BSS goes; write .segment BSS, at=address"),
+             "write .res, or put bss on its line, as in .segment v, bss"),
             (".bss", "1:1: write how many bytes: .bss 32; a segment for them begins with .segment NAME, bss"), (".xram\n.bss\n.end", "2:1: write how many bytes"),
             (".xram\n .bss 4, 5\n.end", "2:10: a .bss has no value; .res has one, and is loaded"),
             (".struct b\nx1: .res 2\n.end\n.xram\n .bss b, 5\n.end", "5:10: for 5 of them write .bss b * 5"),
@@ -1153,15 +1180,9 @@ play: jmp play
             (".segment v, end=3\n .res 5", "1:1: the segment v is 2 bytes too big: it would begin before address 0"),
             (".region w, at=9, size=4\n.overlay v, in=w, holds=V\n.segment V\n .res 5\n.asset \"v\", v",
              "1:23: the region w is 1 byte too big: it is 5 bytes, and size= is 4; its largest overlay is v"),
-            (".segment v\n nop", "1:1: nothing says where the segment v goes; write .segment v, at=address"),
-            (".segment CODE\n nop", "1:1: nothing says where the segment CODE goes; write .segment CODE, at=$0200"),
-            (".segment zeropage, max=9", "1:1: nothing says where the segment zeropage goes; write .segment zeropage, at=$00"),
-            (".segment A1, at=9\n.segment B, after=A1\n.segment BSS\n.bss 1",
-             "3:1: nothing says where the segment BSS goes; write .segment BSS, after=B, bss"),
-            (".region w, at=$300, holds=(C)\n.segment C\n nop\n.segment D\n nop",
-             "4:1: nothing says where the segment D goes; put it in the holds= of the region w on line 1"),
-            (".region w, at=$300\n.segment C, in=w\n nop\n.segment MYBSS\n .bss 1",
-             "4:1: nothing says where the segment MYBSS goes; write .segment MYBSS, in=w, bss"),
+            (".segment v\n .res $FD01", "1:1: the program needs 64769 bytes, and the largest free room in memory is 64768"),
+            (".segment v\n .res 60000\n.segment w\n .res 5000\n.segment x1, at=$300\n nop",
+             "3:1: the segments without an address need 65000 bytes, and the largest free room in memory is 64511; it holds v 60000, w 5000"),
             (".region v, at=5, holds=(CDOE)\n.segment CODE, at=9", "1:25: there is no segment or overlay CDOE"),
             (".region v, at=5, holds=(A1)\n.region w, at=9, holds=(A1)\n.in A1\n nop\n.end", "2:25: A1 is in the region v already"),
             (".region v, at=5, holds=(A1)\n.segment A1, at=9\n nop",
@@ -1234,7 +1255,6 @@ play: jmp play
             # What has no place is not also at a wrong one.
             (".region w, at=5, holds=(A1)\n.segment A1\n nop\n.segment B, in=w, bss\n .bss 944",
              "4:16: the holds= of the region w on line 1 does not have B; put it in there"),
-            (".segment v\n .res 944\n.segment w, after=v\n .res 300", "1:1: nothing says where the segment v goes"),
             (".segment v, after=ww\n .res 944", "1:19: there is no segment ww"),
             (".overlay o, holds=O\n.segment O\n .res 944", "1:1: nothing says where the overlay o goes"),
             (".segment v, end=$300\n nop\n .res -* % 256\n rts",
@@ -1247,12 +1267,9 @@ play: jmp play
              "1:27: the segment v: max= is an address, and $2000 is not after its start, $4000; for a number of bytes write size="),
             (" nop\n.segment S1, at=$300, bss\nv: .bss 1\n.asset \"x\", S1", "4:13: S1 is bss, so it has no bytes"),
             (".segment A, at=$300\n nop\n.asset \"x\", A", "1:1: A is a register and cannot be a name"),
-            (".segment CODE, at=$200\n nop\n.segment Code",
-             "3:1: nothing says where the segment Code goes; write .segment Code, at=$0200"),
             ("* = $200\n nop\n.segment BSS, after=CODE, bss",
              "3:21: there is no segment CODE; write .segment CODE, at=$0200 in place of the * = on line 1"),
             (" nop\n.segment BSS, after=anon_0200", "2:21: there is no segment anon_0200; write .segment CODE, at=$0200 above the first line of code"),
-            (" nop\n* = $200\n nop", "2:1: the code on line 1 is at $0200 already; put this line above it"),
             (".segment v, at=9\n nop\n.segment w, after=v\n nop\n.segment x1, after=v\n nop",
              "5:1: the segment x1, $000A to $000A, overlaps the segment w, $000A to $000A, by 1 byte; both are after v, so write after=w here"),
             (".segment v, at=$300\n .res 40\n.segment w, at=$304\n nop\n.segment x1, at=$308\n nop",
@@ -2273,9 +2290,7 @@ start: time
                 self.assertEqual(errors(self.HEAD + line), [f"5:{want}"] if want else [])
         self.assertEqual(errors(self.HEAD + "nop\nclose: nop\n close #1"), [
             "7:2: close is a label here, defined on line 6, and an instruction too; give the label another name"])
-        found = errors('.include "rp6asm.inc"\nstart: remove "x"')
-        self.assertIn("nothing says where the segment RP6ASM goes", found[0])
-        self.assertEqual(errors('.include "rp6asm.inc"\nstart: close #1'), [])
+        self.assertEqual(build('.include "rp6asm.inc"\nstart: close #1').memory().count("RP6ASM"), 0)
 
     def test_raw(self):
         """A function gets what it marks as raw as it was written."""
@@ -2558,8 +2573,6 @@ def wave(a, b): return [b, a]
             program.source(text + more, os.path.join(self.dir.name, "p.asm"))
             self.assertEqual(program.build().pieces[0][1], bytes.fromhex(want))
         for text, want in (
-            ('.include "lib.inc"\n* = $0200\nstart: jsr hex\n',
-             "p.asm:2:1: error: the code from lib.inc is at $0200 already; put this line above the .include\n"),
             ('.segment CODE, at=$0200\nstart: jsr hex\n.segment CAVE, at=$0300, public=()\n.include "lib.inc"\n',
              "p.asm:2:12: error: hex is private to the segment CAVE, since lib.inc is included there; "
              "put the .include after another .segment, or write unsafe(hex)\n"),
