@@ -203,7 +203,7 @@ call:   lda     #$01
 ;         (pointer)               ; the text that pointer has the address of
 ;
 ; ria_exec takes a path, and the arguments for that ROM after it:
-;         ria_exec "hopper.rp6502", "3", (player)
+;         ria_exec "basic.rp6502", "-d4", "trek.bas"
 ;
 ; The result is in A and X. An int32 has its upper half in RIA_SREG. bmi after
 ; a call branches if it failed. After an int32, look at RIA_SREG+1 for that.

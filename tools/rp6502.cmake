@@ -604,6 +604,7 @@ endfunction()
 
 # rp6502_test(NAME <name> [TARGET <target>] COMMAND <file> [<arg>...])
 # The project is built first, or only <target>, which can be EXCLUDE_FROM_ALL.
+# <file> is a Python test, an .asm with def test_...() in it, or a script.
 function(rp6502_test)
     cmake_parse_arguments(PARSE_ARGV 0 arg "" "NAME;TARGET" "COMMAND")
     if (NOT DEFINED arg_NAME OR NOT DEFINED arg_COMMAND OR arg_UNPARSED_ARGUMENTS
@@ -640,6 +641,13 @@ function(rp6502_test)
             WORKING_DIRECTORY "${dir}")
         set_tests_properties(${name} PROPERTIES ENVIRONMENT
             "PYTHONPATH=${RP6502_TOOLS_DIR};PYTHONDONTWRITEBYTECODE=1;RP6502_EMU=${emu}")
+    elseif (path MATCHES "\\.asm$")
+        add_test(NAME ${name}
+            COMMAND ${run} "${Python3_EXECUTABLE}" "${RP6502_TOOLS_DIR}/rp6asm.py" "${path}"
+                --test --save-file "${dir}/save.sav" ${args}
+            WORKING_DIRECTORY "${dir}")
+        set_tests_properties(${name} PROPERTIES ENVIRONMENT
+            "PYTHONDONTWRITEBYTECODE=1;RP6502_EMU=${emu}")
     else()
         add_test(NAME ${name}
             COMMAND ${run} "${emu}" --save-file "${dir}/save.sav" --script "${path}" ${args}

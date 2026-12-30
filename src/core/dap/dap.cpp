@@ -65,8 +65,7 @@ struct RP6502LaunchRequest : public LaunchRequest
 {
     optional<string> program;     /* the .rp6502 to load + run */
     optional<array<string>> args; /* the program's argv[1..] */
-    optional<string> elf;         /* companion ELF carrying the DWARF line table (llvm-mos) */
-    optional<string> dbg;         /* companion cc65 .dbg file (cc65 has no DWARF) */
+    optional<string> elf;         /* what is known of the program, or the .elf beside it */
     optional<boolean> stopOnEntry;
     optional<boolean> stopOnExit; /* keep the session stopped (not terminated) on exit */
 };
@@ -75,7 +74,6 @@ DAP_IMPLEMENT_STRUCT_TYPEINFO_EXT(RP6502LaunchRequest, LaunchRequest, "launch",
                                   DAP_FIELD(program, "program"),
                                   DAP_FIELD(args, "args"),
                                   DAP_FIELD(elf, "elf"),
-                                  DAP_FIELD(dbg, "dbg"),
                                   DAP_FIELD(stopOnEntry, "stopOnEntry"),
                                   DAP_FIELD(stopOnExit, "stopOnExit"));
 } // namespace dap
@@ -1746,11 +1744,10 @@ extern "C" void dap_start(void)
                 return dap::Error("ROM argv overflow");
         }
         std::string elf = req.elf.value("");
-        std::string dbg = req.dbg.value("");
         bool soe = req.stopOnEntry.value(false);
         bool sox = req.stopOnExit.value(true);
 
-        post([program, args, soe, sox, elf, dbg]() {
+        post([program, args, soe, sox, elf]() {
             /* What is known of the program (program.h) and CPU state are owned
              * by the machine's thread; the loads and segment push run here, under
              * the machine lock dap_pump runs in, so a reader-thread handler, which
