@@ -90,12 +90,14 @@ static bool at_instruction(uint16_t pc)
     if (a_pushed)
         return false;
     dwarf_regs_t regs = last;
+    bool no_rs0 = false; /* the way to RS0 goes through an RS15 that is not known */
     for (int i = depth; dwarf_frame_has(df, regs.at); )
     {
+        no_rs0 |= dwarf_info_frame_reg(di, regs.at) == 15 && !regs.rs15_ok;
         bool ok = dwarf_frame_step(df, &regs, rd) && --i >= 0;
         const dwarf_regs_t *want = &calls[ok ? i : 0];
         ok = ok && regs.pc == want->pc && regs.at == want->at && regs.s == want->s &&
-             (rs0_split || !regs.rs0_ok || regs.rs0 == want->rs0) &&
+             (regs.rs0_ok ? rs0_split || regs.rs0 == want->rs0 : no_rs0) &&
              (rs0_split || !regs.rs15_ok || regs.rs15 == want->rs15);
         if (!ok)
         {

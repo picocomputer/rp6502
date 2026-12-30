@@ -688,11 +688,12 @@ void unwind_stack()
             f.base_ok = regs.rs15_ok;
         }
         g_frames.push_back(f);
-        if (dwarf_frame_has(g_dframe, regs.at)
-                ? !dwarf_frame_step(g_dframe, &regs, dap_readmem)
-                : !scan_for_caller(&regs))
-            break;
-        if (!src_addr_to_func(regs.at))
+        if (!dwarf_frame_has(g_dframe, regs.at))
+        {
+            if (!scan_for_caller(&regs))
+                break;
+        }
+        else if (!dwarf_frame_step(g_dframe, &regs, dap_readmem) || !src_addr_to_func(regs.at))
             break;
     }
     if (g_cc65)
