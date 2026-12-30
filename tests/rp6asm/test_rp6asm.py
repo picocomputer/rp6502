@@ -356,6 +356,11 @@ class Expressions(unittest.TestCase):
              "8:1: c is already a Python class, defined on line 4", "10:1: d is already a Python function, defined on line 5"),
             ("from math import *\npi: nop", "2:1: pi is already a Python variable, defined on line 1"),
             (".macro m n\n.end\n m(5)", "3:2: m is a macro; write it without the parentheses"),
+            ("foo: nop\ndef foo(): return 1\n .byte foo()\n foo", "2:1: foo is already a label, defined on line 1"),
+            (".macro m p\np: nop\n.end\n m 1\n.for i in [1]\ni: nop\n.end", "2:1: p is already a parameter of this macro",
+             "6:1: i is already the variable of this .for"),
+            ("def q(): return 1\nasm('q: nop')", "2:6: q is already a Python function, defined on line 1"),
+            ("foo: nop\n foo", "2:2: foo is a label, defined on line 1, and not an instruction"),
             (" lda len\n next 5", "1:6: len is a Python function, not a value", "2:2: next is a Python function, not an instruction"),
         ):
             with self.subTest(text):
@@ -1831,8 +1836,11 @@ class Arrays(unittest.TestCase):
         self.assertEqual(dict(program.build().pieces), {0x300: b"\0\4", 0x400: hello})
         self.assertEqual(code(".macro m *names\n .word names\n.end\n.for i in [1, 2]\n m \"A\", \"B\"\n.end\n"),
                          bytes.fromhex("0802 0902 0A02 0B02") + b"ABAB")
+        # In the segment of the texts, with a label from further down in a list, and in a list that has a name.
+        self.assertEqual(code('.segment RP6ASM, at=$200\nt: .word "A", t'), bytes.fromhex("0402 0002 41"))
+        self.assertEqual(code('names = ["A", k]\n .word names, [names, 1]\nk:'), bytes.fromhex("0A02 0A02 0B02 0A02 0100 41 41"))
         self.assertEqual(errors(' .word t\nt = "A"\n .dword "B"'), [
-            "1:8: define this text further up: .word puts it in memory when it comes to it", '3:9: a number is needed here, not the text "B"; write \'B\' for the character\'s number'])
+            "1:8: .word must know a text when it comes to it; define it, and what it depends on, further up", '3:9: a number is needed here, not the text "B"; write \'B\' for the character\'s number'])
 
     def test_an_array(self):
         self.assertEqual(code("from array import array\n .byte array(\"B\", [1, 2]), 3\n .word array(\"H\", [1, 0x1234])"), bytes.fromhex("010203 0100 3412"))
@@ -2087,7 +2095,7 @@ class ScriptErrors(unittest.TestCase):
             ("s: .if e - s > 3\n nop\n.else\n .res 5\n.end\ne:", "1:4: this condition contradicts itself"),
             (".for i in range(5 - (e - s))\n .byte i\n.end\ns: .res e2 - s2\ne:\ns2: .if e - s < 1\n nop\n .end\ne2:", "1:1: this value never settles"),
             ("v = 3\nif True:\n    v = 4\n lda #v", "3:5: v is already a constant, defined on line 1"),
-            ("n = 0\ndef f():\n    global n\n    n += 1\n f\n lda #n", "5:2: n is a constant, defined on line 1, and a Python variable too"),
+            ("n = 0\ndef f():\n    global n\n    n += 1\n f\n lda #n", "1:1: n is a constant, and Python code gives the name another value"),
             ("if True: v = 4\nv: lda v\n bne v", "2:1: v is already a Python variable, defined on line 1"),
             (".if 0\n.elsif 1\n nop\n.endif", "1:1: this .if has no .end", "2:1: there is no .elsif", "4:1: there is no .endif"),
             (".if 0\n nop\n.else if 1\n nop\n.end if", "3:1: write .elif for .else if", "5:1: nothing goes after .end"),

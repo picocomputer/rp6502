@@ -1078,13 +1078,26 @@ class Use(Later):
         return self.program._seen(f"{self.name}.{member}", self.scope)
 
     def holds_text(self):
-        """Whether a text or bytes are written in it, or a name in it is one."""
-        todo = [*self.formula.function.__code__.co_consts, *(s.answer for s in self.symbols)]
+        """Whether a text or bytes are written in it, or a name in it has one."""
+        todo = [self]
+        seen = set()
         while todo:
             value = todo.pop()
             if isinstance(value, (str, bytes)):
                 return True
-            todo += value if isinstance(value, (list, tuple)) else ()
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
+            if isinstance(value, Constant) and value.answer is UNKNOWN:
+                todo.append(value.source)
+            elif isinstance(value, Use) and value.answer is UNKNOWN:
+                todo += value.formula.function.__code__.co_consts if value.formula.function else ()
+                todo += value.symbols
+            elif isinstance(value, Symbol):
+                todo.append(value.answer)
+            else:
+                value = plain(value)
+                todo += value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ()
         return False
 
     def __call__(self, *args, **kwargs):
@@ -1577,7 +1590,7 @@ class Data(Item):
             for v in value:
                 self.put(out, v, pos)
         elif self.unit == 2 and isinstance(value, (str, bytes)):
-            raise AsmError("define this text further up: .word puts it in memory when it comes to it", pos)
+            raise AsmError(".word must know a text when it comes to it; define it, and what it depends on, further up", pos)
         else:
             out += fit(value, self.unit, pos)
 
@@ -2824,7 +2837,11 @@ def given_names(node):
                 yield name.asname or name.name.split(".")[0], n.lineno
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
             yield n.id, n.lineno
-        elif not isinstance(n, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        elif isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            for part in ast.walk(n):  # := in it is for the scope around it
+                if isinstance(part, ast.NamedExpr):
+                    yield part.target.id, part.lineno
+        elif not isinstance(n, ast.Lambda):
             yield from given_names(n)
 
 
@@ -3647,6 +3664,7 @@ class Program:
         self._sizing = []  # all of them, each after those that its size needs
         self._streams = []
         self._scopes = []
+        self._collided = []  # each name with two meanings, or with one that is taken, and the Message
         self._python_names = {}  # by the id of an env and the name, the Where of the Python that made it
         self._scope = self._outermost = Scope(self)
         self._twins[self._outermost] = last
@@ -4081,13 +4099,9 @@ class Program:
         reserved = cannot_name(name)
         if reserved:
             self._lost.add(name)
-            self._error(reserved)
+            self._collision(name, reserved)
             return
-        env = (self._scope.outside if name in self._where.built else self._scope).env
-        first = self._python_names.get((id(env), name))
-        if first and name in env:
-            self._error(f"{name} is already {kind_of(env[name])}, defined {first.seen_from(self._where)}")
-            del env[name]  # one report is enough
+        self._check_python(name)
         names = self._names_for(name)
         if self._weak and name[0] != "@" and not isinstance(item, (Scope, Place)):
             if not self._weak.optional and self._gives_way(name, item):
@@ -4104,6 +4118,30 @@ class Program:
             names[name] = item
         else:
             self._defined_twice(name, item, first)
+
+    def _collision(self, name, text, where=None):
+        self._error(text, None, where)
+        self._collided.append((name, self.errors[-1]))
+
+    def _check_python(self, name):
+        """Reports a name that is one of Python's already where it is
+        defined now."""
+        scope = self._scope.outside if name in self._where.built else self._scope
+        if name in scope.env and not self._scope.in_string:
+            if scope.given:
+                self._collision(name, f"{name} is already a parameter of this macro")
+                return
+            if name in scope.turns[0]:
+                self._collision(name, f"{name} is already the variable of this .for")
+                return
+        while scope.parent and scope.parent.names is scope.names:  # the text of an asm() or a block
+            scope = scope.parent
+        first = self._python_names.get((id(scope.env), name))
+        if first and name in scope.env:
+            value = scope.env[name]
+            if self._weak_defs.get((id(scope.env), name), (None,))[0] is not value:  # it gives way
+                self._collision(name, f"{name} is already {kind_of(value)}, defined {first.seen_from(self._where)}")
+            del scope.env[name]  # one report is enough
 
     def _names_for(self, name):
         """The dict that a definition of a name goes in, here."""
@@ -4346,11 +4384,12 @@ class Program:
                 for name, line in stored.items():
                     if name in env:
                         where = Where(Statement("", (), self._where.file, line, None), self._where.up)
-                        self._python_names.setdefault((id(env), name), where)
+                        self._python_names[id(env), name] = where
                         if name in names:
                             del env[name]
-                            self._error(f"{name} is already {self._kind(names[name])}, defined "
-                                        f"{self._seen_from(names[name], where)}", None, where)
+                            if not self._weak or self._weak.optional:
+                                self._collision(name, f"{name} is already {self._kind(names[name])}, defined "
+                                                f"{self._seen_from(names[name], where)}", where)
         except Exception as e:
             self._lost.update(code.co_names)
             raise self._python_error(e) from None
@@ -4358,9 +4397,11 @@ class Program:
     @staticmethod
     def _kind(symbol):
         """What a name of the program is."""
-        if isinstance(symbol, Macro) or callable(symbol.answer):
-            return "a macro"
-        kinds = (Label, "a label"), (Scope, "a namespace"), (Place, "a segment"), (Struct, "a struct")
+        if callable(symbol.answer):
+            return "a macro" if hasattr(symbol.answer, "names") else "a function"  # those of ria_op() have names
+        if isinstance(symbol.answer, Struct):
+            return "a struct"
+        kinds = (Macro, "a macro"), (Label, "a label"), (Scope, "a namespace"), (Place, "a segment")
         return next((text for kind, text in kinds if isinstance(symbol, kind)), "a constant")
 
     @staticmethod
@@ -4656,9 +4697,8 @@ class Program:
 
     def _no_macro(self, word, rest):
         label = self._find((PASSED, word, None), self._scope)[0]
-        if isinstance(label, Label) and self._function(word, self._scope):
-            self._error(f"{word} is a label here, defined {label.where.seen_from(self._where)}, and an instruction too; "
-                        "give the label another name")
+        if isinstance(label, (Label, Constant)):
+            self._error(f"{word} is {self._kind(label)}, defined {self._seen_from(label, self._where)}, and not an instruction")
             return
         following = re.match(r"\.?\w*", rest)[0].lower()
         if following in OPCODES or is_ours(following):
@@ -4799,13 +4839,15 @@ class Program:
         """Two bytes for each number, low byte first. A text or bytes go in
         the segment RP6ASM, and the word is their address."""
         item = Data(2)
-        item.values = [self._later(self._apart_from(v), item) for v in map(self._later, args, itertools.repeat(item))]
-        self._add(item)
+        item.values = values = [self._later(v, item) for v in args]
+        self._add(item)  # before the texts, which can go in the same segment
+        for i, value in enumerate(values):
+            values[i] = self._later(self._apart_from(value), item)
 
     def _apart_from(self, value):
         """The value of an item of .word, with the address of each text."""
         answer = value.answer if isinstance(value, Symbol) else plain(listed(value))
-        if isinstance(value, Use) and answer is UNKNOWN and value.formula.function and value.holds_text():
+        if isinstance(value, Use) and answer is UNKNOWN and value.holds_text():
             answer = self._spread(value)  # a list with a label from further down in it
             answer = UNKNOWN if answer is value else answer
         if isinstance(value, Symbol):
@@ -5116,7 +5158,7 @@ class Program:
         (_complain, "error"), (_warn, "warning"), (_unsafe, "unsafe"), (_print, "print"), (_contents, "file"),
         (_two_bytes, "word"),
     ):
-        method.__qualname__ = name
+        method.__name__ = method.__qualname__ = name
     del method, name
 
     # -- What names mean
@@ -5211,11 +5253,20 @@ class Program:
         if self.errors:
             raise BuildError(self._in_order(self.errors + self.warnings))
 
+    def _text_of(self, message):
+        """The line that a Message is about."""
+        lines = self._sources.get(message[0], "").split("\n")
+        return lines[message[1] - 1] if message[1] <= len(lines) else ""
+
     def _in_order(self, messages):
         """Messages, each once, by the line of the main source that led
         there."""
         files = list(self._sources)
         order = {f: i for i, f in enumerate(files)}
+        reported = [message for _, message in self._collided]
+        if reported:  # what else is wrong on a line with one of these names can come from that
+            names = re.compile(rf"(?<![\w@])(?:{'|'.join({re.escape(name) for name, _ in self._collided})})\b")
+            messages = [m for m in messages if m in reported or not names.search(self._text_of(m))]
         once = {m[:4]: m for m in reversed(messages)}
         return sorted(once.values(), key=lambda m: (order.get(m.top[0], len(files)), m.top, m))
 
@@ -5776,7 +5827,12 @@ class Program:
         around it has too, and those that a global gave to Python."""
         for scope in self._scopes:
             for name in scope.env.keys() & scope.names.keys():
-                self._check_clash(name, scope)
+                if scope.in_string:
+                    self._check_clash(name, scope)
+                elif not any(name == other for other, _ in self._collided):  # a global in a def made it
+                    symbol = scope.names[name]
+                    self._collision(name, f"{name} is {self._kind(symbol)}, and Python code gives the name another value",
+                                    symbol.where)
 
     def _find_again(self, ref, use, old, level):
         """What a ref stands for in the end: what it did, unless a nearer
