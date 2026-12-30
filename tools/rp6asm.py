@@ -728,9 +728,17 @@ def listed(value):
     the computer's memory holds, so there is a limit."""
     if isinstance(value, Iterator):
         value = list(itertools.islice(value, MAX_ITEMS + 1))
+    if hasattr(type(value), "ndim") and hasattr(type(value), "tolist") and value.ndim == 0:
+        return value.tolist()  # one number from an array of NumPy is no int
     if isinstance(value, (list, tuple, range)) and len(value) > MAX_ITEMS:
         raise AsmError(f"this gives more than {MAX_ITEMS} values, or has no end")
     return value
+
+
+def plain(value):
+    """The value, but a list, or lists in a list, for an array of NumPy, and
+    for all else that can make a list of itself."""
+    return value.tolist() if hasattr(type(value), "tolist") else value
 
 
 def kept(value):
@@ -755,6 +763,8 @@ def frozen(value):
         return rebuilt(value, map(frozen, value))
     if isinstance(value, dict):
         return {k: frozen(v) for k, v in value.items()}
+    if hasattr(type(value), "tolist") and hasattr(type(value), "copy"):
+        return value.copy()
     return value
 
 
@@ -815,7 +825,8 @@ FUNCTIONS = {
 }  # fmt: skip
 
 COMPARED = {ast.Eq: _equal, ast.NotEq: _equal, ast.In: _among, ast.NotIn: _among}
-GLOBALS = {"__builtins__": {}, **{f.__name__: f for f in (*PREFIXES.values(), _equal, _among)}}
+# NumPy imports parts of itself as it is used, which asks the caller's built-ins.
+GLOBALS = {"__builtins__": {"__import__": __import__}, **{f.__name__: f for f in (*PREFIXES.values(), _equal, _among)}}
 
 
 class Later(Symbol):
@@ -1513,6 +1524,7 @@ class Data(Item):
         return size
 
     def count(self, value):
+        value = plain(value)
         if isinstance(value, int):
             return self.unit
         if isinstance(value, (str, bytes)):
@@ -1532,6 +1544,7 @@ class Data(Item):
         return bytes(out)
 
     def put(self, out, value, pos):
+        value = plain(value)
         if self.unit == 1 and isinstance(value, bytes):
             out += value
         elif self.unit == 1 and isinstance(value, str):

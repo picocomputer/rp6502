@@ -1792,6 +1792,33 @@ dest = $30
         self.assertEqual(code('def d():\n    asm("""\nl: dex\n bne l\n    """)\nl: d\n d\n bra l'), bytes.fromhex("CAD0FD CAD0FD 80F8"))
 
 
+class Arrays(unittest.TestCase):
+    """What has a tolist(), as the arrays of NumPy, goes in .byte as it is."""
+
+    def test_an_array(self):
+        self.assertEqual(code("from array import array\n .byte array(\"B\", [1, 2]), 3\n .word array(\"H\", [1, 0x1234])"), bytes.fromhex("010203 0100 3412"))
+        self.assertEqual(errors("from array import array\n .byte 5, array(\"H\", [1, 256])"), [
+            "2:11: 256 ($100) does not fit in one byte, which holds up to 255; < before a value takes its low byte and > its high byte"])
+
+    def test_numpy(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("no NumPy")
+        head = "import numpy as np\nwave = np.arange(4)\ngrid = wave.reshape(2, 2)\n"
+        for text, want in (
+            (".byte wave", "00010203"), (".byte wave * 2 + 1", "01030507"), (".byte grid.T", "00020103"), (".byte grid[1], -wave", "0203 00FFFEFD"),
+            (".word wave[1:3]", "01000200"), (".byte len(wave), wave.sum(), wave[3]", "040603"), ("lda #wave[2]\n ldx #<(wave[3] * 1000)", "A902 A2B8"),
+            (".for n in wave[1:]\n .byte n\n.end", "010203"), (".if wave[1] == 1\n nop\n.end", "EA"), (".res wave[2]\n.byte (wave * 1.0).astype(int)", "0000 00010203"),
+            (".byte wave + e - e\ne:", "00010203"), (".if e > 0\n.byte wave\n.end\ne:", "00010203"), ('.asset "x", wave\n nop', "EA"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(code(head + text), bytes.fromhex(want))
+        self.assertEqual(errors(head + ".byte wave / 2"), ["4:7: 0.0 is not a whole number; divide with //, or use int()"])
+        self.assertEqual(errors(head + "lda #wave"), ["4:6: a number is needed here, not a ndarray"])
+        self.assertEqual(errors(head + ".byte wave + 300")[0][:17], "4:7: 300 ($12C) d")
+
+
 class Namespaces(unittest.TestCase):
     def test_reopened(self):
         text = ".namespace s, public=(p, q)\nk = 1\np: jsr r\n.end\n nop\n.namespace s\nq: jsr p\nr: lda #k\n jsr s.r\n.end\n jsr s.q"
