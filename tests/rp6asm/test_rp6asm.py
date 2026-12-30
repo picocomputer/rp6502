@@ -2345,6 +2345,19 @@ start: time
         self.assertEqual(program.value("close_file").op, 0x15)
         self.assertEqual(program.value("five")(), 5)
 
+    def test_lists(self):
+        """A list is the same as its items with commas."""
+        def same(listed, written):
+            self.assertEqual(build(self.HEAD + listed).pieces, build(self.HEAD + written).pieces)
+        same('xstack_push ["AB", [$CC, 1]]', 'xstack_push b"AB\\xCC\\1"')
+        same("xstack_push range(3)", 'xstack_push b"\\0\\1\\2"')
+        same("xreg 1, 0, 1, [3, [2, v]], 0", "xreg 1, 0, 1, 3, 2, v, 0")
+        same("xreg 1, 0, 1, [v]", "xreg 1, 0, 1, v")
+        same('ria_exec ["x", "3"], (v)', 'ria_exec "x", "3", (v)')
+        self.assertEqual(errors(self.HEAD + "xstack_push range(256), #2"), [])
+        self.assertEqual(errors(self.HEAD + 'remove ["a", "b"]'), ["5:8: this takes one string, not a list; + joins strings"])
+        self.assertIn("XSTACK holds 512 bytes", errors(self.HEAD + 'xstack_push "x" * 513')[0])
+
     def test_definitions(self):
         program = build('.include "rp6asm.inc"\nstart: nop')
         f_stat, mktime, uint8 = map(program.value, ("f_stat", "mktime", "uint8"))
@@ -2608,7 +2621,7 @@ def wave(a, b): return [b, a]
         # What a value has to be is said at the line with the xreg.
         for value, want in (
             ("$12345", "74565 does not fit in two bytes, which hold -32768 to 65535"), ("1.5", "1.5 is not a whole number"),
-            ('"ab"', 'a number is needed here, not the text "ab"'), ("[1, 2]", "a number is needed here, not a list"),
+            ('"ab"', 'a number is needed here, not the text "ab"'),
         ):
             for args, col in ((value, 22), ("k", 22), ("1, 2, 3, 4, 5, " + value, 8)):
                 with self.subTest(args=args):

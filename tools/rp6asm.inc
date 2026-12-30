@@ -97,6 +97,18 @@ VIA_PA2     = VIA+$F            ; port A without the handshake
 
 ; ---- Extended registers
 
+def ria_is_list(value):         # the arrays of NumPy too
+    return isinstance(value, (list, tuple, range)) or hasattr(type(value), "tolist")
+
+; The values, with what is in each list in its place.
+def ria_flat(values):
+    flat = []
+    for value in values:
+        value = value.tolist() if hasattr(type(value), "tolist") else value
+        flat += ria_flat(value) if ria_is_list(value) else [value]
+    return flat
+
+
 ; Sets extended registers: the one at index, and with more values those after
 ; it. This maps the keyboard to its place in XRAM:
 ;
@@ -111,6 +123,10 @@ VIA_PA2     = VIA+$F            ; port A without the handshake
 ; or by a loop where that is shorter.
 
 .macro xreg device, channel, index, *values
+
+.if any([ria_is_list(value) for value in values])
+        xreg    device, channel, index, *ria_flat(values)
+.else
 
 def ria_is_zero(byte):              # a name defined further down is not known yet
     return isinstance(byte, int) and byte == 0
@@ -159,6 +175,7 @@ call:   lda     #$01
         sta     RIA_OP
         jsr     RIA_SPIN
 .end
+.end
 
 
 ; ---- Operations of the RIA
@@ -196,6 +213,9 @@ call:   lda     #$01
 ; Where the list has "push", put the data on XSTACK first:
 ;         xstack_push buffer, #100
 ;         write_xstack fd
+;
+;         xstack_push ["Game over", $0D, $0A]
+;         write_xstack #STDOUT
 ;
 ; A call can use what the one before it left there. This prints the time:
 ;         time
@@ -309,10 +329,13 @@ def ria_store(byte, to):
 ; Pushes a path and the arguments of a ROM, the last one first, and then the
 ; table of where each begins.
 def ria_strings(args):
-    if len(args) > 16:
-        error(f"a ROM takes a path and at most 15 arguments, not {len(args) - 1}")
+    strings = []
+    for arg in args:
+        strings += [arg] if arg.form else [raw("", text) for text in ria_flat([arg.value])]
+    if len(strings) > 16:
+        error(f"a ROM takes a path and at most 15 arguments, not {len(strings) - 1}")
         return
-    for arg in reversed(args):
+    for arg in reversed(strings):
         ria_string(arg, "xstack_push_arg")
     asm("jsr xstack_push_table")
 
@@ -320,6 +343,9 @@ def ria_strings(args):
 ; Pushes a string, with its 0.
 def ria_string(arg, routine="xstack_push_string"):
     text = arg.value
+    if ria_is_list(text):
+        error("this takes one string, not a list; + joins strings")
+        return
     if isinstance(text, (str, bytes)) and len(text) > 255:
         error(f"this string has {len(text)} characters, and 255 is the most")
     if arg.form == "(":
@@ -349,18 +375,25 @@ def ria_string(arg, routine="xstack_push_string"):
 ;         xstack_push buffer, #100
 ;         write_xstack fd
 ;
-; Text needs no number: xstack_push "Hello"
+; Data that is written here needs no number. It can be all that .byte takes:
+;
+;         xstack_push "Hello"
+;         xstack_push [$CC, $BB, "Hello"]
 def xstack_push(source: raw, count: raw = None):
-    if isinstance(source.value, (str, bytes)):
-        text, count = source.value, raw("#", len(source.value))
+    data = source.value
+    if isinstance(data, (str, bytes)) or ria_is_list(data):
         asm("""
         .in RP6ASM
-        constant: .byte text
+        constant: .byte data
+        constant_end:
         .end
+            .assert size(constant, constant_end) <= 512, "XSTACK holds 512 bytes"
             ldy #<constant
             sty xstack_from
             ldy #>constant
             sty xstack_from+1
+            lda #<size(constant, constant_end)
+            ldx #>size(constant, constant_end)
         """)
     else:
         xstack_place(source, "xstack_from")
