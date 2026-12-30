@@ -2345,6 +2345,27 @@ start: time
         self.assertEqual(program.value("close_file").op, 0x15)
         self.assertEqual(program.value("five")(), 5)
 
+    def test_registers(self):
+        """a and ax are what is in the registers, for the last value."""
+        call = "8DEFFF 20F1FF"
+        for line, want in (
+            ("close_file a", "8DF4FF A915" + call), ("f_lseek #0, #1, A", "8DF4FF 9CECFF A9018DECFF A91D" + call),
+            ("ria_exit a", "8DF4FF 9CF6FF A9FF 8DEFFF"), ("ria_exit ax", "8DF4FF 8EF6FF A9FF 8DEFFF"),
+        ):
+            with self.subTest(line):
+                self.assertEqual(code(self.HEAD + line), bytes.fromhex(want))
+        self.assertEqual(build(self.HEAD + "xstack_pop v, ax").pieces, build(self.HEAD + "xstack_pop v").pieces)
+        last = "can only be the last value of a call, where the ABI has a number"
+        for line, want in (
+            ("close_file ax", "8: this takes a uint8, so write a and not ax"), ("read_xstack a, #1", "8: a " + last),
+            ("remove ax", "8: ax " + last), ('ria_exec "x", a', "8: a " + last), ("localtime a", "8: a " + last),
+            ("xstack_push a, #1", "8: a can be the number of bytes, and not the place"),
+            ("lda ax", "12: ax is the registers A and X and cannot be used here"),
+        ):
+            with self.subTest(line):
+                self.assertEqual(errors(self.HEAD + line), ["5:" + want])
+        self.assertEqual(errors("AX: nop"), ["1:1: AX is the registers A and X and cannot be a name"])
+
     def test_lists(self):
         """A list is the same as its items with commas."""
         def same(listed, written):

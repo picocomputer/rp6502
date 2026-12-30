@@ -2352,6 +2352,7 @@ PYTHON_PARTS = re.compile(
     r'''\#.*|"""|\'\'\'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[()\[\]{}]''')
 
 
+REGISTERS = ("a", "x", "y", "ax")
 OWN = ("asm", "cycles", "error", "file", "print", "raw", "size", "unsafe", "warning", "word")  # functions that a source has
 
 
@@ -2366,8 +2367,8 @@ def taken(name):
     """What a name is before the source defines anything, or None."""
     if keyword.iskeyword(name):
         return "a Python keyword"
-    if name.lower() in ("a", "x", "y"):
-        return "a register"
+    if name.lower() in REGISTERS:
+        return "a register" if len(name) == 1 else "the registers A and X"
     if name in OWN:
         return "a function of the assembler"
     if hasattr(builtins, name):
@@ -3067,8 +3068,10 @@ class Argument:
 
 @functools.lru_cache(None)
 def read_raw(text, pos):
-    """The form of the argument from pos on, "#", "(" or "", and the
+    """The form of the argument from pos on, "#", "(", "a", "ax" or "", and the
     expression in it."""
+    if text[pos:].strip().lower() in ("a", "ax"):
+        return text[pos:].strip().lower(), Known(None)
     form = "#" if text[pos] == "#" else ""
     tokens, end = tokenize(text, pos + len(form)), len(text)
     if not form and len(tokens) > 2 and tokens[0].text == "(" and all(t.depth for t in tokens[1:-1]):
@@ -3528,7 +3531,8 @@ def file(name):
 class raw:
     """What a function of Python gets for an argument when it asks for it as
     written: def push(*values: raw). For #5 the form is "#" and the value 5,
-    for (pointer) the form is "(", and for anything else it is "".
+    for (pointer) the form is "(", for the registers "a" or "ax" with the value
+    None, and for anything else it is "".
 
     The names in a dict that is the function's attribute names mean
     something in such an argument, without the function's name before them."""
@@ -5941,8 +5945,8 @@ class Program:
             if isinstance(use.scope.find(name)[0], Macro):
                 return NO_CALL.format(name)
             return f"there is no function {name}"
-        if name.lower() in ("x", "y", "a"):
-            return f"the register {name} cannot be used here"
+        if name.lower() in REGISTERS:
+            return f"{name} is {taken(name)} and cannot be used here"
         base, dot, member = name.rpartition(".")
         scope = self._symbol(base, use.scope) if dot else None
         if isinstance(scope, Scope):

@@ -194,6 +194,8 @@ call:   lda     #$01
 ;         #100                    ; this number
 ;         fd                      ; the variable at fd
 ;         uint8(count)            ; a variable of another size than in the list
+;         a                       ; what is in A, for the last value
+;         ax                      ; what is in A and X, for the last value
 ;
 ; A string, of up to 255 characters:
 ;         "scores.dat"            ; this text
@@ -252,6 +254,8 @@ def ria_fits(value, size, signed):
     return low <= value < low + (1 << 8 * size)
 
 
+RIA_ONLY_LAST = "{} can only be the last value of a call, where the ABI has a number"
+
 ; Makes the macro for an operation, from its ABI. The names are those of its
 ; values, each with its type, and of constants for them.
 def ria_op(op, /, returns, pop=None, **names):
@@ -270,8 +274,20 @@ def ria_op(op, /, returns, pop=None, **names):
             count = sum(p != "push" for p in params.values())
             error(f"this takes {count} value{'s' * (count != 1)}, not {len(args)}")
             return
+        last = [*params.values()][-1] if args else None
+        if args and args[-1].form in ("a", "ax") and last not in ("push", "string", int64):
+            if last.size < len(args[-1].form):
+                error(f"this takes {last.title}, so write a and not ax")
+            asm("sta RIA_A")                # first, because the other values need A
+            if last.size == 2:
+                asm("stx RIA_X" if args[-1].form == "ax" else "stz RIA_X")
+            args = args[:-1] + (None,)
         for (name, param), arg in zip([*params.items()][len(left_out):], args):
-            if param == "push":
+            if arg is None:                 # it is in its register
+                continue
+            if arg.form in ("a", "ax"):
+                error(RIA_ONLY_LAST.format(arg.form))
+            elif param == "push":
                 error(f"xstack_push goes before this, for {name}; leave it out here")
             elif param == "string":
                 ria_string(arg)
@@ -343,6 +359,9 @@ def ria_strings(args):
 ; Pushes a string, with its 0.
 def ria_string(arg, routine="xstack_push_string"):
     text = arg.value
+    if arg.form in ("a", "ax"):
+        error(RIA_ONLY_LAST.format(arg.form))
+        return
     if ria_is_list(text):
         error("this takes one string, not a list; + joins strings")
         return
@@ -420,6 +439,9 @@ def xstack_drop():
 
 ; Y does it, because the count can be in A and X.
 def xstack_place(arg, to):
+    if arg.form in ("a", "ax"):
+        error(f"{arg.form} can be the number of bytes, and not the place")
+        return
     place, low, high = arg.value, "#<place", "#>place"
     if arg.form == "(":
         low, high = "place", "place+1"
@@ -432,7 +454,9 @@ def xstack_place(arg, to):
 
 
 def xstack_count(count):
-    if count:
+    if count and count.form == "a":
+        asm("ldx #0")
+    elif count and count.form != "ax":      # and with no count it is in A and X too
         (low, first), (high, second) = ria_value(count, ria_int(2, False))
         asm(f"""
             lda {low}first
