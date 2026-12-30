@@ -50,6 +50,7 @@ enum
     DW_AT_high_pc = 0x12,
     DW_AT_location = 0x02,
     DW_AT_const_value = 0x1c,
+    DW_AT_address_class = 0x33,
     DW_AT_upper_bound = 0x2f,
     DW_AT_count = 0x37,
     DW_AT_data_member_location = 0x38,
@@ -355,6 +356,7 @@ typedef struct
     uint32_t member_off;
     int64_t const_value;
     bool has_const_value;
+    bool xram;
 } die_t;
 
 typedef struct
@@ -848,6 +850,9 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
                 else
                     d.member_off = (v.kind == FV_I) ? (uint32_t)v.s : (uint32_t)v.u;
                 break;
+            case DW_AT_address_class:
+                d.xram = v.u == 1; /* rp6asm.py marks a variable in XRAM so */
+                break;
             case DW_AT_const_value:
                 d.const_value = (v.kind == FV_I) ? v.s : (int64_t)v.u;
                 d.has_const_value = true;
@@ -895,7 +900,9 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
         g.name = d->name;
         g.type = d->has_type ? build_type(&cu, die_index_by_off(&cu, d->type_ref), 0) : NULL;
         uint16_t gabs;
-        if (resolve_static_loc(d->loc, d->loc_len, &rc, &gabs))
+        if (d->xram)
+            g.addr_ok = false;
+        else if (resolve_static_loc(d->loc, d->loc_len, &rc, &gabs))
         {
             g.addr = gabs;
             g.addr_ok = true;

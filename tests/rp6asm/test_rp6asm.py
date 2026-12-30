@@ -9,6 +9,7 @@ import contextlib
 import io
 import os
 import random
+import struct
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ TOOLS = os.path.join(HERE, "..", "..", "tools")
 sys.path.insert(0, TOOLS)
 
 import rp6asm  # noqa: E402
-from rp6502 import Symbols  # noqa: E402
+from rp6502 import Elf, Symbols  # noqa: E402
 
 EMU = os.environ.get("RP6502_EMU") or os.path.join(HERE, "../../build/sokol/linux/release/rp6502-emu")
 
@@ -2413,6 +2414,139 @@ FIVE = 6
 start: show (FIVE), #FIVE+1, (1)+2, "a", last=#1
 """)
         self.assertEqual(program.pieces[0][1], b"(\6#\7\3a#\1")
+
+
+def line_rows(data):
+    """The (address, file, line) of each row of a .debug_line, with None for
+    the file where a run ends. It knows only what rp6asm.py writes."""
+    def uleb():
+        nonlocal at
+        value = shift = 0
+        while True:
+            byte = data[at]
+            at += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                return value, shift, byte
+    at, rows = 0, []
+    while at < len(data):
+        end = at + 4 + int.from_bytes(data[at : at + 4], "little")
+        code = at + 12 + int.from_bytes(data[at + 8 : at + 12], "little")
+        *_, files = data[at + 12 : code].partition(b"\2\1\x08\2\x0b")
+        files = [name.decode() for name in files[1:-2].split(b"\0\0")]
+        at, addr, file, line = code, 0, 1, 1
+        while at < end:
+            op = data[at]
+            at += 1
+            if op >= 13:
+                addr, line = addr + (op - 13) // 14, line + (op - 13) % 14 - 5
+                rows.append((addr, files[file], line))
+            elif op == 0 and data[at + 1] == 2:
+                addr = int.from_bytes(data[at + 2 : at + 6], "little")
+                at += 6
+            elif op == 0:
+                rows.append((addr, None, 0))
+                addr, file, line = 0, 1, 1
+                at += 2
+            else:
+                value, shift, last = uleb()
+                if op == 3:
+                    line += value - (1 << shift if last & 0x40 else 0)
+                elif op == 2:
+                    addr += value
+                else:
+                    file = value
+    return rows
+
+
+class ElfFile(unittest.TestCase):
+    LEVELS = """
+.xram
+ball: .bss 2
+tiles: .bss 256
+.end
+.region level, at=$4000, max=$6000
+.overlay castle, in=level, holds=C1
+.overlay cave, in=level, holds=C2
+.segment CODE, at=$0200
+.struct Point
+x: .res 1
+y: .res 2
+.end
+.macro twice
+        nop
+        nop
+.end
+start:  jsr go
+        twice
+        .for i in range(60)
+        lda words+i
+        .end
+        jsr C1.start
+        rts
+go:     rts
+words:   .word 1, 2, 3
+points: .res Point * 2
+SPEED = -3
+.asset "castle", castle
+.asset "cave", cave
+.segment C1
+door:   inc keys
+        rts
+keys:   .byte 0
+.segment C2
+bats:   rts
+"""
+
+    def setUp(self):
+        self.program = build(self.LEVELS)
+        self.elf = Elf(self.program.elf())
+        self.symbols = {s.name: s for s in self.elf.symbols()}
+
+    def home(self, name):
+        return self.elf.sections[self.symbols[name].section].name
+
+    def test_sections_hold_the_bytes(self):
+        for name in "CODE", "C1", "C2":
+            self.assertEqual(self.elf.section(name).data, self.program.bytes(name))
+
+    # catches: a label of one overlay, or of XRAM, taken for another at its address.
+    def test_each_symbol_is_in_its_section(self):
+        self.assertEqual((self.home("door"), self.home("bats"), self.home("ball")), ("C1", "C2", "the .xram at $0000"))
+        self.assertFalse(self.elf.section("the .xram at $0000").flags & Elf.ALLOC)
+        kinds = {n: self.symbols[n][1:4] for n in ("start", "go", "words", "points", "tiles", "keys")}
+        go = self.program.value("go")
+        self.assertEqual(kinds, {
+            "start": (0x200, go - 0x200, "function"), "go": (go, self.program.value("words") - go + 12, "function"),
+            "words": (go + 1, 6, "object"), "points": (go + 7, 6, "object"), "tiles": (2, 256, "object"), "keys": (0x4004, 1, "object")})
+
+    def test_the_memory_table(self):
+        memory = self.elf.section(".mos.memory")
+        strings = self.elf.sections[memory.link].data
+        rows = {}
+        for home, xram, overlay, region, unit, _ in struct.iter_unpack("<6I", memory.data):
+            names = [Elf._string(strings, n) if n else None for n in (overlay, region)]
+            rows[self.elf.sections[home].name] = (xram, *names, unit)
+        self.assertEqual(rows["CODE"], (0, None, None, 0xFFFFFFFF))
+        self.assertEqual(rows["the .xram at $0000"], (1, None, None, 0xFFFFFFFF))
+        self.assertEqual((rows["C1"][:3], rows["C2"][:3]), ((0, "castle", "level"), (0, "cave", "level")))
+        info = self.elf.section(".debug_info").data
+        for name, label in ("C1", b"door\0"), ("C2", b"bats\0"):
+            unit = rows[name][3]
+            size = 4 + int.from_bytes(info[unit : unit + 4], "little")
+            self.assertIn(label, info[unit : unit + size])
+
+    # The oracle is the program itself. A line of a macro is the line that uses it.
+    def test_every_instruction_has_its_line(self):
+        rows = line_rows(self.elf.section(".debug_line").data)
+        use = self.LEVELS.split("\n").index("        twice") + 1
+        expected = []
+        for item in self.program.instructions():
+            line = use if item.op == "nop" else item.where.line
+            if not expected or expected[-1] != line:
+                expected.append(line)
+        self.assertEqual([line for _, file, line in rows if file], expected)
 
 
 class Start(unittest.TestCase):

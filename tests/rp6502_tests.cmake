@@ -105,7 +105,7 @@ function(rp6502_test_rom name file)
     set(out ${RP6502_TEST_ROM_DIR}/${name})
     file(MAKE_DIRECTORY ${RP6502_TEST_ROM_DIR})
     add_custom_command(OUTPUT ${out}.rp6502
-        BYPRODUCTS ${out}.sym ${out}.lst
+        BYPRODUCTS ${out}.sym ${out}.elf ${out}.lst
         COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tools/rp6asm.py
             ${RP6502_TESTS_DIR}/${file} -o ${out}.rp6502 -l
             --depfile ${out}.d -I ${RP6502_TEST_LIB} ${defines}

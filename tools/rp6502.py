@@ -1149,6 +1149,322 @@ class ROM:
         return len(data)
 
 
+class Elf:
+    """A little-endian ELF32 file: the sections and symbols of a program. One
+    that is read can get more sections, and keeps all that it had."""
+
+    MACHINE = 6502
+    # What llvm-mos writes for a W65C02S.
+    FLAGS = 0x3B
+    SYMTAB, STRTAB, NOBITS = 2, 3, 8
+    MEMORY = 0x80006502  # of .mos.memory, a kind for the use of programs
+    WRITE, ALLOC, EXEC, ZEROPAGE = 1, 2, 4, 0x10000000
+    ABSOLUTE = 0xFFF1  # the section of a symbol that is only a number
+
+    class Section:
+        """data is None for one that has only a size, as bss."""
+
+        def __init__(self, name, data, kind=1, flags=0, addr=0, size=None, link=0, info=0, align=1, entry=0):
+            self.name, self.data, self.kind, self.flags, self.addr = name, data, kind, flags, addr
+            self.size = len(data) if size is None else size
+            self.link, self.info, self.align, self.entry = link, info, align, entry
+            self.offset = None  # its place in the file that was read
+
+    # kind is "object", "function" or None, and section the index of one.
+    Symbol = collections.namedtuple("Symbol", "name value size kind section")
+
+    def __init__(self, data=None, entry=0):
+        self.sections = [Elf.Section("", b"", 0, align=0)]
+        self.entry = entry
+        self.start = data  # the file that was read
+        if data is None:
+            return
+        if data[:6] != b"\x7fELF\x01\x01":
+            raise ValueError("not a little-endian ELF32 file")
+        (self.entry, _, table) = struct.unpack_from("<3I", data, 24)
+        entsize, count, names = struct.unpack_from("<3H", data, 46)
+        rows = [struct.unpack_from("<10I", data, table + i * entsize) for i in range(count)]
+        self.sections = []
+        for name, kind, flags, addr, offset, size, link, info, align, entry in rows:
+            name = Elf._string(data, rows[names][4] + name)
+            content = None if kind == Elf.NOBITS else data[offset : offset + size]
+            section = Elf.Section(name, content, kind, flags, addr, size, link, info, align, entry)
+            section.offset = offset
+            self.sections.append(section)
+
+    @staticmethod
+    def read(path):
+        with open(path, "rb") as f:
+            return Elf(f.read())
+
+    @staticmethod
+    def _string(data, at):
+        return data[at : data.index(b"\0", at)].decode()
+
+    def section(self, name):
+        """The first section with a name, or None."""
+        return next((s for s in self.sections if s.name == name), None)
+
+    def add(self, name, data, **fields):
+        """Adds a section and returns its index."""
+        self.sections.append(Elf.Section(name, data, **fields))
+        return len(self.sections) - 1
+
+    def append(self, name, data):
+        """Adds bytes to the end of a section, or makes it. Returns where
+        they begin in it."""
+        section = self.section(name)
+        if not section:
+            self.add(name, data)
+            return 0
+        at = section.size
+        section.data += data
+        section.size += len(data)
+        section.offset = None
+        return at
+
+    def symbols(self):
+        """Each Symbol of the symbol table, without those of sections and
+        files."""
+        found = []
+        for table in self.sections:
+            if table.kind != Elf.SYMTAB:
+                continue
+            strings = self.sections[table.link].data
+            for name, value, size, info, _, home in struct.iter_unpack("<IIIBBH", table.data):
+                if name and info & 0xF not in (3, 4):
+                    kind = {1: "object", 2: "function"}.get(info & 0xF)
+                    found.append(Elf.Symbol(Elf._string(strings, name), value, size, kind, home))
+        return found
+
+    def add_symbols(self, symbols, strings):
+        """Adds the symbol table, and the Strings that its names go in."""
+        rows = [bytes(16)]
+        for name, value, size, kind, home in symbols:
+            info = {"object": 1, "function": 2}.get(kind, 0)
+            rows.append(struct.pack("<IIIBBH", strings.add(name), value, size, info, 0, home))
+        self.add(".symtab", b"".join(rows), kind=Elf.SYMTAB, link=len(self.sections) + 1,
+                 info=len(rows), align=4, entry=16)  # fmt: skip
+        self.add(".strtab", bytes(strings.data), kind=Elf.STRTAB)
+
+    def add_memory(self, rows, strings):
+        """Adds .mos.memory, which says of each section what the ELF
+        standard has no place for. A row is six 32-bit words: the index of the
+        section; its memory, 0 for RAM and 1 for XRAM; the names of the overlay
+        that it is in and of the region where that takes turns with others, 0
+        without; and where the unit in .debug_info and the CIE in .debug_frame
+        are that are about this overlay alone, 0xFFFFFFFF without. Call it
+        before add_symbols(), which adds the Strings."""
+        data = b"".join(
+            struct.pack("<6I", section, memory, *(strings.add(n) if n else 0 for n in names), *offsets)
+            for section, memory, names, offsets in rows
+        )
+        self.add(".mos.memory", data, kind=Elf.MEMORY, link=len(self.sections) + 2, align=4, entry=24)
+
+    def to_bytes(self) -> bytes:
+        out = bytearray(self.start or bytes(52))
+        if not self.section(".shstrtab"):
+            self.add(".shstrtab", b"", kind=Elf.STRTAB)
+        names = Strings()
+        offsets = [names.add(s.name) if s.name else 0 for s in self.sections]
+        table = next(i for i, s in enumerate(self.sections) if s.name == ".shstrtab")
+        home = self.sections[table]
+        home.data, home.size, home.offset = bytes(names.data), len(names.data), None
+        rows = []
+        for name, s in zip(offsets, self.sections):
+            offset = s.offset
+            if offset is None and s.kind:
+                out += bytes(-len(out) % (s.align or 1))
+                offset = len(out)
+                out += s.data or b""
+            rows.append((name, s.kind, s.flags, s.addr, offset or 0, s.size, s.link, s.info, s.align, s.entry))
+        out += bytes(-len(out) % 4)
+        at = len(out)
+        for row in rows:
+            out += struct.pack("<10I", *row)
+        if self.start is None:
+            # An EXEC file without program headers: a ROM loads the program.
+            out[:52] = struct.pack("<4s5B7x2H5I6H", b"\x7fELF", 1, 1, 1, 0, 0, 2, Elf.MACHINE, 1,
+                                   self.entry, 0, at, Elf.FLAGS, 52, 32, 0, 40, len(rows), table)  # fmt: skip
+        else:
+            struct.pack_into("<I", out, 32, at)
+            struct.pack_into("<2H", out, 48, len(rows), table)
+        return bytes(out)
+
+
+class Strings:
+    """A string table of an ELF file."""
+
+    def __init__(self):
+        self.data = bytearray(1)
+        self.known = {}
+
+    def add(self, text):
+        if text not in self.known:
+            self.known[text] = len(self.data)
+            self.data += text.encode() + b"\0"
+        return self.known[text]
+
+
+class Dwarf:
+    """Writes DWARF 5: units with their tree of Dies and their lines, and call
+    frame information. add_to() puts all of it in an Elf, after what is there."""
+
+    # Tags, attributes and forms, by their names in the DWARF 5 standard.
+    TAGS = dict(array_type=0x01, label=0x0A, member=0x0D, compile_unit=0x11, structure_type=0x13,
+                union_type=0x17, subrange_type=0x21, base_type=0x24, constant=0x27, subprogram=0x2E,
+                variable=0x34)  # fmt: skip
+    ATTRIBUTES = dict(location=0x02, name=0x03, byte_size=0x0B, stmt_list=0x10, low_pc=0x11, high_pc=0x12,
+                      language=0x13, comp_dir=0x1B, const_value=0x1C, producer=0x25, count=0x37,
+                      data_member_location=0x38, decl_file=0x3A, decl_line=0x3B, encoding=0x3E,
+                      external=0x3F, address_class=0x33, type=0x49, ranges=0x55)  # fmt: skip
+    ADDR, DATA2, DATA4, DATA8, STRING, UDATA, SDATA = 0x01, 0x05, 0x06, 0x07, 0x08, 0x0F, 0x0D
+    REF4, SEC_OFFSET, EXPRLOC, FLAG_PRESENT = 0x13, 0x17, 0x18, 0x19
+    UNSIGNED = 0x07  # an encoding of a base type
+    ASSEMBLER = 0x8001  # DW_LANG_Mips_Assembler, the one that assemblers write
+
+    class Die:
+        """A tag, its attributes by name, and its children. An attribute is
+        text, a number, True, bytes that are an expression, another Die, or
+        a form and a number."""
+
+        def __init__(self, tag, **attributes):
+            self.tag = tag
+            self.attributes = {k: v for k, v in attributes.items() if v is not None}
+            self.children = []
+            self.offset = None
+
+        def add(self, tag, **attributes):
+            die = Dwarf.Die(tag, **attributes)
+            self.children.append(die)
+            return die
+
+    class Unit(Die):
+        """A compile unit. lines are runs of code: each a list of (address,
+        file, line), and the address where it ends."""
+
+        def __init__(self, name, directory, producer, language):
+            super().__init__("compile_unit", producer=producer, language=(Dwarf.DATA2, language),
+                             name=name, comp_dir=directory)  # fmt: skip
+            self.lines = []
+            self.at = None  # where it is in .debug_info, once it is written
+
+    def __init__(self):
+        self.units = []
+        self.frames = bytearray()
+        self._abbrevs = {}
+
+    def unit(self, name, directory, producer, language=ASSEMBLER):
+        self.units.append(Dwarf.Unit(name, directory, producer, language))
+        return self.units[-1]
+
+    @staticmethod
+    def uleb(value):
+        out = bytearray()
+        while value > 0x7F:
+            out.append(value & 0x7F | 0x80)
+            value >>= 7
+        return bytes(out + bytes([value]))
+
+    @staticmethod
+    def sleb(value):
+        out = bytearray()
+        while not -0x40 <= value < 0x40:
+            out.append(value & 0x7F | 0x80)
+            value >>= 7
+        return bytes(out + bytes([value & 0x7F]))
+
+    @staticmethod
+    def _encode(value):
+        """The form and the bytes of an attribute; a Die has its offset."""
+        if value is True:
+            return Dwarf.FLAG_PRESENT, b""
+        if isinstance(value, str):
+            return Dwarf.STRING, value.encode() + b"\0"
+        if isinstance(value, bytes):
+            return Dwarf.EXPRLOC, Dwarf.uleb(len(value)) + value
+        if isinstance(value, Dwarf.Die):
+            return Dwarf.REF4, struct.pack("<I", value.offset or 0)
+        if isinstance(value, tuple):
+            form, value = value
+            return form, value.to_bytes(2 if form == Dwarf.DATA2 else 4, "little")
+        if value < 0:
+            return Dwarf.SDATA, Dwarf.sleb(value)
+        return Dwarf.UDATA, Dwarf.uleb(value)
+
+    def _die(self, die, out):
+        """Writes a Die and its children. Its offset is right after the first
+        time, since no size depends on one."""
+        die.offset = len(out)
+        encoded = [(Dwarf.ATTRIBUTES[name], *Dwarf._encode(value)) for name, value in die.attributes.items()]
+        shape = Dwarf.TAGS[die.tag], bool(die.children), tuple((at, form) for at, form, _ in encoded)
+        out += Dwarf.uleb(self._abbrevs.setdefault(shape, len(self._abbrevs) + 1))
+        for _, _, data in encoded:
+            out += data
+        for child in die.children:
+            self._die(child, out)
+        if die.children:
+            out.append(0)
+
+    @staticmethod
+    def _lines(unit):
+        """The line number program of a unit."""
+        used = (file for rows, _ in unit.lines for _, file, _ in rows)
+        files = list(dict.fromkeys([unit.attributes["name"], *used]))
+        number = {file: i for i, file in enumerate(files)}
+        base, span, first = -5, 14, 13
+        program = bytearray()
+        for rows, end in unit.lines:
+            program += b"\0\5\2" + struct.pack("<I", rows[0][0])  # DW_LNE_set_address
+            at, file, line = rows[0][0], 1, 1
+            for addr, name, to in rows:
+                if number[name] != file:
+                    file = number[name]
+                    program += b"\4" + Dwarf.uleb(file)  # DW_LNS_set_file
+                step, more = addr - at, to - line
+                if not base <= more < base + span:
+                    program += b"\3" + Dwarf.sleb(more)  # DW_LNS_advance_line
+                    more = 0
+                if step * span + more - base + first > 255:
+                    program += b"\2" + Dwarf.uleb(step)  # DW_LNS_advance_pc
+                    step = 0
+                program.append(step * span + more - base + first)
+                at, line = addr, to
+            program += b"\2" + Dwarf.uleb(end - at) + b"\0\1\1"  # DW_LNE_end_sequence
+        # A path, and the directory that it is from: always the first. File 0
+        # is that of the unit.
+        table = b"\1\1\x08\1" + unit.attributes["comp_dir"].encode() + b"\0"
+        table += b"\2\1\x08\2\x0b" + Dwarf.uleb(len(files))
+        for file in files:
+            table += file.encode() + b"\0\0"
+        head = struct.pack("<BBBbBB", 1, 1, 1, base, span, first) + bytes([0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]) + table
+        body = struct.pack("<HBBI", 5, 4, 0, len(head)) + head + program
+        return struct.pack("<I", len(body)) + body
+
+    def add_to(self, elf):
+        """Adds all units to an Elf."""
+        abbrevs = elf.section(".debug_abbrev")
+        abbrevs = abbrevs.size if abbrevs else 0
+        for unit in self.units:
+            if unit.lines:
+                unit.attributes["stmt_list"] = Dwarf.SEC_OFFSET, elf.append(".debug_line", self._lines(unit))
+            # Twice, as a Die can refer to a later one.
+            for _ in range(2):
+                out = bytearray(struct.pack("<IHBBI", 0, 5, 1, 4, abbrevs))
+                self._die(unit, out)
+            struct.pack_into("<I", out, 0, len(out) - 4)
+            unit.at = elf.append(".debug_info", bytes(out))
+        table = bytearray()
+        for (tag, children, attributes), code in self._abbrevs.items():
+            table += Dwarf.uleb(code) + Dwarf.uleb(tag) + bytes([children])
+            for pair in attributes:
+                table += b"".join(map(Dwarf.uleb, pair))
+            table += b"\0\0"
+        elf.append(".debug_abbrev", bytes(table) + b"\0")
+        if self.frames:
+            elf.append(".debug_frame", bytes(self.frames))
+
+
 class Symbols(dict):
     """The symbols of a .sym file. A name can have more than one line: a
     #define and an address, or one line for each source file. The dict
@@ -1569,27 +1885,7 @@ class Symbols(dict):
         of a little-endian ELF32 file, such as a program llvm-mos links or a
         Picocomputer's firmware. kind is "object", "function" or None.
         Section and file symbols are left out."""
-        with open(path, "rb") as f:
-            data = f.read()
-        (shoff,) = struct.unpack_from("<I", data, 0x20)
-        shentsize, shnum = struct.unpack_from("<HH", data, 0x2E)
-        sections = [
-            struct.unpack_from("<10I", data, shoff + i * shentsize)
-            for i in range(shnum)
-        ]
-        pairs = []
-        for _, kind, _, _, offset, size, link, _, _, _ in sections:
-            if kind != 2:  # SHT_SYMTAB
-                continue
-            strings = sections[link][4]
-            for at in range(offset, offset + size, 16):
-                name, value, length, info = struct.unpack_from("<IIIB", data, at)
-                if not name or (info & 0xF) in (3, 4):  # STT_SECTION, STT_FILE
-                    continue
-                end = data.index(b"\0", strings + name)
-                kind = {1: "object", 2: "function"}.get(info & 0xF)
-                pairs.append((data[strings + name : end].decode(), value, length, kind))
-        return pairs
+        return [symbol[:4] for symbol in Elf.read(path).symbols()]
 
     @staticmethod
     def _path(entry: dict, root: str) -> str:

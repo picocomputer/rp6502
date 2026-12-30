@@ -9,7 +9,8 @@
 
     python3 rp6asm.py hello.asm
 
-writes hello.rp6502, which runs, and hello.sym, its names. From Python:
+writes hello.rp6502, which runs, hello.sym, its names, and hello.elf, for a
+debugger. From Python:
 
     p = Program()
     p.asm(text)
@@ -53,7 +54,7 @@ import unicodedata
 import warnings
 from collections.abc import Iterator
 
-from rp6502 import ROM, Emu, ScriptError, Symbols
+from rp6502 import ROM, Dwarf, Elf, Emu, ScriptError, Strings, Symbols
 
 DEFAULT_ADDRESS = 0x0200
 RAM_END = 0xFF00  # where the registers begin
@@ -1720,6 +1721,7 @@ class Struct:
         self._name = name
         self._fields = {}
         self._size = 0
+        self._of = self, 1  # the Struct that it repeats, and how often
 
     def _field(self, name):
         if name not in self._fields:
@@ -1735,6 +1737,7 @@ class Struct:
             return NotImplemented
         several = Struct(f"({self._name} * {count})")
         several._fields, several._size = self._fields, self._size * count
+        several._of = self._of[0], self._of[1] * count
         return several
 
     __rmul__ = __mul__
@@ -6647,13 +6650,17 @@ class Program:
 
     def write(self, path, *others):
         """Writes the ROM, with other Programs in it, and beside it the .sym
-        file with the names of this one. The warnings go to stderr."""
+        and .elf files of this one. The warnings go to stderr."""
         rom = self.rom(*others)
         for program in (self, *others):
             for line in report(program._in_order(program.warnings)):
                 print(line, file=sys.stderr)
+        elf = self.elf()
         rom.write(path)
-        Symbols.write(os.path.splitext(path)[0] + ".sym", self.symbols())
+        base = os.path.splitext(path)[0]
+        Symbols.write(base + ".sym", self.symbols())
+        with open(base + ".elf", "wb") as f:
+            f.write(elf)
 
     def symbols(self):
         """The Lines of the .sym file: a label is an address and a constant
@@ -6693,6 +6700,13 @@ class Program:
             if not place.given_name and not place.xram:
                 add_line(place.name, "address", place.start, place.size)
         return lines
+
+    def elf(self):
+        """The program as an ELF file for a debugger: the bytes of each
+        segment, the names, and the source line of each instruction. What is
+        in an overlay has a unit of its own, as its addresses are not alone."""
+        self.build()
+        return ElfWriter(self).elf.to_bytes()
 
     def memory(self):
         """What is where in memory, and the assets, as a text. After bytes
@@ -6817,6 +6831,188 @@ class Program:
         return rows
 
 
+# ---- The ELF file
+
+
+class ElfWriter:
+    """Puts a finished Program in an Elf."""
+
+    def __init__(self, program):
+        self.program = program
+        self.elf = Elf(entry=self.entry())
+        self.dwarf = Dwarf()
+        self.units = {}  # by the Overlay, or None
+        self.types = {}  # for each unit, the Dies of its types
+        self.strings = Strings()
+        self.symbols = []
+        self.homes = {}  # the index of the section of each Segment
+        self.segments = [p for p in program._places if isinstance(p, Segment) and p.size]
+        for segment in self.segments:
+            self.homes[segment] = self.elf.add(segment.name, **self.section(segment))
+        self.names = {}  # of each Label, by its id
+        self.add_names(program._names, "")
+        self.routines = self.called()
+        for segment in self.segments:
+            self.add_labels(segment)
+            if not segment.xram:
+                self.add_lines(segment)
+        self.dwarf.add_to(self.elf)
+        rows = []
+        for segment, home in self.homes.items():
+            overlay = self.overlay(segment)
+            unit = self.units[overlay].at if overlay in self.units and overlay else 0xFFFFFFFF
+            names = (overlay.name, overlay.holder.name if overlay.holder else None) if overlay else (None, None)
+            rows.append((home, int(segment.xram), names, (unit, 0xFFFFFFFF)))
+        self.elf.add_memory(rows, self.strings)
+        self.elf.add_symbols(self.symbols, self.strings)
+
+    def entry(self):
+        start = self.program._names.get("start")
+        return start.value if isinstance(start, Label) else 0
+
+    @staticmethod
+    def section(segment):
+        """The fields of the section of a Segment."""
+        flags = 0 if segment.xram else Elf.ALLOC
+        code = any(isinstance(i, Instruction) for stream in segment.layout for i in stream.items)
+        flags |= Elf.EXEC if code else Elf.WRITE
+        if segment.end <= 0x100 and not segment.xram:
+            flags |= Elf.ZEROPAGE
+        fields = {"flags": flags, "addr": segment.start}
+        if segment.data:
+            return {"data": segment.bytes, **fields}
+        return {"data": None, "size": segment.size, "kind": Elf.NOBITS, **fields}
+
+    @staticmethod
+    def overlay(place):
+        """The Overlay that a place is in, or None."""
+        return next((p for p in place.around() if isinstance(p, Overlay)), None)
+
+    def unit(self, overlay):
+        """The unit for an Overlay, or for all that is in none."""
+        if overlay not in self.units:
+            source = os.path.abspath(next(iter(self.program._sources), ""))
+            unit = self.dwarf.unit(source, os.getcwd(), "rp6asm.py")
+            self.units[overlay] = unit
+            self.types[unit] = {}
+        return self.units[overlay]
+
+    def called(self):
+        """The Labels that begin a routine: what a jsr goes to, and start."""
+        found = {id(self.program._names.get("start"))}
+        for item in self.program._items():
+            if isinstance(item, Op) and item.op == "jsr":
+                for label in self.program._addresses(item.operand):
+                    if isinstance(label, Label) and label.value == item.operand.value:
+                        found.add(id(label))
+        return found
+
+    @staticmethod
+    def line(item):
+        """The file and the line that a debugger shows for an Item: what a
+        macro or a function makes belongs to the line that uses it."""
+        where = item.where
+        for up in item.where.chain():
+            if up.statement.method != "include":
+                where = up
+        return os.path.abspath(where.file), where.line
+
+    def add_lines(self, segment):
+        """The runs of instructions of a Segment. Data ends a run."""
+        runs = self.unit(self.overlay(segment)).lines
+        end = None
+        for item in (i for stream in segment.layout for i in stream.items if i.size):
+            if not isinstance(item, Instruction):
+                end = None
+                continue
+            row = (item.addr, *self.line(item))
+            if item.addr != end:
+                runs.append([[row], None])
+            elif row[1:] != runs[-1][0][-1][1:]:
+                runs[-1][0].append(row)
+            end = runs[-1][1] = item.addr + item.size
+
+    def add_labels(self, segment):
+        """The Labels with a name: a routine, a place in the code, or a
+        variable with the bytes or the room that follow it, up to the next
+        name."""
+        unit = self.unit(self.overlay(segment))
+        groups = []  # the Labels that stand at one place, and the Items after them
+        open_ = False
+        for item in (i for stream in segment.layout for i in stream.items):
+            if isinstance(item, Label) and id(item) in self.names:
+                if not open_ or groups[-1][1]:
+                    groups.append(([], []))
+                groups[-1][0].append(item)
+                open_ = True
+            elif isinstance(item, Align):
+                open_ = open_ and not item.size
+            elif item.size and open_:
+                groups[-1][1].append(item)
+        routines = [label.value for labels, _ in groups for label in labels if id(label) in self.routines]
+        for labels, after in groups:
+            for label in labels:
+                name, start = self.names[id(label)], int(label.value)
+                struct = getattr(label.value, "_struct", None)
+                size, kind = 0, None
+                if id(label) in self.routines:
+                    size, kind = min((r for r in routines if r > start), default=segment.end) - start, "function"
+                    unit.add("subprogram", name=name, external=True, low_pc=(Dwarf.ADDR, start), high_pc=(Dwarf.DATA4, size))
+                elif not after or label.offset or isinstance(after[0], Instruction):
+                    unit.add("label", name=name, low_pc=(Dwarf.ADDR, start))
+                else:
+                    size, kind = struct._size if struct else sum(item.size for item in after), "object"
+                    each = after[0].unit if isinstance(after[0], Data) else size
+                    unit.add("variable", name=name, external=True, type=self.type(unit, struct, size, each),
+                             location=b"\x03" + start.to_bytes(4, "little"),
+                             address_class=1 if segment.xram else None)  # fmt: skip
+                self.symbols.append(Elf.Symbol(name, start, size, kind, self.homes[segment]))
+
+    def type(self, unit, struct, size, each=0):
+        """The Die for a Struct, or for a number of a size. The source says
+        no more of a variable than its size, so all are unsigned."""
+        types = self.types[unit]
+        of, count = struct._of if struct else (None, 1)
+        if not struct and each not in (1, 2, 4) or not struct and size != each:
+            each = each if each in (1, 2, 4) and size % each == 0 else 1
+            count = size // each
+        key = (of, each) if struct else (None, each)
+        if key not in types and struct:
+            types[key] = die = unit.add("structure_type", name=of._name, byte_size=of._size)
+            for name, field in of._fields.items():
+                die.add("member", name=name, data_member_location=int(field),
+                        type=self.type(unit, field._struct, field._size, field._size))  # fmt: skip
+        elif key not in types:
+            types[key] = unit.add("base_type", name=f"uint{each * 8}", encoding=Dwarf.UNSIGNED, byte_size=each)
+        if count == 1:
+            return types[key]
+        if (key, count) not in types:
+            types[key, count] = array = unit.add("array_type", type=types[key])
+            array.add("subrange_type", count=count)
+        return types[key, count]
+
+    def add_names(self, names, before):
+        """The names of a Scope: those of the Labels are kept for
+        add_labels(), and the rest is written."""
+        unit = self.unit(None)
+        for name, item in names.items():
+            if isinstance(item, Scope):
+                if item.name == name:  # not another name for one that is there
+                    self.add_names(item.names, f"{before}{name}.")
+            elif isinstance(item, Place):
+                part = item.parts[0] if isinstance(item, Overlay) and item.parts else item
+                home = self.homes.get(part, Elf.ABSOLUTE)
+                self.symbols.append(Elf.Symbol(before + name, item.start, item.size, None, home))
+            elif isinstance(item, Label):
+                self.names[id(item)] = before + name
+            elif not isinstance(item, Macro):
+                value = item.value
+                if isinstance(value, Struct):
+                    self.type(unit, value, value._size)
+                elif isinstance(value, int) and -(1 << 63) <= value < 1 << 63:
+                    unit.add("constant", name=before + name, const_value=int(value))
+
+
 # ---- The command
 
 
@@ -6903,7 +7099,7 @@ def main(argv=None):
             sys.argv[1:] = words  # Emu gives them to the emulator
             run_tests(program, args.source, args.test)
             return 0
-        problem = clash([*program._sources, *program._read], [out, base + ".sym"] + [base + ".lst"] * args.listing)
+        problem = clash([*program._sources, *program._read], [out, base + ".sym", base + ".elf"] + [base + ".lst"] * args.listing)
         if problem:
             print(problem, file=sys.stderr)
             return 1
