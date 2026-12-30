@@ -1,7 +1,8 @@
 ; Draws a bitmap on a 320x240 canvas. The canvas of the console is 640x480.
 
 .include "test.inc"
-import contextlib, os, struct
+import os, struct
+from folder import inside
 
 .xram
 pixels: .res 40 * 240, $55      ; stripes, 1 bit for each pixel
@@ -24,7 +25,7 @@ def png_size(name):
 def test_canvas(rom):
     # A stopped program's canvas goes back to the console on the next frame.
     # shot writes a PNG of the size of the canvas.
-    with contextlib.chdir(os.path.dirname(rom)):
+    with inside(os.path.dirname(rom)):
         with rp6502.Emu(rom) as emu:
             emu("""
                 run 20

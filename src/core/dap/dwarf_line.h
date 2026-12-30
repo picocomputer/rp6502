@@ -19,9 +19,9 @@ typedef struct dwarf_line dwarf_line_t;
 
 /* ov tells what is in which overlay, and stays with the caller. An address means
  * what is loaded there now. owner gives the overlay of the line table at an
- * offset of .debug_line. */
+ * offset of .debug_line, and whether address 0 there means code that is gone. */
 dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
-                              int (*owner)(void *user, uint32_t offset), void *user);
+                              int (*owner)(void *user, uint32_t offset, bool *zero_is_gone), void *user);
 void dwarf_line_free(dwarf_line_t *dl);
 
 /* The file is the DWARF directory entry joined to the file name, so it is

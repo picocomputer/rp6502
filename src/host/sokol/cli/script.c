@@ -134,6 +134,8 @@ static struct
     {
         uint16_t pc;
         uint8_t a, x, y, s, p;
+        cpu_hold_t hold;
+        uint32_t interrupts;
     } kept;
 } script_called;
 
@@ -562,7 +564,7 @@ static bool script_register(const char *name, size_t len, int64_t *value)
     if (len < 5 || memcmp(name, "cpu.", 4))
         return false;
     if (len == 6 && !memcmp(name + 4, "pc", 2))
-        *value = dbg_is_stopped() ? dbg_stop_pc() : w65c02_pc(cpu);
+        *value = w65c02_pc(cpu);
     else if (len != 5)
         return false;
     else if (name[4] == 'a')
@@ -843,14 +845,14 @@ static bool script_number_place(char **p, const char *cmd, script_place_t *out)
 }
 
 /* The next number of a list, checked against the size of the numbers. */
-static bool script_listed(char **p, const script_place_t *place, long *value)
+static bool script_listed(char **p, const script_place_t *place, int64_t *value)
 {
     int bits = 8 * expr_type_size(place->type);
-    char *word = *p;
-    if (!script_number(p, value))
-        return script_error("'%s' is not a number", word);
+    char *word = script_word(p);
+    if (!script_expr(word, value))
+        return false;
     if (*value < -(1ll << (bits - 1)) || *value >= 1ll << bits)
-        return script_error("%ld does not fit in %d bits", *value, bits);
+        return script_error("%lld does not fit in %d bits", (long long)*value, bits);
     return true;
 }
 
@@ -1712,13 +1714,14 @@ static bool script_command(const char *line)
             return script_error("peek wants the numbers that are there");
         while (script_more(&p))
         {
-            long want;
+            int64_t want;
             if (!script_listed(&p, &place, &want))
                 return false;
             int64_t got = script_get(&place);
             if (got != want)
-                return script_error("$%04X+%d is %lld, expected %ld", first,
-                                    (place.addr - first) / expr_type_size(place.type), (long long)got, want);
+                return script_error("$%04X+%d is %lld, expected %lld", first,
+                                    (place.addr - first) / expr_type_size(place.type), (long long)got,
+                                    (long long)want);
             if (!script_onward(&place, script_more(&p)))
                 return false;
         }
@@ -1734,7 +1737,7 @@ static bool script_command(const char *line)
             return script_error("poke wants the numbers to write");
         while (script_more(&p))
         {
-            long value;
+            int64_t value;
             if (!script_listed(&p, &place, &value))
                 return false;
             for (int i = 0; i < expr_type_size(place.type); i++)
@@ -1742,6 +1745,7 @@ static bool script_command(const char *line)
             if (!script_onward(&place, script_more(&p)))
                 return false;
         }
+        overlays_unseen(program_overlays());
         return true;
     }
 
@@ -1918,6 +1922,8 @@ static bool script_command(const char *line)
          * of its own, whatever stopped the machine before. */
         if (!saving && sys_running())
             script_halted = false;
+        if (!saving)
+            dbg_continue();
         script_called.returned = false;
         return true;
     }
@@ -1946,6 +1952,7 @@ static bool script_command(const char *line)
         }
         script_halted = false;
         script_called.returned = false;
+        dbg_continue();
         sys_commit();
         /* The names now come from the new program's ELF file. The machine
          * takes either slash, so the way to that file does too. */
@@ -1974,6 +1981,7 @@ static bool script_command(const char *line)
         else if (sys_running())
             script_halted = true;
         script_put_back();
+        dbg_continue();
         if (!strcasecmp(what, "run"))
             sys_run();
         else if (!strcasecmp(what, "stop"))
@@ -2039,13 +2047,15 @@ static bool script_returned(uint16_t pc)
 static void script_begin_call(void)
 {
     w65c02_t *cpu = cpu_chip();
-    const uint16_t pc = dbg_stop_pc();
+    const uint16_t pc = w65c02_pc(cpu);
     script_called.kept.pc = pc;
     script_called.kept.a = w65c02_a(cpu);
     script_called.kept.x = w65c02_x(cpu);
     script_called.kept.y = w65c02_y(cpu);
     script_called.kept.s = w65c02_s(cpu);
     script_called.kept.p = w65c02_p(cpu);
+    script_called.kept.hold = cpu_hold();
+    script_called.kept.interrupts = bus_interrupts();
     script_called.runs = true;
     uint8_t s = script_called.kept.s;
     sram[0x100 + s] = (uint8_t)((uint16_t)(pc - 1) >> 8);
@@ -2074,7 +2084,9 @@ static void script_run_on(void)
     {
         script_called.runs = false;
         dbg_set_active(true);
-        if (dbg_is_stopped())
+        uint16_t pc;
+        uint8_t sp;
+        if (cpu_fetch(&pc, &sp, false) != CPU_FETCH_NONE)
             script_begin_call();
         else
             dbg_request_pause();
@@ -2148,6 +2160,10 @@ static bool script_settle(void)
         if (dbg_is_stopped() && script_called.runs)
         {
             script_called.returned = true;
+            /* A WAI is over when its interrupt came during the call. */
+            if (script_called.kept.hold == CPU_HOLD_STP ||
+                (script_called.kept.hold == CPU_HOLD_WAI && script_called.kept.interrupts == bus_interrupts()))
+                bus_goto_held(script_called.kept.pc, script_called.kept.hold);
             break;
         }
         if (dbg_is_stopped())

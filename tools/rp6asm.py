@@ -6812,8 +6812,10 @@ class ElfWriter:
         self.add_names(program._names, "")
         self.walk = StackWalk(self)
         self.routines = self.called()
+        for segment in program._places:
+            if isinstance(segment, Segment):
+                self.add_labels(segment)
         for segment in self.segments:
-            self.add_labels(segment)
             if not segment.xram:
                 self.add_lines(segment)
         frames = self.walk.add_frames()
@@ -6902,8 +6904,8 @@ class ElfWriter:
     def add_labels(self, segment):
         """The Labels with a name: a routine, a place in the code, or a
         variable with the bytes or the room that follow it, up to the next
-        name."""
-        unit = self.unit(self.overlay(segment))
+        name. A Segment without bytes is no section, and in no Overlay."""
+        unit = self.unit(self.overlay(segment) if segment.size else None)
         groups = []  # the Labels that stand at one place, and the Items after them
         open_ = False
         for item in (i for stream in segment.layout for i in stream.items):
@@ -6922,7 +6924,7 @@ class ElfWriter:
                 name, start = self.names[id(label)], int(label.value)
                 struct = getattr(label.value, "_struct", None)
                 size, kind = 0, None
-                if id(label) in self.routines:
+                if id(label) in self.routines and after:
                     size, kind = min((r for r in routines if r > start), default=segment.end) - start, "function"
                     unit.add("subprogram", name=name, external=True, low_pc=(Dwarf.ADDR, start), high_pc=(Dwarf.DATA4, size))
                 elif not after or label.offset or isinstance(after[0], Instruction):
@@ -6933,7 +6935,7 @@ class ElfWriter:
                     unit.add("variable", name=name, external=True, type=self.type(unit, struct, size, each),
                              location=b"\x03" + start.to_bytes(4, "little"),
                              address_class=1 if segment.xram else None)  # fmt: skip
-                self.symbols.append(Elf.Symbol(name, start, size, kind, self.homes[segment]))
+                self.symbols.append(Elf.Symbol(name, start, size, kind, self.homes.get(segment, Elf.ABSOLUTE)))
 
     def type(self, unit, struct, size, each=None):
         """The Die for a Struct, or for a number of a size. The source says
@@ -6985,6 +6987,7 @@ class StackWalk:
     UNKNOWN = "unknown", 0
     PUSHES = {"pha": 1, "phx": 1, "phy": 1, "php": 1, "pla": -1, "plx": -1, "ply": -1, "plp": -1}
     ENDS = {"rts", "rti", "stp", "jmp", "bra"}
+    EXITS = {b"\xA9\xFF\x8D\xEF\xFF", b"\xA2\xFF\x8E\xEF\xFF", b"\xA0\xFF\x8C\xEF\xFF"}  # as lda #$FF, sta RIA_OP
 
     def __init__(self, writer):
         self.writer = writer
@@ -6994,12 +6997,12 @@ class StackWalk:
             if not segment.xram:
                 for stream in segment.layout:
                     self.items.update(((segment, i.addr), i) for i in stream.items if isinstance(i, Instruction))
+        self.named = {(segment, i.addr) for segment in writer.segments for stream in segment.layout
+                      for i in stream.items if isinstance(i, Label)}  # fmt: skip
         self.goes = {}  # for each place, those that it leads to, and what a jsr calls
         for place, item in self.items.items():
             self.goes[place] = self.leads(place, item)
         self.after = {way for ways, _ in self.goes.values() for way in ways}  # what something leads to
-        self.named = {(segment, i.addr) for segment in writer.segments for stream in segment.layout
-                      for i in stream.items if isinstance(i, Label)}  # fmt: skip
         self.states = {}
         self.walk()
 
@@ -7016,10 +7019,18 @@ class StackWalk:
             found += [(segment, addr) for segment in segments if (segment, addr) in self.items]
         return found
 
+    def exits(self, place, item):
+        """Whether an instruction gives the RIA the operation that ends the
+        program: $FF goes to RIA_OP, as in ria_exit. With a Label on the store,
+        other code may come there with another operation."""
+        before = self.items.get((place[0], item.addr - 2))
+        return (item.op in ("sta", "stx", "sty") and before and place not in self.named
+                and before.encode() + item.encode() in self.EXITS)  # fmt: skip
+
     def leads(self, place, item):
         ways = []
         after = place[0], item.addr + item.size
-        if item.op not in self.ENDS and after in self.items:
+        if item.op not in self.ENDS and after in self.items and not self.exits(place, item):
             ways.append(after)
         if isinstance(item, (Branch, Jump)):
             ways += self.targets(item.target)
@@ -7085,8 +7096,13 @@ class StackWalk:
             lowest = min(lowest, pushed)
             # An rts takes two bytes: only those that were put back lead to
             # the caller, and older ones to who called that.
-            back = op == "rts" and pushed >= lowest + 2 or op == "jmp" and not self.goes[here][0]
-            if back and (lowest < 0 and pushed or s == "set"):
+            # A jmp that leads to no known place may go back to the caller by
+            # the address that was taken off, and then two bytes less is right.
+            if op == "jmp" and not self.goes[here][0]:
+                back, right = True, -2
+            else:
+                back, right = op == "rts" and pushed >= lowest + 2, 0
+            if back and (lowest < 0 and pushed != right or s == "set"):
                 return True
             todo += [(way, pushed, lowest, s) for way in self.goes[here][0]]
         return False

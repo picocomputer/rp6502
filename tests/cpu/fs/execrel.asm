@@ -28,7 +28,8 @@ arg:    .byte   "one", 0
 result: .res 2
 errno:  .res 1
 
-import contextlib, os
+import os
+from folder import inside
 from rp6asm import Program
 
 def test_execrel(rom):
@@ -44,7 +45,7 @@ def test_execrel(rom):
                 stp
         """)
     y.write(os.path.join(folder, "y.rp6502"))
-    with contextlib.chdir(folder), rp6502.Emu(rom) as emu:
+    with inside(folder), rp6502.Emu(rom) as emu:
         emu("""
             wait "y"
             # y.rp6502 is not loaded there, so what the long name gave is

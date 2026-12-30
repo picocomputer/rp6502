@@ -2548,6 +2548,14 @@ bats:   rts
             size = 4 + int.from_bytes(info[unit : unit + 4], "little")
             self.assertIn(label, info[unit : unit + size])
 
+    # catches: a name that is lost, as no byte follows it in its segment.
+    def test_a_label_in_an_empty_segment(self):
+        program = build("start: jsr heap\n rts\n.segment HEAP, at=$5000\nheap:")
+        found = names(program)
+        self.assertEqual((found.address("heap"), found.address("HEAP")), (0x5000, 0x5000))
+        # A function without a size would have all the addresses after it.
+        self.assertEqual([s.name for s in Elf(program.elf()).symbols() if s.kind == "function"], ["start"])
+
     # The oracle is the program itself. A line of a macro is the line that uses it.
     def test_every_instruction_has_its_line(self):
         rows = line_rows(self.elf.section(".debug_line").data)
@@ -2636,6 +2644,55 @@ irq:    pha             ; interrupt
         pla             ; interrupt+1
         rti             ; interrupt
 ack:    rts             ; call
+""")
+
+    # catches: a routine taken for code that ria_exit goes on to.
+    def test_nothing_follows_an_exit(self):
+        self.check("""start: jsr ack
+        lda #$FF        ; start
+        sta $FFEF       ; start
+irq:    pha             ; interrupt
+        lda #$14        ; interrupt+1
+        sta $FFEF       ; interrupt+1
+        pla             ; interrupt+1
+        rti             ; interrupt
+ack:    ldx #$FF        ; call
+        stx $FFEF       ; call
+two:    nop             ; unknown
+        rts
+""")
+
+    # catches: the store that all calls share taken for one that only exits.
+    def test_a_store_that_exits_and_calls(self):
+        self.check("""start: lda #$14
+        jsr call        ; start
+        lda #-1         ; start
+        sta $FFEF       ; start
+leave:  lda #$FF        ; unknown
+call:   sta $FFEF       ; call
+        jmp $FFF1       ; call
+""")
+
+    # catches: a return by jmp (ret) taken for one that leaves S as it was,
+    # or for one that moves it.
+    def test_a_return_by_an_address_in_memory(self):
+        self.check("""start: jsr one
+        jsr two
+        rts
+one:    jsr save        ; call
+        nop             ; unknown
+        rts
+two:    jsr inline      ; call
+        nop             ; call
+        rts
+save:   ply             ; call
+        plx
+        pha
+        phx
+        jmp ($10)
+inline: ply             ; call
+        plx
+        jmp ($10)
 """)
 
     # catches: a rule that is not what llvm-mos writes for the same stack.

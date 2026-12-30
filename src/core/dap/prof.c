@@ -9,9 +9,8 @@
  * profile reads no memory of its own, and code in the RIA's registers or code
  * that changes its own offset counts as it ran.
  *
- * An interrupt is taken on a fetch cycle, whose opcode the 6502 then drops
- * for a BRK, and it fetches the same one again after the RTI. The read of the
- * vector tells, and the first fetch is not counted.
+ * The cycles that WAI and STP hold the 6502 are theirs. Those that the 6502 needs
+ * to begin an interrupt are of no instruction.
  */
 
 #include "core/dap/prof.h"
@@ -32,7 +31,6 @@ typedef struct
 } prof_count_t;
 static prof_count_t *prof_at;
 static bool prof_have_offset;
-static uint8_t prof_op;
 static unsigned prof_cycles; /* that the instruction has had */
 static unsigned prof_len; /* of a branch, or 0 */
 static uint16_t prof_next; /* the address after it */
@@ -43,23 +41,19 @@ static int8_t prof_offset;
 static prof_count_t **prof_counts;
 static uint16_t *prof_low;
 static int prof_overlays;
-/* Whether an address can be in an overlay. */
-static bool prof_shared[0x10000];
 
 /* A profile is the host's, so the savestate carries none of it. */
 #define PROF_SST(X)                                         \
     X(SKIP, prof_on)                                        \
     X(SKIP, prof_at)                                        \
     X(SKIP, prof_have_offset)                               \
-    X(SKIP, prof_op)                                        \
     X(SKIP, prof_cycles)                                    \
     X(SKIP, prof_len)                                       \
     X(SKIP, prof_next)                                      \
     X(SKIP, prof_offset)                                    \
     X(SKIP, prof_counts)                                    \
     X(SKIP, prof_low)                                       \
-    X(SKIP, prof_overlays)                                  \
-    X(SKIP, prof_shared)
+    X(SKIP, prof_overlays)
 SST_TABLE(prof, PROF_SST)
 
 static void prof_free(void)
@@ -75,7 +69,6 @@ static void prof_free(void)
 void prof_start(void)
 {
     prof_free();
-    memset(prof_shared, 0, sizeof prof_shared);
     prof_at = NULL;
     const overlays_t *ov = program_overlays();
     prof_overlays = ov->count;
@@ -93,7 +86,6 @@ void prof_start(void)
                 low = part->addr;
             if (part->addr + part->size > high)
                 high = part->addr + part->size;
-            memset(prof_shared + part->addr, true, part->size);
         }
         if (low < high)
         {
@@ -137,30 +129,25 @@ static inline unsigned prof_branch_len(uint8_t opcode)
 
 static prof_count_t *prof_count(uint16_t addr)
 {
-    if (prof_shared[addr])
+    const overlays_t *ov = program_overlays();
+    if (overlays_shared(ov, addr))
     {
         program_look_at(addr);
-        int overlay = overlays_at(program_overlays(), addr);
+        int overlay = overlays_at(ov, addr);
         if (overlay >= 0)
             return &prof_counts[overlay + 1][addr - prof_low[overlay + 1]];
     }
     return &prof_counts[0][addr];
 }
 
-void prof_cycle(uint16_t addr, uint8_t data, bool fetch)
+void prof_cycle(uint16_t addr, uint8_t data, cpu_fetch_t fetch)
 {
-    if (!fetch)
+    if (fetch == CPU_FETCH_NONE || fetch == CPU_FETCH_HELD)
     {
         if (!prof_at)
             return;
         prof_at->cycles++;
-        if (++prof_cycles == 6 && addr == 0xFFFE && prof_op)
-        {
-            prof_at->runs--;
-            prof_at->cycles -= prof_cycles;
-            prof_at = NULL;
-            return;
-        }
+        prof_cycles++;
         if (prof_len && addr == (uint16_t)(prof_next - 1))
         {
             prof_offset = (int8_t)data;
@@ -170,10 +157,14 @@ void prof_cycle(uint16_t addr, uint8_t data, bool fetch)
     }
     if (prof_at && prof_len && prof_have_offset && addr == (uint16_t)(prof_next + prof_offset))
         prof_at->taken++;
+    if (fetch == CPU_FETCH_DROPPED)
+    {
+        prof_at = NULL;
+        return;
+    }
     prof_at = prof_count(addr);
     prof_at->runs++;
     prof_at->cycles++;
-    prof_op = data;
     prof_cycles = 1;
     prof_len = prof_branch_len(data);
     prof_at->branch = prof_len != 0;
@@ -181,7 +172,7 @@ void prof_cycle(uint16_t addr, uint8_t data, bool fetch)
     prof_next = (uint16_t)(addr + prof_len);
 }
 
-void prof_goto(uint16_t addr, uint8_t data)
+void prof_goto(uint16_t addr, uint8_t data, cpu_fetch_t fetch)
 {
     if (!prof_on)
         return;
@@ -191,7 +182,7 @@ void prof_goto(uint16_t addr, uint8_t data)
         prof_at->cycles--;
         prof_at = NULL;
     }
-    prof_cycle(addr, data, true);
+    prof_cycle(addr, data, fetch);
 }
 
 void prof_write(FILE *out)

@@ -11,6 +11,7 @@ cave_copy:   .byte cave
 .segment ZEROPAGE, at=$10, bss
 turns:  .bss 2
 deep:   .bss 1
+goes:   .bss 1
 
 .segment CASTLE
 draw:   ldx #100                ; 100 turns
@@ -30,12 +31,16 @@ hum:    ldx #10
 .segment CODE, at=$0200
 start:  stz turns
         stz turns+1
+        stz goes
         lda #$5A
         ldx #$A5
         ldy #$3C
 main:   inc turns               ; the test stops here, and nothing else changes A, X and Y
-        bne main
+second: bne main
         inc turns+1
+        bbr0 goes,main
+        stz goes
+        jsr both
         bra main
 
 twice:  asl                     ; A is A * 2, and X what was in Y
@@ -58,6 +63,12 @@ to_castle:
         rts
 to_cave:
         bring cave_copy
+        rts
+
+both:   jsr to_castle
+        jsr draw
+        jsr to_cave
+        jsr hum
         rts
 
 recurse:                        ; A levels deep
@@ -99,6 +110,28 @@ def test_state_after_call(emu):
         expect cpu.a == $5A and cpu.x == $A5 and cpu.y == $3C
     """)
 
+; catches: a routine that returns to where the machine before stood.
+def test_call_in_another_machine(emu):
+    rom = emu.status()["ROM"]
+    emu(f"""
+        wait at main
+        state save "main.sta"
+        wait at second
+        state load "main.sta"
+        expect cpu.pc == main
+        call twice 3
+        expect cpu.a == 6 and cpu.pc == main
+        sys stop
+        sys run
+        call twice 3
+        expect cpu.a == 6
+        wait at main
+        sys stop
+        load "{rom}"
+        call twice 3
+        expect cpu.a == 6
+    """)
+
 ; catches: counts of the program before kept under the overlays of the next one.
 def test_profile_of_the_next_program(emu):
     rom = emu.status()["ROM"]
@@ -137,7 +170,34 @@ def test_profile(emu):
     assert cycles["cave", "hum"] == 2 + 10 * 7 - 1 + 6, cycles
     branch = [row for row in rows if row.overlay == "castle" and row.taken is not None]
     assert [(row.runs, row.taken) for row in branch] == [(300, 297)], branch
-    assert branch[0].line.endswith("routines.asm:18"), branch
+    assert branch[0].line.endswith("routines.asm:19"), branch
+
+; catches: what an overlay runs before its first byte that is not in the other one,
+; counted for the other one.
+def test_profile_of_a_swap(emu):
+    def runs(rows):
+        return {(row.overlay, row.function): row.runs for row in rows if row.address == 0x4000}
+    each_once = {("castle", "draw"): 1, ("cave", "hum"): 1}
+    emu("wait at main\nprofile start\ncall both")
+    assert runs(emu.profile()) == each_once
+    # A swap that neither the profiler nor the debugger saw.
+    emu("""
+        profile start
+        call to_castle
+        call draw
+        profile stop
+        poke uint8(goes) 1
+        run 5
+        profile start
+        call $4000
+    """)
+    assert runs(emu.profile()) == {("cave", "hum"): 1}
+    # One that a script made.
+    castle = emu.bytes("castle_copy", 48)
+    emu("profile start\ncall hum")
+    emu("poke uint8($4000) " + " ".join(map(str, castle)))
+    emu("call $4000")
+    assert runs(emu.profile()) == each_once
 
 def test_memories(emu):
     emu("wait at main\ncall to_castle")

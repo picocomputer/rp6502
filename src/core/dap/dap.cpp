@@ -458,19 +458,47 @@ void dasm_out(char ch, void *u) { ((DasmCtx *)u)->text += ch; }
 /* ---- variable inspection ----------------------------------------------------
  * Scopes: Locals (ref 2), Globals (ref 3), Registers (ref 1). Expandable
  * aggregates (arrays/structs/pointers) get a dynamic ref (1000+) into a per-stop
- * registry of {address, type} nodes, rebuilt each StackTrace. A C variable is
+ * registry of {place, type} nodes, rebuilt each StackTrace. A C variable is
  * typed, and a program of cc65 has only sizes. */
+
+/* Where a value is. Of one that the compiler took apart, place has the parts, and
+ * at is how far into them this one is. */
+struct Where
+{
+    addr_t addr = 0;
+    bool addr_ok = true; /* false -> in no memory, or not in one piece */
+    dwarf_place_t place = {};
+    uint32_t at = 0;
+};
+
+/* A member or an element, at an offset. */
+Where part_of(const Where &w, uint32_t offset, const dtype_t *t)
+{
+    Where r = w;
+    if (!w.place.count)
+    {
+        r.addr = mem_at(w.addr, offset);
+        return r;
+    }
+    uint16_t addr = 0;
+    r.at += offset;
+    r.addr_ok = dwarf_place_at(&w.place, r.at, dwarf_type_extent(t), &addr);
+    r.addr = addr;
+    if (r.addr_ok)
+        r.place = {};
+    return r;
+}
 
 struct VarNode
 {
-    addr_t addr;
+    Where where;
     const dtype_t *type;
 };
 std::vector<VarNode> g_varnodes; /* index i -> variablesReference 1000+i */
 
-int var_ref(addr_t addr, const dtype_t *t)
+int var_ref(const Where &w, const dtype_t *t)
 {
-    g_varnodes.push_back({addr, t});
+    g_varnodes.push_back({w, t});
     return 1000 + (int)g_varnodes.size() - 1;
 }
 
@@ -605,7 +633,9 @@ void unwind_stack()
             regs.rs0 = f.base;
             regs.rs0_ok = same;
         }
-        else if (!dwarf_frame_step(frames, &regs, dap_readmem) || !src_addr_to_func(regs.at))
+        /* What was entered by a jump can have no function symbol. */
+        else if (!dwarf_frame_step(frames, &regs, dap_readmem) ||
+                 (!src_addr_to_func(regs.at) && !dwarf_frame_has(frames, regs.at)))
             break;
     }
 }
@@ -618,13 +648,24 @@ uint64_t mem_le(addr_t addr, int n)
     return v;
 }
 
-/* Sign-extend the low sz bytes of raw to a full int64_t (sz<8 guards the
- * shift-by-64 UB when sz==8). */
-int64_t sign_extend(uint64_t raw, int sz)
+/* Sign-extend the low bits of raw to a full int64_t (the test guards the
+ * shift-by-64 UB). */
+int64_t sign_extend(uint64_t raw, int bits)
 {
-    if (sz < 8 && (raw & ((uint64_t)1 << (sz * 8 - 1))))
-        return (int64_t)(raw | (~(uint64_t)0 << (sz * 8)));
+    if (bits < 64 && (raw & ((uint64_t)1 << (bits - 1))))
+        return (int64_t)(raw | (~(uint64_t)0 << bits));
     return (int64_t)raw;
+}
+
+/* A number of sz bytes, or the bits of a bit field. */
+uint64_t load_bits(addr_t addr, const dtype_t *t, int sz, int *bits)
+{
+    int at;
+    *bits = dwarf_type_bits(t, &at);
+    if (*bits)
+        return (mem_le(addr, (int)dwarf_type_extent(t)) >> at) & (~(uint64_t)0 >> (64 - *bits));
+    *bits = sz * 8;
+    return mem_le(addr, sz);
 }
 
 std::string char_repr(uint8_t c)
@@ -678,12 +719,13 @@ std::string base_value(addr_t addr, const dtype_t *t)
         else { uint32_t u = (uint32_t)mem_le(addr, 4); float fv; memcpy(&fv, &u, 4); snprintf(b, sizeof b, "%g", (double)fv); }
         return b;
     }
+    int bits;
+    uint64_t raw = load_bits(addr, t, sz, &bits);
     if (enc == DW_ATE_boolean)
-        return mem_le(addr, sz) ? "true" : "false";
-    uint64_t raw = mem_le(addr, sz);
+        return raw ? "true" : "false";
     if (enc == DW_ATE_signed || enc == DW_ATE_signed_char)
     {
-        int64_t s = sign_extend(raw, sz);
+        int64_t s = sign_extend(raw, bits);
         if (enc == DW_ATE_signed_char)
         {
             snprintf(b, sizeof b, " (%lld)", (long long)s);
@@ -718,17 +760,32 @@ bool type_expandable(const dtype_t *t)
     }
 }
 
-/* Build a DAP Variable for (name, addr, type). type == nullptr -> an untyped
+/* Build a DAP Variable for (name, where, type). type == nullptr -> an untyped
  * hex word (the cc65 path): `width` bytes wide (1/2/4), defaulting to 2. */
-dap::Variable make_var(const std::string &name, addr_t addr, bool addr_ok, const dtype_t *t,
+dap::Variable make_var(const std::string &name, const Where &where, const dtype_t *t,
                        int width = 0)
 {
     dap::Variable v;
     v.name = name;
     v.variablesReference = 0;
     if (t) v.type = dwarf_type_name(t);
+    if (!where.addr_ok)
+    {
+        dw_kind_t k = dwarf_type_kind(t);
+        bool parts = k == DW_KIND_STRUCT || k == DW_KIND_UNION || k == DW_KIND_ARRAY;
+        if (!where.place.count)
+            v.value = "<optimized out>";
+        else if (parts && type_expandable(t))
+        {
+            v.value = dwarf_type_name(t);
+            v.variablesReference = var_ref(where, t);
+        }
+        else
+            v.value = "<not in memory as it is declared>";
+        return v;
+    }
+    const addr_t addr = where.addr;
     v.memoryReference = hex16(addr);
-    if (!addr_ok) { v.value = "<optimized out>"; return v; }
     if (!t)
     {
         int w = (width == 1 || width == 2 || width == 4) ? width : 2;
@@ -745,7 +802,8 @@ dap::Variable make_var(const std::string &name, addr_t addr, bool addr_ok, const
     {
         int sz = (int)dwarf_type_size(t);
         if (sz <= 0) sz = 2;
-        int64_t val = (int64_t)mem_le(addr, sz);
+        int bits;
+        int64_t val = (int64_t)load_bits(addr, t, sz, &bits);
         const char *en = dwarf_type_enum_name(t, val);
         char b[48];
         if (en) { snprintf(b, sizeof b, " (%lld)", (long long)val); v.value = std::string(en) + b; }
@@ -780,7 +838,7 @@ dap::Variable make_var(const std::string &name, addr_t addr, bool addr_ok, const
     }
     }
     if (type_expandable(t))
-        v.variablesReference = var_ref(addr, t);
+        v.variablesReference = var_ref(where, t);
     return v;
 }
 
@@ -802,7 +860,7 @@ std::vector<dap::Variable> expand_node(VarNode n)
         {
             char nm[24];
             snprintf(nm, sizeof nm, "[%u]", i);
-            out.push_back(make_var(nm, mem_at(n.addr, i * es), true, e));
+            out.push_back(make_var(nm, part_of(n.where, i * es, e), e));
         }
         if (c > lim)
         {
@@ -826,14 +884,15 @@ std::vector<dap::Variable> expand_node(VarNode n)
             uint32_t off;
             const dtype_t *mt;
             if (dwarf_type_member(t, i, &nm, &off, &mt))
-                out.push_back(make_var(nm ? nm : "", mem_at(n.addr, off), true, mt));
+                out.push_back(make_var(nm ? nm : "", part_of(n.where, off, mt), mt));
         }
         break;
     }
     case DW_KIND_POINTER:
     {
-        uint16_t tgt = (uint16_t)mem_le(n.addr, 2);
-        out.push_back(make_var("*", tgt, true, dwarf_type_pointee(t)));
+        Where tgt;
+        tgt.addr = (uint16_t)mem_le(n.where.addr, 2);
+        out.push_back(make_var("*", tgt, dwarf_type_pointee(t)));
         break;
     }
     default: break;
@@ -849,13 +908,12 @@ std::vector<dap::Variable> expand_node(VarNode n)
  * reader thread's handlers and the condition filter on the machine's. cc65 has no
  * type graph, so member/typed-index there report an honest error. */
 
-struct EvalResult
+struct EvalResult : Where
 {
     bool ok = false;
     std::string err;
-    bool lvalue = false;           /* addr/type/width describe a memory object */
-    addr_t addr = 0;
-    bool addr_ok = true;           /* false -> register-resident / <optimized out> */
+    std::string what;              /* how it was written, for a message */
+    bool lvalue = false;           /* where it is, type and width describe a memory object */
     const dtype_t *type = nullptr; /* null on the cc65 (untyped) path */
     int width = 2;                 /* byte width when type == null */
     int64_t ival = 0;              /* value of a computed rvalue */
@@ -878,22 +936,31 @@ int64_t load_scalar(const EvalResult &e)
     if (!e.addr_ok) return 0;
     int sz = e.type ? (int)dwarf_type_size(e.type) : e.width;
     if (sz <= 0 || sz > 8) sz = 2;
-    uint64_t raw = mem_le(e.addr, sz);
+    int bits;
+    uint64_t raw = load_bits(e.addr, e.type, sz, &bits);
     if (e.type && dwarf_type_kind(e.type) == DW_KIND_BASE)
     {
         int enc = dwarf_type_encoding(e.type);
         if (enc == DW_ATE_signed || enc == DW_ATE_signed_char)
-            return sign_extend(raw, sz);
+            return sign_extend(raw, bits);
     }
     return (int64_t)raw;
 }
 
-/* Write `sz` little-endian bytes of value into 6502 memory (regs alias ram). */
-void store_scalar(addr_t addr, int sz, int64_t value)
+/* Write value to the little-endian bytes of e, or to its bits. */
+void store_scalar(const EvalResult &e, int64_t value)
 {
+    int at, bits = dwarf_type_bits(e.type, &at);
+    int sz = e.type ? (int)dwarf_type_extent(e.type) : e.width;
     if (sz <= 0 || sz > 8) sz = 2;
+    uint64_t v = (uint64_t)value;
+    if (bits)
+    {
+        uint64_t mask = (~(uint64_t)0 >> (64 - bits)) << at;
+        v = (mem_le(e.addr, sz) & ~mask) | ((v << at) & mask);
+    }
     for (int i = 0; i < sz; i++)
-        mem_write(mem_at(addr, (uint32_t)i), (uint8_t)((uint64_t)value >> (8 * i)));
+        mem_write(mem_at(e.addr, (uint32_t)i), (uint8_t)(v >> (8 * i)));
 }
 
 /* The frame base of the innermost frame. */
@@ -908,7 +975,15 @@ bool live_frame_base(uint16_t pc, uint16_t *base)
 }
 
 bool visible(const dwarf_var_t &v) { return overlays_visible(program_overlays(), v.overlay); }
-addr_t place_of(const dwarf_var_t &v) { return v.addr | (v.xram ? IN_XRAM : 0); }
+Where where_is(const dwarf_var_t &v)
+{
+    Where w;
+    w.addr = v.addr | (v.xram ? IN_XRAM : 0);
+    w.addr_ok = v.addr_ok;
+    if (!v.addr_ok)
+        w.place = v.place;
+    return w;
+}
 
 /* The locals of a function that cover pc, and with them the parameters. */
 std::vector<dwarf_var_t> locals_at(uint16_t pc, uint16_t base, bool base_ok)
@@ -918,9 +993,8 @@ std::vector<dwarf_var_t> locals_at(uint16_t pc, uint16_t base, bool base_ok)
     return found;
 }
 
-/* A local, a global, or any other name of the program: a #define, a label, a
- * function. A global of what is loaded is before one of what is not. */
-bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
+/* A local, or a global of what is loaded. */
+bool resolve_variable(const std::string &name, const FrameCtx &fc, EvalResult &r)
 {
     uint16_t fb = fc.base;
     bool fb_ok = fc.have_base ? fc.base_ok : live_frame_base(fc.pc, &fb);
@@ -934,14 +1008,20 @@ bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
     for (int i = 0; i < n && !found; i++)
         if (visible(globals[i]) && name == globals[i].name)
             found = &globals[i];
-    if (found)
-    {
-        r.ok = r.lvalue = true;
-        r.addr = place_of(*found);
-        r.addr_ok = found->addr_ok;
-        r.type = found->type;
+    if (!found)
+        return false;
+    static_cast<Where &>(r) = where_is(*found);
+    r.ok = r.lvalue = true;
+    r.what = name;
+    r.type = found->type;
+    return true;
+}
+
+/* A variable, or any other name of the program: a #define, a label, a function. */
+bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
+{
+    if (resolve_variable(name, fc, r))
         return true;
-    }
     program_value_t value;
     char why[256];
     if (!program_look_up(PROGRAM_VALUE, name.c_str(), name.size(), &value, why, sizeof why))
@@ -954,7 +1034,7 @@ bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
         r.err = std::string(program_overlays()->at[value.overlay].name) + " is not loaded";
         return false;
     }
-    r = ev_rvalue(value.value);
+    r = ev_rvalue(value.value | (value.address && value.xram ? IN_XRAM : 0));
     return true;
 }
 
@@ -982,6 +1062,15 @@ struct Eval
     void skip() { while (*p == ' ' || *p == '\t') p++; }
     void fail(const std::string &m) { if (!err) { err = true; errmsg = m; } }
 
+    /* Whether a value can be read. */
+    bool there(const EvalResult &v)
+    {
+        if (v.addr_ok) return true;
+        fail(v.what + " is not in memory" + (v.place.count ? " as it is declared" : ""));
+        return false;
+    }
+    int64_t scalar(const EvalResult &v) { return there(v) ? load_scalar(v) : 0; }
+
     std::string ident()
     {
         skip();
@@ -1002,7 +1091,7 @@ struct Eval
             p += 2;
             EvalResult b = land();
             if (err) return a;
-            a = ev_rvalue((load_scalar(a) != 0 || load_scalar(b) != 0) ? 1 : 0);
+            a = ev_rvalue((scalar(a) != 0 || scalar(b) != 0) ? 1 : 0);
         }
         return a;
     }
@@ -1016,7 +1105,7 @@ struct Eval
             p += 2;
             EvalResult b = equality();
             if (err) return a;
-            a = ev_rvalue((load_scalar(a) != 0 && load_scalar(b) != 0) ? 1 : 0);
+            a = ev_rvalue((scalar(a) != 0 && scalar(b) != 0) ? 1 : 0);
         }
         return a;
     }
@@ -1032,7 +1121,7 @@ struct Eval
             p += 2;
             EvalResult b = relational();
             if (err) return a;
-            bool r = load_scalar(a) == load_scalar(b);
+            bool r = scalar(a) == scalar(b);
             a = ev_rvalue((eq ? r : !r) ? 1 : 0);
         }
         return a;
@@ -1052,7 +1141,7 @@ struct Eval
             else break;
             EvalResult b = add();
             if (err) return a;
-            int64_t x = load_scalar(a), y = load_scalar(b);
+            int64_t x = scalar(a), y = scalar(b);
             bool r = op == 1 ? x < y : op == 2 ? x > y : op == 3 ? x <= y : x >= y;
             a = ev_rvalue(r ? 1 : 0);
         }
@@ -1070,7 +1159,7 @@ struct Eval
             p++;
             EvalResult b = mul();
             if (err) return a;
-            uint64_t x = (uint64_t)load_scalar(a), y = (uint64_t)load_scalar(b);
+            uint64_t x = (uint64_t)scalar(a), y = (uint64_t)scalar(b);
             a = ev_rvalue((int64_t)(op == '+' ? x + y : x - y));
         }
         return a;
@@ -1086,7 +1175,7 @@ struct Eval
             p++;
             EvalResult b = unary();
             if (err) return a;
-            int64_t x = load_scalar(a), y = load_scalar(b);
+            int64_t x = scalar(a), y = scalar(b);
             int64_t res;
             if (op == '*')
                 res = (int64_t)((uint64_t)x * (uint64_t)y);
@@ -1106,7 +1195,7 @@ struct Eval
         if (err) return EvalResult{};
         skip();
         char c = *p;
-        if (c == '-') { p++; return ev_rvalue((int64_t)(0 - (uint64_t)load_scalar(unary()))); }
+        if (c == '-') { p++; return ev_rvalue((int64_t)(0 - (uint64_t)scalar(unary()))); }
         if (c == '+') { p++; return unary(); }
         if (c == '*') { p++; return deref(unary()); }
         if (c == '&')
@@ -1114,9 +1203,19 @@ struct Eval
             p++;
             EvalResult v = unary();
             if (!v.lvalue) { fail("'&' needs an lvalue"); return v; }
+            if (!there(v)) return v;
             return ev_rvalue(v.addr);
         }
         return postfix();
+    }
+    static EvalResult part(const EvalResult &v, uint32_t offset, const dtype_t *t, const std::string &what)
+    {
+        EvalResult r;
+        static_cast<Where &>(r) = part_of(v, offset, t);
+        r.ok = r.lvalue = true;
+        r.what = v.what + what;
+        r.type = t;
+        return r;
     }
     EvalResult deref(EvalResult v)
     {
@@ -1126,6 +1225,7 @@ struct Eval
             dw_kind_t k = dwarf_type_kind(v.type);
             if (k == DW_KIND_POINTER)
             {
+                if (!there(v)) return v;
                 EvalResult r; r.ok = r.lvalue = true;
                 r.addr = (uint16_t)mem_le(v.addr, 2);
                 r.type = dwarf_type_pointee(v.type);
@@ -1134,14 +1234,13 @@ struct Eval
             if (k == DW_KIND_ARRAY)
             {
                 uint32_t c;
-                EvalResult r; r.ok = r.lvalue = true; r.addr = v.addr;
-                r.type = dwarf_type_element(v.type, &c);
-                return r;
+                return part(v, 0, dwarf_type_element(v.type, &c), "[0]");
             }
             fail("cannot dereference"); return v;
         }
         EvalResult r; r.ok = r.lvalue = true; /* cc65: raw 16-bit pointer */
-        r.addr = (uint16_t)mem_le(v.addr, 2); r.width = 2;
+        r.addr = v.lvalue ? (uint16_t)mem_le(v.addr, 2) : (addr_t)v.ival & (IN_XRAM | 0xFFFF);
+        r.width = 2;
         return r;
     }
     EvalResult postfix()
@@ -1158,7 +1257,7 @@ struct Eval
                 EvalResult idx = expr();
                 skip();
                 if (*p == ']') p++; else fail("expected ']'");
-                v = index(v, load_scalar(idx));
+                v = index(v, scalar(idx));
             }
             else break;
             if (err) break;
@@ -1170,27 +1269,20 @@ struct Eval
         std::string nm = ident();
         if (nm.empty()) { fail("expected member name"); return v; }
         if (!v.type) { fail("no type info (cc65 build)"); return v; }
-        addr_t base = v.addr;
         const dtype_t *st = v.type;
         if (arrow)
         {
             if (dwarf_type_kind(st) != DW_KIND_POINTER) { fail("'->' needs a pointer"); return v; }
-            base = (uint16_t)mem_le(v.addr, 2);
+            if (!there(v)) return v;
+            v.addr = (uint16_t)mem_le(v.addr, 2);
             st = dwarf_type_pointee(st);
         }
         if (!st || (dwarf_type_kind(st) != DW_KIND_STRUCT && dwarf_type_kind(st) != DW_KIND_UNION))
         { fail("not a struct/union"); return v; }
-        int mc = dwarf_type_member_count(st);
-        for (int i = 0; i < mc; i++)
-        {
-            const char *mn; uint32_t off; const dtype_t *mt;
-            if (dwarf_type_member(st, i, &mn, &off, &mt) && mn && nm == mn)
-            {
-                EvalResult r; r.ok = r.lvalue = true;
-                r.addr = mem_at(base, off); r.type = mt;
-                return r;
-            }
-        }
+        uint32_t off;
+        const dtype_t *mt;
+        if (dwarf_type_find(st, nm.c_str(), nm.size(), &off, &mt))
+            return part(v, off, mt, "." + nm);
         fail("no member '" + nm + "'"); return v;
     }
     EvalResult index(EvalResult v, int64_t i)
@@ -1202,12 +1294,11 @@ struct Eval
             uint32_t c;
             const dtype_t *e = dwarf_type_element(v.type, &c);
             int es = e ? (int)dwarf_type_size(e) : 1; if (es <= 0) es = 1;
-            EvalResult r; r.ok = r.lvalue = true;
-            r.addr = mem_at(v.addr, (uint32_t)(i * es)); r.type = e;
-            return r;
+            return part(v, (uint32_t)(i * es), e, "[" + std::to_string(i) + "]");
         }
         if (k == DW_KIND_POINTER)
         {
+            if (!there(v)) return v;
             const dtype_t *e = dwarf_type_pointee(v.type);
             int es = e ? (int)dwarf_type_size(e) : 1; if (es <= 0) es = 1;
             EvalResult r; r.ok = r.lvalue = true;
@@ -1253,8 +1344,22 @@ struct Eval
         if (is_dig(c)) return number();
         if (is_alpha(c))
         {
+            /* A name of the program can have dots, as in a .namespace. The
+             * longest that is a variable leaves the rest to member(). */
+            const char *start = p;
             std::string nm = ident();
+            while (*p == '.' && is_alpha(p[1]))
+            {
+                p++;
+                nm += "." + ident();
+            }
             EvalResult r;
+            for (size_t n = nm.size(); n != std::string::npos; n = nm.rfind('.', n - 1))
+                if (resolve_variable(nm.substr(0, n), fc, r))
+                {
+                    p = start + n;
+                    return r;
+                }
             if (!resolve_ident(nm, fc, r)) fail(r.err);
             return r;
         }
@@ -1290,18 +1395,25 @@ EvalResult eval_expr(const char *expr, uint16_t pc)
 EvalResult resolve_child(const VarNode &pn, const std::string &name)
 {
     EvalResult base;
+    static_cast<Where &>(base) = pn.where;
     base.ok = base.lvalue = true;
-    base.addr = pn.addr;
     base.type = pn.type;
     Eval e;
     e.p = "";
     e.fc.pc = dbg_stop_pc();
+    EvalResult r;
     if (!name.empty() && name[0] == '[')
-        return e.index(base, strtoll(name.c_str() + 1, nullptr, 10));
-    if (name == "*")
-        return e.deref(base);
-    e.p = name.c_str();
-    return e.member(base, false);
+        r = e.index(base, strtoll(name.c_str() + 1, nullptr, 10));
+    else if (name == "*")
+        r = e.deref(base);
+    else
+    {
+        e.p = name.c_str();
+        r = e.member(base, false);
+    }
+    r.ok = !e.err;
+    r.err = e.errmsg;
+    return r;
 }
 
 std::vector<uint8_t> b64decode(const std::string &s)
@@ -1373,7 +1485,7 @@ std::string interp_log(const std::string &msg, uint16_t pc)
         std::string ex = msg.substr(i + 1, e - i - 1);
         EvalResult r = eval_expr(ex.c_str(), pc);
         if (!r.ok) out += "{" + ex + "?}";
-        else if (r.lvalue) out += make_var("", r.addr, r.addr_ok, r.type, r.width).value;
+        else if (r.lvalue) out += make_var("", r, r.type, r.width).value;
         else out += std::to_string(r.ival);
         i = e + 1;
     }
@@ -1779,7 +1891,7 @@ extern "C" void dap_start(void)
                 uint16_t base = g_frames[fi].base;
                 bool base_ok = g_frames[fi].base_ok;
                 for (const dwarf_var_t &v : locals_at(pc, base, base_ok))
-                    r.variables.push_back(make_var(v.name, place_of(v), v.addr_ok, v.type));
+                    r.variables.push_back(make_var(v.name, where_is(v), v.type));
             }
         }
         else if (ref == 3)
@@ -1789,7 +1901,7 @@ extern "C" void dap_start(void)
             const dwarf_var_t *globals = dwarf_info_globals(program_info(), &n);
             for (int i = 0; i < n; i++)
                 if (visible(globals[i]))
-                    r.variables.push_back(make_var(globals[i].name, place_of(globals[i]), globals[i].addr_ok, globals[i].type));
+                    r.variables.push_back(make_var(globals[i].name, where_is(globals[i]), globals[i].type));
         }
         else if (ref >= 1000)
         {
@@ -1981,7 +2093,7 @@ extern "C" void dap_start(void)
             dap::EvaluateResponse r;
             if (e.lvalue)
             {
-                dap::Variable v = make_var("", e.addr, e.addr_ok, e.type, e.width);
+                dap::Variable v = make_var("", e, e.type, e.width);
                 r.result = v.value;
                 r.type = v.type;
                 r.variablesReference = v.variablesReference;
@@ -2012,6 +2124,8 @@ extern "C" void dap_start(void)
             EvalResult rhs = eval_expr_at(req.value.c_str(), fc);
             if (!rhs.ok)
                 return dap::Error(rhs.err);
+            if (!rhs.addr_ok)
+                return dap::Error("value is not in memory");
             int64_t val = load_scalar(rhs);
             dap::SetVariableResponse r;
             if (ref == 1) /* Registers */
@@ -2050,9 +2164,8 @@ extern "C" void dap_start(void)
                 return dap::Error(tgt.ok ? "not assignable" : tgt.err);
             if (!tgt.addr_ok)
                 return dap::Error("value is not in memory");
-            int w = tgt.type ? (int)dwarf_type_size(tgt.type) : tgt.width;
-            store_scalar(tgt.addr, w, val);
-            dap::Variable nv = make_var("", tgt.addr, true, tgt.type, tgt.width);
+            store_scalar(tgt, val);
+            dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
             r.value = nv.value;
             r.type = nv.type;
             r.variablesReference = nv.variablesReference;
@@ -2072,9 +2185,10 @@ extern "C" void dap_start(void)
             EvalResult rhs = eval_expr_at(req.value.c_str(), fc);
             if (!rhs.ok)
                 return dap::Error(rhs.err);
-            int w = tgt.type ? (int)dwarf_type_size(tgt.type) : tgt.width;
-            store_scalar(tgt.addr, w, load_scalar(rhs));
-            dap::Variable nv = make_var("", tgt.addr, true, tgt.type, tgt.width);
+            if (!rhs.addr_ok)
+                return dap::Error("value is not in memory");
+            store_scalar(tgt, load_scalar(rhs));
+            dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
             dap::SetExpressionResponse r;
             r.value = nv.value;
             r.type = nv.type;
@@ -2132,7 +2246,7 @@ extern "C" void dap_start(void)
                 r.description = e.ok ? "not a memory location" : e.err;
                 return r;
             }
-            int w = e.type ? (int)dwarf_type_size(e.type) : e.width;
+            int w = e.type ? (int)dwarf_type_extent(e.type) : e.width;
             if (e.addr & IN_XRAM)
             {
                 r.dataId = dap::null();

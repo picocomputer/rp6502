@@ -167,7 +167,7 @@ static bool step_should_stop(uint16_t pc, uint8_t sp)
     return false;
 }
 
-bool dbg_at_instruction(uint16_t pc, uint8_t sp)
+bool dbg_at_instruction(uint16_t pc, uint8_t sp, bool runs)
 {
     g_cur_sp = sp;
 
@@ -188,7 +188,7 @@ bool dbg_at_instruction(uint16_t pc, uint8_t sp)
         enter_stop(DBG_REASON_ENTRY, pc);
         return true;
     }
-    if (g_step != DBG_STEP_NONE && step_should_stop(pc, sp))
+    if (runs && g_step != DBG_STEP_NONE && step_should_stop(pc, sp))
     {
         enter_stop(DBG_REASON_STEP, pc);
         return true;
@@ -201,7 +201,7 @@ bool dbg_at_instruction(uint16_t pc, uint8_t sp)
     /* Breakpoints are tested even in the middle of a step, so one inside a
      * stepped-over call still fires. The filter runs only after the bitmap has
      * matched, so an address with no breakpoint costs a single bit test. */
-    if (bp_test(pc) && (!g_break_filter || g_break_filter(pc)))
+    if (runs && bp_test(pc) && (!g_break_filter || g_break_filter(pc)))
     {
         enter_stop(DBG_REASON_BREAKPOINT, pc);
         return true;

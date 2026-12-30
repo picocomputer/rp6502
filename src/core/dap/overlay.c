@@ -90,6 +90,22 @@ void overlays_load(overlays_t *ov, const elf_image *im)
         memcpy(bytes, im->buf + elf_shdr_u32(im, section, 16), size);
         o->parts[o->nparts++] = (overlay_part_t){bytes, (uint16_t)elf_shdr_u32(im, section, 12), size};
     }
+
+    if (!ov->count || !(ov->seen = calloc(1, sizeof *ov->seen)))
+        return;
+    ov->seen->behind = true;
+    for (int i = 0; i < ov->count; i++)
+    {
+        overlay_t *o = &ov->at[i];
+        while (strcmp(ov->at[o->first].region, o->region))
+            o->first++;
+        for (int k = 0; k < o->nparts; k++)
+        {
+            o->size += o->parts[k].size;
+            if (!o->xram)
+                memset(ov->seen->shared + o->parts[k].addr, true, o->parts[k].size);
+        }
+    }
 }
 
 void overlays_free(overlays_t *ov)
@@ -105,6 +121,7 @@ void overlays_free(overlays_t *ov)
     free(ov->at);
     free(ov->of_section);
     free(ov->xram);
+    free(ov->seen);
     memset(ov, 0, sizeof *ov);
 }
 
@@ -130,44 +147,55 @@ int overlays_of_section(const overlays_t *ov, int section)
 }
 
 /* How many of 100 bytes are the same in memory. */
-static unsigned like(const overlay_t *o, const uint8_t *memory)
+static unsigned like(const overlay_t *o)
 {
-    uint32_t same = 0, all = 0;
-    for (int k = 0; k < o->nparts; k++)
-    {
-        const overlay_part_t *part = &o->parts[k];
-        all += part->size;
-        for (uint32_t i = 0; i < part->size; i++)
-            same += part->bytes[i] == memory[part->addr + i];
-    }
-    return all ? (unsigned)(same * 100ull / all) : 0;
+    return o->size ? (unsigned)(o->same * 100ull / o->size) : 0;
 }
 
-void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram)
+/* The overlay of each region that is most like memory is the one loaded. */
+static void choose(const overlays_t *ov)
 {
-    for (int i = 0; i < ov->count; i++)
-        ov->at[i].loaded = false;
+    ov->seen->changed = false;
     for (int i = 0; i < ov->count; i++)
     {
-        /* Each region once, at its first overlay. */
-        bool first = true;
-        for (int j = 0; j < i; j++)
-            first = first && strcmp(ov->at[j].region, ov->at[i].region);
-        if (!first)
+        if (ov->at[i].first != i)
             continue;
         int best = OVERLAY_NONE;
         unsigned most = OVERLAY_LIKE - 1;
         for (int j = i; j < ov->count; j++)
         {
-            if (strcmp(ov->at[j].region, ov->at[i].region))
+            if (ov->at[j].first != i)
                 continue;
-            unsigned same = like(&ov->at[j], ov->at[j].xram ? xram : ram);
+            unsigned same = like(&ov->at[j]);
             if (same > most)
                 most = same, best = j;
         }
-        if (best >= 0)
-            ov->at[best].loaded = true;
+        for (int j = i; j < ov->count; j++)
+            if (ov->at[j].first == i)
+                ov->at[j].loaded = j == best;
     }
+}
+
+void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram)
+{
+    if (!ov->seen)
+        return;
+    for (int i = 0; i < ov->count; i++)
+    {
+        overlay_t *o = &ov->at[i];
+        const uint8_t *memory = o->xram ? xram : ram;
+        o->same = 0;
+        for (int k = 0; k < o->nparts; k++)
+        {
+            const overlay_part_t *part = &o->parts[k];
+            for (uint32_t n = 0; n < part->size; n++)
+                o->same += part->bytes[n] == memory[part->addr + n];
+            if (!o->xram)
+                memcpy(ov->seen->ram + part->addr, ram + part->addr, part->size);
+        }
+    }
+    ov->seen->behind = false;
+    choose(ov);
 }
 
 bool overlay_covers(const overlay_t *o, uint16_t addr)
@@ -188,17 +216,31 @@ int overlays_at(const overlays_t *ov, uint16_t addr)
 
 void overlays_look_at(overlays_t *ov, uint16_t pc, const uint8_t *ram, const uint8_t *xram)
 {
-    bool possible = false;
-    for (int i = 0; i < ov->count; i++)
-        for (int k = 0; k < ov->at[i].nparts && !ov->at[i].xram; k++)
-        {
-            const overlay_part_t *part = &ov->at[i].parts[k];
-            if (pc < part->addr || pc - part->addr >= (int)part->size)
-                continue;
-            possible = true;
-            if (ov->at[i].loaded && part->bytes[pc - part->addr] == ram[pc])
-                return;
-        }
-    if (possible)
+    if (!overlays_shared(ov, pc))
+        return;
+    if (ov->seen->behind || ov->seen->ram[pc] != ram[pc])
         overlays_look(ov, ram, xram);
+    else if (ov->seen->changed)
+        choose(ov);
+}
+
+void overlays_wrote(const overlays_t *ov, uint16_t addr, uint8_t data)
+{
+    if (!overlays_shared(ov, addr) || ov->seen->ram[addr] == data)
+        return;
+    const uint8_t was = ov->seen->ram[addr];
+    for (int i = 0; i < ov->count; i++)
+    {
+        overlay_t *o = &ov->at[i];
+        for (int k = 0; k < o->nparts && !o->xram; k++)
+        {
+            const overlay_part_t *part = &o->parts[k];
+            if (addr < part->addr || addr - part->addr >= (int)part->size)
+                continue;
+            const uint8_t byte = part->bytes[addr - part->addr];
+            o->same += (uint32_t)(byte == data) - (uint32_t)(byte == was);
+        }
+    }
+    ov->seen->ram[addr] = data;
+    ov->seen->changed = true;
 }

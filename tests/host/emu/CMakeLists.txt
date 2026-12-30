@@ -63,8 +63,12 @@ rp6502_add_script_test(NAME symbols_fail COMMAND symbols_fail.py ${_symbols})
 rp6502_add_script_test(NAME options COMMAND options.py
     --miss 5 --memse 1234 ${ADVENTURE_ROM})
 
-foreach(_test routines state_after_call profile profile_of_the_next_program memories)
+foreach(_test routines state_after_call call_in_another_machine profile profile_of_a_swap
+    profile_of_the_next_program memories)
     rp6502_add_script_test(NAME ${_test} COMMAND routines.asm)
+endforeach()
+foreach(_test one_stop_each_turn wai call_while_held store_to_the_vector)
+    rp6502_add_script_test(NAME ${_test} COMMAND interrupts.asm)
 endforeach()
 
 rp6502_add_script_test(NAME symbols_keys COMMAND symbols_keys.txt ${KEYBOARD_ROM})

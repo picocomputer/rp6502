@@ -7,6 +7,7 @@
 #include "core/wdc/bus.h"
 #include "core/dap/dbg.h"
 #include "core/dap/prof.h"
+#include "core/dap/program.h"
 #include "core/wdc/sram.h"
 #include "core/ria/regs.h"
 #include "core/ria/ria.h"
@@ -26,6 +27,7 @@ static uint64_t bus_lines;
 static int64_t bus_owed;
 
 static uint64_t bus_cycle_count;
+static uint32_t bus_interrupt_count;
 
 /* Where the batch now running started: the scanline, how far past it its
  * first cycle starts in sixty-thirds of a cycle, the cycle count then and the
@@ -47,6 +49,7 @@ static bool bus_via_irq;
 static bool bus_ria_irq;
 
 uint64_t bus_cycles(void) { return bus_cycle_count; }
+uint32_t bus_interrupts(void) { return bus_interrupt_count; }
 
 /* A scanline is 2/63000 s and a sixty-third of a cycle 1/(63000 * khz) s. */
 uint64_t bus_now(uint32_t hz)
@@ -78,6 +81,7 @@ static bool bus_sst_get_at(sst_cursor_t *c, unsigned flags)
     (void)flags;
     bus_at_khz = phi2_get_khz_run();
     bus_at_next();
+    overlays_unseen(program_overlays());
     return true;
 }
 
@@ -94,7 +98,8 @@ static bool bus_sst_get_at(sst_cursor_t *c, unsigned flags)
     X(IN_FN, bus_at_line)                                       \
     X(IN_FN, bus_at_off)                                        \
     X(IN_FN, bus_at_cycle)                                      \
-    X(IN_FN, bus_at_khz)
+    X(IN_FN, bus_at_khz)                                        \
+    X(SKIP, bus_interrupt_count)
 SST_TABLE(bus, BUS_SST)
 
 void bus_reset(void)
@@ -104,6 +109,7 @@ void bus_reset(void)
     bus_read = true;
     bus_via_irq = false;
     bus_ria_irq = false;
+    overlays_unseen(program_overlays());
 }
 
 /* The load may leave bus_lines far from the beam, which owes the 6502 a debt
@@ -120,14 +126,19 @@ void bus_resync(void)
     bus_at_next();
 }
 
-void bus_goto(uint16_t pc)
+void bus_goto_held(uint16_t pc, cpu_hold_t hold)
 {
-    cpu_goto(pc);
+    cpu_goto(pc, hold);
     bus_addr = pc;
     bus_read = true;
     bus_data = pc >= RIA_MMAP_LO ? REGS(pc) : sram[pc];
-    prof_goto(pc, bus_data);
+    uint8_t sp;
+    const cpu_fetch_t fetch = cpu_fetch(&pc, &sp, bus_via_irq || bus_ria_irq);
+    bus_interrupt_count += fetch == CPU_FETCH_DROPPED;
+    prof_goto(pc, bus_data, fetch);
 }
+
+void bus_goto(uint16_t pc) { bus_goto_held(pc, CPU_HOLD_NONE); }
 
 static inline void bus_hoist(uint16_t *addr, uint8_t *data, bool *read,
                              bool *via_irq, bool *ria_irq)
@@ -193,8 +204,10 @@ static void run_until(uint64_t lines)
     const uint64_t end = bus_cycle_count + (uint64_t)n;
     const bool dbg = dbg_is_active();
     const bool prof = prof_is_on();
+    const overlays_t *const overlays = program_overlays();
     if (!dbg && !prof)
     {
+        overlays_unseen(overlays);
         /* Two loops rather than one with a per-cycle test, because PHI2 runs
          * at up to 8 MHz and the debug and profile branches are worth keeping
          * out of the common path. Neither starts in the middle of a batch. */
@@ -216,13 +229,16 @@ static void run_until(uint64_t lines)
              * whatever the address, but only $0000-$FEFF answers a read. */
             if (dbg_watch_armed && (!read || addr <= SRAM_MMAP_HI))
                 dbg_watch_access(addr, data, !read);
+            if (!read)
+                overlays_wrote(overlays, addr, data);
             uint16_t pc;
             uint8_t sp;
-            const bool fetch = cpu_opcode_fetch(&pc, &sp);
+            const cpu_fetch_t fetch = cpu_fetch(&pc, &sp, via_irq || ria_irq);
+            bus_interrupt_count += fetch == CPU_FETCH_DROPPED;
             if (prof)
                 prof_cycle(addr, data, fetch);
-            if (fetch && dbg)
-                dbg_at_instruction(pc, sp);
+            if (fetch != CPU_FETCH_NONE && dbg)
+                dbg_at_instruction(pc, sp, fetch == CPU_FETCH_RUNS);
         }
     }
     bus_park(addr, data, read, via_irq, ria_irq);

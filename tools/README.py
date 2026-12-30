@@ -66,6 +66,7 @@ def main():
         name
         for name in os.listdir(tools)
         if name not in (SUMS, os.path.basename(__file__), *UNSHIPPED)
+        and not name.startswith("rp6502-")  # an emulator that a project downloaded
         and os.path.isfile(os.path.join(tools, name))
     ]
     names.sort(key=lambda name: (name == SENTINEL, name))

@@ -3,7 +3,8 @@
 ; exit code. Each time, it prints its argv[0] first.
 
 .include "test.inc"
-import contextlib, os, shutil
+import os, shutil
+from folder import inside
 from rp6asm import Program
 
 CHILD = "child.rp6502"
@@ -88,7 +89,7 @@ def test_chain(rom):
     folder = os.path.dirname(rom)
     child(os.path.join(folder, "child.rp6502"))
     waiter(os.path.join(folder, "waiter.rp6502"))
-    with contextlib.chdir(folder):
+    with inside(folder):
         with rp6502.Emu(rom) as emu:
             emu(r"""
                 # The child runs itself once more and exits with 7. Then the
@@ -146,7 +147,7 @@ def test_chain_quit(rom):
     child(os.path.join(folder, "exits7.rp6502"))
     # Here the launcher's child is the waiter.
     waiter(os.path.join(folder, "child.rp6502"))
-    with contextlib.chdir(folder), rp6502.Emu("exits7.rp6502") as emu:
+    with inside(folder), rp6502.Emu("exits7.rp6502") as emu:
         emu(r"""
             # Alt-F4 in a launcher's child exits it as exit(-1), and the
             # launcher is back with the code, 65535, not the 7 of the ROM that
@@ -165,7 +166,7 @@ def test_chain_break(rom):
     folder = os.path.dirname(rom)
     # Here the launcher's child is the waiter.
     waiter(os.path.join(folder, "child.rp6502"))
-    with contextlib.chdir(folder), rp6502.Emu(rom) as emu:
+    with inside(folder), rp6502.Emu(rom) as emu:
         emu(r"""
             # A break ends the launcher chain: the launcher does not come back.
             wait "waiting\n"

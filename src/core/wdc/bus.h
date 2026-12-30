@@ -8,10 +8,15 @@
 #define _CORE_WDC_BUS_H_
 
 #include "core/sys/sst.h"
+#include "core/wdc/cpu.h"
 #include <stdint.h>
 
 /* 6502 cycles this machine has run, ever, counted as each one runs. */
 uint64_t bus_cycles(void);
+
+/* Interrupts that the 6502 took, counted only while the debugger or the profiler
+ * is on. */
+uint32_t bus_interrupts(void);
 
 /* The machine's present as a count of whole periods of an hz clock that
  * started with scanline 0: the period the cycle now running starts in, or
@@ -28,8 +33,10 @@ void bus_resync(void);
 void bus_task(void);
 
 /* Makes the instruction at pc the next one, for a debugger that holds the machine
- * between two. */
+ * between two. A WAI or STP that held the 6502 holds it no more, or with hold it
+ * does so in front of pc. */
 void bus_goto(uint16_t pc);
+void bus_goto_held(uint16_t pc, cpu_hold_t hold);
 
 extern const sst_table_t bus_sst;
 

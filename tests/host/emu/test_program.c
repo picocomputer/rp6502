@@ -258,6 +258,8 @@ UTEST(program, an_address_means_what_is_loaded)
     ASSERT_TRUE(dwarf_line_src_to_addr(program_lines(), "overlays.asm", first, &addr, &overlay, &bound));
     ASSERT_EQ(addr, door);
     ASSERT_EQ(overlay, in_castle);
+    ASSERT_TRUE(dwarf_line_src_to_addr(program_lines(), "D:\\game\\overlays.asm", first, &addr, &overlay, &bound));
+    ASSERT_EQ(addr, door);
 
     /* Code that changes itself is still what it was. */
     for (int i = 0; i < 8; i++)

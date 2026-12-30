@@ -50,6 +50,7 @@ struct dwarf_line
     int nsections;
     const overlays_t *ov;
     int16_t overlay; /* of the unit that is being read */
+    bool zero_is_gone;
     bool body;       /* the next row is the one after a prologue */
 };
 
@@ -82,8 +83,11 @@ static void push_row(dwarf_line_t *dl, uint32_t addr, const char *file, int line
 
 static const char *base_name(const char *p)
 {
-    const char *s = strrchr(p, '/');
-    return s ? s + 1 : p;
+    const char *name = p;
+    for (; *p; p++)
+        if (*p == '/' || *p == '\\')
+            name = p + 1;
+    return name;
 }
 
 /* True when one path is a trailing run of whole components of the other, so
@@ -218,6 +222,7 @@ static void run_line_program(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit
     int file = 1, line = 1;
     bool is_stmt = default_is_stmt != 0;
     (void)is_stmt;
+    size_t first = dl->nrows; /* of the sequence */
 
     while (c->p < unit_end && c->ok)
     {
@@ -232,6 +237,9 @@ static void run_line_program(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit
             if (sub == LNE_end_sequence)
             {
                 push_row(dl, address, NULL, line, true);
+                if (dl->zero_is_gone && first < dl->nrows && !dl->rows[first].addr)
+                    dl->nrows = first;
+                first = dl->nrows;
                 address = 0;
                 file = 1;
                 line = 1;
@@ -466,7 +474,7 @@ static void parse_symbols(dwarf_line_t *dl, const uint8_t *buf, long sz,
 }
 
 dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
-                              int (*owner)(void *user, uint32_t offset), void *user)
+                              int (*owner)(void *user, uint32_t offset, bool *zero_is_gone), void *user)
 {
     /* The fields of a section header, by byte offset: name 0, type 4, flags 8,
      * addr 12, offset 16, size 20. */
@@ -521,7 +529,7 @@ dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
         if (unit_end > c.end)
             unit_end = c.end;
         dwarf_cur uc = {c.p, unit_end, true};
-        dl->overlay = (int16_t)owner(user, (uint32_t)(unit_start - (im->buf + dl_off)));
+        dl->overlay = (int16_t)owner(user, (uint32_t)(unit_start - (im->buf + dl_off)), &dl->zero_is_gone);
         parse_unit(dl, &uc, unit_end, lstr, lstr_size, dstr, dstr_size);
         c.p = unit_end;
     }

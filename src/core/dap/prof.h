@@ -12,6 +12,7 @@
 #ifndef _CORE_DAP_PROF_H_
 #define _CORE_DAP_PROF_H_
 
+#include "core/wdc/cpu.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -35,11 +36,11 @@ void prof_program(void);
 void prof_write(FILE *out);
 
 /* Called by bus.c after each cycle while the profile is on, with the bus as
- * the cycle left it. fetch is true on an opcode fetch cycle (W65C02_SYNC). */
-void prof_cycle(uint16_t addr, uint8_t data, bool fetch);
+ * the cycle left it. */
+void prof_cycle(uint16_t addr, uint8_t data, cpu_fetch_t fetch);
 
 /* Called by bus_goto(), which drops the instruction that was fetched and fetches
  * another. */
-void prof_goto(uint16_t addr, uint8_t data);
+void prof_goto(uint16_t addr, uint8_t data, cpu_fetch_t fetch);
 
 #endif /* _CORE_DAP_PROF_H_ */

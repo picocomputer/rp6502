@@ -55,9 +55,9 @@ void program_close(void)
     prof_program();
 }
 
-static int line_owner(void *user, uint32_t offset)
+static int line_owner(void *user, uint32_t offset, bool *zero_is_gone)
 {
-    return dwarf_info_line_owner(user, offset);
+    return dwarf_info_line_owner(user, offset, zero_is_gone);
 }
 
 bool program_open(const char *elf_path)
@@ -134,12 +134,14 @@ typedef struct
     const dwarf_name_t *of;
     int64_t value;
     bool define;
+    bool has_value;
     uint32_t size, count;
 } found_t;
 
 static found_t whole(const dwarf_name_t *n)
 {
-    found_t f = {.of = n, .value = n->value, .define = n->kind == DWARF_NAME_DEFINE};
+    found_t f = {.of = n, .value = n->value, .define = n->kind == DWARF_NAME_DEFINE,
+                 .has_value = n->has_value};
     if (n->type)
     {
         f.count = dwarf_type_count(n->type);
@@ -156,7 +158,7 @@ static found_t whole(const dwarf_name_t *n)
 static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, found_t *out)
 {
     const dtype_t *type = n->type;
-    int64_t value = n->value;
+    uint32_t offset = 0;
     if (!type)
         return false;
     for (const char *part = parts; part <= end;)
@@ -166,35 +168,32 @@ static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, f
         const dtype_t *in = type;
         if (dwarf_type_kind(in) == DW_KIND_ARRAY) /* the first one has the names */
             in = dwarf_type_element(in, NULL);
-        const dtype_t *next = NULL;
-        for (int i = 0; i < dwarf_type_member_count(in) && !next; i++)
-        {
-            const char *name;
-            uint32_t offset;
-            if (dwarf_type_member(in, i, &name, &offset, &next) && same(name, part, len))
-                value += offset;
-            else
-                next = NULL;
-        }
-        if (!next)
+        const dtype_t *next;
+        uint32_t in_it;
+        if (!dwarf_type_find(in, part, len, &in_it, &next))
         {
             if (dot || len != 4 || memcmp(part, "size", 4) || !dwarf_type_size(type))
                 return false;
-            *out = (found_t){.of = n, .value = dwarf_type_size(type), .define = true};
+            *out = (found_t){.of = n, .value = dwarf_type_size(type), .define = true, .has_value = true};
             return true;
         }
         type = next;
+        offset += in_it;
         part += len + 1;
     }
+    const bool define = n->kind == DWARF_NAME_TYPE;
+    uint16_t addr = 0;
+    const bool there = dwarf_place_at(&n->place, offset, dwarf_type_extent(type), &addr);
     *out = (found_t){
-        .of = n, .value = value, .define = n->kind == DWARF_NAME_TYPE,
+        .of = n, .value = define ? offset : addr, .define = define, .has_value = define || there,
         .size = dwarf_type_size(type), .count = dwarf_type_count(type)};
     return true;
 }
 
 #define FOUND_MAX 64
 
-/* All that a name can mean, but not the structs, which are only for their parts. */
+/* All that a name can mean, but not the structs, which are only for their parts
+ * and then after a variable of the same name. */
 static int find(const char *name, size_t len, found_t *out)
 {
     int n, kept = 0;
@@ -207,8 +206,10 @@ static int find(const char *name, size_t len, found_t *out)
     for (const char *dot = name; (dot = memchr(dot, '.', (size_t)(name + len - dot))); dot++)
     {
         names = names_of(name, (size_t)(dot - name), &n);
-        for (int i = 0; i < n && kept < FOUND_MAX; i++)
-            kept += part_of(&names[i], dot + 1, name + len, &out[kept]);
+        for (int structs = 0; structs < 2 && !kept; structs++)
+            for (int i = 0; i < n && kept < FOUND_MAX; i++)
+                if ((names[i].kind == DWARF_NAME_TYPE) == structs)
+                    kept += part_of(&names[i], dot + 1, name + len, &out[kept]);
         if (n)
             return kept;
     }
@@ -265,17 +266,20 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
             found[kept++] = found[i];
 
     int missing = 0;
-    bool agree = true;
+    bool agree = true, split = false;
     int64_t first = 0;
     const found_t *from = NULL;
     for (int i = 0; i < kept; i++)
     {
         const found_t *f = &found[i];
         bool has = form == PROGRAM_SIZEOF ? f->size > 0
-                   : form == PROGRAM_COUNTOF ? f->count > 0 : f->of->has_value;
+                   : form == PROGRAM_COUNTOF ? f->count > 0 : f->has_value;
         int64_t value = form == PROGRAM_SIZEOF ? f->size : form == PROGRAM_COUNTOF ? f->count : f->value;
         if (!has)
+        {
             missing++;
+            split = split || f->of->place.count;
+        }
         else if (!from)
         {
             first = value;
@@ -288,7 +292,8 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     if (!kept || (measure && missing == kept))
         snprintf(why, why_size, "%s%.*s %s", asked, name_len, name, program_lacks[form]);
     else if (missing == kept)
-        snprintf(why, why_size, "%s%.*s is not in the linked program", asked, name_len, name);
+        snprintf(why, why_size, "%s%.*s is not in %s", asked, name_len, name,
+                 split ? "memory as it is declared" : "the linked program");
     else if (!missing && agree)
     {
         *out = (program_value_t){

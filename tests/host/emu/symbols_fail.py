@@ -40,6 +40,16 @@ LOOKUPS = [
     ("", "dude.name", "unknown name 'dude.name'"),
     ("", "dude_t", "unknown name 'dude_t'"),
     ("define", "dude.at", "define(dude.at): dude.at is not a #define"),
+    ("", "hero", "hero is not in memory as it is declared"),
+    ("address", "hero", "address(hero): hero is not in memory as it is declared"),
+    ("", "foe.y", "foe.y is not in memory as it is declared"),
+    ("", "team.x", "team.x is not in memory as it is declared"),
+    ("", "tail", "tail is not in memory as it is declared"),
+    ("", "hits", "hits is not in memory as it is declared"),
+    ("", "speed", "speed is not in memory as it is declared"),
+    ("", "never", "never is not in the linked program"),
+    ("address", "unused", "address(unused): unused is not in the linked program"),
+    ("", "player.z", "unknown name 'player.z'"),
 ]
 
 # Lookups that work, as (form, text, value).
@@ -58,6 +68,9 @@ FOUND = [
     ("", "dude_t.at.y", 3), ("define", "at_t.y", 2), ("", "dude.size", 5),
     ("", "dude_t.at.size", 4), ("", "dudes.at", 0x1811), ("", "dudes.size", 15),
     ("countof", "dudes", 3), ("address", "src/game.c/dude.at.x", 0x1801),
+    ("", "player.y", 0x1822), ("", "blip", 0x1840), ("", "hero.y", 0x1860),
+    ("", "foe.l", 0x1875), ("", "row", 0x1880), ("", "bits.g", 0x18D2),
+    ("", "bits.w", 0x18D4), ("", "gone.size", 6),
 ]
 
 

@@ -1331,11 +1331,19 @@ class Dwarf:
     ATTRIBUTES = dict(location=0x02, name=0x03, byte_size=0x0B, stmt_list=0x10, low_pc=0x11, high_pc=0x12,
                       language=0x13, comp_dir=0x1B, const_value=0x1C, producer=0x25, count=0x37, upper_bound=0x2F, declaration=0x3C,
                       specification=0x47,
-                      data_member_location=0x38, decl_file=0x3A, decl_line=0x3B, encoding=0x3E,
+                      data_member_location=0x38, bit_size=0x0D, data_bit_offset=0x6B, decl_file=0x3A, decl_line=0x3B, encoding=0x3E,
                       external=0x3F, frame_base=0x40, address_class=0x33, type=0x49, ranges=0x55)  # fmt: skip
     ADDR, DATA2, DATA4, DATA8, STRING, UDATA, SDATA = 0x01, 0x05, 0x06, 0x07, 0x08, 0x0F, 0x0D
     REF4, SEC_OFFSET, EXPRLOC, FLAG_PRESENT = 0x13, 0x17, 0x18, 0x19
     UNSIGNED = 0x07  # an encoding of a base type
+    # Operations of an expression, and the operands of all that have some: the
+    # bytes of a number, "u" and "s" for a LEB128, and "b" for a block.
+    OP_ADDR, OP_PLUS_UCONST, OP_PIECE, OP_ADDRX = 0x03, 0x23, 0x93, 0xA1
+    OPERANDS = {0x03: "4", 0x08: "1", 0x09: "1", 0x0A: "2", 0x0B: "2", 0x0C: "4", 0x0D: "4", 0x0E: "8", 0x0F: "8",
+                0x10: "u", 0x11: "s", 0x15: "1", 0x23: "u", 0x28: "2", 0x2F: "2", **dict.fromkeys(range(0x70, 0x90), "s"),
+                0x90: "u", 0x91: "s", 0x92: "us", 0x93: "u", 0x94: "1", 0x95: "1", 0x98: "2", 0x99: "4", 0x9A: "4",
+                0x9D: "uu", 0x9E: "b", 0xA0: "4s", 0xA1: "u", 0xA2: "u", 0xA3: "b", 0xA4: "u1", 0xA5: "uu", 0xA6: "1u",
+                0xA7: "1u", 0xA8: "u", 0xA9: "u"}  # fmt: skip
     C89 = 0x01
     ASSEMBLER = 0x8001  # DW_LANG_Mips_Assembler, the one that assemblers write
 
@@ -1405,6 +1413,70 @@ class Dwarf:
             out.append(value & 0x7F | 0x80)
             value >>= 7
         return bytes(out + bytes([value & 0x7F]))
+
+    @staticmethod
+    def read_leb(data, at, signed=False):
+        """A LEB128 number, and where the next thing is."""
+        value = shift = 0
+        while True:
+            byte = data[at]
+            at += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                return value - (1 << shift) if signed and byte & 0x40 else value, at
+
+    @staticmethod
+    def operations(expression):
+        """Each operation of an expression: its number, its first operand or
+        None, and its bytes."""
+        at = 0
+        while at < len(expression):
+            start, op, operands = at, expression[at], []
+            at += 1
+            for kind in Dwarf.OPERANDS.get(op, ""):
+                if kind in "usb":
+                    value, at = Dwarf.read_leb(expression, at, kind == "s")
+                    at += value if kind == "b" else 0
+                else:
+                    value = int.from_bytes(expression[at : at + int(kind)], "little")
+                    at += int(kind)
+                operands.append(value)
+            yield op, operands[0] if operands else None, expression[start:at]
+
+    @staticmethod
+    def pieces(location, gone=None):
+        """Where a variable is: (offset, size, address) for each piece of it,
+        with None for the address of one that is not in memory or whose value
+        is computed. None for a variable that is not in the program. gone is
+        the address that the linker gives to what it left out."""
+        pieces, offset, steps, left = [], 0, [], False
+        # Without DW_OP_piece it is one place for all of the variable.
+        for op, operand, _ in (*Dwarf.operations(location), (None, 1 << 32, None)):
+            if op not in (Dwarf.OP_PIECE, None):
+                steps.append((op, operand))
+                continue
+            address = None
+            if steps and steps[0] != (Dwarf.OP_ADDR, gone):
+                left = True
+                if [step for step, _ in steps] in ([Dwarf.OP_ADDR], [Dwarf.OP_ADDR, Dwarf.OP_PLUS_UCONST]):
+                    address = sum(number for _, number in steps)
+            if steps or op:
+                pieces.append((offset, operand, address))
+            offset, steps = offset + operand, []
+        return pieces if left else None
+
+    @staticmethod
+    def place(pieces, start, size):
+        """The address of a part of a variable, or None if its bytes are not
+        all in memory, one after the other."""
+        base, end = None, start + (size or 1)
+        for offset, length, address in pieces or []:
+            if offset < end and start < offset + length:
+                if address is None or base not in (None, address - offset):
+                    return None
+                base, reached = address - offset, offset + length
+        return None if base is None or reached < end else base + start
 
     @staticmethod
     def _encode(value):
@@ -1534,37 +1606,26 @@ class Dwarf:
             at += size
             return int.from_bytes(data[at - size : at], "little")
 
-        def leb(signed=False, source=None, start=0):
+        def leb(signed=False):
             nonlocal at
-            here = at if source is None else start
-            source = data if source is None else source
-            value = shift = 0
-            while True:
-                byte = source[here]
-                here += 1
-                value |= (byte & 0x7F) << shift
-                shift += 7
-                if byte < 0x80:
-                    break
-            if source is data:
-                at = here
-            return (value - (1 << shift) if signed and byte & 0x40 else value), here
+            value, at = Dwarf.read_leb(data, at, signed)
+            return value
 
         def abbrevs(start):
             table, text = {}, parts[".debug_abbrev"]
             while True:
-                code, start = leb(False, text, start)
+                code, start = Dwarf.read_leb(text, start)
                 if not code:
                     return table
-                tag, start = leb(False, text, start)
+                tag, start = Dwarf.read_leb(text, start)
                 children, start = text[start], start + 1
                 pairs = []
                 while True:
-                    name, start = leb(False, text, start)
-                    form, start = leb(False, text, start)
+                    name, start = Dwarf.read_leb(text, start)
+                    form, start = Dwarf.read_leb(text, start)
                     value = None
                     if form == 0x21:  # DW_FORM_implicit_const
-                        value, start = leb(True, text, start)
+                        value, start = Dwarf.read_leb(text, start, True)
                     if not name:
                         break
                     pairs.append((name, form, value))
@@ -1583,9 +1644,9 @@ class Dwarf:
             if form == 0x1E:  # data16
                 return fixed(16)
             if form == 0x0D:  # sdata
-                return leb(True)[0]
+                return leb(True)
             if form in (0x0F, 0x15, 0x22, 0x23):  # udata, ref_udata, loclistx, rnglistx
-                return leb()[0]
+                return leb()
             if form == 0x19:  # flag_present
                 return True
             if form == 0x21:
@@ -1597,13 +1658,13 @@ class Dwarf:
             if form in (0x0E, 0x1F):  # strp, line_strp
                 return Elf._string(parts[".debug_str" if form == 0x0E else ".debug_line_str"], fixed(4))
             if form in (0x1A, 0x25, 0x26, 0x27, 0x28):  # strx
-                index = leb()[0] if form == 0x1A else fixed(form - 0x24)
+                index = leb() if form == 0x1A else fixed(form - 0x24)
                 offset = struct.unpack_from("<I", parts[".debug_str_offsets"], base["strings"] + 4 * index)[0]
                 return Elf._string(parts[".debug_str"], offset)
             if form in (0x1B, 0x29, 0x2A, 0x2B, 0x2C):  # addrx
-                return address(leb()[0] if form == 0x1B else fixed(form - 0x28), base)
+                return address(leb() if form == 0x1B else fixed(form - 0x28), base)
             if form in (0x18, 0x09, 0x0A, 0x03, 0x04):  # exprloc, block
-                size = leb()[0] if form in (0x18, 0x09) else fixed({0x0A: 1, 0x03: 2, 0x04: 4}[form])
+                size = leb() if form in (0x18, 0x09) else fixed({0x0A: 1, 0x03: 2, 0x04: 4}[form])
                 at += size
                 return data[at - size : at]
             raise ValueError(f"DWARF form {form:#x}")
@@ -1624,7 +1685,7 @@ class Dwarf:
             stack, root = [], None
             while at < end:
                 offset = at
-                code = leb()[0]
+                code = leb()
                 if not code:
                     stack.pop()
                     if not stack:
@@ -1646,10 +1707,12 @@ class Dwarf:
                     if name in names:
                         if names[name] == "type" and form != 0x10:
                             found += start  # from the start of the unit
-                        elif names[name] == "location" and isinstance(found, bytes) and found[:1] == b"\xa1":
-                            # DW_OP_addrx: its address is in a table.
-                            index, _ = leb(False, found, 1)
-                            found = b"\3" + struct.pack("<I", address(index, base))
+                        elif names[name] == "location" and isinstance(found, bytes):
+                            # The address of a DW_OP_addrx is in a table.
+                            found = b"".join(
+                                b"\3" + struct.pack("<I", address(operand, base)) if op == Dwarf.OP_ADDRX else code
+                                for op, operand, code in Dwarf.operations(found)
+                            )
                         die.attributes[names[name]] = found
                 dies[offset] = die
                 if stack:
@@ -1673,6 +1736,22 @@ class Dwarf:
         while die and die.tag in ("typedef", "const_type", "volatile_type", "restrict_type"):
             die = die.attributes.get("type")
         return die
+
+    @staticmethod
+    def member(die, name):
+        """The member of a struct with a name, and its offset in bits, or None.
+        The members of one without a name count as those of the struct."""
+        for part in die.children if die else ():
+            if part.tag != "member":
+                continue
+            have = part.attributes
+            offset = have.get("data_bit_offset", 8 * have.get("data_member_location", 0))
+            if have.get("name") == name:
+                return part, offset
+            inner = None if "name" in have else Dwarf.member(Dwarf.plain(have.get("type")), name)
+            if inner:
+                return inner[0], offset + inner[1]
+        return None
 
     @staticmethod
     def measure(die):
@@ -1905,7 +1984,7 @@ class Cc65:
             if known and not count and size not in (1, 2, 4):
                 form = unit.add("structure_type", byte_size=size)  # nothing tells what is in it
             else:
-                form = unit.number(size, size // count if count else None)
+                form = unit.array(unit.number(size // count), count) if count else unit.number(size)
             unit.add("variable", name=name, type=form, external=True,
                      location=b"\x03" + value.to_bytes(4, "little"))  # fmt: skip
         return size
@@ -1955,10 +2034,12 @@ class Symbols(dict):
     and .size is the size."""
 
     # kind is "define" or "address". value is None for a variable that is not
-    # in the program, path for what is the same in every source. memory is
-    # "ram", "xram", or None when nothing tells, and overlay the name of one or None.
-    Line = collections.namedtuple("Line", "name kind value size count path memory overlay type")
-    Line.__new__.__defaults__ = (None,) * 6
+    # in the program or not in one place, path for what is the same in every
+    # source. memory is "ram", "xram", or None when nothing tells, and overlay
+    # the name of one or None. pieces are those of a variable in the program,
+    # as Dwarf.pieces() has them.
+    Line = collections.namedtuple("Line", "name kind value size count path memory overlay type pieces")
+    Line.__new__.__defaults__ = (None,) * 7
 
     # What each lookup reads, and why a Line does not have it.
     _FORMS = {
@@ -2003,8 +2084,11 @@ class Symbols(dict):
                 with contextlib.suppress(ValueError):  # on another drive
                     path = os.path.relpath(os.path.join(folder, path), of[0] if of else folder)
                 path = path.replace(os.sep, "/")
+            # A linker gives the address 0 to what it left out. The assembler
+            # and cc65 leave nothing out, and can have something there.
+            gone = None if unit.attributes.get("producer") in ("rp6asm.py", "cc65") else 0
             for die in unit.children:
-                self._add_die(die, path, owners.get(unit.at))
+                self._add_die(die, path, owners.get(unit.at), gone)
         known = set(self.lines)
         for name, value, size, _, home in elf.symbols():
             # Link-time optimization gives a static that has the name of
@@ -2018,7 +2102,7 @@ class Symbols(dict):
         if line not in lines:
             lines.append(line)
 
-    def _add_die(self, die, path, overlay):
+    def _add_die(self, die, path, overlay, gone):
         have = die.attributes
         name = have.get("name")
         if not name or "declaration" in have:
@@ -2026,14 +2110,15 @@ class Symbols(dict):
         if die.tag == "constant":
             self._add(Symbols.Line(name, "define", have["const_value"], None, None, path))
         elif die.tag == "variable":
-            place = have.get("location", b"")
-            value = int.from_bytes(place[1:5], "little") if place[:1] == b"\3" else None
-            form = have.get("type")
+            pieces, form = Dwarf.pieces(have.get("location", b""), gone), have.get("type")
+            size, count = Dwarf.measure(form)
+            value = Dwarf.place(pieces, 0, size)
             memory = "xram" if have.get("address_class") == 1 else "ram"
-            self._add(Symbols.Line(name, "address", value, *Dwarf.measure(form), path, memory, overlay, form))
+            self._add(Symbols.Line(name, "address", value, size, count, path, memory, overlay, form, pieces))
         elif die.tag in ("subprogram", "label") and "low_pc" in have:
             memory = "xram" if have.get("address_class") == 1 else "ram"
-            self._add(Symbols.Line(name, "address", have["low_pc"], None, None, path, memory, overlay))
+            value = None if have["low_pc"] == gone else have["low_pc"]
+            self._add(Symbols.Line(name, "address", value, None, None, path, memory, overlay))
         elif die.tag in ("structure_type", "typedef") and Dwarf.measure(die)[0]:
             self.types.setdefault(name, die)
 
@@ -2042,29 +2127,40 @@ class Symbols(dict):
         at = name.find(".")
         while at > 0:
             owner, parts = name[:at], name[at + 1 :].split(".")
-            found = self.lines.get(owner) or owner in self.types and [
-                Symbols.Line(owner, "define", 0, None, None, None, None, None, self.types[owner])]  # fmt: skip
-            if found:
-                return [line for line in (self._member(line, name, parts) for line in found) if line]
+            # Of a name without the part, as a routine, the struct can have it.
+            struct = [Symbols.Line(owner, "define", 0, type=self.types[owner])] if owner in self.types else []
+            for lines in self.lines.get(owner, []), struct:
+                found = [line for line in (self._member(line, name, parts) for line in lines) if line]
+                if found:
+                    return found
+            if struct or owner in self.lines:
+                return []
             at = name.find(".", at + 1)
         return []
 
     @staticmethod
     def _member(line, name, parts):
-        value, form = line.value, line.type
+        form, offset, width = line.type, 0, None
         for i, part in enumerate(parts):
-            form = Dwarf.plain(form)
-            if form and form.tag == "array_type":  # the first one has the names
-                form = Dwarf.plain(form.attributes.get("type"))
-            member = next((m for m in form.children if m.attributes.get("name") == part), None) if form else None
-            if part == "size" and not member and i + 1 == len(parts):
-                size = Dwarf.measure(line.type if not i else form)[0]
+            struct = Dwarf.plain(form)
+            if struct and struct.tag == "array_type":  # the first one has the names
+                struct = Dwarf.plain(struct.attributes.get("type"))
+            found = Dwarf.member(struct, part)
+            if part == "size" and not found and i + 1 == len(parts):
+                size = Dwarf.measure(form)[0]
                 return size and Symbols.Line(name, "define", size, None, None, line.path)
-            if not member:
+            if not found:
                 return None
-            form = member.attributes.get("type")
-            value = value if value is None else value + member.attributes.get("data_member_location", 0)
-        return line._replace(name=name, value=value, size=Dwarf.measure(form)[0], count=Dwarf.measure(form)[1], type=form)
+            member, start = found
+            form, width = member.attributes.get("type"), member.attributes.get("bit_size")
+            offset += start
+        size, count = Dwarf.measure(form)
+        first = offset // 8
+        if line.kind == "define":
+            value = line.value + first
+        else:  # a bit field needs only the bytes that it is in
+            value = Dwarf.place(line.pieces, first, (offset + width + 7) // 8 - first if width else size)
+        return line._replace(name=name, value=value, size=size, count=count, type=form)
 
     def _find(self, form, text):
         """The value that a lookup gives. A lookup that fails raises KeyError
@@ -2096,7 +2192,8 @@ class Symbols(dict):
         if len(values) == 1 and None not in values:
             return values.pop(), kept[0]
         if values == {None}:
-            raise KeyError(f"{asked}{name} is not in the linked program")
+            where = "memory as it is declared" if any(s.pieces for s in kept) else "the linked program"
+            raise KeyError(f"{asked}{name} is not in {where}")
         paths = list(dict.fromkeys(f"{s.path}/{name}" for s in kept if s.path))
         raise KeyError(f"ambiguous name '{text}'" + (": " + " ".join(paths) if paths else ""))
 
@@ -2353,12 +2450,12 @@ class Symbols(dict):
         return [symbol[:4] for symbol in Elf.read(path).symbols()]
 
     @staticmethod
-    def _path(entry: dict, root: str) -> str:
+    def _path(entry: dict, root: str, resolve) -> str:
         """The path of the source of a compile_commands.json entry from the
         project folder, with /."""
-        source = os.path.realpath(os.path.join(entry["directory"], entry["file"]))
+        source = resolve(os.path.join(entry["directory"], entry["file"]))
         try:
-            source = os.path.relpath(source, os.path.realpath(root))
+            source = os.path.relpath(source, root)
         except ValueError:  # on another drive
             pass
         return source.replace(os.sep, "/")
@@ -2367,7 +2464,6 @@ class Symbols(dict):
     def _write_elf(linked, out, defines, sizes, root):
         """Writes the ELF file for the debugger: what llvm-mos linked, or what
         cc65's .dbg says, with the values of the #defines."""
-        root = os.path.realpath(root)
         if linked.endswith(".dbg"):
             program = Cc65(linked, sizes, root)
             program.dwarf.add_constants(defines, root)
@@ -2395,6 +2491,9 @@ class Symbols(dict):
                 errors.append(f'rp6502_align({target} "{regex}"): {e}')
 
         cc65 = linked.endswith(".dbg")
+        # clang names a source as it was given, with the links in its path.
+        resolve = os.path.realpath if cc65 else os.path.abspath
+        root = resolve(root)
         work = os.path.abspath(work)
         os.makedirs(work, exist_ok=True)
         sources = Symbols._sources(commands, objects)
@@ -2407,7 +2506,7 @@ class Symbols(dict):
             ]
             for (entry, _), job in zip(sources, jobs):
                 found, measured, read, records = job.result()
-                source = Symbols._path(entry, root)
+                source = Symbols._path(entry, root, resolve)
                 for name, value in found:
                     defines.setdefault(name, {})[source] = value
                 for name, size in measured.items():

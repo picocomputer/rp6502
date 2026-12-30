@@ -71,18 +71,30 @@ void cpu_tick(uint16_t *addr, bool *read, uint8_t *data, bool irq)
 
 uint64_t cpu_dbg_pins(void) { return pins; }
 
-void cpu_goto(uint16_t pc)
+cpu_hold_t cpu_hold(void)
+{
+    return cpu.stop_flag ? CPU_HOLD_STP : cpu.wait_flag ? CPU_HOLD_WAI : CPU_HOLD_NONE;
+}
+
+void cpu_goto(uint16_t pc, cpu_hold_t hold)
 {
     W65C02_SET_ADDR(pins, pc);
     pins |= W65C02_SYNC | W65C02_RW;
     w65c02_set_pc(&cpu, pc);
+    cpu.wait_flag = hold == CPU_HOLD_WAI;
+    cpu.stop_flag = hold == CPU_HOLD_STP;
 }
 
-bool cpu_opcode_fetch(uint16_t *pc, uint8_t *sp)
+/* SYNC with RES is the reset sequence. w65c02_tick tests the same bit of irq_pip
+ * before it adds the interrupt line of its own cycle, so what is said here is what
+ * it does. */
+cpu_fetch_t cpu_fetch(uint16_t *pc, uint8_t *sp, bool irq)
 {
-    if (!(pins & W65C02_SYNC))
-        return false;
+    if ((pins & (W65C02_SYNC | W65C02_RES)) != W65C02_SYNC)
+        return CPU_FETCH_NONE;
     *pc = W65C02_GET_ADDR(pins);
     *sp = w65c02_s(&cpu);
-    return true;
+    if (cpu.stop_flag || (cpu.wait_flag && !irq))
+        return CPU_FETCH_HELD;
+    return cpu.irq_pip & 0x400 ? CPU_FETCH_DROPPED : CPU_FETCH_RUNS;
 }

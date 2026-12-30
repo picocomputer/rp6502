@@ -82,7 +82,9 @@ void dbg_set_stopped_cb(void (*cb)(int reason, uint16_t pc));
  * step out still work from call depth alone. */
 void dbg_set_line_lookup(bool (*cb)(uint16_t addr, const char **file, int *line));
 
-/* Called by bus.c on each opcode fetch while the debugger is active. */
-bool dbg_at_instruction(uint16_t pc, uint8_t sp);
+/* Called by bus.c on each opcode fetch while the debugger is active. Where the
+ * instruction does not run (cpu_fetch), no breakpoint and no step stops, but a
+ * request to pause does. */
+bool dbg_at_instruction(uint16_t pc, uint8_t sp, bool runs);
 
 #endif /* _CORE_DAP_DBG_H_ */

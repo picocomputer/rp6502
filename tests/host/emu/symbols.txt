@@ -77,6 +77,23 @@ poke int16(dude.at.x) -10 20
 expect int16(dude.at.y) == 20 and int16(dude + dude_t.at.x) == -10
 expect dude_t.size == 5
 
+# A variable that has the name of its struct, and a struct that has the name
+# of a routine.
+expect player.y == $1822 and address(src/game.c/player.x) == $1820 and player.size == 4
+expect blip == $1840 and address(blip) == $1840
+
+# The parts of a struct that the compiler took apart are each in their place.
+expect hero.x == $1850 and hero.y == $1860 and hero.l == $1855 and hero.size == 5
+expect foe.x == $1870 and foe.l == $1875 and team.y == $1892 and sizeof(foe.y) == 2
+expect row == $1880 and row.l == $1884 and tail.y == $18A2 and merged == $18C4
+expect sizeof(speed) == 2 and gone.size == 6 and countof(hits) == 4
+
+# A bit field is at the first byte that has bits of it, and the members of a
+# union without a name are those of the struct.
+expect bits.f == $18D1 and bits.g == $18D2 and bits_t.g == 2 and sizeof(bits.g) == 2
+expect bits.w == $18D4 and bits_t.c == 4 and countof(bits.c) == 2
+expect far.g == $18E2 and far.c == $18F0
+
 # What is in an overlay is there while that is loaded, and it is loaded while
 # most of its bytes are in memory: here one of them is another.
 poke uint8($4000) 16 17 18 19 20 21 22 23 99 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47

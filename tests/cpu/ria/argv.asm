@@ -3,7 +3,8 @@
 ; one of the MiSTer needs a ROM of an odd number of bytes.
 
 .include "test.inc"
-import contextlib, os, shutil
+import os, shutil
+from folder import inside
 
         * = $0200
 start:  say     "argv["
@@ -22,7 +23,7 @@ done:   say     "]\r\n"
 def test_argv(rom):
     # Empty arguments keep their places. CMake cannot pass them, because it
     # drops an empty string from a list.
-    with contextlib.chdir(os.path.dirname(rom)), rp6502.Emu(rom, "--", "", "Foo", "") as emu:
+    with inside(os.path.dirname(rom)), rp6502.Emu(rom, "--", "", "Foo", "") as emu:
         shutil.copy(rom, "x.rp6502")
         cwd = os.getcwd().replace("\\", "/")
         drive = "" if os.name == "nt" else "FS:"
