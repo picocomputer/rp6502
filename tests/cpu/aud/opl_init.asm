@@ -37,8 +37,6 @@ burst:  ldx     #$FF
         store   RIA_STEP0, 1
         halt
 
-from sound import *
-
 def opl_drops(path):
     """The OPL2's drop count from a savestate. A software machine decides each
     write as the 6502 makes it and keeps the count in the AUD_ chunk, whose
@@ -50,14 +48,10 @@ def opl_drops(path):
     return int.from_bytes(blob[at:at + 4], "big")
 
 def test_opl_init(emu):
-    emu("""
-        wav "init.wav" 3
-        state save "init.sst"
-        """)
-    # The clear and the note fit the queue, so the note sounds.
-    p = peaks(mono("init.wav"))
-    at = onset(p)
-    assert at >= 0 and p[at] > LOUD, f"no loud note in frames 0-2: peaks {p}"
+    peaks = emu.wav(3).peaks()
+    emu('state save "init.sst"')
+    # The clear and the note fit the queue, so the note sounds, loud from its
+    # first frame.
+    assert next(filter(None, peaks), 0) > LOUD, f"no loud note in frames 0-2: {peaks}"
     # The writes after them that do not fit are counted.
-    drops = opl_drops("init.sst")
-    assert 0 < drops <= 2040, f"{drops} drops"
+    assert 0 < opl_drops("init.sst") <= 2040

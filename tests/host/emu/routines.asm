@@ -78,6 +78,18 @@ recurse:                        ; A levels deep
         jsr recurse
 :       rts
 
+small:  xreg    1, 0, 0, 2      ; a canvas of 320 x 180
+        rts
+
+def test_canvas_size(emu):
+    emu("""
+        wait at main
+        expect canvas.width == 640 and canvas.height == 480
+        call small
+        wait canvas.width == 320 2
+        expect canvas.height == 180
+    """)
+
 def test_routines(emu):
     emu("""
         wait at main

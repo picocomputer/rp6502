@@ -37,18 +37,16 @@ start:  tone
         tone
         halt
 
-from sound import *
-
 def test_psg_pre(emu):
     """xreg starts the PSG's registers at zero, whatever XRAM holds. So the
     gate that comes after it plays no tone, and the tone starts only with the
     frequency and the duty."""
-    emu('wav "pre.wav" 20')
-    m = mono("pre.wav")
-    p = peaks(m)
-    assert not any(p[1:4]), f"sound in frames 1-3: peaks {p[1:4]}"
-    tone = [crossings(m[i:i + FRAME]) for i in range(0, len(m), FRAME)]
-    assert not any(tone[:9]), f"a tone in frames 0-8: swings {tone[:9]}"
-    at = next((i for i in range(9, len(tone)) if tone[i] > 10), -1)
-    assert at >= 0 and p[at] > LOUD, \
-        f"no tone in frames 9-19: swings {tone[9:]}, peaks {p[9:]}"
+    before = emu.wav(9)
+    assert not any(before.peaks()[1:4]), f"sound in frames 1-3: {before.peaks()}"
+    # A tone swings to both sides of zero.
+    for side in before.left, before.right:
+        assert max(side) <= 512 or min(side) >= -512, "a tone in frames 0-8"
+    emu("run 6")
+    tone = emu.wav(5)
+    assert min(tone.peaks()) > LOUD and 396 < tone.hertz() < 484, \
+        f"no tone in frames 15-19: {tone.hertz():.1f} Hz, {tone.peaks()}"

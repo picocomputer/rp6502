@@ -17,6 +17,7 @@ import binascii
 import codecs
 import collections
 import argparse
+import array
 import configparser
 import contextlib
 import platform
@@ -30,6 +31,8 @@ import socket
 import struct
 import subprocess
 import tempfile
+import wave
+import zlib
 import concurrent.futures
 from typing import Union
 
@@ -2538,11 +2541,76 @@ class Symbols(dict):
 
 class ScriptError(Exception):
     """A script command that failed, or an emulator that exited with an error.
-    status holds the fields of the status line of a failed command."""
+    Of a failed command, reason is what the emulator says is wrong, status
+    holds the fields of the status line, and output is all the program's
+    output that no command took. The message ends with its last lines."""
 
-    def __init__(self, message, status=None):
-        super().__init__(message)
-        self.status = status or {}
+    # The most lines of output in a message.
+    LINES = 20
+
+    def __init__(self, message, status="", reason="", output=""):
+        if status:
+            message += "\n" + status
+        lines = output.rstrip("\n").split("\n")
+        if len(lines) > self.LINES:
+            message += f"\n[{len(lines) - self.LINES} more lines before these]"
+        super().__init__("\n".join([message, *lines[-self.LINES:]]).rstrip("\n"))
+        self.status = Emu._fields(status) if status else {}
+        self.reason = reason
+        self.output = output
+
+
+class Sound:
+    """What the machine played: rate is the samples a second, 48000, and left
+    and right are arrays of samples from -32768 to 32767. A frame is 800
+    samples, and the whole can be one longer or shorter."""
+
+    def __init__(self, rate, left, right):
+        self.rate, self.left, self.right = rate, left, right
+
+    def __repr__(self):
+        return f"<Sound of {len(self.left)} samples>"
+
+    def peaks(self) -> list:
+        """The loudest sample of each frame, from either side. 0 is silence."""
+        ends = range(0, len(self.left) + 2, self.rate // 60)
+        return [max(max(map(abs, side[start:end])) for side in (self.left, self.right))
+                for start, end in zip(ends, ends[1:])]  # fmt: skip
+
+    def hertz(self) -> float:
+        """The frequency of a plain tone that plays all the time, or 0."""
+        both = [left + right for left, right in zip(self.left, self.right)]
+        gate = max(map(abs, both), default=0) / 4
+        rises, low = [], False
+        for i, v in enumerate(both):
+            if v < -gate:
+                low = True
+            elif v > gate and low:
+                rises.append(i)
+                low = False
+        return (len(rises) - 1) * self.rate / (rises[-1] - rises[0]) if len(rises) > 1 else 0.0
+
+
+class Picture:
+    """The canvas: picture[x, y] is the (red, green, blue) of a pixel, each 0
+    to 255. pixels is all of them as bytes, 3 for each, row after row. Two
+    pictures are equal when their pixels are."""
+
+    def __init__(self, width, height, pixels):
+        self.width, self.height, self.pixels = width, height, pixels
+
+    def __repr__(self):
+        return f"<Picture of {self.width}x{self.height}>"
+
+    def __getitem__(self, place) -> tuple:
+        x, y = place
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            raise IndexError(f"{x}, {y} is outside the {self.width}x{self.height} picture")
+        at = (y * self.width + x) * 3
+        return tuple(self.pixels[at : at + 3])
+
+    def __eq__(self, other):
+        return (self.width, self.height, self.pixels) == (other.width, other.height, other.pixels)
 
 
 class Memory:
@@ -2614,19 +2682,7 @@ class Emu(Memory):
     _roms = None
 
     def __init__(self, *args):
-        self._save = Emu._save_file(args)
-        if self._save in Emu._held:
-            # The test's .sav is held, so this emulator takes a new one
-            # beside it: save_1.sav, then save_2.sav, and so on, deleted first
-            # so SAVE: starts empty.
-            Emu._beside += 1
-            root, ext = os.path.splitext(self._save)
-            self._save = f"{root}_{Emu._beside}{ext}"
-            try:
-                os.remove(self._save)
-            except FileNotFoundError:
-                pass
-            args = ("--save-file", self._save) + args
+        self._save, args = Emu._own_save(args)
         cmd = Emu.command("--script", "-", *args)
         super().__init__(self, "")
         self.xram = Memory(self, "xram")
@@ -2640,11 +2696,52 @@ class Emu(Memory):
         )
         if self._save:
             Emu._held.add(self._save)
+        self._code = 0  # what it is to exit with
         try:
             self.cmd("reply")
         except BaseException:
             self._kill()
             raise
+
+    # What a program did: the bytes of its stdout and stderr, and its exit code.
+    Ran = collections.namedtuple("Ran", "stdout stderr code")
+
+    @staticmethod
+    def run(*args, input=b"", timeout=60) -> Ran:
+        """Runs a program with no script, as fast as it goes, and waits for it
+        to exit. <args> are as for Emu(), and <input> is the bytes of its stdin.
+        More than <timeout> seconds raise ScriptError."""
+        args = Emu._own_save(args)[1]
+        words = Emu._split(list(args))[0] + Emu._split(sys.argv[1:])[0]
+        given = Emu._names(words, Emu._options())[0]
+        if "phi2" not in given:
+            args = ("--phi2", "0", *args)
+        if "headless" not in given:
+            args = ("--headless", *args)
+        try:
+            ran = subprocess.run(Emu.command(*args), input=input, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise ScriptError(f"the program did not exit in {timeout} seconds") from None
+        return Emu.Ran(ran.stdout, ran.stderr, ran.returncode)
+
+    @staticmethod
+    def _own_save(args) -> tuple:
+        """The .sav for a new emulator, or None when <args> names it, and
+        <args> with what the emulator needs to use it."""
+        save = Emu._save_file(args)
+        if save in Emu._held:
+            # The test's .sav is held, so this emulator takes a new one
+            # beside it: save_1.sav, then save_2.sav, and so on, deleted first
+            # so SAVE: starts empty.
+            Emu._beside += 1
+            root, ext = os.path.splitext(save)
+            save = f"{root}_{Emu._beside}{ext}"
+            try:
+                os.remove(save)
+            except FileNotFoundError:
+                pass
+            args = ("--save-file", save) + args
+        return save, args
 
     @staticmethod
     def _save_file(args):
@@ -2685,23 +2782,34 @@ class Emu(Memory):
         if given_rom and argv_rom:
             raise ScriptError(
                 "ROM arguments are in Emu() and in the arguments of the test")
-        cmd = [os.environ["RP6502_EMU"]] + given + argv
+        cmd = [Emu._program()] + given + argv
         rom_args = given_rom or argv_rom
         if rom_args:
             cmd += ["--"] + rom_args
         return cmd
 
     @staticmethod
+    def _program() -> str:
+        """The path of the emulator, $RP6502_EMU."""
+        emu = os.environ.get("RP6502_EMU")
+        if not emu:
+            raise ScriptError("RP6502_EMU, the path of the emulator, is not set")
+        return emu
+
+    @staticmethod
     def _options():
         """The long options of $RP6502_EMU, as a dict of each name to whether
         it takes a value, from its --list-options. An emulator without
         --list-options is too old for these tools and raises ScriptError."""
-        emu = os.environ["RP6502_EMU"]
+        emu = Emu._program()
         if emu not in Emu._listed:
-            result = subprocess.run([emu, "--list-options"],
-                                    stdin=subprocess.DEVNULL,
-                                    capture_output=True, encoding="utf-8",
-                                    errors="replace")
+            try:
+                result = subprocess.run([emu, "--list-options"],
+                                        stdin=subprocess.DEVNULL,
+                                        capture_output=True, encoding="utf-8",
+                                        errors="replace")
+            except OSError as e:
+                raise ScriptError(f"RP6502_EMU is {emu}: {e.strerror}") from None
             if result.returncode:
                 raise ScriptError(
                     f"{emu} is too old for these tools: update the emulator")
@@ -2802,9 +2910,13 @@ class Emu(Memory):
 
     def cmd(self, line):
         """Sends one script command and returns the text after ok. A fail
-        raises ScriptError with the line, the reason and the rest of stdout."""
-        self._proc.stdin.write(line + "\n")
-        self._proc.stdin.flush()
+        raises ScriptError with the line, the reason and the last of stdout,
+        and ends the emulator."""
+        try:
+            self._proc.stdin.write(line + "\n")
+            self._proc.stdin.flush()
+        except OSError:
+            raise ScriptError(f"{line}: the emulator has exited") from None
         reply = self._proc.stdout.readline()
         if not reply:
             raise ScriptError(f"{line}: the emulator exited before it answered")
@@ -2812,15 +2924,27 @@ class Emu(Memory):
         if reply.startswith("fail"):
             status = self._proc.stdout.readline()
             rest = self._proc.stdout.read()
+            self._proc.wait()  # on Windows, a file it has open cannot be deleted
             # An emulator from an older release prints no status line.
             if not status.startswith("PC="):
                 status, rest = "", status + rest
             status = status.rstrip("\n")
-            raise ScriptError(f"{line}: {reply[5:]}\n{status}\n{rest}".rstrip("\n"),
-                              Emu._fields(status) if status else {})
+            raise ScriptError(f"{line}: {reply[5:]}", status, reply[5:], rest)
         if reply != "ok" and not reply.startswith("ok "):
             raise ScriptError(f"{line}: unexpected answer {reply!r}")
         return reply[3:]
+
+    def fails(self, line) -> ScriptError:
+        """Sends one script command that is to fail, and returns its error. One
+        that does not fail raises AssertionError. The emulator ends."""
+        try:
+            self.cmd(line)
+        except ScriptError as e:
+            if not e.reason:
+                raise
+            self._code = 1
+            return e
+        raise AssertionError(f"{line}: this did not fail")
 
     def __call__(self, script) -> str:
         """Sends the lines of a script and returns the answer to the last. A
@@ -2853,11 +2977,8 @@ class Emu(Memory):
         """What ran since cmd("profile start"), as a Counted for each
         instruction, and stops counting."""
         self.cmd("profile stop")
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "profile").replace(os.sep, "/")
-            self.cmd(f'profile dump "{path}"')
-            with open(path) as f:
-                rows = [line.rstrip("\n").split(" ", 6) for line in f]
+        rows = [line.split(" ", 6) for line in self._written("profile dump").decode().splitlines()]
+
         def number(word):
             return None if word == "-" else int(word)
         return [
@@ -2865,6 +2986,34 @@ class Emu(Memory):
                         *(None if word == "-" else word for word in row[4:]))  # fmt: skip
             for row in rows
         ]
+
+    def shot(self) -> Picture:
+        """The canvas as it is now."""
+        png = self._written("shot")
+        # The emulator writes one IDAT, of rows that start with a 0.
+        width, height = struct.unpack_from(">II", png, 16)
+        size = struct.unpack_from(">I", png, 33)[0]
+        raw = zlib.decompress(png[41 : 41 + size])
+        row = width * 4 + 1
+        rgba = b"".join([raw[at + 1 : at + row] for at in range(0, len(raw), row)])
+        pixels = bytearray(width * height * 3)
+        for color in range(3):
+            pixels[color::3] = rgba[color::4]
+        return Picture(width, height, bytes(pixels))
+
+    def wav(self, frames=1) -> Sound:
+        """Runs so many frames and returns what they play."""
+        with wave.open(io.BytesIO(self._written("wav", frames))) as w:
+            rate, samples = w.getframerate(), array.array("h", w.readframes(w.getnframes()))
+        return Sound(rate, samples[0::2], samples[1::2])
+
+    def _written(self, command, *words) -> bytes:
+        """What a script command writes to the file that it takes."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "file").replace(os.sep, "/")
+            self.cmd(" ".join([f'{command} "{path}"', *map(str, words)]))
+            with open(path, "rb") as f:
+                return f.read()
 
     def value(self, expression) -> int:
         """The value of an expression of the script language."""
@@ -2889,10 +3038,10 @@ class Emu(Memory):
 
     def close(self):
         """Ends the script and waits for the emulator to exit. An exit code
-        other than 0 raises ScriptError."""
+        other than 0, or 1 after fails(), raises ScriptError."""
         self._proc.communicate()
         Emu._held.discard(self._save)
-        if self._proc.returncode:
+        if self._proc.returncode != self._code:
             raise ScriptError(f"the emulator exited with code {self._proc.returncode}")
 
     def _kill(self):

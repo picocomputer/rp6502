@@ -12,10 +12,9 @@
  *
  * Threading: cppdap reads messages on its own thread, so handlers run there.
  * They MARSHAL state changes to the main (emulation) thread via a command queue
- * drained by dap_pump() — the only thread that advances the CPU — except
- * dbg_request_pause(), which is a lone atomic. Handlers that READ machine state
- * (registers/memory/stack) do so directly: VS Code only asks once we are stopped
- * (the CPU is then idle), so the reads are race-free.
+ * drained by dap_pump() — the only thread that advances the CPU. Handlers that
+ * READ machine state (registers/memory/stack) do so directly: VS Code only asks
+ * once we are stopped (the CPU is then idle), so the reads are race-free.
  */
 
 #include "dap/io.h"
@@ -54,6 +53,7 @@ extern "C"
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 #include <unistd.h>
@@ -143,10 +143,12 @@ void outbox_send(const T &ev)
 struct BpMeta
 {
     std::string condition, logMessage;
+    std::string hitWrong;       /* what is wrong with the hit count, or empty */
+    std::set<std::string> told; /* the errors that the debug console has */
     enum HitOp { HIT_NONE, HIT_EQ, HIT_GE, HIT_GT, HIT_LT, HIT_LE, HIT_MULT } hitOp = HIT_NONE;
     long hitN = 0;
     unsigned long hits = 0;
-    bool plain() const { return condition.empty() && logMessage.empty() && hitOp == HIT_NONE; }
+    bool plain() const { return condition.empty() && logMessage.empty() && hitOp == HIT_NONE && hitWrong.empty(); }
 };
 /* A breakpoint in an overlay waits until that is loaded: it is set at once, and
  * bp_filter() looks what is in memory when the 6502 gets there. */
@@ -167,6 +169,8 @@ struct Watch
     uint16_t addr;
     int width;
     bool on_read, on_write;
+    bool hit = false; /* since the last instruction boundary */
+    BpMeta meta = {};
 };
 std::vector<Watch> g_watches;
 
@@ -277,6 +281,8 @@ const char *reason_str(int r)
 
 void out_flush();
 
+std::string g_stop_wrong; /* the error of a breakpoint that this stop is for */
+
 void send_stopped(int reason)
 {
     program_look();
@@ -288,6 +294,9 @@ void send_stopped(int reason)
     ev.reason = reason_str(reason);
     ev.threadId = 1;
     ev.allThreadsStopped = true;
+    if (!g_stop_wrong.empty())
+        ev.description = g_stop_wrong;
+    g_stop_wrong.clear();
     outbox_send(ev);
 }
 
@@ -1044,6 +1053,7 @@ struct Eval
     FrameCtx fc;
     int depth = 0;
     bool err = false;
+    bool only_read = false; /* finds what is wrong in the text, and looks nothing up */
     std::string errmsg;
 
     /* Bound native recursion: the descent re-enters through expr() (parentheses,
@@ -1063,10 +1073,14 @@ struct Eval
     void fail(const std::string &m) { if (!err) { err = true; errmsg = m; } }
 
     /* Whether a value can be read. */
+    static std::string missing(const EvalResult &v)
+    {
+        return v.what + " is not in memory" + (v.place.count ? " as it is declared" : "");
+    }
     bool there(const EvalResult &v)
     {
         if (v.addr_ok) return true;
-        fail(v.what + " is not in memory" + (v.place.count ? " as it is declared" : ""));
+        fail(missing(v));
         return false;
     }
     int64_t scalar(const EvalResult &v) { return there(v) ? load_scalar(v) : 0; }
@@ -1202,6 +1216,7 @@ struct Eval
         {
             p++;
             EvalResult v = unary();
+            if (only_read) return v;
             if (!v.lvalue) { fail("'&' needs an lvalue"); return v; }
             if (!there(v)) return v;
             return ev_rvalue(v.addr);
@@ -1219,7 +1234,7 @@ struct Eval
     }
     EvalResult deref(EvalResult v)
     {
-        if (err) return v;
+        if (err || only_read) return v;
         if (v.type)
         {
             dw_kind_t k = dwarf_type_kind(v.type);
@@ -1268,6 +1283,7 @@ struct Eval
     {
         std::string nm = ident();
         if (nm.empty()) { fail("expected member name"); return v; }
+        if (only_read) return v;
         if (!v.type) { fail("no type info (cc65 build)"); return v; }
         const dtype_t *st = v.type;
         if (arrow)
@@ -1287,6 +1303,7 @@ struct Eval
     }
     EvalResult index(EvalResult v, int64_t i)
     {
+        if (only_read) return v;
         if (!v.type) { fail("no type info (cc65 build)"); return v; }
         dw_kind_t k = dwarf_type_kind(v.type);
         if (k == DW_KIND_ARRAY)
@@ -1353,6 +1370,7 @@ struct Eval
                 p++;
                 nm += "." + ident();
             }
+            if (only_read) return ev_rvalue(0);
             EvalResult r;
             for (size_t n = nm.size(); n != std::string::npos; n = nm.rfind('.', n - 1))
                 if (resolve_variable(nm.substr(0, n), fc, r))
@@ -1363,7 +1381,7 @@ struct Eval
             if (!resolve_ident(nm, fc, r)) fail(r.err);
             return r;
         }
-        fail(std::string("unexpected '") + (c ? c : '?') + "'");
+        fail(c ? std::string("unexpected '") + c + "'" : "a value is missing at the end");
         return EvalResult{};
     }
 };
@@ -1380,6 +1398,18 @@ EvalResult eval_expr_at(const char *expr, const FrameCtx &fc)
     if (!e.err && *e.p) e.fail("trailing input");
     if (e.err) { EvalResult bad; bad.ok = false; bad.err = e.errmsg; return bad; }
     return r;
+}
+
+/* What is wrong with the text of an expression, whatever its names are, or empty. */
+std::string misread(const std::string &expr)
+{
+    Eval e;
+    e.p = expr.c_str();
+    e.only_read = true;
+    e.expr();
+    e.skip();
+    if (!e.err && *e.p) e.fail("trailing input");
+    return e.errmsg;
 }
 
 /* Evaluate expr at the innermost frame's pc (live base). */
@@ -1454,7 +1484,34 @@ void parse_hit(const std::string &s, BpMeta &m)
     else if (s[i] == '=') { op = BpMeta::HIT_EQ; i++; }
     else if (s[i] == '%') { op = BpMeta::HIT_MULT; i++; }
     m.hitOp = op;
-    m.hitN = strtol(s.c_str() + i, nullptr, 0);
+    char *end;
+    m.hitN = strtol(s.c_str() + i, &end, 0);
+    bool number = end != s.c_str() + i;
+    while (*end == ' ' || *end == '\t') end++;
+    if (!number || *end)
+        m.hitWrong = "hit count \"" + s + "\" is not a number";
+}
+
+std::string condition_wrong(const BpMeta &m, const std::string &why)
+{
+    return "condition \"" + m.condition + "\": " + why;
+}
+
+/* The condition and the hit count that the client gave a breakpoint. One that
+ * cannot be read shows as unverified, and stops when it is reached. */
+template <typename B>
+void set_meta(const B &from, BpMeta &m, dap::Breakpoint &shown)
+{
+    m.condition = from.condition.value("");
+    parse_hit(from.hitCondition.value(""), m);
+    std::string wrong = m.hitWrong;
+    std::string why = m.condition.empty() ? "" : misread(m.condition);
+    if (!why.empty())
+        wrong = condition_wrong(m, why);
+    if (wrong.empty())
+        return;
+    shown.verified = false;
+    shown.message = wrong;
 }
 
 /* Hit-count test, after the condition held and m.hits was bumped. */
@@ -1492,6 +1549,21 @@ std::string interp_log(const std::string &msg, uint16_t pc)
     return out;
 }
 
+/* A breakpoint with an error stops, and the debug console has each error once. */
+void bp_wrong(BpMeta &m, uint16_t pc, const std::string &wrong)
+{
+    g_stop_wrong = wrong;
+    if (!m.told.insert(wrong).second)
+        return;
+    const char *file;
+    int line;
+    std::string msg = src_addr_to_line(pc, &file, &line)
+                          ? base_name(file) + ":" + std::to_string(line)
+                          : hex16(pc);
+    msg += ": " + wrong + "\n";
+    out_append("console", msg.data(), msg.size());
+}
+
 /* Whether a breakpoint that was reached stops: its condition, hit count and
  * logpoint. */
 bool bp_stops(BpMeta &m, uint16_t pc)
@@ -1501,8 +1573,18 @@ bool bp_stops(BpMeta &m, uint16_t pc)
     if (!m.condition.empty())
     {
         EvalResult e = eval_expr(m.condition.c_str(), pc);
-        if (!e.ok || load_scalar(e) == 0)
-            return false; /* condition unmet/erroring -> don't count the hit, keep running */
+        if (!e.ok || !e.addr_ok)
+        {
+            bp_wrong(m, pc, condition_wrong(m, e.ok ? Eval::missing(e) : e.err));
+            return true;
+        }
+        if (load_scalar(e) == 0)
+            return false; /* not a hit to count */
+    }
+    if (!m.hitWrong.empty())
+    {
+        bp_wrong(m, pc, m.hitWrong);
+        return true;
     }
     m.hits++;
     if (!hit_satisfied(m))
@@ -1544,13 +1626,27 @@ bool bp_filter(uint16_t pc)
 void dbg_watch_on_access(uint16_t addr, uint8_t val, bool is_write)
 {
     (void)val;
-    for (const Watch &w : g_watches)
+    for (Watch &w : g_watches)
     {
         if (is_write ? !w.on_write : !w.on_read) continue;
         if (addr < w.addr || addr >= (uint32_t)w.addr + w.width) continue;
+        w.hit = true;
         dbg_note_data_stop(addr);
-        return;
     }
+}
+
+/* Whether one of the data breakpoints that were hit stops. */
+bool watch_filter(uint16_t pc)
+{
+    program_look();
+    bool stop = false;
+    for (Watch &w : g_watches)
+        if (w.hit)
+        {
+            w.hit = false;
+            stop = bp_stops(w.meta, pc) || stop;
+        }
+    return stop;
 }
 
 /* stdin as the DAP reader. cppdap's dap::file(stdin, false) never reports
@@ -1590,6 +1686,7 @@ extern "C" void dap_start(void)
     dbg_set_line_lookup(line_lookup);
     dbg_set_break_filter(bp_filter);
     dbg_set_watch_cb(dbg_watch_on_access);
+    dbg_set_data_filter(watch_filter);
     manifold_set_std_tap(std_tap);
 
     g_session = dap::Session::create();
@@ -1721,9 +1818,8 @@ extern "C" void dap_start(void)
                     Bp bp;
                     bp.addr = addr;
                     bp.overlay = overlay;
-                    bp.meta.condition = sb.condition.value("");
+                    set_meta(sb, bp.meta, ob);
                     bp.meta.logMessage = sb.logMessage.value("");
-                    parse_hit(sb.hitCondition.value(""), bp.meta);
                     bps.push_back(bp);
                 }
                 else
@@ -1922,8 +2018,12 @@ extern "C" void dap_start(void)
         return r;
     });
     g_session->registerHandler([](const dap::PauseRequest &) {
-        dbg_request_pause(); /* atomic; safe from the reader thread */
-        wake_machine();
+        post([]() {
+            if (g_launch_done)
+                dbg_request_pause();
+            else
+                g_stop_on_entry = true; /* it is held there already */
+        });
         return dap::PauseResponse();
     });
     /* Stepping granularity: "instruction" (the Disassembly view) -> one machine
@@ -1954,6 +2054,7 @@ extern "C" void dap_start(void)
     });
 
     g_session->registerHandler([](const dap::SetInstructionBreakpointsRequest &req) {
+        machine_lock lk; /* the machine and the source maps are the machine thread's */
         dap::SetInstructionBreakpointsResponse r;
         /* DAP replace-semantics: this request carries the full instruction-bp set. */
         auto addrs = std::make_shared<std::vector<Bp>>();
@@ -1963,10 +2064,11 @@ extern "C" void dap_start(void)
             if (bp.offset.has_value())
                 a += bp.offset.value();
             uint16_t addr = (uint16_t)(a & 0xFFFF);
-            addrs->push_back(Bp{addr, OVERLAY_NONE, {}});
             dap::Breakpoint ob;
             ob.verified = true;
             ob.instructionReference = hex16(addr);
+            addrs->push_back(Bp{addr, OVERLAY_NONE, {}});
+            set_meta(bp, addrs->back().meta, ob);
             r.breakpoints.push_back(ob);
         }
         post([addrs]() {
@@ -2264,6 +2366,7 @@ extern "C" void dap_start(void)
         });
 
     g_session->registerHandler([](const dap::SetDataBreakpointsRequest &req) {
+        machine_lock lk; /* the machine and the source maps are the machine thread's */
         dap::SetDataBreakpointsResponse r;
         auto watches = std::make_shared<std::vector<Watch>>();
         for (auto &db : req.breakpoints)
@@ -2278,8 +2381,9 @@ extern "C" void dap_start(void)
                 std::string acc = db.accessType.value("write");
                 w.on_write = (acc == "write" || acc == "readWrite");
                 w.on_read = (acc == "read" || acc == "readWrite");
-                watches->push_back(w);
                 ob.verified = true;
+                set_meta(db, w.meta, ob);
+                watches->push_back(w);
             }
             else
                 ob.verified = false;
@@ -2298,23 +2402,22 @@ extern "C" void dap_start(void)
     g_session->registerHandler(
         [](const dap::SetFunctionBreakpointsRequest &req,
            std::function<void(dap::SetFunctionBreakpointsResponse)> respond) {
-            auto names = std::make_shared<std::vector<std::string>>();
-            for (auto &fb : req.breakpoints)
-                names->push_back(fb.name);
-            post([names, respond]() {
+            auto fbs = req.breakpoints;
+            post([fbs, respond]() {
                 dap::SetFunctionBreakpointsResponse r;
                 g_func_bps.clear();
-                for (const std::string &nm : *names)
+                for (auto &fb : fbs)
                 {
                     dap::Breakpoint ob;
                     uint16_t addr = 0;
                     int overlay = OVERLAY_NONE;
-                    if (dwarf_line_func_addr(program_lines(), nm.c_str(), &addr, &overlay))
+                    if (dwarf_line_func_addr(program_lines(), fb.name.c_str(), &addr, &overlay))
                     {
                         addr = dwarf_line_after_prologue(program_lines(), addr, overlay);
                         ob.verified = true;
                         ob.instructionReference = hex16(addr);
                         g_func_bps.push_back(Bp{addr, overlay, {}});
+                        set_meta(fb, g_func_bps.back().meta, ob);
                     }
                     else
                         ob.verified = false;

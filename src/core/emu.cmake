@@ -153,33 +153,41 @@ endif()
 # among them, is compiled for it.
 set_property(TARGET emu_core PROPERTY INTERPROCEDURAL_OPTIMIZATION ${RP6502_EMU_IPO})
 
-# emu_core_test: emu_core as the tests link it, without link-time
-# optimization. An object built for LTO makes the link LTO whatever the
-# executable asks for (GCC's lto-wrapper, MSVC's /GL to /LTCG, Clang's
-# bitcode), and a test buys nothing with it: a test link takes 8 seconds
-# of processor with LTO and a tenth of one without. Where emu_core has no
-# LTO, emu_core_test is emu_core. Otherwise it is the same sources with
-# the same settings, compiled again; each host's root finishes emu_core
-# before it adds its tests, which call this.
-function(rp6502_emu_core_test)
-    if(TARGET emu_core_test)
-        return()
-    endif()
-    get_target_property(_ipo emu_core INTERPROCEDURAL_OPTIMIZATION)
+# rp6502_test_library(<lib>) makes <lib>_test: a library as the tests link it,
+# without link-time optimization. An object built for LTO makes the link LTO
+# whatever the executable asks for (GCC's lto-wrapper, MSVC's /GL to /LTCG,
+# Clang's bitcode), and a test buys nothing with it: a test link takes 8
+# seconds of processor with LTO and a tenth of one without. Where <lib> has
+# no LTO, <lib>_test is <lib>. Otherwise it is the same sources with the same
+# settings, compiled again.
+function(rp6502_test_library lib)
+    set(_test ${lib}_test)
+    get_target_property(_ipo ${lib} INTERPROCEDURAL_OPTIMIZATION)
     if(NOT _ipo)
-        add_library(emu_core_test ALIAS emu_core)
+        add_library(${_test} ALIAS ${lib})
         return()
     endif()
-    add_library(emu_core_test STATIC $<TARGET_PROPERTY:emu_core,SOURCES>)
+    add_library(${_test} STATIC $<TARGET_PROPERTY:${lib},SOURCES>)
     foreach(_what INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
-        set_property(TARGET emu_core_test PROPERTY ${_what}
-            $<TARGET_PROPERTY:emu_core,${_what}>)
-        set_property(TARGET emu_core_test PROPERTY INTERFACE_${_what}
-            $<TARGET_PROPERTY:emu_core,INTERFACE_${_what}>)
+        set_property(TARGET ${_test} PROPERTY ${_what}
+            $<TARGET_PROPERTY:${lib},${_what}>)
+        set_property(TARGET ${_test} PROPERTY INTERFACE_${_what}
+            $<TARGET_PROPERTY:${lib},INTERFACE_${_what}>)
     endforeach()
-    set_property(TARGET emu_core_test PROPERTY LINK_LIBRARIES
-        $<TARGET_PROPERTY:emu_core,LINK_LIBRARIES>)
-    set_property(TARGET emu_core_test PROPERTY INTERFACE_LINK_LIBRARIES
-        $<TARGET_PROPERTY:emu_core,INTERFACE_LINK_LIBRARIES>)
-    add_dependencies(emu_core_test rp6502_gen_c)
+    set_property(TARGET ${_test} PROPERTY LINK_LIBRARIES
+        $<TARGET_PROPERTY:${lib},LINK_LIBRARIES>)
+    # Read here, because $<TARGET_PROPERTY> leaves a $<LINK_ONLY> in it as text.
+    get_target_property(_links ${lib} INTERFACE_LINK_LIBRARIES)
+    if(_links)
+        set_property(TARGET ${_test} PROPERTY INTERFACE_LINK_LIBRARIES ${_links})
+    endif()
+    # The sources of emu_core include generated headers.
+    add_dependencies(${_test} rp6502_gen_c)
+endfunction()
+
+# Each host's root finishes emu_core before it adds its tests, which call this.
+function(rp6502_emu_core_test)
+    if(NOT TARGET emu_core_test)
+        rp6502_test_library(emu_core)
+    endif()
 endfunction()

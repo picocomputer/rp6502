@@ -10,7 +10,10 @@ negative power is an error.
 address(), define(), sizeof() and countof() take text, such as a path with
 / and ., not an expression, so Python cannot read them. Before Python reads
 a case, each of them becomes a name with the value that test_expr.c gives
-it."""
+it.
+
+A character in single quotes is its number, not text, so it becomes that
+number before Python reads the case."""
 
 import argparse
 import ast
@@ -55,6 +58,9 @@ MEMORY = {f"{sign}int{bits}": cut(bits, not sign) for sign in ("u", "") for bits
 # A lookup, with spaces allowed before the ( and around the text.
 FORM = re.compile(r"(?<![\w.$])(address|define|sizeof|countof)[ \t]*\(([^)]*)\)")
 
+# A character, with what rp6asm.py takes for one, and what else is in quotes.
+CHARACTER = re.compile(r"'(?:\\.[^']*|[^'\\]*)'")
+
 EDGES = [
     "INT64_MIN // -1", "INT64_MIN % -1", "-INT64_MIN", "INT64_MIN * -1",
     "INT64_MAX + 1", "INT64_MIN - 1", "9223372036854775807",
@@ -89,6 +95,13 @@ EDGES = [
     "uint8(1", "uint8", "uint8 + 1", "uint8(1 / 2)", "uint8(1.5)",
     "uint8(1 // 0)", "uint8(sizeof(t))", "uint64(1)", "uint8(1)(2)",
     "uint8(1)and uint8(256)", "uint8.x(1)",
+    "'h'", "' '", "'('", "')' + 1", "'\"'", "'#'", "uint8('A' + 256) == 'A'",
+    "('a'|32)-'a'", "'0'<='7'<='9'", "'a'or 1", "'a'and'b'",
+    r"'\''", r"'\\'", r"'\"'", r"'\a'", r"'\b'", r"'\f'", r"'\n'", r"'\r'",
+    r"'\t'", r"'\v'", r"'\0'", r"'\33'", r"'\101'", r"'\377'", r"'\400'",
+    r"'\x41'", r"'\xb3'", r"'\xFF' == 255", "''", "'ab'", "'\u00e9'", r"'\q'",
+    r"'\8'", r"'\x4'", r"'\x414'", r"'\1011'", r"'\nn'", "1 + 'ab'", "1 'ab'",
+    "'a''b'", "'a' 'b'", "'a'(1)", "b'a'", "1'a'", "'a'1", "'a", "'",
 ]
 
 UNARY = {ast.USub: operator.neg, ast.UAdd: operator.pos,
@@ -132,6 +145,25 @@ def forms(text):
         return f"(_f{len(found) - 1})"
 
     return FORM.sub(name, text), found
+
+
+def characters(text):
+    """The text with each character as its number, or None for quotes that hold
+    no one ASCII character. The parentheses keep the number one atom."""
+    values = []
+
+    def number(m):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                value = ast.literal_eval(m[0])
+            except SyntaxError:
+                value = ""
+        values.append(len(value) == 1 and m[0].isascii())
+        return f"({ord(value)})" if values[-1] else m[0]
+
+    text = CHARACTER.sub(number, text)
+    return text if all(values) and "'" not in text else None
 
 
 def dotted(n):
@@ -240,6 +272,9 @@ def refused(text):
 
 def answer(text):
     """The want text, and whether eval() should give it too."""
+    text = characters(text)
+    if text is None:
+        return "character", False
     text, lookups = forms(text)
     try:
         tree = ast.parse(text.replace("$", "0x"), mode="eval")
@@ -264,7 +299,7 @@ def answer(text):
 
 
 def python(text):
-    text, lookups = forms(text)
+    text, lookups = forms(characters(text))
     names = {k: v for k, v in NAMES.items() if "." not in k}
     names.update(MEMORY, xram=types.SimpleNamespace(**MEMORY))
     names["p"] = types.SimpleNamespace(q=NAMES["p.q"])
@@ -335,6 +370,8 @@ def atom(r):
     if k < 0.78:
         return r.choice(sorted(NAMES.keys() - {"a", "b", "p.q", "INT64_MAX", "INT64_MIN"})
                         + sorted(REFUSED) + ["sizeof(nope)", "countof (t)"])
+    if k < 0.81:
+        return repr(chr(r.randrange(128))).replace('"\'"', r"'\''")
     return r.choice(["a", "b", "p.q", "INT64_MAX", "INT64_MIN", "nope"])
 
 

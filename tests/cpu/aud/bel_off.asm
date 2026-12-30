@@ -15,17 +15,12 @@ wait:   lda     go
         store   RIA_TX, '\a'
         halt
 
-from sound import *
-
 def test_bel_off(emu):
-    emu("""
-        wait "\\a" 10
-        wav "off.wav" 16
+    emu(r'wait "\a" 10')
+    assert not max(emu.wav(16).peaks()), "a BEL rang with the bell off"
+    emu(r"""
         poke uint8(go) 1
-        wait "\\a" 10
-        wav "on.wav" 4
+        wait "\a" 10
         """)
-    assert not max(peaks(mono("off.wav"))), "a BEL rang with the bell off"
-    p = peaks(mono("on.wav"))
     # No silence reaches 32.
-    assert max(p) > 32, f"no bell once it was back on: peaks {p}"
+    assert max(emu.wav(4).peaks()) > 32, "no bell once it was back on"

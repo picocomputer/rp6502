@@ -184,6 +184,7 @@ UTEST(dbg, only_a_request_stops_where_nothing_runs)
     ASSERT_FALSE(dbg_at_instruction(0x202, 0xFF, false));
     ASSERT_TRUE(dbg_at_instruction(0x202, 0xFF, true));
     ASSERT_EQ(dbg_stop_reason(), (int)DBG_REASON_STEP);
+    dbg_request_pause(); /* of no use now, and not kept */
     dbg_continue();
     ASSERT_FALSE(dbg_at_instruction(0x202, 0xFF, false));
     dbg_request_pause();

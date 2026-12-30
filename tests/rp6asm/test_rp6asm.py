@@ -1721,6 +1721,19 @@ dest = $30
         self.assertEqual(code("def f():\n  # a comment\n\n  return [1,\n 2]\n        .byte f()"), b"\1\2")
         self.assertEqual(code("class C:\n    k = e - s\nif C.k: asm(' .byte C.k')\ns: nop\ne:"), b"\1\xEA")
 
+    def test_every_assignment(self):
+        # catches: v ^= 1 and v <<= 1 read as a macro and its argument
+        for op in "+ - * // % & | ^ << >> **".split():
+            with self.subTest(op):
+                self.assertEqual(code(f"def f(v):\n v {op}= 2\n return v\n.byte f(5)"), bytes([eval(f"5 {op} 2")]))
+            self.assertIn("v is a constant, and its value cannot change", errors(f"v = 1\nv {op}= 2")[0])
+        self.assertIn("v is in lines of Python here", errors("def f(v):\n v ^x\n")[0])
+
+    def test_an_assert_of_the_source(self):
+        # catches: a label that is not known yet, shown as an object; a number that is not as in the source
+        self.assertIn("2:1: expected [end, 1] == 0xFF; it is [513, 1] == 255", "\n".join(
+            errors("* = $200\nassert [end, 1] == 0xFF\nnop\nend:")))
+
     def test_a_loop_that_waits_for_a_later_value(self):
         text = "if 1:\n    i = 0\n    while i < n: i += 1\n .word i\nn = "
         self.assertEqual([runs(text + n) for n in ("0", "1", "700")], [(1, b"\0\0"), (2, b"\1\0"), (2, b"\xBC\2")])
@@ -2875,6 +2888,27 @@ def wave(a, b): return [b, a]
         self.assertEqual([line[:21].rstrip() for line in self.listing()], [
             "", "", "", "0200  A9 00 A9 01  4", "0204  A9 07        2", "0206  C8           2"])
 
+    def test_loops_in_the_listing(self):
+        # catches: the bytes and cycles of all turns on the lines of one
+        self.write("a.inc", " nop\n")
+        self.run_command(
+            ".for i in range(2)\n lda #i\n .if i\n nop\n .end\n .include \"a.inc\"\n.end\n"
+            ".for i in range(2)\n inx\n.end\n.for i in range(9)\n .byte i\n.end\n"
+            "for i in range(2):\n asm('dex')\n asm('dey')", "-l", *self.START)
+        blank = " " * 30
+        self.assertEqual(self.listing(), [
+            blank + ".for i in range(2)",
+            "0200  A9 00        2           lda #i", blank + " .if i", blank + " nop", blank + " .end",
+            blank + ' .include "a.inc"', "0202  EA           2           nop",
+            "0203  A9 01        2           lda #i", "0205  EA           2           nop",
+            blank + ' .include "a.inc"', "0206  EA           2           nop",
+            blank + ".end", blank + ".for i in range(2)",
+            "0207  E8           2           inx", "0208  E8           2           inx",
+            blank + ".end", blank + ".for i in range(9)",
+            "0209  00 01 02 03 04 05 06 07  .byte i", "0211  08", blank + ".end", blank + "for i in range(2):",
+            "0212  CA           2           asm('dex')", "0213  88           2           asm('dey')",
+            "0214  CA           2           asm('dex')", "0215  88           2           asm('dey')"])
+
     def test_space_in_the_listing(self):
         self.run_command(" nop\nv: .res 99\n rts", "-l", *self.START)
         self.assertEqual(self.listing()[1:], [
@@ -3043,6 +3077,133 @@ def wave(a, b): return [b, a]
                 [EMU, "--headless", "--phi2", "0", "--frames", "600", "p.rp6502"],
                 cwd=self.dir.name, stdin=subprocess.DEVNULL, capture_output=True)
             self.assertEqual((run.returncode, run.stdout), (0, b"Hello, world!\r\n"))
+
+    # -- With --test. A test that takes rom needs no emulator.
+
+    def run_test(self, source, *args, emu=EMU):
+        with unittest.mock.patch.dict(os.environ, {"RP6502_EMU": emu}):
+            return self.run_command("start: nop\nstop: bra stop\n" + source, "--test", *args)
+
+    def test_asserts(self):
+        source = """
+calls = []
+def f(v): calls.append(v); return v
+def fails(check):
+    try: check()
+    except AssertionError as e: print(e)
+def checks():
+"""
+        cases = (
+            ("f(2) == 3", "2 == 3"), ("f(3) in [1, 2]", "3 in [1, 2]"), ("f('a') not in 'cat'", "'a' not in 'cat'"),
+            ("f(0) is None", "0 is None"), ("f(3) < 3", "3 < 3"), ("1 < f(3) <= 2", "1 < 3 <= 2"),
+            ("1 < f(1) <= f(2)", "1 < 1"), ("f(0)", "0"), ("not f([5])", "not [5]"), ("start == 1", "512 == 1"),
+            ("{'{}': 1} == 1", "{'{}': 1} == 1"))
+        for i, (check, _) in enumerate(cases):
+            source += f"    def c{i}(): assert {check}\n    yield c{i}\n"
+        source += """
+    def both(): assert f(1) == 1 and f(4) == 5 and f(6)
+    yield both
+    def long(): assert f("x" * 9999) == "line\\n" * 9
+    yield long
+    def own(): assert f(0), f"mine {f(7)}"
+    yield own
+def test_all(rom):
+    for check in checks(): fails(check)
+    assert 1 == 1 and f(8) < 9 and not f(0), f(9)
+    print(calls)
+"""
+        status, out, err = self.run_test(source)
+        self.assertEqual((status, err), (0, ""))
+        *shown, both, long, own, calls = out.splitlines()
+        self.assertEqual(shown, [f"expected {check}; it is {values}" for check, values in cases])
+        self.assertEqual(both, "expected f(4) == 5; it is 4 == 5")
+        self.assertLess(len(long), 500)
+        self.assertEqual(own, "mine 7")
+        # catches: a side worked out twice, or one that Python leaves out
+        self.assertEqual(calls, str(
+            [2, 3, "a", 0, 3, 3, 1, 0, [5], 1, 4, "x" * 9999, 0, 7, 8, 0]))
+
+    def test_where_an_assert_is(self):
+        # In a function of the source, or of a module beside it.
+        self.write("helper.py", "def check(v):\n    assert v == 1\n")
+        source = "from helper import check\ndef same(v):\n    assert v == 1\ndef test_a(rom):\n    same(2)\n" \
+            "def test_b(rom):\n    check(2)\ndef test_c(rom):\n    file('no')\n"
+        for name, line in ("a", "p.asm:5"), ("b", "helper.py:2"):
+            status, out, err = self.run_test(source, name)
+            self.assertEqual((status, out), (1, ""))
+            self.assertTrue(err.endswith(line + ": error: expected v == 1; it is 2 == 1\n"), err)
+            self.assertEqual(len(err.splitlines()), 1)
+        self.assertRegex(self.run_test(source, "c")[2], r"^p\.asm:11: error: cannot read .*\n$")
+
+    def test_another_exception(self):
+        status, _, err = self.run_test("def test_a(rom):\n    1 + ''\n")
+        self.assertEqual(status, 1)
+        self.assertEqual([line for line in err.splitlines() if "File" in line], ['  File "p.asm", line 4, in test_a'])
+        self.assertIn("    1 + ''", err)
+        self.assertIn("TypeError", err.splitlines()[-1])
+
+    def test_no_emulator(self):
+        source = "def test_a(emu): pass\n"
+        self.write("not_a_program", "")
+        for emu in "", os.path.join(self.dir.name, "missing"), os.path.join(self.dir.name, "not_a_program"):
+            for words in (), ("--seed", "1"):
+                status, _, err = self.run_test(source, "a", *words, emu=emu)
+                self.assertEqual((status, len(err.splitlines())), (1, 1), err)
+        self.assertEqual(self.run_test(source, "b")[2], "p.asm: error: there is no test_b\n")
+        self.assertIn("p.asm:3:", self.run_test(" foo <\n", "b")[2])
+        self.assertEqual(self.run_test("def test_a(): pass\n")[2], "p.asm:3: error: test_a takes no emu or rom\n")
+
+    def test_the_folder(self):
+        # What a test finds beside its source and in the -I folders, and where its own files go.
+        self.write("near.inc", ".byte 1\n")
+        self.write("inc/far.inc", ".byte 2\n")
+        self.write("lib.py", "found = 3\n")
+        self.assertEqual(self.run_test("""
+import os
+from rp6asm import Program
+def test_a(rom):
+    open("made.txt", "w").close()
+    os.mkdir("sub")
+    os.chdir("sub")
+def test_b(rom):
+    assert os.path.realpath("") == os.path.realpath(os.path.dirname(rom))
+    import lib
+    p = Program()
+    p.asm('* = $200\\n.include "near.inc"\\n.include "far.inc"')
+    p.write("other.rp6502")
+    assert p.pieces[0][1] == b"\\1\\2" and file("near.inc")[:5] == b".byte" and lib.found == 3
+""", "", "-I", "inc"), (0, "", ""))
+        self.assertEqual({*os.listdir(self.dir.name)} - {"__pycache__"}, {"p.asm", "near.inc", "inc", "lib.py"})
+
+    @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
+    def test_with_the_emulator(self):
+        # The status is that of the emulator, also in a function that does not have it.
+        source = """
+from rp6502 import Emu
+def one(v): assert v == 1
+def test_a(emu):
+    emu.cmd("poke uint8($400) 2")
+    one(emu.uint8(0x400))
+def test_b(rom):
+    with Emu(rom) as other: one(other.uint8(start))
+def test_c(emu):
+    emu.uint8("nope")
+def test_d(emu):
+    emu(\"\"\"
+        run 1
+        eval nope\"\"\")
+"""
+        for name, value in ("a", 2), ("b", 0xEA):
+            first, second = self.run_test(source, name)[2].splitlines()
+            self.assertEqual(first, f"p.asm:5: error: expected v == 1; it is {value} == 1")
+            self.assertRegex(second, r"^PC=\$.* ROM=.*p\.rp6502$")
+        # catches: a failed command with no place, or with two
+        for name, want in ("c", "12: error: eval uint8(nope): "), ("d", "16: error: eval nope: "):
+            self.assertEqual(self.run_test(source, name)[2].splitlines()[0], f"p.asm:{want}unknown name 'nope'")
+        for words, want in (("--save-file", "x.sav"), "--save-file {}"), (("--save-file=x.sav",), "--save-file={}"), (
+                ("--screenshot", "x.sav"), "--screenshot {}"):
+            out = self.run_test("import sys\ndef test_a(rom): print(*sys.argv[1:])\n", "a", *words)[1]
+            self.assertEqual(out, want.format(os.path.join(os.path.realpath(self.dir.name), "x.sav")) + "\n")
 
 
 if __name__ == "__main__":

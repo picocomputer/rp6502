@@ -12,7 +12,6 @@
 
 #include "core/dap/dbg.h"
 #include "core/sys/sst.h"
-#include <stdatomic.h>
 #include <string.h>
 
 static bool g_active;
@@ -28,12 +27,13 @@ static int g_step_line; /* 0 = no line known at the step start */
 static const char *g_step_file;
 static uint8_t g_step_sp;
 
-static atomic_bool g_pause_req;
+static bool g_pause_req;
 static bool g_break_req;
 
 static bool (*g_break_filter)(uint16_t pc);
 
 int dbg_watch_armed;
+static bool (*g_data_filter)(uint16_t pc);
 static bool g_data_pending;
 static uint16_t g_data_addr;
 
@@ -63,6 +63,7 @@ static void (*g_watch_cb)(uint16_t addr, uint8_t val, bool is_write);
     X(SKIP, g_break_req)                                    \
     X(SKIP, g_break_filter)                                 \
     X(SKIP, dbg_watch_armed)                                \
+    X(SKIP, g_data_filter)                                  \
     X(SKIP, g_data_pending)                                 \
     X(SKIP, g_data_addr)                                    \
     X(SKIP, g_bp)                                           \
@@ -74,7 +75,7 @@ SST_TABLE(dbg, DBG_SST)
 void dbg_set_active(bool on) { g_active = on; }
 bool dbg_is_active(void) { return g_active; }
 
-void dbg_request_pause(void) { atomic_store(&g_pause_req, true); }
+void dbg_request_pause(void) { g_pause_req = !g_stopped; }
 void dbg_request_break(void) { g_break_req = true; }
 
 static inline bool bp_test(uint16_t a) { return (g_bp[a >> 3] >> (a & 7)) & 1u; }
@@ -96,6 +97,7 @@ void dbg_note_stop(uint16_t pc)
     g_stop_pc = pc;
     g_stop_sp = g_cur_sp; /* a step issued after this stop reads it as its call depth */
     g_step = DBG_STEP_NONE;
+    g_pause_req = false;
 }
 
 void dbg_set_stopped_cb(void (*cb)(int reason, uint16_t pc)) { g_stopped_cb = cb; }
@@ -108,7 +110,7 @@ static void enter_stop(int reason, uint16_t pc)
     g_stop_pc = pc;
     g_stop_sp = g_cur_sp;
     g_step = DBG_STEP_NONE;
-    atomic_store(&g_pause_req, false);
+    g_pause_req = false;
     g_break_req = false;
     if (g_stopped_cb)
         g_stopped_cb(reason, pc);
@@ -171,7 +173,7 @@ bool dbg_at_instruction(uint16_t pc, uint8_t sp, bool runs)
 {
     g_cur_sp = sp;
 
-    if (atomic_load(&g_pause_req))
+    if (g_pause_req)
     {
         enter_stop(DBG_REASON_PAUSE, pc);
         return true;
@@ -179,8 +181,11 @@ bool dbg_at_instruction(uint16_t pc, uint8_t sp, bool runs)
     if (g_data_pending)
     {
         g_data_pending = false;
-        enter_stop(DBG_REASON_DATA, pc);
-        return true;
+        if (!g_data_filter || g_data_filter(pc))
+        {
+            enter_stop(DBG_REASON_DATA, pc);
+            return true;
+        }
     }
     if (g_stop_at_entry)
     {
@@ -212,6 +217,7 @@ bool dbg_at_instruction(uint16_t pc, uint8_t sp, bool runs)
 void dbg_set_break_filter(bool (*cb)(uint16_t pc)) { g_break_filter = cb; }
 
 void dbg_note_data_stop(uint16_t addr) { g_data_pending = true; g_data_addr = addr; }
+void dbg_set_data_filter(bool (*cb)(uint16_t pc)) { g_data_filter = cb; }
 uint16_t dbg_data_stop_addr(void) { return g_data_addr; }
 
 void dbg_set_watch_cb(void (*cb)(uint16_t addr, uint8_t val, bool is_write)) { g_watch_cb = cb; }

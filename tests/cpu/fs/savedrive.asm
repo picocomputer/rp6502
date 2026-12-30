@@ -49,7 +49,7 @@ result: pha
 fd:     .res 1
 
 import shutil
-import subprocess
+import sys
 from pathlib import Path
 
 def writes(emu):
@@ -95,10 +95,8 @@ def test_savedrive(rom):
     # A .sav that is no volume stops the start, and is left as it was.
     bad = here / "Bad.sav"
     bad.write_bytes(b"high score 1000\n")
-    r = subprocess.run(
-        rp6502.Emu.command("--headless", str(shutil.copy(rom, here / "Bad.rp6502"))),
-        capture_output=True, text=True)
-    assert (r.returncode, r.stderr) == (1, "rp6502-emu: ?Save file invalid\n"), r
+    ran = rp6502.Emu.run(str(shutil.copy(rom, here / "Bad.rp6502")))
+    assert (ran.code, ran.stderr) == (1, b"rp6502-emu: ?Save file invalid\n")
     assert bad.read_bytes() == b"high score 1000\n", "Bad.sav was written"
 
 def test_savetwo(rom):
@@ -106,10 +104,12 @@ def test_savetwo(rom):
     # started while the first runs gets save_1.sav beside it, deleted first: a
     # .sav left there that is no volume would stop its start. Each SAVE:
     # starts empty.
-    Path("save_1.sav").write_bytes(b"high score 1000\n")
+    save = Path(sys.argv[sys.argv.index("--save-file") + 1])
+    beside = save.with_name("save_1.sav")
+    beside.write_bytes(b"high score 1000\n")
     with rp6502.Emu(rom) as first:
         writes(first)
         with rp6502.Emu(rom) as second:
             writes(second)
-    for name in ("save.sav", "save_1.sav"):
-        assert b"hi" in Path(name).read_bytes(), f"{name} holds no save"
+    for path in (save, beside):
+        assert b"hi" in path.read_bytes(), f"{path.name} holds no save"

@@ -59,16 +59,11 @@ fill:   sec
         store   place+1, >table
         bra     fill
 
-from sound import *
-
 def test_pcm(emu):
     """Ten frames of the tone, after it has had two to start, are 1050 Hz
-    within a tenth and as loud as the table."""
-    emu("""
-        run 2
-        wav "pcm.wav" 10
-        """)
-    m = mono("pcm.wav")
-    assert abs(hertz(m) - 1050) < 105, f"{crossings(m)} crossings, {hertz(m):.1f} Hz"
-    peak = max(peaks(m))
-    assert abs(peak - PEAK) < PEAK * 0.02, f"peak {peak}"
+    within a tenth and as loud as the table, on both sides."""
+    emu("run 2")
+    sound = emu.wav(10)
+    assert sound.left == sound.right
+    assert abs(sound.hertz() - 1050) < 105
+    assert all(abs(peak - PEAK) < PEAK * 0.02 for peak in sound.peaks()), sound.peaks()

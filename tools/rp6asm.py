@@ -50,6 +50,7 @@ import os
 import re
 import sys
 import tempfile
+import traceback
 import unicodedata
 import warnings
 from collections.abc import Iterator
@@ -2234,15 +2235,19 @@ class Statement:
 class Where:
     """A Statement that runs, or did. up is the Where that led to it: the use
     of a macro, or an .include. filled is what its { } hold, and the Scope
-    they are in. built are the names made with them."""
+    they are in. built are the names made with them. order grows with each
+    one that is made."""
 
-    __slots__ = ("statement", "up", "filled", "built")
+    __slots__ = ("statement", "up", "filled", "built", "order")
+
+    count = itertools.count()
 
     def __init__(self, statement, up=None, filled=None, built=()):
         self.statement = statement
         self.up = up
         self.filled = filled
         self.built = built
+        self.order = next(Where.count)
 
     @property
     def file(self):
@@ -2321,7 +2326,7 @@ COMMENT = re.compile(f";|{QUOTED}", re.ASCII)
 STRINGS = re.compile(QUOTED, re.ASCII)
 BRACKETS = re.compile(rf"{QUOTED}|[()\[\]{{}},]", re.ASCII)
 LABEL = re.compile(r"\s*(@?[A-Za-z_]\w*|):(?!=)", re.ASCII)
-ASSIGN = re.compile(r"\s*(\*|@?[A-Za-z_]\w*)\s*(:=|\?=|==|[-+*/%&|^]=|=)\s*", re.ASCII)
+ASSIGN = re.compile(r"\s*(\*|@?[A-Za-z_]\w*)\s*(:=|\?=|==|(?:[-+*/%&|^]|//|\*\*|<<|>>)?=)\s*", re.ASCII)
 WORD = re.compile(r"\s*([.@]?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*", re.ASCII)
 WORDS = re.compile(r"@?\w+", re.ASCII)
 # A name with a character that names cannot have, or a space, and a colon.
@@ -2343,13 +2348,14 @@ PYTHON = re.compile(
       | (?:\s*,\s*\*?[A-Za-z_][\w.]*)+\s*,?\s*=(?!=)
       | (?<=[\w.])(?<!^)\s*(?:[-+*/%&|^]|//|\*\*|<<|>>)?=(?!=)
     )""", re.VERBOSE | re.ASCII)
+ASSIGNS = r"(?:[-+*/%&|^@]|//|\*\*|<<|>>)?="
 COMPOUND = re.compile(r"\s*(?:@|(?:def|class|for|if|while|with|try|async)\b)")
 GOES_ON = re.compile(r"\s*(?:elif|else|except|finally)\b")
 NOT_PYTHON = re.compile(
     rf"""\s*(?:
         ; | @?: | @\w+: | (?!{KEYWORDS})\w+:\s*(?:$|;|\.\w|{OP})
-      | (?P<op>\.\w+ | {OP}(?!\s*[-+*/%&|^]?=|\()
-          | (?!{KEYWORDS})[A-Za-z_][\w.]*(?=\s*(?:$|;)|\s+(?!{KEYWORDS})(?:[\w$\#"'@<>^{{]|-\w|\*[\w(\[]|%[01])))
+      | (?P<op>\.\w+ | {OP}(?!\s*{ASSIGNS}|\()
+          | (?!{KEYWORDS})[A-Za-z_][\w.]*(?!\s*{ASSIGNS})(?=\s*(?:$|;)|\s+(?!{KEYWORDS})(?:[\w$\#"'@<>^{{]|-\w|\*[\w(\[]|%[01])))
     )""", re.VERBOSE | re.ASCII)
 PYTHON_PARTS = re.compile(
     r'''\#.*|"""|\'\'\'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[()\[\]{}]''')
@@ -2787,13 +2793,15 @@ class Parser:
 #     asm("nop", called from=(line, column, step, names))
 # with a space in the keyword, so that no name in the source conflicts.
 CALLED_FROM = "called from"
+FAILED = "failed assert"  # what failed() is to the Python of a source
 
 
 class AsmCalls(ast.NodeTransformer):
-    """Gives each asm() in the Python of a source the place of its text. A
-    lambda there, which never runs, has the names of the functions around
-    it: Python keeps a function's variables for the functions inside it only
-    if they mention them, and an asm() mentions them in a text."""
+    """Makes each assert in the Python of a source tell the values that it
+    has, and gives each asm() the place of its text. A lambda there, which
+    never runs, has the names of the functions around it: Python keeps a
+    function's variables for the functions inside it only if they mention
+    them, and an asm() mentions them in a text."""
 
     def __init__(self, lines, first):
         self.lines = lines
@@ -2810,6 +2818,46 @@ class AsmCalls(ast.NodeTransformer):
         return node
 
     visit_AsyncFunctionDef = visit_Lambda = visit_FunctionDef
+
+    def written(self, node):
+        """The text of an expression, and of a longer one than a line as
+        Python writes it."""
+        if node.end_lineno > node.lineno:
+            return ast.unparse(node)
+        return self.lines[node.lineno - self.first].encode()[node.col_offset : node.end_col_offset].decode()
+
+    def visit_Assert(self, node):
+        test, checks = node.test, []
+
+        def check(wrong, text, *values):
+            raised = ast.Raise(ast.Call(ast.Name(FAILED, ast.Load()), [ast.Constant(text), *values], []))
+            checks.append(ast.If(wrong, [raised], []))
+
+        def wrong(value):
+            return ast.UnaryOp(ast.Not(), value)
+
+        def keep(value, name):
+            return ast.NamedExpr(ast.Name(name, ast.Store()), self.visit(value))
+
+        text = "expected " + cut(self.written(test)).replace("{", "{{").replace("}", "}}") + "; it is "
+        if node.msg:
+            check(wrong(self.visit(test)), None, self.visit(node.msg))
+        elif isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+            checks = [c for value in test.values for c in self.visit_Assert(ast.copy_location(ast.Assert(value), node))]
+        elif isinstance(test, ast.Compare):
+            # One pair at a time: what follows a wrong one is not worked out.
+            names = [f"_side {i}" for i in range(len(test.ops) + 1)]
+            left, pairs = keep(test.left, names[0]), "{}"
+            for i, (op, right) in enumerate(zip(test.ops, test.comparators), 1):
+                pairs += f" {COMPARISONS[type(op)]} {{}}"
+                check(wrong(ast.Compare(left, [op], [keep(right, names[i])])), text + pairs,
+                      *(ast.Name(name, ast.Load()) for name in names[: i + 1]))
+                left = ast.Name(names[i], ast.Load())
+        elif isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            check(keep(test.operand, "_side 0"), text + "not {}", ast.Name("_side 0", ast.Load()))
+        else:
+            check(wrong(keep(test, "_side 0")), text + "{}", ast.Name("_side 0", ast.Load()))
+        return [ast.fix_missing_locations(ast.copy_location(c, node)) for c in checks]
 
     def visit_Call(self, node):
         self.generic_visit(node)
@@ -2828,6 +2876,40 @@ class AsmCalls(ast.NodeTransformer):
             place = ast.Tuple([ast.Constant(line), ast.Constant(col), ast.Constant(step), mention], ast.Load())
             node.keywords.append(ast.keyword(CALLED_FROM, place))
         return ast.fix_missing_locations(ast.copy_location(node, node))
+
+
+COMPARISONS = {
+    ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=",
+    ast.Is: "is", ast.IsNot: "is not", ast.In: "in", ast.NotIn: "not in"}  # fmt: skip
+
+
+def cut(text):
+    """A text on one line of a reasonable length."""
+    text = re.sub(r"\s*\n\s*", " ", text)
+    return text if len(text) <= 200 else f"{text[:150]} ... {text[-45:]}"
+
+
+def shown(value):
+    """A value in the message of an assert."""
+    if laters(value):
+        text = Result(repr, value)
+        return cut(text.program._decide(text, str, "?"))
+    return cut(repr(value))
+
+
+def failed(text, *values):
+    """The exception for an assert that is not true. text has a {} for each
+    value, and None is for an assert with a message of its own. status is the
+    status line of the emulator that a function around it has."""
+    error = AssertionError(text.format(*map(shown, values)) if text else values[0])
+    error.status = ""
+    frame = sys._getframe(1)
+    while frame and not error.status:
+        for emu in reversed([v for v in frame.f_locals.values() if isinstance(v, Emu)]):
+            with contextlib.suppress(ScriptError, OSError, ValueError):  # it may have ended
+                error.status = error.status or emu.cmd("status")
+        frame = frame.f_back
+    return error
 
 
 def given_names(node):
@@ -3445,7 +3527,7 @@ class Outside(dict):
     __slots__ = ("scope",)
 
     def __init__(self, scope):
-        super().__init__(vars(builtins))
+        super().__init__({**vars(builtins), FAILED: failed})
         self.scope = scope
 
     def __missing__(self, name):
@@ -3509,6 +3591,8 @@ def outside_frame(frame):
 
 
 current = None  # the Program that is running a source
+beginning = ""  # the folder where the name of a file begins, if a test runs in another
+test_folders = ()  # those that each Program of a test looks in too
 
 
 def asm(text, /, **names):
@@ -3573,7 +3657,8 @@ class Imports:
             or frame.f_globals.get("__name__") in current._modules)
         if not ours:
             return None
-        folders = path if around else [os.path.dirname(frame.f_code.co_filename), *current._folders]
+        folders = path if around else [
+            os.path.join(beginning, folder) for folder in (os.path.dirname(frame.f_code.co_filename), *current._folders)]
         bases = [os.path.join(folder, last) for folder in folders]
         found = [(f, inside) for base in bases for f, inside in (
             (os.path.join(base, "__init__.py"), [base]), (base + ".py", None)) if os.path.isfile(f)]
@@ -3592,7 +3677,7 @@ class Imports:
         if os.path.isfile(self.file):
             with open(self.file, encoding="utf-8-sig") as f:
                 text = current._sources[self.file] = f.read()
-            vars(module)["__builtins__"] = {**vars(builtins), "print": current._print}
+            vars(module)["__builtins__"] = {**vars(builtins), "print": current._print, FAILED: failed}
             exec(compile_python(text, self.file, 1)[0], vars(module))
 
 
@@ -3609,7 +3694,7 @@ class Program:
     the Messages for what may be a mistake; write() prints them."""
 
     def __init__(self, *folders, **defines):
-        self._folders = folders
+        self._folders = (*folders, *test_folders)
         self._defines = defines
         self._sizes = {}  # that statements had, by Fork.keys()
         self._log = []  # the Statements that Python called, each with the Where of the call
@@ -3747,7 +3832,8 @@ class Program:
     def _line(self, where):
         """The line of the source at where."""
         file, line = where.file, where.line
-        return self._sources[file].split("\n")[line - 1] if file in self._sources else linecache.getline(file, line)
+        return self._sources[file].split("\n")[line - 1] if file in self._sources else linecache.getline(
+            os.path.join(beginning, file), line)
 
     def _blame(self, formula, scope, where):
         """The Where and position to blame for a value: those of the
@@ -3809,7 +3895,8 @@ class Program:
             return AsmError(f"{type(e).__name__}: {e.msg}", None, where)
         if where is before:
             return e if known else AsmError(trouble(e))
-        text = e.text if known else f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+        text = e.text if known else (
+            str(e) if isinstance(e, AssertionError) else f"{type(e).__name__}: {e}") if str(e) else type(e).__name__
         if isinstance(e, SystemExit):
             text = 'a source cannot end rp6asm; for a mistake write error("message")'
         return AsmError(text, None, where)
@@ -3826,6 +3913,9 @@ class Program:
         options = {"sep": sep, "end": end, "file": file, "flush": flush}
         print(**{**options, "file": io.StringIO()})  # which refuses a wrong sep or end
         if file in (None, sys.stdout, sys.stderr):
+            if self.pieces is not None:  # in a test
+                print(*solid(args), **options)
+                return
             for later in laters(args):
                 self._watch(later)
             self._printed.append((frozen(args), options))
@@ -4347,7 +4437,7 @@ class Program:
         """The file of this name, looked for beside the sources of these
         lines, in the program's folders and beside rp6asm."""
         folders = (*(os.path.dirname(w.file) for w in wheres), *self._folders, os.path.dirname(os.path.abspath(__file__)))
-        files = [os.path.normpath(os.path.join(folder, name)) for folder in folders]
+        files = [os.path.normpath(os.path.join(beginning, folder, name)) for folder in folders]
         return next(filter(os.path.isfile, files), files[0])
 
     def _contents(self, name):
@@ -4740,7 +4830,7 @@ class Program:
 
     def _no_assign(self, name, sign):
         """name += value and the like."""
-        if name in self._scope.names and sign[0] in "-+*/%&|^":
+        if name in self._scope.names and sign[0] in "-+*/%&|^<>":
             raise AsmError(CHANGED.format(name))
         self._error(f"write {name} = value, with a plain =")
         if name != "*":
@@ -6742,33 +6832,56 @@ class Program:
 
     def listing(self, file):
         """The source of a file with the address, the bytes and the cycles
-        of each line. The lines of an included file follow its .include, if
-        it put something in the program."""
+        of each line. The lines of a loop come again for each turn, but
+        those that are only data on one line stay together. The lines of an
+        included file follow its .include, if it put something in the
+        program."""
         self.build()
         return "\n".join(self._listed(file, [(i, [*i.where.chain()][::-1]) for i in self._items()])).rstrip("\n") + "\n"
 
     def _listed(self, file, items):
         """The lines for a file. items has each Item with the Wheres that
         led to it, from the outermost on."""
-        lines, included = collections.defaultdict(list), collections.defaultdict(list)
+        found = []
         for item, path in items:
             # What a macro makes belongs to the line that uses it.
             i = next((i for i, w in enumerate(path) if w.file == file), None)
-            if i is None or isinstance(item, (Constant, Check, Room)):
-                continue
-            if path[i].statement.method == "include":
-                included[path[i].line].append((item, path[i + 1 :]))
+            if i is not None and not isinstance(item, (Constant, Check, Room)):
+                found.append((path[i], item, path[i + 1 :]))
+        found.sort(key=lambda f: f[0].order)
+        turns = []  # for each time that a line ran: its number, its Statements, whether it is only data, its Items
+        where = None
+        for w, item, path in found:
+            if w is not where:
+                where = w
+                if not turns or turns[-1][0] != w.line or w.statement in turns[-1][1]:
+                    turns.append([w.line, [], True, []])
+                turns[-1][1].append(w.statement)
+            included = w.statement.method == "include"
+            turns[-1][2] &= not included and not isinstance(item, Instruction)
+            turns[-1][3].append((item, path) if included else item)
+        merged = []
+        for turn in turns:
+            last = merged[-1] if merged else (0, (), False, [])
+            if turn[0] == last[0] and turn[2] and last[2]:
+                last[3].extend(turn[3])
             else:
-                lines[path[i].line].append(item)
+                merged.append(turn)
         out = []
         text = self._sources.get(file) or "".join(linecache.getlines(file))
-        for n, source in enumerate(text.rstrip("\n").split("\n"), 1):
-            shown = self._shown(lines[n]) or [""]
-            out.append(f"{shown[0]:<30}{source}".rstrip())
+        lines = text.rstrip("\n").split("\n")
+        done = 0  # how many of them are there
+        for n, statements, _, made in merged:
+            for source in lines[done : n - 1]:
+                out.append(f"{'':<30}{source}".rstrip())
+            done = max(done, n)
+            included = statements[0].method == "include"
+            shown = [""] if included else self._shown(made)
+            out.append(f"{shown[0]:<30}{lines[n - 1]}".rstrip())
             out += [s.rstrip() for s in shown[1:]]
-            if included[n]:
-                out += self._listed(included[n][0][1][0].file, included[n])
-        return out
+            if included:
+                out += self._listed(made[0][1][0].file, made)
+        return out + [f"{'':<30}{source}".rstrip() for source in lines[done:]]
 
     @staticmethod
     def _shown(items):
@@ -6779,6 +6892,7 @@ class Program:
                 runs.append((item.addr, bytearray()))
             if not isinstance(item, Space) or item.loaded:
                 runs[-1][1].extend(item.encode())
+        runs = [run for run in runs if run[1]] or runs  # a label says nothing more
         times = [i.cycles for i in items if isinstance(i, Instruction)]
         width = 4 if times else 8  # leaves room for the cycles
         rows = [
@@ -7209,22 +7323,79 @@ def depfile(target, sources):
     return " \\\n  ".join([escaped(target) + ":", *map(escaped, sorted(sources))]) + "\n"
 
 
-def run_tests(program, source, name):
+def from_here(words):
+    """The emulator's options, where the name of a file that is relative
+    begins at this folder."""
+    words, end = list(words), words.index("--") if "--" in words else len(words)
+    options = Emu._options() if end else {}
+    for i, word in enumerate(words[:end]):
+        if Emu._option(word, options) in ("save-file", "ini", "screenshot"):
+            name, sign, path = word.partition("=")
+            if sign:
+                words[i] = f"{name}={os.path.abspath(path)}"
+            elif i + 1 < end:
+                words[i + 1] = os.path.abspath(words[i + 1])
+    return words
+
+
+def test_failure(e):
+    """What to print for an exception of a test: a line for a check that
+    failed, and for any other where it comes from."""
+    if isinstance(e, (AssertionError, AsmError, ScriptError)):
+        inside = *OURS, Emu.cmd.__code__.co_filename
+        frames = [(f.filename, f.lineno) for f in traceback.extract_tb(e.__traceback__)
+                  if f.filename not in inside and not f.filename.startswith(LIBRARY)]
+        file, line = frames[-1] if frames else ("", 0)
+        text = str(e) or type(e).__name__
+        if file and not (isinstance(e, ScriptError) and text.startswith(file + ":")):  # as emu("""...""") says it
+            text = f"{file}:{line}: error: {text}"
+        return text if isinstance(e, ScriptError) else f"{text}\n{getattr(e, 'status', '')}".rstrip("\n")
+    found = shown = traceback.TracebackException.from_exception(e)
+    while found:
+        found.stack[:] = [f for f in found.stack if f.filename not in OURS]
+        found = found.__cause__ or found.__context__
+    return "".join(shown.format()).rstrip("\n")
+
+
+def run_tests(program, source, name, words=()):
     """Runs a test of a program, a def test_<name> in its source, or each of
-    them. One that takes emu gets an emulator that runs the program, and one
-    that takes rom gets the path of the ROM, to start it itself."""
+    them, in the folder of the ROM. One that takes emu gets an emulator that
+    runs the program, and one that takes rom gets the path of the ROM, to
+    start it itself. An emulator gets the words too."""
+    global beginning, test_folders
+    program.build()
     names = [name] if name else [n[5:] for n in program._scope.env if n.startswith("test_")]
+    if name and "test_" + name not in program._scope.env:
+        raise ScriptError(f"{source}: error: there is no test_{name}")
     sys.path.insert(0, os.path.dirname(os.path.abspath(source)))  # what a test imports can be beside it
+    if os.path.isfile(os.environ.get("RP6502_EMU", "")):
+        os.environ["RP6502_EMU"] = os.path.abspath(os.environ["RP6502_EMU"])
+    sys.argv[1:] = from_here(words)  # where Emu finds them
+    before = os.getcwd()
     with tempfile.TemporaryDirectory() as folder:
         rom = os.path.join(folder, os.path.splitext(os.path.basename(source))[0] + ".rp6502")
         program.write(rom)
-        for name in names:
-            test = program.value("test_" + name)
-            if "rom" in inspect.signature(test).parameters:
-                test(rom)
-            else:
-                with Emu(rom) as emu:
-                    test(emu)
+        beginning, test_folders = before, program._folders
+        try:
+            for name in names:
+                test = program.value("test_" + name)
+                takes = inspect.signature(test).parameters
+                if not takes:
+                    raise ScriptError(f"{source}:{test.__code__.co_firstlineno}: error: test_{name} takes no emu or rom")
+                os.chdir(folder)
+                if "rom" in takes:
+                    test(rom)
+                else:
+                    with Emu(rom) as emu:
+                        test(emu)
+        except BuildError:
+            raise
+        except Exception as e:
+            os.chdir(before)  # where the names of the sources begin
+            raise ScriptError(test_failure(e)) from None
+        finally:
+            os.chdir(before)
+            beginning, test_folders = "", ()
 
 
 def main(argv=None):
@@ -7255,8 +7426,7 @@ def main(argv=None):
             text = f.read()
         program.source(text, args.source)
         if args.test is not None:
-            sys.argv[1:] = words  # Emu gives them to the emulator
-            run_tests(program, args.source, args.test)
+            run_tests(program, args.source, args.test, words)
             return 0
         problem = clash([*program._sources, *program._read], [out, base + ".elf"] + [base + ".lst"] * args.listing)
         if problem:

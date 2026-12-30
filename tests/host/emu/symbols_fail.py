@@ -7,8 +7,6 @@ message. A failure ends the run, so each case gets its own emulator. The
 lookups in Python's rp6502.Symbols give the same values and messages as
 the emulator's."""
 
-import os
-import subprocess
 import sys
 
 import rp6502
@@ -96,6 +94,13 @@ CASES = [
     (["poke xram.uint8(XRAM_PSG + 4 $00"],
      "missing ) in 'xram.uint8(XRAM_PSG + 4 $00'"),
     (["press NOPE"], "unknown key 'NOPE'"),
+    # A character in single quotes is a number, and its space, parenthesis or #
+    # ends no word.
+    (["poke uint8($1000) 'h' ' ' ')' '#' '\\'' # these", "peek uint8($1000) 104 32 41 35 39",
+      "expect uint8($1003) == '#' # this", "wait uint8($1002) == ')' 1", "expect 'text'"],
+     "'text': single quotes hold one ASCII character"),
+    (["expect nope == '('"], "unknown name 'nope'"),
+    (["poke uint8($1000) ('((')"], "('(('): single quotes hold one ASCII character"),
     # A path is only for the text of a lookup. Outside one, / divides.
     (["expect src/game.c/events"],
      "src/game.c/events: floats are not allowed, use //"),
@@ -114,6 +119,8 @@ CASES = [
     (["poke uint16($1000) 436", "expect uint16($1000) == 437"],
      "expected uint16($1000) == 437; it is 436 == 437"),
     (["poke uint8($1000) 0", "expect uint8($1000)"], "expected uint8($1000); it is 0"),
+    (["expect canvas.width == 640", "expect canvas.height == 1"],
+     "expected canvas.height == 1; it is 480 == 1"),
     (["poke uint8($1000) 7", "expect-not uint8($1000) > 5"], "did not expect uint8($1000) > 5"),
     (["poke uint8($1000) 7", "wait uint8($1000) < 3 2"],
      "timed out waiting for uint8($1000) < 3; it is 7 < 3"),
@@ -134,19 +141,13 @@ CASES = [
 
 def test_symbols_fail():
     errors = []
-    for lines, want in CASES:
-        r = subprocess.run(rp6502.Emu.command("--script", "-"),
-                           input="\n".join(lines) + "\n",
-                           capture_output=True, text=True)
-        # The emulator reports one failure, at the last line of the case.
-        # A failure is two lines: the message, then the status.
-        fails = [x for x in r.stderr.splitlines()
-                 if x.startswith("rp6502-emu:")]
-        line = f"rp6502-emu: <stdin>:{len(lines)}: {want}"
-        if (r.returncode != 1 or len(fails) != 2 or fails[0] != line
-                or not fails[1].startswith("rp6502-emu: PC=")):
-            errors.append(f"{lines[-1]!r} should fail with {want!r}, but the "
-                          f"emulator exited {r.returncode} with {r.stderr!r}")
+    for (*before, last), want in CASES:
+        with rp6502.Emu() as emu:
+            for line in before:
+                emu.cmd(line)
+            reason = emu.fails(last).reason
+        if reason != want:
+            errors.append(f"{last!r} should fail with {want!r}, not {reason!r}")
     assert not errors, "\n".join(errors)
 
 

@@ -2,7 +2,6 @@
 ; to 1. The exit code counts what came out wrong.
 
 .include "test.inc"
-import os, subprocess
 from rp6asm import Program
 
 ; The low byte of a result, in A, that must be value.
@@ -56,7 +55,7 @@ fd:     .res 1
 def fds_child(path):
     p = Program()
     p.asm("""
-        .include "../../lib/test.inc"
+        .include "test.inc"
 
         ; Exits with 0 when all six bytes were written.
         start:  xstack_push "child\\n"
@@ -73,11 +72,5 @@ def fds_child(path):
 def test_exec_passes_descriptors(rom):
     # The descriptors pass through an EXEC: what the child writes to 1 is
     # stderr, because the parent put CON:2 there.
-    folder = os.path.dirname(rom)
-    fds_child(os.path.join(folder, "fds_child.rp6502"))
-    r = subprocess.run(rp6502.Emu.command("--headless", "--phi2", "0", rom),
-                       capture_output=True, text=True, timeout=60, cwd=folder)
-    for name, got, want in (("stdout", r.stdout, ""),
-                            ("stderr", r.stderr, "child\n"),
-                            ("exit code", r.returncode, 0)):
-        assert got == want, f"{name} {got!r}, expected {want!r}"
+    fds_child("fds_child.rp6502")
+    assert rp6502.Emu.run(rom) == (b"", b"child\n", 0)

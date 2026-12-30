@@ -63,7 +63,7 @@ rp6502_add_script_test(NAME symbols_fail COMMAND symbols_fail.py ${_symbols})
 rp6502_add_script_test(NAME options COMMAND options.py
     --miss 5 --memse 1234 ${ADVENTURE_ROM})
 
-foreach(_test routines state_after_call call_in_another_machine profile profile_of_a_swap
+foreach(_test routines canvas_size state_after_call call_in_another_machine profile profile_of_a_swap
     profile_of_the_next_program memories)
     rp6502_add_script_test(NAME ${_test} COMMAND routines.asm)
 endforeach()
@@ -242,6 +242,17 @@ rp6502_add_test(input LIBS emu_core_test
     INCLUDES ${RP6502_VENDOR})
 
 rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM})
+
+# An executable of its own because the emulator serves the Debug Adapter Protocol
+# only from a window. Its machine is a fork.
+if(TARGET cppdap AND NOT WIN32)
+    rp6502_test_library(cppdap)
+    rp6502_test_rom(routines host/emu/routines.asm)
+    rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom
+        SOURCES test_dap.cpp ${RP6502_SRC}/core/dap/dap.cpp
+        INCLUDES ${RP6502_VENDOR}
+        DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm")
+endif()
 
 rp6502_test_rom(overlays host/emu/overlays.asm)
 rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom

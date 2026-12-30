@@ -14,12 +14,9 @@ import rp6502
 
 
 def test_headless_eof():
-    r = subprocess.run(rp6502.Emu.command("--headless"), input="bb",
-                       capture_output=True, text=True, timeout=60)
-    assert r.stdout == "bb\neof\n", f"stdout was {r.stdout!r}"
-    r = subprocess.run(rp6502.Emu.command("--headless"), input="",
-                       capture_output=True, text=True, timeout=60)
-    assert r.stdout == "eof\n", f"empty: stdout was {r.stdout!r}"
+    for typed, want in (b"bb", b"bb\neof\n"), (b"", b"eof\n"):
+        ran = rp6502.Emu.run("--phi2", "8000", input=typed)
+        assert ran.stdout == want, f"{typed} gave {ran.stdout}"
 
 
 def test_headless_frames():
@@ -41,11 +38,10 @@ def test_headless_frames():
         assert code == 124, f"exit code was {code}"
         assert out == "bb\n", f"stdout was {out!r}"
         assert "still running after 30 frames" in err, f"stderr was {err!r}"
-    ended = [subprocess.run(rp6502.Emu.command("--headless", *frames), input="",
-                            capture_output=True, text=True, timeout=60)
-             for frames in ((), ("--frames", "600"))]
-    assert ended[0].returncode == ended[1].returncode != 124, ended
-    assert ended[1].stdout == "eof\n", f"stdout was {ended[1].stdout!r}"
+    free = rp6502.Emu.run("--phi2", "8000")
+    ended = rp6502.Emu.run("--phi2", "8000", "--frames", "600")
+    assert free.code == ended.code != 124, (free, ended)
+    assert ended.stdout == b"eof\n", f"stdout was {ended.stdout}"
 
 
 TESTS = {"headless_eof": test_headless_eof,

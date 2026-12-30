@@ -399,19 +399,33 @@ static bool script_more(char **p)
     return *s != 0;
 }
 
-/* The first of the stop characters outside parentheses, or the end. */
+/* The length of the character in single quotes at s, or 0 when there is none. */
+static size_t script_character(const char *s)
+{
+    int64_t value;
+    const char *end = expr_character(s, s + strlen(s), &value);
+    return end ? (size_t)(end - s) : 0;
+}
+
+/* The first of the stop characters outside parentheses and single quotes, or
+ * the end. */
 static char *script_outside(char *s, const char *stop)
 {
     int depth = 0;
-    for (; *s && (depth || !strchr(stop, *s)); s++)
+    while (*s && (depth || !strchr(stop, *s)))
+    {
+        size_t quoted = script_character(s);
         if (*s == '(')
             depth++;
         else if (*s == ')' && depth)
             depth--;
+        s += quoted ? quoted : 1;
+    }
     return s;
 }
 
-/* A space inside parentheses is part of the word, so (base + 4) is one. */
+/* A space inside parentheses or single quotes is part of the word, so (base + 4)
+ * is one, and so is ' '. */
 static char *script_word(char **p)
 {
     char *s = *p;
@@ -557,6 +571,20 @@ typedef struct
 static script_seen_t script_seen[SCRIPT_NESTED + 1];
 static int script_depth;
 
+/* The size of the canvas, as canvas.width. */
+static bool script_canvas(const char *name, size_t len, int64_t *value)
+{
+    int w, h;
+    vga_canvas_size(&w, &h);
+    if (len == 12 && !memcmp(name, "canvas.width", len))
+        *value = w;
+    else if (len == 13 && !memcmp(name, "canvas.height", len))
+        *value = h;
+    else
+        return false;
+    return true;
+}
+
 /* The registers, as cpu.a. */
 static bool script_register(const char *name, size_t len, int64_t *value)
 {
@@ -585,7 +613,7 @@ static bool script_register(const char *name, size_t len, int64_t *value)
 static expr_status_t script_lookup(expr_form_t form, const char *text, size_t len,
                                    int64_t *value)
 {
-    if (form == EXPR_NAME && script_register(text, len, value))
+    if (form == EXPR_NAME && (script_register(text, len, value) || script_canvas(text, len, value)))
         return EXPR_OK;
     program_value_t found;
     if (!program_look_up((program_form_t)form, text, len, &found, script_why, sizeof script_why))
@@ -727,7 +755,10 @@ static bool script_expr_error(expr_status_t st, const char *text, int len)
     bool outer = text[0] == '(';
     for (int i = 0; i < len; i++)
     {
-        if (text[i] == '(')
+        size_t quoted = script_character(text + i);
+        if (quoted)
+            i += (int)quoted - 1;
+        else if (text[i] == '(')
             depth++;
         else if (text[i] == ')' && depth)
         {
@@ -736,8 +767,9 @@ static bool script_expr_error(expr_status_t st, const char *text, int len)
                 outer = false;
         }
     }
-    if (depth)
+    if (depth && st != EXPR_CHARACTER)
         return script_error("missing ) in '%.*s'", len, text);
+    outer = outer && !depth;
     const char *shown = outer ? text + 1 : text;
     int n = outer ? len - 2 : len;
     switch (st)
@@ -756,6 +788,8 @@ static bool script_expr_error(expr_status_t st, const char *text, int len)
         return script_error("%.*s overflows 64 bits", n, shown);
     case EXPR_SHIFT:
         return script_error("%.*s shifts by a negative count", n, shown);
+    case EXPR_CHARACTER:
+        return script_error("%.*s: single quotes hold one ASCII character", n, shown);
     case EXPR_FLOAT:
         break;
     case EXPR_DIVIDE:
@@ -2319,14 +2353,15 @@ void script_usage(FILE *out)
             "                            cycles, the overlay, the function, the line\n"
             "  reply [on|off]            answer every command on stdout, for a\n"
             "                            driver on the other end of a pipe\n"
-            "\nEvery number is a Python 3 expression of whole numbers, such as 255, $FF\n"
-            "or XRAM_PSG+5. Spaces separate arguments, so one with spaces must be in\n"
+            "\nEvery number is a Python 3 expression of whole numbers, such as 255, $FF,\n"
+            "'h' or XRAM_PSG+5. Spaces separate arguments, so one with spaces must be in\n"
             "parentheses, but not after wait and expect. Names come from the ELF file\n"
             "beside the ROM, and player.x is a part of a struct.\n"
             "A number in memory is uint8(), int8(), uint16(), int16(), uint32() or\n"
             "int32() of its address, in RAM. xram.uint16() is in XRAM, and\n"
             "castle.uint8() in RAM while the overlay castle is loaded.\n"
             "cpu.a, cpu.x, cpu.y, cpu.s, cpu.p and cpu.pc are the registers.\n"
+            "canvas.width and canvas.height are the size of the canvas in pixels.\n"
             "address(), define(), sizeof() and countof() read one value of a name,\n"
             "or of a path such as src/game.c/events. Use // to divide. A command\n"
             "that waits fails when its [frames] run out, 600 by default.\n");

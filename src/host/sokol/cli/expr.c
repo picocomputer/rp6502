@@ -80,6 +80,7 @@ typedef struct
     uint64_t whole;
     bool big; /* the whole number is past UINT64_MAX */
     bool is_float;
+    bool no_character; /* a single quote that begins no character */
     bool skip; /* read the expression without working anything out */
     bool place; /* a number in memory is wanted for its place */
     expr_type_t type; /* for a number in memory, with its space in text */
@@ -187,6 +188,34 @@ static const char *expr_number(const char *s, const char *end, uint64_t *whole,
     return s;
 }
 
+const char *expr_character(const char *s, const char *end, int64_t *value)
+{
+    static const char names[] = "\\'\"abfnrtv", codes[] = "\\'\"\a\b\f\n\r\t\v";
+    if (end - s < 3 || *s != '\'' || s[1] == '\'' || (unsigned char)s[1] >= 0x80)
+        return NULL;
+    char c = *++s;
+    *value = c;
+    s++;
+    if (c == '\\')
+    {
+        const char *name = strchr(names, *s);
+        int base = *s == 'x' ? 16 : 8;
+        int most = 3, digits = 0;
+        if (base == 16)
+            most = 2, s++;
+        if (name && *name)
+            *value = codes[name - names], s++;
+        else
+        {
+            for (*value = 0; digits < most && s < end && expr_digit(*s, base) >= 0; digits++)
+                *value = *value * base + expr_digit(*s++, base);
+            if (!digits || (base == 16 && digits < 2))
+                return NULL;
+        }
+    }
+    return s < end && *s == '\'' ? s + 1 : NULL;
+}
+
 /* address(), define(), sizeof() and countof() take the text up to the ),
  * without the spaces around it, so a path's / and . are not operators.
  * With a name from e->text to *s, a ( after one of the four makes e->text
@@ -257,6 +286,17 @@ static void expr_next(expr_t *e)
         s = expr_number(s, e->end, &e->whole, &e->big, &e->is_float);
         if (!s)
             return;
+        e->tok = EXPR_T_NUM;
+    }
+    else if (*s == '\'')
+    {
+        int64_t value;
+        s = expr_character(s, e->end, &value);
+        e->no_character = !s;
+        if (!s)
+            return;
+        e->whole = (uint64_t)value;
+        e->big = e->is_float = false;
         e->tok = EXPR_T_NUM;
     }
     else if (expr_digit(*s, 36) >= 10 || *s == '_')
@@ -658,6 +698,8 @@ expr_status_t expr_eval(const char *text, size_t len, const expr_host_t *host,
             else
                 e.end = e.text; /* the second pass ends here */
         }
+        if (st == EXPR_BAD && e.no_character)
+            st = EXPR_CHARACTER;
         if (st == EXPR_OK)
             st = e.refused;
         if (st != EXPR_OK)
@@ -682,6 +724,8 @@ expr_status_t expr_place(const char *text, size_t len, const expr_host_t *host)
         expr_status_t st = expr_atom(&e, &unused);
         if (st == EXPR_OK && e.tok != EXPR_T_END)
             st = EXPR_BAD;
+        if (st == EXPR_BAD && e.no_character)
+            st = EXPR_CHARACTER;
         if (st == EXPR_OK)
             st = e.refused;
         if (st != EXPR_OK)

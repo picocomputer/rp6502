@@ -15,7 +15,7 @@ UTEST_MAIN();
 
 static const char *const expr_names[] = {
     "ok", "bad", "unknown", "ambiguous", "zero",
-    "overflow", "shift", "float", "divide", "refused",
+    "overflow", "shift", "float", "divide", "refused", "character",
 };
 
 /* The same names as NAMES and REFUSED in expr_cases.py. */

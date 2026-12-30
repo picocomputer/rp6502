@@ -29,6 +29,7 @@ typedef enum
     EXPR_FLOAT,
     EXPR_DIVIDE,
     EXPR_REFUSED,
+    EXPR_CHARACTER,
 } expr_status_t;
 
 /* A name, or the text between the parentheses of address(), define(),
@@ -71,6 +72,11 @@ typedef struct
     expr_status_t (*read)(const char *space, size_t len, expr_type_t type, int64_t addr,
                           int64_t *value);
 } expr_host_t;
+
+/* Reads a character in single quotes, such as 'h' or '\n', which is its number:
+ * an ASCII character or one of Python's escapes but \u, \U and \N. Returns the
+ * end, or NULL if there is no such character at s. */
+const char *expr_character(const char *s, const char *end, int64_t *value);
 
 /* The last comparison that was worked out: x, the operator and y. */
 typedef struct

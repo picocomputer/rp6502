@@ -6,8 +6,7 @@
  * The run/stop/step and breakpoint engine in dbg.c, shared by the DAP adapter
  * (dap.cpp) and the on-screen chips debugger (dbgui.cc). Entry points are called
  * with the machine held: on the thread that runs it, or by the window and the
- * DAP reader under the host's machine lock. dbg_request_pause stores an atomic
- * flag and may be called from any thread. The audio render reads none of it:
+ * DAP reader under the host's machine lock. The audio render reads none of it:
  * aud_step tells it whether the machine is held.
  */
 
@@ -39,7 +38,7 @@ typedef enum
 void dbg_set_active(bool on);
 bool dbg_is_active(void);
 
-void dbg_request_pause(void);
+void dbg_request_pause(void); /* does nothing while stopped */
 void dbg_request_break(void); /* like a pause, but reported as a breakpoint hit */
 void dbg_continue(void);
 void dbg_step(dbg_step_t kind);
@@ -70,6 +69,9 @@ void dbg_set_break_filter(bool (*cb)(uint16_t pc));
 extern int dbg_watch_armed;
 void dbg_note_data_stop(uint16_t data_addr);
 uint16_t dbg_data_stop_addr(void);
+/* Runs at that boundary; returning false keeps the machine running, as with
+ * dbg_set_break_filter. */
+void dbg_set_data_filter(bool (*cb)(uint16_t pc));
 void dbg_set_watch_cb(void (*cb)(uint16_t addr, uint8_t val, bool is_write));
 void dbg_watch_access(uint16_t addr, uint8_t val, bool is_write);
 

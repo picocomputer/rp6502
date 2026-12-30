@@ -29,12 +29,10 @@ result: .res 2
 errno:  .res 1
 
 import os
-from folder import inside
 from rp6asm import Program
 
 def test_execrel(rom):
-    folder = os.path.dirname(rom)
-    y = Program(os.path.join(os.path.dirname(rp6502.__file__), "../tests/lib"))
+    y = Program()
     y.asm("""
         .include "test.inc"
         start:  argv
@@ -44,8 +42,8 @@ def test_execrel(rom):
                 say     "y"
                 stp
         """)
-    y.write(os.path.join(folder, "y.rp6502"))
-    with inside(folder), rp6502.Emu(rom) as emu:
+    y.write("y.rp6502")
+    with rp6502.Emu(rom) as emu:
         emu("""
             wait "y"
             # y.rp6502 is not loaded there, so what the long name gave is
