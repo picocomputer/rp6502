@@ -3200,10 +3200,14 @@ def test_d(emu):
         # catches: a failed command with no place, or with two
         for name, want in ("c", "12: error: eval uint8(nope): "), ("d", "16: error: eval nope: "):
             self.assertEqual(self.run_test(source, name)[2].splitlines()[0], f"p.asm:{want}unknown name 'nope'")
-        for words, want in (("--save-file", "x.sav"), "--save-file {}"), (("--save-file=x.sav",), "--save-file={}"), (
-                ("--screenshot", "x.sav"), "--screenshot {}"):
+        for words, want in (("--save-file", "x.sav"), "--save-file "), (("--save-file=x.sav",), "--save-file="), (
+                ("--screenshot", "x.sav"), "--screenshot "):
             out = self.run_test("import sys\ndef test_a(rom): print(*sys.argv[1:])\n", "a", *words)[1]
-            self.assertEqual(out, want.format(os.path.join(os.path.realpath(self.dir.name), "x.sav")) + "\n")
+            self.assertEqual(out[:len(want)], want)
+            path = out[len(want):-1]
+            self.assertTrue(os.path.isabs(path), out)
+            # Windows has two names for the folder.
+            self.assertEqual(os.path.realpath(path), os.path.join(os.path.realpath(self.dir.name), "x.sav"))
 
 
 if __name__ == "__main__":
