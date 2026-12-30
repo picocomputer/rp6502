@@ -4,10 +4,12 @@
  *   mos-rp6502-clang -O0 -g -fdebug-compilation-dir=. dwtest.c -o dwtest
  *   rp6502.py create -a file -r file -o dwtest.rp6502 dwtest
  *
+ * The compiler needs MOSTemporaryPushCFI, which llvm-mos did not have in 2026.
+ *
  * test_dwarf5 uses line numbers from this file, so moving any line here, a
  * comment line included, means rebuilding dwtest.elf and updating those
  * line numbers and any asserted address that changes in the rebuild. In the
- * fixture and in this file, line 108 is main's opening brace.
+ * fixture and in this file, line 110 is main's opening brace.
  *
  * Inspect the fixture with:
  *   llvm-dwarfdump --all dwtest.elf

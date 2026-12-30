@@ -6856,13 +6856,16 @@ class ElfWriter:
             self.add_labels(segment)
             if not segment.xram:
                 self.add_lines(segment)
+        frames = StackWalk(self).add_frames()
         self.dwarf.add_to(self.elf)
         rows = []
         for segment, home in self.homes.items():
             overlay = self.overlay(segment)
-            unit = self.units[overlay].at if overlay in self.units and overlay else 0xFFFFFFFF
+            places = [0xFFFFFFFF] * 2
+            if overlay in self.units and overlay:
+                places = self.units[overlay].at, frames.get(overlay, 0xFFFFFFFF)
             names = (overlay.name, overlay.holder.name if overlay.holder else None) if overlay else (None, None)
-            rows.append((home, int(segment.xram), names, (unit, 0xFFFFFFFF)))
+            rows.append((home, int(segment.xram), names, places))
         self.elf.add_memory(rows, self.strings)
         self.elf.add_symbols(self.symbols, self.strings)
 
@@ -7011,6 +7014,187 @@ class ElfWriter:
                     self.type(unit, value, value._size)
                 elif isinstance(value, int) and -(1 << 63) <= value < 1 << 63:
                     unit.add("constant", name=before + name, const_value=int(value))
+
+
+class StackWalk:
+    """Follows the routines of a Program to find what is on the stack at each
+    instruction. A State is a kind and how many bytes were pushed: "call" for
+    a routine that a jsr reaches, "interrupt" for one that ends in rti, and
+    "start" for what nothing called. UNKNOWN is where that is not certain:
+    two ways lead there with different stacks, or the stack was moved."""
+
+    UNKNOWN = "unknown", 0
+    PUSHES = {"pha": 1, "phx": 1, "phy": 1, "php": 1, "pla": -1, "plx": -1, "ply": -1, "plp": -1}
+    ENDS = {"rts", "rti", "stp", "jmp", "bra"}
+
+    def __init__(self, writer):
+        self.writer = writer
+        self.program = writer.program
+        self.items = {}  # each Instruction, by its Segment and address
+        for segment in writer.segments:
+            if not segment.xram:
+                for stream in segment.layout:
+                    self.items.update(((segment, i.addr), i) for i in stream.items if isinstance(i, Instruction))
+        self.goes = {}  # for each place, those that it leads to, and what a jsr calls
+        for place, item in self.items.items():
+            self.goes[place] = self.leads(place, item)
+        self.after = {way for ways, _ in self.goes.values() for way in ways}  # what something leads to
+        self.named = {(segment, i.addr) for segment in writer.segments for stream in segment.layout
+                      for i in stream.items if isinstance(i, Label)}  # fmt: skip
+        self.states = {}
+        self.walk()
+
+    def targets(self, value):
+        """The places that an operand names. The address of a region names
+        one in each overlay that is loaded there."""
+        addr = int(value.value)
+        found = []
+        for label in self.program._addresses(value):
+            if isinstance(label, Place):
+                segments = [s for s in self.writer.segments if label in s.around()]
+            else:
+                segments = [label.stream.segment]
+            found += [(segment, addr) for segment in segments if (segment, addr) in self.items]
+        return found
+
+    def leads(self, place, item):
+        ways = []
+        after = place[0], item.addr + item.size
+        if item.op not in self.ENDS and after in self.items:
+            ways.append(after)
+        if isinstance(item, (Branch, Jump)):
+            ways += self.targets(item.target)
+        elif item.op == "jmp" and item.form == "n":
+            ways += self.targets(item.operand)
+        return ways, self.targets(item.operand) if item.op == "jsr" else []
+
+    def walk(self):
+        """Finds the State of each place."""
+        entries = [place for place in self.items if place in self.named or place not in self.after]
+        start = self.program._names.get("start")
+        first = (start.stream.segment, int(start.value)) if isinstance(start, Label) else None
+        called = dict.fromkeys(place for _, called in self.goes.values() for place in called)
+        self.moves = {place for place in self.suspects() if place in called and self.moves_stack(place)}
+        if first in self.items:
+            self.follow(first, ("start", 0))
+        for place in called:
+            if place != first:
+                self.follow(place, ("call", 0))
+        # Only an interrupt ends in rti. What ends in rts may have been
+        # reached by a jump, with more on the stack, so that says nothing.
+        for place in entries:
+            if place not in self.states and self.ends(place) == {"rti"}:
+                self.follow(place, ("interrupt", 0))
+
+    def suspects(self):
+        """The places that lead to a txs or a pull."""
+        back = collections.defaultdict(list)
+        for place, (ways, _) in self.goes.items():
+            for way in ways:
+                back[way].append(place)
+        todo = [place for place, item in self.items.items() if item.op == "txs" or self.PUSHES.get(item.op, 0) < 0]
+        found = set()
+        while todo:
+            place = todo.pop()
+            if place not in found:
+                found.add(place)
+                todo += back[place]
+        return found
+
+    def moves_stack(self, place):
+        """Whether a routine can return to the instruction after its jsr with
+        another S: it takes its return address off the stack and puts it back
+        with more or less below it, or it changes S with tsx and txs. One that
+        takes the address off and goes elsewhere does not return there."""
+        seen, todo = set(), [(place, 0, 0, None)]
+        while todo:
+            at = todo.pop()
+            if at in seen or abs(at[1]) > 16:
+                continue
+            seen.add(at)
+            here, pushed, lowest, s = at  # s: whether S was read, or then set
+            op = self.items[here].op
+            if op == "tsx":
+                s = s or "read"
+            elif op == "txs":
+                if s == "read":
+                    return True
+                if not lowest:
+                    continue  # back to an S of before, as after an error
+                s, pushed, lowest = "set", 0, 0
+            pushed += self.PUSHES.get(op, 0)
+            lowest = min(lowest, pushed)
+            # An rts takes two bytes: only those that were put back lead to
+            # the caller, and older ones to who called that.
+            back = op == "rts" and pushed >= lowest + 2 or op == "jmp" and not self.goes[here][0]
+            if back and (lowest < 0 and pushed or s == "set"):
+                return True
+            todo += [(way, pushed, lowest, s) for way in self.goes[here][0]]
+        return False
+
+    def ends(self, place):
+        """How the code from a place returns with nothing pushed."""
+        found, seen, todo = set(), set(), [(place, 0)]
+        while todo:
+            at, pushed = todo.pop()
+            if at in seen or pushed < 0:
+                continue
+            seen.add(at)
+            op = self.items[at].op
+            if op in ("rts", "rti") and not pushed:
+                found.add(op)
+            todo += [(way, pushed + self.PUSHES.get(op, 0)) for way in self.goes[at][0]]
+        return found
+
+    def follow(self, place, state):
+        """Gives a State to a place and all that it leads to."""
+        todo = [(place, state)]
+        while todo:
+            at, state = todo.pop()
+            known = self.states.get(at)
+            if known == state or known == self.UNKNOWN:
+                continue
+            if known:
+                state = self.UNKNOWN
+            self.states[at] = state
+            kind, pushed = state
+            item = self.items[at]
+            ways, called = self.goes[at]
+            if kind == "call" or kind == "interrupt":
+                pushed += self.PUSHES.get(item.op, 0)
+                known = pushed >= 0 and item.op != "txs" and self.moves.isdisjoint(called)
+                state = (kind, pushed) if known else self.UNKNOWN
+            todo += [(way, state) for way in ways]
+
+    def rules(self, state):
+        kind, pushed = state
+        if kind == "start":
+            return Dwarf.OUTERMOST
+        if kind == "unknown":
+            return Dwarf.UNKNOWN
+        return Dwarf.stack_rules(pushed, kind == "interrupt")
+
+    def add_frames(self):
+        """Writes the frames, those of each Overlay with a CIE of its own.
+        Returns where each CIE is, by the Overlay."""
+        dwarf = self.writer.dwarf
+        runs = []  # the Overlay, the start, the end and the rows of code that lies together
+        last = None
+        for (segment, addr), item in self.items.items():
+            state = self.states.get((segment, addr), self.UNKNOWN)
+            if not runs or last[0] is not segment or addr != runs[-1][2]:
+                runs.append([self.writer.overlay(segment), addr, addr, []])
+                last = None
+            if not last or last[1] != state:
+                runs[-1][3].append((addr, self.rules(state)))
+            last = segment, state
+            runs[-1][2] = addr + item.size
+        common = {}
+        for overlay, start, end, rows in runs:
+            if overlay not in common:
+                common[overlay] = dwarf.common_frame()
+            dwarf.frame(common[overlay], start, end, rows)
+        return common
 
 
 # ---- The command

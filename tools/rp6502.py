@@ -1441,6 +1441,49 @@ class Dwarf:
         body = struct.pack("<HBBI", 5, 4, 0, len(head)) + head + program
         return struct.pack("<I", len(body)) + body
 
+    @staticmethod
+    def stack_rules(pushed, interrupt=False):
+        """The rules of a place where a routine has pushed so many bytes, as
+        the implementation guide of llvm-mos has them: how to find the CFA, the
+        caller's PC and S, and in an interrupt handler P."""
+        def spot(offset):  # an address in the stack, whatever S is
+            return b"\x74" + Dwarf.sleb(offset) + b"\x08\xff\x1a\x0a\x00\x01\x21"
+
+        def rule(op, register, expression):
+            return bytes([op, *register]) + Dwarf.uleb(len(expression)) + expression
+
+        low = pushed + 1 + interrupt
+        # Two bytes, and 1 more after a jsr, which pushes the address before
+        # the one that rts goes to.
+        pc = spot(low) + b"\x94\1" + spot(low + 1) + b"\x94\1\x08\x08\x24\x21" + b"\x23\1" * (not interrupt)
+        rules = rule(0x0F, b"", spot(low + 2)) + rule(0x16, b"\5", pc) + rule(0x16, b"\4", spot(low + 1))
+        return rules + rule(0x10, b"\3", spot(pushed + 1)) * interrupt
+
+    # The caller's PC is not known, and in the second not its S either.
+    OUTERMOST = b"\x07\5\x08\4"
+    UNKNOWN = b"\x07\5\x07\4"
+
+    def _frame(self, id, data):
+        data += bytes(-len(data) % 4)  # DW_CFA_nop
+        at = len(self.frames)
+        self.frames += struct.pack("<II", len(data) + 4, id) + data
+        return at
+
+    def common_frame(self):
+        """Adds a CIE and returns where it is in .debug_frame."""
+        return self._frame(0xFFFFFFFF, b"\4\0\4\0\1\x7f\5" + Dwarf.stack_rules(0))
+
+    def frame(self, common, start, end, rows):
+        """Adds an FDE. rows are pairs of an address and the rules from there
+        on."""
+        out = bytearray(struct.pack("<II", start, end - start))
+        for addr, rules in rows:
+            if addr > start:
+                out += b"\4" + struct.pack("<I", addr - start)  # DW_CFA_advance_loc4
+            start = addr
+            out += rules
+        self._frame(common, bytes(out))
+
     def add_to(self, elf):
         """Adds all units to an Elf."""
         abbrevs = elf.section(".debug_abbrev")

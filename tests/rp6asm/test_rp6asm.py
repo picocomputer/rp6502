@@ -21,7 +21,7 @@ TOOLS = os.path.join(HERE, "..", "..", "tools")
 sys.path.insert(0, TOOLS)
 
 import rp6asm  # noqa: E402
-from rp6502 import Elf, Symbols  # noqa: E402
+from rp6502 import Dwarf, Elf, Symbols  # noqa: E402
 
 EMU = os.environ.get("RP6502_EMU") or os.path.join(HERE, "../../build/sokol/linux/release/rp6502-emu")
 
@@ -2547,6 +2547,94 @@ bats:   rts
             if not expected or expected[-1] != line:
                 expected.append(line)
         self.assertEqual([line for _, file, line in rows if file], expected)
+
+
+class CallFrames(unittest.TestCase):
+    """What a debugger is told of the stack. A line says it as call+1, where
+    a jsr led to the routine and it has pushed one byte since."""
+
+    def check(self, text):
+        program = build("* = $0200\n" + text)
+        walk = rp6asm.StackWalk(rp6asm.ElfWriter(program))
+        expected, found = [], []
+        for (_, addr), item in walk.items.items():
+            note = program._sources["t.asm"].split("\n")[item.where.line - 1].partition(";")[2].strip()
+            if note:
+                kind, pushed = walk.states.get((_, addr), walk.UNKNOWN)
+                expected.append((item.where.line, note))
+                found.append((item.where.line, f"{kind}+{pushed}" if pushed else kind))
+        self.assertTrue(expected)
+        self.assertEqual(found, expected)
+
+    def test_pushes_and_branches(self):
+        self.check("""start: ldx #$FF
+        txs             ; start
+        jsr one         ; start
+        rts
+one:    pha             ; call
+        phx             ; call+1
+        beq :+          ; call+2
+        plx             ; call+2
+        pla             ; call+1
+        rts             ; call
+:       ply             ; call+2
+        pla             ; call+1
+        jmp two         ; call
+two:    php             ; call
+        jsr one         ; call+1
+        plp             ; call+1
+        rts             ; call
+""")
+
+    # catches: a stack that is made up where the program does not tell.
+    def test_what_is_not_certain(self):
+        self.check("""start: jsr one
+        jsr two
+        jsr three
+        jsr four
+        jmp (table)
+table:  .word other
+other:  nop             ; unknown
+        rts
+one:    beq :+          ; call
+        pha             ; call
+:       nop             ; unknown
+        rts
+two:    pla             ; call
+        nop             ; unknown
+        pla
+        rts
+three:  jsr save        ; call
+        nop             ; unknown
+        rts
+save:   ply             ; call
+        plx
+        pha
+        phx
+        phy
+        rts
+four:   jsr two         ; call
+        nop             ; call
+        rts
+""")
+
+    def test_an_interrupt_ends_in_rti(self):
+        self.check("""start: rts
+irq:    pha             ; interrupt
+        jsr ack         ; interrupt+1
+        pla             ; interrupt+1
+        rti             ; interrupt
+ack:    rts             ; call
+""")
+
+    # catches: a rule that is not what llvm-mos writes for the same stack.
+    def test_the_rules_are_those_of_llvm_mos(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "host", "emu", "dwtest.elf")
+        frames = Elf.read(path).section(".debug_frame").data
+        for pushed in 0, 1, 2, 3, 4:
+            self.assertIn(Dwarf.stack_rules(pushed), frames)
+        for pushed in 0, 1, 4:
+            self.assertIn(Dwarf.stack_rules(pushed, True), frames)
 
 
 class Start(unittest.TestCase):

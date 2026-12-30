@@ -175,7 +175,7 @@ UTEST(dwarf5, line_mapping)
     int line = 0;
     ASSERT_TRUE(dwarf_line_addr_to_src(dl, 0x0259, &file, &line));
     ASSERT_TRUE(strstr(file, "dwtest.c") != NULL);
-    ASSERT_EQ(line, 108); /* dwtest.c line 108 is main's opening brace */
+    ASSERT_EQ(line, 110); /* dwtest.c line 110 is main's opening brace */
 
     const char *fn = dwarf_line_addr_to_func(dl, 0x0900);
     ASSERT_TRUE(fn != NULL && strcmp(fn, "area") == 0);
@@ -185,7 +185,7 @@ UTEST(dwarf5, line_mapping)
     ASSERT_EQ((int)addr, 0x0259);
 
     int bl = 0;
-    ASSERT_TRUE(dwarf_line_src_to_addr(dl, "dwtest.c", 57, &addr, &bl));
+    ASSERT_TRUE(dwarf_line_src_to_addr(dl, "dwtest.c", 59, &addr, &bl));
     ASSERT_TRUE(addr >= 0x085a && addr < 0x098e); /* area spans these addresses */
     dwarf_line_free(dl);
 }

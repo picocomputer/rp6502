@@ -23,10 +23,7 @@ enum
     OP_BRK = 0x00,
     OP_JSR = 0x20,
     OP_RTI = 0x40,
-    OP_PHA = 0x48,
     OP_RTS = 0x60,
-    OP_PLA = 0x68,
-    OP_PHX = 0xDA,
     OP_STA_ZP = 0x85,
 };
 
@@ -37,10 +34,6 @@ static int depth;
 static dwarf_regs_t last; /* the registers at the instruction before this one */
 static uint8_t last_op, last_operand;
 static bool rs0_split;    /* one byte of RS0 has changed and the other has not */
-/* The code uses A for something else until the PLA. clang 24 writes no rule for
- * such a PHA, so what .debug_frame says is wrong there. A PHA before a PHX is an
- * interrupt handler's save, which does have a rule. */
-static bool a_pushed;
 
 static int checked, interrupted, sized_known, wrong;
 static uint16_t wrong_pc;
@@ -60,7 +53,7 @@ static dwarf_regs_t live(uint16_t pc)
     };
 }
 
-static void note_instruction(uint16_t pc)
+static void note_call(void)
 {
     uint8_t op = last_op;
     if (op == OP_JSR || op == OP_BRK)
@@ -74,21 +67,15 @@ static void note_instruction(uint16_t pc)
         depth--;
     else if (op == OP_STA_ZP && last_operand < 2)
         rs0_split = last_operand == 0;
-    else if (op == OP_PHA && sram[pc] != OP_PHX)
-        a_pushed = true;
-    else if (op == OP_PLA)
-        a_pushed = false;
 }
 
 static bool at_instruction(uint16_t pc)
 {
     if (last.pc)
-        note_instruction(pc);
+        note_call();
     last = live(pc);
     last_op = pc == 0xFFF7 ? OP_RTS : sram[pc]; /* the RIA supplies the one at $FFF7 */
     last_operand = sram[(uint16_t)(pc + 1)];
-    if (a_pushed)
-        return false;
     dwarf_regs_t regs = last;
     bool no_rs0 = false; /* the way to RS0 goes through an RS15 that is not known */
     for (int i = depth; dwarf_frame_has(df, regs.at); )
