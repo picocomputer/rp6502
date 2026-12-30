@@ -354,7 +354,7 @@ class Token:
 
 TOKEN = re.compile(
     r"""\s*(?:
-      (?P<text>[rRbBfFuU]{0,2}"(?:\\.|[^"\\\n])*"|[rRbBfFuU]{1,2}'(?:\\.|[^'\\\n])*')
+      (?P<text>[rRbBfFuU]{0,2}"{3}(?:\\[\s\S]|(?!"{3})[^\\])*"{3}|[rRbBfFuU]{0,2}"(?!"")(?:\\.|[^"\\\n])*"|[rRbBfFuU]{1,2}'(?:\\.|[^'\\\n])*')
     | (?P<char>'(?:\\.[^'\n]*|[^'\\\n]+)')
     | (?P<hex>\$\w*)
     | (?P<number>0[xXbBoO]\w+|\d[\d_]*(?:\.\d+)?(?:[eE][-+]?\d+)?)
@@ -487,9 +487,7 @@ def unreadable(text, pos):
     pos = SPACE.match(text, pos).end()
     char = text[pos]
     if char == '"':
-        if text[:pos].endswith('""'):
-            return AsmError('a """text""" goes only in Python; here a text ends on its line', pos - 2)
-        return AsmError(UNCLOSED, pos)
+        return AsmError(UNCLOSED + '""' * text.startswith('"""', pos), pos)
     if text.startswith("'\\'", pos):
         return AsmError(r"a backslash is '\\'", pos)
     if char == "'":
@@ -2321,8 +2319,9 @@ def block(word):
 INNER = {".elif", ".else", ".end"}
 
 # A lone ' is a slip or in a comment, so only one character goes between two.
-QUOTED = r""""(?:\\.|[^"\\\n])*"|\b[rRbBfFuU]{1,2}'(?:\\.|[^'\\\n])*'|'(?:\\.[^'\n]*|[^'\\\n])'"""
-COMMENT = re.compile(f";|{QUOTED}", re.ASCII)
+LONG = r'''"""(?:\\[\s\S]|(?!""")[^\\])*"""'''
+QUOTED = LONG + r"""|"(?!"")(?:\\.|[^"\\\n])*"|\b[rRbBfFuU]{1,2}'(?:\\.|[^'\\\n])*'|'(?:\\.[^'\n]*|[^'\\\n])'"""
+COMMENT = re.compile(f';|{QUOTED}|"""', re.ASCII)
 STRINGS = re.compile(QUOTED, re.ASCII)
 BRACKETS = re.compile(rf"{QUOTED}|[()\[\]{{}},]", re.ASCII)
 LABEL = re.compile(r"\s*(@?[A-Za-z_]\w*|):(?!=)", re.ASCII)
@@ -2396,15 +2395,28 @@ def kind_of(value):
 
 
 def strip_comment(line):
-    if ";" in line:
+    """A line without its comment. One in which a long text begins and does not
+    end stays as it is."""
+    if line.lstrip()[:1] == "#":
+        return ""
+    if ";" in line or '"""' in line:
         for m in COMMENT.finditer(line):
             if m[0] == ";":
                 return line[: m.start()].rstrip()
+            if m[0] == '"""':
+                return line
     return line.rstrip()
 
 
+def in_long_text(text):
+    """Whether a long text begins in the text and does not end."""
+    return '"""' in text and any(m[0] == '"""' for m in COMMENT.finditer(text))
+
+
 def is_open(text):
-    """Whether a bracket in the text is still open."""
+    """Whether a bracket or a long text in the text is still open."""
+    if in_long_text(text):
+        return True
     if "(" not in text and "[" not in text and "{" not in text:
         return False
     text = STRINGS.sub("", text)
@@ -2586,7 +2598,7 @@ class Parser:
         if char == "=" and name:
             return f"write {name} = value, without the colon"
         text = invisible(char) or f"a line cannot start with {char}"
-        if char in "/#":
+        if char == "/":
             text += "; a comment starts with ;"
         elif char == "*":
             text += "; * = $0200 sets the address, and a comment starts with ;"
@@ -2595,14 +2607,18 @@ class Parser:
         return text
 
     def whole(self, code, col):
-        """The text from a column on, with the next lines while a bracket is
-        open. One that never closes takes no other line."""
+        """The text from a column on, with the next lines while a bracket or a
+        long text is open. One that never closes takes no other line."""
         text = code[col:]
         following = self.next
         while is_open(text):
             if following == len(self.lines):
                 return code[col:]
-            text += "\n" + strip_comment(self.lines[following])
+            line = self.lines[following]
+            if in_long_text(text):
+                text = strip_comment(text + "\n" + line)
+            else:
+                text += "\n" + strip_comment(line)
             following += 1
         self.next = following
         return text

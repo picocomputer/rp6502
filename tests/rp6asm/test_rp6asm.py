@@ -479,7 +479,8 @@ class Errors(unittest.TestCase):
             (" .byte 1 <> 2", "1:10: write != for <>"),
             (" lda #<(1000 / 10)", "1:7: 100.0 is not a whole number; divide with //"),
             (r" cmp #'\'", r"1:7: a backslash is '\\'"),
-            ('t = """', '1:5: a """text""" goes only in Python'),
+            ('t = """', '1:5: this text has no closing """'),
+            (' .byte 5 # five', "1:10: # goes only before an instruction's whole operand; a comment starts with ;"),
             (" .byte open(1)", "1:8: open() cannot be used in an expression"),
             ("v: = 5", "1:4: write v = value, without the colon"),
             ("my-label: dex\n jmp my-label", "1:1: my-label cannot be a name"),
@@ -1720,6 +1721,23 @@ dest = $30
         self.assertEqual(code('def f():\n    asm(" nop")\n        f()\n        rts'), b"\xEA\x60")
         self.assertEqual(code("def f():\n  # a comment\n\n  return [1,\n 2]\n        .byte f()"), b"\1\2")
         self.assertEqual(code("class C:\n    k = e - s\nif C.k: asm(' .byte C.k')\ns: nop\ne:"), b"\1\xEA")
+
+    def test_a_text_of_several_lines(self):
+        for text, want in (
+            ('t = """a;b\n  "c" # d"""\n .byte t', b'a;b\n  "c" # d'),
+            (' .byte len("""\n#\n;"""), 7 ; seven', b"\4\7"),
+            (' .byte """a""", "", """"b" \\"""", r"""\\n"""', b'a"b" "\\n'),
+            ('def f(t): return t.split()\n .byte f("""\n  ab (\n  c {}\n  """), 1', b"ab(c{}\1"),
+            ('.macro m t\n .byte t\n.end\n m """a\nb"""\n nop', b"a\nb\xEA"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(code(text), want)
+        self.assertIn("3:2: ldq", errors(' .byte """a\nb"""\n ldq')[0])
+
+    def test_a_comment_of_python(self):
+        text = "# one ; two\n  # three\n.macro m\n # four\n nop\n.end\n m\n .byte [1, ; five\n # six ]\n 2]\n# seven"
+        self.assertEqual(code(text), b"\xEA\1\2")
+        self.assertEqual(code("def f():\n return 1\n# between\n .byte f()\n#lda #5"), b"\1")
 
     def test_every_assignment(self):
         # catches: v ^= 1 and v <<= 1 read as a macro and its argument

@@ -23,8 +23,6 @@ import os
 
 SUMS = "SHA256SUMS"
 SENTINEL = "rp6502.cmake"
-# In tools/, but not in the SDK yet.
-UNSHIPPED = ("rp6asm.py", "rp6asm.inc")
 
 
 def as_git_stores(data):
@@ -65,7 +63,7 @@ def main():
     names = [
         name
         for name in os.listdir(tools)
-        if name not in (SUMS, os.path.basename(__file__), *UNSHIPPED)
+        if name not in (SUMS, os.path.basename(__file__))
         and not name.startswith("rp6502-")  # an emulator that a project downloaded
         and os.path.isfile(os.path.join(tools, name))
     ]
