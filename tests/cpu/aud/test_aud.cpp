@@ -287,7 +287,7 @@ UTEST(aud, pcm_keeps_the_rules)
     ASSERT_EQ(word("sync"), 0);
     ASSERT_EQ(word("left_synced"), 0);
     ASSERT_EQ(word("write_4096"), 4096);
-    ASSERT_EQ(word("set"), 0);
+    ASSERT_EQ(word("emptied"), 0);
     ASSERT_EQ(word("left_set"), 0);
     ASSERT_EQ(word("closed"), 0);
     ASSERT_LT(word("reopen"), 0x8000);
