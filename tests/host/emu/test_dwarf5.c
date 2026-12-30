@@ -48,7 +48,7 @@ UTEST(dwarf5, globals_addrx)
     const dwarf_var_t *gi8 = find(g, n, "g_i8");
     ASSERT_TRUE(gi8 != NULL);
     ASSERT_TRUE(gi8->addr_ok);
-    ASSERT_EQ((int)gi8->addr, 0x08f5);
+    ASSERT_EQ((int)gi8->addr, 0x0ca4);
     ASSERT_EQ(dwarf_type_size(gi8->type), 1u);
     ASSERT_EQ(dwarf_type_encoding(gi8->type), DW_ATE_signed_char);
 
@@ -65,7 +65,7 @@ UTEST(dwarf5, globals_addrx)
     const dwarf_var_t *grect = find(g, n, "g_rect");
     ASSERT_TRUE(grect != NULL);
     ASSERT_TRUE(grect->addr_ok);
-    ASSERT_EQ((int)grect->addr, 0x0903);
+    ASSERT_EQ((int)grect->addr, 0x0cb2);
     dwarf_info_free(di);
 }
 
@@ -145,12 +145,13 @@ UTEST(dwarf5, frame_base_and_locals)
 {
     dwarf_info_t *di = dwarf_info_load(TEST_FIXTURE);
     ASSERT_TRUE(di != NULL);
-    uint16_t fb = 0;
-    ASSERT_TRUE(dwarf_info_frame_base(di, 0x0660, fake_mem, &fb)); /* 0x0660 is in area */
+    ASSERT_EQ(dwarf_info_frame_reg(di, 0x0900), 0); /* 0x0900 is in area */
+    ASSERT_EQ(dwarf_info_frame_reg(di, 0x0550), 15); /* and 0x0550 in sized */
+    uint16_t fb = dwarf_info_rs(di, 0, fake_mem);
     ASSERT_EQ((int)fb, 0x9000);
 
     dwarf_var_t v[64];
-    int n = dwarf_info_locals(di, 0x0660, fb, true, v, 64);
+    int n = dwarf_info_locals(di, 0x0900, fb, true, v, 64);
     const dwarf_var_t *s = find(v, n, "s");
     ASSERT_TRUE(s != NULL && s->addr_ok);
     ASSERT_EQ((int)s->addr, 0x9000); /* s is at DW_OP_fbreg +0 */
@@ -158,7 +159,7 @@ UTEST(dwarf5, frame_base_and_locals)
     ASSERT_TRUE(a != NULL && a->addr_ok);
     ASSERT_EQ((int)a->addr, 0x900a); /* a is at DW_OP_fbreg +10 */
 
-    n = dwarf_info_locals(di, 0x0660, fb, false, v, 64);
+    n = dwarf_info_locals(di, 0x0900, fb, false, v, 64);
     const dwarf_var_t *su = find(v, n, "s");
     ASSERT_TRUE(su != NULL);
     ASSERT_FALSE(su->addr_ok);
@@ -172,20 +173,20 @@ UTEST(dwarf5, line_mapping)
 
     const char *file = NULL;
     int line = 0;
-    ASSERT_TRUE(dwarf_line_addr_to_src(dl, 0x02ae, &file, &line));
+    ASSERT_TRUE(dwarf_line_addr_to_src(dl, 0x0259, &file, &line));
     ASSERT_TRUE(strstr(file, "dwtest.c") != NULL);
-    ASSERT_EQ(line, 81); /* dwtest.c line 81 is main's opening brace */
+    ASSERT_EQ(line, 108); /* dwtest.c line 108 is main's opening brace */
 
-    const char *fn = dwarf_line_addr_to_func(dl, 0x0660);
+    const char *fn = dwarf_line_addr_to_func(dl, 0x0900);
     ASSERT_TRUE(fn != NULL && strcmp(fn, "area") == 0);
 
     uint16_t addr = 0;
     ASSERT_TRUE(dwarf_line_func_addr(dl, "main", &addr));
-    ASSERT_EQ((int)addr, 0x02ae);
+    ASSERT_EQ((int)addr, 0x0259);
 
     int bl = 0;
-    ASSERT_TRUE(dwarf_line_src_to_addr(dl, "dwtest.c", 55, &addr, &bl));
-    ASSERT_TRUE(addr >= 0x0635 && addr < 0x076d); /* area spans these addresses */
+    ASSERT_TRUE(dwarf_line_src_to_addr(dl, "dwtest.c", 57, &addr, &bl));
+    ASSERT_TRUE(addr >= 0x085a && addr < 0x098e); /* area spans these addresses */
     dwarf_line_free(dl);
 }
 

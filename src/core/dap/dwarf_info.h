@@ -5,14 +5,13 @@
  *
  * A reader for the .debug_info of an llvm-mos ELF: which C variables are
  * visible at an address, where they live, and what their types are. It
- * understands only 32-bit DWARF5, which is what the llvm-mos debug fork emits,
+ * understands only 32-bit DWARF5, which is what llvm-mos emits,
  * and the addresses it reports are 6502 addresses.
  *
  * Two location forms appear in practice. A global or a static is DW_OP_addr with
  * an absolute address, or DW_OP_addrx with an index into .debug_addr. A local is
  * DW_OP_fbreg with an offset from the frame base, which llvm-mos gives as
- * DW_OP_regx RS0, the soft stack pointer held in the register pair rc0 and rc1;
- * reading its zero-page bytes is what the readmem callback below is for.
+ * DW_OP_regx RS0, the soft stack pointer, or RS15.
  */
 
 #ifndef _CORE_DAP_DWARF_INFO_H_
@@ -43,15 +42,18 @@ typedef struct
 int dwarf_info_globals(const dwarf_info_t *di, dwarf_var_t *out, int max);
 
 /* The locals and parameters whose function and whose lexical block both cover
- * pc. Pass base_ok false when the frame base could not be reconstructed, as it
- * cannot be for a caller frame: the locals held at an offset from it are then
+ * pc. Pass base_ok false when the frame base is not known: the locals held at an offset from it are then
  * reported unresolvable, while the statics among them still resolve. */
 int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
                       bool base_ok, dwarf_var_t *out, int max);
 
-/* The live frame base of the function at pc, which is only the top frame's. */
-bool dwarf_info_frame_base(const dwarf_info_t *di, uint16_t pc,
-                           uint8_t (*readmem)(uint16_t addr), uint16_t *out);
+/* The n of the register RSn that is the frame base of the function at pc: 0, or
+ * 15 with a variable-sized array. -1 when no function of the ELF is there. */
+int dwarf_info_frame_reg(const dwarf_info_t *di, uint16_t pc);
+
+/* What RSn holds now. It is the zero-page pair rc[2n] and rc[2n+1], at the
+ * linker's __rc(2n) symbol, or at 2n without that symbol. */
+uint16_t dwarf_info_rs(const dwarf_info_t *di, int n, uint8_t (*readmem)(uint16_t addr));
 
 typedef enum
 {

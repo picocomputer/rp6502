@@ -244,11 +244,12 @@ rp6502_add_test(dwarf5
         ${RP6502_SRC}/core/dap/dwarf_cursor.c ${RP6502_SRC}/core/dap/dwarf_elf.c
     INCLUDES ${RP6502_SRC} ROM host/emu/dwtest.elf)
 
-rp6502_add_test(dwarf_frame
+rp6502_add_test(dwarf_frame LIBS emu_core_test
     SOURCES test_dwarf_frame.c
-        ${RP6502_SRC}/core/dap/dwarf_frame.c ${RP6502_SRC}/core/dap/dwarf_cursor.c
-        ${RP6502_SRC}/core/dap/dwarf_elf.c
-    INCLUDES ${RP6502_SRC} ROM host/emu/dwtest.elf)
+        ${RP6502_SRC}/core/dap/dwarf_frame.c ${RP6502_SRC}/core/dap/dwarf_info.c
+        ${RP6502_SRC}/core/dap/dwarf_cursor.c ${RP6502_SRC}/core/dap/dwarf_elf.c
+    INCLUDES ${RP6502_VENDOR} ROM host/emu/dwtest.rp6502
+    DEFS TEST_ELF="${CMAKE_CURRENT_LIST_DIR}/dwtest.elf")
 
 rp6502_add_test(cc65dbg
     SOURCES test_cc65dbg.c ${RP6502_SRC}/core/dap/cc65dbg.c

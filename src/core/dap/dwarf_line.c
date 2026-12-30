@@ -367,7 +367,7 @@ static void parse_unit(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit_end,
         files[i] = "";
 
     uint16_t version = dwarf_u16(c);
-    if (version != 5) /* version 5 is what the llvm-mos debug fork emits */
+    if (version != 5) /* version 5 is what llvm-mos emits */
         return;
 
     (void)dwarf_u8(c); /* address_size */

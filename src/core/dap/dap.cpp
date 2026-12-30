@@ -143,7 +143,7 @@ void outbox_send(const T &ev)
 }
 dwarf_line_t *g_dwarf = nullptr;
 dwarf_info_t *g_dinfo = nullptr;
-dwarf_frame_t *g_dframe = nullptr; /* .debug_frame CFI, for principled unwinding */
+dwarf_frame_t *g_dframe = nullptr; /* .debug_frame: the call stack */
 cc65dbg_t *g_cc65 = nullptr;
 /* Optional per-breakpoint semantics (condition/hit-count/logpoint). Sparse: an
  * address with none of these never appears in g_bp_meta and always stops. */
@@ -551,8 +551,8 @@ int var_ref(uint16_t addr, const dtype_t *t)
 }
 
 /* A call-stack frame, rebuilt each StackTrace: src_pc is the address whose source
- * line/function names the frame (frame 0 = the stopped PC; a caller = its
- * call-site PC−1), ip is the machine instruction pointer to show. Frame id = the
+ * line/function names the frame (frame 0 = the stopped PC; a caller = the JSR it
+ * called from), ip is the machine instruction pointer to show. Frame id = the
  * index into g_frames; ScopesRequest.frameId selects it. */
 struct Frame
 {
@@ -571,7 +571,7 @@ constexpr int64_t LOCALS_REF_SPAN = 256;
 
 /* Name-resolution context for one frame. have_base false => compute the base live
  * from pc (valid only for the innermost frame); true => use the base
- * compute_frame_bases() reconstructed for a caller frame. */
+ * unwind_stack() found. */
 struct FrameCtx
 {
     uint16_t pc = 0;
@@ -603,7 +603,7 @@ FrameCtx frame_ctx(int64_t frameId)
  * merely an in-range address) is what makes the scan below safe: register/data
  * bytes practically never form a JSR pointing at a real entry, so no frame is
  * fabricated. Caller holds the machine lock (the source map reads). */
-bool stack_return_target(uint16_t pushed, uint16_t *target_out)
+bool stack_return_target(uint16_t pushed)
 {
     uint16_t jsr = (uint16_t)(pushed - 2);
     if (sram[jsr] != 0x20)
@@ -611,103 +611,92 @@ bool stack_return_target(uint16_t pushed, uint16_t *target_out)
     uint16_t target = (uint16_t)(sram[(uint16_t)(jsr + 1)] | (sram[(uint16_t)(jsr + 2)] << 8));
     const char *fn = src_addr_to_func(target);
     uint16_t entry;
-    if (!fn || !src_func_addr(fn, &entry) || entry != target)
-        return false;
-    if (target_out)
-        *target_out = target;
-    return true;
+    return fn && src_func_addr(fn, &entry) && entry == target;
 }
 
-/* Walk the 6502 hardware stack (page 1) collecting JSR return frames, appending
- * to g_frames after frame 0. At each level scan forward for the next return slot:
- * llvm-mos saves callee registers on the hardware stack around calls (phx of the
- * imaginary registers), so return addresses are not adjacent; cc65 keeps its
- * frame on the soft stack, so its slots are. The scan skips those saved bytes but
- * truncates once no return slot appears within the window (under-report, never
- * fabricate). Caller holds the machine lock. */
-constexpr int UNWIND_SCAN_MAX = 16; /* bytes of register saves to step over */
+/* Moves regs from a frame that no debug information describes to its caller, by
+ * scanning the hardware stack for the next return address. Bytes that a function
+ * saved there can lie before it, so the scan steps over a few. False when none
+ * is found: too few frames, never an invented one. Caller holds the machine
+ * lock. */
+constexpr int UNWIND_SCAN_MAX = 16;
+bool scan_for_caller(dwarf_regs_t *regs)
+{
+    int s = (regs->s & 0xff) + 1;
+    for (int skip = 0; skip <= UNWIND_SCAN_MAX && s + skip < 0xff; skip++)
+    {
+        uint16_t slot = (uint16_t)(0x100 + s + skip);
+        uint16_t pushed = (uint16_t)(sram[slot] | (sram[slot + 1] << 8));
+        if (!stack_return_target(pushed))
+            continue;
+        *regs = {};
+        regs->at = pushed;
+        regs->pc = (uint16_t)(pushed + 1);
+        regs->s = (uint16_t)(slot + 1);
+        return true;
+    }
+    return false;
+}
+
+/* cc65 describes no frames, so a caller's base is chained outward: the callee's
+ * argument region plus the caller's frame size. Where one of these is not known,
+ * that frame and every outer one keep base_ok false, and their locals show as
+ * unavailable. Caller holds the machine lock. */
+void cc65_frame_bases()
+{
+    g_frames[0].base_ok =
+        cc65dbg_frame_base(g_cc65, g_frames[0].src_pc, dap_readmem, &g_frames[0].base);
+    for (size_t k = 1; k < g_frames.size(); k++)
+    {
+        uint16_t argsz;
+        if (!g_frames[k - 1].base_ok ||
+            !cc65dbg_arg_size(g_cc65, g_frames[k - 1].src_pc, &argsz))
+            break;
+        int32_t fs = cc65dbg_frame_size(g_cc65, g_frames[k].src_pc);
+        g_frames[k].base = (uint16_t)((int32_t)g_frames[k - 1].base + argsz + fs);
+        g_frames[k].base_ok = true;
+    }
+}
+
+/* Fills g_frames, outward from the stopped instruction. A frame that llvm-mos
+ * described is left exactly; only cc65 code and assembly without call frame
+ * information is scanned. Caller holds the machine lock. */
 void unwind_stack()
 {
-    uint8_t sp = w65c02_s(cpu());
-    for (int depth = 0; depth < 64; depth++)
-    {
-        bool found = false;
-        for (int skip = 0; skip <= UNWIND_SCAN_MAX; skip++)
-        {
-            uint8_t lo_s = (uint8_t)(sp + 1 + skip), hi_s = (uint8_t)(sp + 2 + skip);
-            uint16_t pushed = (uint16_t)(sram[0x100 + lo_s] | (sram[0x100 + hi_s] << 8));
-            if (!stack_return_target(pushed, nullptr))
-                continue;
-            g_frames.push_back({pushed, (uint16_t)(pushed + 1), 0, false});
-            sp = (uint8_t)(sp + 2 + skip);
-            found = true;
-            break;
-        }
-        if (!found)
-            break;
-    }
-}
-
-/* Fill each frame's soft/C stack frame base for the heuristic (non-CFI) unwind.
- * llvm-mos resolves only the top frame's base directly — caller chaining comes
- * from CFI, so callers here stay base_ok=false. cc65 has no CFI, so a caller's
- * base is chained outward from stack-adjustment deltas (callee argument region +
- * caller frame size). Fail-closed: an unresolved delta leaves that frame and every
- * outer frame base_ok=false so frame-relative locals show as unavailable rather
- * than fabricated. Caller holds the machine lock. */
-void compute_frame_bases()
-{
-    if (g_frames.empty())
-        return;
+    dwarf_regs_t regs = {};
+    regs.pc = regs.at = dbg_stop_pc();
+    regs.s = (uint16_t)(0x100 | w65c02_s(cpu()));
     if (g_dinfo)
-        g_frames[0].base_ok =
-            dwarf_info_frame_base(g_dinfo, g_frames[0].src_pc, dap_readmem, &g_frames[0].base);
-    else if (g_cc65)
     {
-        g_frames[0].base_ok =
-            cc65dbg_frame_base(g_cc65, g_frames[0].src_pc, dap_readmem, &g_frames[0].base);
-        for (size_t k = 1; k < g_frames.size(); k++)
+        regs.rs0 = dwarf_info_rs(g_dinfo, 0, dap_readmem);
+        regs.rs15 = dwarf_info_rs(g_dinfo, 15, dap_readmem);
+        regs.rs0_ok = regs.rs15_ok = true;
+    }
+    g_frames.clear();
+    while (g_frames.size() < 64)
+    {
+        Frame f = {regs.at, regs.pc, 0, false};
+        int rs = dwarf_info_frame_reg(g_dinfo, regs.at);
+        if (rs == 0)
         {
-            uint16_t argsz;
-            if (g_frames[k - 1].base_ok &&
-                cc65dbg_arg_size(g_cc65, g_frames[k - 1].src_pc, &argsz))
-            {
-                int32_t fs = cc65dbg_frame_size(g_cc65, g_frames[k].src_pc);
-                g_frames[k].base = (uint16_t)((int32_t)g_frames[k - 1].base + argsz + fs);
-                g_frames[k].base_ok = true;
-            }
-            else
-                g_frames[k].base_ok = false;
+            f.base = regs.rs0;
+            f.base_ok = regs.rs0_ok;
         }
-    }
-}
-
-/* The CFI unwind is exact where unwind_stack() and compute_frame_bases() are
- * heuristic, because evaluating the llvm-mos .debug_frame CIE/FDE rules yields
- * each caller's PC and soft-stack pointer directly. A caller PC that lands
- * outside any known function ends the unwind, so no frame is fabricated for
- * it. Caller holds the machine lock. */
-void unwind_stack_cfi(uint16_t pc0)
-{
-    uint16_t pc = pc0;
-    uint16_t s16 = (uint16_t)(0x0100 | w65c02_s(cpu()));
-    uint16_t rs0 = 0;
-    bool base_ok = g_dinfo && dwarf_info_frame_base(g_dinfo, pc, dap_readmem, &rs0);
-    if (!base_ok)
-        rs0 = (uint16_t)(dap_readmem(0) | (dap_readmem(1) << 8)); /* rp6502 soft SP at rc0=$00 */
-    g_frames.push_back({pc, pc, rs0, base_ok});
-    for (int depth = 1; depth < 64; depth++)
-    {
-        dwarf_unwind_t u = dwarf_frame_step(g_dframe, pc, s16, rs0, dap_readmem);
-        if (!u.ok)
+        else if (rs == 15)
+        {
+            f.base = regs.rs15;
+            f.base_ok = regs.rs15_ok;
+        }
+        g_frames.push_back(f);
+        if (dwarf_frame_has(g_dframe, regs.at)
+                ? !dwarf_frame_step(g_dframe, &regs, dap_readmem)
+                : !scan_for_caller(&regs))
             break;
-        pc = u.pc; /* the return-slot value: a call-site address (return - 1) */
-        s16 = u.s16;
-        rs0 = u.rs0;
-        if (!src_addr_to_func(pc))
+        if (!src_addr_to_func(regs.at))
             break;
-        g_frames.push_back({pc, (uint16_t)(pc + 1), rs0, true});
     }
+    if (g_cc65)
+        cc65_frame_bases();
 }
 
 uint64_t mem_le(uint16_t addr, int n)
@@ -996,6 +985,16 @@ void store_scalar(uint16_t addr, int sz, int64_t value)
         sram[(uint16_t)(addr + i)] = (uint8_t)((uint64_t)value >> (8 * i));
 }
 
+/* The frame base of the innermost frame of an llvm-mos program. */
+bool live_frame_base(uint16_t pc, uint16_t *base)
+{
+    int rs = dwarf_info_frame_reg(g_dinfo, pc);
+    if (rs < 0)
+        return false;
+    *base = dwarf_info_rs(g_dinfo, rs, dap_readmem);
+    return true;
+}
+
 bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
 {
     if (g_dinfo)
@@ -1003,7 +1002,7 @@ bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
         dwarf_var_t buf[512];
         uint16_t fb = fc.base;
         bool fb_ok = fc.have_base ? fc.base_ok
-                                  : dwarf_info_frame_base(g_dinfo, fc.pc, dap_readmem, &fb);
+                                  : live_frame_base(fc.pc, &fb);
         int n = dwarf_info_locals(g_dinfo, fc.pc, fb, fb_ok, buf, 512);
         for (int i = 0; i < n; i++)
             if (name == buf[i].name)
@@ -1645,7 +1644,7 @@ extern "C" void dap_start(void)
                 {
                     g_dwarf = dwarf_line_load(elf_path.c_str());   /* NULL -> source mapping off */
                     g_dinfo = dwarf_info_load(elf_path.c_str());   /* NULL -> variables off */
-                    g_dframe = dwarf_frame_load(elf_path.c_str()); /* NULL -> heuristic unwind */
+                    g_dframe = dwarf_frame_load(elf_path.c_str()); /* NULL -> the stack is scanned */
                 }
                 if (!g_dwarf && !dbg_path.empty())
                     g_cc65 = cc65dbg_load(dbg_path.c_str());
@@ -1766,19 +1765,8 @@ extern "C" void dap_start(void)
             g_varnodes.clear();
             g_varnodes_gen = g_stop_gen;
         }
-        g_frames.clear();
+        unwind_stack();
         {
-            uint16_t pc0 = dbg_stop_pc();
-            if (g_dframe && dwarf_frame_has(g_dframe, pc0))
-                unwind_stack_cfi(pc0); /* exact CFI unwind (llvm-mos DWARF5) */
-            else
-            {
-                /* cc65, no .debug_frame, or a pc no FDE covers: heuristic scan. */
-                g_frames.push_back({pc0, pc0, 0, false});
-                unwind_stack();
-                compute_frame_bases();
-            }
-
             /* Return the requested window; g_frames holds all frames so Scopes
              * can select any frameId. */
             int64_t start = req.startFrame.value(0);

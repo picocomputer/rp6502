@@ -108,15 +108,12 @@ enum
 {
     DW_OP_addr = 0x03,
     DW_OP_plus_uconst = 0x23,
-    DW_OP_reg0 = 0x50,
-    DW_OP_reg31 = 0x6f,
     DW_OP_regx = 0x90,
     DW_OP_fbreg = 0x91,
     DW_OP_addrx = 0xa1,
 };
 /* The DWARF register numbers llvm-mos gives its 16-bit pointer registers, from
- * MOSRegisterInfo.td. RS0, the first of them, is the soft stack pointer that
- * serves as the frame base. */
+ * MOSRegisterInfo.td. RS0, the first of them, is the soft stack pointer. */
 enum
 {
     DW_MOS_RS0 = 0x30000,
@@ -1116,7 +1113,7 @@ dwarf_info_t *dwarf_info_load(const char *elf_path)
         if (unit_end > info_end) unit_end = info_end;
 
         uint16_t version = dwarf_u16(&c);
-        if (version != 5) /* version 5 is what the llvm-mos debug fork emits */
+        if (version != 5) /* version 5 is what llvm-mos emits */
         {
             c.p = unit_end;
             continue;
@@ -1206,37 +1203,6 @@ int dwarf_info_globals(const dwarf_info_t *di, dwarf_var_t *out, int max)
     return n;
 }
 
-/* llvm-mos writes DW_AT_frame_base as DW_OP_regx RSn; the short forms
- * DW_OP_reg0 through DW_OP_reg31 are also accepted and all read as RS0. RSn is
- * the zero-page pair rc[2n] and rc[2n+1], whose address comes from the linker's
- * __rc(2n) symbol, or from 2n itself when the symbol is absent. */
-static bool frame_base_value(const dwarf_info_t *di, const func_t *fn,
-                             uint8_t (*readmem)(uint16_t), uint16_t *out)
-{
-    if (!fn->fb || fn->fb_len < 1)
-        return false;
-    uint8_t op = fn->fb[0];
-    int rs = -1; /* the n of RSn */
-    if (op == DW_OP_regx)
-    {
-        uint64_t reg = uleb_raw(fn->fb + 1, fn->fb + fn->fb_len, NULL);
-        if (reg >= DW_MOS_RS0 && reg < DW_MOS_RS0 + DW_MOS_IMAG_MAX)
-            rs = (int)(reg - DW_MOS_RS0);
-    }
-    else if (op >= DW_OP_reg0 && op <= DW_OP_reg31)
-    {
-        rs = 0;
-    }
-    if (rs < 0)
-        return false;
-    int rc = rs * 2;
-    uint32_t zp = (rc < 256 && di->rc_known[rc]) ? di->rc_addr[rc] : (uint32_t)rc;
-    if (zp > 0xFE)
-        return false;
-    *out = (uint16_t)(readmem((uint16_t)zp) | (readmem((uint16_t)(zp + 1)) << 8));
-    return true;
-}
-
 static const func_t *find_func(const dwarf_info_t *di, uint16_t pc)
 {
     for (int i = 0; i < di->nfuncs; i++)
@@ -1245,15 +1211,22 @@ static const func_t *find_func(const dwarf_info_t *di, uint16_t pc)
     return NULL;
 }
 
-bool dwarf_info_frame_base(const dwarf_info_t *di, uint16_t pc,
-                           uint8_t (*readmem)(uint16_t addr), uint16_t *out)
+int dwarf_info_frame_reg(const dwarf_info_t *di, uint16_t pc)
 {
-    if (!di || !readmem)
-        return false;
-    const func_t *fn = find_func(di, pc);
-    if (!fn)
-        return false;
-    return frame_base_value(di, fn, readmem, out);
+    const func_t *fn = di ? find_func(di, pc) : NULL;
+    if (!fn || !fn->fb || fn->fb_len < 2 || fn->fb[0] != DW_OP_regx)
+        return -1;
+    uint64_t reg = uleb_raw(fn->fb + 1, fn->fb + fn->fb_len, NULL);
+    if (reg < DW_MOS_RS0 || reg >= DW_MOS_RS0 + DW_MOS_IMAG_MAX)
+        return -1;
+    return (int)(reg - DW_MOS_RS0);
+}
+
+uint16_t dwarf_info_rs(const dwarf_info_t *di, int n, uint8_t (*readmem)(uint16_t addr))
+{
+    int rc = n * 2;
+    uint16_t zp = (di && di->rc_known[rc]) ? (uint16_t)di->rc_addr[rc] : (uint16_t)rc;
+    return (uint16_t)(readmem(zp) | (readmem((uint16_t)(zp + 1)) << 8));
 }
 
 int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,

@@ -11,70 +11,56 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The DWARF register number of the soft stack pointer, from Imag16RegsOffset in
- * the llvm-mos MOSRegisterInfo.td. */
-#define DW_MOS_RS0 0x30000u
+/* The DWARF register numbers of llvm-mos that a rule here can name. */
+enum
+{
+    REG_P = 3,
+    REG_S = 4,
+    REG_PC = 5,
+    REG_RC30 = 0x2001e,
+    REG_RC31 = 0x2001f,
+    REG_RS0 = 0x30000,
+    REG_RS15 = 0x3000f,
+};
 
-/* CFA_advance_loc, CFA_offset and CFA_restore are opcodes in the top two bits
- * of the byte, with their operand in the low six. The rest are whole bytes,
- * with those two bits clear. */
+/* CFA_advance_loc and CFA_restore are opcodes in the top two bits of the byte,
+ * with their operand in the low six. The rest are whole bytes, with those two
+ * bits clear. */
 enum
 {
     CFA_advance_loc = 0x40,
-    CFA_offset = 0x80,
     CFA_restore = 0xc0,
     CFA_nop = 0x00,
-    CFA_set_loc = 0x01,
     CFA_advance_loc1 = 0x02,
     CFA_advance_loc2 = 0x03,
     CFA_advance_loc4 = 0x04,
-    CFA_offset_extended = 0x05,
     CFA_restore_extended = 0x06,
     CFA_undefined = 0x07,
     CFA_same_value = 0x08,
-    CFA_register = 0x09,
     CFA_remember_state = 0x0a,
     CFA_restore_state = 0x0b,
-    CFA_def_cfa = 0x0c,
-    CFA_def_cfa_register = 0x0d,
-    CFA_def_cfa_offset = 0x0e,
     CFA_def_cfa_expression = 0x0f,
     CFA_expression = 0x10,
-    CFA_offset_extended_sf = 0x11,
-    CFA_def_cfa_sf = 0x12,
-    CFA_def_cfa_offset_sf = 0x13,
-    CFA_val_offset = 0x14,
-    CFA_val_offset_sf = 0x15,
     CFA_val_expression = 0x16,
 };
 
 enum
 {
-    OP_deref = 0x06,
     OP_const1u = 0x08,
-    OP_const1s = 0x09,
     OP_const2u = 0x0a,
-    OP_const4u = 0x0c,
-    OP_constu = 0x10,
-    OP_consts = 0x11,
     OP_and = 0x1a,
-    OP_minus = 0x1c,
     OP_or = 0x21,
-    OP_plus = 0x22,
     OP_plus_uconst = 0x23,
-    OP_lit0 = 0x30,
-    OP_lit31 = 0x4f,
-    OP_breg0 = 0x70,
-    OP_breg31 = 0x8f,
+    OP_shl = 0x24,
+    OP_breg4 = 0x74,
     OP_bregx = 0x92,
+    OP_deref_size = 0x94,
 };
 
 typedef struct
 {
     uint32_t off; /* within .debug_frame, which is what an FDE's CIE_pointer holds */
-    int64_t data_align;
     uint32_t code_align;
-    uint32_t ra_column;
     const uint8_t *insns;
     uint32_t insns_len;
 } cie_t;
@@ -95,206 +81,204 @@ struct dwarf_frame
     int ncies;
     fde_t *fdes;
     int nfdes;
-    uint8_t addr_size;
 };
 
 enum
 {
-    RULE_UNDEF = 0,
-    RULE_OFFSET,     /* value = *(CFA + off) */
-    RULE_VAL_OFFSET, /* value = CFA + off */
-    RULE_EXPR,       /* value = *(eval expr) */
-    RULE_VAL_EXPR,   /* value = eval expr */
-    RULE_REG,        /* value = other register */
-    RULE_SAME,       /* value = current register */
+    RULE_NONE = 0, /* the caller's value is not known */
+    RULE_SAME,     /* value = current value */
+    RULE_EXPR,     /* value = the byte at the address expr gives */
+    RULE_VAL_EXPR, /* value = what expr gives */
 };
 typedef struct
 {
     int type;
-    int64_t off; /* in bytes, with the data alignment factor already applied */
     const uint8_t *expr;
     uint32_t elen;
-    int reg;
 } rule_t;
+
+enum
+{
+    SLOT_PC,
+    SLOT_S,
+    SLOT_P,
+    SLOT_RS0,
+    SLOT_RC30,
+    SLOT_RC31,
+    SLOTS,
+};
 typedef struct
 {
-    int cfa_is_expr;
-    uint64_t cfa_reg;
-    int64_t cfa_off; /* in bytes */
-    const uint8_t *cfa_expr;
-    uint32_t cfa_elen;
-    rule_t ra, s, rs0;
-} state_t;
+    rule_t r[SLOTS];
+} row_t;
 
-static rule_t *slot_for(state_t *st, uint64_t reg, uint32_t ra_col)
+/* The slot of a register, or -1 for one this unwinder does not recover. */
+static int slot_for(uint64_t reg)
 {
-    if (reg == ra_col)
-        return &st->ra;
-    if (reg == 4) /* llvm-mos numbers the 6502 S register 4 */
-        return &st->s;
-    if (reg == DW_MOS_RS0)
-        return &st->rs0;
-    return NULL; /* a column this unwinder does not recover: parse and drop it */
+    switch (reg)
+    {
+    case REG_PC: return SLOT_PC;
+    case REG_S: return SLOT_S;
+    case REG_P: return SLOT_P;
+    case REG_RS0: return SLOT_RS0;
+    case REG_RC30: return SLOT_RC30;
+    case REG_RC31: return SLOT_RC31;
+    }
+    return -1;
 }
 
-static void eval_push(uint32_t *st, int *sp, uint32_t v, bool *ok)
+/* False when the expression reads a register whose value is not known, or has
+ * an opcode llvm-mos does not write. */
+static bool eval_expr(const rule_t *r, const dwarf_regs_t *regs,
+                      uint8_t (*rd)(uint16_t), uint16_t *out)
 {
-    if (*sp < 32) st[(*sp)++] = v; else *ok = false;
-}
-
-static uint32_t eval_expr(const uint8_t *e, uint32_t len, uint16_t s16, uint16_t rs0,
-                          uint8_t (*rd)(uint16_t), bool *ok)
-{
-    uint32_t st[32];
+    uint32_t st[8];
     int sp = 0;
-    dwarf_cur c = {e, e + len, true};
-    while (c.p < c.end && c.ok && *ok)
+    dwarf_cur c = {r->expr, r->expr + r->elen, true};
+    while (c.p < c.end && c.ok)
     {
         uint8_t op = dwarf_u8(&c);
-        if (op >= OP_breg0 && op <= OP_breg31)
+        switch (op)
         {
-            int reg = op - OP_breg0;
-            int64_t off = dwarf_sleb(&c);
-            uint32_t rv = (reg == 4) ? s16 : 0;
-            eval_push(st, &sp, (uint32_t)(rv + off), ok);
-        }
-        else if (op >= OP_lit0 && op <= OP_lit31)
+        case OP_const1u:
+        case OP_const2u:
+        case OP_breg4:
+        case OP_bregx:
         {
-            eval_push(st, &sp, op - OP_lit0, ok);
-        }
-        else
-        {
-            switch (op)
+            uint32_t v;
+            if (op == OP_const1u)
+                v = dwarf_u8(&c);
+            else if (op == OP_const2u)
+                v = dwarf_u16(&c);
+            else
             {
-            case OP_const1u: eval_push(st, &sp, dwarf_u8(&c), ok); break;
-            case OP_const1s: eval_push(st, &sp, (uint32_t)(int8_t)dwarf_u8(&c), ok); break;
-            case OP_const2u: eval_push(st, &sp, dwarf_u16(&c), ok); break;
-            case OP_const4u: eval_push(st, &sp, dwarf_u32(&c), ok); break;
-            case OP_constu: eval_push(st, &sp, (uint32_t)dwarf_uleb(&c), ok); break;
-            case OP_consts: eval_push(st, &sp, (uint32_t)dwarf_sleb(&c), ok); break;
-            case OP_and: if (sp >= 2) { uint32_t b = st[--sp], a = st[--sp]; eval_push(st, &sp, a & b, ok); } else *ok = false; break;
-            case OP_or: if (sp >= 2) { uint32_t b = st[--sp], a = st[--sp]; eval_push(st, &sp, a | b, ok); } else *ok = false; break;
-            case OP_plus: if (sp >= 2) { uint32_t b = st[--sp], a = st[--sp]; eval_push(st, &sp, a + b, ok); } else *ok = false; break;
-            case OP_minus: if (sp >= 2) { uint32_t b = st[--sp], a = st[--sp]; eval_push(st, &sp, a - b, ok); } else *ok = false; break;
-            case OP_plus_uconst: if (sp >= 1) { uint32_t k = (uint32_t)dwarf_uleb(&c); st[sp - 1] += k; } else *ok = false; break;
-            case OP_deref:
-                if (sp >= 1) { uint16_t a = (uint16_t)st[sp - 1]; st[sp - 1] = (uint32_t)(rd(a) | (rd((uint16_t)(a + 1)) << 8)); }
-                else *ok = false;
-                break;
-            case OP_bregx:
-            {
-                uint64_t reg = dwarf_uleb(&c);
-                int64_t off = dwarf_sleb(&c);
-                uint32_t rv = (reg == 4) ? s16 : (reg == DW_MOS_RS0 ? rs0 : 0);
-                eval_push(st, &sp, (uint32_t)(rv + off), ok);
-                break;
+                uint64_t reg = (op == OP_breg4) ? REG_S : dwarf_uleb(&c);
+                if (reg == REG_S)
+                    v = regs->s;
+                else if (reg == REG_RS0 && regs->rs0_ok)
+                    v = regs->rs0;
+                else if (reg == REG_RS15 && regs->rs15_ok)
+                    v = regs->rs15;
+                else
+                    return false;
+                v += (uint32_t)dwarf_sleb(&c);
             }
-            default:
-                *ok = false;
-                break;
-            }
+            if (sp == (int)(sizeof st / sizeof *st))
+                return false;
+            st[sp++] = v;
+            break;
+        }
+        case OP_and:
+        case OP_or:
+        case OP_shl:
+        {
+            if (sp < 2)
+                return false;
+            uint32_t b = st[--sp];
+            uint32_t *a = &st[sp - 1];
+            *a = (op == OP_and) ? (*a & b) : (op == OP_or) ? (*a | b) : (b < 32) ? (*a << b) : 0;
+            break;
+        }
+        case OP_plus_uconst:
+            if (sp < 1)
+                return false;
+            st[sp - 1] += (uint32_t)dwarf_uleb(&c);
+            break;
+        case OP_deref_size:
+            if (sp < 1 || dwarf_u8(&c) != 1)
+                return false;
+            st[sp - 1] = rd((uint16_t)st[sp - 1]);
+            break;
+        default:
+            return false;
         }
     }
-    if (!c.ok) *ok = false;
-    return (sp > 0) ? st[sp - 1] : (*ok = false, 0);
+    if (!c.ok || sp < 1)
+        return false;
+    *out = (uint16_t)st[sp - 1];
+    return true;
 }
 
-/* Runs the instructions into st, advancing loc and stopping once a row would
- * begin past target. The restore opcodes copy from init, the row the CIE built,
- * so init is NULL only while the CIE's own instructions are running. */
-static void run_insns(const uint8_t *insns, uint32_t len, state_t *st, const state_t *init,
-                      uint32_t code_align, int64_t data_align, uint32_t ra_col,
-                      uint32_t addr_size, uint32_t *loc, uint32_t target)
+/* Runs the instructions into row, stopping where a row would begin past target.
+ * The restore opcodes copy from init, the row the CIE built, so init is NULL
+ * only while the CIE's own instructions are running. False on an instruction
+ * llvm-mos does not write: its operands have no known size, so nothing after it
+ * can be read. */
+static bool run_insns(const uint8_t *insns, uint32_t len, row_t *row, const row_t *init,
+                      uint32_t code_align, uint32_t loc, uint32_t target)
 {
     dwarf_cur c = {insns, insns + len, true};
-    state_t stack[8];
+    row_t stack[8];
     int depth = 0;
     while (c.p < c.end && c.ok)
     {
         uint8_t op = dwarf_u8(&c);
-        uint8_t hi = op & 0xc0;
-        if (hi == CFA_advance_loc)
-        {
-            uint32_t nl = *loc + (op & 0x3f) * code_align;
-            if (nl > target) break;
-            *loc = nl;
-            continue;
-        }
-        if (hi == CFA_offset)
-        {
-            uint64_t reg = op & 0x3f;
-            int64_t off = (int64_t)dwarf_uleb(&c) * data_align;
-            rule_t *r = slot_for(st, reg, ra_col);
-            if (r) { r->type = RULE_OFFSET; r->off = off; }
-            continue;
-        }
-        if (hi == CFA_restore)
-        {
-            uint64_t reg = op & 0x3f;
-            rule_t *r = slot_for(st, reg, ra_col);
-            if (r && init)
-            {
-                if (reg == ra_col) *r = init->ra;
-                else if (reg == 4) *r = init->s;
-                else if (reg == DW_MOS_RS0) *r = init->rs0;
-            }
-            continue;
-        }
+        uint32_t operand = op & 0x3f;
+        if ((op & 0xc0) == CFA_advance_loc || (op & 0xc0) == CFA_restore)
+            op &= 0xc0;
         switch (op)
         {
         case CFA_nop:
             break;
-        case CFA_set_loc:
+        case CFA_advance_loc:
+        case CFA_advance_loc1:
+        case CFA_advance_loc2:
+        case CFA_advance_loc4:
+            if (op == CFA_advance_loc1)
+                operand = dwarf_u8(&c);
+            else if (op == CFA_advance_loc2)
+                operand = dwarf_u16(&c);
+            else if (op == CFA_advance_loc4)
+                operand = dwarf_u32(&c);
+            loc += operand * code_align;
+            if (loc > target)
+                return c.ok;
+            break;
+        case CFA_restore:
+        case CFA_restore_extended:
         {
-            uint32_t a = (addr_size == 8) ? (uint32_t)dwarf_u64(&c) : dwarf_u32(&c);
-            if (a > target) { c.ok = false; } /* the next row begins past pc */
-            else *loc = a;
+            int i = slot_for(op == CFA_restore ? operand : dwarf_uleb(&c));
+            if (i >= 0 && init)
+                row->r[i] = init->r[i];
             break;
         }
-        case CFA_advance_loc1: { uint32_t nl = *loc + dwarf_u8(&c) * code_align; if (nl > target) { c.ok = false; break; } *loc = nl; break; }
-        case CFA_advance_loc2: { uint32_t nl = *loc + dwarf_u16(&c) * code_align; if (nl > target) { c.ok = false; break; } *loc = nl; break; }
-        case CFA_advance_loc4: { uint32_t nl = *loc + dwarf_u32(&c) * code_align; if (nl > target) { c.ok = false; break; } *loc = nl; break; }
-        case CFA_offset_extended: { uint64_t reg = dwarf_uleb(&c); int64_t off = (int64_t)dwarf_uleb(&c) * data_align; rule_t *r = slot_for(st, reg, ra_col); if (r) { r->type = RULE_OFFSET; r->off = off; } break; }
-        case CFA_offset_extended_sf: { uint64_t reg = dwarf_uleb(&c); int64_t off = dwarf_sleb(&c) * data_align; rule_t *r = slot_for(st, reg, ra_col); if (r) { r->type = RULE_OFFSET; r->off = off; } break; }
-        case CFA_val_offset: { uint64_t reg = dwarf_uleb(&c); int64_t off = (int64_t)dwarf_uleb(&c) * data_align; rule_t *r = slot_for(st, reg, ra_col); if (r) { r->type = RULE_VAL_OFFSET; r->off = off; } break; }
-        case CFA_val_offset_sf: { uint64_t reg = dwarf_uleb(&c); int64_t off = dwarf_sleb(&c) * data_align; rule_t *r = slot_for(st, reg, ra_col); if (r) { r->type = RULE_VAL_OFFSET; r->off = off; } break; }
-        case CFA_restore_extended: { uint64_t reg = dwarf_uleb(&c); rule_t *r = slot_for(st, reg, ra_col); if (r && init) { if (reg == ra_col) *r = init->ra; else if (reg == 4) *r = init->s; else if (reg == DW_MOS_RS0) *r = init->rs0; } break; }
-        case CFA_undefined: { uint64_t reg = dwarf_uleb(&c); rule_t *r = slot_for(st, reg, ra_col); if (r) { r->type = RULE_UNDEF; } break; }
-        case CFA_same_value: { uint64_t reg = dwarf_uleb(&c); rule_t *r = slot_for(st, reg, ra_col); if (r) { r->type = RULE_SAME; } break; }
-        case CFA_register: { uint64_t reg = dwarf_uleb(&c); uint64_t reg2 = dwarf_uleb(&c); rule_t *r = slot_for(st, reg, ra_col); if (r) { r->type = RULE_REG; r->reg = (int)reg2; } break; }
-        case CFA_remember_state: if (depth < 8) stack[depth++] = *st; break;
-        case CFA_restore_state: if (depth > 0) *st = stack[--depth]; break;
-        case CFA_def_cfa: { st->cfa_is_expr = 0; st->cfa_reg = dwarf_uleb(&c); st->cfa_off = (int64_t)dwarf_uleb(&c); break; }
-        case CFA_def_cfa_sf: { st->cfa_is_expr = 0; st->cfa_reg = dwarf_uleb(&c); st->cfa_off = dwarf_sleb(&c) * data_align; break; }
-        case CFA_def_cfa_register: st->cfa_is_expr = 0; st->cfa_reg = dwarf_uleb(&c); break;
-        case CFA_def_cfa_offset: st->cfa_is_expr = 0; st->cfa_off = (int64_t)dwarf_uleb(&c); break;
-        case CFA_def_cfa_offset_sf: st->cfa_is_expr = 0; st->cfa_off = dwarf_sleb(&c) * data_align; break;
-        case CFA_def_cfa_expression:
+        case CFA_undefined:
+        case CFA_same_value:
         {
-            uint64_t n = dwarf_uleb(&c);
-            if (n > (uint64_t)(c.end - c.p)) { c.ok = false; break; }
-            st->cfa_is_expr = 1;
-            st->cfa_expr = c.p;
-            st->cfa_elen = (uint32_t)n;
-            c.p += n;
+            int i = slot_for(dwarf_uleb(&c));
+            if (i >= 0)
+                row->r[i].type = (op == CFA_undefined) ? RULE_NONE : RULE_SAME;
             break;
         }
+        case CFA_remember_state:
+            if (depth == (int)(sizeof stack / sizeof *stack))
+                return false;
+            stack[depth++] = *row;
+            break;
+        case CFA_restore_state:
+            if (depth == 0)
+                return false;
+            *row = stack[--depth];
+            break;
+        case CFA_def_cfa_expression: /* no rule of llvm-mos is relative to the CFA */
         case CFA_expression:
         case CFA_val_expression:
         {
-            uint64_t reg = dwarf_uleb(&c);
+            int i = (op == CFA_def_cfa_expression) ? -1 : slot_for(dwarf_uleb(&c));
             uint64_t n = dwarf_uleb(&c);
-            if (n > (uint64_t)(c.end - c.p)) { c.ok = false; break; }
-            rule_t *r = slot_for(st, reg, ra_col);
-            if (r) { r->type = (op == CFA_expression) ? RULE_EXPR : RULE_VAL_EXPR; r->expr = c.p; r->elen = (uint32_t)n; }
+            if (n > (uint64_t)(c.end - c.p))
+                return false;
+            if (i >= 0)
+                row->r[i] = (rule_t){(op == CFA_expression) ? RULE_EXPR : RULE_VAL_EXPR,
+                                     c.p, (uint32_t)n};
             c.p += n;
             break;
         }
         default:
-            c.ok = false; /* an unknown opcode cannot be skipped: its operands have no known size */
-            break;
+            return false;
         }
     }
+    return c.ok;
 }
 
 static const cie_t *find_cie(const dwarf_frame_t *df, uint32_t off)
@@ -313,81 +297,65 @@ static const fde_t *find_fde(const dwarf_frame_t *df, uint16_t pc)
     return NULL;
 }
 
-static bool apply_rule(const rule_t *r, uint32_t cfa, uint16_t s16, uint16_t rs0,
-                       uint8_t (*rd)(uint16_t), uint16_t cur, uint16_t *out)
+/* The caller's value of one register. */
+static bool apply_rule(const rule_t *r, const dwarf_regs_t *regs,
+                       uint8_t (*rd)(uint16_t), uint16_t *out)
 {
-    bool ok = true;
-    switch (r->type)
-    {
-    case RULE_VAL_OFFSET: *out = (uint16_t)(cfa + r->off); return true;
-    case RULE_OFFSET: { uint16_t a = (uint16_t)(cfa + r->off); *out = (uint16_t)(rd(a) | (rd((uint16_t)(a + 1)) << 8)); return true; }
-    case RULE_VAL_EXPR: *out = (uint16_t)eval_expr(r->expr, r->elen, s16, rs0, rd, &ok); return ok;
-    case RULE_EXPR: { uint16_t a = (uint16_t)eval_expr(r->expr, r->elen, s16, rs0, rd, &ok); if (!ok) return false; *out = (uint16_t)(rd(a) | (rd((uint16_t)(a + 1)) << 8)); return true; }
-    case RULE_REG:
-        if (r->reg == 4) { *out = s16; return true; }
-        if (r->reg == DW_MOS_RS0) { *out = rs0; return true; }
+    if (r->type != RULE_EXPR && r->type != RULE_VAL_EXPR)
         return false;
-    case RULE_SAME: *out = cur; return true;
-    case RULE_UNDEF:
-    default: return false;
-    }
+    if (!eval_expr(r, regs, rd, out))
+        return false;
+    if (r->type == RULE_EXPR)
+        *out = rd(*out);
+    return true;
 }
 
-dwarf_unwind_t dwarf_frame_step(const dwarf_frame_t *df, uint16_t pc,
-                                uint16_t s16, uint16_t rs0,
-                                uint8_t (*readmem)(uint16_t))
+bool dwarf_frame_step(const dwarf_frame_t *df, dwarf_regs_t *regs,
+                      uint8_t (*readmem)(uint16_t))
 {
-    dwarf_unwind_t u;
-    memset(&u, 0, sizeof u);
-    if (!df || !readmem)
-        return u;
-    const fde_t *fde = find_fde(df, pc);
-    if (!fde)
-        return u;
-    const cie_t *cie = find_cie(df, fde->cie_off);
+    const fde_t *fde = df ? find_fde(df, regs->at) : NULL;
+    const cie_t *cie = fde ? find_cie(df, fde->cie_off) : NULL;
     if (!cie)
-        return u;
+        return false;
 
     /* The CIE program builds the initial row, running to its end because no
      * address can pass a target of 0xffffffff, and the FDE program then advances
-     * that row to pc. */
-    state_t init;
+     * that row to the address. */
+    row_t init;
     memset(&init, 0, sizeof init);
-    uint32_t loc = fde->initial_loc;
-    run_insns(cie->insns, cie->insns_len, &init, NULL,
-              cie->code_align, cie->data_align, cie->ra_column, df->addr_size, &loc, 0xffffffffu);
-    state_t st = init;
-    loc = fde->initial_loc;
-    run_insns(fde->insns, fde->insns_len, &st, &init,
-              cie->code_align, cie->data_align, cie->ra_column, df->addr_size, &loc, pc);
+    if (!run_insns(cie->insns, cie->insns_len, &init, NULL,
+                   cie->code_align, fde->initial_loc, 0xffffffffu))
+        return false;
+    row_t row = init;
+    if (!run_insns(fde->insns, fde->insns_len, &row, &init,
+                   cie->code_align, fde->initial_loc, regs->at))
+        return false;
 
-    bool ok = true;
-    uint32_t cfa;
-    if (st.cfa_is_expr)
-        cfa = eval_expr(st.cfa_expr, st.cfa_elen, s16, rs0, readmem, &ok);
-    else if (st.cfa_reg == 4)
-        cfa = s16 + (uint32_t)st.cfa_off;
-    else if (st.cfa_reg == DW_MOS_RS0)
-        cfa = rs0 + (uint32_t)st.cfa_off;
+    dwarf_regs_t up;
+    memset(&up, 0, sizeof up);
+    if (!apply_rule(&row.r[SLOT_PC], regs, readmem, &up.pc) ||
+        !apply_rule(&row.r[SLOT_S], regs, readmem, &up.s))
+        return false;
+    if (row.r[SLOT_RS0].type == RULE_SAME)
+    {
+        up.rs0 = regs->rs0;
+        up.rs0_ok = regs->rs0_ok;
+    }
     else
-        return u;
-    if (!ok)
-        return u;
-
-    uint16_t cpc, cs, crs;
-    if (!apply_rule(&st.ra, cfa, s16, rs0, readmem, pc, &cpc))
-        return u; /* no return address, so this is the outermost frame */
-    if (!apply_rule(&st.s, cfa, s16, rs0, readmem, s16, &cs))
-        cs = s16; /* an unspecified register is unchanged */
-    if (!apply_rule(&st.rs0, cfa, s16, rs0, readmem, rs0, &crs))
-        crs = rs0;
-
-    u.pc = cpc;
-    u.s16 = cs;
-    u.rs0 = crs;
-    u.cfa = (uint16_t)cfa;
-    u.ok = true;
-    return u;
+        up.rs0_ok = apply_rule(&row.r[SLOT_RS0], regs, readmem, &up.rs0);
+    uint16_t lo, hi;
+    if (apply_rule(&row.r[SLOT_RC30], regs, readmem, &lo) &&
+        apply_rule(&row.r[SLOT_RC31], regs, readmem, &hi))
+    {
+        up.rs15 = (uint16_t)(lo | (hi << 8));
+        up.rs15_ok = true;
+    }
+    /* Only an interrupt handler has a rule for P. An interrupt returns to the
+     * instruction it came before, and a JSR to the one after itself. */
+    bool interrupt = row.r[SLOT_P].type != RULE_NONE;
+    up.at = interrupt ? up.pc : (uint16_t)(up.pc - 1);
+    *regs = up;
+    return true;
 }
 
 bool dwarf_frame_has(const dwarf_frame_t *df, uint16_t pc)
@@ -414,7 +382,6 @@ dwarf_frame_t *dwarf_frame_load(const char *elf_path)
     df->frame = malloc(fr_size);
     if (!df->frame) { free(df); elf_close(&im); return NULL; }
     memcpy(df->frame, im.buf + fr_off, fr_size);
-    df->addr_size = 4; /* the MOS default, replaced below by a version 4 or later CIE */
     elf_close(&im);
 
     const uint8_t *base = df->frame;
@@ -432,21 +399,17 @@ dwarf_frame_t *dwarf_frame_load(const char *elf_path)
         uint32_t id = dwarf_u32(&c);
         if (id == 0xffffffffu)
         {
-            /* A CIE_id of 0xffffffff marks this entry a CIE rather than an FDE. */
+            /* A CIE_id of 0xffffffff marks this entry a CIE rather than an FDE.
+             * llvm-mos writes version 4, with no augmentation and with 4-byte
+             * addresses. */
             uint8_t version = dwarf_u8(&c);
-            const char *aug = (const char *)c.p;
-            while (c.p < ent_end && *c.p) c.p++;
-            if (c.p < ent_end) c.p++;
-            if (version >= 4)
-            {
-                df->addr_size = dwarf_u8(&c); /* address_size */
-                (void)dwarf_u8(&c);           /* segment_selector_size */
-            }
+            uint8_t augmentation = dwarf_u8(&c);
+            uint8_t address_size = dwarf_u8(&c);
+            (void)dwarf_u8(&c); /* segment_selector_size */
             uint32_t code_align = (uint32_t)dwarf_uleb(&c);
-            int64_t data_align = dwarf_sleb(&c);
-            uint32_t ra = (version >= 3) ? (uint32_t)dwarf_uleb(&c) : dwarf_u8(&c);
-            /* Only the empty augmentation that llvm-mos emits is understood. */
-            if (aug[0] != 0)
+            (void)dwarf_sleb(&c); /* data_alignment_factor */
+            (void)dwarf_uleb(&c); /* return_address_register */
+            if (version != 4 || augmentation != 0 || address_size != 4)
             {
                 c.p = ent_end;
                 continue;
@@ -456,16 +419,14 @@ dwarf_frame_t *dwarf_frame_load(const char *elf_path)
             df->cies = nc;
             cie_t *ci = &df->cies[df->ncies++];
             ci->off = entry_off;
-            ci->code_align = code_align ? code_align : 1;
-            ci->data_align = data_align;
-            ci->ra_column = ra;
+            ci->code_align = code_align;
             ci->insns = c.p;
             ci->insns_len = (uint32_t)(ent_end - c.p);
         }
         else
         {
-            uint32_t initial_loc = (df->addr_size == 8) ? (uint32_t)dwarf_u64(&c) : dwarf_u32(&c);
-            uint32_t range = (df->addr_size == 8) ? (uint32_t)dwarf_u64(&c) : dwarf_u32(&c);
+            uint32_t initial_loc = dwarf_u32(&c);
+            uint32_t range = dwarf_u32(&c);
             fde_t *nf = realloc(df->fdes, (df->nfdes + 1) * sizeof(fde_t));
             if (!nf) break;
             df->fdes = nf;

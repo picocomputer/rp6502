@@ -1,12 +1,13 @@
 /*
- * This file is the source of dwtest.elf, the DWARF 5 fixture that test_dwarf5
- * and test_dwarf_frame read. The fixture is an -O0 -g build from johnwbyrd's
- * llvm-mos fork, and its DW_AT_producer names the commit.
+ * This file is the source of dwtest.elf and dwtest.rp6502, the DWARF 5 fixture
+ * that test_dwarf5 and test_dwarf_frame read. Rebuild both in this directory:
+ *   mos-rp6502-clang -O0 -g -fdebug-compilation-dir=. dwtest.c -o dwtest
+ *   rp6502.py create -a file -r file -o dwtest.rp6502 dwtest
  *
  * test_dwarf5 uses line numbers from this file, so moving any line here, a
  * comment line included, means rebuilding dwtest.elf and updating those
  * line numbers and any asserted address that changes in the rebuild. In the
- * fixture and in this file, line 81 is main's opening brace.
+ * fixture and in this file, line 108 is main's opening brace.
  *
  * Inspect the fixture with:
  *   llvm-dwarfdump --all dwtest.elf
@@ -77,9 +78,38 @@ static uint16_t sum_to(uint16_t n)
     return (uint16_t)(n + rest);
 }
 
+/* many keeps more values across its calls than fit on the hardware stack, so its
+ * prologue saves the rest, RS15 among them, on the soft stack. */
+static int many(char *p, int n, int a, int b)
+{
+    int t = sum_to((uint16_t)n);
+    int u = sum_to((uint16_t)a);
+    int v = sum_to((uint16_t)b);
+    return p[0] + t + u + v + n + a + b;
+}
+
+/* An array of variable size moves the frame base from RS0 to RS15. */
+static int sized(int n)
+{
+    char buf[n];
+    int mark = 0x1234;
+    buf[0] = buf[n - 1] = 1;
+    return many(buf, n, 3, 4) + mark;
+}
+
+/* main reaches it with BRK, which returns to an exact address, where RTS adds 1. */
+volatile uint8_t g_irqs;
+__attribute__((interrupt)) static void irq(void)
+{
+    g_irqs += (uint8_t)sum_to(2);
+}
+
 int main(void)
 {
+    *(void (*volatile *)(void))0xFFFE = irq;
+    __asm__ volatile("brk\n nop");
+    volatile int z = sized(5);
     volatile int16_t a = measure(g_rectp);
     volatile uint16_t s = sum_to(5);
-    return (int)(a + s + g_i8 + g_u8 + g_i16 + g_u16 + *g_ptr + g_rect.tag + g_color);
+    return (int)(z + a + s + g_i8 + g_u8 + g_i16 + g_u16 + *g_ptr + g_rect.tag + g_color);
 }

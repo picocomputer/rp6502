@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * A reader for the .debug_line section of an llvm-mos ELF. It understands only
- * 32-bit DWARF5, which is what the llvm-mos debug fork emits. The addresses in
+ * 32-bit DWARF5, which is what llvm-mos emits. The addresses in
  * the table are 6502 load addresses, so they compare directly against the PC.
  */
 
