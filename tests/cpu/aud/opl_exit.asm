@@ -13,7 +13,7 @@ start:  xreg    0, 1, 1, opl
         opl_note
         ldy     #128
         jsr     delay
-        exit    #0
+        ria_exit #0
 
 from sound import *
 

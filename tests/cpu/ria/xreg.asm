@@ -19,7 +19,7 @@ show_errno:
         jsr     show
 .end
 
-.macro set attribute, value
+.macro attr attribute, value
         ria_attr_set #value, #attribute
         jsr     show
 .end
@@ -42,7 +42,7 @@ show_errno:
 
 ; ATTR_ERRNO_OPT is set first. Every errno is -1 until a program selects an
 ; errno map, so without it every failed call below would print the same errno.
-start:  set     RIA_ATTR_ERRNO_OPT, 1   ; cc65
+start:  attr    RIA_ATTR_ERRNO_OPT, 1   ; cc65
 
 ; These reads come before any call that fails. RIA_ERRNO is zero when a program
 ; starts and a successful call leaves it unchanged, so this is the only point
@@ -59,7 +59,7 @@ start:  set     RIA_ATTR_ERRNO_OPT, 1   ; cc65
 ; sets it, so nearly every result below prints a BEL. The bell is muted before
 ; them.
         get     RIA_ATTR_BEL
-        set     RIA_ATTR_BEL, 0
+        attr    RIA_ATTR_BEL, 0
         get     RIA_ATTR_BEL
 
 ; Channel 15 of the VGA is its control channel, which a program may not write:
@@ -117,7 +117,7 @@ start:  set     RIA_ATTR_ERRNO_OPT, 1   ; cc65
 
 ; There is no code page 1252, so that set fails with EINVAL and 850 stays.
 .for page in (850, 1252, 437)
-        set     RIA_ATTR_CODE_PAGE, page
+        attr    RIA_ATTR_CODE_PAGE, page
         get     RIA_ATTR_CODE_PAGE
 .end
 
@@ -127,11 +127,11 @@ start:  set     RIA_ATTR_ERRNO_OPT, 1   ; cc65
 ; 9000 is above PHI2_MAX_KHZ, so that set fails with EINVAL and 1000 stays. The
 ; last set puts back the rate the program started at.
         get     RIA_ATTR_PHI2_KHZ
-        set     RIA_ATTR_PHI2_KHZ, 1000
+        attr    RIA_ATTR_PHI2_KHZ, 1000
         get     RIA_ATTR_PHI2_KHZ
-        set     RIA_ATTR_PHI2_KHZ, 9000
+        attr    RIA_ATTR_PHI2_KHZ, 9000
         get     RIA_ATTR_PHI2_KHZ
-        set     RIA_ATTR_PHI2_KHZ, 8000
+        attr    RIA_ATTR_PHI2_KHZ, 8000
 
 ; Two random numbers are compared, and only whether they differ is printed,
 ; because the emulator and the Pocket firmware seed the generator with
@@ -153,13 +153,13 @@ compare:
 differ: lda     #1
 compared:
         jsr     putc
-        set     RIA_ATTR_LRAND, 0
+        attr    RIA_ATTR_LRAND, 0
 
         get     RIA_ATTR_RLN_LENGTH
-        set     RIA_ATTR_RLN_LENGTH, 0
+        attr    RIA_ATTR_RLN_LENGTH, 0
         get     RIA_ATTR_RLN_LENGTH
-        set     RIA_ATTR_RLN_LENGTH, 256
-        set     RIA_ATTR_RLN_LENGTH, 254
+        attr    RIA_ATTR_RLN_LENGTH, 256
+        attr    RIA_ATTR_RLN_LENGTH, 254
 
 ; The struct tm of 2025-01-01 12:00:00 UTC, a Wednesday. tim_gmtime is the same
 ; C on every machine, but on the Pocket it is built for the RV32.
@@ -181,7 +181,7 @@ pull:   lda     RIA_XSTACK
 ; the console prints at its line's pace, so the BELs already sent have a frame
 ; to go out before the bell is unmuted. Then the last byte is the one BEL that
 ; rings.
-        set     RIA_ATTR_BEL, 2
+        attr    RIA_ATTR_BEL, 2
         ldx     #2
 frame:  lda     RIA_VSYNC
 :       cmp     RIA_VSYNC

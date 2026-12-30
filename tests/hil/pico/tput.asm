@@ -99,8 +99,8 @@ wrong:  jsr     failed
 right:
 .end
 
-; A variable of count bytes to the console: print block, 2, columns=5
-.macro print source, count, columns=0
+; A variable of count bytes to the console: show block, 2, columns=5
+.macro show source, count, columns=0
         copy    number, source, count
         clear   number+count, 4-count
         store   width, columns
@@ -122,22 +122,22 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         say     "no audio\r\n"
 .end
         say     "block   write KB/s  read KB/s\r\n"
-.for bytes in TPUT_SIZES
-        store   block, <bytes
-        store   block+1, >bytes
-        store   blocks, <(TPUT_TOTAL // bytes)
-        store   blocks+1, >(TPUT_TOTAL // bytes)
+.for count in TPUT_SIZES
+        store   block, <count
+        store   block+1, >count
+        store   blocks, <(TPUT_TOTAL // count)
+        store   blocks+1, >(TPUT_TOTAL // count)
         jsr     measure
 .end
-        remove  file
+        remove  path
         say     "done\r\n"
-        exit    #0
+        ria_exit #0
 
-file:   .byte   TPUT_FILE, 0
+path:   .byte   TPUT_FILE, 0
 
 ; Writes and reads the file in blocks of one size, and prints the row.
 measure:
-        open    file, #O_WRONLY | O_CREAT | O_TRUNC
+        open_file path, #O_WRONLY | O_CREAT | O_TRUNC
         expect_success f"open {TPUT_FILE}"
         sta     fd
         jsr     clock
@@ -147,13 +147,13 @@ measure:
         expect_block "write_xram"
         jsr     count_block
         bne     @write
-        close   fd
+        close_file fd
         expect_success "close"
         jsr     clock
         copy    write_ms, now
         subtract write_ms, began
 
-        open    file, #O_RDONLY
+        open_file path, #O_RDONLY
         expect_success f"open {TPUT_FILE}"
         sta     fd
         clear   read_ms
@@ -174,10 +174,10 @@ measure:
 .end
         jsr     count_block
         jne     @read
-        close   fd
+        close_file fd
         expect_success "close"
 
-        print   block, 2, columns=5
+        show    block, 2, columns=5
         say     "   "
         copy    divisor, write_ms
         jsr     print_speed
@@ -185,9 +185,9 @@ measure:
         copy    divisor, read_ms
         jsr     print_speed
         say     "   ("
-        print   write_ms, 4
+        show    write_ms, 4
         say     " ms, "
-        print   read_ms, 4
+        show    read_ms, 4
         say     " ms)\r\n"
         rts
 
@@ -237,9 +237,9 @@ failed_why:
         cmp     #$FF
         beq     @errno
         say     " returned "
-        print   result, 2
+        show    result, 2
         say     " of "
-        print   block, 2
+        show    block, 2
         jmp     @end
 
 @errno: say     " failed: "
@@ -260,9 +260,9 @@ failed_why:
         bra     @name
 
 @number: say    "errno "
-        print   RIA_ERRNO, 2
+        show    RIA_ERRNO, 2
 @end:   say     "\r\n"
-        exit    #1
+        ria_exit #1
 
 ; Each errno: its number, its name and a 0. Another 0 ends the table.
 ERRNO_NAMES = ("ENOENT", "ENOMEM", "EACCES", "ENODEV", "EMFILE", "EBUSY",

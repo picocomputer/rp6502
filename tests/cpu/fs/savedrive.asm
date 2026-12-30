@@ -8,7 +8,7 @@
 .include "test.inc"
 
         * = $0200
-start:  open    "SAVE:/x", #O_RDONLY
+start:  open_file "SAVE:/x", #O_RDONLY
         sta     fd
         bmi     write           ; -1: no save yet
 
@@ -19,21 +19,21 @@ start:  open    "SAVE:/x", #O_RDONLY
         lda     RIA_XSTACK
         jsr     putc
         say     "\r\n"
-        exit    #0
+        ria_exit #0
 
 write:  jsr     result
         say     " open\r\n"
         stz     RIA_ERRNO       ; the open left its error here
-        open    "SAVE:/x", #O_WRONLY | O_CREAT | O_TRUNC
+        open_file "SAVE:/x", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "hi"
         write_xstack fd
         jsr     result
         say     " write\r\n"
-        close   fd
+        close_file fd
         jsr     result
         say     " close\r\n"
-        exit    #0
+        ria_exit #0
 
 ; What a call returned, X then A, and errno, in hex.
 result: pha

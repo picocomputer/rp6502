@@ -14,7 +14,7 @@ start:  store   RIA_STEP0, 1
         store   RIA_ADDR0+1, >before
         store   RIA_RW0, $EE
         xstack_push args, #size(args, args_end)
-        exec
+        ria_exec
         store   RIA_RW0, $77    ; only after a refusal
         stp
 

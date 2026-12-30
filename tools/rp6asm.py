@@ -1077,10 +1077,25 @@ class Use(Later):
             raise AttributeError(f"a value that is not known yet has no {member}")
         return self.program._seen(f"{self.name}.{member}", self.scope)
 
+    def holds_text(self):
+        """Whether a text or bytes are written in it, or a name in it is one."""
+        todo = [*self.formula.function.__code__.co_consts, *(s.answer for s in self.symbols)]
+        while todo:
+            value = todo.pop()
+            if isinstance(value, (str, bytes)):
+                return True
+            todo += value if isinstance(value, (list, tuple)) else ()
+        return False
+
     def __call__(self, *args, **kwargs):
         refs = self.formula.refs if self.formula.function is None else ()
+        if refs and isinstance(self.scope.find(refs[0][1])[0], Macro):
+            raise AsmError(NO_CALL.format(refs[0][1]))
         raise AsmError(f"there is no function {refs[0][1]} here; a def comes before its first use" if refs else
                        "this is not a function")
+
+
+NO_CALL = "{} is a macro; write it without the parentheses, as an instruction"
 
 
 class Text(Later):
@@ -1561,6 +1576,8 @@ class Data(Item):
         elif isinstance(value, (list, tuple, range)):
             for v in value:
                 self.put(out, v, pos)
+        elif self.unit == 2 and isinstance(value, (str, bytes)):
+            raise AsmError("define this text further up: .word puts it in memory when it comes to it", pos)
         else:
             out += fit(value, self.unit, pos)
 
@@ -2322,12 +2339,37 @@ PYTHON_PARTS = re.compile(
     r'''\#.*|"""|\'\'\'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[()\[\]{}]''')
 
 
+OWN = ("asm", "cycles", "error", "file", "print", "raw", "size", "unsafe", "warning", "word")  # functions that a source has
+
+
 def cannot_name(name):
-    """Why the program cannot have this name, or None."""
+    """Why the program cannot have this name, or None. A name means one
+    thing, and these mean something already."""
+    what = taken(name)
+    return what and f"{name} is {what} and cannot be a name"
+
+
+def taken(name):
+    """What a name is before the source defines anything, or None."""
     if keyword.iskeyword(name):
-        return f"{name} is a word of Python and cannot be a name"
+        return "a Python keyword"
     if name.lower() in ("a", "x", "y"):
-        return f"{name} is a register and cannot be a name"
+        return "a register"
+    if name in OWN:
+        return "a function of the assembler"
+    if hasattr(builtins, name):
+        return kind_of(getattr(builtins, name))
+
+
+def kind_of(value):
+    """What Python calls a value that has a name."""
+    if inspect.ismodule(value):
+        return "a Python module"
+    if isinstance(value, type):
+        if value is not getattr(builtins, value.__name__, None):
+            return "a Python class"
+        return "a Python exception" if issubclass(value, BaseException) else "a Python type"
+    return "a Python function" if callable(value) else "a Python variable"
 
 
 def strip_comment(line):
@@ -2447,7 +2489,7 @@ class Parser:
             m = LABEL.match(code, pos)
             if m and m[1] not in ("else", "try", "finally"):
                 name = m[1]
-                if keyword.iskeyword(name):
+                if keyword.iskeyword(name):  # not even a field can have it
                     self.add("_fault", (cannot_name(name),), n, m.start(1))
                 else:
                     self.add("label", (name or None,), n, m.start(1))
@@ -2647,7 +2689,10 @@ class Parser:
             message = f"{type(e).__name__}: {e.msg}"
             line = min(max((e.lineno or 0) - self.line, n), len(self.lines) - 1)
             code = STRINGS.sub("", self.lines[line])
-            if ";" in code:
+            m = re.match(r"[A-Za-z_]\w*\(\s*#", self.lines[n][pos:])
+            if m:
+                message = "a macro is written without the parentheses; to Python # starts a comment"
+            elif ";" in code:
                 message += "; a comment on a line of Python starts with #"
             elif re.search(r"\w\{|\}\w", code):
                 message += "; { } is filled in only in lines of assembly, and this one is Python"
@@ -2768,6 +2813,21 @@ class AsmCalls(ast.NodeTransformer):
         return ast.fix_missing_locations(ast.copy_location(node, node))
 
 
+def given_names(node):
+    """The names that lines of Python give a value, each with its line, but
+    not those inside a function. All that an import * brings is a *."""
+    for n in ast.iter_child_nodes(node):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield n.name, n.lineno
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for name in n.names:
+                yield name.asname or name.name.split(".")[0], n.lineno
+        elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            yield n.id, n.lineno
+        elif not isinstance(n, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            yield from given_names(n)
+
+
 @functools.lru_cache(None)
 def compile_python(text, file, line):
     """The code for lines of Python, the first of which has this number, and
@@ -2783,8 +2843,8 @@ def compile_python(text, file, line):
             tree.body = tree.body[0].body
         if above < 0:
             ast.increment_lineno(tree, -1)
-        stored = {n.id: n.lineno for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
-        return compile(AsmCalls(lines, line).visit(tree), file, "exec"), stored
+        names = dict(given_names(tree))
+        return compile(AsmCalls(lines, line).visit(tree), file, "exec"), names
 
 
 # -- What the Program reads when it comes to it, since { } can be in it
@@ -3313,28 +3373,17 @@ class Scope(Symbol):
                 scope = scope.parent
             scope = user
 
-    def find(self, name, called=False):
-        """What a name stands for, and the Scope that has it. The name of a
-        function of Python is free for the program: only where it is called
-        it is the function, and else the Scope is None."""
-        function = None
+    def find(self, name):
+        """What a name stands for, and the Scope that has it."""
         scope = self
         while scope:
             if name in scope.env:
                 value = scope.env[name]
-                if isinstance(value, Later):
-                    return value, scope
-                if called or not callable(value):
-                    return Known(value), scope
-                function = function or Known(value)
-            made = scope.program._functions.get((id(scope.names), name))
-            if made and called:
-                return made, scope
-            function = function or made
-            if name in scope.names and not (called and isinstance(scope.names[name], Label)):
+                return value if isinstance(value, Later) else Known(value), scope
+            if name in scope.names:
                 return scope.names[name], scope
             scope = scope.parent
-        return function, None
+        return None, None
 
 
 class Macro(Symbol):
@@ -3598,7 +3647,7 @@ class Program:
         self._sizing = []  # all of them, each after those that its size needs
         self._streams = []
         self._scopes = []
-        self._functions = {}  # by the id of a Scope's names and the name, those that name = value made
+        self._python_names = {}  # by the id of an env and the name, the Where of the Python that made it
         self._scope = self._outermost = Scope(self)
         self._twins[self._outermost] = last
         self._stream = None
@@ -3622,7 +3671,6 @@ class Program:
         self._read = set()  # the files that file() read
         self._once_in = set()  # each file with a .once, and the id of the names that it added to
         self._modules = {}  # those that the source imported from its own files
-        self._changes = {}  # by name and Scope, the Python that gives a constant a value
         self._lost = set()  # words on lines with a mistake, which may have made names
         self._forks = []
         self._fork = None  # the innermost that runs
@@ -3634,6 +3682,8 @@ class Program:
         self._clock = {}  # what cycles() needs, by Segment, for the addresses of the moment
         self._printed = []  # what each print() got
         for name, value in self._defines.items():
+            if cannot_name(name):
+                raise TypeError(cannot_name(name))
             self._names[name] = constant = Constant(name, Known(kept(value)))
             constant.look()
 
@@ -4033,6 +4083,11 @@ class Program:
             self._lost.add(name)
             self._error(reserved)
             return
+        env = (self._scope.outside if name in self._where.built else self._scope).env
+        first = self._python_names.get((id(env), name))
+        if first and name in env:
+            self._error(f"{name} is already {kind_of(env[name])}, defined {first.seen_from(self._where)}")
+            del env[name]  # one report is enough
         names = self._names_for(name)
         if self._weak and name[0] != "@" and not isinstance(item, (Scope, Place)):
             if not self._weak.optional and self._gives_way(name, item):
@@ -4270,11 +4325,8 @@ class Program:
     def _python(self, code, stored):
         """Lines of Python. stored has the names that they give a value, and
         where."""
-        env = self._scope.env
-        for name, line in stored.items():
-            if isinstance(self._scope.names.get(name), Constant):
-                where = Where(Statement("", (), self._where.file, line, None), self._where.up)
-                self._changes.setdefault((name, self._scope), where)
+        env, names = self._scope.env, self._scope.names
+        before = set(env) if "*" in stored else ()
         if "__builtins__" not in env:
             env["__builtins__"] = Outside(self._scope)
         try:
@@ -4289,9 +4341,31 @@ class Program:
                     if name in defs and first is defs[name] and block is not self._weak:
                         self._error(f"{name} is in another .weak block already; only one can have it")
                 env.update(defs)  # those of a .weak block give way
+                if "*" in stored:
+                    stored = {**dict.fromkeys(env.keys() - before, stored["*"]), **stored}
+                for name, line in stored.items():
+                    if name in env:
+                        where = Where(Statement("", (), self._where.file, line, None), self._where.up)
+                        self._python_names.setdefault((id(env), name), where)
+                        if name in names:
+                            del env[name]
+                            self._error(f"{name} is already {self._kind(names[name])}, defined "
+                                        f"{self._seen_from(names[name], where)}", None, where)
         except Exception as e:
             self._lost.update(code.co_names)
             raise self._python_error(e) from None
+
+    @staticmethod
+    def _kind(symbol):
+        """What a name of the program is."""
+        if isinstance(symbol, Macro) or callable(symbol.answer):
+            return "a macro"
+        kinds = (Label, "a label"), (Scope, "a namespace"), (Place, "a segment"), (Struct, "a struct")
+        return next((text for kind, text in kinds if isinstance(symbol, kind)), "a constant")
+
+    @staticmethod
+    def _seen_from(symbol, where):
+        return symbol.where.seen_from(where) if symbol.where else "by -D"
 
     def _fault(self, text, pos=None, incomplete=False, lost=""):
         """A line that could not be read. lost is text with the names that
@@ -4496,16 +4570,10 @@ class Program:
         """The Macro or the function of Python that a word stands for, or
         None."""
         symbol = self._find((PASSED, word, None), scope)[0]
-        if isinstance(symbol, Known) and inspect.ismodule(symbol.value):  # a source can import time, an operation too
-            symbol = self._function(word, scope)
         if isinstance(symbol, Macro):
             return symbol
         if symbol is not None and symbol.answer is not UNKNOWN and symbol is not FUNCTIONS.get(word):
             return symbol.answer if callable(symbol.answer) else None
-
-    def _function(self, name, scope):
-        """The Known of a function that name = value made, or None."""
-        return next(filter(None, (self._functions.get((id(s.names), name)) for s in scope.levels())), None)
 
     def _argument(self, arg, function=None):
         """The value of an argument, for Python. With a function it is a raw."""
@@ -4647,12 +4715,10 @@ class Program:
             if value is not None:
                 item.source = self._later(value, item)
                 item.look()
+                if "<locals>" in getattr(item.answer, "__qualname__", ""):  # a function that another made
+                    item.answer.__name__ = name
         finally:
-            if callable(item.answer) and name[0] != "@":
-                # As a def makes one, but Python's own function of that name, such as open(), stays what it is.
-                self._functions[id(self._scope.names), name] = Known(item.answer)
-            else:
-                self._define(name, item)
+            self._define(name, item)
 
     @statement
     def org(self, address):
@@ -4730,8 +4796,31 @@ class Program:
     @directive(".word")
     @statement
     def word(self, *args):
-        """Two bytes for each number, low byte first."""
-        self._data(2, args)
+        """Two bytes for each number, low byte first. A text or bytes go in
+        the segment RP6ASM, and the word is their address."""
+        item = Data(2)
+        item.values = [self._later(self._apart_from(v), item) for v in map(self._later, args, itertools.repeat(item))]
+        self._add(item)
+
+    def _apart_from(self, value):
+        """The value of an item of .word, with the address of each text."""
+        answer = value.answer if isinstance(value, Symbol) else plain(listed(value))
+        if isinstance(value, Use) and answer is UNKNOWN and value.formula.function and value.holds_text():
+            answer = self._spread(value)  # a list with a label from further down in it
+            answer = UNKNOWN if answer is value else answer
+        if isinstance(value, Symbol):
+            new = answer if answer is UNKNOWN else self._apart_from(answer)
+            return value if new is answer else new
+        if isinstance(answer, (str, bytes)):
+            where = self._where
+            scope = Scope(self, self._scope, {"content": answer}, None, None, None)
+            text = parse(".in RP6ASM\nstored: .byte content\n.end", where.file, where.line, 0, 0)
+            self._inside(scope, text, where.up)
+            return self._seen("stored", scope)
+        if isinstance(answer, (list, tuple)):
+            new = [self._apart_from(v) for v in answer]
+            return new if any(a is not b for a, b in zip(new, answer)) else value
+        return value
 
     @directive(".dword")
     @statement
@@ -5043,14 +5132,12 @@ class Program:
         kind, name, _ = ref
         if kind in (NAME, UNSAFE, CALLED, PASSED, GIVEN):
             base, *members = name.split(".")
-            symbol, level = scope.find(base, kind == CALLED)
+            symbol, level = scope.find(base)
             # (is: to ask a Later for its truth is a question to the program.)
-            if base in FUNCTIONS and (symbol is None or kind == CALLED and isinstance(symbol, Constant)):
+            if symbol is None and base in FUNCTIONS:
                 symbol, level = FUNCTIONS[base], kind == CALLED and scope
             if kind == NAME and not level and not members:
                 symbol = None  # a function here is a name that the program defines later, or a mistake
-            if members and isinstance(symbol, Known) and inspect.ismodule(symbol.value) and not hasattr(symbol.value, members[0]):
-                symbol = self._function(base, scope) or symbol
             if members and symbol is not None:
                 symbol = self._member(symbol, base, members, ref, scope)
             return symbol, None if symbol is None else level
@@ -5655,7 +5742,8 @@ class Program:
             hint = shipped(word)
             if label:
                 hint += f"{'' if hint else ';'} {'If' if hint else 'if'} it is a label, it needs its colon: {word}:"
-            self._error(f"{word} is not an instruction{hint}", None, where)
+            what = f"{taken(word)}, not an instruction" if taken(word) else f"not an instruction{hint}"
+            self._error(f"{word} is {what}", None, where)
         for use in opened:
             for i, ref in enumerate(use.formula.refs):
                 old, level = use.found[i], use.levels[i]
@@ -5684,15 +5772,11 @@ class Program:
                         f"{symbol.where.seen_from(use.where)} too; define that one before this line", pos, use.where)
 
     def _check_clashes(self):
-        """Reports the names that the program and Python both define."""
+        """Reports the names in the text of an asm() that the function
+        around it has too, and those that a global gave to Python."""
         for scope in self._scopes:
             for name in scope.env.keys() & scope.names.keys():
-                value = scope.env[name]
-                if not callable(value) or isinstance(value, Later):
-                    self._check_clash(name, scope)
-                elif isinstance(scope.names[name], Macro) and getattr(value, "__self__", None) is not self:
-                    self._error(f"{name} is a .macro and a def too; give one of them another name",
-                               None, scope.names[name].where)
+                self._check_clash(name, scope)
 
     def _find_again(self, ref, use, old, level):
         """What a ref stands for in the end: what it did, unless a nearer
@@ -5702,8 +5786,6 @@ class Program:
             return self._find(ref, use.scope, use)[0] or MISSING
         if kind == CALLED and old is not MISSING:
             return old
-        if isinstance(old, Known) and callable(old.value) and isinstance(use.item, Constant):
-            return old  # name = f(function), and the name of a function is free for the program
         base, *members = name.split(".")
         for scope in use.scope.levels():
             if scope is level:
@@ -5721,14 +5803,9 @@ class Program:
         if not clashes:
             return
         use, pos = clashes[0]
-        if (name, scope) in self._changes:
-            self._error(CHANGED.format(name), None, self._changes[name, scope])
-        else:
-            first = scope.names[name].where
-            place = first.seen_from(use.where) if first else "by -D"
-            self._error(
-                f"{name} is a name of the program, defined {place}, and a variable "
-                "of Python too; give one of them another name", pos, use.where)
+        place = self._seen_from(scope.names[name], use.where)
+        self._error(f"{name} is {self._kind(scope.names[name])}, defined {place}, and {kind_of(scope.env[name])} too; "
+                    "give one of them another name", pos, use.where)
         for use, _ in clashes:  # what they lead to is no news
             use.answer = UNKNOWN
             use.symbols = [MISSING] * len(use.formula.refs)
@@ -5805,6 +5882,8 @@ class Program:
                 return f"{name} is only defined further down; a def comes before its first use"
             if hasattr(builtins, name):
                 return f"{name}() cannot be used in an expression; call a def that uses it"
+            if isinstance(use.scope.find(name)[0], Macro):
+                return NO_CALL.format(name)
             return f"there is no function {name}"
         if name.lower() in ("x", "y", "a"):
             return f"the register {name} cannot be used here"
@@ -5813,9 +5892,9 @@ class Program:
         if isinstance(scope, Scope):
             return f"{base} has no {member}"
         name = name.split(".")[0]
-        found = FUNCTIONS.get(name) or use.scope.find(name)[0]
-        if isinstance(found, Known) and callable(found.value):
-            return f"{name} is a function of Python, not a value"
+        found = use.scope.find(name)[0]
+        if taken(name):
+            return f"{name} is {taken(name)}, not a value"
         if found is None and any(name in s.env for s in use.scope.levels()):
             return f"{name} is a variable where this macro is used; give it to the macro as an argument"
         if re.search(rf"\bfor\b.*\b{name}\b.*\bin\b", use.where.statement.text):
@@ -6417,9 +6496,6 @@ class Program:
     def value(self, name):
         """The value of a name in the finished program, or a def of its source."""
         self.build()
-        made = self._functions.get((id(self._scope.names), name))
-        if name not in self._names and (made or callable(self._scope.env.get(name))):
-            return made.value if made else self._scope.env[name]
         return self._symbol(name, self._outermost).value
 
     def bytes(self, name):

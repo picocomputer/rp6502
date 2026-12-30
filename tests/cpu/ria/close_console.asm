@@ -10,21 +10,21 @@
 @good:
 .end
 
-start:  close   #1
+start:  close_file #1
         check   0
         xstack_push "lost\n"
         write_xstack #1
         check   $FF                     ; closed
-        close   #3
+        close_file #3
         check   $FF                     ; never open
-        close   #4
+        close_file #4
         check   $FF
-        open    "CON:1", #O_RDWR
+        open_file "CON:1", #O_RDWR
         check   1                       ; the lowest free descriptor
         xstack_push "ok\n"
         write_xstack #1
 
-        exit    uint8(wrong)
+        ria_exit uint8(wrong)
 
 wrong:  .byte 0
 

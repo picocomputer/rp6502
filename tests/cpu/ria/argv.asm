@@ -3,27 +3,26 @@
 ; one of the MiSTer needs a ROM of an odd number of bytes.
 
 .include "test.inc"
-import os, shutil
-from contextlib import chdir
+import contextlib, os, shutil
 
         * = $0200
 start:  say     "argv["
         argv
         tax                     ; how many bytes there are
         beq     done
-next:   lda     RIA_XSTACK
+more:   lda     RIA_XSTACK
         bne     show
         lda     #'|'
 show:   jsr     putc
         dex
-        bne     next
+        bne     more
 done:   say     "]\r\n"
         stp
 
 def test_argv(rom):
     # Empty arguments keep their places. CMake cannot pass them, because it
     # drops an empty string from a list.
-    with chdir(os.path.dirname(rom)), rp6502.Emu(rom, "--", "", "Foo", "") as emu:
+    with contextlib.chdir(os.path.dirname(rom)), rp6502.Emu(rom, "--", "", "Foo", "") as emu:
         shutil.copy(rom, "x.rp6502")
         cwd = os.getcwd().replace("\\", "/")
         drive = "" if os.name == "nt" else "FS:"

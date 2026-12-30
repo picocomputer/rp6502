@@ -38,13 +38,13 @@ start:  enter "castle"
         enter "cave"
         stz RIA_A
         stz RIA_X
-        lda #exit.op
+        lda #ria_exit.op
         sta RIA_OP
 ignore: rti
 
 load:   lda #1                  ; only to read; the name is on XSTACK
         sta RIA_A
-        lda #open.op
+        lda #open_file.op
         sta RIA_OP
         jsr RIA_SPIN
         sta fd
@@ -76,11 +76,11 @@ load:   lda #1                  ; only to read; the name is on XSTACK
         bra @more
 @close: lda fd
         sta RIA_A
-        lda #close.op
+        lda #close_file.op
         sta RIA_OP
         jmp RIA_SPIN
 
-print:  ldy #0                  ; prints the text at target
+show:   ldy #0                  ; prints the text at target
 @loop:  lda (target),y
         beq @done
 :       bit RIA_READY
@@ -95,7 +95,7 @@ print:  ldy #0                  ; prints the text at target
         sta target
         lda #>string
         sta target+1
-        jmp print
+        jmp show
 string: .byte text, 0
 .end
 

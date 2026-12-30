@@ -19,7 +19,7 @@ again:  say     "\x1b[H\x1b[3B"
         store   RIA_ADDR0+1, >gamepad
         stz     player
 
-next:   ldx     #0
+more:   ldx     #0
 fetch:  lda     RIA_RW0
         sta     pad,x
         inx
@@ -36,17 +36,17 @@ fetch:  lda     RIA_RW0
         bra     drawn
 shown:  say     " Select "
         ldx     #0
-hex:    lda     pad,x
+show:   lda     pad,x
         jsr     puthex
         inx
         cpx     #4
-        bne     hex
+        bne     show
 
 drawn:  say     "\x1b[K\n"
         inc     player
         lda     player
         cmp     #PLAYERS
-        jne     next
+        jne     more
         jmp     again
 
 pad:    .res RECORD

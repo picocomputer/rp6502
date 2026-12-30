@@ -24,7 +24,7 @@ left:           .res 6          ; SEEK_CUR, three times as they play
 sync:           .res 2          ; waits until they have
 left_synced:    .res 2
 write_4096:     .res 2
-set:            .res 2          ; SEEK_SET empties the buffer
+emptied:        .res 2          ; SEEK_SET empties the buffer
 left_set:       .res 2
 closed:         .res 2
 reopen:         .res 2
@@ -36,26 +36,26 @@ write_exit:     .res 2          ; half a second, which the exit does not
 done:           .res 1
 
 ; A and X, what a call returned, to a word: keep sync
-.macro keep word
-        sta     word
-        stx     word+1
+.macro keep value
+        sta     value
+        stx     value+1
 .end
 
-.macro keep_errno word
+.macro keep_errno value
         lda     RIA_ERRNO
         ldx     RIA_ERRNO+1
-        keep    word
+        keep    value
 .end
 
         * = $0300
 start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
-        open    "PCM:48001,16,2", #O_WRONLY
+        open_file "PCM:48001,16,2", #O_WRONLY
         keep    open_48001
         keep_errno errno_48001
-        open    "PCM:48000,16,2", #O_WRONLY
+        open_file "PCM:48000,16,2", #O_WRONLY
         keep    open_48000
         sta     fd
-        open    "PCM:8000,8,1", #O_WRONLY
+        open_file "PCM:8000,8,1", #O_WRONLY
         keep    open_busy
         keep_errno errno_busy
 
@@ -78,54 +78,54 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         write_xram #samples, #4096, fd
         keep    write_4096
         f_lseek #0, #SEEK_SET, fd
-        keep    set
+        keep    emptied
         f_lseek #0, #SEEK_CUR, fd
         keep    left_set
-        close   fd
+        close_file fd
         keep    closed
 
-        open    "PCM:8000,8,1", #O_WRONLY
+        open_file "PCM:8000,8,1", #O_WRONLY
         keep    reopen
         sta     fd
         write_xram #samples, #800, fd
         keep    write_800
         lda     RIA_VSYNC
         sta     vsync_before
-        close   fd
+        close_file fd
         keep    close_800
         lda     RIA_VSYNC
         sta     vsync_after
 
-        open    "PCM:8000,8,1", #O_WRONLY
+        open_file "PCM:8000,8,1", #O_WRONLY
         sta     fd
         write_xram #samples, #4096, fd
         keep    write_exit
         store   done, 1
-        exit    #0
+        ria_exit #0
 
 def test_pcm_rules(emu):
     emu("wait done 1 60")
-    word = lambda name: int.from_bytes(emu[name, 2], "little")
+    result = lambda name: int.from_bytes(emu[name, 2], "little")
 
     def check(**want):
         for name, value in want.items():
-            assert word(name) == value, f"{name} is {word(name)}, not {value}"
+            assert result(name) == value, f"{name} is {result(name)}, not {value}"
 
     check(open_48001=0xFFFF, errno_48001=EINVAL)
-    assert word("open_48000") < 0x8000, f"open 48000: {word('open_48000'):04X}"
+    assert result("open_48000") < 0x8000, f"open 48000: {result('open_48000'):04X}"
     check(open_busy=0xFFFF, errno_busy=EBUSY)
     check(room=4096, write_8192=4096)
 
     # Whole stereo samples of 16 bits, 771 bytes less each time.
-    left = [word(f"left+{i}") for i in (0, 2, 4)]
+    left = [result(f"left+{i}") for i in (0, 2, 4)]
     assert 4096 >= left[0] > left[1] > left[2] > 0 \
         and all(n % 4 == 0 for n in left) \
         and all(abs(a - b - 771) < 771 // 8 for a, b in zip(left, left[1:])), f"SEEK_CUR {left}"
 
     check(sync=0, left_synced=0)
-    check(write_4096=4096, set=0, left_set=0)
+    check(write_4096=4096, emptied=0, left_set=0)
     check(closed=0)
-    assert word("reopen") < 0x8000, f"open again: {word('reopen'):04X}"
+    assert result("reopen") < 0x8000, f"open again: {result('reopen'):04X}"
     check(write_800=800, close_800=0)
     frames = (emu["vsync_after"] - emu["vsync_before"]) & 0xFF
     assert 5 <= frames <= 7, f"the close of 100 ms took {frames} frames"

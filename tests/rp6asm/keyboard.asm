@@ -35,7 +35,7 @@ start:  xreg 0, 0, 0, keyboard
 
         stz RIA_A
         stz RIA_X
-        lda #exit.op
+        lda #ria_exit.op
         sta RIA_OP
 
 message:

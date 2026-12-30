@@ -15,7 +15,7 @@ from rp6asm import Program
 
 .macro exec_child
         xstack_push child_argv, #size(child_argv, child_argv_end)
-        exec
+        ria_exec
 .end
 
         * = $0200
@@ -23,18 +23,18 @@ start:  isatty  #1
         want    1
 
 ; An open file on SAVE: refuses an EXEC.
-        open    "SAVE:held.dat", #O_WRONLY | O_CREAT
+        open_file "SAVE:held.dat", #O_WRONLY | O_CREAT
         sta     fd
         exec_child
         want    $FF
-        close   fd
+        close_file fd
         want    0
 
-        open    "CON:2", #O_RDWR
+        open_file "CON:2", #O_RDWR
         sta     fd
         dup2    uint8(fd), #1
         want    1
-        close   fd
+        close_file fd
         isatty  #1
         want    1
 
@@ -42,7 +42,7 @@ start:  isatty  #1
         bne     failed
         exec_child
         inc     wrong           ; EXEC does not come back
-failed: exit    uint8(wrong)
+failed: ria_exit uint8(wrong)
 
 ; A table, with argv[0] at 4 and then the end, and the text of argv[0].
 child_argv:
@@ -64,7 +64,7 @@ def fds_child(path):
                 sec
                 sbc     #6
                 sta     missing
-                exit    uint8(missing)
+                ria_exit uint8(missing)
 
         missing: .res 1
         """)

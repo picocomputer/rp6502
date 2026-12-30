@@ -4,7 +4,7 @@
 .include "test.inc"
 import subprocess
 
-start:  open    "TTY:", #O_RDONLY
+start:  open_file "TTY:", #O_RDONLY
         sta     fd
 
 poll:   read_xstack #1, fd      ; one byte
@@ -18,12 +18,12 @@ poll:   read_xstack #1, fd      ; one byte
         cmp     #'.'
         bne     poll
 
-        close   fd
+        close_file fd
         ria_attr_get #RIA_ATTR_SIGINT
         tax
         bne     sigint
-        exit    #7
-sigint: exit    #9
+        ria_exit #7
+sigint: ria_exit #9
 
 fd:     .res 1
 char:   .res 1

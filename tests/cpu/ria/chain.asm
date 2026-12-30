@@ -3,8 +3,7 @@
 ; exit code. Each time, it prints its argv[0] first.
 
 .include "test.inc"
-import os, shutil
-from contextlib import chdir
+import contextlib, os, shutil
 from rp6asm import Program
 
 CHILD = "child.rp6502"
@@ -33,12 +32,12 @@ named:  say     "\n"
         pla
         jsr     puthex
         say     "\n"
-        exit    #0
+        ria_exit #0
 
 first:  ria_attr_set #1, #RIA_ATTR_LAUNCHER
         xstack_push child_argv, #size(child_argv, child_argv_end)
-        exec
-        exit    #1
+        ria_exec
+        ria_exit #1
 
 ; The child's argv: where its two texts are, a 0, and the texts.
 child_argv:
@@ -60,13 +59,13 @@ def child(path):
                 ora     RIA_XSTACK
                 bne     again
                 say     "child\\n"
-                exit    #7
+                ria_exit #7
 
         again:  xstack_drop
                 say     "child exec\\n"
                 xstack_push own_argv, #size(own_argv, own_argv_end)
-                exec
-                exit    #1
+                ria_exec
+                ria_exit #1
 
         own_argv:
                 .word   4, 0
@@ -89,7 +88,7 @@ def test_chain(rom):
     folder = os.path.dirname(rom)
     child(os.path.join(folder, "child.rp6502"))
     waiter(os.path.join(folder, "waiter.rp6502"))
-    with chdir(folder):
+    with contextlib.chdir(folder):
         with rp6502.Emu(rom) as emu:
             emu(r"""
                 # The child runs itself once more and exits with 7. Then the
@@ -147,7 +146,7 @@ def test_chain_quit(rom):
     child(os.path.join(folder, "exits7.rp6502"))
     # Here the launcher's child is the waiter.
     waiter(os.path.join(folder, "child.rp6502"))
-    with chdir(folder), rp6502.Emu("exits7.rp6502") as emu:
+    with contextlib.chdir(folder), rp6502.Emu("exits7.rp6502") as emu:
         emu(r"""
             # Alt-F4 in a launcher's child exits it as exit(-1), and the
             # launcher is back with the code, 65535, not the 7 of the ROM that
@@ -166,7 +165,7 @@ def test_chain_break(rom):
     folder = os.path.dirname(rom)
     # Here the launcher's child is the waiter.
     waiter(os.path.join(folder, "child.rp6502"))
-    with chdir(folder), rp6502.Emu(rom) as emu:
+    with contextlib.chdir(folder), rp6502.Emu(rom) as emu:
         emu(r"""
             # A break ends the launcher chain: the launcher does not come back.
             wait "waiting\n"

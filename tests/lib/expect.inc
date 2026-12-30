@@ -486,7 +486,7 @@ compare_xram:
 close_all:
         lda     #3
         sta     chk_count
-:       close   chk_count
+:       close_file chk_count
         inc     chk_count
         lda     chk_count
         cmp     #16

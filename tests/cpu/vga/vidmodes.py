@@ -34,9 +34,9 @@ HEAD = """
         .word   left, top, columns, rows, cells, palette, font
 .end
 
-.macro mode2_config left, top, columns, rows, map, tiles, palette=$FFFF, x_wrap=0, y_wrap=0
+.macro mode2_config left, top, columns, rows, cells, tiles, palette=$FFFF, x_wrap=0, y_wrap=0
         .byte   x_wrap, y_wrap
-        .word   left, top, columns, rows, map, palette, tiles
+        .word   left, top, columns, rows, cells, palette, tiles
 .end
 
 .macro mode3_config left, top, width, height, pixels, palette=$FFFF, x_wrap=0, y_wrap=0

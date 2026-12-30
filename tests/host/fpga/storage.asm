@@ -52,7 +52,7 @@ zeros:  .res    GAP
 
 .segment ZEROPAGE
 fd:     .bss    1
-dir:    .bss    1
+des:    .bss    1
 tries:  .bss    1
 frames: .bss    1
 
@@ -99,7 +99,7 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         expect  low=1, high=255
 
         test    "open"
-        open    "BIG.DAT", #O_RDWR | O_CREAT | O_TRUNC
+        open_file "BIG.DAT", #O_RDWR | O_CREAT | O_TRUNC
         expect  low=3, high=15
         sta     fd
 
@@ -127,7 +127,7 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         test    "read.xstack"
         read_xstack #HEAD, fd
         expect  value=HEAD
-        xstack_pull got
+        xstack_pop got
         expect_same got, head, HEAD
 
         test    "read.xram"
@@ -138,7 +138,7 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         test    "read.gap"
         read_xstack #GAP, fd
         expect  value=GAP
-        xstack_pull got
+        xstack_pop got
         expect_same got, zeros, GAP
 
         test    "read.eof"
@@ -146,13 +146,13 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         expect  value=0
 
         test    "close"
-        close   fd
+        close_file fd
         expect
 
         test    "stat"
         f_stat  "BIG.DAT"
         expect
-        xstack_pull entry, #f_stat_t.size
+        xstack_pop entry, #f_stat_t.size
         expect  at=entry.fsize, value=SIZE
 
         test    "chmod.set"
@@ -180,32 +180,32 @@ MADE_TIME   = 7 << 11 | 8 << 5 | 10 // 2
         test    "opendir"
         f_opendir "."
         expect  low=0, high=7
-        sta     dir
+        sta     des
 
         test    "readdir"
-        f_readdir dir
+        f_readdir des
         expect
 
         test    "telldir"
-        f_telldir dir
+        f_telldir des
         expect  value=1
 
         test    "seekdir"
-        f_seekdir #0, dir
+        f_seekdir #0, des
         expect
 
         test    "rewinddir"
-        f_rewinddir dir
+        f_rewinddir des
         expect
 
         test    "closedir"
-        f_closedir dir
+        f_closedir des
         expect
 
         test    "getfree"
         f_getfree "SAVE:"
         expect
-        xstack_pull got, #8
+        xstack_pop got, #8
         expect  at=got, low=1, high=$FFFFFFFF
 
         test    "setlabel"
@@ -218,7 +218,7 @@ MADE_TIME   = 7 << 11 | 8 << 5 | 10 // 2
 
 ; The asset comes from the ROM as the host staged it.
         test    "rom.open"
-        open    "ROM:payload", #O_RDONLY
+        open_file "ROM:payload", #O_RDONLY
         expect  low=3, high=15
         sta     fd
 
@@ -228,11 +228,11 @@ MADE_TIME   = 7 << 11 | 8 << 5 | 10 // 2
         expect_same_xram back, sent, ASSET
 
         test    "rom.close"
-        close   fd
+        close_file fd
         expect
 
         test    "exec"                  ; these machines have none
-        exec
+        ria_exec
         expect  fails=ENOSYS
 
         test    "remove.file"
@@ -249,4 +249,4 @@ MADE_TIME   = 7 << 11 | 8 << 5 | 10 // 2
 
         end_test
         jsr     tests_done
-        exit    #0
+        ria_exit #0

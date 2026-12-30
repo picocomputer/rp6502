@@ -7,16 +7,16 @@
 FURTHER = $2000
 
         * = $0200
-start:  open    "twice.dat", #O_WRONLY | O_CREAT | O_TRUNC
+start:  open_file "twice.dat", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "old!"
         write_xstack fd
         f_lseek #FURTHER, #SEEK_SET, fd
         xstack_push "new!"
         write_xstack fd
-        close   fd
+        close_file fd
 
-        open    "twice.dat", #O_RDONLY
+        open_file "twice.dat", #O_RDONLY
         sta     fd
         jsr     show
         f_lseek #FURTHER, #SEEK_SET, fd

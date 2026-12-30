@@ -36,18 +36,18 @@ again:  lda     #<ops
         sta     text+1
         stz     number
 
-next:   jsr     send
+more:   jsr     send
         jsr     probe
         jsr     read_answer
         jsr     check
         inc     number
         lda     (text)          ; a 0 here is the end of the ops
-        bne     next
+        bne     more
         dec     loops
         bne     again
 
         say     "\33c\r\ndone\r\n"
-        exit    #0
+        ria_exit #0
 
 ; The text to its 0, and on after it.
 send:   lda     (text)

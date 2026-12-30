@@ -2,7 +2,8 @@
 ; What they return stays in RAM.
 
 .include "test.inc"
-import os, time
+import os
+import time as clock
 
 SET_TIME = 1735732800           ; 2025-01-01 12:00:00 UTC
 
@@ -32,17 +33,17 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 
         time
         keep    got
-        xstack_pull now, #8
+        xstack_pop now, #8
 
         gmtime  #SET_TIME
-        xstack_pull utc, #tm.size
+        xstack_pop utc, #tm.size
         localtime #SET_TIME
-        xstack_pull local, #tm.size
+        xstack_pop local, #tm.size
 
         ria_attr_set #850, #RIA_ATTR_CODE_PAGE
         ria_attr_get #RIA_ATTR_CODE_PAGE
         keep    new_page
-        exit    #0
+        ria_exit #0
 
 july:       .word 0, 0, 12, 1, 6, 125, 2, 181, 0    ; 2025-07-01 12:00:00, a Tuesday
 
@@ -61,7 +62,7 @@ def test_clk(rom):
     with rp6502.Emu("--cp", "437", rom) as emu:
         # The emulator's clock can be a few milliseconds behind Python's, so
         # a second is allowed here.
-        before = int(time.time()) - 1
+        before = int(clock.time()) - 1
         emu("""
             wait "[café -0800]"
             wait exit
@@ -78,7 +79,7 @@ def test_clk(rom):
             peek local+tm.tm_hour 4
             peek new_page 850&$FF 850>>8
             """)
-        after = int(time.time())
+        after = int(clock.time())
         now = int.from_bytes(emu["now", 8], "little", signed=True)
         assert before <= now <= after, \
             f"time_get read {now}, not between {before} and {after}"

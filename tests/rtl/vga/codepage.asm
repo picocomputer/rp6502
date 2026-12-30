@@ -10,7 +10,7 @@ KEPT = 0
 .end
 
 ; Sets a code page, and returns the one in force
-code_page = ria_op($03, uint16, returns=uint16)
+code_page = ria_op($03, page=uint16, returns=uint16)
 
         * = $0200
 start:

@@ -32,13 +32,13 @@ start:
 
 again:  store   ptr, <text
         store   ptr+1, >text
-next:   lda     (ptr)
+more:   lda     (ptr)
         beq     ended
         jsr     putc
         inc     ptr
-        bne     next
+        bne     more
         inc     ptr+1
-        bra     next
+        bra     more
 
 ended:
 .if STREAM != "ending"
@@ -47,7 +47,7 @@ ended:
 .if SYNC
         syncfs  #1
 .end
-        exit    #0
+        ria_exit #0
 
 text:   .byte   stream(STREAM), 0
 

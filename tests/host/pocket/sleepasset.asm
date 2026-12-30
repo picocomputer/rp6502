@@ -11,7 +11,7 @@ CHUNK   = 64
 .asset "song", [f"AAAA asset line {i:02d} AAAA\r\n" for i in range(24)]
 
         * = $0200
-start:  open    "ROM:song", #O_RDONLY
+start:  open_file "ROM:song", #O_RDONLY
         sta     fd
         cmp     #$FF
         bne     opened
@@ -20,18 +20,18 @@ start:  open    "ROM:song", #O_RDONLY
         stp
 opened: say     "probe A reading ROM:song\r\n"
 
-next:   f_lseek #0, #SEEK_SET, fd
+more:   f_lseek #0, #SEEK_SET, fd
         read_xstack #MARK, fd
         cpx     #$FF
         bne     read
         say     "\r\nREAD FAILED e="
         jsr     show_errno
-        jmp     next
+        jmp     more
 read:   cmp     #MARK
         beq     whole
         xstack_drop
         say     "\r\nSHORT HEAD\r\n"
-        jmp     next
+        jmp     more
 
 whole:  lda     RIA_XSTACK
         sta     letter
@@ -56,18 +56,18 @@ rest:   read_xstack #CHUNK, fd
         bra     rest
 
 tick:   inc     passes
-        jne     next
+        jne     more
         lda     #'.'
         jsr     putc
         inc     passes+1
         lda     passes+1
         and     #$0F
-        jne     next
+        jne     more
         say     "\r\n"
         lda     letter
         jsr     putc
         say     " ok\r\n"
-        jmp     next
+        jmp     more
 
 show_errno:
         lda     RIA_ERRNO

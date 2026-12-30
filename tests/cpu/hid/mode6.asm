@@ -103,10 +103,10 @@ loop:   lda     RIA_RW0
         inc     shape
         lda     shape
         cmp     #SHAPES + 1
-        bne     set
+        bne     put
         lda     #0
         sta     shape
-set:    sta     RIA_RW1
+put:    sta     RIA_RW1
 
 right:  bbr1    pressed, loop
         lda     canvas

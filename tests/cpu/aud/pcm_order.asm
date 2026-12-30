@@ -23,7 +23,7 @@ counts: .res 2 * len(FROM_XRAM + FROM_XSTACK)   ; what each write returns
 done:   .res 1
 
         * = $0300
-start:  open    "PCM:1,8,1", #O_WRONLY
+start:  open_file "PCM:1,8,1", #O_WRONLY
         sta     fd
 .for i, count in enumerate(FROM_XRAM)
         write_xram #bytes_xram+sum(FROM_XRAM[:i]), #count, fd

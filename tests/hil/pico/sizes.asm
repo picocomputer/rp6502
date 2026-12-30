@@ -49,7 +49,7 @@ start:  ask     SIZE
         ask     CURSOR
 
         say     "\33c\r\ndone\r\n"
-        exit    #0
+        ria_exit #0
 
 print_answer:
         jsr     read_answer

@@ -33,7 +33,7 @@ sounds_start:
         cpx     #size(opl_registers, opl_registers_end)
         bne     :-
 
-        open    "PCM:48000,16,2", #O_WRONLY
+        open_file "PCM:48000,16,2", #O_WRONLY
         rts
 
 WAVES = (0, 1, 2, 4, 0, 1, 4, 3)        ; of the PSG's voices; 4 is noise

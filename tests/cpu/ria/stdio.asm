@@ -9,15 +9,15 @@ EXIT_CODE = 3
 start:  xstack_push "err\n"
         write_xstack #2
 
-next:   read_xstack #1, #0      ; one byte
+more:   read_xstack #1, #0      ; one byte
         tax
         beq     ended
         write_xstack #1         ; the byte that the read left on XSTACK
-        bra     next
+        bra     more
 
 ended:  xstack_push "eof\n"
         write_xstack #1
-        exit    #EXIT_CODE
+        ria_exit #EXIT_CODE
 
 def test_stdio(rom):
     """stdin, stdout and stderr on pipes."""

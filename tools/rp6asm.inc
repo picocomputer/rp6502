@@ -22,7 +22,7 @@ RIA_RW1     = $FFE8             ; the same again, to use two places in XRAM at o
 RIA_STEP1   = $FFE9
 RIA_ADDR1   = $FFEA             ; 2 bytes
 
-RIA_XSTACK  = $FFEC             ; write to push a byte, read to pull one
+RIA_XSTACK  = $FFEC             ; write to push a byte, read to pop one
 RIA_ERRNO   = $FFED             ; 2 bytes: why the last call failed, one of the E names below
 RIA_OP      = $FFEF             ; write the number of an operation to start it, as f_lseek.op
 RIA_IRQ     = $FFF0             ; write to turn interrupts on, read to see which came
@@ -112,11 +112,11 @@ VIA_PA2     = VIA+$F            ; port A without the handshake
 
 .macro xreg device, channel, index, *values
 
-def is_zero(byte):              # a name defined further down is not known yet
+def ria_is_zero(byte):              # a name defined further down is not known yet
     return isinstance(byte, int) and byte == 0
 
 .macro push byte
-.if is_zero(byte)
+.if ria_is_zero(byte)
         stz     RIA_XSTACK
 .else
         lda     #byte
@@ -129,7 +129,7 @@ def is_zero(byte):              # a name defined further down is not known yet
 .end
 
 count = 3 + 2 * len(values)
-zeros = sum([is_zero(byte) for byte in [device, channel, index]
+zeros = sum([ria_is_zero(byte) for byte in [device, channel, index]
              + [byte for v in values if isinstance(v, int) for byte in (>v, <v)]])
 
 ; Byte by byte, each takes 5 bytes of code, or 3 if it is zero. The loop takes
@@ -166,7 +166,7 @@ call:   lda     #$01
 ; Each takes its values in the order of the ABI, as the API page of the manual
 ; has them:
 ;
-;         open    "scores.dat", #O_RDONLY
+;         open_file "scores.dat", #O_RDONLY
 ;         bmi     failed
 ;         sta     fd
 ;         f_lseek #0, #SEEK_END, fd
@@ -176,23 +176,24 @@ call:   lda     #$01
 ; text that ends with a 0, or (pointer). It has at most 255 bytes.
 ;
 ; What an operation returns is in A and X, and the high half of an int32 in
-; RIA_SREG. A structure or other data is on XSTACK, where xstack_pull gets it.
+; RIA_SREG. When it fails, that is -1, so X is negative after an int8, a uint8
+; and an int16. pop= is what it leaves on XSTACK, for xstack_pop.
 ;
-; data is what an operation takes from XSTACK. xstack_push puts it there, or
-; another operation left it there, so it is not one of the values. An int64
-; that is there already is left out too:
+; "push" is data that an operation takes from XSTACK. xstack_push puts it
+; there, or another operation left it there, so it is not one of the values. An
+; int64 that is there already is left out too:
 ;
 ;         time
 ;         localtime
 ;         strftime "%H:%M"
 ;
-; Strings, xstack_push and xstack_pull share a few routines. A program that
+; Strings, xstack_push and xstack_pop share a few routines. A program that
 ; uses them says where those go, which must always be in memory:
 ;
 ;         .segment RP6ASM, after=CODE
 ;
-; The number of an operation is open.op, and outside of its values its own
-; names are open.O_RDONLY and so on.
+; The number of an operation is open_file.op, and outside of its values its own
+; names are open_file.O_RDONLY and so on.
 
 ; A size of number. int32 is one, and int32(place) says that this is what is
 ; in memory at place.
@@ -200,18 +201,9 @@ def ria_int(size, signed):
     def variable(place):
         return ria_variable(variable, place)
 
-    variable.size, variable.signed, variable.kind = size, signed, "int"
+    variable.size, variable.signed = size, signed
     variable.title = f"{'an int' if signed else 'a uint'}{8 * size}"
     return variable
-
-
-; What is no number: a string or data.
-def ria_other(kind):
-    def other():
-        pass
-
-    other.kind = kind
-    return other
 
 
 class ria_variable:
@@ -225,19 +217,25 @@ def ria_fits(value, size, signed):
     return low <= value < low + (1 << 8 * size)
 
 
-; Makes the macro for an operation, from its ABI. names are constants for its
-; values.
-def ria_op(op, *params, returns, **names):
+; Makes the macro for an operation, from its ABI. The names are those of its
+; values, each with its type, and of constants for them.
+def ria_op(op, /, returns, pop=None, **names):
+    constants = {name: value for name, value in names.items() if isinstance(value, int)}
+    params = {name: value for name, value in names.items() if name not in constants}
+
     def macro(*args: raw):
-        left_out = params[: len(params) - len(args)]    # on XSTACK already
-        if len(args) > len(params) or any(p.kind != "data" and p is not int64 for p in left_out):
-            given = [p for p in params if p.kind != "data"]
-            error(f"this takes {len(given)} value{'s' * (len(given) != 1)}, not {len(args)}")
+        if not all(isinstance(arg, raw) for arg in args):
+            error("this is a macro; write it without the parentheses, as an instruction")
             return
-        for param, arg in zip(params[len(left_out):], args):
-            if param.kind == "data":
-                error("xstack_push goes before this, for the data; leave it out here")
-            elif param.kind == "string":
+        left_out = [*params.values()][: len(params) - len(args)]    # on XSTACK already
+        if len(args) > len(params) or any(p not in ("push", int64) for p in left_out):
+            count = sum(p != "push" for p in params.values())
+            error(f"this takes {count} value{'s' * (count != 1)}, not {len(args)}")
+            return
+        for (name, param), arg in zip([*params.items()][len(left_out):], args):
+            if param == "push":
+                error(f"xstack_push goes before this, for {name}; leave it out here")
+            elif param == "string":
                 ria_string(arg)
             elif arg is args[-1] and param.size <= 4:
                 for byte, register in zip(ria_value(arg, param), ("RIA_A", "RIA_X", "RIA_SREG", "RIA_SREG+1")):
@@ -247,11 +245,11 @@ def ria_op(op, *params, returns, **names):
                 for byte in reversed(ria_value(arg, param, short)):
                     ria_store(byte, "RIA_XSTACK")
         ria_store(("#", op), "RIA_OP")
-        if returns:                     # exit does not
+        if returns:                     # ria_exit does not
             asm("jsr RIA_SPIN")
 
-    macro.op, macro.params, macro.returns, macro.names = op, params, returns, names
-    vars(macro).update(names)
+    macro.op, macro.params, macro.returns, macro.pop, macro.names = op, params, returns, pop, constants
+    vars(macro).update(constants)
     return macro
 
 
@@ -344,13 +342,13 @@ def xstack_push(source: raw, count: raw = None):
 ; Data from XSTACK to memory.
 ;
 ;         read_xstack #100, fd
-;         xstack_pull buffer              ; as many bytes as it read
+;         xstack_pop buffer              ; as many bytes as it read
 ;         f_stat  "scores.dat"
-;         xstack_pull entry, #f_stat_t.size
-def xstack_pull(target: raw, count: raw = None):
+;         xstack_pop entry, #f_stat_t.size
+def xstack_pop(target: raw, count: raw = None):
     xstack_place(target, "xstack_to")
     xstack_count(count)
-    asm("jsr xstack_pull_bytes")
+    asm("jsr xstack_pop_bytes")
 
 
 ; Empties XSTACK.
@@ -427,7 +425,7 @@ xstack_push_bytes:
 ; A and X bytes to xstack_to.
 .optional
 .in RP6ASM
-xstack_pull_bytes:
+xstack_pop_bytes:
         tay
         beq     :+
         inx                     ; for the bytes that Y counts
@@ -457,73 +455,6 @@ uint16      = ria_int(2, False)
 uint24      = ria_int(3, False)
 uint32      = ria_int(4, False)
 uint64      = ria_int(8, False)
-string      = ria_other("string")
-data        = ria_other("data")
-
-; The program
-exit            = ria_op($FF, int16, returns=None)
-argv            = ria_op($08, returns=int16)
-exec            = ria_op($09, data, returns=int16)
-ria_attr_get    = ria_op($0A, uint8, returns=int32)
-ria_attr_set    = ria_op($0B, int32, uint8, returns=int16)
-
-; Files
-open            = ria_op($14, string, uint8, returns=int16,
-                    O_RDONLY=$01, O_WRONLY=$02, O_RDWR=$03,
-                    O_CREAT=$10,        ; make the file if there is none
-                    O_TRUNC=$20,        ; empty it
-                    O_APPEND=$40,       ; begin at its end
-                    O_EXCL=$80)         ; with O_CREAT: fail if there is one
-close           = ria_op($15, uint8, returns=int16)
-read_xstack     = ria_op($16, uint16, uint8, returns=int16)
-read_xram       = ria_op($17, uint16, uint16, uint8, returns=int16)
-write_xstack    = ria_op($18, data, uint8, returns=int16)
-write_xram      = ria_op($19, uint16, uint16, uint8, returns=int16)
-f_lseek         = ria_op($1D, int32, int8, uint8, returns=int32,
-                    SEEK_SET=0, SEEK_CUR=1, SEEK_END=2)
-syncfs          = ria_op($1E, uint8, returns=int16)
-isatty          = ria_op($11, uint8, returns=int16)
-dup             = ria_op($12, uint8, returns=int16)
-dup2            = ria_op($13, int16, uint8, returns=int16)
-
-; Files by name
-f_stat          = ria_op($1F, string, returns=int16)    ; and an f_stat_t
-remove          = ria_op($1B, string, returns=int16)
-rename          = ria_op($1C, string, string, returns=int16)
-f_chmod         = ria_op($26, string, uint8, uint8, returns=int16)
-f_utime         = ria_op($27, string, uint16, uint16, uint16, uint16, returns=int16)
-
-; Directories and drives
-f_opendir       = ria_op($20, string, returns=int16)
-f_readdir       = ria_op($21, uint8, returns=int16)     ; and an f_stat_t
-f_closedir      = ria_op($22, uint8, returns=int16)
-f_telldir       = ria_op($23, uint8, returns=int32)
-f_seekdir       = ria_op($24, int32, uint8, returns=int16)
-f_rewinddir     = ria_op($25, uint8, returns=int16)
-f_mkdir         = ria_op($28, string, returns=int16)
-chdir           = ria_op($29, string, returns=int16)
-getcwd          = ria_op($2B, returns=int16)
-f_setlabel      = ria_op($2C, string, returns=int16)
-f_getlabel      = ria_op($2D, string, returns=int16)
-f_getfree       = ria_op($2E, string, returns=int16)    ; and 4 bytes of free blocks, 4 of all
-
-; The line editor
-ria_rln_lastkey = ria_op($30, returns=int16)
-ria_rln_peek    = ria_op($31, returns=int16)
-ria_rln_poke    = ria_op($32, string, returns=int16)
-
-; Time, in seconds as an int64, or as a tm
-time            = ria_op($3F, returns=int16)            ; and the seconds
-time_set        = ria_op($3E, int64, returns=int16)
-gmtime          = ria_op($3A, int64, returns=int16)     ; and a tm
-localtime       = ria_op($3B, int64, returns=int16)     ; and a tm
-mktime          = ria_op($3C, data, returns=int16)      ; a tm; and the seconds
-strftime        = ria_op($3D, data, string, returns=int16)
-
-; The files that are open when a program starts
-STDIN       = 0
-STDOUT      = 1
-STDERR      = 2
 
 ; What f_stat and f_readdir return on XSTACK
 .struct f_stat_t
@@ -549,6 +480,72 @@ tm_wday: .res   2               ; 0 is Sunday
 tm_yday: .res   2               ; 0 to 365
 tm_isdst: .res  2
 .end
+
+; The program
+ria_exit        = ria_op($FF, status=int16, returns=None)
+argv            = ria_op($08, returns=int16, pop="bytes")
+ria_exec        = ria_op($09, argv="push", returns=int8)
+ria_attr_get    = ria_op($0A, id=uint8, returns=int32)
+ria_attr_set    = ria_op($0B, val=int32, id=uint8, returns=int8)
+
+; Files
+open_file       = ria_op($14, path="string", oflag=uint8, returns=int8,
+                    O_RDONLY=$01, O_WRONLY=$02, O_RDWR=$03,
+                    O_CREAT=$10,        ; make the file if there is none
+                    O_TRUNC=$20,        ; empty it
+                    O_APPEND=$40,       ; begin at its end
+                    O_EXCL=$80)         ; with O_CREAT: fail if there is one
+close_file      = ria_op($15, fildes=uint8, returns=int8)
+read_xstack     = ria_op($16, count=uint16, fildes=uint8, returns=int16, pop="bytes")
+read_xram       = ria_op($17, xaddr=uint16, count=uint16, fildes=uint8, returns=int16)
+write_xstack    = ria_op($18, buf="push", fildes=uint8, returns=int16)
+write_xram      = ria_op($19, xaddr=uint16, count=uint16, fildes=uint8, returns=int16)
+f_lseek         = ria_op($1D, offset=int32, whence=int8, fildes=uint8, returns=int32,
+                    SEEK_SET=0, SEEK_CUR=1, SEEK_END=2)
+syncfs          = ria_op($1E, fildes=uint8, returns=int8)
+isatty          = ria_op($11, fildes=uint8, returns=int8)
+dup             = ria_op($12, fildes=uint8, returns=int8)
+dup2            = ria_op($13, fildes=int16, fildes2=uint8, returns=int8)
+
+; Files by name
+f_stat          = ria_op($1F, path="string", returns=int8, pop=f_stat_t)
+remove          = ria_op($1B, name="string", returns=int8)
+rename          = ria_op($1C, oldname="string", newname="string", returns=int8)
+f_chmod         = ria_op($26, path="string", attr=uint8, mask=uint8, returns=int8)
+f_utime         = ria_op($27, path="string", fdate=uint16, ftime=uint16, crdate=uint16, crtime=uint16,
+                    returns=int8)
+
+; Directories and drives
+f_opendir       = ria_op($20, name="string", returns=int8)
+f_readdir       = ria_op($21, dirdes=uint8, returns=int8, pop=f_stat_t)
+f_closedir      = ria_op($22, dirdes=uint8, returns=int8)
+f_telldir       = ria_op($23, dirdes=uint8, returns=int32)
+f_seekdir       = ria_op($24, loc=int32, dirdes=uint8, returns=int8)
+f_rewinddir     = ria_op($25, dirdes=uint8, returns=int8)
+f_mkdir         = ria_op($28, name="string", returns=int8)
+chdir           = ria_op($29, name="string", returns=int8)
+getcwd          = ria_op($2B, returns=uint8, pop="string")
+f_setlabel      = ria_op($2C, name="string", returns=int8)
+f_getlabel      = ria_op($2D, drive="string", returns=int8, pop="string")
+f_getfree       = ria_op($2E, drive="string", returns=int8, pop=(uint32, uint32))   ; free, and in all
+
+; The line editor
+ria_rln_lastkey = ria_op($30, returns=int8, pop=(uint8, "string"))      ; the action, and the key
+ria_rln_peek    = ria_op($31, returns=uint8, pop=(uint8, "string"))     ; the cursor, and the text
+ria_rln_poke    = ria_op($32, poke="string", returns=int8)
+
+; Time, in seconds as an int64, or as a tm
+time            = ria_op($3F, returns=int8, pop=int64)
+time_set        = ria_op($3E, time=int64, returns=int8)
+gmtime          = ria_op($3A, time=int64, returns=int8, pop=tm)
+localtime       = ria_op($3B, time=int64, returns=int8, pop=tm)
+mktime          = ria_op($3C, tm="push", returns=int8, pop=int64)
+strftime        = ria_op($3D, tm="push", format="string", returns=int16, pop="string")
+
+; The files that are open when a program starts
+STDIN       = 0
+STDOUT      = 1
+STDERR      = 2
 
 ; Why an operation failed, as RIA_ERRNO has it. A program that uses these
 ; numbers selects them first:

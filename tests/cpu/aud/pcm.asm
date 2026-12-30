@@ -25,11 +25,11 @@ fd:     .res 1
 frame:  .res 1
 
         * = $0300
-start:  open    "PCM:22050,16,1", #O_WRONLY
+start:  open_file "PCM:22050,16,1", #O_WRONLY
         sta     fd
         store   place, <table
         store   place+1, >table
-next:   lda     RIA_VSYNC
+more:   lda     RIA_VSYNC
         sta     frame
 :       lda     RIA_VSYNC
         cmp     frame
@@ -51,10 +51,10 @@ fill:   sec
         adc     place+1
         sta     place+1
         cmp     #>table_end
-        bne     next
+        bne     more
         lda     place
         cmp     #<table_end
-        bne     next
+        bne     more
         store   place, <table   ; at the end, so on from the start
         store   place+1, >table
         bra     fill

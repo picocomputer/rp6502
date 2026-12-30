@@ -53,7 +53,7 @@ start:  xreg    0, 1, 1, opl
         ask     RIA_ATTR_OPL_OVERRUNS, overruns
 
 ; The silence plays out within a frame. Three frames later is after it.
-        open    "PCM:48000,8,1", #O_WRONLY
+        open_file "PCM:48000,8,1", #O_WRONLY
         sta     fd
         write_xram #silence, #size(silence, silence_end), fd
         ldx     #3

@@ -9,7 +9,7 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 ; argv[0] of 256 bytes is one more than a path may hold, so exec fails and the
 ; program carries on.
         xstack_push b"\4\0\0\0" + b"y" * 256 + b"\0"
-        exec
+        ria_exec
         sta     result
         stx     result+1
         lda     RIA_ERRNO
@@ -17,15 +17,14 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         xstack_drop
 
         xstack_push "\4\0\0\0y.rp6502\0"
-        exec
-        exit    #1              ; it came back, so it failed
+        ria_exec
+        ria_exit #1             ; it came back, so it failed
 
         * = $0400
 result: .res 2
 errno:  .res 1
 
-import os
-from contextlib import chdir
+import contextlib, os
 from rp6asm import Program
 
 def test_execrel(rom):
@@ -34,7 +33,7 @@ def test_execrel(rom):
     y = Program(os.path.join(os.path.dirname(rp6502.__file__), "../tests/lib"))
     y.asm('.include "../ria/argv.asm"')
     y.write(os.path.join(folder, "y.rp6502"))
-    with chdir(folder), rp6502.Emu(rom) as emu:
+    with contextlib.chdir(folder), rp6502.Emu(rom) as emu:
         cwd = os.getcwd().replace("\\", "/")
         drive = "" if os.name == "nt" else "FS:"
         emu(rf"""

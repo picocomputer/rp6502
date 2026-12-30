@@ -17,7 +17,7 @@ line:   tya
         cpy     #DCON_LINES
         bne     line
         say     "done\r\n"
-        exit    #0
+        ria_exit #0
 
 text:   .byte   DCON_TEXT
 text_end:

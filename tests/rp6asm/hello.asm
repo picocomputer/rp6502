@@ -14,7 +14,7 @@ wait:   bit RIA_READY       ; bit 7 set: ready to send
         bne loop
 done:   stz RIA_A           ; exit code 0
         stz RIA_X
-        lda #exit.op
+        lda #ria_exit.op
         sta RIA_OP
 
 message:

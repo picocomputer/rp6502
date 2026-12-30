@@ -224,9 +224,6 @@ class Cycles(unittest.TestCase):
         self.assertEqual(errors(" .byte size(1, 2, 3)\n .byte cycles(1).max"), [
             "1:8: size() takes two addresses: size(start, end)", "2:8: cycles() takes two addresses: cycles(start, end)"])
         self.assertEqual(errors(text + "t: .byte size(b1, a1)"), ["4:10: size() goes from $0205 to $0200, which is before it"])
-        # The name stays free for the program.
-        self.assertEqual(code(".macro size\n nop\n.end\ns: size\ne: .byte size(s, e)"), b"\xEA\1")
-        self.assertEqual(code(".macro m size\n .byte size\n.end\n m 3"), b"\3")
 
     def test_python_can_decide_by_them(self):
         text = "if cycles(a1, b1).max > 3: asm(' nop')\na1: lda {}\nb1:"
@@ -344,8 +341,38 @@ class Expressions(unittest.TestCase):
         program.byte(i for i in range(3))
         self.assertEqual(program.build().pieces, [(0x200, bytes(range(3)))])
 
-    def test_a_name_and_a_function(self):
-        self.assertEqual(code("sum: .byte sum([1, 2]), <sum"), bytes.fromhex("0300"))
+    def test_a_name_means_one_thing(self):
+        for text, *want in (
+            ("next: nop\nmap = 3\nEOFError: nop\nsize: nop\nclass: nop", "1:1: next is a Python function and cannot be a name",
+             "2:1: map is a Python type and", "3:1: EOFError is a Python exception and", "4:1: size is a function of the assembler and",
+             "5:1: class is a Python keyword and"),
+            (".macro m len\n.end\n.for id in [1]\n.end\n.namespace max\n.end\n.segment min", "1:10: len is a", "3:6: id is a",
+             "5:1: max is a", "7:1: min is a"),
+            ("k = 1\nl: nop\n.macro m\n.end\n.namespace n\n.end\nif True:\n    k = 2\nl, m = 3, 4\nimport os as n",
+             "8:5: k is already a constant, defined on line 1", "9:1: l is already a label, defined on line 2",
+             "9:1: m is already a macro, defined on line 3", "10:1: n is already a namespace, defined on line 5"),
+            ("if True:\n    k = 2\nimport os\nclass c: pass\ndef d(): pass\nk = 1\nos: nop\n.macro c\n.end\nd = 5",
+             "6:1: k is already a Python variable, defined on line 2", "7:1: os is already a Python module, defined on line 3",
+             "8:1: c is already a Python class, defined on line 4", "10:1: d is already a Python function, defined on line 5"),
+            ("from math import *\npi: nop", "2:1: pi is already a Python variable, defined on line 1"),
+            (".macro m n\n.end\n m(5)", "3:2: m is a macro; write it without the parentheses"),
+            (" lda len\n next 5", "1:6: len is a Python function, not a value", "2:2: next is a Python function, not an instruction"),
+        ):
+            with self.subTest(text):
+                found = errors(text)
+                self.assertEqual(len(found), len(want), found)
+                self.assertTrue(all(map(str.startswith, found, want)), found)
+        # A function's own variables, an @name, a field and Python's own names are no conflict.
+        self.assertEqual(code("""k = 7
+from math import *
+def f(k):
+    size = k + 1
+    return size
+def g(): return k
+.struct s
+next: .res 2
+.end
+@len: .byte f(2), g(), s.next, max(1, 2), len("abc"), size(@len, @len)"""), bytes.fromhex("0307 0002 0300"))
 
 
 class InsideNames(unittest.TestCase):
@@ -369,9 +396,9 @@ class InsideNames(unittest.TestCase):
 _ = 2
 total = 3
 * = $0200
-next: nop
+after: nop
 @_: nop
-@total: .byte <@_ + _, <@total + total, [<@_ + _ for _ in range(2)], * - next
+@total: .byte <@_ + _, <@total + total, [<@_ + _ for _ in range(2)], * - after
 """), bytes([0xEA, 0xEA, 3, 5, 1, 2, 2]))
 
 
@@ -429,11 +456,11 @@ class Errors(unittest.TestCase):
             ("v equ 5", "1:1: v is not an instruction"),
             ("v += 5\n lda v", "1:1: write v = value"),
             ("v = 1\nv += 5\n lda v", "2:1: v is a constant, and its value cannot change"),
-            ("jmp return\nreturn: rts\n sta in", "1:5: return is a word of Python", "2:1: return is a word", "3:6: in is"),
+            ("jmp return\nreturn: rts\n sta in", "1:5: return is a Python keyword", "2:1: return is a Python keyword", "3:6: in is"),
             (" bbr0 $1234,*", "1:7: 4660 ($1234) is not in zero page"),
             (" jsr s::v", "1:7: cannot read this expression at :"),
             (" lda #.lobyte(5)", "1:7: cannot read this expression at ."),
-            (" .byte 1 .and 2, 1 <> 2", "1:11: and is a word of Python and cannot be a name"),
+            (" .byte 1 .and 2, 1 <> 2", "1:11: and is a Python keyword and cannot be a name"),
             (" .byte 1 <> 2", "1:10: write != for <>"),
             (" lda #<(1000 / 10)", "1:7: 100.0 is not a whole number; divide with //"),
             (r" cmp #'\'", r"1:7: a backslash is '\\'"),
@@ -581,7 +608,7 @@ done:
         self.assertEqual(code(text), bytes.fromhex("A200 EE0102 0102 0202"))
         self.assertEqual(code(".macro ld v\n lda {v}\n.end\n ld #5\n ld <k\nk = 1"), bytes.fromhex("A905 A501"))
         self.assertEqual(code("i = 1\n .byte {1: 2, 3: 4}[i], len({i, 2}), t{i+1}\nt2 = 7"), b"\2\2\7")
-        self.assertEqual(code(".macro m n\n .word {n}, n\n.end\n m print\nprint:"), bytes.fromhex("0402 0402"))
+        self.assertEqual(code(".macro m n\n .word {n}, n\n.end\n m printer\nprinter:"), bytes.fromhex("0402 0402"))
         self.assertEqual(code("k = 1\n .word (\n  t{k},\n  2)\nt1 = 7"), b"\7\0\2\0")
 
     def test_braces_put_in_the_name_that_was_given(self):
@@ -592,10 +619,6 @@ done:
         self.assertEqual(code("k = 5\ndef var(n): asm('z_{n}: .byte n')\n var k\n .word z_k"), bytes.fromhex("05 0002"))
         self.assertEqual(code(".macro var n\nz_{n}: .byte 0\n.end\n.for i in range(2)\n var i\n.end\n .word z_1"),
                          bytes.fromhex("00 00 0102"))
-
-    def test_macros_with_our_names(self):
-        for name in "word store size file".split():
-            self.assertEqual(code(f".macro {name} x1\n .byte x1\n.end\n {name} 5\nl: jmp l"), b"\5\x4C\1\2")
 
     def test_a_macro_with_a_name_made_up(self):
         self.assertEqual(code(".for i in range(2)\n.macro set{i}\n lda #i\n.end\n.end\n set1"), b"\xA9\1")
@@ -617,7 +640,7 @@ done:
         self.assertEqual(code(text), bytes.fromhex("0100 0202 0304 0304"))
         self.assertEqual(errors(text + "\n m"), ["10:2: m needs p, and p is missing"])
         self.assertEqual(errors(text + "\n m 1, q=2"), ["10:9: m has no q, only p, *rest"])
-        self.assertEqual(code(".macro bytes *names\n.for n in names\n{n}: .byte 0\n.end\n.end\n bytes p, q\n .word q"),
+        self.assertEqual(code(".macro zeros *names\n.for n in names\n{n}: .byte 0\n.end\n.end\n zeros p, q\n .word q"),
                          bytes.fromhex("0000 0102"))
         # A list that holds a value from further down, in an expression that waits for another.
         self.assertEqual(code(".macro m p, *rest\n .byte [p] + [<v for v in rest]\n.end\n m k, l\nk = 5\nl:"), b"\5\2")
@@ -731,12 +754,12 @@ o{c}_copy: .byte o{c}
 .end
 .asset "image", STARTUP, IMAGE
 .asset "sound", SOUND
-.for name, size in SIZES
+.for name, length in SIZES
 .in {name}
 .if name in ("ZEROPAGE", "LOWBSS", "BUFFERS", "SVZ", "GVARS")
-        .bss size
+        .bss length
 .else
-        .res size
+        .res length
 .end
 .end
 .end
@@ -891,8 +914,8 @@ $0301-$FEFF   64511          (free)
         self.assertEqual(errors(".region w, at=5, holds=(cave, cage)\n.overlay cage, holds=C\n.segment C"), ["1:25: there is no segment or overlay cave"])
 
     def test_overlays(self):
-        text = (".region level, at=$4000, max=$6000{}\n.overlay castle{}\n.overlay cave{}\n.segment CVARS, bss{}\nmap: .bss 10\n"
-                ".segment CASTLE{}\ncastle_run: sta map\n rts\n.segment CAVE{}\n nop\n * = $200\nstart: jsr castle_run\n.word cave.start, level.size\n"
+        text = (".region level, at=$4000, max=$6000{}\n.overlay castle{}\n.overlay cave{}\n.segment CVARS, bss{}\nplan: .bss 10\n"
+                ".segment CASTLE{}\ncastle_run: sta plan\n rts\n.segment CAVE{}\n nop\n * = $200\nstart: jsr castle_run\n.word cave.start, level.size\n"
                 '.asset "all", castle, cave\n')
         for words in (
             ("", ", in=level, holds=(CASTLE, CVARS)", ", in=level, holds=CAVE", "", "", ""),
@@ -1795,6 +1818,22 @@ dest = $30
 class Arrays(unittest.TestCase):
     """What has a tolist(), as the arrays of NumPy, goes in .byte as it is."""
 
+    def test_texts_in_words(self):
+        """.word has the address of a text or bytes, which go after the code."""
+        with open(os.path.join(HERE, "hello.asm"), "rb") as f:
+            hello = f.read()
+        for args in ('"AB", b"C\\0", k, 7', '["AB", (b"C\\0", k)], 7'):
+            self.assertEqual(code(f"start: .word {args}\n rts\nk:"), b"\x09\2\x0B\2\x09\2\7\0\x60" + b"ABC\0")
+        self.assertEqual(code('t: .word [n + "\\0" for n in ["A", "B"]], [[1, 2], [3, 4]]'),
+                         bytes.fromhex("0C02 0E02 0100 0200 0300 0400 4100 4200"))
+        program = rp6asm.Program(HERE)
+        program.asm('.segment RP6ASM, at=$0400\n * = $0300\n .word file("hello.asm")')
+        self.assertEqual(dict(program.build().pieces), {0x300: b"\0\4", 0x400: hello})
+        self.assertEqual(code(".macro m *names\n .word names\n.end\n.for i in [1, 2]\n m \"A\", \"B\"\n.end\n"),
+                         bytes.fromhex("0802 0902 0A02 0B02") + b"ABAB")
+        self.assertEqual(errors(' .word t\nt = "A"\n .dword "B"'), [
+            "1:8: define this text further up: .word puts it in memory when it comes to it", '3:9: a number is needed here, not the text "B"; write \'B\' for the character\'s number'])
+
     def test_an_array(self):
         self.assertEqual(code("from array import array\n .byte array(\"B\", [1, 2]), 3\n .word array(\"H\", [1, 0x1234])"), bytes.fromhex("010203 0100 3412"))
         self.assertEqual(errors("from array import array\n .byte 5, array(\"H\", [1, 256])"), [
@@ -1853,8 +1892,8 @@ class Optional(unittest.TestCase):
     F = "\n.optional\nf: inx\n rts\n.end"
 
     def test_only_what_is_used(self):
-        library = "\n.optional\nhex: jsr put\n rts\n.end\n.optional\nput: sta $FFE1\n rts\n.end\n.optional\nclear: jmp clear\n.end"
-        self.assertEqual(code("start: jsr hex" + library), bytes.fromhex("200302 200702 60 8DE1FF 60"))
+        library = "\n.optional\nshow: jsr put\n rts\n.end\n.optional\nput: sta $FFE1\n rts\n.end\n.optional\nclear: jmp clear\n.end"
+        self.assertEqual(code("start: jsr show" + library), bytes.fromhex("200302 200702 60 8DE1FF 60"))
         self.assertEqual(code("start: jsr put" + library), bytes.fromhex("200302 8DE1FF 60"))
         self.assertEqual(code("start: rts" + library), b"\x60")
         self.assertEqual(code("start: rts\n.optional\np: jsr q\n.end\n.optional\nq: jsr p\n.end"), b"\x60")
@@ -2009,16 +2048,16 @@ class Weak(unittest.TestCase):
         self.assertEqual(code(".macro m\n inx\n.end\ndef g(): return 2\n" + weak + " m\n .byte g()"), b"\xE8\2")
 
     def test_messages(self):
-        half = " jsr open\n jsr close\n{}.weak\nopen: nop\nclose: nop\n.end"
+        half = " jsr begin\n jsr finish\n{}.weak\nbegin: nop\nfinish: nop\n.end"
         none = "this .weak block defines no name that could be replaced"
         for text, *want in (
-            (half.format("") + "\nopen: rts",
-             "2:6: close is not defined; your open replaces the .weak block that had it (line 3), so define close too"),
+            (half.format("") + "\nbegin: rts",
+             "2:6: finish is not defined; your begin replaces the .weak block that had it (line 3), so define finish too"),
             (".weak\n .byte 1\n@a: nop\n.if 1\n nop\n.end\n.end", "1:1: " + none), (".weak\n.end", "1:1: " + none),
             (".weak\ndef f(): return 1\n.end\n.weak\ndef f(): return 2\n.end", "5:1: f is in another .weak block already; only one can have it"),
             (".weak k = 1\n lda #k", "1:1: write .weak, k = 1 and .end on three lines"),
-            (half.format("open: rts\n"),
-             "2:6: close is not defined; your open replaces the .weak block that had it (line 4), so define close too"),
+            (half.format("begin: rts\n"),
+             "2:6: finish is not defined; your begin replaces the .weak block that had it (line 4), so define finish too"),
             (".weak\nk = 1\n.end\n.weak\nk = 2\n.end\nk = 3", "5:1: k is already defined on line 2; only one .weak block can have it"),
             (".weak\nk = 1\nk = 2\n.end", "3:1: k is already defined on line 2"),
             (".weak\nk = 1\n.end\n.if k == 1\nk = 2\n.end", "2:1: this value never settles: what the source makes of it changes it"),
@@ -2029,7 +2068,7 @@ class Weak(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(errors(text), want)
         for text, name, want in (
-            (half.format(""), "open", "close is not defined; -D open replaces the .weak block that had it (line 3), so define close too"),
+            (half.format(""), "begin", "finish is not defined; -D begin replaces the .weak block that had it (line 3), so define finish too"),
             ("k = 1", "k", "-D cannot change k; put this line in a .weak block"),
         ):
             with self.assertRaises(rp6asm.BuildError) as raised:
@@ -2047,9 +2086,9 @@ class ScriptErrors(unittest.TestCase):
             (".if v = 5\n.end", "1:7: cannot read this expression at =; to compare, write =="),
             ("s: .if e - s > 3\n nop\n.else\n .res 5\n.end\ne:", "1:4: this condition contradicts itself"),
             (".for i in range(5 - (e - s))\n .byte i\n.end\ns: .res e2 - s2\ne:\ns2: .if e - s < 1\n nop\n .end\ne2:", "1:1: this value never settles"),
-            ("v = 3\nif True:\n    v = 4\n lda #v", "3:5: v is a constant, and its value cannot change"),
-            ("n = 0\ndef f():\n    global n\n    n += 1\n f\n lda #n", "4:5: n is a constant"),
-            ("if True: v = 4\nv: lda #v\n bne v", "2:9: v is a name of the program, defined on line 2, and a variable of Python"),
+            ("v = 3\nif True:\n    v = 4\n lda #v", "3:5: v is already a constant, defined on line 1"),
+            ("n = 0\ndef f():\n    global n\n    n += 1\n f\n lda #n", "5:2: n is a constant, defined on line 1, and a Python variable too"),
+            ("if True: v = 4\nv: lda v\n bne v", "2:1: v is already a Python variable, defined on line 1"),
             (".if 0\n.elsif 1\n nop\n.endif", "1:1: this .if has no .end", "2:1: there is no .elsif", "4:1: there is no .endif"),
             (".if 0\n nop\n.else if 1\n nop\n.end if", "3:1: write .elif for .else if", "5:1: nothing goes after .end"),
             (".macro m\n.if 0\n.esle\n.end\n.end", "3:1: there is no .esle"),
@@ -2061,7 +2100,7 @@ class ScriptErrors(unittest.TestCase):
             (".macro m\n .byte i\n.end\n.for i in [1]\n m\n.end", "2:8: i is a variable where this macro is used"),
             (".macro m op\n {opp} #1\n {op #1\n.end\n m lda", "2:3: opp is not defined", "3:2: this { is never closed"),
             (" .word [t{i} for i in range(3)]", "1:11: i is not known yet: { } is filled in before the line runs"),
-            (".macro f\n.end\ndef f(): pass", "1:1: f is a .macro and a def too"),
+            (".macro f\n.end\ndef f(): pass", "3:1: f is already a macro, defined on line 1"),
             (" lda #f(1)\ndef f(n): return n", "1:7: f is only defined further down; a def comes before"),
             ("if 1: total += 1\n .byte total", "1:1: total is not defined"),
             ("import nowhere\nfrom nowhere import f\n f 3\n lda #f(3)\n ldq", "1:1: ModuleNotFoundError", "2:1: ModuleNotFoundError", "5:2: ldq"),
@@ -2089,7 +2128,7 @@ class ScriptErrors(unittest.TestCase):
              "7:6: mix is private to sound; to use it all the same, write unsafe(sound.mix)",
              "8:6: sound has no ply", "9:6: sound is a namespace"),
             (".namespace s, public=(p, q)\np:\n.end", "1:26: q is not defined in s"),
-            ("def f(p): pass\n f\n lda f", "2:2: f() missing 1 required positional argument", "3:6: f is a function of Python"),
+            ("def f(p): pass\n f\n lda f", "2:2: f() missing 1 required positional argument", "3:6: a number is needed here, not the function f"),
             ("def f():\n    lda #5\n    return 3\n ldq", "2:5: lda is in lines of Python"),
             ("if 1:\n        nop", "2:9: nop is in lines of Python"),
             ("import os ; the files", "1:17: SyntaxError: invalid syntax; a comment on a line of Python starts with #"),
@@ -2261,7 +2300,7 @@ class Operations(unittest.TestCase):
             ("read_xstack uint8(v), #3", "v+0 A=03"),
             # Those after it are whole.
             ("read_xram #1, #2, #3", "01 00 02 A=03"), ("read_xram v, uint8(v), v", "v+1 v+0 00 v+0 A=v+0"),
-            ("exit #5", "A=05 X=00"), ("exit uint8(v)", "A=v+0 X=00"),
+            ("ria_exit #5", "A=05 X=00"), ("ria_exit uint8(v)", "A=v+0 X=00"),
             # 64 bits are pushed, also when they are the last.
             ("localtime #200", "00 C8"), ("localtime v", " ".join(f"v+{i}" for i in reversed(range(8)))), ("localtime", ""),
         ):
@@ -2270,60 +2309,57 @@ class Operations(unittest.TestCase):
 
     def test_names(self):
         """An operation's own names mean something in its values, and others
-        are free for the program, before and after it defines them."""
-        self.assertEqual(code(self.HEAD + "lda #open.O_CREAT\n lda #f_lseek.op"), bytes.fromhex("A910 A91D"))
+        are free for the program."""
+        self.assertEqual(code(self.HEAD + "lda #open_file.O_CREAT\n lda #f_lseek.op"), bytes.fromhex("A910 A91D"))
         self.assertEqual(errors(self.HEAD + "lda #SEEK_END"), ["5:13: SEEK_END is not defined"])
-        for name in ("open", "time", "data", "string", "int8", "SEEK_END"):
-            use = f" lda {name}\n f_lseek #0, #SEEK_END, #1\n xstack_pull {name}\n ldx #size({name}, {name}_end)\n"
-            label = f"{name}: nop\n{name}_end:"
+        for name in ("path", "string", "push", "SEEK_END"):
             with self.subTest(name):
-                self.assertEqual(errors(self.HEAD + use + label), [])
-                self.assertEqual(errors(self.HEAD + label + use + " nop"), [])
-        self.assertEqual(errors(self.HEAD + """bra next
-.macro m
- xstack_pull data
- lda open
- bra next
-open: nop
-data: nop
-next:
-.end
-next: m"""), [])
+                self.assertEqual(errors(self.HEAD + f"f_lseek #0, #SEEK_END, #1\n xstack_pop {name}\n{name}: nop"), [])
 
     def test_python_keeps_its_own(self):
-        """The names of operations are not in the way of Python."""
-        self.assertEqual(code("""import time
+        """No operation is in the way of a function of Python."""
+        self.assertEqual(code("""import time as clock
 .include "rp6asm.inc"
 .segment RP6ASM, at=$1000
 def mode():
-    time.time()
+    clock.time()
     with open(rp6502.__file__) as f:
         return f.mode
 import rp6502
  * = $0200
 start: time
- .byte time.op, time.gmtime(0).tm_mon, mode()"""), bytes.fromhex("A93F 8DEFFF 20F1FF 3F 01") + b"r")
+ .byte time.op, mode()"""), bytes.fromhex("A93F 8DEFFF 20F1FF 3F") + b"r")
+        for text in ("import time", "from os import remove"):
+            self.assertRegex(errors('.include "rp6asm.inc"\n' + text)[0], r"^2:1: (time|remove) is already a macro, defined at ")
 
     def test_value(self):
-        """A label comes before a function of the same name."""
-        program = build('.include "rp6asm.inc"\nstart: nop\nerror: nop\nopen: nop\ndef five(): return 5')
-        self.assertEqual((program.value("error"), program.value("open"), program.value("close").op), (0x201, 0x202, 0x15))
+        program = build('.include "rp6asm.inc"\nstart: nop\ndef five(): return 5')
+        self.assertEqual(program.value("close_file").op, 0x15)
         self.assertEqual(program.value("five")(), 5)
+
+    def test_definitions(self):
+        program = build('.include "rp6asm.inc"\nstart: nop')
+        f_stat, mktime, uint8 = map(program.value, ("f_stat", "mktime", "uint8"))
+        self.assertEqual((f_stat.params, f_stat.pop), ({"path": "string"}, program.value("f_stat_t")))
+        self.assertEqual((mktime.params, mktime.pop), ({"tm": "push"}, program.value("int64")))
+        self.assertIs(program.value("getcwd").returns, uint8)
 
     def test_mistakes(self):
         for line, want in (
-            ('open "x"', "8: this takes 2 values, not 1"), ("strftime", "8: this takes 1 value, not 0"),
-            ("close #300", "8: 300 does not fit in a uint8"), ("f_lseek #0, #128, #1", "8: 128 does not fit in an int8"),
-            ("close uint16(v)", "8: this takes a uint8, not a uint16"), ("write_xstack v, v",
-             "8: xstack_push goes before this, for the data; leave it out here"),
-            ("close nothing", "14: nothing is not defined"), ("close #", "15: a value is missing here"),
+            ('open_file "x"', "8: this takes 2 values, not 1"), ("strftime", "8: this takes 1 value, not 0"),
+            ("close_file #300", "8: 300 does not fit in a uint8"), ("f_lseek #0, #128, #1", "8: 128 does not fit in an int8"),
+            ("close_file uint16(v)", "8: this takes a uint8, not a uint16"), ("write_xstack v, v",
+             "8: xstack_push goes before this, for buf; leave it out here"),
+            ("close_file nothing", "19: nothing is not defined"), ("close_file #", "20: a value is missing here"),
             (f'remove "{"x" * 256}"', "8: this string has 256 characters, and 255 is the most"), (f'remove "{"x" * 255}"', None),
         ):
             with self.subTest(line[:40]):
                 self.assertEqual(errors(self.HEAD + line), [f"5:{want}"] if want else [])
-        self.assertEqual(errors(self.HEAD + "nop\nclose: nop\n close #1"), [
-            "7:2: close is a label here, defined on line 6, and an instruction too; give the label another name"])
-        self.assertEqual(build('.include "rp6asm.inc"\nstart: close #1').memory().count("RP6ASM"), 0)
+        with open(os.path.join(TOOLS, "rp6asm.inc")) as f:
+            line = 1 + f.read().split("\nclose_file ")[0].count("\n") + 1
+        self.assertEqual(errors(self.HEAD + "nop\nclose_file: nop\n close_file #1"), [
+            f"6:1: close_file is already defined at {os.path.normpath(os.path.join(TOOLS, 'rp6asm.inc'))}:{line}"])
+        self.assertEqual(build('.include "rp6asm.inc"\nstart: close_file #1').memory().count("RP6ASM"), 0)
 
     def test_raw(self):
         """A function gets what it marks as raw as it was written."""
@@ -2599,16 +2635,16 @@ def wave(a, b): return [b, a]
 
     def test_a_library(self):
         """Blocks in a file that is included, and what -D replaces."""
-        self.write("lib.inc", ".once\n.weak\nRATE = 5\n.end\n.optional\nhex: lda #RATE\n rts\n.end\n.optional\ndec1: rts\n.end\n")
-        text = '.include "lib.inc"\n.include "lib.inc"\nstart: jsr hex\n'
+        self.write("lib.inc", ".once\n.weak\nRATE = 5\n.end\n.optional\nshow: lda #RATE\n rts\n.end\n.optional\ndec1: rts\n.end\n")
+        text = '.include "lib.inc"\n.include "lib.inc"\nstart: jsr show\n'
         for more, want in ("", "A905 60 200002"), ("RATE = 7", "A907 60 200002"):
             program = rp6asm.Program(self.dir.name)
             program.source(text + more, os.path.join(self.dir.name, "p.asm"))
             self.assertEqual(program.build().pieces[0][1], bytes.fromhex(want))
         for text, want in (
-            ('.segment CODE, at=$0200\nstart: jsr hex\n.segment CAVE, at=$0300, public=()\n.include "lib.inc"\n',
-             "p.asm:2:12: error: hex is private to the segment CAVE, since lib.inc is included there; "
-             "put the .include after another .segment, or write unsafe(hex)\n"),
+            ('.segment CODE, at=$0200\nstart: jsr show\n.segment CAVE, at=$0300, public=()\n.include "lib.inc"\n',
+             "p.asm:2:12: error: show is private to the segment CAVE, since lib.inc is included there; "
+             "put the .include after another .segment, or write unsafe(show)\n"),
         ):
             self.assertEqual(self.run_command(text), (1, "", want))
 

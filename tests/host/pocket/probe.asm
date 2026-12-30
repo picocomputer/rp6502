@@ -7,7 +7,7 @@
 
 ; The file number and the length of a file: L0=03/0100
 .macro show_length tag, name
-        open    name, #O_RDONLY
+        open_file name, #O_RDONLY
         sta     fd
         say     tag
         lda     fd
@@ -35,10 +35,10 @@
 
         * = $0200
 start:  show_length "L0=", "t2.bin"
-        open        "n2.bin", #O_WRONLY | O_CREAT
+        open_file   "n2.bin", #O_WRONLY | O_CREAT
         show_number "N="
         show_length "L1=", "n2.bin"
-        open        "t2.bin", #O_WRONLY | O_TRUNC
+        open_file   "t2.bin", #O_WRONLY | O_TRUNC
         show_number "T="
         show_length "L2=", "t2.bin"
         say         "DONE\r\n"
@@ -48,7 +48,7 @@ close_fd:
         lda     fd
         cmp     #$FF
         beq     @done
-        close   fd
+        close_file fd
 @done:  rts
 
 fd:     .res 1

@@ -10,18 +10,18 @@ readdir: .res 1
 closedir: .res 1
 getlabel: .res 1
 getfree: .res 1
-dir:    .res 1
+des:    .res 1
 entry:  .res f_stat_t
 
         * = $0400
 start:  f_opendir ""
-        sta     dir
+        sta     des
         stx     opendir
 
-next:   f_readdir dir
+more:   f_readdir des
         stx     readdir
         bmi     close
-        xstack_pull entry, #f_stat_t.size
+        xstack_pop entry, #f_stat_t.size
         ldx     #0
         lda     entry.fname
         beq     close           ; no name: the one before was the last
@@ -38,16 +38,16 @@ name:   jsr     putc
         lda     entry.fsize
         jsr     puthex
         say     "\r\n"
-        jmp     next
+        jmp     more
 
-close:  f_closedir dir
+close:  f_closedir des
         stx     closedir
 
         f_getlabel ""
         stx     getlabel
         f_getfree ""
         stx     getfree
-        exit    #0
+        ria_exit #0
 
 import os
 from pathlib import Path

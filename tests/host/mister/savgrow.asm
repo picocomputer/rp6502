@@ -14,7 +14,7 @@ B_BYTES = 20 * 1024
 
 ; Makes a file of count bytes that are all the same
 .macro fill name, byte, count
-        open    name, #O_WRONLY | O_CREAT | O_TRUNC
+        open_file name, #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         jsr     check
         store   chunks, count // CHUNK
@@ -27,7 +27,7 @@ B_BYTES = 20 * 1024
         jsr     check
         dec     chunks
         bne     @chunk
-        close   fd
+        close_file fd
         jsr     check
 .end
 

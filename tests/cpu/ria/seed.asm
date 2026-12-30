@@ -17,7 +17,7 @@ start:  ria_attr_get #RIA_ATTR_LRAND
         lda     RIA_SREG+1
         sta     got+3
         say     "drew\n"
-        exit    #EXIT_CODE
+        ria_exit #EXIT_CODE
 
 got:    .res 4
 

@@ -36,7 +36,7 @@ start:
 .if CODE_PAGE
         ria_attr_set #CODE_PAGE, #RIA_ATTR_CODE_PAGE
 .end
-        open    NAME, #O_WRONLY | O_CREAT | O_TRUNC
+        open_file NAME, #O_WRONLY | O_CREAT | O_TRUNC
         jsr     opened
         sta     fd
 write:  xstack_push UNIT
@@ -48,13 +48,13 @@ write:  xstack_push UNIT
         stp
 :       dec     left
         bne     write
-        close   fd
+        close_file fd
 
-        open    NAME, #O_RDONLY
+        open_file NAME, #O_RDONLY
         jsr     opened
         sta     fd
 .if CODE_PAGE
-        open    "ROM:unit", #O_RDONLY
+        open_file "ROM:unit", #O_RDONLY
         jsr     opened
         sta     other
 .end

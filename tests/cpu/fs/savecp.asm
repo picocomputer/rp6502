@@ -16,13 +16,13 @@ name:   .byte "SAVE:/", $9B, ".dat", 0
 
         * = $0300
 start:  ria_attr_set #850, #RIA_ATTR_CODE_PAGE
-        open    name, #O_WRONLY | O_CREAT | O_TRUNC
+        open_file name, #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "hi"
         write_xstack fd
-        close   fd
+        close_file fd
 
-        open    name, #O_RDONLY
+        open_file name, #O_RDONLY
         sta     fd
         say     "ready\r\n"
 
@@ -44,7 +44,7 @@ read:   read_xstack #8, fd
         sta     text
         lda     RIA_XSTACK
         sta     text+1
-        exit    #0
+        ria_exit #0
 
 def test_savecp(emu):
     emu(r"""

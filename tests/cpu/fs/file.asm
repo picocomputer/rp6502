@@ -5,13 +5,13 @@
 .include "test.inc"
 
         * = $0200
-start:  open    "SAVE:T.DAT", #O_WRONLY | O_CREAT | O_TRUNC
+start:  open_file "SAVE:T.DAT", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "pocket file ok\r\n"
         write_xstack fd
-        close   fd
+        close_file fd
 
-        open    "SAVE:T.DAT", #O_RDONLY
+        open_file "SAVE:T.DAT", #O_RDONLY
         sta     fd
         read_xstack #100, fd    ; more than the file has
         tax                     ; how many bytes it read
@@ -20,7 +20,7 @@ show:   lda     RIA_XSTACK
         jsr     putc
         dex
         bne     show
-done:   close   fd
+done:   close_file fd
         halt
 
 fd:     .res 1

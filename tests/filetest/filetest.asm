@@ -55,9 +55,9 @@ CRDATE      = (2019 - 1980) << 9 | 5 << 5 | 6
 CRTIME      = 7 << 11 | 8 << 5 | 10 // 2
 
 ; Numbers of operations that only older programs use
-errno_opt   = ria_op($06, uint8, returns=int16)
-f_lseek_cc65 = ria_op($1A, int32, int8, uint8, returns=int32, SEEK_CUR=0, SEEK_END=1, SEEK_SET=2)
-chdrive     = ria_op($2A, string, returns=int16)
+errno_opt   = ria_op($06, option=uint8, returns=int8)
+f_lseek_cc65 = ria_op($1A, offset=int32, whence=int8, fildes=uint8, returns=int32, SEEK_CUR=0, SEEK_END=1, SEEK_SET=2)
+chdrive     = ria_op($2A, name="string", returns=int8)
 
 ; The payload: bytes in which a shift by any distance shows.
 def pattern(count):
@@ -86,7 +86,7 @@ label_test: .byte LABEL, 0
 fd_a:   .bss    1
 fd_b:   .bss    1
 fd_x:   .bss    1
-dir:    .bss    1
+des:    .bss    1
 is_save: .bss   1                       ; whether the target is on SAVE:
 failed: .bss    1                       ; whether a run had a failure
 count:  .bss    1
@@ -115,7 +115,7 @@ cwd_drive: .bss 256                     ; and that of the target's drive
 cwd:    .bss    256
 label_old: .bss 16
 label_new: .bss 16
-input:  .bss    256
+typed:  .bss    256
 args:   .bss    512
 got:    .bss    512
 entry:  .bss    f_stat_t
@@ -176,7 +176,7 @@ def exec_of(path: raw):
     ria_string(path)
     asm("""
         xstack_push exec_table, #4
-        exec
+        ria_exec
     """)
 
 
@@ -186,13 +186,13 @@ start:  ldx     #$FF
         errno_opt #2
         jsr     get_target
         getcwd
-        xstack_pull cwd_start, #256     ; (what is not there reads as 0)
+        xstack_pop cwd_start, #256     ; (what is not there reads as 0)
         lda     target
         beq     defaults
         jsr     run_target
         lda     #1
         jsr     log_status
-        exit    uint8(failed)
+        ria_exit uint8(failed)
 
 defaults:
         copy    target, cwd_start
@@ -208,28 +208,28 @@ again:  lda     #2
         jsr     line_end
         xstack_drop
         read_xstack #255, #STDIN
-        jmi     quit
+        jmi     stop
         tay
-        jeq     quit
-        xstack_pull input
+        jeq     stop
+        xstack_pop typed
         ldx     #$FF                    ; it ends at its first control character
 :       inx
-        lda     input,x
+        lda     typed,x
         cmp     #' '
         bcs     :-
-        stz     input,x
+        stz     typed,x
         lda     #0
         jsr     log_status
-        lda     input
+        lda     typed
         jeq     defaults
         cmp     #'q'
         bne     :+
-        lda     input+1
-        beq     quit
-:       copy    target, input
+        lda     typed+1
+        beq     stop
+:       copy    target, typed
         jsr     run_target
         jmp     again
-quit:   exit    #0
+stop:   ria_exit #0
 
 ; argv[1] to the target, or nothing.
 get_target:
@@ -237,7 +237,7 @@ get_target:
         xstack_drop
         argv
         bmi     @end
-        xstack_pull args
+        xstack_pop args
         lda     args
         ora     args+1
         beq     @end
@@ -361,7 +361,7 @@ same_text:
         xstack_drop
         f_stat  name
         expect
-        xstack_pull entry, #f_stat_t.size
+        xstack_pop entry, #f_stat_t.size
 .end
 
 ; The attributes in the entry, of these bits: expect_bits AM_DIR, value=AM_DIR
@@ -374,22 +374,22 @@ same_text:
 
 ; Ten bytes in a new file: write_ten file_c
 .macro write_ten name
-        open    name, #O_WRONLY | O_CREAT | O_TRUNC
+        open_file name, #O_WRONLY | O_CREAT | O_TRUNC
         expect  low=3, high=15
         sta     fd_x
         xstack_push "0123456789"
         write_xstack fd_x
         expect  value=10
-        close   fd_x
+        close_file fd_x
 .end
 
 ; The next entry of dir: A is 1 for TEMP1.TMP, 2 for TEMPDIR, 0 at the end, and
 ; 4 for any other.
 .macro read_entry
         xstack_drop
-        f_readdir dir
+        f_readdir des
         expect
-        xstack_pull entry, #f_stat_t.size
+        xstack_pop entry, #f_stat_t.size
         jsr     entry_kind
 .end
 
@@ -413,7 +413,7 @@ run_target:
         xstack_drop
         chdir   drive
         getcwd
-        xstack_pull cwd_drive, #256
+        xstack_pop cwd_drive, #256
         chdir   cwd_start
 
 ; What a run that was stopped has left. Errors do not matter here.
@@ -440,7 +440,7 @@ run_target:
         test    "cwd.get"
         getcwd
         expect
-        xstack_pull cwd, #256
+        xstack_pop cwd, #256
         ldx     #0                      ; its drive ends in a colon, before any /
 :       lda     cwd,x
         beq     :+
@@ -489,7 +489,7 @@ run_target:
 
         test    "open.badchar"          ; a name FAT cannot hold, on every drive
         join    path, file_a, "?"
-        open    path, #O_WRONLY | O_CREAT
+        open_file path, #O_WRONLY | O_CREAT
         expect  fails=EINVAL
 
         test    "stat.toolong"          ; 300 characters
@@ -506,11 +506,11 @@ run_target:
         expect  fails=EINVAL
 
         test    "open.empty"
-        open    "", #O_RDONLY
+        open_file "", #O_RDONLY
         expect  fails=ENOENT
 
         test    "open.nodrive"
-        open    "QQ:x", #O_RDONLY
+        open_file "QQ:x", #O_RDONLY
         expect  fails=ENODEV
 
         test    "mkdir.base"
@@ -529,7 +529,7 @@ run_target:
         getcwd
         expect
         sta     count
-        xstack_pull cwd, #256
+        xstack_pop cwd, #256
         lda     count                   ; it ends in /TEMPTEST
         sec
         sbc     #len("/" + BASE)
@@ -561,7 +561,7 @@ run_target:
         expect
         getcwd
         expect
-        xstack_pull cwd, #256
+        xstack_pop cwd, #256
         expect_same_text cwd, cwd_start
 
 ; ---- Files
@@ -569,20 +569,20 @@ run_target:
         section
 
         test    "open.noflags"
-        open    file_a, #0
+        open_file file_a, #0
         expect  fails=EINVAL
 
         test    "open.missing"
-        open    file_a, #O_RDONLY
+        open_file file_a, #O_RDONLY
         expect  fails=ENOENT
 
         test    "open.nodir"
         path_of path, base, "NOPE/X.TMP"
-        open    path, #O_WRONLY | O_CREAT
+        open_file path, #O_WRONLY | O_CREAT
         expect  fails=ENOENT
 
         test    "open.creat"
-        open    file_a, #O_WRONLY | O_CREAT | O_EXCL
+        open_file file_a, #O_WRONLY | O_CREAT | O_EXCL
         expect  low=3, high=15
         sta     fd_a
 
@@ -610,23 +610,23 @@ run_target:
         expect  at=entry.fsize, value=A_SIZE
 
         test    "close.fd"
-        close   fd_a
+        close_file fd_a
         expect
 
         test    "close.again"
-        close   fd_a
+        close_file fd_a
         expect  fails=EBADF
 
         test    "open.excl"
-        open    file_a, #O_WRONLY | O_CREAT | O_EXCL
+        open_file file_a, #O_WRONLY | O_CREAT | O_EXCL
         expect  fails=EEXIST
 
         test    "open.dir"
-        open    base, #O_RDONLY
+        open_file base, #O_RDONLY
         expect  fails=EACCES
 
         test    "open.rd"
-        open    file_a, #O_RDONLY
+        open_file file_a, #O_RDONLY
         expect  low=3, high=15
         sta     fd_a
 
@@ -640,7 +640,7 @@ run_target:
         test    "read.xstack"
         read_xstack #A_XSTACK, fd_a
         expect  value=A_XSTACK
-        xstack_pull got
+        xstack_pop got
         expect_same got, head, A_XSTACK
 
         test    "read.xram"
@@ -679,7 +679,7 @@ run_target:
         expect  value=100
         read_xstack #8, fd_a
         expect  value=8
-        xstack_pull got
+        xstack_pop got
         expect_same got, head + 100, 8
 
         test    "lseek.cur"
@@ -717,7 +717,7 @@ run_target:
         section
 
         test    "lseek.gap", needs="open.creat" ; a writer leaves zeros behind it
-        open    file_b, #O_WRONLY | O_CREAT | O_TRUNC
+        open_file file_b, #O_WRONLY | O_CREAT | O_TRUNC
         expect  low=3, high=15
         sta     fd_b
         f_lseek #GAP, #SEEK_SET, fd_b
@@ -725,8 +725,8 @@ run_target:
         xstack_push head, #16
         write_xstack fd_b
         expect  value=16
-        close   fd_b
-        open    file_b, #O_RDONLY
+        close_file fd_b
+        open_file file_b, #O_RDONLY
         expect  low=3, high=15
         sta     fd_b
         stz     rounds
@@ -744,11 +744,11 @@ run_target:
         jne     @part
         read_xstack #32, fd_b
         expect  value=16
-        xstack_pull got
+        xstack_pop got
         expect_same got, head, 16
 
         test    "lseek.con"
-        open    "CON:", #O_RDWR
+        open_file "CON:", #O_RDWR
         expect  low=3, high=15
         sta     fd_x
         f_lseek #0, #SEEK_CUR, fd_x
@@ -760,7 +760,7 @@ run_target:
         needs   "open.creat"
 
         test    "open.append"
-        open    file_a, #O_WRONLY | O_APPEND
+        open_file file_a, #O_WRONLY | O_APPEND
         expect  low=3, high=15
         sta     fd_a
         xstack_push head, #16
@@ -773,7 +773,7 @@ run_target:
         needs   "open.creat"
 
         test    "open.trunc"
-        open    file_a, #O_WRONLY | O_TRUNC
+        open_file file_a, #O_WRONLY | O_TRUNC
         expect  low=3, high=15
         sta     fd_a
         f_lseek #0, #SEEK_END, fd_a
@@ -783,7 +783,7 @@ run_target:
         needs   "open.creat"
 
         test    "open.rdwr"
-        open    file_a, #O_RDWR
+        open_file file_a, #O_RDWR
         expect  low=3, high=15
         sta     fd_a
         xstack_push head, #RDWR
@@ -793,14 +793,14 @@ run_target:
         expect  value=0
         read_xstack #RDWR, fd_a
         expect  value=RDWR
-        xstack_pull got
+        xstack_pop got
         expect_same got, head, RDWR
 
         section
         needs   "open.creat"
 
         test    "open.reopen"
-        open    file_a, #O_RDONLY
+        open_file file_a, #O_RDONLY
         expect  low=3, high=15
         sta     fd_a
         f_lseek #0, #SEEK_END, fd_a
@@ -809,7 +809,7 @@ run_target:
         expect  value=0
         read_xstack #RDWR + 1, fd_a
         expect  value=RDWR
-        xstack_pull got
+        xstack_pop got
         expect_same got, head, RDWR
 
 ; ---- Descriptors
@@ -818,7 +818,7 @@ run_target:
         needs   "open.rdwr"
 
         test    "dup.ok"
-        open    file_a, #O_RDONLY
+        open_file file_a, #O_RDONLY
         expect  low=3, high=15
         sta     fd_a
         dup     fd_a
@@ -850,19 +850,19 @@ run_target:
         expect  fails=EBADF
 
         test    "dup.close", needs="dup.shared"
-        close   fd_a
+        close_file fd_a
         expect
         read_xstack #8, fd_b
         expect  value=8
-        xstack_pull got
+        xstack_pop got
         expect_same got, head + 8, 8
-        close   fd_b
+        close_file fd_b
         expect
         read_xstack #8, #14             ; dup2.ok's shares the file and its place too
         expect  value=8
-        xstack_pull got
+        xstack_pop got
         expect_same got, head + 16, 8
-        close   #14
+        close_file #14
         expect
 
         section
@@ -870,19 +870,19 @@ run_target:
 
         test    "limit.files"           ; eight files can be open at once
         stz     rounds
-:       open    file_a, #O_RDONLY
+:       open_file file_a, #O_RDONLY
         expect  low=3, high=15
         inc     rounds
         lda     rounds
         cmp     #8
         jne     :-
-        open    file_a, #O_RDONLY
+        open_file file_a, #O_RDONLY
         expect  fails=EMFILE
 
         section
 
         test    "limit.fds"             ; and 16 descriptors, with those of the console
-        open    "CON:", #O_RDWR
+        open_file "CON:", #O_RDWR
         expect  low=3, high=15
         sta     fd_x
 :       dup     fd_x
@@ -900,16 +900,16 @@ run_target:
         needs   "open.rdwr"
 
         test    "copy.open"
-        open    file_a, #O_WRONLY | O_TRUNC
+        open_file file_a, #O_WRONLY | O_TRUNC
         expect  low=3, high=15
         sta     fd_a
         write_xram #payload, #COPY, fd_a
         expect  value=COPY
-        close   fd_a
-        open    file_a, #O_RDONLY
+        close_file fd_a
+        open_file file_a, #O_RDONLY
         expect  low=3, high=15
         sta     fd_a
-        open    file_b, #O_WRONLY | O_CREAT | O_TRUNC
+        open_file file_b, #O_WRONLY | O_CREAT | O_TRUNC
         expect  low=3, high=15
         sta     fd_b
 
@@ -924,8 +924,8 @@ run_target:
         clc
         adc     #>BLOCK
         sta     place+1
-.for file in (fd_a, fd_b)
-        f_lseek #0, #SEEK_CUR, file
+.for fd in (fd_a, fd_b)
+        f_lseek #0, #SEEK_CUR, fd
         expect
         cpx     place+1
         expect_equal
@@ -937,13 +937,13 @@ run_target:
         expect  value=0
 
         test    "copy.close", needs="copy.open"
-        close   fd_a
+        close_file fd_a
         expect
-        close   fd_b
+        close_file fd_b
         expect
 
         test    "copy.compare", needs="copy.close"
-        open    file_b, #O_RDONLY
+        open_file file_b, #O_RDONLY
         expect  low=3, high=15
         sta     fd_b
         read_xram #copied, #COPY, fd_b
@@ -953,13 +953,13 @@ run_target:
         expect  value=0
 
 ; Two descriptors that write one file would each keep its own end.
-.for name, mode in (("open.writers", open.O_WRONLY), ("open.readers", open.O_RDONLY))
+.for name, mode in (("open.writers", open_file.O_WRONLY), ("open.readers", open_file.O_RDONLY))
         section
         needs   "open.rdwr"
         test    name
-        open    file_a, #O_WRONLY
+        open_file file_a, #O_WRONLY
         expect  low=3, high=15
-        open    file_a, #mode
+        open_file file_a, #mode
         expect  fails=EBUSY
 .end
 
@@ -972,7 +972,7 @@ run_target:
         expect  fails=EBADF
 
         test    "sync.con"
-        open    "CON:", #O_RDWR
+        open_file "CON:", #O_RDWR
         expect  low=3, high=15
         sta     fd_x
         syncfs  fd_x
@@ -1001,7 +1001,7 @@ run_target:
         expect  at=entry.fattrib, size=1, value=AM_ARC | AM_RDO, digits=2
 
         test    "rdo.open", needs="chmod.rdo"
-        open    file_a, #O_WRONLY
+        open_file file_a, #O_WRONLY
         expect  fails=EACCES
 
         test    "rdo.remove", needs="chmod.rdo"
@@ -1112,7 +1112,7 @@ run_target:
         test    "opendir.ok"
         f_opendir base
         expect  low=0, high=7
-        sta     dir
+        sta     des
 
         needs   "opendir.ok"
 
@@ -1129,33 +1129,33 @@ run_target:
         expect_equal
 
         test    "telldir.end", needs="readdir.all"
-        f_telldir dir
+        f_telldir des
         expect  value=2
 
         test    "seekdir.ok", needs="readdir.all" ; back from the end, past one entry
-        f_seekdir #1, dir
+        f_seekdir #1, des
         expect
         read_entry
         cmp     second
         expect_equal
 
         test    "rewinddir", needs="readdir.all"
-        f_rewinddir dir
+        f_rewinddir des
         expect
         read_entry
         cmp     first
         expect_equal
 
         test    "seekdir.range"
-        f_seekdir #99, dir
+        f_seekdir #99, des
         expect  fails=EINVAL
 
         test    "closedir.ok"
-        f_closedir dir
+        f_closedir des
         expect
 
         test    "closedir.again"
-        f_closedir dir
+        f_closedir des
         expect  fails=EBADF
 
         needs
@@ -1197,7 +1197,7 @@ run_target:
         test    "getfree.ok"
         f_getfree drive
         expect
-        xstack_pull got, #8
+        xstack_pop got, #8
         expect  at=got+4, low=1, high=$FFFFFFFF
         sec                             ; the free blocks are no more than all
 .for i in range(4)
@@ -1213,7 +1213,7 @@ run_target:
         f_getlabel drive
         expect  low=0, high=11
         sta     label_length
-        xstack_pull label_old, #16
+        xstack_pop label_old, #16
 
         test    "getlabel.path"
         join    path, drive, "x"
@@ -1230,7 +1230,7 @@ run_target:
         expect
         f_getlabel drive
         expect  value=len(LABEL)
-        xstack_pull label_new, #16
+        xstack_pop label_new, #16
         expect_same label_new, label_test, len(LABEL) + 1
         join    path, drive, label_old
         f_setlabel path
@@ -1239,7 +1239,7 @@ run_target:
         expect
         cmp     label_length
         expect_equal
-        xstack_pull label_new, #16
+        xstack_pop label_new, #16
         expect_same_text label_new, label_old
 
         test    "setlabel.nodrive"
@@ -1251,20 +1251,20 @@ run_target:
         section
 
         test    "con.open"
-        open    "CON:", #O_RDWR
+        open_file "CON:", #O_RDWR
         expect  low=3, high=15
         sta     fd_x
         isatty  fd_x
         expect  value=1
 
         test    "tty.open"
-        open    "TTY:", #O_RDWR
+        open_file "TTY:", #O_RDWR
         expect  low=3, high=15
 
         section
 
         test    "rom.read"
-        open    "ROM:payload", #O_RDONLY
+        open_file "ROM:payload", #O_RDONLY
         expect  low=3, high=15
         sta     fd_x
         read_xram #copied, #ROM_READ, fd_x
@@ -1272,11 +1272,11 @@ run_target:
         expect_same_xram copied, payload, ROM_READ
 
         test    "rom.write"
-        open    "ROM:payload", #O_WRONLY
+        open_file "ROM:payload", #O_WRONLY
         expect  fails=EACCES
 
         test    "rom.missing"
-        open    "ROM:nope", #O_RDONLY
+        open_file "ROM:nope", #O_RDONLY
         expect  fails=ENOENT
 
         test    "rom.stat"
@@ -1351,7 +1351,7 @@ run_target:
         test    "clean.cwd"
         getcwd
         expect
-        xstack_pull cwd, #256
+        xstack_pop cwd, #256
         expect_same_text cwd, cwd_start
 
         end_test
