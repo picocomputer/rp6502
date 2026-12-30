@@ -17,7 +17,14 @@
 
 .once
 
-PREFIX  = "FILETEST"
+.segment ZEROPAGE, at=$00, bss
+.segment CODE
+.segment TESTS                          ; what each test expects
+.segment BUFFERS, bss
+
+.weak
+PREFIX  = "FILETEST"                    ; what each line begins with
+.end
 LOG     = $8000                         ; the lines, with a 0 after the last
 LOG_END = $FF00
 STATUS  = $FF00                         ; not 0 when all is done

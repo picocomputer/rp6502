@@ -79,6 +79,13 @@ jobs:
           python3 tools/README.py
           git diff --exit-code tools/SHA256SUMS
 
+      # The oldest Python that the tools support, which macOS has.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.9'
+      - name: Test the assembler
+        run: python tests/rp6asm/test_rp6asm.py
+
   # ---------------------------------------------------------------------------
   # pico: a pico2_w build produces rp6502-ria-w.uf2 + rp6502-vga.uf2 and a
   # pico2 build produces rp6502-ria.uf2. All three ship.

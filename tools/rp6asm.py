@@ -4483,12 +4483,16 @@ class Program:
         """The Macro or the function of Python that a word stands for, or
         None."""
         symbol = self._find((PASSED, word, None), scope)[0]
-        if isinstance(symbol, Known) and inspect.ismodule(symbol.value):  # a test can import time, an operation too
-            symbol = next(filter(None, (self._functions.get((id(s.names), word)) for s in scope.levels())), None)
+        if isinstance(symbol, Known) and inspect.ismodule(symbol.value):  # a source can import time, an operation too
+            symbol = self._function(word, scope)
         if isinstance(symbol, Macro):
             return symbol
         if symbol is not None and symbol.answer is not UNKNOWN and symbol is not FUNCTIONS.get(word):
             return symbol.answer if callable(symbol.answer) else None
+
+    def _function(self, name, scope):
+        """The Known of a function that name = value made, or None."""
+        return next(filter(None, (self._functions.get((id(s.names), name)) for s in scope.levels())), None)
 
     def _argument(self, arg, function=None):
         """The value of an argument, for Python. With a function it is a raw."""
@@ -4571,7 +4575,7 @@ class Program:
 
     def _no_macro(self, word, rest):
         label = self._find((PASSED, word, None), self._scope)[0]
-        if isinstance(label, Label) and any((id(s.names), word) in self._functions for s in self._scope.levels()):
+        if isinstance(label, Label) and self._function(word, self._scope):
             self._error(f"{word} is a label here, defined {label.where.seen_from(self._where)}, and an instruction too; "
                         "give the label another name")
             return
@@ -5032,6 +5036,8 @@ class Program:
                 symbol, level = FUNCTIONS[base], kind == CALLED and scope
             if kind == NAME and not level and not members:
                 symbol = None  # a function here is a name that the program defines later, or a mistake
+            if members and isinstance(symbol, Known) and inspect.ismodule(symbol.value) and not hasattr(symbol.value, members[0]):
+                symbol = self._function(base, scope) or symbol
             if members and symbol is not None:
                 symbol = self._member(symbol, base, members, ref, scope)
             return symbol, None if symbol is None else level
@@ -6399,7 +6405,7 @@ class Program:
         """The value of a name in the finished program, or a def of its source."""
         self.build()
         made = self._functions.get((id(self._scope.names), name))
-        if made or callable(self._scope.env.get(name)):
+        if name not in self._names and (made or callable(self._scope.env.get(name))):
             return made.value if made else self._scope.env[name]
         return self._symbol(name, self._outermost).value
 

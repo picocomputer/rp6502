@@ -18,11 +18,6 @@
 
 .include "rp6asm.inc"
 
-.segment ZEROPAGE, at=$00, bss
-.segment CODE
-.segment TESTS
-.segment BUFFERS, bss
-
 .include "expect.inc"
 
 ; The version of the line format, the 2 of BEGIN 2.

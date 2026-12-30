@@ -2275,7 +2275,13 @@ def mode():
 import rp6502
  * = $0200
 start: time
- .byte mode()"""), bytes.fromhex("A93F 8DEFFF 20F1FF") + b"r")
+ .byte time.op, time.gmtime(0).tm_mon, mode()"""), bytes.fromhex("A93F 8DEFFF 20F1FF 3F 01") + b"r")
+
+    def test_value(self):
+        """A label comes before a function of the same name."""
+        program = build('.include "rp6asm.inc"\nstart: nop\nerror: nop\nopen: nop\ndef five(): return 5')
+        self.assertEqual((program.value("error"), program.value("open"), program.value("close").op), (0x201, 0x202, 0x15))
+        self.assertEqual(program.value("five")(), 5)
 
     def test_mistakes(self):
         for line, want in (

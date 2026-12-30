@@ -12,13 +12,16 @@
 ;       STORAGE save.refused errno=<n> frames=<n>
 ;
 ; The program tries again until the test puts the folder on the card, 255
-; times at most. Then each check prints PASS or FAIL, and the last line is
+; times at most. Then each test prints PASS or FAIL, and the last line is
 ;
-;       STORAGE DONE pass=<n> fail=<n>
+;       STORAGE DONE pass=<n> fail=<n> skip=0
 ;
 ; What it made is removed at the end, which cuts the .sav back.
 
-.include "test.inc"
+.include "rp6asm.inc"
+
+PREFIX  = "STORAGE"                     ; what each line begins with
+.include "expect.inc"
 
 READ_ONLY   = 1                 ; an attribute of a file
 
@@ -35,389 +38,215 @@ def payload(count):
     returns the wrong part of the file shows."""
     return [(13 + 7 * i + 37 * (i // 128)) % 256 for i in range(count)]
 
-        .xram
+.xram
 sent:   .byte   payload(HEAD + BIG)
-        * = $4000
 back:   .bss    BIG
-        .end
+.end
 
 .asset "payload", payload(ASSET)
 
 
-; ---- Checks
+.segment TESTS
+head:   .byte   payload(HEAD)           ; how the file begins, in RAM
+zeros:  .res    GAP
 
-        * = $00
-got:    .res 4                  ; the result of the call
-errno:  .res 1
-differs: .res 1                 ; not 0: the data that was read is wrong
-inline: .res 2                  ; what follows the jsr of a check
-passed: .res 1
-failed: .res 1
-seen:   .res 1
-length: .res 1                  ; of the line
-fd:     .res 1
-dir:    .res 1
-tries:  .res 1
-frames: .res 1
+.segment ZEROPAGE
+fd:     .bss    1
+dir:    .bss    1
+tries:  .bss    1
+frames: .bss    1
 
-; Checks what the call before it returned in A and X, a value from low to high:
-; check "open", 3, 15
-.macro check name, low, high=low
-        jsr     judge
-        .dword  low, high
-        .byte   name, 0
-.end
+.segment BUFFERS
+got:    .bss    HEAD
+entry:  .bss    f_stat_t
 
-; The same for a call that returns four bytes
-.macro check32 name, low, high=low
-        jsr     judge32
-        .dword  low, high
-        .byte   name, 0
-.end
-
-; Compares bytes from a port with those sent. A and X keep what the call
-; before it returned.
-.macro same port, data, count
-        pha
-        phx
-        store   RIA_STEP1, 1
-        store   RIA_ADDR1, <data
-        store   RIA_ADDR1+1, >data
-        ldx     #<count
-        ldy     #>(count+255)
-@loop:  lda     port
-        cmp     RIA_RW1
-        beq     @next
-        store   differs, 1
-@next:  dex
-        bne     @loop
-        dey
-        bne     @loop
-        plx
-        pla
-.end
-
-; Text to stdout, which gets it at the end of the line
-.macro print text
-        ldx     #0
-@next:  lda     @text,x
-        beq     @end
-        jsr     out
-        inx
-        bra     @next
-@text:  .byte   text, 0
-@end:
-.end
-
-
-; ---- The file calls
-
-        * = $0200
+.segment CODE
 start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+        jsr     log_start
+        jsr     tests_begin
 
+        test    "mkdir.first"
+        stz     tries
         lda     RIA_VSYNC
         sta     frames
-first:  f_mkdir "DIR"
-        cpx     #$FF
-        bne     made
+@again: f_mkdir "DIR"
+        bpl     @made
         lda     tries
-        bne     again
-        lda     RIA_ERRNO
-        sta     errno
+        bne     :+                      ; only the first failure has a line
         lda     RIA_VSYNC
         sec
         sbc     frames
         sta     frames
-        print   "STORAGE save.refused errno="
-        lda     errno
-        jsr     decimal
-        print   " frames="
+        jsr     line_begin
+        line    "save.refused errno="
+        lda     RIA_ERRNO
+        jsr     line_byte
+        line    " frames="
         lda     frames
-        jsr     decimal
-        print   "\n"
-again:  inc     tries
-        jne     first
-        lda     #$FF            ; the last one failed too
-        tax
-made:   check   "mkdir.first", 0
+        jsr     line_byte
+        jsr     line_end
+:       inc     tries
+        jne     @again
+        f_mkdir "DIR"
+@made:  expect
 
+        test    "chdir"
         chdir   "DIR"
-        check   "chdir", 0
+        expect
+
+        test    "getcwd"
         getcwd
-        check   "getcwd", 1, 255
+        expect  low=1, high=255
 
+        test    "open"
         open    "BIG.DAT", #O_RDWR | O_CREAT | O_TRUNC
+        expect  low=3, high=15
         sta     fd
-        check   "open", 3, 15
 
-        store   RIA_STEP0, -1   ; the last byte is pushed first
-        store   RIA_ADDR0, <(sent+HEAD-1)
-        store   RIA_ADDR0+1, >(sent+HEAD-1)
-        ldx     #<HEAD
-:       lda     RIA_RW0
-        sta     RIA_XSTACK
-        dex
-        bne     :-
+        test    "write.xstack"
+        xstack_push head, #HEAD
         write_xstack fd
-        check   "write.xstack", HEAD
-        write_xram #sent+HEAD, #BIG, fd
-        check   "write.xram", BIG
+        expect  value=HEAD
+
+        test    "write.xram"
+        write_xram #sent + HEAD, #BIG, fd
+        expect  value=BIG
+
+        test    "lseek.gap"
         f_lseek #SIZE, #SEEK_SET, fd
-        check32 "lseek.gap", SIZE
+        expect  value=SIZE
+
+        test    "syncfs"
         syncfs  fd
-        check   "syncfs", 0
+        expect
 
+        test    "lseek.start"
         f_lseek #0, #SEEK_SET, fd
-        check32 "lseek.start", 0
-        read_xstack #HEAD, fd
-        same    RIA_XSTACK, sent, HEAD
-        check   "read.xstack", HEAD
-        read_xram #back, #BIG, fd
-        jsr     from_back
-        same    RIA_RW0, sent+HEAD, BIG
-        check   "read.xram", BIG
-        read_xstack #GAP, fd
-        pha
-        ldy     #GAP
-zeros:  lda     RIA_XSTACK
-        beq     :+
-        sta     differs
-:       dey
-        bne     zeros
-        pla
-        check   "read.gap", GAP
-        read_xstack #16, fd
-        check   "read.eof", 0
-        close   fd
-        check   "close", 0
+        expect  value=0
 
+        test    "read.xstack"
+        read_xstack #HEAD, fd
+        expect  value=HEAD
+        xstack_pull got
+        expect_same got, head, HEAD
+
+        test    "read.xram"
+        read_xram #back, #BIG, fd
+        expect  value=BIG
+        expect_same_xram back, sent + HEAD, BIG
+
+        test    "read.gap"
+        read_xstack #GAP, fd
+        expect  value=GAP
+        xstack_pull got
+        expect_same got, zeros, GAP
+
+        test    "read.eof"
+        read_xstack #16, fd
+        expect  value=0
+
+        test    "close"
+        close   fd
+        expect
+
+        test    "stat"
         f_stat  "BIG.DAT"
-        jsr     pull32
-        check32 "stat", SIZE
+        expect
+        xstack_pull entry, #f_stat_t.size
+        expect  at=entry.fsize, value=SIZE
+
+        test    "chmod.set"
         f_chmod "BIG.DAT", #READ_ONLY, #READ_ONLY
-        check   "chmod.set", 0
+        expect
+
+        test    "chmod.clear"
         f_chmod "BIG.DAT", #0, #READ_ONLY
-        check   "chmod.clear", 0
+        expect
 
 ; 2020-01-02 03:04:06, made 2019-05-06 07:08:10
 DATE        = 2020 - 1980 << 9 | 1 << 5 | 2
 TIME        = 3 << 11 | 4 << 5 | 6 // 2
 MADE_DATE   = 2019 - 1980 << 9 | 5 << 5 | 6
 MADE_TIME   = 7 << 11 | 8 << 5 | 10 // 2
+
+        test    "utime"
         f_utime "BIG.DAT", #DATE, #TIME, #MADE_DATE, #MADE_TIME
-        check   "utime", 0
+        expect
+
+        test    "rename"
         rename  "BIG.DAT", "BIG2.DAT"
-        check   "rename", 0
+        expect
 
+        test    "opendir"
         f_opendir "."
+        expect  low=0, high=7
         sta     dir
-        check   "opendir", 0, 7
-        f_readdir dir
-        check   "readdir", 0
-        f_telldir dir
-        check32 "telldir", 1
-        f_seekdir #0, dir
-        check   "seekdir", 0
-        f_rewinddir dir
-        check   "rewinddir", 0
-        f_closedir dir
-        check   "closedir", 0
 
+        test    "readdir"
+        f_readdir dir
+        expect
+
+        test    "telldir"
+        f_telldir dir
+        expect  value=1
+
+        test    "seekdir"
+        f_seekdir #0, dir
+        expect
+
+        test    "rewinddir"
+        f_rewinddir dir
+        expect
+
+        test    "closedir"
+        f_closedir dir
+        expect
+
+        test    "getfree"
         f_getfree "SAVE:"
-        jsr     pull32          ; how much is free, before the total
-        check32 "getfree", 1, $FFFFFFFE ; $FFFFFFFF is a failure
+        expect
+        xstack_pull got, #8
+        expect  at=got, low=1, high=$FFFFFFFF
+
+        test    "setlabel"
         f_setlabel "SAVE:STORAGE"
-        check   "setlabel", 0
+        expect
+
+        test    "getlabel"
         f_getlabel "SAVE:"
-        check   "getlabel", 7
+        expect  value=len("STORAGE")
 
 ; The asset comes from the ROM as the host staged it.
+        test    "rom.open"
         open    "ROM:payload", #O_RDONLY
+        expect  low=3, high=15
         sta     fd
-        check   "rom.open", 3, 15
+
+        test    "rom.read"
         read_xram #back, #ASSET, fd
-        jsr     from_back
-        same    RIA_RW0, sent, ASSET
-        check   "rom.read", ASSET
+        expect  value=ASSET
+        expect_same_xram back, sent, ASSET
+
+        test    "rom.close"
         close   fd
-        check   "rom.close", 0
+        expect
 
-; These machines have no EXEC. The program goes on.
+        test    "exec"                  ; these machines have none
         exec
-        check   "exec", $FFFFFFFF
-        lda     errno
-        ldx     #0
-        check   "exec.errno", ENOSYS
+        expect  fails=ENOSYS
 
+        test    "remove.file"
         remove  "BIG2.DAT"
-        check   "remove.file", 0
+        expect
+
+        test    "chdir.up"
         chdir   ".."
-        check   "chdir.up", 0
+        expect
+
+        test    "remove.dir"
         remove  "DIR"
-        check   "remove.dir", 0
+        expect
 
-        print   "STORAGE DONE pass="
-        lda     passed
-        jsr     decimal
-        print   " fail="
-        lda     failed
-        jsr     decimal
-        print   "\n"
+        end_test
+        jsr     tests_done
         exit    #0
-
-
-; ---- Subroutines
-
-; Points RIA_RW0 at back. A and X are kept.
-from_back:
-        pha
-        store   RIA_STEP0, 1
-        store   RIA_ADDR0, <back
-        store   RIA_ADDR0+1, >back
-        pla
-        rts
-
-; The four bytes that a call left on XSTACK become what it returned, unless it
-; failed.
-pull32: cpx     #$FF
-        beq     @failed
-        lda     RIA_XSTACK
-        ldx     RIA_XSTACK
-        ldy     RIA_XSTACK
-        sty     RIA_SREG
-        ldy     RIA_XSTACK
-        sty     RIA_SREG+1
-        rts
-@failed: stx    RIA_SREG
-        stx     RIA_SREG+1
-        rts
-
-; Prints the line of a check and counts it. The limits and the name follow the
-; jsr. This also empties XSTACK.
-judge32:
-        ldy     RIA_SREG
-        sty     got+2
-        ldy     RIA_SREG+1
-        bra     judge_all
-judge:  ldy     #0
-        cpx     #$FF            ; -1 in two bytes is -1 in four
-        bne     :+
-        dey
-:       sty     got+2
-judge_all:
-        sty     got+3
-        sta     got
-        stx     got+1
-        lda     RIA_ERRNO
-        sta     errno
-        pla
-        sta     inline
-        pla
-        sta     inline+1
-
-        print   "STORAGE "
-        ldy     #9
-@name:  lda     (inline),y
-        beq     @back
-        jsr     out
-        iny
-        bra     @name
-@back:  tya                     ; return to what follows the name
-        clc
-        adc     inline
-        tax
-        lda     inline+1
-        adc     #0
-        pha
-        phx
-
-        lda     differs
-        bne     @fail
-        sec                     ; got - low
-.for i in range(4)
-        ldy     #1+i
-        lda     got+i
-        sbc     (inline),y
-.end
-        bcc     @fail
-        sec                     ; high - got
-.for i in range(4)
-        ldy     #5+i
-        lda     (inline),y
-        sbc     got+i
-.end
-        bcc     @fail
-        inc     passed
-        print   " PASS\n"
-        rts
-
-@fail:  inc     failed
-        print   " FAIL got=$"
-.for i in (3, 2, 1, 0)
-        lda     got+i
-        jsr     hex
-.end
-        print   " errno="
-        lda     errno
-        jsr     decimal
-        lda     differs
-        beq     :+
-        stz     differs
-        print   ", and the data differs"
-:       print   "\n"
-        rts
-
-; A to stdout, as two hex digits. X and Y are kept.
-hex:    pha
-        lsr
-        lsr
-        lsr
-        lsr
-        jsr     @digit
-        pla
-        and     #$0F
-@digit: ora     #'0'
-        cmp     #'9'+1
-        bcc     out
-        adc     #'A'-'9'-2      ; (C=1)
-        bra     out
-
-; A to stdout, as a decimal number. X is lost.
-decimal:
-        stz     seen
-.for power in (100, 10)
-        ldx     #0
-@count: cmp     #power
-        bcc     @counted
-        sbc     #power
-        inx
-        bra     @count
-@counted: pha
-        txa
-        ora     seen            ; no zeros before the number
-        beq     @none
-        store   seen, '0'
-        txa
-        ora     #'0'
-        jsr     out
-@none:  pla
-.end
-        ora     #'0'
-
-; A to stdout, which gets a line at a time. X and Y are kept.
-out:    phx
-        ldx     length
-        sta     line,x
-        inc     length
-        cmp     #'\n'
-        bne     @done
-        phy
-        xstack_drop
-        xstack_push line, uint8(length)
-        write_xstack #STDOUT
-        stz     length
-        ply
-@done:  plx
-        rts
-
-line:   .res 80
