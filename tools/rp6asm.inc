@@ -163,37 +163,52 @@ call:   lda     #$01
 
 ; ---- Operations of the RIA
 
-; Each takes its values in the order of the ABI, as the API page of the manual
-; has them:
+; These are the API calls of the manual. Write one like an instruction, with
+; its values in the order of the list below:
 ;
 ;         open_file "scores.dat", #O_RDONLY
 ;         bmi     failed
 ;         sta     fd
-;         f_lseek #0, #SEEK_END, fd
+;         read_xstack #100, fd
+;         xstack_pop scores
+;         close_file fd
 ;
-; #5 is a constant. fd is a variable of the size that the operation takes, and
-; uint8(count) is one of another size. A string is "text", or the label of
-; text that ends with a 0, or (pointer). It has at most 255 bytes.
+; A number:
+;         #100                    ; this number
+;         fd                      ; the variable at fd
+;         uint8(count)            ; a variable of another size than in the list
 ;
-; What an operation returns is in A and X, and the high half of an int32 in
-; RIA_SREG. When it fails, that is -1, so X is negative after an int8, a uint8
-; and an int16. pop= is what it leaves on XSTACK, for xstack_pop.
+; A string, of up to 255 characters:
+;         "scores.dat"            ; this text
+;         name                    ; the text at name, which ends with a 0
+;         (pointer)               ; the text that pointer has the address of
 ;
-; "push" is data that an operation takes from XSTACK. xstack_push puts it
-; there, or another operation left it there, so it is not one of the values. An
-; int64 that is there already is left out too:
+; ria_exec takes a path, and the arguments for that ROM after it:
+;         ria_exec "hopper.rp6502", "3", (player)
 ;
+; The result is in A and X. An int32 has its upper half in RIA_SREG. bmi after
+; a call branches if it failed. After an int32, look at RIA_SREG+1 for that.
+;
+; Where the list has pop, the call leaves data on XSTACK. Take it from there:
+;         f_stat  "scores.dat"
+;         xstack_pop entry, #f_stat_t.size
+;
+; Where the list has "push", put the data on XSTACK first:
+;         xstack_push buffer, #100
+;         write_xstack fd
+;
+; A call can use what the one before it left there. This prints the time:
 ;         time
 ;         localtime
 ;         strftime "%H:%M"
+;         write_xstack #STDOUT
 ;
-; Strings, xstack_push and xstack_pop share a few routines. A program that
-; uses them says where those go, which must always be in memory:
+; Names such as O_RDONLY work inside their own call. Anywhere else, write
+; open_file.O_RDONLY. open_file.op is the number for RIA_OP.
 ;
+; The code and the texts that these use go in memory after your program. In a
+; program with overlays, put them where they are always in memory:
 ;         .segment RP6ASM, after=CODE
-;
-; The number of an operation is open_file.op, and outside of its values its own
-; names are open_file.O_RDONLY and so on.
 
 ; A size of number. int32 is one, and int32(place) says that this is what is
 ; in memory at place.
@@ -227,8 +242,11 @@ def ria_op(op, /, returns, pop=None, **names):
         if not all(isinstance(arg, raw) for arg in args):
             error("this is a macro; write it without the parentheses, as an instruction")
             return
+        if args and "strings" in params.values():
+            ria_strings(args)
+            args = ()
         left_out = [*params.values()][: len(params) - len(args)]    # on XSTACK already
-        if len(args) > len(params) or any(p not in ("push", int64) for p in left_out):
+        if len(args) > len(params) or any(p not in ("push", "strings", int64) for p in left_out):
             count = sum(p != "push" for p in params.values())
             error(f"this takes {count} value{'s' * (count != 1)}, not {len(args)}")
             return
@@ -288,8 +306,19 @@ def ria_store(byte, to):
         """)
 
 
+; Pushes a path and the arguments of a ROM, the last one first, and then the
+; table of where each begins.
+def ria_strings(args):
+    if len(args) > 16:
+        error(f"a ROM takes a path and at most 15 arguments, not {len(args) - 1}")
+        return
+    for arg in reversed(args):
+        ria_string(arg, "xstack_push_arg")
+    asm("jsr xstack_push_table")
+
+
 ; Pushes a string, with its 0.
-def ria_string(arg):
+def ria_string(arg, routine="xstack_push_string"):
     text = arg.value
     if isinstance(text, (str, bytes)) and len(text) > 255:
         error(f"this string has {len(text)} characters, and 255 is the most")
@@ -311,7 +340,7 @@ def ria_string(arg):
             lda #<text
             ldx #>text
         """)
-    asm("jsr xstack_push_string")
+    asm(f"jsr {routine}")
 
 
 ; Data to XSTACK, so that it lies there as in memory. The second value is how
@@ -378,7 +407,8 @@ def xstack_count(count):
         """)
 
 
-; The string at A and X, and its 0, the last byte first. Y is lost too.
+; The string at A and X, and its 0, the last byte first. X returns its length,
+; and Y is lost too.
 .optional
 .in RP6ASM
 xstack_push_string:
@@ -390,6 +420,8 @@ xstack_push_string:
 :       iny
         lda     @find: $FFFF,y
         bne     :-
+        phy
+        plx
 :       sta     RIA_XSTACK
         dey
         cpy     #$FF
@@ -397,6 +429,58 @@ xstack_push_string:
         lda     @push: $FFFF,y
         bra     :-
 @end:   rts
+.end
+.end
+
+; The strings of ria_exec: xstack_push_arg pushes one and keeps its length, and
+; xstack_push_table pushes where each begins, counted from the start of the
+; table, which ends with a 0.
+.optional
+.in RP6ASM
+xstack_push_arg:
+        jsr     xstack_push_string
+        txa
+        ldx     xstack_strings
+        sta     xstack_lengths,x
+        inc     xstack_strings
+        rts
+
+xstack_push_table:
+        stz     RIA_XSTACK
+        stz     RIA_XSTACK
+        lda     xstack_strings  ; the size of it all: 2 bytes for each and for the 0
+        asl     a
+        adc     #2
+        sta     xstack_offset
+        stz     xstack_offset+1
+        ldx     xstack_strings
+@add:   sec                     ; and each string with its 0
+        lda     xstack_lengths-1,x
+        adc     xstack_offset
+        sta     xstack_offset
+        bcc     :+
+        inc     xstack_offset+1
+:       dex
+        bne     @add
+@next:  clc                     ; from the last string back to the first
+        lda     xstack_offset
+        sbc     xstack_lengths,x
+        sta     xstack_offset
+        bcs     :+
+        dec     xstack_offset+1
+:       lda     xstack_offset+1
+        sta     RIA_XSTACK
+        lda     xstack_offset
+        sta     RIA_XSTACK
+        inx
+        cpx     xstack_strings
+        bne     @next
+        stz     xstack_strings
+        rts
+
+xstack_strings: .byte   0
+xstack_offset:  .res    2
+xstack_lengths: .res    16
 .end
 .end
 
@@ -484,7 +568,7 @@ tm_isdst: .res  2
 ; The program
 ria_exit        = ria_op($FF, status=int16, returns=None)
 argv            = ria_op($08, returns=int16, pop="bytes")
-ria_exec        = ria_op($09, argv="push", returns=int8)
+ria_exec        = ria_op($09, argv="strings", returns=int8)
 ria_attr_get    = ria_op($0A, id=uint8, returns=int32)
 ria_attr_set    = ria_op($0B, val=int32, id=uint8, returns=int8)
 

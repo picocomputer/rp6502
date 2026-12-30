@@ -1,7 +1,9 @@
 ; Runs exec with a name that is too long, and then one relative to the working
-; directory, y.rp6502.
+; directory, y.rp6502, with an argument of each kind.
 
 .include "test.inc"
+
+LONG    = "z" * 255             ; the offset of what follows needs its high byte
 
         * = $0200
 start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
@@ -16,9 +18,11 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         sta     errno
         xstack_drop
 
-        xstack_push "\4\0\0\0y.rp6502\0"
-        ria_exec
+        ria_exec "y.rp6502", (pointer), arg, "", LONG, "end"
         ria_exit #1             ; it came back, so it failed
+
+pointer: .word  arg
+arg:    .byte   "one", 0
 
         * = $0400
 result: .res 2
@@ -29,19 +33,31 @@ from rp6asm import Program
 
 def test_execrel(rom):
     folder = os.path.dirname(rom)
-    # y.rp6502 is argv.asm, which prints its argv table.
     y = Program(os.path.join(os.path.dirname(rp6502.__file__), "../tests/lib"))
-    y.asm('.include "../ria/argv.asm"')
+    y.asm("""
+        .include "test.inc"
+        start:  argv
+                sta     $1000
+                stx     $1001
+                xstack_pop $1002
+                say     "y"
+                stp
+        """)
     y.write(os.path.join(folder, "y.rp6502"))
     with contextlib.chdir(folder), rp6502.Emu(rom) as emu:
-        cwd = os.getcwd().replace("\\", "/")
-        drive = "" if os.name == "nt" else "FS:"
-        emu(rf"""
-            # The first byte is where argv[0] is, 4, and argv[0] comes back
-            # absolute.
-            wait "argv[\x04|||{drive}{cwd}/y.rp6502|]\r\n"
+        emu("""
+            wait "y"
             # y.rp6502 is not loaded there, so what the long name gave is
             # still in RAM.
             peek result $FF $FF
             peek errno EINVAL
             """)
+        cwd = os.getcwd().replace("\\", "/")
+        drive = "" if os.name == "nt" else "FS:"
+        # argv[0] comes back absolute.
+        texts = [f"{drive}{cwd}/y.rp6502".encode(), b"one", b"one", b"", b"z" * 255, b"end"]
+        size = int.from_bytes(emu["$1000", 2], "little")
+        got = emu["$1002", size]
+        table = [int.from_bytes(got[i : i + 2], "little") for i in range(0, 2 * len(texts) + 2, 2)]
+        assert table[-1] == 0 and got[table[0]:] == b"\0".join(texts) + b"\0", got
+        assert [got[start:].split(b"\0")[0] for start in table[:-1]] == texts, table
