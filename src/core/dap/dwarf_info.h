@@ -17,13 +17,16 @@
 #ifndef _CORE_DAP_DWARF_INFO_H_
 #define _CORE_DAP_DWARF_INFO_H_
 
+#include "core/dap/overlay.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 typedef struct dwarf_info dwarf_info_t;
 typedef struct dtype dtype_t; /* owned by dwarf_info_t */
 
-dwarf_info_t *dwarf_info_load(const char *elf_path);
+/* ov tells what is in which overlay, and stays with the caller. A pc means what is
+ * loaded there now. */
+dwarf_info_t *dwarf_info_load(const elf_image *im, const overlays_t *ov);
 void dwarf_info_free(dwarf_info_t *di);
 
 typedef struct
@@ -35,11 +38,40 @@ typedef struct
      * optimized out or live in a register; a local is more often unresolvable
      * because its frame base could not be reconstructed. */
     bool addr_ok;
+    bool xram;
+    int overlay;
 } dwarf_var_t;
 
 /* Every compilation unit's variables, which are the globals and the file
- * statics. */
-int dwarf_info_globals(const dwarf_info_t *di, dwarf_var_t *out, int max);
+ * statics. Those of an overlay are here too, loaded or not. */
+const dwarf_var_t *dwarf_info_globals(const dwarf_info_t *di, int *count);
+
+/* A name that a script or an expression can use. */
+typedef enum
+{
+    DWARF_NAME_ADDRESS, /* a variable, a function, a label */
+    DWARF_NAME_DEFINE,  /* a #define of C or a constant of assembly */
+    DWARF_NAME_TYPE,    /* a struct */
+} dwarf_name_kind_t;
+typedef struct
+{
+    const char *name;
+    const char *path; /* the source from the project folder; NULL for the whole program */
+    dwarf_name_kind_t kind;
+    int64_t value;
+    bool has_value; /* false for a variable that is not in the linked program */
+    bool number; /* an equate of assembly, which can be an address in any memory */
+    bool xram;
+    int overlay;
+    uint32_t size; /* what the symbol table says, for a name without a type */
+    const dtype_t *type;
+} dwarf_name_t;
+
+/* All of them, sorted by name and path. */
+const dwarf_name_t *dwarf_info_names(const dwarf_info_t *di, int *count);
+
+/* The overlay of the line table at an offset of .debug_line. */
+int dwarf_info_line_owner(const dwarf_info_t *di, uint32_t lines);
 
 /* The locals and parameters whose function and whose lexical block both cover
  * pc. Pass base_ok false when the frame base is not known: the locals held at an offset from it are then
@@ -47,9 +79,14 @@ int dwarf_info_globals(const dwarf_info_t *di, dwarf_var_t *out, int max);
 int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
                       bool base_ok, dwarf_var_t *out, int max);
 
-/* The n of the register RSn that is the frame base of the function at pc: 0, or
- * 15 with a variable-sized array. -1 when no function of the ELF is there. */
-int dwarf_info_frame_reg(const dwarf_info_t *di, uint16_t pc);
+/* The n of the register RSn that the frame base of the function at pc is offset
+ * from: 0, or 15 with a variable-sized array. -1 when no function of the ELF is
+ * there. In a program of cc65, RS0 is c_sp. */
+int dwarf_info_frame_reg(const dwarf_info_t *di, uint16_t pc, int32_t *offset);
+
+/* Whether the function at pc has no parameters. A function of cc65 then leaves
+ * c_sp for its caller as it was. */
+bool dwarf_info_no_parameters(const dwarf_info_t *di, uint16_t pc);
 
 /* What RSn holds now. It is the zero-page pair rc[2n] and rc[2n+1], at the
  * linker's __rc(2n) symbol, or at 2n without that symbol. */
@@ -87,8 +124,9 @@ int dwarf_type_encoding(const dtype_t *t);     /* a DW_ATE_ for DW_KIND_BASE, el
 /* DW_KIND_POINTER, with NULL for a pointer to void. */
 const dtype_t *dwarf_type_pointee(const dtype_t *t);
 
-/* DW_KIND_ARRAY. */
+/* DW_KIND_ARRAY. count is of all dimensions together. */
 const dtype_t *dwarf_type_element(const dtype_t *t, uint32_t *count);
+uint32_t dwarf_type_count(const dtype_t *t); /* of the first dimension; 0 when it is not known */
 
 /* DW_KIND_STRUCT and DW_KIND_UNION. */
 int dwarf_type_member_count(const dtype_t *t);

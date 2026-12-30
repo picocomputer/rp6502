@@ -70,12 +70,14 @@ typedef struct
     uint32_t cie_off;
     uint32_t initial_loc;
     uint32_t range;
+    int overlay;
     const uint8_t *insns;
     uint32_t insns_len;
 } fde_t;
 
 struct dwarf_frame
 {
+    const overlays_t *ov;
     uint8_t *frame; /* a private copy, because the insns pointers outlive the ELF image */
     cie_t *cies;
     int ncies;
@@ -292,7 +294,8 @@ static const cie_t *find_cie(const dwarf_frame_t *df, uint32_t off)
 static const fde_t *find_fde(const dwarf_frame_t *df, uint16_t pc)
 {
     for (int i = 0; i < df->nfdes; i++)
-        if (pc >= df->fdes[i].initial_loc && pc < df->fdes[i].initial_loc + df->fdes[i].range)
+        if (pc >= df->fdes[i].initial_loc && pc < df->fdes[i].initial_loc + df->fdes[i].range &&
+            overlays_visible(df->ov, df->fdes[i].overlay))
             return &df->fdes[i];
     return NULL;
 }
@@ -363,26 +366,20 @@ bool dwarf_frame_has(const dwarf_frame_t *df, uint16_t pc)
     return df && find_fde(df, pc) != NULL;
 }
 
-dwarf_frame_t *dwarf_frame_load(const char *elf_path)
+dwarf_frame_t *dwarf_frame_load(const elf_image *im, const overlays_t *ov)
 {
-    elf_image im;
-    if (!elf_open(elf_path, &im))
-        return NULL;
-
     uint32_t fr_off = 0, fr_size = 0;
-    if (!elf_find_section(&im, ".debug_frame", &fr_off, &fr_size) ||
-        !fr_size || (uint64_t)fr_off + fr_size > (uint64_t)im.size)
-    {
-        elf_close(&im);
+    if (!elf_find_section(im, ".debug_frame", &fr_off, &fr_size) ||
+        !fr_size || (uint64_t)fr_off + fr_size > (uint64_t)im->size)
         return NULL;
-    }
 
     dwarf_frame_t *df = calloc(1, sizeof *df);
-    if (!df) { elf_close(&im); return NULL; }
+    if (!df)
+        return NULL;
+    df->ov = ov;
     df->frame = malloc(fr_size);
-    if (!df->frame) { free(df); elf_close(&im); return NULL; }
-    memcpy(df->frame, im.buf + fr_off, fr_size);
-    elf_close(&im);
+    if (!df->frame) { free(df); return NULL; }
+    memcpy(df->frame, im->buf + fr_off, fr_size);
 
     const uint8_t *base = df->frame;
     dwarf_cur c = {base, base + fr_size, true};
@@ -432,6 +429,7 @@ dwarf_frame_t *dwarf_frame_load(const char *elf_path)
             df->fdes = nf;
             fde_t *fd = &df->fdes[df->nfdes++];
             fd->cie_off = id;
+            fd->overlay = overlays_of_cie(ov, id);
             fd->initial_loc = initial_loc;
             fd->range = range;
             fd->insns = c.p;

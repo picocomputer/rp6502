@@ -4,23 +4,23 @@
 
 wait "Would you like instructions?"
 run 2
-peek $FFF1 $80 $FE
+peek uint8($FFF1) $80 $FE
 
-poke $FFE5 $01 $00 $10
-poke bus:$FFE4 $41
-poke bus:$FFE4 $42
-peek xram:$1000 $41 $42
-peek $FFE6 $02 $10
+poke uint8($FFE5) $01 $00 $10
+poke bus.uint8($FFE4) $41
+poke bus.uint8($FFE4) $42
+peek xram.uint8($1000) $41 $42
+peek uint8($FFE6) $02 $10
 
-poke bus:$FFE1 $41
+poke bus.uint8($FFE1) $41
 expect "A"
 
 # A read of T1CL on the bus would clear the T1 flag in IFR.
-poke bus:$FFDD $7F
-poke bus:$FFD4 $10 $00
+poke bus.uint8($FFDD) $7F
+poke bus.uint8($FFD4) $10 $00
 run 1
-peek $FFDD $40
-dump $FFD4 1
-peek $FFDD $40
-poke $FFDD $00
-peek $FFDD $00
+expect uint8($FFDD) == $40
+dump uint8($FFD4) 1
+expect uint8($FFDD) == $40
+poke uint8($FFDD) $00
+expect uint8($FFDD) == $00

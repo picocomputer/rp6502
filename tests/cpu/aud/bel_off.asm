@@ -21,7 +21,7 @@ def test_bel_off(emu):
     emu("""
         wait "\\a" 10
         wav "off.wav" 16
-        poke go 1
+        poke uint8(go) 1
         wait "\\a" 10
         wav "on.wav" 4
         """)

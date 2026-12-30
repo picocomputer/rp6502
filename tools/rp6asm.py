@@ -9,8 +9,8 @@
 
     python3 rp6asm.py hello.asm
 
-writes hello.rp6502, which runs, hello.sym, its names, and hello.elf, for a
-debugger. From Python:
+writes hello.rp6502, which runs, and hello.elf, for a debugger and for tests.
+From Python:
 
     p = Program()
     p.asm(text)
@@ -54,7 +54,7 @@ import unicodedata
 import warnings
 from collections.abc import Iterator
 
-from rp6502 import ROM, Dwarf, Elf, Emu, ScriptError, Strings, Symbols
+from rp6502 import ROM, Dwarf, Elf, Emu, ScriptError, Strings
 
 DEFAULT_ADDRESS = 0x0200
 RAM_END = 0xFF00  # where the registers begin
@@ -6649,8 +6649,8 @@ class Program:
         self._check()
 
     def write(self, path, *others):
-        """Writes the ROM, with other Programs in it, and beside it the .sym
-        and .elf files of this one. The warnings go to stderr."""
+        """Writes the ROM, with other Programs in it, and beside it the
+        ELF file of this one, with its names and lines. The warnings go to stderr."""
         rom = self.rom(*others)
         for program in (self, *others):
             for line in report(program._in_order(program.warnings)):
@@ -6658,48 +6658,8 @@ class Program:
         elf = self.elf()
         rom.write(path)
         base = os.path.splitext(path)[0]
-        Symbols.write(base + ".sym", self.symbols())
         with open(base + ".elf", "wb") as f:
             f.write(elf)
-
-    def symbols(self):
-        """The Lines of the .sym file: a label is an address and a constant
-        a define, as from C. A segment, overlay or region has its start under its
-        name, with its size, and the rest after a dot."""
-        self.build()
-        lines = []
-
-        def add(names, before):
-            for name, item in names.items():
-                if isinstance(item, Scope):
-                    if item.name != name:
-                        continue  # another name for one that is there
-                    add(item.names, f"{before}{name}.")
-                elif isinstance(item, Place):
-                    add_line(before + name, "address", item.start, item.size)
-                    for part in item.has:
-                        kind = "address" if part in ("start", "end") else "define"
-                        add_line(f"{before}{name}.{part}", kind, item._member(part))
-                elif not isinstance(item, Macro):
-                    add_value(before + name, "address" if isinstance(item, Label) else "define", item.value)
-
-        def add_line(name, kind, value, size=None):
-            lines.append(Symbols.Line(name, kind, int(value), size, None, None))
-
-        def add_value(name, kind, value):
-            if isinstance(value, int):
-                add_line(name, kind, value, value._size if kind == "address" and isinstance(value, Field) else None)
-            if isinstance(value, Struct):
-                add_line(f"{name}.size", "define", value._size)
-            struct = value if isinstance(value, Struct) else getattr(value, "_struct", None)
-            for part in struct._fields if struct else ():
-                add_value(f"{name}.{part}", kind, value._member(part))
-
-        add(self._names, "")
-        for place in [part for p in self._spans for part in (p.parts if isinstance(p, Rest) else [p])]:
-            if not place.given_name and not place.xram:
-                add_line(place.name, "address", place.start, place.size)
-        return lines
 
     def elf(self):
         """The program as an ELF file for a debugger: the bytes of each
@@ -6842,7 +6802,6 @@ class ElfWriter:
         self.elf = Elf(entry=self.entry())
         self.dwarf = Dwarf()
         self.units = {}  # by the Overlay, or None
-        self.types = {}  # for each unit, the Dies of its types
         self.strings = Strings()
         self.symbols = []
         self.homes = {}  # the index of the section of each Segment
@@ -6895,9 +6854,7 @@ class ElfWriter:
         """The unit for an Overlay, or for all that is in none."""
         if overlay not in self.units:
             source = os.path.abspath(next(iter(self.program._sources), ""))
-            unit = self.dwarf.unit(source, os.getcwd(), "rp6asm.py")
-            self.units[overlay] = unit
-            self.types[unit] = {}
+            self.units[overlay] = self.dwarf.unit(source, os.getcwd(), "rp6asm.py")
         return self.units[overlay]
 
     def called(self):
@@ -6962,37 +6919,27 @@ class ElfWriter:
                     size, kind = min((r for r in routines if r > start), default=segment.end) - start, "function"
                     unit.add("subprogram", name=name, external=True, low_pc=(Dwarf.ADDR, start), high_pc=(Dwarf.DATA4, size))
                 elif not after or label.offset or isinstance(after[0], Instruction):
-                    unit.add("label", name=name, low_pc=(Dwarf.ADDR, start))
+                    unit.add("label", name=name, low_pc=(Dwarf.ADDR, start), address_class=1 if segment.xram else None)
                 else:
                     size, kind = struct._size if struct else sum(item.size for item in after), "object"
-                    each = after[0].unit if isinstance(after[0], Data) else size
+                    each = after[0].unit if isinstance(after[0], Data) else None
                     unit.add("variable", name=name, external=True, type=self.type(unit, struct, size, each),
                              location=b"\x03" + start.to_bytes(4, "little"),
                              address_class=1 if segment.xram else None)  # fmt: skip
                 self.symbols.append(Elf.Symbol(name, start, size, kind, self.homes[segment]))
 
-    def type(self, unit, struct, size, each=0):
+    def type(self, unit, struct, size, each=None):
         """The Die for a Struct, or for a number of a size. The source says
         no more of a variable than its size, so all are unsigned."""
-        types = self.types[unit]
-        of, count = struct._of if struct else (None, 1)
-        if not struct and each not in (1, 2, 4) or not struct and size != each:
-            each = each if each in (1, 2, 4) and size % each == 0 else 1
-            count = size // each
-        key = (of, each) if struct else (None, each)
-        if key not in types and struct:
-            types[key] = die = unit.add("structure_type", name=of._name, byte_size=of._size)
+        if not struct:
+            return unit.number(size, each)
+        of, count = struct._of
+        if of not in unit.types:
+            unit.types[of] = die = unit.add("structure_type", name=of._name, byte_size=of._size)
             for name, field in of._fields.items():
                 die.add("member", name=name, data_member_location=int(field),
-                        type=self.type(unit, field._struct, field._size, field._size))  # fmt: skip
-        elif key not in types:
-            types[key] = unit.add("base_type", name=f"uint{each * 8}", encoding=Dwarf.UNSIGNED, byte_size=each)
-        if count == 1:
-            return types[key]
-        if (key, count) not in types:
-            types[key, count] = array = unit.add("array_type", type=types[key])
-            array.add("subrange_type", count=count)
-        return types[key, count]
+                        type=self.type(unit, field._struct, field._size))  # fmt: skip
+        return unit.types[of] if count == 1 else unit.array(unit.types[of], count)
 
     def add_names(self, names, before):
         """The names of a Scope: those of the Labels are kept for
@@ -7006,6 +6953,11 @@ class ElfWriter:
                 part = item.parts[0] if isinstance(item, Overlay) and item.parts else item
                 home = self.homes.get(part, Elf.ABSOLUTE)
                 self.symbols.append(Elf.Symbol(before + name, item.start, item.size, None, home))
+                for part in item.has:
+                    if part in ("start", "end"):
+                        self.symbols.append(Elf.Symbol(f"{before}{name}.{part}", getattr(item, part), 0, None, home))
+                    else:
+                        unit.add("constant", name=f"{before}{name}.{part}", const_value=getattr(item, part))
             elif isinstance(item, Label):
                 self.names[id(item)] = before + name
             elif not isinstance(item, Macro):
@@ -7283,7 +7235,7 @@ def main(argv=None):
             sys.argv[1:] = words  # Emu gives them to the emulator
             run_tests(program, args.source, args.test)
             return 0
-        problem = clash([*program._sources, *program._read], [out, base + ".sym", base + ".elf"] + [base + ".lst"] * args.listing)
+        problem = clash([*program._sources, *program._read], [out, base + ".elf"] + [base + ".lst"] * args.listing)
         if problem:
             print(problem, file=sys.stderr)
             return 1

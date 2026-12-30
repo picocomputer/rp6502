@@ -1,12 +1,12 @@
 /*
  * This file is the source of dwtest.elf and dwtest.rp6502, the DWARF 5 fixture
- * that test_dwarf5 and test_dwarf_frame read. Rebuild both in this directory:
+ * that test_program and test_dwarf_frame read. Rebuild both in this directory:
  *   mos-rp6502-clang -O0 -g -fdebug-compilation-dir=. dwtest.c -o dwtest
  *   rp6502.py create -a file -r file -o dwtest.rp6502 dwtest
  *
  * The compiler needs MOSTemporaryPushCFI, which llvm-mos did not have in 2026.
  *
- * test_dwarf5 uses line numbers from this file, so moving any line here, a
+ * test_program uses line numbers from this file, so moving any line here, a
  * comment line included, means rebuilding dwtest.elf and updating those
  * line numbers and any asserted address that changes in the rebuild. In the
  * fixture and in this file, line 110 is main's opening brace.

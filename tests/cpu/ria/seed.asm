@@ -34,7 +34,7 @@ def lrand(seed):
     return x & 0x7FFFFFFF
 
 def drew(emu):
-    return int.from_bytes(emu["got", 4], "little")
+    return emu.uint32("got")
 
 def quoted(path):
     """A path as a script string, where a backslash would be an escape. Windows

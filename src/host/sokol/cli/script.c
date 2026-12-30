@@ -30,7 +30,9 @@
 #include "core/com/manifold.h"
 #include "core/com/rln.h"
 #include "core/com/tio.h"
+#include "core/dap/dbg.h"
 #include "core/dap/prof.h"
+#include "core/dap/program.h"
 #include "core/wdc/cpu.h"
 #include "core/wdc/sram.h"
 #include "core/wdc/via.h"
@@ -58,7 +60,8 @@ typedef enum
     SCRIPT_IDLE,
     SCRIPT_FRAMES,
     SCRIPT_TEXT,
-    SCRIPT_BYTE,
+    SCRIPT_TRUE,
+    SCRIPT_AT,
     SCRIPT_TYPING,
     SCRIPT_EXIT,
     SCRIPT_EOF,
@@ -91,23 +94,32 @@ static bool script_rng_set;
  * load of a running machine. */
 static bool script_halted;
 
-/* Where an address points. Without a prefix, or with ram:, it is the 6502's
- * address space. bus: is the same space, written the way the 6502 writes it.
- * xbus: is XRAM, written the way the RIA writes it for the 6502. */
+/* Where a number is. ram, or nothing, is what the 6502 sees. bus is the same
+ * space, written the way the 6502 writes it, and xbus is XRAM, written the way the
+ * RIA writes it for the 6502. */
 typedef enum
 {
-    SCRIPT_CPU,
+    SCRIPT_RAM,
     SCRIPT_XRAM,
     SCRIPT_BUS,
     SCRIPT_XBUS,
 } script_space_t;
 
-/* A `wait` on memory looks here. script_settle samples the byte once a
- * frame, so a program that publishes a value for a few cycles and moves on can
- * be missed. */
-static script_space_t script_addr_space;
-static long script_addr;
-static uint8_t script_addr_want;
+typedef struct
+{
+    script_space_t space;
+    expr_type_t type;
+    uint16_t addr;
+} script_place_t;
+
+/* What `wait` waits for: an expression that is not 0, looked at once a frame,
+ * so a value that a program has for a few cycles can be missed. */
+static char script_condition[SCRIPT_LINE_MAX];
+
+/* Where `wait at` waits for the 6502, and the overlay that has to be loaded. The
+ * machine stands there until the next command that lets it run. */
+static uint16_t script_stop;
+static int script_stop_overlay;
 
 static uint32_t script_mark;
 static bool script_marked;
@@ -512,251 +524,172 @@ static bool script_string(char **p, char *out, size_t outsz)
     return script_text(p, out, outsz, &len) && strlen(out) == len;
 }
 
-/* A variable that the script sets. */
-typedef struct
-{
-    char *name;
-    int64_t value;
-} script_name_t;
-
-typedef struct
-{
-    script_name_t *at;
-    size_t count;
-} script_names_t;
-
-static script_names_t script_vars;
-
-/* A line of the .sym beside the ROM: a #define or an address, the size
- * and count of a C object, and the source file of the line, or NULL for a
- * line of the whole program. Each has_ says whether the line has it. */
-typedef struct
-{
-    char *name; /* the path follows it in the same allocation */
-    char *path;
-    bool define, has_value, has_size, has_count;
-    int64_t value, size, count;
-} script_sym_t;
-
-static struct
-{
-    script_sym_t *at;
-    size_t count;
-    bool old; /* a .sym of a name and a value a line, from older tools */
-} script_syms;
-
 /* Why the last lookup failed. */
 static char script_why[SCRIPT_LINE_MAX];
 
-static void script_names_clear(script_names_t *names)
+/* The memories of the names that the address of a number in memory is made of.
+ * One such address can have another in it. */
+#define SCRIPT_NESTED 8
+typedef struct
 {
-    for (size_t i = 0; i < names->count; i++)
-        free(names->at[i].name);
-    free(names->at);
-    names->at = NULL;
-    names->count = 0;
-}
+    char name[128];
+    bool any, xram;
+    int overlay;
+} script_seen_t;
+static script_seen_t script_seen[SCRIPT_NESTED + 1];
+static int script_depth;
 
-static bool script_names_add(script_names_t *names, const char *name, size_t len,
-                             int64_t value)
+/* The registers, as cpu.a. */
+static bool script_register(const char *name, size_t len, int64_t *value)
 {
-    script_name_t *at = realloc(names->at, (names->count + 1) * sizeof *at);
-    if (!at)
+    w65c02_t *cpu = cpu_chip();
+    if (len < 5 || memcmp(name, "cpu.", 4))
         return false;
-    names->at = at;
-    char *copy = malloc(len + 1);
-    if (!copy)
+    if (len == 6 && !memcmp(name + 4, "pc", 2))
+        *value = dbg_is_stopped() ? dbg_stop_pc() : w65c02_pc(cpu);
+    else if (len != 5)
         return false;
-    memcpy(copy, name, len);
-    copy[len] = 0;
-    at[names->count].name = copy;
-    at[names->count].value = value;
-    names->count++;
+    else if (name[4] == 'a')
+        *value = w65c02_a(cpu);
+    else if (name[4] == 'x')
+        *value = w65c02_x(cpu);
+    else if (name[4] == 'y')
+        *value = w65c02_y(cpu);
+    else if (name[4] == 's')
+        *value = w65c02_s(cpu);
+    else if (name[4] == 'p')
+        *value = w65c02_p(cpu);
+    else
+        return false;
     return true;
 }
 
-/* How many entries have the name, with the last of them in found. */
-static int script_names_count(script_names_t *names, const char *name, size_t len,
-                              script_name_t **found)
-{
-    int n = 0;
-    for (size_t i = 0; i < names->count; i++)
-        if (!strncmp(names->at[i].name, name, len) && !names->at[i].name[len])
-        {
-            *found = &names->at[i];
-            n++;
-        }
-    return n;
-}
-
-static void script_syms_clear(void)
-{
-    for (size_t i = 0; i < script_syms.count; i++)
-        free(script_syms.at[i].name);
-    free(script_syms.at);
-    script_syms.at = NULL;
-    script_syms.count = 0;
-    script_syms.old = false;
-}
-
-/* Whether s, which can be NULL, is the text. */
-static bool script_same(const char *s, const char *text, size_t len)
-{
-    return s && !strncmp(s, text, len) && !s[len];
-}
-
-/* Whether a lookup of name reads a line. Without a path it reads every
- * line of the name. With a path it reads the lines of that file, or when
- * the file has none, the lines of the whole program. */
-static bool script_sym_read_by(const script_sym_t *sym, const char *name, size_t len,
-                               const char *path, size_t path_len, bool own)
-{
-    if (!script_same(sym->name, name, len))
-        return false;
-    if (!path)
-        return true;
-    return own ? script_same(sym->path, path, path_len) : !sym->path;
-}
-
-/* The value of a line that a form reads, or NULL when the line has none. */
-static const int64_t *script_sym_field(const script_sym_t *sym, expr_form_t form)
-{
-    if (form == EXPR_SIZEOF)
-        return sym->has_size ? &sym->size : NULL;
-    if (form == EXPR_COUNTOF)
-        return sym->has_count ? &sym->count : NULL;
-    return sym->has_value ? &sym->value : NULL;
-}
-
-/* Whether a form reads a line: address(), sizeof() and countof() an
- * address, define() a #define, a name any line. */
-static bool script_sym_kept(const script_sym_t *sym, expr_form_t form)
-{
-    return form == EXPR_NAME || sym->define == (form == EXPR_DEFINE);
-}
-
-/* A name, or a path, a / and a name, as Symbols in rp6502.py reads them.
- * A name on two .sym lines with two values is ambiguous, unless a form
- * picks one. A plain name that is a variable and a symbol is ambiguous.
- * Names are case-sensitive, as in Python. On a failure, script_why says
- * why. */
 static expr_status_t script_lookup(expr_form_t form, const char *text, size_t len,
                                    int64_t *value)
 {
-    static const char *const forms[] = {"", "address", "define", "sizeof", "countof"};
-    static const char *const whys[] = {"", "is a #define", "is not a #define",
-                                       "has no size", "is not an array"};
-    const char *name = text, *path = NULL;
-    size_t path_len = 0;
-    for (size_t i = len; i--;)
-        if (text[i] == '/')
-        {
-            path = text, path_len = i, name = text + i + 1;
-            break;
-        }
-    size_t name_len = len - (size_t)(name - text);
-    /* A refusal starts with what was asked, unless that is the name. */
-    int asked = 0;
-    if (form != EXPR_NAME)
-        asked = snprintf(script_why, sizeof script_why, "%s(%.*s): ", forms[form],
-                         (int)len, text);
-    else if (path)
-        asked = snprintf(script_why, sizeof script_why, "%.*s: ", (int)len, text);
-    if (asked >= (int)sizeof script_why)
-        asked = (int)sizeof script_why - 1;
-    char *why = script_why + asked;
-    size_t why_size = sizeof script_why - (size_t)asked;
-    if (script_syms.old && (form != EXPR_NAME || path))
-    {
-        snprintf(why, why_size,
-                 "the .sym was written by older tools; rebuild the project with the "
-                 "new ones");
-        return EXPR_REFUSED;
-    }
-
-    bool own = false;
-    size_t lines = 0;
-    for (size_t i = 0; i < script_syms.count; i++)
-    {
-        own = own || script_sym_read_by(&script_syms.at[i], name, name_len, path,
-                                        path_len, true);
-        lines += script_same(script_syms.at[i].name, name, name_len);
-    }
-    if (form == EXPR_NAME && !path)
-    {
-        script_name_t *var;
-        if (script_names_count(&script_vars, name, name_len, &var))
-        {
-            if (lines)
-            {
-                snprintf(script_why, sizeof script_why, "ambiguous name '%.*s'",
-                         (int)len, text);
-                return EXPR_AMBIGUOUS;
-            }
-            *value = var->value;
-            return EXPR_OK;
-        }
-    }
-
-    size_t read = 0, kept = 0, missing = 0;
-    bool agree = true, moved = false;
-    int64_t first = 0;
-    for (size_t i = 0; i < script_syms.count; i++)
-    {
-        const script_sym_t *sym = &script_syms.at[i];
-        if (!script_sym_read_by(sym, name, name_len, path, path_len, own))
-            continue;
-        read++;
-        if (!script_sym_kept(sym, form))
-            continue;
-        kept++;
-        const int64_t *v = script_sym_field(sym, form);
-        if (!v)
-            missing++, moved = moved || sym->path;
-        else if (kept - missing == 1)
-            first = *v;
-        else if (*v != first)
-            agree = false;
-    }
-    if (!read)
-        snprintf(script_why, sizeof script_why, "unknown name '%.*s'", (int)len, text);
-    /* A size or a count that one line has and another has not is
-     * ambiguous, so it is refused only when no line has it. */
-    else if (!kept || ((form == EXPR_SIZEOF || form == EXPR_COUNTOF) && missing == kept))
-        snprintf(why, why_size, "%.*s %s", (int)name_len, name, whys[form]);
-    else if (!missing && agree)
-    {
-        *value = first;
+    if (form == EXPR_NAME && script_register(text, len, value))
         return EXPR_OK;
-    }
-    /* Only an address can be missing. */
-    else if (missing && (form == EXPR_ADDRESS || kept == 1))
-        snprintf(why, why_size,
-                 moved ? "%.*s is in more than one file, so its address is not "
-                         "known; rename one"
-                       : "%.*s is not in the linked program",
-                 (int)name_len, name);
-    else
+    program_value_t found;
+    if (!program_look_up((program_form_t)form, text, len, &found, script_why, sizeof script_why))
+        return strncmp(script_why, "unknown", 7) ? EXPR_REFUSED : EXPR_UNKNOWN;
+    *value = found.value;
+    script_seen_t *seen = &script_seen[script_depth];
+    if (found.address && !seen->any)
     {
-        /* The paths that pick each line, as Symbols in rp6502.py lists them. */
-        int n = snprintf(script_why, sizeof script_why, "ambiguous name '%.*s'",
-                         (int)len, text);
-        const char *last = NULL, *sep = ": ";
-        for (size_t i = 0; i < script_syms.count && n < (int)sizeof script_why; i++)
-        {
-            const script_sym_t *sym = &script_syms.at[i];
-            if (!script_sym_read_by(sym, name, name_len, path, path_len, own) ||
-                !script_sym_kept(sym, form) || !sym->path ||
-                (last && !strcmp(last, sym->path)))
-                continue;
-            n += snprintf(script_why + n, sizeof script_why - (size_t)n, "%s%s/%.*s", sep,
-                          sym->path, (int)name_len, name);
-            last = sym->path, sep = " ";
-        }
-        return EXPR_AMBIGUOUS;
+        *seen = (script_seen_t){.any = true, .xram = found.xram, .overlay = found.overlay};
+        snprintf(seen->name, sizeof seen->name, "%.*s", (int)len, text);
     }
-    return !read ? EXPR_UNKNOWN : EXPR_REFUSED;
+    return EXPR_OK;
 }
+
+static void script_begin(void)
+{
+    if (script_depth < SCRIPT_NESTED)
+        script_depth++;
+    script_seen[script_depth] = (script_seen_t){.overlay = OVERLAY_NONE};
+}
+
+static expr_status_t script_refuse(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(script_why, sizeof script_why, fmt, ap);
+    va_end(ap);
+    return EXPR_REFUSED;
+}
+
+/* Nothing answers a read of $FF00-$FFCF or takes a write there. */
+static bool script_unassigned(script_space_t space, long addr)
+{
+    return (space == SCRIPT_RAM || space == SCRIPT_BUS) &&
+           addr > SRAM_MMAP_HI && addr < VIA_MMAP_LO;
+}
+
+/* What a read finds, with none of what a read on the bus does. */
+static uint8_t script_peek(script_space_t space, uint16_t addr)
+{
+    if (space == SCRIPT_XRAM)
+        return xram[addr];
+    if (addr >= RIA_MMAP_LO)
+        return REGS(addr);
+    if (addr >= VIA_MMAP_LO)
+        return via_reg_peek(addr);
+    return sram[addr];
+}
+
+static int64_t script_get(const script_place_t *place)
+{
+    uint32_t v = 0;
+    int size = expr_type_size(place->type);
+    for (int i = 0; i < size; i++)
+        v |= (uint32_t)script_peek(place->space, (uint16_t)(place->addr + i)) << (8 * i);
+    if (place->type == EXPR_INT8)
+        return (int8_t)v;
+    if (place->type == EXPR_INT16)
+        return (int16_t)v;
+    if (place->type == EXPR_INT32)
+        return (int32_t)v;
+    return v;
+}
+
+/* The place that a command writes or reads, for expr_place. */
+static script_place_t script_place;
+
+/* A name knows its memory, so a number that is asked for in another one is a
+ * mistake, and so is one in an overlay that is not loaded. */
+static expr_status_t script_read(const char *space, size_t len, expr_type_t type, int64_t addr,
+                                 int64_t *value)
+{
+    static const char *const spaces[] = {"ram", "xram", "bus", "xbus"};
+    const script_seen_t seen = script_seen[script_depth];
+    if (script_depth)
+        script_depth--;
+    const overlays_t *ov = program_overlays();
+    if (ov->count)
+        program_look();
+    script_place_t place = {.space = SCRIPT_RAM, .type = type};
+    int overlay = OVERLAY_NONE;
+    bool known = !len;
+    for (int i = 0; i < 4 && !known; i++)
+        if (strlen(spaces[i]) == len && !memcmp(spaces[i], space, len))
+        {
+            place.space = (script_space_t)i;
+            known = true;
+        }
+    for (int i = 0; i < ov->count && !known; i++)
+        if (strlen(ov->at[i].name) == len && !memcmp(ov->at[i].name, space, len))
+        {
+            overlay = i;
+            place.space = ov->at[i].xram ? SCRIPT_XRAM : SCRIPT_RAM;
+            known = true;
+        }
+    if (!known)
+        return script_refuse("unknown memory '%.*s'", (int)len, space);
+    bool in_xram = place.space == SCRIPT_XRAM || place.space == SCRIPT_XBUS;
+    if (seen.any && seen.xram != in_xram)
+        return script_refuse(in_xram ? "%s is not in XRAM" : "%s is in XRAM", seen.name);
+    if (overlay >= 0 && seen.any && seen.overlay != overlay)
+        return script_refuse("%s is not in %s", seen.name, ov->at[overlay].name);
+    if (overlay < 0 && seen.any)
+        overlay = seen.overlay;
+    if (overlay >= 0 && !ov->at[overlay].loaded)
+        return script_refuse("%s is not loaded", ov->at[overlay].name);
+    if (addr < 0 || addr + expr_type_size(type) > 0x10000)
+        return script_refuse("address %lld is outside memory", (long long)addr);
+    for (int i = 0; i < expr_type_size(type); i++)
+        if (script_unassigned(place.space, (long)addr + i))
+            return script_refuse("$%04lX is unassigned", (long)addr + i);
+    place.addr = (uint16_t)addr;
+    script_place = place;
+    if (!value)
+        return EXPR_OK;
+    if (place.space == SCRIPT_BUS || place.space == SCRIPT_XBUS)
+        return script_refuse("%s is only for poke", spaces[place.space]);
+    *value = script_get(&place);
+    return EXPR_OK;
+}
+
+static const expr_host_t script_host = {script_lookup, script_begin, script_read};
 
 /* The end of the name at s, or s when no name starts there. Names are as in
  * Python, with . allowed after the first character. */
@@ -768,102 +701,11 @@ static char *script_name_end(char *s)
     return s;
 }
 
-/* Adds one line of a .sym file: a name, define or address, a value, a size,
- * a count and a path, one space apart, with - for what the line does not
- * have. The path is the rest of the line. False when the line is not one. */
-static bool script_sym_add(char *line)
+/* Fails the line with what is wrong in an expression. A message shows the
+ * expression without one pair of parentheses around all of it. */
+static bool script_expr_error(expr_status_t st, const char *text, int len)
 {
-    char *word[6] = {line};
-    int n = 1;
-    while (n < 6 && (line = strchr(line, ' ')))
-    {
-        *line++ = 0;
-        word[n++] = line;
-    }
-    script_sym_t sym = {0};
-    /* 2026-11-24: reads the old two-column .sym, so projects built with older tools keep running their tests. */
-    if (n == 2)
-    {
-        script_syms.old = true;
-        word[5] = "-";
-        if (!expr_int(word[1], strlen(word[1]), &sym.value))
-            return false;
-        sym.has_value = true;
-    }
-    else
-    {
-        if (n < 6)
-            return false;
-        sym.define = !strcmp(word[1], "define");
-        bool *has[] = {&sym.has_value, &sym.has_size, &sym.has_count};
-        int64_t *field[] = {&sym.value, &sym.size, &sym.count};
-        for (int i = 0; i < 3; i++)
-            if (strcmp(word[2 + i], "-"))
-            {
-                if (!expr_int(word[2 + i], strlen(word[2 + i]), field[i]))
-                    return false;
-                *has[i] = true;
-            }
-        if (!*word[5] || (!sym.define && strcmp(word[1], "address")) ||
-            (sym.define && !sym.has_value))
-            return false;
-    }
-    if (!*word[0])
-        return false;
-    bool path = strcmp(word[5], "-");
-    size_t len = strlen(word[0]) + 1;
-    script_sym_t *at = realloc(script_syms.at, (script_syms.count + 1) * sizeof *at);
-    if (!at)
-        return false;
-    script_syms.at = at;
-    sym.name = malloc(len + (path ? strlen(word[5]) + 1 : 0));
-    if (!sym.name)
-        return false;
-    memcpy(sym.name, word[0], len);
-    if (path)
-        sym.path = strcpy(sym.name + len, word[5]);
-    at[script_syms.count++] = sym;
-    return true;
-}
-
-/* Loads the .sym beside a ROM: the same path with a .sym extension, added
- * when it has none. No file means no names. False, with why filled in, when
- * a line is not a line of a .sym file. */
-static bool script_symbols(const char *rom, char *why, size_t size)
-{
-    script_syms_clear();
-    size_t len = strlen(rom);
-    const char *dot = strrchr(rom, '.');
-    if (dot && !strpbrk(dot, "/\\"))
-        len = (size_t)(dot - rom);
-    char *path = malloc(len + 5);
-    if (!path)
-        return snprintf(why, size, "out of memory"), false;
-    memcpy(path, rom, len);
-    memcpy(path + len, ".sym", 5);
-    FILE *f = os_fopen(path, "r");
-    char line[SCRIPT_LINE_MAX];
-    int n = 0;
-    bool ok = true;
-    while (f && ok && fgets(line, sizeof line, f))
-    {
-        n++;
-        line[strcspn(line, "\r\n")] = 0;
-        ok = script_sym_add(line);
-    }
-    if (f)
-        fclose(f);
-    if (!ok)
-        snprintf(why, size, "cannot read '%s' line %d", path, n);
-    free(path);
-    return ok;
-}
-
-/* Works out an expression, failing the line with its error. A message shows
- * the expression without one pair of parentheses around all of it. */
-static bool script_expr(const char *text, int64_t *out)
-{
-    int len = (int)strlen(text), depth = 0;
+    int depth = 0;
     bool outer = text[0] == '(';
     for (int i = 0; i < len; i++)
     {
@@ -877,10 +719,9 @@ static bool script_expr(const char *text, int64_t *out)
         }
     }
     if (depth)
-        return script_error("missing ) in '%s'", text);
+        return script_error("missing ) in '%.*s'", len, text);
     const char *shown = outer ? text + 1 : text;
     int n = outer ? len - 2 : len;
-    expr_status_t st = expr_eval(text, (size_t)len, script_lookup, out);
     switch (st)
     {
     case EXPR_OK:
@@ -905,6 +746,54 @@ static bool script_expr(const char *text, int64_t *out)
     return script_error("%.*s: floats are not allowed", n, shown);
 }
 
+/* Works out an expression, failing the line with its error. With rest, more can
+ * follow it. */
+static bool script_expr_rest(const char *text, int64_t *out, const char **rest,
+                             expr_compared_t *compared)
+{
+    size_t len = strlen(text);
+    script_depth = 0;
+    script_seen[0] = (script_seen_t){.overlay = OVERLAY_NONE};
+    expr_status_t st = expr_eval(text, len, &script_host, out, rest, compared);
+    return st == EXPR_OK || script_expr_error(st, text, (int)len);
+}
+
+static bool script_expr(const char *text, int64_t *out)
+{
+    return script_expr_rest(text, out, NULL, NULL);
+}
+
+/* The rest of a line up to its comment, without the spaces around it. A # that
+ * starts a word begins a comment. */
+static char *script_rest(char *p)
+{
+    while (*p == ' ' || *p == '\t')
+        p++;
+    char *end = p;
+    while (*end && *end != '#')
+    {
+        end = script_outside(end, " \t");
+        while (*end == ' ' || *end == '\t')
+            end++;
+    }
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t'))
+        end--;
+    *end = 0;
+    return p;
+}
+
+/* What a condition that does not hold is instead. */
+static const char *script_is(int64_t value, const expr_compared_t *compared)
+{
+    static char text[96];
+    if (compared->any)
+        snprintf(text, sizeof text, "it is %lld %s %lld", (long long)compared->x, compared->op,
+                 (long long)compared->y);
+    else
+        snprintf(text, sizeof text, "it is %lld", (long long)value);
+    return text;
+}
+
 /* Every number is an expression. */
 static bool script_value(char *word, long *out)
 {
@@ -921,84 +810,51 @@ static bool script_number(char **p, long *out)
     return word && script_value(word, out);
 }
 
-static bool script_address(char **p, script_space_t *space, long *addr)
+/* The place of a number in memory, as xram.uint16(ball). */
+static bool script_number_place(char **p, const char *cmd, script_place_t *out)
 {
     char *word = script_word(p);
     if (!word)
-        return false;
-    *space = SCRIPT_CPU;
-    if (!strncasecmp(word, "xram:", 5))
-        *space = SCRIPT_XRAM, word += 5;
-    else if (!strncasecmp(word, "xbus:", 5))
-        *space = SCRIPT_XBUS, word += 5;
-    else if (!strncasecmp(word, "bus:", 4))
-        *space = SCRIPT_BUS, word += 4;
-    else if (!strncasecmp(word, "ram:", 4))
-        word += 4;
-    long value;
-    if (!script_value(word, &value) || value < 0 || value > 0xFFFF)
-        return false;
-    *addr = value;
+        return script_error("%s wants a number in memory, such as uint8(lives)", cmd);
+    script_depth = 0;
+    expr_status_t st = expr_place(word, strlen(word), &script_host);
+    if (st == EXPR_BAD && strchr(word, '(') == NULL)
+        return script_error("%s wants a number in memory, such as uint8(lives), not '%s'", cmd, word);
+    if (st != EXPR_OK)
+        return script_expr_error(st, word, (int)strlen(word));
+    *out = script_place;
     return true;
 }
 
-/* let name = expr sets a variable. A # that starts a word begins a comment,
- * as on any other line, and ends the expression. */
-static bool script_assign(const char *name, size_t len, char *expr)
+/* The next number of a list, checked against the size of the numbers. */
+static bool script_listed(char **p, const script_place_t *place, long *value)
 {
-    while (*expr == ' ' || *expr == '\t')
-        expr++;
-    char *end = expr;
-    while (*end && *end != '#')
-    {
-        end = script_outside(end, " \t");
-        while (*end == ' ' || *end == '\t')
-            end++;
-    }
-    while (end > expr && (end[-1] == ' ' || end[-1] == '\t'))
-        end--;
-    *end = 0;
-    if (!*expr)
-        return script_error("let wants name = expr");
-    int64_t value;
-    if (!script_expr(expr, &value))
-        return false;
-    for (size_t i = 0; i < script_syms.count; i++)
-        if (script_same(script_syms.at[i].name, name, len))
-            return script_error("cannot assign symbol '%.*s'", (int)len, name);
-    script_name_t *found;
-    if (script_names_count(&script_vars, name, len, &found))
-        found->value = value;
-    else if (!script_names_add(&script_vars, name, len, value))
-        return script_error("out of memory");
+    int bits = 8 * expr_type_size(place->type);
+    char *word = *p;
+    if (!script_number(p, value))
+        return script_error("'%s' is not a number", word);
+    if (*value < -(1ll << (bits - 1)) || *value >= 1ll << bits)
+        return script_error("%ld does not fit in %d bits", *value, bits);
     return true;
 }
 
-/* Nothing answers a read of $FF00-$FFCF or takes a write there. */
-static bool script_unassigned(script_space_t space, long addr)
+/* Moves on to the next number of a list. */
+static bool script_onward(script_place_t *place, bool more)
 {
-    return (space == SCRIPT_CPU || space == SCRIPT_BUS) &&
-           addr > SRAM_MMAP_HI && addr < VIA_MMAP_LO;
-}
-
-/* bus: and xbus: are stores, so peek, dump and wait refuse them. */
-static bool script_readable(script_space_t space)
-{
-    if (space == SCRIPT_BUS || space == SCRIPT_XBUS)
-        return script_error("%s is only for poke", space == SCRIPT_BUS ? "bus:" : "xbus:");
+    long next = (long)place->addr + expr_type_size(place->type);
+    if (more && next + expr_type_size(place->type) > 0x10000)
+        return script_error("this runs past the end of memory");
+    place->addr = (uint16_t)next;
+    if (more && script_unassigned(place->space, next))
+        return script_error("$%04lX is unassigned", next);
     return true;
 }
 
-/* What a read finds, with none of what a read on the bus does. */
-static uint8_t script_peek(script_space_t space, uint16_t addr)
+static bool script_read_only(const script_place_t *place)
 {
-    if (space == SCRIPT_XRAM)
-        return xram[addr];
-    if (addr >= RIA_MMAP_LO)
-        return REGS(addr);
-    if (addr >= VIA_MMAP_LO)
-        return via_reg_peek(addr);
-    return sram[addr];
+    if (place->space == SCRIPT_BUS || place->space == SCRIPT_XBUS)
+        return script_error("%s is only for poke", place->space == SCRIPT_BUS ? "bus" : "xbus");
+    return true;
 }
 
 /* A plain poke sets what a read finds. bus: stores the way the 6502 does, so
@@ -1463,6 +1319,27 @@ static bool script_command(const char *line)
             script_budget = (unsigned long)frames;
             return script_end(p);
         }
+        if (script_keyword(&p, "at"))
+        {
+            char *word = script_word(&p);
+            int64_t addr;
+            if (!word)
+                return script_error("wait at wants an address");
+            if (!script_expr(word, &addr))
+                return false;
+            if (addr < 0 || addr > 0xFFFF)
+                return script_error("%s is %lld, which is outside memory", word, (long long)addr);
+            if (script_seen[0].any && script_seen[0].xram)
+                return script_error("%s is in XRAM", word);
+            long frames = SCRIPT_WAIT_FRAMES;
+            if (script_more(&p) && (!script_number(&p, &frames) || frames < 0))
+                return script_error("wait at wants a frame budget");
+            script_stop = (uint16_t)addr;
+            script_stop_overlay = script_seen[0].any ? script_seen[0].overlay : OVERLAY_NONE;
+            script_wait = SCRIPT_AT;
+            script_budget = (unsigned long)frames;
+            return script_end(p);
+        }
         char *before = p;
         script_cap_t *cap = script_stream(&p);
         if (script_text(&p, script_needle, sizeof script_needle, &script_needle_len))
@@ -1477,17 +1354,20 @@ static bool script_command(const char *line)
                                 script_cap_names[cap - script_cap]);
         else
         {
-            long want;
-            if (!script_address(&p, &script_addr_space, &script_addr) ||
-                !script_number(&p, &want) || want < 0 || want > 0xFF)
-                return script_error("wait wants a quoted string, or an address "
-                                 "and the byte to wait for");
-            if (!script_readable(script_addr_space))
+            p = script_rest(p);
+            if (!*p)
+                return script_error("wait wants a quoted string, exit, at, or an expression");
+            int64_t now;
+            const char *rest;
+            if (!script_expr_rest(p, &now, &rest, NULL))
                 return false;
-            if (script_unassigned(script_addr_space, script_addr))
-                return script_error("$%04lX is unassigned", script_addr);
-            script_addr_want = (uint8_t)want;
-            script_wait = SCRIPT_BYTE;
+            size_t len = (size_t)(rest - p);
+            memcpy(script_condition, p, len);
+            p += len;
+            while (len && (script_condition[len - 1] == ' ' || script_condition[len - 1] == '\t'))
+                len--;
+            script_condition[len] = 0;
+            script_wait = SCRIPT_TRUE;
         }
         long frames = SCRIPT_WAIT_FRAMES;
         if (script_more(&p) && (!script_number(&p, &frames) || frames < 0))
@@ -1556,10 +1436,24 @@ static bool script_command(const char *line)
                 return script_error("did not expect the clipboard to hold \"%s\"", shown);
             return true;
         }
+        char *before = p;
         script_cap_t *cap = script_stream(&p);
         char text[256], shown[4 * sizeof text];
         size_t len;
-        if (!script_text(&p, text, sizeof text, &len) || !len)
+        bool quoted = script_text(&p, text, sizeof text, &len);
+        if (!quoted && p == before && *(p = script_rest(p)) && *p != '"')
+        {
+            int64_t value;
+            expr_compared_t compared;
+            if (!script_expr_rest(p, &value, NULL, &compared))
+                return false;
+            if (want && !value)
+                return script_error("expected %s; %s", p, script_is(value, &compared));
+            if (!want && value)
+                return script_error("did not expect %s", p);
+            return true;
+        }
+        if (!quoted || !len)
             return script_error("%s wants a quoted string", cmd);
         if (!script_end(p))
             return false;
@@ -1747,52 +1641,44 @@ static bool script_command(const char *line)
 
     if (!strcasecmp(cmd, "peek"))
     {
-        script_space_t space;
-        long addr, want;
-        if (!script_address(&p, &space, &addr))
-            return script_error("peek wants an address");
-        if (!script_readable(space))
+        script_place_t place;
+        if (!script_number_place(&p, "peek", &place) || !script_read_only(&place))
             return false;
-        int i = 0;
+        const uint16_t first = place.addr;
+        if (!script_more(&p))
+            return script_error("peek wants the numbers that are there");
         while (script_more(&p))
         {
-            if (!script_number(&p, &want) || want < 0 || want > 255)
-                return script_error("peek wants byte values 0..255");
-            if (addr + i > 0xFFFF)
-                return script_error("peek runs past the end of memory");
-            if (script_unassigned(space, addr + i))
-                return script_error("$%04lX is unassigned", addr + i);
-            uint8_t got = script_peek(space, (uint16_t)(addr + i));
-            if (got != (uint8_t)want)
-                return script_error("$%04lX+%d is $%02X, expected $%02lX",
-                                    addr, i, got, want);
-            i++;
+            long want;
+            if (!script_listed(&p, &place, &want))
+                return false;
+            int64_t got = script_get(&place);
+            if (got != want)
+                return script_error("$%04X+%d is %lld, expected %ld", first,
+                                    (place.addr - first) / expr_type_size(place.type), (long long)got, want);
+            if (!script_onward(&place, script_more(&p)))
+                return false;
         }
-        if (!i)
-            return script_error("peek wants at least one byte value");
         return true;
     }
 
     if (!strcasecmp(cmd, "poke"))
     {
-        script_space_t space;
-        long addr, value;
-        if (!script_address(&p, &space, &addr))
-            return script_error("poke wants an address");
-        int i = 0;
+        script_place_t place;
+        if (!script_number_place(&p, "poke", &place))
+            return false;
+        if (!script_more(&p))
+            return script_error("poke wants the numbers to write");
         while (script_more(&p))
         {
-            if (!script_number(&p, &value) || value < 0 || value > 255)
-                return script_error("poke wants byte values 0..255");
-            if (addr + i > 0xFFFF)
-                return script_error("poke runs past the end of memory");
-            if (script_unassigned(space, addr + i))
-                return script_error("$%04lX is unassigned", addr + i);
-            script_poke(space, (uint16_t)(addr + i), (uint8_t)value);
-            i++;
+            long value;
+            if (!script_listed(&p, &place, &value))
+                return false;
+            for (int i = 0; i < expr_type_size(place.type); i++)
+                script_poke(place.space, (uint16_t)(place.addr + i), (uint8_t)(value >> (8 * i)));
+            if (!script_onward(&place, script_more(&p)))
+                return false;
         }
-        if (!i)
-            return script_error("poke wants at least one byte value");
         return true;
     }
 
@@ -1810,39 +1696,42 @@ static bool script_command(const char *line)
         return true;
     }
 
-    if (!strcasecmp(cmd, "let"))
+    /* The value of an expression, for a driver. */
+    if (!strcasecmp(cmd, "eval"))
     {
-        while (*p == ' ' || *p == '\t')
-            p++;
-        char *eq = script_name_end(p);
-        size_t len = (size_t)(eq - p);
-        while (*eq == ' ' || *eq == '\t')
-            eq++;
-        if (!len || eq[0] != '=' || eq[1] == '=')
-            return script_error("let wants name = expr");
-        return script_assign(p, len, eq + 1);
+        int64_t value;
+        p = script_rest(p);
+        if (!*p)
+            return script_error("eval wants an expression");
+        if (!script_expr(p, &value))
+            return false;
+        printf(script_replies ? "ok %lld\n" : "%lld\n", (long long)value);
+        fflush(stdout);
+        script_answered = script_replies;
+        return true;
     }
 
     if (!strcasecmp(cmd, "dump"))
     {
-        script_space_t space;
-        long addr, count = 1;
-        if (!script_address(&p, &space, &addr))
-            return script_error("dump wants an address");
-        if (!script_readable(space))
+        script_place_t place;
+        long count = 1;
+        if (!script_number_place(&p, "dump", &place) || !script_read_only(&place))
             return false;
         if (script_more(&p) && (!script_number(&p, &count) || count < 1))
-            return script_error("dump wants a byte count");
+            return script_error("dump wants how many");
         if (!script_end(p))
             return false;
-        for (long i = 0; i < count && addr + i <= 0xFFFF; i++)
-            if (script_unassigned(space, addr + i))
-                return script_error("$%04lX is unassigned", addr + i);
+        long bytes = count * expr_type_size(place.type);
+        if (place.addr + bytes > 0x10000)
+            return script_error("this runs past the end of memory");
+        for (long i = 0; i < bytes; i++)
+            if (script_unassigned(place.space, place.addr + i))
+                return script_error("$%04lX is unassigned", place.addr + i);
         if (script_replies)
             printf("ok");
-        for (long i = 0; i < count && addr + i <= 0xFFFF; i++)
+        for (long i = 0; i < bytes; i++)
             printf("%s%02X", i || script_replies ? " " : "",
-                   script_peek(space, (uint16_t)(addr + i)));
+                   script_peek(place.space, (uint16_t)(place.addr + i)));
         printf("\n");
         fflush(stdout);
         script_answered = script_replies;
@@ -1991,8 +1880,8 @@ static bool script_command(const char *line)
         }
         script_halted = false;
         sys_commit();
-        /* The symbols now come from the new program's .sym. The machine
-         * takes either slash, so the .sym lookup does too. */
+        /* The names now come from the new program's ELF file. The machine
+         * takes either slash, so the way to that file does too. */
         char host[SCRIPT_LINE_MAX];
         snprintf(host, sizeof host, "%s", strncasecmp(path, "FS:", 3) ? path : path + 3);
 #ifndef _WIN32
@@ -2000,9 +1889,7 @@ static bool script_command(const char *line)
             if (*s == '\\')
                 *s = '/';
 #endif
-        char why[SCRIPT_LINE_MAX];
-        if (!script_symbols(host, why, sizeof why))
-            return script_error("%s", why);
+        program_open_beside(host);
         return true;
     }
 
@@ -2062,6 +1949,31 @@ static bool script_command(const char *line)
     return script_error("unknown command '%s'", cmd);
 }
 
+/* Whether the 6502 is where `wait at` waits for it. */
+static bool script_reached(uint16_t pc)
+{
+    (void)pc;
+    if (script_stop_overlay < 0)
+        return true;
+    program_look();
+    return overlays_visible(program_overlays(), script_stop_overlay);
+}
+
+/* A command that waits lets a machine run on that `wait at` stopped. */
+static void script_run_on(void)
+{
+    if (script_wait == SCRIPT_IDLE)
+        return;
+    dbg_clear_breakpoints();
+    dbg_continue();
+    dbg_set_active(script_wait == SCRIPT_AT);
+    if (script_wait == SCRIPT_AT)
+    {
+        dbg_set_break_filter(script_reached);
+        dbg_add_breakpoint(script_stop);
+    }
+}
+
 static bool script_spend(void)
 {
     if (!script_budget)
@@ -2097,17 +2009,25 @@ static bool script_settle(void)
         return script_error("timed out waiting for \"%s\"%s", shown,
                             script_on(script_wait_cap));
     }
-    case SCRIPT_BYTE:
+    case SCRIPT_TRUE:
     {
-        uint8_t got = script_peek(script_addr_space, (uint16_t)script_addr);
-        if (got == script_addr_want)
+        int64_t value;
+        expr_compared_t compared;
+        if (!script_expr_rest(script_condition, &value, NULL, &compared))
+            return false;
+        if (value)
             break;
         if (script_spend())
             return false;
-        return script_error("timed out waiting for %s:$%04lX to read $%02X; it is $%02X",
-                            script_addr_space == SCRIPT_XRAM ? "xram" : "ram",
-                            script_addr, script_addr_want, got);
+        return script_error("timed out waiting for %s; %s", script_condition,
+                            script_is(value, &compared));
     }
+    case SCRIPT_AT:
+        if (dbg_is_stopped())
+            break;
+        if (script_spend())
+            return false;
+        return script_error("timed out waiting for the program to reach $%04X", script_stop);
     case SCRIPT_TYPING:
         if (typed_text(script_typing))
             break;
@@ -2183,6 +2103,7 @@ void script_task(void)
         script_pending = true;
         if (!script_command(line))
             return;
+        script_run_on();
     }
 }
 
@@ -2195,7 +2116,8 @@ void script_usage(FILE *out)
             "  wait [stdout|stderr|console] \"text\" [frames]\n"
             "                                      run until the program writes it\n"
             "                                      (default stdout)\n"
-            "  wait [xram:]<addr> <byte> [frames]  run until that byte reads that value\n"
+            "  wait <expr> [frames]      run until it is true: wait uint8(lives) < 3\n"
+            "  wait at <addr> [frames]   run until the 6502 gets there, and stop it\n"
             "  wait exit [frames]        run until the program exits\n"
             "  type \"text\" [frames]      type it (\\r = Enter, \\t = Tab)\n"
             "  clip set \"text\"           put it in the clipboard\n"
@@ -2224,11 +2146,14 @@ void script_usage(FILE *out)
             "  discard [stdout|stderr|console]     drop what no check has taken\n"
             "                                      (default all three)\n"
             "  eof [frames]              end stdin once the program has read what was typed\n"
-            "  peek [xram:]<addr> <byte>...        compare memory\n"
-            "  poke [xram:|bus:|xbus:]<addr> <byte>...\n"
-            "                                      write memory; bus: and xbus: store\n"
-            "                                      the way the 6502 and the RIA do\n"
-            "  dump [xram:]<addr> [count]          print memory as hex\n"
+            "  expect <expr>             check it: expect uint16(score) == 437\n"
+            "  expect-not <expr>\n"
+            "  peek <number> <n>...      compare what is in memory from there on:\n"
+            "                            peek xram.uint8(tiles) 1 2 3\n"
+            "  poke <number> <n>...      write memory; bus and xbus store the way the\n"
+            "                            6502 and the RIA do: poke bus.uint8($FFF0) 1\n"
+            "  dump <number> [count]     print memory as hex\n"
+            "  eval <expr>               print the value\n"
             "  status                              PC A X Y SP P, OP BUSY RESB, EXIT\n"
             "                                      once the program exits, SEED,\n"
             "                                      MEMSEED or MEMFILL, then ROM\n"
@@ -2247,26 +2172,23 @@ void script_usage(FILE *out)
             "                            address, the times it ran and the times taken\n"
             "  reply [on|off]            answer every command on stdout, for a\n"
             "                            driver on the other end of a pipe\n"
-            "  let name = expr           set a variable that later lines can use\n"
-            "\nEvery number is a Python 3 expression, such as 255, $FF or XRAM_PSG+5.\n"
-            "Spaces separate arguments, so an expression with spaces must be in\n"
-            "parentheses: poke xram:(XRAM_PSG + 5) $80. Names come from variables\n"
-            "and from the .sym beside the ROM. address(), define(), sizeof() and\n"
-            "countof() read one value of a name, or of a path such as\n"
-            "src/game.c/events. Floats are not allowed, so use // to divide. A\n"
-            "command that waits fails when its [frames] run out, 600 by default.\n");
+            "\nEvery number is a Python 3 expression of whole numbers, such as 255, $FF\n"
+            "or XRAM_PSG+5. Spaces separate arguments, so one with spaces must be in\n"
+            "parentheses, but not after wait and expect. Names come from the ELF file\n"
+            "beside the ROM, and player.x is a part of a struct.\n"
+            "A number in memory is uint8(), int8(), uint16(), int16(), uint32() or\n"
+            "int32() of its address, in RAM. xram.uint16() is in XRAM, and\n"
+            "castle.uint8() in RAM while the overlay castle is loaded.\n"
+            "cpu.a, cpu.x, cpu.y, cpu.s, cpu.p and cpu.pc are the registers.\n"
+            "address(), define(), sizeof() and countof() read one value of a name,\n"
+            "or of a path such as src/game.c/events. Use // to divide. A command\n"
+            "that waits fails when its [frames] run out, 600 by default.\n");
 }
 
 bool script_load(const char *path, const char *rom)
 {
-    char why[SCRIPT_LINE_MAX];
     script_mouse_buttons = 0;
-    script_names_clear(&script_vars);
-    if (!script_symbols(rom, why, sizeof why))
-    {
-        fprintf(stderr, "rp6502-emu: %s\n", why);
-        return false;
-    }
+    program_open_beside(rom);
     if (!strcmp(path, "-"))
     {
         script_file = stdin;

@@ -41,6 +41,17 @@ NAMES = {
 # The lookups that test_expr.c refuses, as for a #define's address.
 REFUSED = {"address(b)", "define(a)", "sizeof(b)", "countof(a)"}
 
+def cut(bits, signed):
+    """What test_expr.c has in memory at an address: the address itself, cut
+    to the size of the number."""
+    def number(addr):
+        v = addr % (1 << bits)
+        return v - (1 << bits) if signed and v >> (bits - 1) else v
+    return number
+
+
+MEMORY = {f"{sign}int{bits}": cut(bits, not sign) for sign in ("u", "") for bits in (8, 16, 32)}
+
 # A lookup, with spaces allowed before the ( and around the text.
 FORM = re.compile(r"(?<![\w.$])(address|define|sizeof|countof)[ \t]*\(([^)]*)\)")
 
@@ -71,6 +82,13 @@ EDGES = [
     "sizeof(src/m.c/t)/2", "2 ** countof(t)", "-sizeof(b)", "count(t)",
     "sizeof(t)and 1", "sizeof(t)or 0", "sizeof(t)1", "sizeof(t)sizeof(t)",
     "$sizeof(t)", "1sizeof(t)", "sizeof(t)if 1 else 2",
+    "uint8(300)", "int8(200)", "int16(-1) + uint16(-1)", "int32(1 << 31)",
+    "xram.uint16(a + 1) == 8", "uint8(uint16(70000) + 1)", "uint8 (a)",
+    "-int8(a)**2", "uint8(a) < 8 < uint16(p.q)", "0 and uint8(nope)",
+    "uint8(nope)", "rom.uint8(1)", "x.y.uint8(1)", "uint8()", "uint8(1, 2)",
+    "uint8(1", "uint8", "uint8 + 1", "uint8(1 / 2)", "uint8(1.5)",
+    "uint8(1 // 0)", "uint8(sizeof(t))", "uint64(1)", "uint8(1)(2)",
+    "uint8(1)and uint8(256)", "uint8.x(1)",
 ]
 
 UNARY = {ast.USub: operator.neg, ast.UAdd: operator.pos,
@@ -135,6 +153,10 @@ def supported(n):
         return type(n.op) in BINARY and supported(n.left) and supported(n.right)
     if isinstance(n, ast.BoolOp):
         return all(supported(v) for v in n.values)
+    if isinstance(n, ast.Call):
+        name = dotted(n.func)
+        return (name is not None and name.split(".")[-1] in MEMORY and len(n.args) == 1
+                and not n.keywords and supported(n.args[0]))
     if isinstance(n, ast.Compare):
         return (all(type(op) in COMPARE for op in n.ops)
                 and all(supported(v) for v in [n.left] + n.comparators))
@@ -158,6 +180,12 @@ def walk(n, lookups):
         if name not in NAMES:
             raise NameError(name)
         return NAMES[name]
+    if isinstance(n, ast.Call):
+        addr = walk(n.args[0], lookups)
+        space, _, kind = dotted(n.func).rpartition(".")
+        if space not in ("", "xram"):
+            raise Refused
+        return MEMORY[kind](addr)
     if isinstance(n, ast.UnaryOp):
         v = walk(n.operand, lookups)
         if isinstance(n.op, ast.Not):
@@ -231,12 +259,14 @@ def answer(text):
     except Refused:
         return "refused", False
     except tuple(ERRORS) as e:
-        return ERRORS[type(e)], True
+        # To eval() a size without its parentheses is a function, not unknown.
+        return ERRORS[type(e)], "int" not in text
 
 
 def python(text):
     text, lookups = forms(text)
     names = {k: v for k, v in NAMES.items() if "." not in k}
+    names.update(MEMORY, xram=types.SimpleNamespace(**MEMORY))
     names["p"] = types.SimpleNamespace(q=NAMES["p.q"])
     names.update({k: NAMES[v] for k, v in lookups.items() if v in NAMES})
     try:

@@ -389,7 +389,7 @@ int main(int argc, char **argv)
         dbg_set_active(true);
 
     /* Armed before the machine starts so the script's first check sees the
-     * program's first output. The script's names come from the .sym file
+     * program's first output. The script's names come from the ELF file
      * beside the booted ROM. */
     if (o.script && !script_load(o.script, o.rom))
         return 1;

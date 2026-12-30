@@ -64,12 +64,12 @@ def test_dir(rom):
         emu("""
             wait exit 20
             expect exit 0
-            peek opendir 0
-            peek readdir 0
-            peek closedir 0
+            expect uint8(opendir) == 0
+            expect uint8(readdir) == 0
+            expect uint8(closedir) == 0
             # f_getlabel needs the name of a drive.
-            peek getlabel $FF
-            peek getfree 0
+            expect uint8(getlabel) == $FF
+            expect uint8(getfree) == 0
             """)
         # The listing comes in the host's order, which is the order that
         # os.scandir gives for the same folder.

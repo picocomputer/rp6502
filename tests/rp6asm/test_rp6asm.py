@@ -81,6 +81,15 @@ def code(text, **defines):
     return data
 
 
+def lines(program):
+    """The Lines of a Program that a test or a script can ask for."""
+    return [line for each in names(program).lines.values() for line in each]
+
+
+def names(program):
+    return Symbols(Elf(program.elf()))
+
+
 def runs(text):
     """How often a source has to run, and the bytes of its one piece."""
     with unittest.mock.patch.object(rp6asm.Program, "_begin", autospec=True, side_effect=rp6asm.Program._begin) as begin:
@@ -712,8 +721,8 @@ done:
         self.assertIn("h is private to o", errors(text + ", o.h")[0])
 
     def test_scoped_names_in_the_symbols(self):
-        names = [(line.name, line.value) for line in build(SOUND + "k = 5").symbols()]
-        self.assertEqual(names, [("sound.play", 0x200), ("sound.stop", 0x203), ("sound.mix", 0x204), ("k", 5), ("anon_0200", 0x200)])
+        names = [(line.name, line.value) for line in lines(build(SOUND + "k = 5"))]
+        self.assertEqual(sorted(names), [("k", 5), ("sound.mix", 0x204), ("sound.play", 0x200), ("sound.stop", 0x203)])
 
     def test_assert(self):
         self.assertEqual(code(".assert e - s == 1\ns: nop\ne:"), b"\xEA")
@@ -892,7 +901,7 @@ $0301-$FEFF   64511          (free)
         text = " * = $10\np1: * = * + 2\np2: .res 1\n.segment A1, at=$0300\n nop\n * = $C000\n jmp p2\n.segment A1\n rts\n * = (* + 255) & $FF00\n .byte 7"
         p = build(text)
         self.assertEqual(dict(p.pieces), {0x12: b"\0", 0x300: b"\xEA\x60", 0xC000: b"\x4C\x12\0", 0x400: b"\7"})
-        self.assertEqual([(s.name, s.value, s.size) for s in p.symbols() if s.name[:4] == "anon"], [
+        self.assertEqual([(s.name, s.addr, s.size) for s in Elf(p.elf()).sections if s.name[:4] == "anon"], [
             ("anon_0012", 0x12, 1), ("anon_C000", 0xC000, 3), ("anon_0400", 0x400, 1)])
         self.assertIn("$C000-$C002       3          anon_C000\n", p.memory())
         self.assertEqual(errors(".segment A1, at=9\n * = $300\nl: nop\n * = $400\nl: nop"), [
@@ -954,7 +963,7 @@ $0301-$FEFF   64511          (free)
                 self.assertEqual(dict(p.pieces), {
                     0x200: b"".join(n.to_bytes(2, "little") for n in (data, bss, data + bss, data)), 0x3000: p.assets()["o"]})
                 self.assertEqual(len(p.assets()["o"]), data)
-                self.assertEqual([(s.kind, s.value) for s in p.symbols() if s.name in ("o.data", "o.bss")], [("define", data), ("define", bss)])
+                self.assertEqual([(s.kind, s.value) for s in lines(p) if s.name in ("o.data", "o.bss")], [("define", data), ("define", bss)])
         # An overlay can have none of one of them, and only an overlay has them.
         p = build(".region r, at=9\n.overlay o, in=r, holds=V\n.segment V, bss\n .bss 5\n * = $200\n.byte o.data, o.bss")
         self.assertEqual(p.pieces, [(0x200, b"\0\5")])
@@ -997,13 +1006,13 @@ $0301-$FEFF   64511          (free)
         p = build(text)
         self.assertEqual(p.pieces, [
             (0x10000, b"\1\2\3"), (0x10006, b"\4\0\0\x10\x06\0"), (0x300, b"\x10\6\x09\xEA"), (0x11000, b"\7\7"), (0x11003, b"\5")])
-        self.assertEqual([s.name for s in p.symbols()], ["a1", "b1", "c1", "d1", "anon_0300"])
+        self.assertEqual([s.name for s in lines(p)], ["a1", "b1", "c1", "d1"])
         # The names around it go on, as in an .in, and a .struct gives its fields.
         text = (".struct ball\np: .res 2\nq: .res 1\n.end\n.macro pic n\n lda #data\n.xram\ndata: .byte n\n.end\n.end\nf:\n@l: pic 5\n pic 6\n"
                 ".xram\nballs: .bss ball * 3\nv: .bss ball\n.end\n bra @l\n lda #v.q\n")
         p = build(text)
         self.assertEqual({addr: data.hex() for addr, data in p.pieces}, {0x200: "a900a90180faa90d", 0x10000: "0506"})
-        self.assertIn(("v", "address", 11, 3), [s[:4] for s in p.symbols()])
+        self.assertIn(("v", "address", 11, 3, None, None, "xram"), [s[:7] for s in lines(p)])
 
         # After an .in, too, it goes on behind all that came since.
         text = (".xram\n .byte 1\n.in D\n.xram\n * = $100\n .byte 2\n.end\n.end\n .byte 3\n.end\n.segment D, at=$300")
@@ -1442,14 +1451,15 @@ later: nop
 
     def test_in_the_symbols(self):
         text = ".region w, at=$3000\n.segment v, in=w\n .res 5\n.struct P\nx: .res 2\ny: .res 1\n.end\n * = $200\np: .res P"
-        lines = {s.name: s[1:4] for s in build(text).symbols()}
-        self.assertEqual(lines, {
+        self.assertEqual({s.name: s[1:4] for s in lines(build(text))}, {
             "w": ("address", 0x3000, 5), "w.start": ("address", 0x3000, None), "w.end": ("address", 0x3005, None),
             "w.size": ("define", 5, None),
             "v": ("address", 0x3000, 5), "v.start": ("address", 0x3000, None), "v.end": ("address", 0x3005, None),
             "v.size": ("define", 5, None),
-            "P.x": ("define", 0, None), "P.y": ("define", 2, None), "P.size": ("define", 3, None),
-            "anon_0200": ("address", 0x200, 3), "p": ("address", 0x200, 3), "p.x": ("address", 0x200, 2), "p.y": ("address", 0x202, 1)})
+            "p": ("address", 0x200, 3)})
+        found = names(build(text))
+        self.assertEqual([found[n] for n in ("P.x", "P.y", "P.size", "p.x", "p.y", "p.size")], [0, 2, 3, 0x200, 0x202, 3])
+        self.assertEqual((found.sizeof("p.x"), found.address("p.y"), found.define("P.y")), (2, 0x202, 2))
 
     def test_memory(self):
         text = """
@@ -1618,8 +1628,9 @@ b: .res 2
         self.assertEqual(code(text + "def f(e): return e.q.real, e.q.to_bytes\n .byte f(R), R.q.real"), b"\3\4\3")
 
     def test_a_struct_in_the_symbols(self):
-        names = {s.name: (s.kind, s.value) for s in build(self.TEXT + "v: .res Point").symbols()}
-        self.assertEqual((names["Point.y"], names["v.y"], names["Enemy.inner.b"]), (("define", 1), ("address", 0x201), ("define", 21)))
+        found = names(build(self.TEXT + "v: .res Point\nw: .res Enemy * 2"))
+        self.assertEqual((found.define("Point.y"), found.address("v.y"), found.define("Enemy.inner.b")), (1, 0x201, 21))
+        self.assertEqual((found.address("w.pos.y") - found.address("w"), found.countof("w")), (1, 2))
 
     def test_messages(self):
         for text, *wanted in (
@@ -1918,7 +1929,7 @@ class Optional(unittest.TestCase):
         ):
             with self.subTest(text):
                 program = build("start: nop\n" + text + self.F)
-                self.assertEqual("f" in [line.name for line in program.symbols()], used)
+                self.assertEqual("f" in names(program), used)
                 self.assertEqual(any(b"\xE8\x60" in data for _, data in program.pieces), used)
 
     def test_a_size_decides_what_is_used(self):
@@ -1971,7 +1982,7 @@ class Optional(unittest.TestCase):
             program = build(text.format(use))
             self.assertEqual((program.bytes("D"), program.assets()), (b"\x60", {"x": b"\5"}))
         self.assertEqual(build(text.format("nop") + "\n.segment D\n inx").bytes("D"), b"\x60\xE8")
-        self.assertNotIn("D", [line.name for line in build(text.format("nop")).symbols()])
+        self.assertNotIn("D", names(build(text.format("nop"))))
         text = " nop\n.optional\n.segment V, at=$80\nv: .byte 1\n.end\n.optional\n.segment W, {}\nw: .byte 2\n.end\n.byte w - w"
         self.assertEqual(build(text.format("after=V")).pieces[-1][0], 0x81)
         self.assertEqual(len(build(text.format("after=V").replace("w - w", "0")).pieces), 1)
@@ -2685,7 +2696,7 @@ class Command(unittest.TestCase):
     def test_files(self):
         status, out, err = self.run_command("\ufeffstart: lda #N\n", "-D", "N=$10", "-l", "-o", "q.rp6502")
         self.assertEqual((status, out, err), (0, "", ""))
-        symbols = Symbols(os.path.join(self.dir.name, "q.sym"))
+        symbols = Symbols(os.path.join(self.dir.name, "q.elf"))
         self.assertEqual((symbols.address("start"), symbols.define("N")), (0x200, 16))
         self.assertEqual("".join(self.listing("q.lst")).split(), ["0200", "A9", "10", "2", "start:", "lda", "#N"])
 
@@ -2821,11 +2832,11 @@ def wave(a, b): return [b, a]
         source = os.path.join(self.dir.name, "p.asm")
         with open(source, "w") as f:
             f.write(" nop")
-        for outputs in ([source, "q.sym"], ["q.rp6502", os.path.join(self.dir.name, ".", "p.asm")]):
+        for outputs in ([source, "q.elf"], ["q.rp6502", os.path.join(self.dir.name, ".", "p.asm")]):
             self.assertIn("overwrite a file", rp6asm.clash(["none.inc", source], outputs))
-        self.assertIn("two files", rp6asm.clash([source], ["q.sym", "q.sym"]))
-        self.assertIsNone(rp6asm.clash([source], ["q.rp6502", "q.sym"]))
-        for name, line in ("p.rp6502", ' .byte file("p.rp6502")'), ("p.sym", '.include "p.sym"'):
+        self.assertIn("two files", rp6asm.clash([source], ["q.elf", "q.elf"]))
+        self.assertIsNone(rp6asm.clash([source], ["q.rp6502", "q.elf"]))
+        for name, line in ("p.rp6502", ' .byte file("p.rp6502")'), ("p.elf", '.byte file("p.elf")'):
             self.write(name, "; 1")
             status, _, err = self.run_command(line)
             self.assertEqual((status, err.split(": this")[0]), (1, f"{name}: error"))
@@ -2951,8 +2962,8 @@ def wave(a, b): return [b, a]
         first.write(os.path.join(self.dir.name, "p.rp6502"), second)
         run = subprocess.run(
             [EMU, "--phi2", "0", "--script", "-", "p.rp6502"], cwd=self.dir.name, capture_output=True, text=True,
-            input='wait "castle"\nwait "cave"\nwait exit 60\nexpect exit 0\npeek xram:picture $30 $31\n'
-                  "peek xram:(picture_end - 1) $39\npeek (level.start + sizeof(CAVE) - 1) 0\npeek $7000 $EA\n")
+            input='wait "castle"\nwait "cave"\nwait exit 60\nexpect exit 0\npeek xram.uint8(picture) $30 $31\n'
+                  "expect xram.uint8(picture_end - 1) == $39\nexpect cave.uint8(level.start + CAVE.size - 1) == 0\nexpect uint8($7000) == $EA\n")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")

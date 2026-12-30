@@ -160,6 +160,12 @@ void dbg_step(dbg_step_t kind)
     g_stopped = false;
 }
 
+void dbg_step_out(uint8_t sp)
+{
+    dbg_step(DBG_STEP_LINE_OUT);
+    g_step_sp = (uint8_t)(sp - 1);
+}
+
 /* JSR pushes a return address, so a called subroutine runs with the 6502 SP
  * below the value it had at the step start, and RTS raises it back. Stepping
  * out and stepping over both read the call depth from that. */

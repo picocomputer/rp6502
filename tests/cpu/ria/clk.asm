@@ -67,27 +67,27 @@ def test_clk(rom):
             wait "[café -0800]"
             wait exit
             expect exit 0
-            peek page 437&$FF 437>>8
+            expect uint16(page) == 437
             # Ten bytes in the code page. Counted in UTF-8 it would be 11.
-            peek length 10 0
+            expect uint16(length) == 10
             # Setting the time is refused, because the clock is the host's.
-            peek refused $FF $FF
-            peek errno EACCES 0
-            peek got 0 0
+            expect int16(refused) == -1
+            expect uint16(errno) == EACCES
+            expect uint16(got) == 0
             # 12:00 UTC is 04:00 in PST8.
-            peek utc+tm.tm_hour 12
-            peek local+tm.tm_hour 4
-            peek new_page 850&$FF 850>>8
+            expect uint8(utc+tm.tm_hour) == 12
+            expect uint8(local+tm.tm_hour) == 4
+            expect uint16(new_page) == 850
             """)
         after = int(clock.time())
-        now = int.from_bytes(emu["now", 8], "little", signed=True)
+        now = int.from_bytes(emu.bytes("now", 8), "little", signed=True)
         assert before <= now <= after, \
             f"time_get read {now}, not between {before} and {after}"
         emu("""
             # The code page that the program set is gone when it runs again.
-            poke page 0 0
+            poke uint16(page) 0
             sys run
             wait exit
             expect exit 0
-            peek page 437&$FF 437>>8
+            expect uint16(page) == 437
             """)

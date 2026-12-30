@@ -26,12 +26,12 @@ def test_psg(emu):
 
         # A plain poke of the gate byte changes XRAM only. The PSG takes its
         # registers only as the RIA writes them, so it plays on.
-        poke xram:psg+6 $00
+        poke xram.uint8(psg+6) $00
         run 1
         wav "plain.wav" 2
 
         # xbus: writes it the way the RIA does, and the note is released.
-        poke xbus:psg+6 $00
+        poke xbus.uint8(psg+6) $00
         run 1
         wav "released.wav" 2
         """)

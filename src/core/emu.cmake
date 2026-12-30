@@ -30,7 +30,14 @@ add_library(emu_core STATIC
     ${RP6502_SRC}/core/aud/pcm.c
     ${RP6502_SRC}/core/aud/rsmp.c
     ${RP6502_SRC}/core/dap/dbg.c
+    ${RP6502_SRC}/core/dap/dwarf_cursor.c
+    ${RP6502_SRC}/core/dap/dwarf_elf.c
+    ${RP6502_SRC}/core/dap/dwarf_frame.c
+    ${RP6502_SRC}/core/dap/dwarf_info.c
+    ${RP6502_SRC}/core/dap/dwarf_line.c
+    ${RP6502_SRC}/core/dap/overlay.c
     ${RP6502_SRC}/core/dap/prof.c
+    ${RP6502_SRC}/core/dap/program.c
     ${RP6502_SRC}/core/hid/hid.c
     ${RP6502_SRC}/core/hid/keyboard.c
     ${RP6502_SRC}/core/hid/key.c

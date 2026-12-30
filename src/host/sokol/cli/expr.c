@@ -14,6 +14,7 @@ typedef enum
     EXPR_T_BAD,
     EXPR_T_NUM,
     EXPR_T_NAME,
+    EXPR_T_READ,
     EXPR_T_OR,
     EXPR_T_AND,
     EXPR_T_NOT,
@@ -80,9 +81,16 @@ typedef struct
     bool big; /* the whole number is past UINT64_MAX */
     bool is_float;
     bool skip; /* read the expression without working anything out */
+    bool place; /* a number in memory is wanted for its place */
+    expr_type_t type; /* for a number in memory, with its space in text */
     expr_status_t refused; /* set by the first float or / in the text */
-    expr_lookup_t lookup;
+    const expr_host_t *host;
+    expr_compared_t compared;
 } expr_t;
+
+static const char *const expr_types[] = {"uint8", "int8", "uint16", "int16", "uint32", "int32"};
+
+int expr_type_size(expr_type_t type) { return 1 << (type / 2); }
 
 static int expr_digit(char c, int base)
 {
@@ -211,6 +219,28 @@ static bool expr_form(expr_t *e, const char **s)
     return e->len > 0;
 }
 
+/* Whether the name from e->text to s is a type, or a space, a . and a type, and a
+ * ( comes next. */
+static bool expr_memory(expr_t *e, const char *s)
+{
+    const char *t = s, *word = e->text;
+    while (t < e->end && (*t == ' ' || *t == '\t'))
+        t++;
+    if (t == e->end || *t != '(')
+        return false;
+    for (t = e->text; t < s; t++)
+        if (*t == '.')
+            word = t + 1;
+    for (size_t i = 0; i < sizeof expr_types / sizeof *expr_types; i++)
+        if (strlen(expr_types[i]) == (size_t)(s - word) && !memcmp(word, expr_types[i], (size_t)(s - word)))
+        {
+            e->type = (expr_type_t)i;
+            e->len = word > e->text ? (size_t)(word - 1 - e->text) : 0;
+            return true;
+        }
+    return false;
+}
+
 static void expr_next(expr_t *e)
 {
     const char *s = e->s;
@@ -245,6 +275,12 @@ static void expr_next(expr_t *e)
         {
             while (s < e->end && expr_name_char(*s))
                 s++;
+            if (expr_memory(e, s))
+            {
+                e->tok = EXPR_T_READ;
+                e->s = s;
+                return;
+            }
             if (!expr_form(e, &s))
                 return;
             e->tok = EXPR_T_NAME;
@@ -436,8 +472,27 @@ static expr_status_t expr_atom(expr_t *e, int64_t *v)
         break;
     case EXPR_T_NAME:
         if (!e->skip)
-            st = e->lookup(e->form, e->text, e->len, v);
+            st = e->host->lookup(e->form, e->text, e->len, v);
         break;
+    case EXPR_T_READ:
+    {
+        const char *space = e->text;
+        size_t len = e->len;
+        expr_type_t type = e->type;
+        bool place = e->place;
+        e->place = false;
+        expr_next(e); /* the ( */
+        expr_next(e);
+        if (!e->skip)
+            e->host->begin();
+        int64_t addr;
+        st = expr_or(e, &addr);
+        if (st == EXPR_OK && e->tok != EXPR_T_CLOSE)
+            st = EXPR_BAD;
+        if (st == EXPR_OK && !e->skip)
+            st = e->host->read(space, len, type, addr, place ? NULL : v);
+        break;
+    }
     case EXPR_T_OPEN:
         expr_next(e);
         st = expr_or(e, v);
@@ -521,6 +576,10 @@ static expr_status_t expr_compare(expr_t *e, int64_t *v)
         if (st == EXPR_OK && !e->skip)
         {
             holds = expr_holds(op, x, y);
+            e->compared = (expr_compared_t){.any = true, .x = x, .y = y};
+            for (size_t i = 0; i < sizeof expr_ops / sizeof *expr_ops; i++)
+                if (expr_ops[i].tok == op)
+                    e->compared.op = expr_ops[i].text;
             e->skip = !holds;
             x = y;
         }
@@ -577,12 +636,12 @@ static expr_status_t expr_or(expr_t *e, int64_t *v)
     return st;
 }
 
-expr_status_t expr_eval(const char *text, size_t len, expr_lookup_t lookup,
-                        int64_t *out)
+expr_status_t expr_eval(const char *text, size_t len, const expr_host_t *host,
+                        int64_t *out, const char **rest, expr_compared_t *compared)
 {
     expr_t e = {
         .end = text + len,
-        .lookup = lookup,
+        .host = host,
     };
     /* The first pass only checks syntax, so a syntax error is reported before
      * any other error, and a float or a / is reported next. */
@@ -593,6 +652,35 @@ expr_status_t expr_eval(const char *text, size_t len, expr_lookup_t lookup,
         expr_next(&e);
         expr_status_t st = expr_or(&e, out);
         if (st == EXPR_OK && e.tok != EXPR_T_END)
+        {
+            if (!rest)
+                st = EXPR_BAD;
+            else
+                e.end = e.text; /* the second pass ends here */
+        }
+        if (st == EXPR_OK)
+            st = e.refused;
+        if (st != EXPR_OK)
+            return st;
+    }
+    if (rest)
+        *rest = e.end;
+    if (compared)
+        *compared = e.compared;
+    return EXPR_OK;
+}
+
+expr_status_t expr_place(const char *text, size_t len, const expr_host_t *host)
+{
+    int64_t unused;
+    for (int pass = 0; pass < 2; pass++)
+    {
+        expr_t e = {.s = text, .end = text + len, .host = host, .skip = pass == 0, .place = true};
+        expr_next(&e);
+        if (e.tok != EXPR_T_READ)
+            return EXPR_BAD;
+        expr_status_t st = expr_atom(&e, &unused);
+        if (st == EXPR_OK && e.tok != EXPR_T_END)
             st = EXPR_BAD;
         if (st == EXPR_OK)
             st = e.refused;
@@ -600,19 +688,4 @@ expr_status_t expr_eval(const char *text, size_t len, expr_lookup_t lookup,
             return st;
     }
     return EXPR_OK;
-}
-
-bool expr_int(const char *text, size_t len, int64_t *out)
-{
-    const char *end = text + len;
-    bool neg = len && *text == '-';
-    text += neg;
-    uint64_t whole;
-    bool big, is_float;
-    const char *s = text < end ? expr_number(text, end, &whole, &big, &is_float)
-                               : NULL;
-    if (s != end || is_float || big || whole > (uint64_t)INT64_MAX + neg)
-        return false;
-    *out = neg && whole ? -(int64_t)(whole - 1) - 1 : (int64_t)whole;
-    return true;
 }

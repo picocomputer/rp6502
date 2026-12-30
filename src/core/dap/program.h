@@ -1,0 +1,67 @@
+/*
+ * Copyright (c) 2026 Rumbledethumps
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * What is known about the program that runs, from the ELF file beside its ROM:
+ * its names, source lines, variables, call frames and overlays. The scripts, the
+ * debug adapter, the memory map and the profiler all ask here. llvm-mos and
+ * rp6asm.py write such a file, and rp6502.py makes one of what cc65 writes.
+ *
+ * An address means what is there now: what is in an overlay that is not loaded is
+ * not found by it. Call with the machine held.
+ */
+
+#ifndef _CORE_DAP_PROGRAM_H_
+#define _CORE_DAP_PROGRAM_H_
+
+#include "core/dap/dwarf_frame.h"
+#include "core/dap/dwarf_info.h"
+#include "core/dap/dwarf_line.h"
+#include "core/dap/overlay.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Opens the ELF file, or the one beside a ROM: the same path with .elf. False
+ * when there is none, and then nothing is known. What was open is closed. */
+bool program_open(const char *elf_path);
+bool program_open_beside(const char *rom_path);
+void program_close(void);
+
+/* NULL when the file has no such thing. */
+const dwarf_info_t *program_info(void);
+const dwarf_line_t *program_lines(void);
+const dwarf_frame_t *program_frames(void);
+const overlays_t *program_overlays(void);
+
+/* Finds out which overlays are loaded, from memory. The second is for code that
+ * runs at pc, and costs little when nothing changed. */
+void program_look(void);
+void program_look_at(uint16_t pc);
+
+/* What a name is asked for. */
+typedef enum
+{
+    PROGRAM_VALUE,
+    PROGRAM_ADDRESS,
+    PROGRAM_DEFINE,
+    PROGRAM_SIZEOF,
+    PROGRAM_COUNTOF,
+} program_form_t;
+
+typedef struct
+{
+    int64_t value;
+    bool address; /* it is an address in a memory that is known */
+    bool xram;
+    int overlay;
+} program_value_t;
+
+/* Looks up a name, or the path of a source from the project folder, a / and a
+ * name. A . leads to a part of a struct, and .size is a size. On a failure why
+ * says why, with the words of Symbols in rp6502.py. */
+bool program_look_up(program_form_t form, const char *text, size_t len,
+                     program_value_t *out, char *why, size_t why_size);
+
+#endif /* _CORE_DAP_PROGRAM_H_ */

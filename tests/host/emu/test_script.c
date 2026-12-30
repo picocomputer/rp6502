@@ -112,7 +112,7 @@ UTEST(script, checks_are_free)
 {
     ASSERT_EQ(frames_for("# nothing but a comment\n\n"), 0ul);
     ASSERT_EQ(frames_for("pad 0 connect\npad 0 press start\npad 0 disconnect\n"), 0ul);
-    ASSERT_EQ(frames_for("run 5\npoke xram:$0000 $A5\npeek xram:$0000 $A5\nrun 5\n"), 10ul);
+    ASSERT_EQ(frames_for("run 5\npoke xram.uint8($0000) $A5\nexpect xram.uint8($0000) == $A5\nrun 5\n"), 10ul);
     ASSERT_EQ(frames_for("run 5\nstatus\nsys stop\nstatus\nrun 5\n"), 10ul);
     ASSERT_EQ(frames_for("seed 5\ndiscard\n"), 0ul);
 }
@@ -135,14 +135,14 @@ UTEST(script, budget_is_exact)
 
 UTEST(script, waiting_on_memory_is_exact)
 {
-    ASSERT_EQ(frames_for("poke ram:$0200 $A5\nwait ram:$0200 $A5 9\n"), 0ul);
-    ASSERT_EQ(frames_for("poke ram:$0200 $00\nwait ram:$0200 $A5 5\n"), 5ul);
+    ASSERT_EQ(frames_for("poke uint8($0200) $A5\nwait uint8($0200) == $A5 9\n"), 0ul);
+    ASSERT_EQ(frames_for("poke uint8($0200) $00\nwait uint8($0200) == $A5 5\n"), 5ul);
 }
 
 UTEST(script, the_render_gate_keeps_the_count)
 {
     ASSERT_EQ(frames_for("run 30\n"), 30ul);
-    ASSERT_EQ(frames_for("run 10\npoke ram:$0200 $01\nrun 10\nrun 10\n"), 30ul);
+    ASSERT_EQ(frames_for("run 10\npoke uint8($0200) $01\nrun 10\nrun 10\n"), 30ul);
 }
 
 UTEST(script, replies_cost_no_frames)

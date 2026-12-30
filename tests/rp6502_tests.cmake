@@ -94,7 +94,7 @@ endif()
 
 # rp6502_test_rom(<rom> <file> [<name>=<value>...])
 # Assembles <file>, a path from tests/, into <rom>.rp6502 of the ROM folder,
-# with its .sym file, for a test that takes a ROM. (An .asm test needs none:
+# with its ELF file, for a test that takes a ROM. (An .asm test needs none:
 # rp6502_add_script_test assembles it itself.) The values replace constants of
 # the source. Sets <ROM>_ROM to the path, and adds the target <rom>_rom.
 function(rp6502_test_rom name file)
@@ -105,7 +105,7 @@ function(rp6502_test_rom name file)
     set(out ${RP6502_TEST_ROM_DIR}/${name})
     file(MAKE_DIRECTORY ${RP6502_TEST_ROM_DIR})
     add_custom_command(OUTPUT ${out}.rp6502
-        BYPRODUCTS ${out}.sym ${out}.elf ${out}.lst
+        BYPRODUCTS ${out}.elf ${out}.lst
         COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tools/rp6asm.py
             ${RP6502_TESTS_DIR}/${file} -o ${out}.rp6502 -l
             --depfile ${out}.d -I ${RP6502_TEST_LIB} ${defines}
@@ -190,6 +190,15 @@ foreach(_lib rp6502_bench rp6502_bench_host rp6502_bench_log rp6502_bench_shard)
     target_include_directories(${_lib} PRIVATE ${RP6502_BENCH} ${RP6502_SRC})
     rp6502_log_definitions(${_lib} PRIVATE)
 endforeach()
+
+# tb_sym.h, the addresses in a test's ROM, for a test that asks for one.
+add_library(rp6502_bench_sym STATIC EXCLUDE_FROM_ALL ${RP6502_BENCH}/tb_sym.c
+    ${RP6502_SRC}/core/dap/overlay.c ${RP6502_SRC}/core/dap/dwarf_info.c
+    ${RP6502_SRC}/core/dap/dwarf_cursor.c ${RP6502_SRC}/core/dap/dwarf_elf.c)
+target_include_directories(rp6502_bench_sym PUBLIC ${RP6502_BENCH} PRIVATE ${RP6502_SRC})
+if(COMMAND rp6502_msvc_dialect)
+    rp6502_msvc_dialect(rp6502_bench_sym)
+endif()
 
 # The machine under test, tests/bench/mut.h, as the emulator's machine:
 # the sokol tree's suites, and tb_vga in the rtl tree, whose oracle is the

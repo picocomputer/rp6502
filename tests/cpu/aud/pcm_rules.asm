@@ -104,8 +104,8 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         ria_exit #0
 
 def test_pcm_rules(emu):
-    emu("wait done 1 60")
-    result = lambda name: int.from_bytes(emu[name, 2], "little")
+    emu("wait uint8(done) == 1 60")
+    result = emu.uint16
 
     def check(**want):
         for name, value in want.items():
@@ -127,7 +127,7 @@ def test_pcm_rules(emu):
     check(closed=0)
     assert result("reopen") < 0x8000, f"open again: {result('reopen'):04X}"
     check(write_800=800, close_800=0)
-    frames = (emu["vsync_after"] - emu["vsync_before"]) & 0xFF
+    frames = (emu.uint8("vsync_after") - emu.uint8("vsync_before")) & 0xFF
     assert 5 <= frames <= 7, f"the close of 100 ms took {frames} frames"
     check(write_exit=4096)
     emu("""

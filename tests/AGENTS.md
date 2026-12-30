@@ -74,7 +74,7 @@ the first cannot.
   end of it, functions named test_<name> (rp6asm.py --test). What programs
   share is in tests/lib/test.inc. ROMs that a table makes come from a Python
   file that gives rp6asm the assembly as text.
-- ROMs that C and C++ tests run are made at build time (rp6502_test_rom). C and C++ read addresses from generated .sym files or headers,
+- ROMs that C and C++ tests run are made at build time (rp6502_test_rom). C and C++ read addresses from the ELF file beside the ROM (tb_sym.h) or from headers,
   never from hand copies.
 - Each tree builds only its own tests: rtl the ones that need a model, sokol
   the C and emulator tests, libretro libretro's.

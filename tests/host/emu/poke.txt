@@ -7,10 +7,10 @@ expect "Disconnected"
 expect-not "Select"
 
 # $80 in the first byte is the connected bit and $08 in the fourth is Start.
-poke xram:gamepad $80 $00 $00 $08
+poke xram.uint8(gamepad) $80 $00 $00 $08
 run 20
 expect "Select"
-peek xram:gamepad $80 $00 $00 $08
+peek xram.uint8(gamepad) $80 $00 $00 $08
 
-poke $0200 $12 34 0x56
-peek ram:$0200 18 $22 86
+poke uint8($0200) $12 34 0x56
+peek uint8($0200) 18 $22 86

@@ -17,7 +17,9 @@ typedef struct
     uint32_t addr;
     const char *file; /* NULL on an end-of-sequence marker */
     int line;
+    int16_t overlay;
     bool end_seq;
+    bool body; /* the prologue of a function ends here */
 } dl_row;
 
 typedef struct
@@ -25,6 +27,7 @@ typedef struct
     uint32_t addr;
     uint32_t size;
     const char *name;
+    int overlay;
 } dl_func;
 
 typedef struct
@@ -32,9 +35,8 @@ typedef struct
     const char *name;
     uint16_t addr;
     uint32_t size;
+    int overlay;
 } dl_section;
-
-#define DL_MAX_SECTIONS 32
 
 struct dwarf_line
 {
@@ -44,8 +46,11 @@ struct dwarf_line
     size_t nstrs;
     dl_func *funcs; /* sorted by address, which dwarf_line_addr_to_func binary-searches */
     size_t nfuncs;
-    dl_section sections[DL_MAX_SECTIONS];
+    dl_section *sections;
     int nsections;
+    const overlays_t *ov;
+    int16_t overlay; /* of the unit that is being read */
+    bool body;       /* the next row is the one after a prologue */
 };
 
 static const char *intern(dwarf_line_t *dl, const char *s)
@@ -69,6 +74,9 @@ static void push_row(dwarf_line_t *dl, uint32_t addr, const char *file, int line
     dl->rows[dl->nrows].file = file;
     dl->rows[dl->nrows].line = line;
     dl->rows[dl->nrows].end_seq = end_seq;
+    dl->rows[dl->nrows].overlay = dl->overlay;
+    dl->rows[dl->nrows].body = dl->body;
+    dl->body = false;
     dl->nrows++;
 }
 
@@ -275,6 +283,8 @@ static void run_line_program(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit
                 address += dwarf_u16(c);
                 break;
             case LNS_set_prologue_end:
+                dl->body = true;
+                break;
             case LNS_set_epilogue_begin:
                 break;
             case LNS_set_isa:
@@ -448,64 +458,59 @@ static void parse_symbols(dwarf_line_t *dl, const uint8_t *buf, long sz,
         dl->funcs[dl->nfuncs].addr = st_value;
         dl->funcs[dl->nfuncs].size = st_size;
         dl->funcs[dl->nfuncs].name = intern(dl, nm);
+        dl->funcs[dl->nfuncs].overlay = overlays_of_section(dl->ov, s[14] | (s[15] << 8));
         dl->nfuncs++;
     }
     if (dl->nfuncs)
         qsort(dl->funcs, dl->nfuncs, sizeof(dl_func), func_cmp);
 }
 
-dwarf_line_t *dwarf_line_load(const char *elf_path)
+dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
+                              int (*owner)(void *user, uint32_t offset), void *user)
 {
-    elf_image im;
-    if (!elf_open(elf_path, &im))
-        return NULL;
-
     /* The fields of a section header, by byte offset: name 0, type 4, flags 8,
      * addr 12, offset 16, size 20. */
     uint32_t dl_off = 0, dl_size = 0;
     uint32_t sym_off = 0, sym_size = 0, str_off = 0, str_size = 0;
     uint32_t lstr_off = 0, lstr_size = 0, dstr_off = 0, dstr_size = 0;
-    elf_find_section(&im, ".debug_line", &dl_off, &dl_size);
-    elf_find_section(&im, ".debug_line_str", &lstr_off, &lstr_size);
-    elf_find_section(&im, ".debug_str", &dstr_off, &dstr_size);
-    elf_find_section(&im, ".symtab", &sym_off, &sym_size);
-    elf_find_section(&im, ".strtab", &str_off, &str_size);
-    if (dl_off == 0 || dl_size == 0 || (uint64_t)dl_off + dl_size > (uint64_t)im.size)
-    {
-        elf_close(&im);
+    elf_find_section(im, ".debug_line", &dl_off, &dl_size);
+    elf_find_section(im, ".debug_line_str", &lstr_off, &lstr_size);
+    elf_find_section(im, ".debug_str", &dstr_off, &dstr_size);
+    elf_find_section(im, ".symtab", &sym_off, &sym_size);
+    elf_find_section(im, ".strtab", &str_off, &str_size);
+    if (dl_off == 0 || dl_size == 0 || (uint64_t)dl_off + dl_size > (uint64_t)im->size)
         return NULL;
-    }
     /* A string table that runs past the end of the file would let a version 5
      * path form read outside the image, so drop it and let those paths resolve
      * to the empty string. */
-    if (lstr_off && (uint64_t)lstr_off + lstr_size > (uint64_t)im.size)
+    if (lstr_off && (uint64_t)lstr_off + lstr_size > (uint64_t)im->size)
         lstr_off = lstr_size = 0;
-    if (dstr_off && (uint64_t)dstr_off + dstr_size > (uint64_t)im.size)
+    if (dstr_off && (uint64_t)dstr_off + dstr_size > (uint64_t)im->size)
         dstr_off = dstr_size = 0;
-    const uint8_t *lstr = lstr_off ? im.buf + lstr_off : NULL;
-    const uint8_t *dstr = dstr_off ? im.buf + dstr_off : NULL;
+    const uint8_t *lstr = lstr_off ? im->buf + lstr_off : NULL;
+    const uint8_t *dstr = dstr_off ? im->buf + dstr_off : NULL;
 
     dwarf_line_t *dl = calloc(1, sizeof *dl);
     if (!dl)
-    {
-        elf_close(&im);
         return NULL;
-    }
+    dl->ov = ov;
+    dl->sections = calloc((size_t)elf_section_count(im), sizeof *dl->sections);
 
     /* The allocatable sections, which are those with SHF_ALLOC in flags bit 1.
      * Their names are interned because the image is freed below. */
-    for (int i = 0; i < elf_section_count(&im) && dl->nsections < DL_MAX_SECTIONS; i++)
+    for (int i = 0; dl->sections && i < elf_section_count(im); i++)
     {
-        uint32_t flags = elf_shdr_u32(&im, i, 8), saddr = elf_shdr_u32(&im, i, 12), ssize = elf_shdr_u32(&im, i, 20);
+        uint32_t flags = elf_shdr_u32(im, i, 8), saddr = elf_shdr_u32(im, i, 12), ssize = elf_shdr_u32(im, i, 20);
         if (!(flags & 0x2) || ssize == 0)
             continue;
-        dl->sections[dl->nsections].name = intern(dl, elf_section_name(&im, i));
+        dl->sections[dl->nsections].name = intern(dl, elf_section_name(im, i));
         dl->sections[dl->nsections].addr = (uint16_t)saddr;
         dl->sections[dl->nsections].size = ssize;
+        dl->sections[dl->nsections].overlay = overlays_of_section(ov, i);
         dl->nsections++;
     }
 
-    dwarf_cur c = {im.buf + dl_off, im.buf + dl_off + dl_size, true};
+    dwarf_cur c = {im->buf + dl_off, im->buf + dl_off + dl_size, true};
     while (c.p + 4 <= c.end && c.ok)
     {
         const uint8_t *unit_start = c.p;
@@ -516,11 +521,11 @@ dwarf_line_t *dwarf_line_load(const char *elf_path)
         if (unit_end > c.end)
             unit_end = c.end;
         dwarf_cur uc = {c.p, unit_end, true};
+        dl->overlay = (int16_t)owner(user, (uint32_t)(unit_start - (im->buf + dl_off)));
         parse_unit(dl, &uc, unit_end, lstr, lstr_size, dstr, dstr_size);
         c.p = unit_end;
     }
-    parse_symbols(dl, im.buf, im.size, sym_off, sym_size, str_off, str_size);
-    elf_close(&im);
+    parse_symbols(dl, im->buf, im->size, sym_off, sym_size, str_off, str_size);
 
     if (dl->nrows == 0)
     {
@@ -540,6 +545,7 @@ void dwarf_line_free(dwarf_line_t *dl)
     free(dl->strs);
     free(dl->rows);
     free(dl->funcs);
+    free(dl->sections);
     free(dl);
 }
 
@@ -553,6 +559,7 @@ int dwarf_line_sections(const dwarf_line_t *dl, dwarf_section_t *out, int max)
         out[n].name = dl->sections[i].name;
         out[n].addr = dl->sections[i].addr;
         out[n].size = dl->sections[i].size;
+        out[n].overlay = dl->sections[i].overlay;
         n++;
     }
     return n;
@@ -576,6 +583,8 @@ bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr, const char **
         else
             hi = mid;
     }
+    while (best != (size_t)-1 && !overlays_visible(dl->ov, dl->rows[best].overlay))
+        best--;
     if (best == (size_t)-1)
         return false;
     const dl_row *r = &dl->rows[best];
@@ -589,7 +598,7 @@ bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr, const char **
 }
 
 bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
-                            uint16_t *addr, int *bound_line)
+                            uint16_t *addr, int *overlay, int *bound_line)
 {
     if (!dl || !file)
         return false;
@@ -602,6 +611,7 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
     bool sfound = false, bfound = false;
     int sline = 0, bline = 0;
     uint32_t saddr = 0, baddr = 0;
+    int soverlay = OVERLAY_NONE, boverlay = OVERLAY_NONE;
     for (size_t i = 0; i < dl->nrows; i++)
     {
         const dl_row *r = &dl->rows[i];
@@ -611,21 +621,36 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
             continue;
         if (!bfound || r->line < bline || (r->line == bline && r->addr < baddr))
         {
-            bfound = true; bline = r->line; baddr = r->addr;
+            bfound = true; bline = r->line; baddr = r->addr; boverlay = r->overlay;
         }
         if (path_suffix_match(r->file, file) &&
             (!sfound || r->line < sline || (r->line == sline && r->addr < saddr)))
         {
-            sfound = true; sline = r->line; saddr = r->addr;
+            sfound = true; sline = r->line; saddr = r->addr; soverlay = r->overlay;
         }
     }
     if (!sfound && !bfound)
         return false;
     if (addr)
         *addr = (uint16_t)(sfound ? saddr : baddr);
+    if (overlay)
+        *overlay = sfound ? soverlay : boverlay;
     if (bound_line)
         *bound_line = sfound ? sline : bline;
     return true;
+}
+
+uint16_t dwarf_line_after_prologue(const dwarf_line_t *dl, uint16_t addr, int overlay)
+{
+    const dl_func *fn = NULL;
+    for (size_t i = 0; dl && i < dl->nfuncs && !fn; i++)
+        if (dl->funcs[i].addr == addr && dl->funcs[i].overlay == overlay && dl->funcs[i].size)
+            fn = &dl->funcs[i];
+    for (size_t i = 0; fn && i < dl->nrows; i++)
+        if (dl->rows[i].body && dl->rows[i].overlay == overlay && dl->rows[i].addr >= addr &&
+            dl->rows[i].addr < addr + fn->size)
+            return (uint16_t)dl->rows[i].addr;
+    return addr;
 }
 
 const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr)
@@ -646,6 +671,8 @@ const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr)
         else
             hi = mid;
     }
+    while (best != (size_t)-1 && !overlays_visible(dl->ov, dl->funcs[best].overlay))
+        best--;
     if (best == (size_t)-1)
         return NULL;
     const dl_func *fn = &dl->funcs[best];
@@ -654,7 +681,7 @@ const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr)
     return fn->name;
 }
 
-bool dwarf_line_func_addr(const dwarf_line_t *dl, const char *name, uint16_t *addr)
+bool dwarf_line_func_addr(const dwarf_line_t *dl, const char *name, uint16_t *addr, int *overlay)
 {
     if (!dl || !name)
         return false;
@@ -663,6 +690,8 @@ bool dwarf_line_func_addr(const dwarf_line_t *dl, const char *name, uint16_t *ad
         {
             if (addr)
                 *addr = (uint16_t)dl->funcs[i].addr;
+            if (overlay)
+                *overlay = dl->funcs[i].overlay;
             return true;
         }
     return false;

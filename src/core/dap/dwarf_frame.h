@@ -13,12 +13,15 @@
 #ifndef _CORE_DAP_DWARF_FRAME_H_
 #define _CORE_DAP_DWARF_FRAME_H_
 
+#include "core/dap/overlay.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 typedef struct dwarf_frame dwarf_frame_t;
 
-dwarf_frame_t *dwarf_frame_load(const char *elf_path);
+/* ov tells which overlay each frame is in, and stays with the caller. What is in
+ * an overlay that is not loaded is not found. */
+dwarf_frame_t *dwarf_frame_load(const elf_image *im, const overlays_t *ov);
 void dwarf_frame_free(dwarf_frame_t *df);
 
 /* The registers of one frame. */

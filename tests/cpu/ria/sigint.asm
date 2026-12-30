@@ -54,25 +54,25 @@ def test_sigint(emu):
     emu("""
         run 2
         key c+ctrl
-        wait stage 1 2
+        wait uint8(stage) == 1 2
         # The attribute read 1 for the Ctrl-C, then 0: reading it cleared it.
-        peek latch $01 $00
+        peek uint8(latch) $01 $00
 
         # This Ctrl-C comes while interrupts are on and SIGINT is off, so it
         # does not interrupt.
         key c+ctrl
         run 3
-        peek taken 0
+        expect uint8(taken) == 0
         # It still waits when the program turns SIGINT on, and the write that
         # turns it on clears it, so no interrupt is taken for it.
-        poke go 1
-        wait stage 2 10
-        peek early 0
+        poke uint8(go) 1
+        wait uint8(stage) == 2 10
+        expect uint8(early) == 0
 
         # Now a Ctrl-C interrupts. The handler's read of RIA_IRQ clears it, so
         # the count stays at 1.
         key c+ctrl
-        wait taken 1 2
+        wait uint8(taken) == 1 2
         run 2
-        peek flags RIA_IRQ_SIGINT 1
+        peek uint8(flags) RIA_IRQ_SIGINT 1
         """)

@@ -55,15 +55,9 @@ function(rp6502_emu_debugger tgt)
     endif()
 
     target_sources(${tgt} PRIVATE
-        ${RP6502_SRC}/core/dap/cc65dbg.c
         ${RP6502_SRC}/core/dap/dap.cpp
         ${RP6502_SOKOL}/dbg/dbgui_layout.cc
         ${RP6502_SOKOL}/dbg/dbgui.cc
-        ${RP6502_SRC}/core/dap/dwarf_cursor.c
-        ${RP6502_SRC}/core/dap/dwarf_elf.c
-        ${RP6502_SRC}/core/dap/dwarf_frame.c
-        ${RP6502_SRC}/core/dap/dwarf_info.c
-        ${RP6502_SRC}/core/dap/dwarf_line.c
         ${RP6502_SOKOL}/dbg/imgui_impl.cc
         ${RP6502_VENDOR}/imgui/imgui_draw.cpp
         ${RP6502_VENDOR}/imgui/imgui_tables.cpp

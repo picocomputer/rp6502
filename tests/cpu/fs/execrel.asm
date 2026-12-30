@@ -49,15 +49,15 @@ def test_execrel(rom):
             wait "y"
             # y.rp6502 is not loaded there, so what the long name gave is
             # still in RAM.
-            peek result $FF $FF
-            peek errno EINVAL
+            expect int16(result) == -1
+            expect uint8(errno) == EINVAL
             """)
         cwd = os.getcwd().replace("\\", "/")
         drive = "" if os.name == "nt" else "FS:"
         # argv[0] comes back absolute.
         texts = [f"{drive}{cwd}/y.rp6502".encode(), b"one", b"one", b"", b"z" * 255, b"end"]
-        size = int.from_bytes(emu["$1000", 2], "little")
-        got = emu["$1002", size]
+        size = emu.uint16(0x1000)
+        got = emu.bytes(0x1002, size)
         table = [int.from_bytes(got[i : i + 2], "little") for i in range(0, 2 * len(texts) + 2, 2)]
         assert table[-1] == 0 and got[table[0]:] == b"\0".join(texts) + b"\0", got
         assert [got[start:].split(b"\0")[0] for start in table[:-1]] == texts, table

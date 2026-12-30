@@ -43,6 +43,7 @@ void dbg_request_pause(void);
 void dbg_request_break(void); /* like a pause, but reported as a breakpoint hit */
 void dbg_continue(void);
 void dbg_step(dbg_step_t kind);
+void dbg_step_out(uint8_t sp); /* runs until a return leaves the stack pointer so */
 bool dbg_is_stopped(void);
 int dbg_stop_reason(void); /* a dbg_reason_t */
 uint16_t dbg_stop_pc(void);
@@ -83,12 +84,13 @@ void dbg_set_line_lookup(bool (*cb)(uint16_t addr, const char **file, int *line)
 
 /* The loaded program's segments: the allocatable sections of an llvm-mos ELF, or
  * the seg records of a cc65 .dbg. Empty until such a program is launched. */
-#define DBG_MAX_SEGMENTS 24
+#define DBG_MAX_SEGMENTS 128
 typedef struct
 {
     char name[24];
     uint16_t addr;
     uint32_t size;
+    int overlay; /* the one that it is in, or OVERLAY_NONE (overlay.h) */
 } dbg_segment_t;
 void dbg_set_segments(const dbg_segment_t *segs, int count); /* copies, clamped to DBG_MAX_SEGMENTS */
 int dbg_get_segments(const dbg_segment_t **out);

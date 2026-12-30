@@ -13,7 +13,7 @@ rp6502_add_test(abi
 
 rp6502_add_test(load
     SOURCES test_load.cpp
-    LIBS ${CMAKE_DL_LIBS}
+    LIBS ${CMAKE_DL_LIBS} rp6502_bench_sym
     INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
     DEFS ${RP6502_RETRO_DEFS}
         LOAD_ARGV_ROM="${LOAD_ARGV_ROM}" LOAD_SAVE_ROM="${LOAD_SAVE_ROM}"

@@ -29,10 +29,9 @@
  * and then read the ok for `reply` itself as the moment the machine begins
  * answering.
  *
- * Any number can be a Python expression using the names in the ROM's .sym,
- * and `let name = expr` sets a variable that later lines can use. */
+ * Any number can be a Python expression using the names in the ROM's ELF file. */
 
-/* Open a script and arm it, with the names from the .sym beside rom. "-"
+/* Open a script and arm it, with the names from the ELF file beside rom. "-"
  * reads stdin one line at a time, so a driver in any language can work the
  * machine: the machine waits for each line. */
 bool script_load(const char *path, const char *rom);

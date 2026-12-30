@@ -56,6 +56,26 @@ static expr_status_t lookup(expr_form_t form, const char *name, size_t len,
     return EXPR_UNKNOWN;
 }
 
+static int nested;
+static void begin(void) { nested++; }
+
+/* A memory where each number is its address, cut to its size. */
+static expr_status_t number(const char *space, size_t len, expr_type_t type, int64_t addr,
+                          int64_t *value)
+{
+    (void)space;
+    nested--;
+    if (len && (len != 4 || memcmp(space, "xram", 4)))
+        return EXPR_REFUSED;
+    int bits = 8 * expr_type_size(type);
+    uint64_t v = (uint64_t)addr & ((1ull << bits) - 1);
+    bool negative = (type & 1) && v >> (bits - 1);
+    *value = (int64_t)v - (negative ? 1ll << bits : 0);
+    return EXPR_OK;
+}
+
+static const expr_host_t host = {lookup, begin, number};
+
 static bool same(const char *want, expr_status_t st, int64_t v)
 {
     if (!strncmp(want, "int:", 4))
@@ -76,7 +96,7 @@ UTEST(expr, matches_python)
         ASSERT_TRUE(text != NULL);
         *text++ = 0;
         int64_t v;
-        expr_status_t st = expr_eval(text, strlen(text), lookup, &v);
+        expr_status_t st = expr_eval(text, strlen(text), &host, &v, NULL, NULL);
         cases++;
         if (same(line, st, v))
             continue;

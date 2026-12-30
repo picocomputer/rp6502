@@ -13,22 +13,18 @@ import sys
 
 import rp6502
 
-# Lookups in adventure.sym, as (form, text, message): "" is a plain name.
+# Lookups in adventure.elf, as (form, text, message): "" is a plain name.
 # The emulator fails each with the message, as Python's KeyError does.
 LOOKUPS = [
     ("", "LEVELS",
      "ambiguous name 'LEVELS': src/shop.c/LEVELS src/upgrades.c/LEVELS"),
     ("", "events",
      "ambiguous name 'events': src/game.c/events src/main.c/events"),
-    ("address", "events", "address(events): events is in more than one "
-     "file, so its address is not known; rename one"),
-    ("address", "src/game.c/events", "address(src/game.c/events): events is "
-     "in more than one file, so its address is not known; rename one"),
+    ("address", "events",
+     "ambiguous name 'events': src/game.c/events src/main.c/events"),
     ("sizeof", "hit", "ambiguous name 'hit': src/game.c/hit src/sound.c/hit"),
     ("countof", "hit", "ambiguous name 'hit': src/game.c/hit src/sound.c/hit"),
-    ("sizeof", "tick", "ambiguous name 'tick': src/main.c/tick src/sound.c/tick"),
-    ("countof", "tick", "countof(tick): tick is not an array"),
-    ("sizeof", "src/main.c/tick", "sizeof(src/main.c/tick): tick has no size"),
+    ("countof", "events", "countof(events): events is not an array"),
     ("countof", "src/game.c/hit", "countof(src/game.c/hit): hit is not an array"),
     ("address", "XRAM_PSG", "address(XRAM_PSG): XRAM_PSG is a #define"),
     ("define", "table", "define(table): table is not a #define"),
@@ -38,9 +34,12 @@ LOOKUPS = [
     ("address", "gone", "address(gone): gone is not in the linked program"),
     ("sizeof", "src/shop.c/nope", "unknown name 'src/shop.c/nope'"),
     ("define", "src/other.c/LEVELS", "unknown name 'src/other.c/LEVELS'"),
-    ("", "both", "ambiguous name 'both'"),
+    ("", "both", "ambiguous name 'both': src/game.c/both"),
     ("", "L0010", "ambiguous name 'L0010'"),
     ("", "XRAM_PSGG", "unknown name 'XRAM_PSGG'"),
+    ("", "dude.name", "unknown name 'dude.name'"),
+    ("", "dude_t", "unknown name 'dude_t'"),
+    ("define", "dude.at", "define(dude.at): dude.at is not a #define"),
 ]
 
 # Lookups that work, as (form, text, value).
@@ -49,27 +48,17 @@ FOUND = [
     ("sizeof", "src/sound.c/hit", 8), ("countof", "src/sound.c/hit", 8),
     ("sizeof", "src/game.c/hit", 1), ("define", "src/shop.c/LEVELS", 3),
     ("define", "src/upgrades.c/LEVELS", 5), ("sizeof", "events", 1),
+    ("address", "src/game.c/events", 0x1700), ("", "src/main.c/events", 0x1701),
     ("address", "table", 0x1500), ("define", "both", 0x10),
     ("address", "both", 0x1600), ("sizeof", "gone", 6), ("countof", "gone", 3),
     ("sizeof", "src/main.c/table", 14), ("define", "src/any.c/XRAM_PSG", 0x1200),
     ("address", "src/x.c/stdout", 0x1400), ("", "stdout", 0x1400),
     ("", "NEG", -20), ("", "src/shop.c/LEVELS", 3),
+    ("", "dude.lives", 0x1800), ("", "dude.at.y", 0x1803), ("sizeof", "dude.at", 4),
+    ("", "dude_t.at.y", 3), ("define", "at_t.y", 2), ("", "dude.size", 5),
+    ("", "dude_t.at.size", 4), ("", "dudes.at", 0x1811), ("", "dudes.size", 15),
+    ("countof", "dudes", 3), ("address", "src/game.c/dude.at.x", 0x1801),
 ]
-
-
-# Lookups in old.sym, which older tools wrote with a name and a value on each
-# line. A name by itself works as it did, and a lookup is refused.
-OLD = "the .sym was written by older tools; rebuild the project with the new ones"
-OLD_LOOKUPS = [
-    ("", "L0010", "ambiguous name 'L0010'"),
-    ("", "NOPE", "unknown name 'NOPE'"),
-    ("address", "SPOT", f"address(SPOT): {OLD}"),
-    ("define", "SPOT", f"define(SPOT): {OLD}"),
-    ("sizeof", "main", f"sizeof(main): {OLD}"),
-    ("countof", "NOPE", f"countof(NOPE): {OLD}"),
-    ("define", "src/game.c/SPOT", f"define(src/game.c/SPOT): {OLD}"),
-]
-OLD_FOUND = [("", "SPOT", 0x3000), ("", "NEG", -20), ("", "main", 0x0210)]
 
 
 def shown(form, text):
@@ -77,40 +66,57 @@ def shown(form, text):
     return f"{form}({text})" if form else f"({text})"
 
 
+CASTLE = "poke uint8($4000) " + " ".join(str(0x10 + i) for i in range(32))
+CAVE = "poke uint8($4000) " + " ".join(str(0x80 + i) for i in range(32))
+
 # The lines to send, and the message the last one fails with.
 CASES = [
-    (["poke xram:XRAM_PSGG $00"], "unknown name 'XRAM_PSGG'"),
-    (["poke xram:L0010 $00"], "ambiguous name 'L0010'"),
-    (["let XRAM_PSG = 1"], "cannot assign symbol 'XRAM_PSG'"),
-    (["let base = XRAM_DATA_TAB", "poke xram:(base + 6 / 2) $01"],
-     "base + 6 / 2: floats are not allowed, use //"),
-    (["poke xram:$1000 (1.5 * 2)"], "1.5 * 2: floats are not allowed"),
-    (["let base = 3e2"], "3e2: floats are not allowed"),
-    (["let base = XRAM_DATA_TAB", "poke xram:base (base // 0)"],
-     "base // 0 divides by zero"),
-    (["poke xram:$1000 (1 << 63)"], "1 << 63 overflows 64 bits"),
-    (["poke xram:$1000 (2 ** -1)"], "2 ** -1: floats are not allowed"),
-    (["poke xram:$1000 (1 << -1)"], "1 << -1 shifts by a negative count"),
-    (["let base = XRAM_DATA_TAB", "poke xram:base+ $00"],
-     "bad expression 'base+'"),
-    (["let base = XRAM_DATA_TAB", "poke xram:(base + 4 $00"],
-     "missing ) in '(base + 4 $00'"),
+    (["poke xram.uint8(XRAM_PSGG) $00"], "unknown name 'XRAM_PSGG'"),
+    (["poke xram.uint8(XRAM_DATA_TAB + 6 / 2) $01"],
+     "xram.uint8(XRAM_DATA_TAB + 6 / 2): floats are not allowed, use //"),
+    (["poke xram.uint8($1000) (1.5 * 2)"], "1.5 * 2: floats are not allowed"),
+    (["expect XRAM_PSG // 0"], "XRAM_PSG // 0 divides by zero"),
+    (["poke xram.uint8($1000) (1 << 63)"], "1 << 63 overflows 64 bits"),
+    (["poke xram.uint8($1000) (2 ** -1)"], "2 ** -1: floats are not allowed"),
+    (["poke xram.uint8($1000) (1 << -1)"], "1 << -1 shifts by a negative count"),
+    (["expect XRAM_PSG +"], "bad expression 'XRAM_PSG +'"),
+    (["poke xram.uint8(XRAM_PSG + 4 $00"],
+     "missing ) in 'xram.uint8(XRAM_PSG + 4 $00'"),
     (["press NOPE"], "unknown key 'NOPE'"),
-    (["let base"], "let wants name = expr"),
-    (["let base = # NOPE"], "let wants name = expr"),
-    # other.sym also has LATER, so after the load LATER is both a script
-    # variable and a symbol.
-    (["let LATER = 1", "sys stop", 'load "../symbols/other.rp6502"',
-      "poke xram:LATER $00"], "ambiguous name 'LATER'"),
     # A path is only for the text of a lookup. Outside one, / divides.
-    (["poke xram:$1000 src/game.c/events"],
+    (["expect src/game.c/events"],
      "src/game.c/events: floats are not allowed, use //"),
-    (["poke xram:$1000 sizeof(table"], "missing ) in 'sizeof(table'"),
-    (["poke xram:$1000 (1 + sizeof( ))"], "bad expression '1 + sizeof( )'"),
-] + [([f"poke xram:$1000 {shown(form, text)}"], message)
-     for form, text, message in LOOKUPS] + [
-    (["sys stop", 'load "../symbols/old.rp6502"', f"poke xram:$1000 {shown(form, text)}"],
-     message) for form, text, message in OLD_LOOKUPS]
+    (["expect sizeof(table"], "missing ) in 'sizeof(table'"),
+    (["expect 1 + sizeof( )"], "bad expression '1 + sizeof( )'"),
+    # A number in memory says its size, and its memory.
+    (["poke $1000 1"], "poke wants a number in memory, such as uint8(lives), not '$1000'"),
+    (["poke uint8($1000)"], "poke wants the numbers to write"),
+    (["poke uint8($1000) 256"], "256 does not fit in 8 bits"),
+    (["poke int16($1000) -32769"], "-32769 does not fit in 16 bits"),
+    (["poke uint16($FFFF) 1"], "address 65535 is outside memory"),
+    (["poke uint16(-1) 1"], "address -1 is outside memory"),
+    (["poke uint16($FEFE) 1 2"], "$FF00 is unassigned"),
+    (["poke xram.uint16($FFFE) 1 2"], "this runs past the end of memory"),
+    (["poke uint16($1000) 1 2 -3", "peek int16($1000) 1 2 -4"], "$1000+2 is -3, expected -4"),
+    (["poke uint16($1000) 436", "expect uint16($1000) == 437"],
+     "expected uint16($1000) == 437; it is 436 == 437"),
+    (["poke uint8($1000) 0", "expect uint8($1000)"], "expected uint8($1000); it is 0"),
+    (["poke uint8($1000) 7", "expect-not uint8($1000) > 5"], "did not expect uint8($1000) > 5"),
+    (["poke uint8($1000) 7", "wait uint8($1000) < 3 2"],
+     "timed out waiting for uint8($1000) < 3; it is 7 < 3"),
+    (["expect bus.uint8($1000) == 1"], "bus is only for poke"),
+    (["expect rom.uint8($1000) == 1"], "unknown memory 'rom'"),
+    (["expect uint8(tiles) == 1"], "tiles is in XRAM"),
+    (["expect xram.uint8(table + 2) == 1"], "table is not in XRAM"),
+    (["expect uint8(uint16(tiles)) == 1"], "tiles is in XRAM"),
+    # What is in an overlay is there only while that is loaded.
+    ([CAVE, "expect uint8(door) == $18"], "castle is not loaded"),
+    ([CAVE, "expect castle.uint8($4008) == $18"], "castle is not loaded"),
+    ([CASTLE, "expect castle.uint8(bats) == 1"], "bats is not in castle"),
+    ([CASTLE, "expect castle.uint8(table) == 1"], "table is not in castle"),
+    (["wait at tiles"], "tiles is in XRAM"),
+    (["wait at $1000 2"], "timed out waiting for the program to reach $1000"),
+] + [([f"expect {shown(form, text)}"], message) for form, text, message in LOOKUPS]
 
 
 def test_symbols_fail():
@@ -155,11 +161,6 @@ def test_symbols_python():
     # A plain name with one value is in the dict, and only such a name.
     if "table" not in sym or "LEVELS" in sym or "gone" in sym:
         errors.append(f"the dict holds {sorted(sym)}")
-    old = rp6502.Symbols(os.path.join(os.path.dirname(__file__), "symbols", "old.sym"))
-    errors += check(old, OLD_FOUND, OLD_LOOKUPS + [
-        ("", "src/game.c/SPOT", f"src/game.c/SPOT: {OLD}")])
-    if "SPOT" not in old or "L0010" in old:
-        errors.append(f"the dict of old.sym holds {sorted(old)}")
     assert not errors, "\n".join(errors)
 
 

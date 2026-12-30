@@ -65,30 +65,30 @@ def test_pointer(emu):
         # has read the new values.
 
         run 10
-        peek xram:mouse $00 $00 $00 $00 $00
+        peek xram.uint8(mouse) $00 $00 $00 $00 $00
 
         # Timer 1 free-runs from $FFFF, so it interrupts about every 8 ms at the
         # default 8 MHz clock and ten 60 Hz frames hold twenty interrupts.
-        peek xram:ticks 20
+        expect xram.uint8(ticks) == 20
 
         mouse buttons 1
-        wait xram:mirror $01
-        peek xram:mouse $01 $00 $00 $00 $00
+        wait xram.uint8(mirror) == $01
+        peek xram.uint8(mouse) $01 $00 $00 $00 $00
 
         mouse move 60 40
-        wait xram:mirror+1 60
-        peek xram:mouse $01 60 40
-        peek xram:mirror $01 60 40
+        wait xram.uint8(mirror+1) == 60
+        peek xram.uint8(mouse) $01 60 40
+        peek xram.uint8(mirror) $01 60 40
 
         mouse move 60 40
-        wait xram:mirror+1 120
-        peek xram:mirror $01 120 80
+        wait xram.uint8(mirror+1) == 120
+        peek xram.uint8(mirror) $01 120 80
 
         mouse wheel 3
-        wait xram:mirror+3 3
-        peek xram:mouse $01 120 80 3 0
+        wait xram.uint8(mirror+3) == 3
+        peek xram.uint8(mouse) $01 120 80 3 0
 
         mouse buttons 0
-        wait xram:mirror $00
-        peek xram:mirror $00 120 80 3 0
+        wait xram.uint8(mirror) == $00
+        peek xram.uint8(mirror) $00 120 80 3 0
         """)

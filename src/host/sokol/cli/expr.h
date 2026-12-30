@@ -43,17 +43,50 @@ typedef enum
     EXPR_COUNTOF,
 } expr_form_t;
 
-/* The lookup sets the value and returns EXPR_OK, or it returns
- * EXPR_UNKNOWN, EXPR_AMBIGUOUS, or EXPR_REFUSED for a name that has no such
- * value. expr_eval returns what the lookup returns. */
-typedef expr_status_t (*expr_lookup_t)(expr_form_t form, const char *name,
-                                       size_t len, int64_t *value);
+/* A number in memory, as uint16(page) or xram.int8(ball + 2). */
+typedef enum
+{
+    EXPR_UINT8,
+    EXPR_INT8,
+    EXPR_UINT16,
+    EXPR_INT16,
+    EXPR_UINT32,
+    EXPR_INT32,
+} expr_type_t;
+int expr_type_size(expr_type_t type);
 
-expr_status_t expr_eval(const char *text, size_t len, expr_lookup_t lookup,
-                        int64_t *out);
+/* Each function sets the value and returns EXPR_OK, or it returns another status,
+ * which is then that of the expression.
+ *
+ * lookup reads a name. It returns EXPR_UNKNOWN, EXPR_AMBIGUOUS, or EXPR_REFUSED
+ * for a name that has no such value.
+ *
+ * begin comes before the address of a number in memory is worked out, and read
+ * after it. space is what is before the ., and empty without one. value is NULL
+ * for expr_place, which wants to know only where the number is. */
+typedef struct
+{
+    expr_status_t (*lookup)(expr_form_t form, const char *name, size_t len, int64_t *value);
+    void (*begin)(void);
+    expr_status_t (*read)(const char *space, size_t len, expr_type_t type, int64_t addr,
+                          int64_t *value);
+} expr_host_t;
 
-/* expr_int parses one whole-number literal with an optional leading -, for
- * reading .sym files. */
-bool expr_int(const char *text, size_t len, int64_t *out);
+/* The last comparison that was worked out: x, the operator and y. */
+typedef struct
+{
+    bool any;
+    int64_t x, y;
+    const char *op;
+} expr_compared_t;
+
+/* With rest, what follows the expression may be more text, and rest is where it
+ * starts. compared can be NULL. */
+expr_status_t expr_eval(const char *text, size_t len, const expr_host_t *host,
+                        int64_t *out, const char **rest, expr_compared_t *compared);
+
+/* The text is one number in memory and nothing else. read gets it, with a value of
+ * NULL. */
+expr_status_t expr_place(const char *text, size_t len, const expr_host_t *host);
 
 #endif /* _HOST_SOKOL_CLI_EXPR_H_ */

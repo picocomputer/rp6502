@@ -27,7 +27,7 @@ def test_opl_bel(rom):
         emu('wav "opl.wav" 4')
     with rp6502.Emu(rom) as emu:
         emu("""
-            poke bell 1
+            poke uint8(bell) 1
             wav "both.wav" 4
             """)
     p = peaks([x - y for x, y in zip(mono("both.wav"), mono("opl.wav"))])

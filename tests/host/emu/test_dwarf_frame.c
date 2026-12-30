@@ -8,8 +8,7 @@
  */
 
 #include "core/dap/dbg.h"
-#include "core/dap/dwarf_frame.h"
-#include "core/dap/dwarf_info.h"
+#include "core/dap/program.h"
 #include "core/sys/sys.h"
 #include "core/wdc/cpu.h"
 #include "core/wdc/sram.h"
@@ -27,8 +26,8 @@ enum
     OP_STA_ZP = 0x85,
 };
 
-static dwarf_frame_t *df;
-static dwarf_info_t *di;
+static const dwarf_frame_t *df;
+static const dwarf_info_t *di;
 static dwarf_regs_t calls[64]; /* the callers, outermost first */
 static int depth;
 static dwarf_regs_t last; /* the registers at the instruction before this one */
@@ -77,10 +76,11 @@ static bool at_instruction(uint16_t pc)
     last_op = pc == 0xFFF7 ? OP_RTS : sram[pc]; /* the RIA supplies the one at $FFF7 */
     last_operand = sram[(uint16_t)(pc + 1)];
     dwarf_regs_t regs = last;
+    int32_t offset;
     bool no_rs0 = false; /* the way to RS0 goes through an RS15 that is not known */
     for (int i = depth; dwarf_frame_has(df, regs.at); )
     {
-        no_rs0 |= dwarf_info_frame_reg(di, regs.at) == 15 && !regs.rs15_ok;
+        no_rs0 |= dwarf_info_frame_reg(di, regs.at, &offset) == 15 && !regs.rs15_ok;
         bool ok = dwarf_frame_step(df, &regs, rd) && --i >= 0;
         const dwarf_regs_t *want = &calls[ok ? i : 0];
         ok = ok && regs.pc == want->pc && regs.at == want->at && regs.s == want->s &&
@@ -94,7 +94,7 @@ static bool at_instruction(uint16_t pc)
         }
         checked++;
         interrupted += regs.at == regs.pc;
-        sized_known += regs.rs15_ok && dwarf_info_frame_reg(di, regs.at) == 15;
+        sized_known += regs.rs15_ok && dwarf_info_frame_reg(di, regs.at, &offset) == 15;
     }
     return false;
 }
@@ -102,8 +102,9 @@ static bool at_instruction(uint16_t pc)
 /* catches: a wrong rule at any one instruction, such as inside a prologue. */
 UTEST(dwarf_frame, matches_the_calls_the_cpu_made)
 {
-    df = dwarf_frame_load(TEST_ELF);
-    di = dwarf_info_load(TEST_ELF);
+    ASSERT_TRUE(program_open(TEST_ELF));
+    df = program_frames();
+    di = program_info();
     ASSERT_TRUE(df && di);
     ASSERT_TRUE(emu_restart(TEST_FIXTURE));
     dbg_set_active(true);
@@ -121,8 +122,7 @@ UTEST(dwarf_frame, matches_the_calls_the_cpu_made)
     EXPECT_GT(checked, 1000);
     EXPECT_GT(interrupted, 0);
     EXPECT_GT(sized_known, 0);
-    dwarf_frame_free(df);
-    dwarf_info_free(di);
+    program_close();
 }
 
 UTEST_MAIN_EMU()

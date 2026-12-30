@@ -16,8 +16,8 @@ start:  read_xstack #0, #0
 
 def test_zeroread(emu):
     emu("""
-        wait done 1 10
-        peek ret 0 0
+        wait uint8(done) == 1 10
+        expect uint16(ret) == 0
 
         # Nothing is reading stdin now, so nothing echoes a typed key.
         type "q"

@@ -39,24 +39,21 @@ rp6502_add_script_test(NAME stuck COMMAND stuck.txt ${ADVENTURE_ROM})
 set_tests_properties(script.stuck PROPERTIES PASS_REGULAR_EXPRESSION
     "timed out waiting for \"standing at the end of a road\"\nrp6502-emu: PC=[$][0-9A-F]+ A=[$][0-9A-F]+ X=[$][0-9A-F]+ Y=[$][0-9A-F]+ SP=[$][0-9A-F]+ P=[$][0-9A-F]+ OP=[$]16 BUSY=[$]FE RESB=1")
 
-# The symbols tests use copies of adventure, each with a hand-written .sym
-# file, so a script can load another copy and check that the symbols change.
-# old.sym has the name and value lines of older tools. A script loads them
-# by their paths from its own folder, script.<name> beside symbols. The
-# build copies them, with the test ROMs, so an edit to one is no reason to
-# configure again.
-set(_symbols_out)
-foreach(_rom adventure other old)
-    set(_out ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom})
-    add_custom_command(OUTPUT ${_out}.rp6502 ${_out}.sym
-        COMMAND ${CMAKE_COMMAND} -E copy ${ADVENTURE_ROM} ${_out}.rp6502
-        COMMAND ${CMAKE_COMMAND} -E copy
-            ${CMAKE_CURRENT_LIST_DIR}/symbols/${_rom}.sym ${_out}.sym
-        DEPENDS ${ADVENTURE_ROM} ${CMAKE_CURRENT_LIST_DIR}/symbols/${_rom}.sym
-        COMMENT "Copying the symbols test's ${_rom}"
-        VERBATIM)
-    list(APPEND _symbols_out ${_out}.rp6502 ${_out}.sym)
-endforeach()
+# The symbols tests use copies of adventure, each with an ELF file that
+# symbols_elf.py makes, so a script can load another copy and check that the
+# symbols change. A script loads them by their paths from its own folder,
+# script.<name> beside symbols.
+set(_folder ${CMAKE_CURRENT_BINARY_DIR}/symbols)
+file(MAKE_DIRECTORY ${_folder})
+set(_symbols_out ${_folder}/adventure.rp6502 ${_folder}/other.rp6502
+    ${_folder}/adventure.elf ${_folder}/other.elf)
+add_custom_command(OUTPUT ${_symbols_out}
+    COMMAND ${CMAKE_COMMAND} -E copy ${ADVENTURE_ROM} ${_folder}/adventure.rp6502
+    COMMAND ${CMAKE_COMMAND} -E copy ${ADVENTURE_ROM} ${_folder}/other.rp6502
+    COMMAND ${RP6502_PYTHON} ${CMAKE_CURRENT_LIST_DIR}/symbols_elf.py ${_folder}
+    DEPENDS ${ADVENTURE_ROM} ${CMAKE_CURRENT_LIST_DIR}/symbols_elf.py ${RP6502_PYTHON_LIBS}
+    COMMENT "Making the programs of the symbols tests"
+    VERBATIM)
 add_custom_target(symbols_roms DEPENDS ${_symbols_out})
 add_dependencies(rp6502_test_roms symbols_roms)
 set(_symbols ${CMAKE_CURRENT_BINARY_DIR}/symbols/adventure.rp6502)
@@ -238,23 +235,13 @@ rp6502_add_test(input LIBS emu_core_test
 
 rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
-rp6502_add_test(dwarf5
-    SOURCES test_dwarf5.c
-        ${RP6502_SRC}/core/dap/dwarf_info.c ${RP6502_SRC}/core/dap/dwarf_line.c
-        ${RP6502_SRC}/core/dap/dwarf_cursor.c ${RP6502_SRC}/core/dap/dwarf_elf.c
-    INCLUDES ${RP6502_SRC} ROM host/emu/dwtest.elf)
+rp6502_test_rom(overlays host/emu/overlays.asm)
+rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom
+    SOURCES test_program.c DEFS TEST_OVERLAYS="${OVERLAYS_ROM}")
 
 rp6502_add_test(dwarf_frame LIBS emu_core_test
-    SOURCES test_dwarf_frame.c
-        ${RP6502_SRC}/core/dap/dwarf_frame.c ${RP6502_SRC}/core/dap/dwarf_info.c
-        ${RP6502_SRC}/core/dap/dwarf_cursor.c ${RP6502_SRC}/core/dap/dwarf_elf.c
     INCLUDES ${RP6502_VENDOR} ROM host/emu/dwtest.rp6502
     DEFS TEST_ELF="${CMAKE_CURRENT_LIST_DIR}/dwtest.elf")
-
-rp6502_add_test(cc65dbg
-    SOURCES test_cc65dbg.c ${RP6502_SRC}/core/dap/cc65dbg.c
-    INCLUDES ${RP6502_SRC} ROM host/emu/cc65.dbg
-    DEFS TEST_ONCE_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/cc65_once.dbg")
 
 rp6502_add_test(w65c02dasm INCLUDES ${RP6502_SRC} ${RP6502_VENDOR})
 
