@@ -26,6 +26,7 @@
 #include "osal/console.h"
 #include "core/aud/mix.h"
 #include "core/dap/dbg.h"
+#include "core/dap/program.h"
 #include "host/sokol/cli/png.h"
 #include "core/sys/random.h"
 #include "host/host.h"
@@ -387,6 +388,8 @@ int main(int argc, char **argv)
      * 8 MHz, so it is turned on only where one was asked for. */
     if (o.dap || o.debug)
         dbg_set_active(true);
+    if (o.debug)
+        program_open_beside(o.rom);
 
     /* Armed before the machine starts so the script's first check sees the
      * program's first output. The script's names come from the ELF file

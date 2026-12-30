@@ -29,6 +29,9 @@ bool program_open(const char *elf_path);
 bool program_open_beside(const char *rom_path);
 void program_close(void);
 
+/* Another number after each open and close. */
+unsigned program_generation(void);
+
 /* NULL when the file has no such thing. */
 const dwarf_info_t *program_info(void);
 const dwarf_line_t *program_lines(void);

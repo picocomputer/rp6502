@@ -133,6 +133,7 @@ if(RP6502_SOFT_CPU)
     rp6502_add_machine_test(pocket FIRMWARE JOBS 4
         TOP tb_pocket
         SOURCES test_pocket.cpp test_pfile.cpp test_psleep.cpp
+        LIBS rp6502_bench_sym
         RTL ${POCKET_STACK}
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
             STORAGE_ROM="${STORAGE_ROM}" ARGV_ROM="${ARGV_ROM}"

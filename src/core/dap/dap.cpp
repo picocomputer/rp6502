@@ -28,6 +28,7 @@ extern "C"
 #include "core/sys/proc.h"
 #include "core/dap/dbg.h"
 #include "core/com/manifold.h"
+#include "core/wdc/bus.h"
 #include "core/wdc/cpu.h"
 #include "core/sys/sys.h"
 #include "core/wdc/sram.h"
@@ -219,22 +220,6 @@ bool src_addr_to_line(uint16_t addr, const char **file, int *line)
     return dwarf_line_addr_to_src(program_lines(), addr, file, line);
 }
 const char *src_addr_to_func(uint16_t addr) { return dwarf_line_addr_to_func(program_lines(), addr); }
-
-/* Publish the program's segments to dbg.c, where the memory map reads them. */
-void push_segments()
-{
-    static dwarf_section_t s[DBG_MAX_SEGMENTS];
-    static dbg_segment_t segs[DBG_MAX_SEGMENTS];
-    int n = dwarf_line_sections(program_lines(), s, DBG_MAX_SEGMENTS);
-    for (int i = 0; i < n; i++)
-    {
-        std::snprintf(segs[i].name, sizeof segs[i].name, "%s", s[i].name);
-        segs[i].addr = s[i].addr;
-        segs[i].size = s[i].size;
-        segs[i].overlay = s[i].overlay;
-    }
-    dbg_set_segments(segs, n);
-}
 
 /* addr -> source line, for dbg.c's source-level stepping (the machine thread). */
 bool line_lookup(uint16_t addr, const char **file, int *line)
@@ -1566,7 +1551,6 @@ extern "C" void dap_start(void)
                     program_open_beside(program.c_str());
                 else
                     program_open(elf.c_str());
-                push_segments(); /* feed the memory map the program's segment sizes */
             }
 
             g_stop_on_entry = soe;
@@ -2039,7 +2023,13 @@ extern "C" void dap_start(void)
                 else if (nm == "Y") w65c02_set_y(c, (uint8_t)val);
                 else if (nm == "SP" || nm == "S") w65c02_set_s(c, (uint8_t)val);
                 else if (nm == "P") w65c02_set_p(c, (uint8_t)val);
-                else if (nm == "PC") w65c02_set_pc(c, (uint16_t)val);
+                else if (nm == "PC")
+                {
+                    if (!dbg_is_stopped())
+                        return dap::Error("the 6502 is running");
+                    bus_goto((uint16_t)val);
+                    dbg_note_stop((uint16_t)val);
+                }
                 else return dap::Error("unknown register '%s'", nm.c_str());
                 char b[16];
                 snprintf(b, sizeof b, nm == "PC" ? "$%04X" : "$%02X", (unsigned)val);

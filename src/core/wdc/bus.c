@@ -8,6 +8,7 @@
 #include "core/dap/dbg.h"
 #include "core/dap/prof.h"
 #include "core/wdc/sram.h"
+#include "core/ria/regs.h"
 #include "core/ria/ria.h"
 #include "core/wdc/phi2.h"
 #include "core/sys/sys.h"
@@ -117,6 +118,15 @@ void bus_resync(void)
     bus_cycle_count = 0;
     bus_at_khz = phi2_get_khz_run();
     bus_at_next();
+}
+
+void bus_goto(uint16_t pc)
+{
+    cpu_goto(pc);
+    bus_addr = pc;
+    bus_read = true;
+    bus_data = pc >= RIA_MMAP_LO ? REGS(pc) : sram[pc];
+    prof_goto(pc, bus_data);
 }
 
 static inline void bus_hoist(uint16_t *addr, uint8_t *data, bool *read,

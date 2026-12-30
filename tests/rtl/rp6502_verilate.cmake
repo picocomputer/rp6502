@@ -165,7 +165,7 @@ endfunction()
 function(rp6502_add_machine_test name)
     cmake_parse_arguments(M "FIRMWARE;MUT"
         "TOP;PREFIX;HOST;SHARDS;MACHINE;JOBS"
-        "SOURCES;DEFS;RTL;DEPENDS;INCLUDES"
+        "SOURCES;DEFS;RTL;DEPENDS;INCLUDES;LIBS"
         ${ARGN})
     if(NOT M_SOURCES)
         set(M_SOURCES test_${name}.cpp)
@@ -180,7 +180,7 @@ function(rp6502_add_machine_test name)
     endif()
     set(_args SOURCES ${M_SOURCES} LABELS ${_labels}
         INCLUDES ${RP6502_BENCH} ${RP6502_GEN} ${RP6502_SRC} ${M_INCLUDES})
-    foreach(kw SHARDS MACHINE JOBS)
+    foreach(kw SHARDS MACHINE JOBS LIBS)
         if(M_${kw})
             list(APPEND _args ${kw} ${M_${kw}})
         endif()

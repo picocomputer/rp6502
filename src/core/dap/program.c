@@ -5,6 +5,7 @@
  */
 
 #include "core/dap/program.h"
+#include "core/dap/prof.h"
 #include "core/sys/sst.h"
 #include "core/sys/xram.h"
 #include "core/wdc/sram.h"
@@ -12,6 +13,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static unsigned program_opened;
 
 static struct
 {
@@ -29,6 +32,7 @@ static const char *const program_lacks[] = {"", "is a #define", "is not a #defin
 /* The host's, so the savestate carries none of it. */
 #define PROGRAM_SST(X)          \
     X(SKIP, program)            \
+    X(SKIP, program_opened)     \
     X(SKIP, program_forms)      \
     X(SKIP, program_lacks)
 SST_TABLE(program, PROGRAM_SST)
@@ -38,13 +42,17 @@ const dwarf_line_t *program_lines(void) { return program.lines; }
 const dwarf_frame_t *program_frames(void) { return program.frames; }
 const overlays_t *program_overlays(void) { return &program.overlays; }
 
+unsigned program_generation(void) { return program_opened; }
+
 void program_close(void)
 {
+    program_opened++;
     dwarf_frame_free(program.frames);
     dwarf_line_free(program.lines);
     dwarf_info_free(program.info);
     overlays_free(&program.overlays);
     memset(&program, 0, sizeof program);
+    prof_program();
 }
 
 static int line_owner(void *user, uint32_t offset)
@@ -63,6 +71,7 @@ bool program_open(const char *elf_path)
     program.lines = dwarf_line_load(&im, &program.overlays, line_owner, program.info);
     program.frames = dwarf_frame_load(&im, &program.overlays);
     elf_close(&im);
+    prof_program();
     return true;
 }
 

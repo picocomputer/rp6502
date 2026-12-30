@@ -29,6 +29,7 @@ import shlex
 import socket
 import struct
 import subprocess
+import tempfile
 import concurrent.futures
 from typing import Union
 
@@ -2744,6 +2745,27 @@ class Emu(Memory):
         if sym is None or name not in sym.overlays:
             raise AttributeError(f"{name} is not an overlay of the program")
         return Memory(self, name)
+
+    # One instruction of a profile. taken is None but for a branch, and
+    # overlay, function and line None where there is none.
+    Counted = collections.namedtuple("Counted", "address runs taken cycles overlay function line")
+
+    def profile(self) -> list:
+        """What ran since cmd("profile start"), as a Counted for each
+        instruction, and stops counting."""
+        self.cmd("profile stop")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "profile").replace(os.sep, "/")
+            self.cmd(f'profile dump "{path}"')
+            with open(path) as f:
+                rows = [line.rstrip("\n").split(" ", 6) for line in f]
+        def number(word):
+            return None if word == "-" else int(word)
+        return [
+            Emu.Counted(int(row[0], 16), int(row[1]), number(row[2]), int(row[3]),
+                        *(None if word == "-" else word for word in row[4:]))  # fmt: skip
+            for row in rows
+        ]
 
     def value(self, expression) -> int:
         """The value of an expression of the script language."""

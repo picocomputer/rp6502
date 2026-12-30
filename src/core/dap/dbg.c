@@ -43,9 +43,6 @@ static void (*g_stopped_cb)(int reason, uint16_t pc);
 static bool (*g_line_lookup)(uint16_t addr, const char **file, int *line);
 static void (*g_watch_cb)(uint16_t addr, uint8_t val, bool is_write);
 
-static dbg_segment_t g_segments[DBG_MAX_SEGMENTS];
-static int g_nsegments;
-static unsigned g_seg_generation;
 
 /* A debug session is the host's, so the savestate carries none of it. A load
  * while the debugger holds the machine leaves its stop PC stale until the
@@ -71,10 +68,7 @@ static unsigned g_seg_generation;
     X(SKIP, g_bp)                                           \
     X(SKIP, g_stopped_cb)                                   \
     X(SKIP, g_line_lookup)                                  \
-    X(SKIP, g_watch_cb)                                     \
-    X(SKIP, g_segments)                                     \
-    X(SKIP, g_nsegments)                                    \
-    X(SKIP, g_seg_generation)
+    X(SKIP, g_watch_cb)
 SST_TABLE(dbg, DBG_SST)
 
 void dbg_set_active(bool on) { g_active = on; }
@@ -106,27 +100,6 @@ void dbg_note_stop(uint16_t pc)
 
 void dbg_set_stopped_cb(void (*cb)(int reason, uint16_t pc)) { g_stopped_cb = cb; }
 void dbg_set_line_lookup(bool (*cb)(uint16_t, const char **, int *)) { g_line_lookup = cb; }
-
-void dbg_set_segments(const dbg_segment_t *segs, int count)
-{
-    if (count < 0)
-        count = 0;
-    if (count > DBG_MAX_SEGMENTS)
-        count = DBG_MAX_SEGMENTS;
-    if (segs && count)
-        memcpy(g_segments, segs, (size_t)count * sizeof *g_segments);
-    g_nsegments = count;
-    g_seg_generation++;
-}
-
-int dbg_get_segments(const dbg_segment_t **out)
-{
-    if (out)
-        *out = g_segments;
-    return g_nsegments;
-}
-
-unsigned dbg_segments_generation(void) { return g_seg_generation; }
 
 static void enter_stop(int reason, uint16_t pc)
 {

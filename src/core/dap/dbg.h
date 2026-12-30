@@ -82,20 +82,6 @@ void dbg_set_stopped_cb(void (*cb)(int reason, uint16_t pc));
  * step out still work from call depth alone. */
 void dbg_set_line_lookup(bool (*cb)(uint16_t addr, const char **file, int *line));
 
-/* The loaded program's segments: the allocatable sections of an llvm-mos ELF, or
- * the seg records of a cc65 .dbg. Empty until such a program is launched. */
-#define DBG_MAX_SEGMENTS 128
-typedef struct
-{
-    char name[24];
-    uint16_t addr;
-    uint32_t size;
-    int overlay; /* the one that it is in, or OVERLAY_NONE (overlay.h) */
-} dbg_segment_t;
-void dbg_set_segments(const dbg_segment_t *segs, int count); /* copies, clamped to DBG_MAX_SEGMENTS */
-int dbg_get_segments(const dbg_segment_t **out);
-unsigned dbg_segments_generation(void);
-
 /* Called by bus.c on each opcode fetch while the debugger is active. */
 bool dbg_at_instruction(uint16_t pc, uint8_t sp);
 

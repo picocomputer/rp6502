@@ -170,6 +170,22 @@ void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram)
     }
 }
 
+bool overlay_covers(const overlay_t *o, uint16_t addr)
+{
+    for (int k = 0; k < o->nparts && !o->xram; k++)
+        if (addr >= o->parts[k].addr && addr - o->parts[k].addr < (int)o->parts[k].size)
+            return true;
+    return false;
+}
+
+int overlays_at(const overlays_t *ov, uint16_t addr)
+{
+    for (int i = 0; i < ov->count; i++)
+        if (ov->at[i].loaded && overlay_covers(&ov->at[i], addr))
+            return i;
+    return OVERLAY_NONE;
+}
+
 void overlays_look_at(overlays_t *ov, uint16_t pc, const uint8_t *ram, const uint8_t *xram)
 {
     bool possible = false;

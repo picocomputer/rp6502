@@ -34,6 +34,7 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
     rp6502_add_machine_test(aud FIRMWARE MACHINE pocket JOBS 2
+        LIBS rp6502_bench_sym
         DEFS AUD_ROM_PSG="${PSG_ROM}"
             AUD_ROM_OPL_EXIT="${OPL_EXIT_ROM}"
             AUD_ROM_OPL_INIT="${OPL_INIT_ROM}"

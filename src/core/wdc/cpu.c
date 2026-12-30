@@ -71,6 +71,13 @@ void cpu_tick(uint16_t *addr, bool *read, uint8_t *data, bool irq)
 
 uint64_t cpu_dbg_pins(void) { return pins; }
 
+void cpu_goto(uint16_t pc)
+{
+    W65C02_SET_ADDR(pins, pc);
+    pins |= W65C02_SYNC | W65C02_RW;
+    w65c02_set_pc(&cpu, pc);
+}
+
 bool cpu_opcode_fetch(uint16_t *pc, uint8_t *sp)
 {
     if (!(pins & W65C02_SYNC))

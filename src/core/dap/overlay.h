@@ -57,6 +57,10 @@ int overlays_of_section(const overlays_t *ov, int section);
 /* Finds out what is loaded, from the memory as it is. */
 void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram);
 
+/* The overlay that is loaded at an address of RAM, or OVERLAY_NONE. */
+int overlays_at(const overlays_t *ov, uint16_t addr);
+bool overlay_covers(const overlay_t *o, uint16_t addr);
+
 /* The same, for code that runs at pc: it looks at everything only when the bytes
  * there are not those of what was loaded. */
 void overlays_look_at(overlays_t *ov, uint16_t pc, const uint8_t *ram, const uint8_t *xram);

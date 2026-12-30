@@ -33,6 +33,7 @@
 #include "core/dap/dbg.h"
 #include "core/dap/prof.h"
 #include "core/dap/program.h"
+#include "core/wdc/bus.h"
 #include "core/wdc/cpu.h"
 #include "core/wdc/sram.h"
 #include "core/wdc/via.h"
@@ -62,6 +63,7 @@ typedef enum
     SCRIPT_TEXT,
     SCRIPT_TRUE,
     SCRIPT_AT,
+    SCRIPT_CALL,
     SCRIPT_TYPING,
     SCRIPT_EXIT,
     SCRIPT_EOF,
@@ -120,6 +122,20 @@ static char script_condition[SCRIPT_LINE_MAX];
  * machine stands there until the next command that lets it run. */
 static uint16_t script_stop;
 static int script_stop_overlay;
+
+/* What `call` calls, with A, X and Y, or -1 for one that stays. Once it runs,
+ * kept has the registers of the program, which go back when that runs on. */
+static struct
+{
+    uint16_t addr;
+    long a, x, y;
+    bool runs, returned;
+    struct
+    {
+        uint16_t pc;
+        uint8_t a, x, y, s, p;
+    } kept;
+} script_called;
 
 static uint32_t script_mark;
 static bool script_marked;
@@ -1280,6 +1296,19 @@ static uint8_t script_lock_from_name(const char *name)
     return 0;
 }
 
+/* The program gets the registers back that it had before `call`. */
+static void script_put_back(void)
+{
+    if (!script_called.returned)
+        return;
+    w65c02_t *cpu = cpu_chip();
+    w65c02_set_a(cpu, script_called.kept.a);
+    w65c02_set_x(cpu, script_called.kept.x);
+    w65c02_set_y(cpu, script_called.kept.y);
+    w65c02_set_p(cpu, script_called.kept.p);
+    script_called.returned = false;
+}
+
 /* Run one command line. False on a bad line or a failed assertion, either of
  * which ends the run. */
 static bool script_command(const char *line)
@@ -1373,6 +1402,40 @@ static bool script_command(const char *line)
         if (script_more(&p) && (!script_number(&p, &frames) || frames < 0))
             return script_error("wait wants a frame budget");
         script_budget = (unsigned long)frames;
+        return script_end(p);
+    }
+
+    if (!strcasecmp(cmd, "call"))
+    {
+        char *word = script_word(&p);
+        int64_t addr;
+        if (!word)
+            return script_error("call wants an address");
+        if (!script_expr(word, &addr))
+            return false;
+        const script_seen_t seen = script_seen[0];
+        if (addr < 0 || addr > 0xFFFF)
+            return script_error("%s is %lld, which is outside memory", word, (long long)addr);
+        if (seen.any && seen.xram)
+            return script_error("%s is in XRAM", word);
+        if (seen.any && seen.overlay >= 0)
+        {
+            program_look();
+            if (!overlays_visible(program_overlays(), seen.overlay))
+                return script_error("%s is not loaded", program_overlays()->at[seen.overlay].name);
+        }
+        if (!sys_running())
+            return script_error("the program does not run");
+        long *const registers[] = {&script_called.a, &script_called.x, &script_called.y};
+        for (int i = 0; i < 3; i++)
+        {
+            *registers[i] = -1;
+            if (script_more(&p) && (!script_number(&p, registers[i]) || *registers[i] < 0 || *registers[i] > 255))
+                return script_error("call wants A, X and Y from 0 to 255");
+        }
+        script_called.addr = (uint16_t)addr;
+        script_wait = SCRIPT_CALL;
+        script_budget = SCRIPT_WAIT_FRAMES;
         return script_end(p);
     }
 
@@ -1846,6 +1909,8 @@ static bool script_command(const char *line)
         if (!script_end(p))
             return false;
         const char *why = "";
+        if (saving)
+            script_put_back();
         if (saving ? !state_save_file(path, &why) : !state_load_file(path, &why))
             return script_error("cannot %s '%s': %s", saving ? "save" : "load",
                                 path, why);
@@ -1853,6 +1918,7 @@ static bool script_command(const char *line)
          * of its own, whatever stopped the machine before. */
         if (!saving && sys_running())
             script_halted = false;
+        script_called.returned = false;
         return true;
     }
 
@@ -1879,6 +1945,7 @@ static bool script_command(const char *line)
             return script_error("%.*s", (int)strcspn(why, "\n"), why);
         }
         script_halted = false;
+        script_called.returned = false;
         sys_commit();
         /* The names now come from the new program's ELF file. The machine
          * takes either slash, so the way to that file does too. */
@@ -1906,6 +1973,7 @@ static bool script_command(const char *line)
             script_halted = false;
         else if (sys_running())
             script_halted = true;
+        script_put_back();
         if (!strcasecmp(what, "run"))
             sys_run();
         else if (!strcasecmp(what, "stop"))
@@ -1959,11 +2027,59 @@ static bool script_reached(uint16_t pc)
     return overlays_visible(program_overlays(), script_stop_overlay);
 }
 
-/* A command that waits lets a machine run on that `wait at` stopped. */
+/* The routine returns to where the program stands, with the stack as it was. */
+static bool script_returned(uint16_t pc)
+{
+    (void)pc;
+    return w65c02_s(cpu_chip()) == script_called.kept.s;
+}
+
+/* Calls the routine as a jsr does, once the 6502 stands between two
+ * instructions. */
+static void script_begin_call(void)
+{
+    w65c02_t *cpu = cpu_chip();
+    const uint16_t pc = dbg_stop_pc();
+    script_called.kept.pc = pc;
+    script_called.kept.a = w65c02_a(cpu);
+    script_called.kept.x = w65c02_x(cpu);
+    script_called.kept.y = w65c02_y(cpu);
+    script_called.kept.s = w65c02_s(cpu);
+    script_called.kept.p = w65c02_p(cpu);
+    script_called.runs = true;
+    uint8_t s = script_called.kept.s;
+    sram[0x100 + s] = (uint8_t)((uint16_t)(pc - 1) >> 8);
+    sram[0x100 + (uint8_t)(s - 1)] = (uint8_t)(pc - 1);
+    w65c02_set_s(cpu, (uint8_t)(s - 2));
+    if (script_called.a >= 0)
+        w65c02_set_a(cpu, (uint8_t)script_called.a);
+    if (script_called.x >= 0)
+        w65c02_set_x(cpu, (uint8_t)script_called.x);
+    if (script_called.y >= 0)
+        w65c02_set_y(cpu, (uint8_t)script_called.y);
+    bus_goto(script_called.addr);
+    dbg_clear_breakpoints();
+    dbg_set_break_filter(script_returned);
+    dbg_add_breakpoint(pc);
+    dbg_continue();
+}
+
+/* A command that waits lets a machine run on that `wait at` or `call` stopped. */
 static void script_run_on(void)
 {
     if (script_wait == SCRIPT_IDLE)
         return;
+    script_put_back();
+    if (script_wait == SCRIPT_CALL)
+    {
+        script_called.runs = false;
+        dbg_set_active(true);
+        if (dbg_is_stopped())
+            script_begin_call();
+        else
+            dbg_request_pause();
+        return;
+    }
     dbg_clear_breakpoints();
     dbg_continue();
     dbg_set_active(script_wait == SCRIPT_AT);
@@ -2028,6 +2144,17 @@ static bool script_settle(void)
         if (script_spend())
             return false;
         return script_error("timed out waiting for the program to reach $%04X", script_stop);
+    case SCRIPT_CALL:
+        if (dbg_is_stopped() && script_called.runs)
+        {
+            script_called.returned = true;
+            break;
+        }
+        if (dbg_is_stopped())
+            script_begin_call();
+        if (script_spend())
+            return false;
+        return script_error("timed out waiting for the call of $%04X to return", script_called.addr);
     case SCRIPT_TYPING:
         if (typed_text(script_typing))
             break;
@@ -2118,6 +2245,9 @@ void script_usage(FILE *out)
             "                                      (default stdout)\n"
             "  wait <expr> [frames]      run until it is true: wait uint8(lives) < 3\n"
             "  wait at <addr> [frames]   run until the 6502 gets there, and stop it\n"
+            "  call <addr> [a] [x] [y]   run a routine until it returns, with these in\n"
+            "                            the registers; then cpu.a is what it left there,\n"
+            "                            and the program goes on as if it had not been\n"
             "  wait exit [frames]        run until the program exits\n"
             "  type \"text\" [frames]      type it (\\r = Enter, \\t = Tab)\n"
             "  clip set \"text\"           put it in the clipboard\n"
@@ -2166,10 +2296,11 @@ void script_usage(FILE *out)
             "  state save \"file\" / state load \"file\"   the machine, written down\n"
             "  load \"path\"               boot a program on a stopped machine\n"
             "  sys run|stop|break        start, stop, or interrupt the machine\n"
-            "  profile start|stop        count each 6502 branch from now, clearing the\n"
+            "  profile start|stop        count each instruction from now, clearing the\n"
             "                            counts first, or stop counting\n"
-            "  profile dump \"file\"       write a line for each branch that ran: its\n"
-            "                            address, the times it ran and the times taken\n"
+            "  profile dump \"file\"       write a line for each that ran: its address, the\n"
+            "                            times it ran, the times a branch was taken, the\n"
+            "                            cycles, the overlay, the function, the line\n"
             "  reply [on|off]            answer every command on stdout, for a\n"
             "                            driver on the other end of a pipe\n"
             "\nEvery number is a Python 3 expression of whole numbers, such as 255, $FF\n"
@@ -2216,6 +2347,7 @@ bool script_load(const char *path, const char *rom)
     script_marked = false;
     script_rng_set = false;
     script_halted = false;
+    script_called.returned = false;
     script_fail = false;
     script_replies = false;
     script_answered = false;

@@ -136,6 +136,7 @@ if(RP6502_SOFT_CPU)
     rp6502_add_machine_test(mister FIRMWARE HOST mister JOBS 4
         TOP tb_mister
         SOURCES test_mister.cpp
+        LIBS rp6502_bench_sym
         RTL ${RP6502_ASSETS}/mister_version_pkg.sv
             ${RP6502_MISTER_CORE}/mister_uart.sv
             ${RP6502_MISTER_CORE}/mister_video.sv

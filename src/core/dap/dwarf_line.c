@@ -565,7 +565,14 @@ int dwarf_line_sections(const dwarf_line_t *dl, dwarf_section_t *out, int max)
     return n;
 }
 
-bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr, const char **file, int *line)
+/* What is wanted: what is in one overlay, or whatever is loaded. */
+#define ANY_LOADED -2
+static bool wanted(const dwarf_line_t *dl, int in, int overlay)
+{
+    return in == ANY_LOADED ? overlays_visible(dl->ov, overlay) : overlay == in;
+}
+
+static bool addr_to_src(const dwarf_line_t *dl, uint16_t addr, int in, const char **file, int *line)
 {
     if (!dl || dl->nrows == 0)
         return false;
@@ -583,7 +590,7 @@ bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr, const char **
         else
             hi = mid;
     }
-    while (best != (size_t)-1 && !overlays_visible(dl->ov, dl->rows[best].overlay))
+    while (best != (size_t)-1 && !wanted(dl, in, dl->rows[best].overlay))
         best--;
     if (best == (size_t)-1)
         return false;
@@ -640,6 +647,16 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
     return true;
 }
 
+bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr, const char **file, int *line)
+{
+    return addr_to_src(dl, addr, ANY_LOADED, file, line);
+}
+
+bool dwarf_line_src_in(const dwarf_line_t *dl, uint16_t addr, int overlay, const char **file, int *line)
+{
+    return addr_to_src(dl, addr, overlay, file, line);
+}
+
 uint16_t dwarf_line_after_prologue(const dwarf_line_t *dl, uint16_t addr, int overlay)
 {
     const dl_func *fn = NULL;
@@ -653,7 +670,7 @@ uint16_t dwarf_line_after_prologue(const dwarf_line_t *dl, uint16_t addr, int ov
     return addr;
 }
 
-const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr)
+static const char *addr_to_func(const dwarf_line_t *dl, uint16_t addr, int in)
 {
     if (!dl || dl->nfuncs == 0)
         return NULL;
@@ -671,7 +688,7 @@ const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr)
         else
             hi = mid;
     }
-    while (best != (size_t)-1 && !overlays_visible(dl->ov, dl->funcs[best].overlay))
+    while (best != (size_t)-1 && !wanted(dl, in, dl->funcs[best].overlay))
         best--;
     if (best == (size_t)-1)
         return NULL;
@@ -679,6 +696,16 @@ const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr)
     if (fn->size != 0 && addr >= fn->addr + fn->size)
         return NULL;
     return fn->name;
+}
+
+const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr)
+{
+    return addr_to_func(dl, addr, ANY_LOADED);
+}
+
+const char *dwarf_line_func_in(const dwarf_line_t *dl, uint16_t addr, int overlay)
+{
+    return addr_to_func(dl, addr, overlay);
 }
 
 bool dwarf_line_func_addr(const dwarf_line_t *dl, const char *name, uint16_t *addr, int *overlay)

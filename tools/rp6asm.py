@@ -6810,12 +6810,13 @@ class ElfWriter:
             self.homes[segment] = self.elf.add(segment.name, **self.section(segment))
         self.names = {}  # of each Label, by its id
         self.add_names(program._names, "")
+        self.walk = StackWalk(self)
         self.routines = self.called()
         for segment in self.segments:
             self.add_labels(segment)
             if not segment.xram:
                 self.add_lines(segment)
-        frames = StackWalk(self).add_frames()
+        frames = self.walk.add_frames()
         self.dwarf.add_to(self.elf)
         rows = []
         for segment, home in self.homes.items():
@@ -6858,8 +6859,14 @@ class ElfWriter:
         return self.units[overlay]
 
     def called(self):
-        """The Labels that begin a routine: what a jsr goes to, and start."""
+        """The Labels that begin a routine: what a jsr goes to, start, and one
+        with a name that no other code leads to."""
         found = {id(self.program._names.get("start"))}
+        for segment in self.segments:
+            for item in (i for stream in segment.layout for i in stream.items if isinstance(i, Label)):
+                place = segment, item.addr
+                if id(item) in self.names and not item.offset and place in self.walk.items and place not in self.walk.after:
+                    found.add(id(item))
         for item in self.program._items():
             if isinstance(item, Op) and item.op == "jsr":
                 for label in self.program._addresses(item.operand):

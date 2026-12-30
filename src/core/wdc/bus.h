@@ -27,6 +27,10 @@ void bus_resync(void);
 /* Run the bus, and every device on it, up to where the beam has reached. */
 void bus_task(void);
 
+/* Makes the instruction at pc the next one, for a debugger that holds the machine
+ * between two. */
+void bus_goto(uint16_t pc);
+
 extern const sst_table_t bus_sst;
 
 #define BUS_DRIVER DRIVER(                                  \

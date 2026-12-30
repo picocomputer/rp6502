@@ -234,6 +234,7 @@ function(rp6502_asm target source)
     )
     set_source_files_properties("${out}.rp6502" PROPERTIES HEADER_FILE_ONLY TRUE)
     _rp6502_add_rom(${target} "${path}" "${out}.rp6502")
+    set_property(TARGET ${target} APPEND PROPERTY RP6502_ASM_ELFS "${out}.elf")
 endfunction()
 
 # rp6502_executable(<target> [DATA <addr>] [NMI <addr>] [RESET <addr>]
@@ -370,8 +371,16 @@ function(rp6502_executable target)
                 --root "${CMAKE_SOURCE_DIR}"
                 ${align_args})
     if (NOT linked_program)
-        set(elf_command)
-        set(elf_file)
+        # A ROM of one program has its ELF file beside it, for the debugger, the
+        # scripts and the tests. Of several, each stays in asm/.
+        get_target_property(asm_elfs ${target} RP6502_ASM_ELFS)
+        list(LENGTH asm_elfs count)
+        if (asm_elfs AND count EQUAL 1)
+            set(elf_command COMMAND ${CMAKE_COMMAND} -E copy "${asm_elfs}" "${elf_file}")
+        else()
+            set(elf_command)
+            set(elf_file)
+        endif()
     endif()
     add_custom_command(TARGET ${target} POST_BUILD
         ${elf_command}

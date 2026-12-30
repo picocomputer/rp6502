@@ -21,6 +21,10 @@ void cpu_tick(uint16_t *addr, bool *read, uint8_t *data, bool irq);
 
 bool cpu_opcode_fetch(uint16_t *pc, uint8_t *sp);
 
+/* The next instruction is the one at pc. Only between instructions, where the last
+ * tick fetched an opcode; the bus has to give the one at pc (bus_goto). */
+void cpu_goto(uint16_t pc);
+
 uint64_t cpu_dbg_pins(void);
 
 /* The debug code casts this to w65c02_t*, which is why the chip header does

@@ -19,9 +19,13 @@
 #include <string>
 #include "imgui_internal.h" /* chips ui_*.h reach a few internal ImGui APIs */
 
+#include <algorithm>
+#include <vector>
+
 extern "C"
 {
 #include "core/aud/mix.h"
+#include "core/dap/program.h"
 #include "core/dap/dbg.h"
 #include "core/wdc/cpu.h"
 #include "core/wdc/phi2.h"
@@ -737,34 +741,75 @@ static void dbgui_draw_menu(void)
     }
 }
 
-/* (Re)build the memory-map description from the loaded program's linker segments
- * (pushed via dbg_set_segments by the DAP launch): one band per segment showing
- * its load address + size. Re-run whenever dbg_segments_generation() changes.
- * Segments only — ui_memmap holds at most UI_MEMMAP_MAX_REGIONS(16) bands per
- * layer, which suits the handful of linker segments but not the dozens of
- * functions/globals the symbol table carries. */
-static unsigned g_memmap_seg_gen = (unsigned)-1; /* force the first build */
+/* The memory map: the sections of the program, then a layer for each region
+ * where overlays take turns, with the one that is loaded lit. ui_memmap holds
+ * UI_MEMMAP_MAX_REGIONS bands a layer, so a program with more sections gets
+ * another layer. */
+static unsigned g_memmap_gen = (unsigned)-1; /* force the first build */
 static void dbgui_build_memmap(void)
 {
+    static std::vector<dwarf_section_t> sections;
     ui_memmap_reset(&g_memmap);
-
-    const dbg_segment_t *segs = nullptr;
-    int nseg = dbg_get_segments(&segs);
-    if (nseg > UI_MEMMAP_MAX_REGIONS)
-        nseg = UI_MEMMAP_MAX_REGIONS; /* the layer holds at most this many bands */
-    if (nseg > 0)
+    g_memmap_gen = program_generation();
+    sections.resize(256);
+    sections.resize((size_t)dwarf_line_sections(program_lines(), sections.data(), (int)sections.size()));
+    int bands = UI_MEMMAP_MAX_REGIONS;
+    for (const dwarf_section_t &s : sections)
     {
-        ui_memmap_layer(&g_memmap, "Segments");
-        for (int i = 0; i < nseg; i++)
+        if (s.overlay != OVERLAY_NONE)
+            continue;
+        if (bands == UI_MEMMAP_MAX_REGIONS)
         {
-            int len = (int)segs[i].size;
-            if (len > 0x10000)
-                len = 0x10000;
-            ui_memmap_region(&g_memmap, segs[i].name, segs[i].addr, len, true);
+            if (g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
+                return;
+            ui_memmap_layer(&g_memmap, "Program");
+            bands = 0;
+        }
+        ui_memmap_region(&g_memmap, s.name, s.addr, (int)std::min(s.size, (uint32_t)0x10000), true);
+        bands++;
+    }
+    const overlays_t *ov = program_overlays();
+    for (int i = 0; i < ov->count; i++)
+    {
+        bool first = !ov->at[i].xram;
+        for (int j = 0; j < i; j++)
+            first = first && strcmp(ov->at[j].region, ov->at[i].region);
+        if (!first || g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
+            continue;
+        ui_memmap_layer(&g_memmap, ov->at[i].region);
+        bands = 0;
+        for (int j = i; j < ov->count && bands < UI_MEMMAP_MAX_REGIONS; j++)
+        {
+            if (strcmp(ov->at[j].region, ov->at[i].region))
+                continue;
+            uint32_t low = 0x10000, high = 0;
+            for (const dwarf_section_t &s : sections)
+                if (s.overlay == j)
+                {
+                    low = std::min(low, (uint32_t)s.addr);
+                    high = std::max(high, s.addr + s.size);
+                }
+            if (low >= high)
+                continue;
+            ui_memmap_region(&g_memmap, ov->at[j].name, (uint16_t)low, (int)(high - low), ov->at[j].loaded);
+            bands++;
         }
     }
+}
 
-    g_memmap_seg_gen = dbg_segments_generation();
+/* What is loaded changes while the program runs. A look compares every overlay
+ * with memory, so it is a few times a second, and only for an open window. */
+static void dbgui_follow_memmap(void)
+{
+    static int wait;
+    if (g_memmap.open && program_overlays()->count && !wait--)
+    {
+        wait = 15;
+        program_look();
+        dbgui_build_memmap();
+    }
+    if (program_generation() != g_memmap_gen)
+        dbgui_build_memmap();
 }
 
 void dbgui_init(float display_scale)
@@ -909,9 +954,9 @@ void dbgui_init(float display_scale)
     med.open = false;
     ui_memedit_init(&g_memedit, &med);
 
-    /* Memory Segments: the loaded program's linker segments, one band each, fed
-     * from dbg_get_segments. dbgui_build_memmap fills it; dbgui_draw rebuilds it
-     * when the DAP launch pushes a new segment set. */
+    /* Memory Segments: the sections of the program and its overlays, one band each,
+     * from program.h. dbgui_build_memmap fills it; dbgui_draw rebuilds it
+     * when another program is there, or another overlay. */
     ui_memmap_desc_t mmd{};
     mmd.title = "Memory Segments";
     mmd.x = 430;
@@ -1107,8 +1152,7 @@ void dbgui_draw(void)
     prev_stopped = stopped;
 
     /* Refresh the memory-map segments if the DAP launch loaded a new program. */
-    if (dbg_segments_generation() != g_memmap_seg_gen)
-        dbgui_build_memmap();
+    dbgui_follow_memmap();
 
     dbgui_draw_menu();
     /* Host dockspace over the main viewport; PassthruCentralNode leaves the empty
