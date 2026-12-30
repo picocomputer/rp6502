@@ -14,9 +14,9 @@ extern "C" {
 #endif
 
 /* The value of <name> in the ELF file that rp6asm.py writes beside the ROM
- * <rom>: a label's address, or a constant. The two are made together at build
- * time, so a missing file or name is a broken build and ends the executable. A
- * test that calls it links rp6502_bench_sym. */
+ * <rom>: a label's address, a constant, or the address of a member, player.pos.x.
+ * The two are made together at build time, so a missing file or name is a broken
+ * build and ends the executable. A test that calls it links rp6502_bench_sym. */
 uint32_t tb_sym(const char *rom, const char *name);
 
 #ifdef __cplusplus

@@ -777,23 +777,25 @@ static void dbgui_build_memmap(void)
         if (!first || g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
             continue;
         ui_memmap_layer(&g_memmap, ov->at[i].region);
+        /* A band covers those before it, so the loaded one comes last. */
         bands = 0;
-        for (int j = i; j < ov->count && bands < UI_MEMMAP_MAX_REGIONS; j++)
-        {
-            if (strcmp(ov->at[j].region, ov->at[i].region))
-                continue;
-            uint32_t low = 0x10000, high = 0;
-            for (const dwarf_section_t &s : sections)
-                if (s.overlay == j)
-                {
-                    low = std::min(low, (uint32_t)s.addr);
-                    high = std::max(high, s.addr + s.size);
-                }
-            if (low >= high)
-                continue;
-            ui_memmap_region(&g_memmap, ov->at[j].name, (uint16_t)low, (int)(high - low), ov->at[j].loaded);
-            bands++;
-        }
+        for (int pass = 0; pass < 2; pass++)
+            for (int j = i; j < ov->count && bands < UI_MEMMAP_MAX_REGIONS - 1 + pass; j++)
+            {
+                if (ov->at[j].loaded != (pass == 1) || strcmp(ov->at[j].region, ov->at[i].region))
+                    continue;
+                uint32_t low = 0x10000, high = 0;
+                for (const dwarf_section_t &s : sections)
+                    if (s.overlay == j)
+                    {
+                        low = std::min(low, (uint32_t)s.addr);
+                        high = std::max(high, s.addr + s.size);
+                    }
+                if (low >= high)
+                    continue;
+                ui_memmap_region(&g_memmap, ov->at[j].name, (uint16_t)low, (int)(high - low), pass == 1);
+                bands++;
+            }
     }
 }
 
