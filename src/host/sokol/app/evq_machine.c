@@ -29,7 +29,13 @@ static struct
     bool menu;
     evq_status_t told;
     bool told_once;
+    bool (*tap)(const evq_msg_t *m);
 } machine;
+
+void machine_set_tap(bool (*tap)(const evq_msg_t *m))
+{
+    machine.tap = tap;
+}
 
 void machine_set_window(bool on)
 {
@@ -126,6 +132,8 @@ bool machine_boot_rom(const char *path)
 void machine_take(const evq_msg_t *m)
 {
     const uint8_t *b = m->body;
+    if (machine.tap && machine.tap(m))
+        return;
     switch (m->kind)
     {
     case EVQ_KEY: event_key(m->body); break;

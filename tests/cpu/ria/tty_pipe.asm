@@ -29,6 +29,6 @@ char:   .res 1
 
 def test_tty_pipe(rom):
     # stdin on a pipe is a stream, where $03 is an ordinary byte and no Ctrl-C.
-    ran = rp6502.Emu.run(rom, input=b"raw \x03 bytes.")
+    ran = rp6502.run_rom(rom, input=b"raw \x03 bytes.")
     assert ran.stdout == b"raw \x03 bytes."
     assert ran.code == 7

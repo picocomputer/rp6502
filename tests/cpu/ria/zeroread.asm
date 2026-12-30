@@ -16,11 +16,11 @@ start:  read_xstack #0, #0
 
 def test_zeroread(emu):
     emu("""
-        wait uint8(done) == 1 10
+        wait uint8(done) == 1 within 10
         expect uint16(ret) == 0
 
         # Nothing is reading stdin now, so nothing echoes a typed key.
-        type "q"
+        input "q"
         run 2
-        expect-not console "q"
+        expect "q" not in console
         """)

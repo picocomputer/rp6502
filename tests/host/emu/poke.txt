@@ -1,16 +1,16 @@
 # The gamepad tester draws whatever is in its XRAM block. This script has no
-# pad command, so nothing rewrites the block after the program maps it, and a
-# poked record stays.
+# gamepad, so nothing rewrites the block after the program maps it, and a
+# record written there stays.
 
 run 40
 expect "Disconnected"
-expect-not "Select"
+expect "Select" not in stdout
 
 # $80 in the first byte is the connected bit and $08 in the fourth is Start.
-poke xram.uint8(gamepad) $80 $00 $00 $08
+xram.uint8(gamepad) = [$80, $00, $00, $08]
 run 20
 expect "Select"
-peek xram.uint8(gamepad) $80 $00 $00 $08
+expect xram.uint8(gamepad, 4) == [$80, $00, $00, $08]
 
-poke uint8($0200) $12 34 0x56
-peek uint8($0200) 18 $22 86
+uint8($0200) = [$12, 34, 0x56]
+expect uint8($0200, 3) == [18, $22, 86]

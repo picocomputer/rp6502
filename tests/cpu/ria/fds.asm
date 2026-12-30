@@ -73,4 +73,4 @@ def test_exec_passes_descriptors(rom):
     # The descriptors pass through an EXEC: what the child writes to 1 is
     # stderr, because the parent put CON:2 there.
     fds_child("fds_child.rp6502")
-    assert rp6502.Emu.run(rom) == (b"", b"child\n", 0)
+    assert rp6502.run_rom(rom) == (b"", b"child\n", 0)

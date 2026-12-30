@@ -40,12 +40,14 @@ void via_reset(void)
 
 void *via_chip(void) { return &via; }
 
+static uint8_t via_read(uint16_t addr, m6522_t *chip) { return _m6522_read(chip, (uint8_t)(addr & 0xF)); }
+
 /* The read runs on a copy, so the flags and handshakes it would clear stay as
  * they were. */
 uint8_t via_reg_peek(uint16_t addr)
 {
     m6522_t copy = via;
-    return _m6522_read(&copy, (uint8_t)(addr & 0xF));
+    return via_read(addr, &copy);
 }
 
 /* Each register is set to what a read of it returns. A port sets its output
@@ -101,6 +103,11 @@ void via_reg_poke(uint16_t addr, uint8_t data)
         via.intr.ier = data & 0x7F;
         break;
     }
+}
+
+uint8_t via_reg_read(uint16_t addr)
+{
+    return via_read(addr, &via);
 }
 
 void via_reg_write(uint16_t addr, uint8_t data)

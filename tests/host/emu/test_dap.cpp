@@ -19,6 +19,7 @@ extern "C"
 #include "core/dap/dbg.h"
 #include "core/sys/sys.h"
 #include "core/vga/vga_emu.h"
+#include "host/sokol/cli/script.h"
 #define CHIPS_UTIL_IMPL
 #include "chips/util/w65c02dasm.h" /* for dap.cpp */
 }
@@ -34,6 +35,7 @@ extern "C"
 #include <mutex>
 #include <string>
 #include <sys/wait.h>
+#include <utility>
 #include <unistd.h>
 
 UTEST_MAIN()
@@ -67,7 +69,9 @@ std::mutex machine;
         {
             std::lock_guard<std::mutex> lk(machine);
             dap_pump();
-            vga_run_frame();
+            script_task();
+            if (vga_run_frame())
+                script_frame();
         }
         dap_send();
         usleep(500);
@@ -120,9 +124,10 @@ struct Client
     std::mutex mutex;
     std::condition_variable came;
     std::deque<dap::StoppedEvent> stops;
-    std::string console;
+    std::string console, output;
+    std::string events; /* the reason of each stop, > where the program goes on */
 
-    Client()
+    explicit Client(const std::string &rom = TEST_FIXTURE)
     {
         int down[2], up[2];
         if (pipe(down) || pipe(up))
@@ -140,10 +145,22 @@ struct Client
         session->registerHandler([this](const dap::StoppedEvent &ev) {
             std::lock_guard<std::mutex> lk(mutex);
             stops.push_back(ev);
+            events += ev.reason + " ";
             came.notify_all();
         });
+        session->registerHandler([this](const dap::ContinuedEvent &) {
+            std::lock_guard<std::mutex> lk(mutex);
+            events += "> ";
+        });
+        session->registerHandler([this](const dap::InvalidatedEvent &) {
+            std::lock_guard<std::mutex> lk(mutex);
+            events += "again ";
+        });
+        session->registerHandler([](const dap::ExitedEvent &) {});
         session->registerHandler([this](const dap::OutputEvent &ev) {
             std::lock_guard<std::mutex> lk(mutex);
+            if (ev.category.value("") == "stdout")
+                output += ev.output;
             if (ev.category.value("") == "console")
                 console += ev.output;
         });
@@ -151,9 +168,10 @@ struct Client
         session->bind(std::make_shared<Replies>(up[0]), dap::file(fdopen(down[1], "wb")));
         dap::InitializeRequest init;
         init.adapterID = "test";
+        init.supportsInvalidatedEvent = true;
         send(init);
         dap::TestLaunchRequest launch;
-        launch.program = TEST_FIXTURE;
+        launch.program = rom;
         send(launch);
     }
     ~Client()
@@ -220,6 +238,47 @@ struct Client
         dap::EvaluateRequest r;
         r.expression = expression;
         return send(r).result;
+    }
+
+    /* What is typed into the debug console. */
+    typedef dap::future<dap::ResponseOrError<dap::EvaluateResponse>> Asked;
+    Asked type(const std::string &lines)
+    {
+        dap::EvaluateRequest r;
+        r.expression = lines;
+        r.context = "repl";
+        return session->send(r);
+    }
+    /* The answer, a failure after a !. */
+    static std::string answer(Asked asked)
+    {
+        if (asked.wait_for(std::chrono::seconds(10)) != dap::future_status::ready)
+            return "no answer";
+        auto got = asked.get();
+        return got.error ? "!" + got.error.message : got.response.result;
+    }
+    std::string line(const std::string &lines) { return answer(type(lines)); }
+    static bool waits(const Asked &asked)
+    {
+        return asked.wait_for(std::chrono::milliseconds(50)) == dap::future_status::timeout;
+    }
+    /* What happened since the last call. */
+    std::string happened()
+    {
+        /* Its answer comes after all that was sent before it. */
+        send(dap::SetFunctionBreakpointsRequest());
+        std::lock_guard<std::mutex> lk(mutex);
+        stops.clear();
+        return std::exchange(events, "");
+    }
+    /* Held at main. */
+    void at_main()
+    {
+        at("main:");
+        configured();
+        stop();
+        at("start:");
+        happened();
     }
 };
 
@@ -335,4 +394,202 @@ UTEST(dap, a_pause_before_the_start_stops_there)
     c.pause();
     c.configured();
     ASSERT_TEXT("entry", c.stop().reason);
+}
+
+/* ---- the debug console ---- */
+
+UTEST(console, a_line_is_answered)
+{
+    Client c;
+    c.at_main();
+    ASSERT_TEXT("3", c.line("1 + 2"));
+    ASSERT_TEXT("ok", c.line("uint8(deep) = 7"));
+    ASSERT_TEXT("7", c.line("uint8(deep)"));
+    ASSERT_TEXT("7 (0x7)", c.value("deep + 0"));
+    ASSERT_TEXT("!unknown name 'nope'", c.line("nope"));
+    ASSERT_TEXT("ok", c.line("# nothing"));
+    ASSERT_TEXT("ok\n9\n\"a\"", c.line("uint8(deep) = 9\nuint8(deep)\n\"a\""));
+    ASSERT_TEXT("1\nunknown name 'nope'", c.line("1\nnope\nuint8(deep) = 1").substr(1));
+    ASSERT_TEXT("9", c.line("uint8(deep)"));
+    ASSERT_TEXT("", c.happened());
+}
+
+/* catches: buttons that show a program that is held as running, or the reverse. */
+UTEST(console, a_held_program_is_held_again)
+{
+    Client c;
+    c.at_main();
+    ASSERT_TEXT("ok", c.line("run 3"));
+    ASSERT_TEXT("> pause ", c.happened());
+    ASSERT_TEXT("ok", c.line("run to second"));
+    ASSERT_TEXT("> pause ", c.happened());
+    ASSERT_TEXT("ok\n42", c.line("call twice 21\nstatus.a"));
+    ASSERT_TEXT("> pause ", c.happened());
+    ASSERT_TEXT("ok", c.line("status.pc = both"));
+    ASSERT_TEXT("again ", c.happened());
+    dap::StackTraceRequest r;
+    r.threadId = 1;
+    ASSERT_TEXT("both", c.send(r).stackFrames.at(0).name);
+    ASSERT_TEXT("ok", c.line("continue"));
+    ASSERT_TEXT("> ", c.happened());
+    ASSERT_TEXT("ok\ntrue", c.line("pause # here\nstatus.pc == status.pc"));
+    ASSERT_TEXT("pause ", c.happened());
+}
+
+UTEST(console, a_free_program_goes_on)
+{
+    Client c;
+    c.at_main();
+    c.go();
+    ASSERT_TEXT("ok", c.line("run 3"));
+    ASSERT_TEXT("ok", c.line("run to second"));
+    ASSERT_TEXT("ok", c.line("call twice 1"));
+    ASSERT_TEXT("ok", c.line("status.a = 1"));
+    ASSERT_TEXT("ok", c.line("status.pc = second"));
+    ASSERT_TEXT("!timed out waiting for 0; it is 0", c.line("wait 0 within 2"));
+    ASSERT_TEXT("!timed out waiting for the call of $", c.line("call forever").substr(0, 36));
+    ASSERT_TEXT("", c.happened());
+    c.pause();
+    ASSERT_TEXT("pause", c.stop().reason);
+}
+
+/* catches: an adapter that does nothing else while a line waits. */
+UTEST(console, others_work_while_a_line_waits)
+{
+    Client c;
+    c.at_main();
+    ASSERT_TEXT("ok", c.line("uint8(deep) = 0"));
+    auto first = c.type("wait uint8(deep) == 5 within 100000");
+    auto second = c.type("uint8(deep) = 6");
+    ASSERT_TRUE(Client::waits(first));
+    ASSERT_TRUE(Client::waits(second));
+    ASSERT_TEXT("0 (0x0)", c.value("deep + 0"));
+    ASSERT_TEXT("> ", c.happened());
+    dap::SetExpressionRequest five;
+    five.expression = "deep";
+    five.value = "5";
+    c.send(five);
+    ASSERT_TEXT("ok", Client::answer(std::move(first)));
+    ASSERT_TEXT("ok", Client::answer(std::move(second)));
+    ASSERT_TEXT("6 (0x6)", c.value("deep + 0"));
+    ASSERT_TEXT("pause ", c.happened());
+
+    /* It was held, and is let go meanwhile. */
+    auto again = c.type("wait uint8(deep) == 5 within 100000");
+    ASSERT_TRUE(Client::waits(again));
+    ASSERT_TEXT("ok", c.line("continue"));
+    c.send(five);
+    ASSERT_TEXT("ok", Client::answer(std::move(again)));
+    ASSERT_TEXT("> ", c.happened());
+}
+
+UTEST(console, a_pause_ends_what_waits)
+{
+    Client c;
+    c.at_main();
+    for (int typed = 0; typed < 2; typed++)
+    {
+        auto first = c.type("wait 0 within 100000");
+        auto second = c.type("run 100000");
+        ASSERT_TRUE(Client::waits(first));
+        if (typed)
+            ASSERT_TEXT("ok\ntrue", c.line("pause\nstatus.running"));
+        else
+            c.pause();
+        ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(first)).substr(0, 25));
+        ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(second)).substr(0, 25));
+        ASSERT_TEXT("> pause ", c.happened());
+    }
+    /* In a routine it stops there, and in one that does not return. */
+    auto call = c.type("call forever");
+    ASSERT_TRUE(Client::waits(call));
+    c.pause();
+    ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(call)).substr(0, 25));
+    ASSERT_TEXT("true", c.line("status.pc >= forever and status.pc < recurse"));
+}
+
+/* catches: a breakpoint or a step of the user that a line loses. */
+UTEST(console, breakpoints_of_the_user_stay)
+{
+    Client c;
+    c.at_main();
+    c.at("second:");
+    ASSERT_TEXT("!the program stopped at $", c.line("wait 0").substr(0, 25));
+    ASSERT_TEXT("> breakpoint ", c.happened());
+    ASSERT_TEXT("true", c.line("status.pc == second"));
+    /* One where a line of a held program ends has been seen. */
+    ASSERT_TEXT("ok", c.line("run to second"));
+    ASSERT_TEXT("> pause ", c.happened());
+    c.go();
+    ASSERT_TEXT("breakpoint", c.stop().reason);
+
+    /* One where a line of a free program ends has not. */
+    c.at("start:");
+    c.go();
+    c.happened();
+    auto line = c.type("run to both within 100000");
+    ASSERT_TRUE(Client::waits(line));
+    c.at("both:");
+    dap::SetExpressionRequest goes;
+    goes.expression = "goes";
+    goes.value = "1";
+    c.send(goes);
+    ASSERT_TEXT("ok", Client::answer(std::move(line)));
+    ASSERT_TEXT("breakpoint ", c.happened());
+
+    /* The step over a routine goes on after a line. */
+    c.at("start:");
+    ASSERT_TEXT("ok", c.line("status.pc = to_castle"));
+    c.happened();
+    c.send(dap::StepOutRequest());
+    ASSERT_TEXT("ok", c.line("status.x = 0"));
+    ASSERT_TEXT("step", c.stop().reason);
+}
+
+/* catches: a program that exited and that the client shows as running, and names of
+ * the program before. */
+UTEST(console, a_program_that_exited)
+{
+    Client c;
+    c.at_main();
+    ASSERT_TEXT("ok", c.line("stop"));
+    ASSERT_TEXT("exited", c.stop().reason);
+    ASSERT_TEXT("> exited ", c.happened());
+    ASSERT_TEXT("false", c.line("status.running"));
+    auto line = c.type("wait 0 within 100000");
+    ASSERT_TRUE(Client::waits(line));
+    ASSERT_TEXT("> ", c.happened());
+    c.pause();
+    ASSERT_TEXT("!paused; the program is not running", Client::answer(std::move(line)));
+    ASSERT_TEXT("exited", c.stop().reason);
+    c.go();
+    ASSERT_TEXT("exited", c.stop().reason);
+    c.happened();
+    /* It begins where start: was. */
+    ASSERT_TEXT("ok\nok\nok", c.line("load \"" TEST_STDIO "\"\ninput \"a\\n\"\nwait \"a\""));
+    ASSERT_TEXT("> ", c.happened());
+    ASSERT_TEXT("ok", c.line("stop"));
+    ASSERT_TEXT("exited", c.stop().reason);
+    ASSERT_TEXT("ok", c.line("load \"" TEST_FIXTURE "\""));
+    ASSERT_TEXT("exited > ", c.happened());
+    ASSERT_TEXT("ok", c.line("stop"));
+    ASSERT_TEXT("exited", c.stop().reason);
+    c.at("main:");
+    c.happened();
+    ASSERT_TEXT("ok", c.line("load \"" TEST_FIXTURE "\""));
+    ASSERT_TEXT("breakpoint", c.stop().reason);
+    ASSERT_TEXT("> breakpoint ", c.happened());
+    ASSERT_TEXT("true", c.line("status.pc == main"));
+}
+
+UTEST(console, what_the_program_prints_is_in_both)
+{
+    Client c(TEST_STDIO);
+    c.configured();
+    ASSERT_TEXT("ok", c.line("input \"hi\\n\""));
+    ASSERT_TEXT("ok", c.line("wait \"hi\\n\""));
+    ASSERT_TEXT("\"err\\n\"", c.line("stderr"));
+    c.happened();
+    std::lock_guard<std::mutex> lk(c.mutex);
+    ASSERT_TEXT("hi\n", c.output);
 }

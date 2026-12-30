@@ -7,6 +7,8 @@
 #include "host/sokol/cli/script.h"
 #include "core/hid/keyboard.h"
 #include "core/hid/usage.h"
+#include "core/dap/dbg.h"
+#include "core/dap/program.h"
 #include "core/rom/rom.h"
 #include "emu_boot.h"
 #include "host/host.h"
@@ -17,7 +19,7 @@
 
 static bool load(const char *text)
 {
-    char path[512];
+    static char path[512]; /* script.c keeps it */
     snprintf(path, sizeof path, "%s/script.txt", TEST_SCRATCH);
     FILE *f = fopen(path, "w");
     if (!f)
@@ -35,11 +37,8 @@ static unsigned long run(void)
     while (script_running())
     {
         script_task();
-        if (script_running())
-        {
-            emu_frames(1);
-            script_listen();
-        }
+        if (script_running() && vga_run_frame())
+            script_frame();
     }
     return vga_frame_count() - before;
 }
@@ -92,9 +91,8 @@ UTEST(script, run_is_exact)
  * three bytes of UTF-8), so it starts just after it. */
 UTEST(script, a_full_capture_keeps_its_newest_whole_characters)
 {
-    ASSERT_TRUE(load("expect-not \"OLD\"\n"
-                     "expect-not \"\\x94\"\n"
-                     "expect-not \"\\x82\"\n"
+    ASSERT_TRUE(load("expect \"OLD\" not in stdout\n"
+                     "expect stdout[0] == \"K\"\n"
                      "expect \"KEPTa\"\n"
                      "expect \"aNEW\"\n"));
     const size_t size = 65536, keep = 4096;
@@ -111,58 +109,240 @@ UTEST(script, a_full_capture_keeps_its_newest_whole_characters)
 UTEST(script, checks_are_free)
 {
     ASSERT_EQ(frames_for("# nothing but a comment\n\n"), 0ul);
-    ASSERT_EQ(frames_for("pad 0 connect\npad 0 press start\npad 0 disconnect\n"), 0ul);
-    ASSERT_EQ(frames_for("run 5\npoke xram.uint8($0000) $A5\nexpect xram.uint8($0000) == $A5\nrun 5\n"), 10ul);
-    ASSERT_EQ(frames_for("run 5\nstatus\nsys stop\nstatus\nrun 5\n"), 10ul);
-    ASSERT_EQ(frames_for("seed 5\ndiscard\n"), 0ul);
+    ASSERT_EQ(frames_for("pad[0].connected = 1\npad[0].start = 1\npad[0].connected = 0\n"), 0ul);
+    ASSERT_EQ(frames_for("run 5\nxram.uint8($0000) = $A5\nexpect xram.uint8($0000) == $A5\nrun 5\n"), 10ul);
+    ASSERT_EQ(frames_for("run 5\nexpect status.running\nstop\nexpect not status.running\nrun 5\n"), 10ul);
+    ASSERT_EQ(frames_for("status.seed = 5\nstdout = \"\"\nexpect status.seed == 5\n"), 0ul);
+    ASSERT_EQ(script_exit_code(), 0);
 }
 
 /* A script has no keyboard, so its locks start off and only it changes
  * them. */
 UTEST(script, locks_start_off)
 {
-    ASSERT_EQ(frames_for("expect lock num off\n"), 0ul);
+    ASSERT_EQ(frames_for("expect not keyboard.num\n"), 0ul);
     ASSERT_EQ(keyboard_get_locks(), 0);
-    ASSERT_EQ(frames_for("lock num on\nlock scroll\nexpect lock num on\n"), 0ul);
+    ASSERT_EQ(frames_for("keyboard.num = 1\nkeyboard.scroll = 1\nexpect keyboard.num\n"), 0ul);
     ASSERT_EQ(keyboard_get_locks(), KEYBOARD_LED_NUMLOCK | KEYBOARD_LED_SCROLLLOCK);
 }
 
 UTEST(script, budget_is_exact)
 {
-    ASSERT_EQ(frames_for("wait \"no program says this\" 5\n"), 5ul);
-    ASSERT_EQ(frames_for("wait exit 7\n"), 7ul);
+    ASSERT_EQ(frames_for("wait \"no program says this\" within 5\n"), 5ul);
+    ASSERT_EQ(frames_for("wait not status.running within 7\n"), 7ul);
+    ASSERT_EQ(frames_for("wait 0\n"), 600ul);
+    ASSERT_EQ(frames_for("run to $FE00 within 4\n"), 4ul);
+    ASSERT_NE(script_exit_code(), 0);
 }
 
 UTEST(script, waiting_on_memory_is_exact)
 {
-    ASSERT_EQ(frames_for("poke uint8($0200) $A5\nwait uint8($0200) == $A5 9\n"), 0ul);
-    ASSERT_EQ(frames_for("poke uint8($0200) $00\nwait uint8($0200) == $A5 5\n"), 5ul);
+    ASSERT_EQ(frames_for("uint8($0200) = $A5\nwait uint8($0200) == $A5 within 9\n"), 0ul);
+    ASSERT_EQ(frames_for("uint8($0200) = $00\nwait uint8($0200) == $A5 within 5\n"), 5ul);
 }
 
 UTEST(script, the_render_gate_keeps_the_count)
 {
     ASSERT_EQ(frames_for("run 30\n"), 30ul);
-    ASSERT_EQ(frames_for("run 10\npoke uint8($0200) $01\nrun 10\nrun 10\n"), 30ul);
+    ASSERT_EQ(frames_for("run 10\nuint8($0200) = $01\nrun 10\nrun 10\n"), 30ul);
 }
 
-UTEST(script, replies_cost_no_frames)
+/* catches: a line that is cut where a buffer ends. */
+UTEST(script, a_line_has_any_length)
 {
-    ASSERT_EQ(frames_for("reply\nreply off\n"), 0ul);
-    ASSERT_EQ(frames_for("reply\nrun 4\n"), 4ul);
+    static char text[32768] = "uint8($8000) = [0";
+    for (int i = 1; i < 4096; i++)
+        snprintf(text + strlen(text), 8, ", %d", i & 0xFF);
+    strcat(text, "]\nexpect uint8($8FFF) == 255 and uint8($8800, 3) == [0, 1, 2]\n");
+    ASSERT_EQ(frames_for(text), 0ul);
+    ASSERT_EQ(script_exit_code(), 0);
 }
 
 /* With no window the clipboard is one the emulator keeps, which a script
  * sets and checks whole, at no cost in frames. */
 UTEST(script, the_clipboard_reads_back)
 {
-    ASSERT_EQ(frames_for("clip set \"one\\ttwo\"\n"
-                         "expect clip \"one\\ttwo\"\n"
-                         "expect-not clip \"one\"\n"),
+    ASSERT_EQ(frames_for("clipboard = \"one\\ttwo\"\n"
+                         "expect clipboard == \"one\\ttwo\"\n"
+                         "expect clipboard != \"one\"\n"),
               0ul);
     ASSERT_EQ(script_exit_code(), 0);
     ASSERT_STREQ(host_clipboard_get(), "one\ttwo");
-    ASSERT_EQ(frames_for("expect clip \"two\"\n"), 0ul);
+    ASSERT_EQ(frames_for("expect clipboard == \"two\"\n"), 0ul);
     ASSERT_NE(script_exit_code(), 0);
+}
+
+/* ---- lines from a debugger, with routines.asm ---- */
+
+static char answers[1024]; /* each on a line, a failure after a ! */
+static void answer(void *user, bool ok, const char *text)
+{
+    (void)user;
+    snprintf(answers + strlen(answers), sizeof answers - strlen(answers), "%s%s\n", ok ? "" : "!", text ? text : "-");
+}
+
+static int reported;
+static uint16_t reported_at;
+static void on_stopped(int reason, uint16_t pc)
+{
+    (void)reason;
+    reported++;
+    reported_at = pc;
+}
+
+/* One turn of the loop of run.c. */
+static void turn(void)
+{
+    script_task();
+    if (vga_run_frame())
+        script_frame();
+}
+
+/* The answers to the lines, after as many frames as they need. */
+static const char *ask(const char *const *lines, int most, unsigned long *frames)
+{
+    const unsigned long before = vga_frame_count();
+    size_t want = 0;
+    answers[0] = 0;
+    for (; *lines; lines++, want++)
+        script_line(*lines, answer, NULL);
+    for (int i = 0; i < most; i++)
+    {
+        size_t got = 0;
+        script_task();
+        for (const char *s = answers; (s = strchr(s, '\n')); s++)
+            got++;
+        if (got == want)
+            break;
+        if (vga_run_frame())
+            script_frame();
+    }
+    if (frames)
+        *frames = vga_frame_count() - before;
+    return answers;
+}
+#define ASK(...) ask((const char *const[]){__VA_ARGS__, NULL}, 1000, NULL)
+
+static uint16_t address(const char *name)
+{
+    program_value_t v;
+    char why[128];
+    return program_look_up(PROGRAM_ADDRESS, name, strlen(name), &v, why, sizeof why) ? (uint16_t)v.value : 0;
+}
+
+/* A session of the debugger, with the machine free or held. */
+static bool session(bool held)
+{
+    if (!emu_restart(TEST_ROUTINES) || !program_open_beside(TEST_ROUTINES))
+        return false;
+    dbg_set_active(true);
+    dbg_set_stopped_cb(on_stopped);
+    dbg_clear_breakpoints();
+    dbg_continue();
+    script_open();
+    turn();
+    if (held)
+    {
+        dbg_add_breakpoint(address("main"));
+        while (!dbg_is_stopped())
+            turn();
+        dbg_clear_breakpoints();
+    }
+    reported = 0;
+    return true;
+}
+
+UTEST(debugger, a_free_machine_goes_on)
+{
+    ASSERT_TRUE(session(false));
+    unsigned long frames;
+    ask((const char *const[]){"1 + 2", "uint8(turns) == uint8(turns)", "", "# nothing", "\"a\\n\"", "nope", "uint8(deep) = 9",
+                              "uint8(deep)", NULL}, 1, &frames);
+    ASSERT_STREQ(answers, "3\ntrue\n-\n-\n\"a\\n\"\n!unknown name 'nope'\n-\n9\n");
+    ASSERT_EQ(frames, 0ul);
+    ask((const char *const[]){"run 3", "status.running", "expect 0", "wait 1", NULL}, 10, &frames);
+    ASSERT_STREQ(answers, "-\ntrue\n!expected 0; it is 0\n-\n");
+    ASSERT_EQ(frames, 3ul);
+    ASSERT_STREQ(ASK("run to second", "call twice 4", "status.a = 5", "wait 0 within 2"), "-\n-\n-\n!timed out waiting for 0; it is 0\n");
+    ASSERT_FALSE(dbg_is_stopped());
+    ASSERT_EQ(reported, 0);
+    const unsigned long before = vga_frame_count();
+    turn();
+    turn();
+    ASSERT_EQ(vga_frame_count() - before, 2ul);
+}
+
+UTEST(debugger, a_held_machine_is_held_again)
+{
+    ASSERT_TRUE(session(true));
+    const uint16_t main_at = address("main"), second = address("second");
+    ASSERT_EQ(dbg_stop_pc(), main_at);
+    /* What needs no frame leaves it where it is. */
+    ASSERT_STREQ(ASK("status.pc == main", "expect 1", "wait 1", "uint8(deep) = 1"), "true\n-\n-\n-\n");
+    ASSERT_EQ(reported, 0);
+    ASSERT_STREQ(ASK("run 2"), "-\n");
+    ASSERT_TRUE(dbg_is_stopped());
+    ASSERT_EQ(reported, 1);
+    ASSERT_STREQ(ASK("run to main", "status.pc == main"), "-\ntrue\n");
+    ASSERT_EQ(reported, 2);
+    ASSERT_EQ(reported_at, main_at);
+    /* The routine's registers are there until the program goes on, also when it is
+     * the debugger that lets it. */
+    dbg_add_breakpoint(main_at);
+    ASSERT_STREQ(ASK("call twice 21 1 9", "status.a", "status.pc == main"), "-\n42\ntrue\n");
+    ASSERT_EQ(reported, 3);
+    dbg_clear_breakpoints();
+    dbg_add_breakpoint(second);
+    dbg_continue();
+    turn();
+    ASSERT_TRUE(dbg_is_stopped());
+    ASSERT_STREQ(ASK("status.a == $5A and status.pc == second"), "true\n");
+    /* A failure holds it too. */
+    dbg_clear_breakpoints();
+    reported = 0;
+    ASSERT_STREQ(ASK("wait 0 within 3"), "!timed out waiting for 0; it is 0\n");
+    ASSERT_TRUE(dbg_is_stopped());
+    ASSERT_EQ(reported, 1);
+    ASSERT_STREQ(ASK("status.a = 3", "status.a", "status.pc = start", "status.pc == start"), "-\n3\n-\ntrue\n");
+    ASSERT_EQ(dbg_stop_pc(), address("start"));
+}
+
+/* catches: a wait that goes on for ever where a breakpoint of the user stopped it. */
+UTEST(debugger, a_stop_of_the_user_ends_a_line)
+{
+    ASSERT_TRUE(session(false));
+    char want[64];
+    dbg_add_breakpoint(address("second"));
+    snprintf(want, sizeof want, "!the program stopped at $%04X\n", address("second"));
+    ASSERT_STREQ(ASK("run to never within 9"), "!unknown name 'never'\n");
+    ASSERT_STREQ(ASK("run 5"), want);
+    ASSERT_TRUE(dbg_is_stopped());
+    ASSERT_EQ(reported, 1);
+    ASSERT_STREQ(ASK("run to $FE00"), want);
+    dbg_clear_breakpoints();
+    ASSERT_STREQ(ASK("run 5"), "-\n");
+    ASSERT_EQ(reported, 3);
+}
+
+/* catches: a wav that a stop leaves open, without its size and with the sound of later
+ * frames. */
+UTEST(debugger, a_stop_ends_a_wav)
+{
+    ASSERT_TRUE(session(false));
+    ASSERT_STREQ(ASK("wav \"" TEST_SCRATCH "/whole.wav\" 3"), "-\n");
+    dbg_add_breakpoint(address("second"));
+    ASSERT_TRUE(strstr(ASK("wav \"" TEST_SCRATCH "/cut.wav\" 3"), "!the program stopped at $") != NULL);
+    dbg_clear_breakpoints();
+    ASSERT_STREQ(ASK("run 3"), "-\n");
+    for (int cut = 0; cut < 2; cut++)
+    {
+        FILE *f = fopen(cut ? TEST_SCRATCH "/cut.wav" : TEST_SCRATCH "/whole.wav", "rb");
+        uint8_t header[45];
+        const size_t size = fread(header, 1, sizeof header, f);
+        fclose(f);
+        ASSERT_EQ(size, cut ? 44u : 45u);
+        ASSERT_EQ(header[4] | header[5] << 8, cut ? 36 : 36 + 3 * 800 * 4);
+    }
 }
 
 UTEST_MAIN_EMU();

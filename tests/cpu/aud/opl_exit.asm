@@ -16,11 +16,10 @@ start:  xreg    0, 1, 1, opl
         ria_exit #0
 
 def test_opl_exit(emu):
-    assert max(emu.wav().peaks()), "no sound before the exit"
+    assert max(record(emu).peaks()), "no sound before the exit"
+    # The second frame after the exit is silent.
     emu("""
-        wait exit 20
-        expect exit 0
-        # The second frame after the exit is silent.
-        run 1
+        wait status.exit == 0 within 20
+        run
         """)
-    assert not max(emu.wav().peaks()), "sound after the exit"
+    assert not max(record(emu).peaks()), "sound after the exit"

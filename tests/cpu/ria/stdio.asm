@@ -22,4 +22,4 @@ def test_stdio(rom):
     """stdin, stdout and stderr on pipes."""
     # src/core/com/console.c ends each line of stdin with a newline, whether a
     # carriage return or a line feed ended it in the input.
-    assert rp6502.Emu.run(rom, input=b"a\rbb\r") == (b"a\nbb\neof\n", b"err\n", EXIT_CODE)
+    assert rp6502.run_rom(rom, input=b"a\rbb\r") == (b"a\nbb\neof\n", b"err\n", EXIT_CODE)

@@ -104,33 +104,35 @@ start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         ria_exit #0
 
 def test_pcm_rules(emu):
-    emu("wait uint8(done) == 1 60")
-    result = emu.uint16
-
-    def check(**want):
-        for name, value in want.items():
-            assert result(name) == value, f"{name} is {result(name)}, not {value}"
-
-    check(open_48001=0xFFFF, errno_48001=EINVAL)
-    assert result("open_48000") < 0x8000, f"open 48000: {result('open_48000'):04X}"
-    check(open_busy=0xFFFF, errno_busy=EBUSY)
-    check(room=4096, write_8192=4096)
+    emu("""
+        wait uint8(done) == 1 within 60
+        expect int16(open_48001) == -1
+        expect uint16(errno_48001) == EINVAL
+        expect int16(open_48000) >= 0
+        expect int16(open_busy) == -1
+        expect uint16(errno_busy) == EBUSY
+        expect uint16(room) == 4096
+        expect uint16(write_8192) == 4096
+        """)
 
     # Whole stereo samples of 16 bits, 771 bytes less each time.
-    left = [result(f"left+{i}") for i in (0, 2, 4)]
+    left = emu("uint16(left, 3)")
     assert 4096 >= left[0] > left[1] > left[2] > 0 \
         and all(n % 4 == 0 for n in left) \
         and all(abs(a - b - 771) < 771 // 8 for a, b in zip(left, left[1:])), f"SEEK_CUR {left}"
 
-    check(sync=0, left_synced=0)
-    check(write_4096=4096, emptied=0, left_set=0)
-    check(closed=0)
-    assert result("reopen") < 0x8000, f"open again: {result('reopen'):04X}"
-    check(write_800=800, close_800=0)
-    frames = (emu.uint8("vsync_after") - emu.uint8("vsync_before")) & 0xFF
-    assert 5 <= frames <= 7, f"the close of 100 ms took {frames} frames"
-    check(write_exit=4096)
     emu("""
-        wait exit 2
-        expect exit 0
+        expect uint16(sync) == 0
+        expect uint16(left_synced) == 0
+        expect uint16(write_4096) == 4096
+        expect uint16(emptied) == 0
+        expect uint16(left_set) == 0
+        expect uint16(closed) == 0
+        expect int16(reopen) >= 0
+        expect uint16(write_800) == 800
+        expect uint16(close_800) == 0
+        # The close waits out 100 ms.
+        expect 5 <= (uint8(vsync_after) - uint8(vsync_before)) % 256 <= 7
+        expect uint16(write_exit) == 4096
+        wait status.exit == 0 within 2
         """)

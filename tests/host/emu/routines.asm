@@ -1,6 +1,7 @@
 ; Routines that the test calls one at a time, in the program and in an overlay.
 
 .include "rp6asm.inc"
+import json, rp6502, types
 
 .region level, at=$4000, max=$5000
 .overlay castle, in=level, holds=CASTLE
@@ -71,6 +72,11 @@ both:   jsr to_castle
         jsr hum
         rts
 
+forever:
+        pha
+        ldx #0
+        bra forever
+
 recurse:                        ; A levels deep
         inc deep
         dec
@@ -82,87 +88,132 @@ small:  xreg    1, 0, 0, 2      ; a canvas of 320 x 180
         rts
 
 def test_canvas_size(emu):
-    emu("""
-        wait at main
-        expect canvas.width == 640 and canvas.height == 480
-        call small
-        wait canvas.width == 320 2
-        expect canvas.height == 180
-    """)
+    """A screenshot has the size of the canvas."""
+    def size():
+        emu('screenshot "canvas.png"')
+        with open("canvas.png", "rb") as f:
+            png = f.read(24)
+        return [int.from_bytes(png[at : at + 4], "big") for at in (16, 20)]
+    emu("run to main")
+    assert size() == [640, 480]
+    emu("call small\nrun 2")
+    assert size() == [320, 180]
 
 def test_routines(emu):
     emu("""
-        wait at main
+        run to main
         call twice 21 1 9
-        expect cpu.a == 42 and cpu.x == 9 and cpu.y == 9
-        call twice cpu.a
-        expect cpu.a == 84
+        expect status.a == 42 and status.x == 9 and status.y == 9
+        call twice status.a
+        expect status.a == 84
         # The program goes on with the registers that it had.
-        wait at main
-        expect cpu.a == $5A and cpu.x == $A5 and cpu.y == $3C
+        run to main
+        expect status.a == $5A and status.x == $A5 and status.y == $3C
         run 1
         call twice 1
-        expect cpu.a == 2
-        wait at main
-        expect cpu.a == $5A and cpu.x == $A5 and cpu.y == $3C
-        poke uint8(deep) 0
+        expect status.a == 2
+        run to main
+        expect status.a == $5A and status.x == $A5 and status.y == $3C
+        uint8(deep) = 0
         call recurse 7
         expect uint8(deep) == 7
     """)
 
+; catches: a call that times out and leaves its registers, its stack or its place behind.
+def test_call_that_does_not_return(emu):
+    for routine in "main", "forever":
+        before = emu("run to main\nstatus")
+        try:
+            emu(f"call {routine} 1 2 3")
+        except rp6502.ScriptError as e:
+            assert e.reason.startswith(f"timed out waiting for the call of ${emu(routine)['address']:04X} to return; it is at $"), e
+        else:
+            raise AssertionError("it returned")
+        assert emu("status") == before
+        emu("run to main\nexpect status.a == $5A and status.x == $A5 and status.y == $3C and status.sp == %d" % before["sp"])
+
+; catches: a register that is set in the middle of an instruction, or lost after a call.
+def test_registers_of_the_6502(emu):
+    emu("""
+        run 1
+        status.pc = start
+        expect status.pc == start
+        run to main
+        status.a = 1
+        status.x = 2
+        status.y += 3
+        expect status.pc == main
+        run to second
+        expect status.a == 1 and status.x == 2 and status.y == $3F
+        call twice 5
+        status.x = 7
+        status.sp -= 1
+        status.p |= 8
+        run to main
+        expect status.a == 1 and status.x == 7 and status.sp == $FC and status.p & 8
+    """)
+    for turn in range(20):
+        emu("run 1\nstatus.a = 77\nexpect status.a == 77\nrun to main\nexpect status.a == 77")
+
 ; catches: a savestate made after call that has the routine's registers.
 def test_state_after_call(emu):
     emu("""
-        wait at main
+        run to main
         call twice 21 1 9
         state save "called.sta"
         call twice 3
         state load "called.sta"
-        wait at main
-        expect cpu.a == $5A and cpu.x == $A5 and cpu.y == $3C
+        run to main
+        expect status.a == $5A and status.x == $A5 and status.y == $3C
     """)
 
 ; catches: a routine that returns to where the machine before stood.
 def test_call_in_another_machine(emu):
-    rom = emu.status()["ROM"]
+    rom = emu("status.rom")
     emu(f"""
-        wait at main
+        run to main
         state save "main.sta"
-        wait at second
+        run to second
         state load "main.sta"
-        expect cpu.pc == main
+        expect status.pc == main
         call twice 3
-        expect cpu.a == 6 and cpu.pc == main
-        sys stop
-        sys run
+        expect status.a == 6 and status.pc == main
+        stop
+        start
         call twice 3
-        expect cpu.a == 6
-        wait at main
-        sys stop
+        expect status.a == 6
+        run to main
+        stop
         load "{rom}"
         call twice 3
-        expect cpu.a == 6
+        expect status.a == 6
     """)
+
+def profile(emu):
+    """The rows of a profile, with their fields as attributes."""
+    emu('profile stop "profile.json"')
+    with open("profile.json", encoding="utf-8") as f:
+        return [types.SimpleNamespace(**row) for row in json.load(f)]
 
 ; catches: counts of the program before kept under the overlays of the next one.
 def test_profile_of_the_next_program(emu):
-    rom = emu.status()["ROM"]
+    rom = emu("status.rom")
     emu(f"""
-        wait at main
+        run to main
         profile start
         call to_castle
-        sys stop
+        stop
         load "{rom}"
-        wait at main
+        run to main
     """)
-    rows = emu.profile()
+    rows = profile(emu)
     assert not [row for row in rows if row.function == "to_castle"], rows
     assert [row.runs for row in rows if row.function == "start"][0] == 1, rows
 
 ; catches: the cycles of one overlay counted for the other at its address.
 def test_profile(emu):
     emu("""
-        wait at main
+        run to main
         call to_castle
         profile start
         call draw
@@ -172,7 +223,7 @@ def test_profile(emu):
         call to_castle
         call draw
     """)
-    rows = emu.profile()
+    rows = profile(emu)
     cycles, runs = {}, {}
     for row in rows:
         cycles[row.overlay, row.function] = cycles.get((row.overlay, row.function), 0) + row.cycles
@@ -182,7 +233,7 @@ def test_profile(emu):
     assert cycles["cave", "hum"] == 2 + 10 * 7 - 1 + 6, cycles
     branch = [row for row in rows if row.overlay == "castle" and row.taken is not None]
     assert [(row.runs, row.taken) for row in branch] == [(300, 297)], branch
-    assert branch[0].line.endswith("routines.asm:19"), branch
+    assert branch[0].line.endswith("routines.asm:20"), branch
 
 ; catches: what an overlay runs before its first byte that is not in the other one,
 ; counted for the other one.
@@ -190,29 +241,30 @@ def test_profile_of_a_swap(emu):
     def runs(rows):
         return {(row.overlay, row.function): row.runs for row in rows if row.address == 0x4000}
     each_once = {("castle", "draw"): 1, ("cave", "hum"): 1}
-    emu("wait at main\nprofile start\ncall both")
-    assert runs(emu.profile()) == each_once
+    emu("run to main\nprofile start\ncall both")
+    assert runs(profile(emu)) == each_once
     # A swap that neither the profiler nor the debugger saw.
     emu("""
         profile start
         call to_castle
         call draw
-        profile stop
-        poke uint8(goes) 1
+        profile stop "unused.json"
+        uint8(goes) = 1
         run 5
         profile start
         call $4000
     """)
-    assert runs(emu.profile()) == {("cave", "hum"): 1}
+    assert runs(profile(emu)) == {("cave", "hum"): 1}
     # One that a script made.
-    castle = emu.bytes("castle_copy", 48)
-    emu("profile start\ncall hum")
-    emu("poke uint8($4000) " + " ".join(map(str, castle)))
-    emu("call $4000")
-    assert runs(emu.profile()) == each_once
+    castle = emu("uint8(castle_copy, 48)")
+    emu(f"profile start\ncall hum\nuint8($4000) = {castle}\ncall $4000")
+    assert runs(profile(emu)) == each_once
 
 def test_memories(emu):
-    emu("wait at main\ncall to_castle")
-    assert emu.castle.uint8("draw") == 0xA2 and emu.uint8("draw + 1") == 100
-    assert emu.bytes("draw", 2) == b"\xA2\x64" and emu.uint16(0x4000) == 0x64A2
-    assert emu.value("address(draw) + 1") == 0x4001
+    emu("run to main\ncall to_castle")
+    assert emu("castle.uint8(draw)") == 0xA2 and emu("uint8(draw + 1)") == 100
+    assert emu("uint8(draw, 2)") == [0xA2, 0x64] and emu("uint16(0x4000)") == 0x64A2
+    assert emu("address(draw) + 1") == 0x4001
+    assert emu("draw") == {"address": 0x4000, "type": "function", "overlay": "castle"}
+    # Both ways of writing are for an overlay too.
+    emu("castle.uint8(draw + 1) = 5\nexpect uint8(draw + 1) == 5\npoke castle.uint8(draw + 1) 6\nexpect uint8(draw + 1) == 6")

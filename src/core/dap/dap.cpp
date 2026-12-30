@@ -35,6 +35,7 @@ extern "C"
 #include "core/sys/debug_log.h"
 #include "core/dap/program.h"
 #include "core/sys/xram.h"
+#include "host/sokol/cli/script.h"
 }
 #include "chips/chips/w65c02.h"
 #include "chips/util/w65c02dasm.h"
@@ -49,12 +50,15 @@ extern "C"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unistd.h>
 
@@ -155,6 +159,8 @@ struct Bp
     uint16_t addr;
     int overlay = OVERLAY_NONE;
     BpMeta meta;
+    int line = 0;         /* of a source breakpoint, as it was asked for */
+    std::string function; /* of a function breakpoint */
 };
 std::map<std::string, std::vector<Bp>> g_src_bps; /* source breakpoints, per file */
 std::vector<Bp> g_instr_bps, g_func_bps;
@@ -195,6 +201,35 @@ void publish_bps()
         g_published.push_back(bp.addr);
         dbg_add_breakpoint(bp.addr);
     });
+}
+
+/* Finds the place of a source or a function breakpoint. bound is the line that it is
+ * on. */
+bool bp_place(const std::string &path, Bp &bp, int *bound)
+{
+    const dwarf_line_t *lines = program_lines();
+    if (bp.line ? !dwarf_line_src_to_addr(lines, path.c_str(), bp.line, &bp.addr, &bp.overlay, bound)
+                : !dwarf_line_func_addr(lines, bp.function.c_str(), &bp.addr, &bp.overlay))
+        return false;
+    bp.addr = dwarf_line_after_prologue(lines, bp.addr, bp.overlay);
+    return true;
+}
+
+/* Another program was opened. */
+void replace_bps()
+{
+    auto place = [](const std::string &path, std::vector<Bp> &bps) {
+        std::vector<Bp> placed;
+        int bound;
+        for (Bp &bp : bps)
+            if (bp_place(path, bp, &bound))
+                placed.push_back(bp);
+        bps = placed;
+    };
+    for (auto &kv : g_src_bps)
+        place(kv.first, kv.second);
+    place("", g_func_bps);
+    publish_bps();
 }
 
 /* Read a byte of 6502 memory — the callback the variable resolvers use to fetch
@@ -242,9 +277,14 @@ bool g_reached_entry = false;
 bool g_launch_done = false;
 bool g_stop_on_entry = false;
 bool g_stop_on_exit = true; /* present program exit as a stop, not a terminate */
-bool g_terminated = false;
+bool g_terminated = false; /* the client knows that the program exited */
 bool g_term_sent = false; /* a TerminatedEvent has gone out; don't repeat it at teardown */
 bool g_launch_requested = false; /* a launch reached proc_exec_request; used to detect a load that never started */
+bool g_shown_stopped = false;    /* what the client shows */
+uint16_t g_shown_pc;
+uint8_t g_shown_sp;
+bool g_invalidates = false;      /* the client takes an InvalidatedEvent */
+unsigned g_program = 0;          /* the program_generation() of what is kept here */
 unsigned g_stop_gen = 0;         /* bumped on each client-visible stop */
 unsigned g_varnodes_gen = ~0u;   /* the g_stop_gen g_varnodes were built for */
 std::vector<std::string> g_default_args; /* ROM argv[1..] for launch requests that carry none */
@@ -281,21 +321,40 @@ void out_flush();
 
 std::string g_stop_wrong; /* the error of a breakpoint that this stop is for */
 
+/* Tells the client that the program runs, unless it knows. */
+void show_running()
+{
+    if (!g_shown_stopped)
+        return;
+    g_shown_stopped = false;
+    dap::ContinuedEvent ev;
+    ev.threadId = 1;
+    ev.allThreadsContinued = true;
+    outbox_send(ev);
+}
+
+void show_stopped(const std::string &reason, const std::string &description)
+{
+    g_stop_gen++; /* a new stop: expandable-variable refs from the last one are stale */
+    show_running();
+    out_flush(); /* what the program said before it stopped, before the stop */
+    dap::StoppedEvent ev;
+    ev.reason = reason;
+    ev.threadId = 1;
+    ev.allThreadsStopped = true;
+    if (!description.empty())
+        ev.description = description;
+    outbox_send(ev);
+    g_shown_stopped = true;
+    g_shown_pc = dbg_stop_pc();
+    g_shown_sp = w65c02_s(cpu());
+}
+
 void send_stopped(int reason)
 {
     program_look();
-    g_stop_gen++; /* a new stop: expandable-variable refs from the last one are stale */
-    if (!g_session)
-        return;
-    out_flush(); /* what the program said before it stopped, before the stop */
-    dap::StoppedEvent ev;
-    ev.reason = reason_str(reason);
-    ev.threadId = 1;
-    ev.allThreadsStopped = true;
-    if (!g_stop_wrong.empty())
-        ev.description = g_stop_wrong;
+    show_stopped(reason_str(reason), g_stop_wrong);
     g_stop_wrong.clear();
-    outbox_send(ev);
 }
 
 /* dbg.c stopped callback — fires on the machine thread, under the machine
@@ -393,6 +452,7 @@ extern "C" void dap_log(int level, const char *category, const char *fmt, va_lis
  * OutputEvent. */
 void std_tap(int fd, const char *buf, int len)
 {
+    script_output(fd, buf, len);
     const char *category = fd == STDERR_FILENO ? "stderr" : "stdout";
     for (int i = 0; i < len; i++)
     {
@@ -908,7 +968,7 @@ std::vector<dap::Variable> expand_node(VarNode n)
 }
 
 /* ---- expression evaluation --------------------------------------------------
- * A small C-ish evaluator shared by EvaluateRequest (watch/hover/repl),
+ * A small C-ish evaluator shared by EvaluateRequest (watch/hover),
  * SetVariable/SetExpression (target + RHS), and breakpoint conditions. Reuses the
  * DWARF/cc65 symbol resolvers, the dtype_t graph, and make_var() for formatting.
  * Reads sram[] + the source map, so every caller holds the machine lock: the
@@ -1647,6 +1707,151 @@ bool watch_filter(uint16_t pc)
     return stop;
 }
 
+/* ---- the debug console ----
+ * Its lines are those of the script language, with pause and continue. They are
+ * typed while others wait, so script.c keeps them in order and answers each when it
+ * is finished. All of this is the machine thread's. */
+
+void let_go()
+{
+    if (!script_continue())
+        dbg_continue();
+}
+
+void step(dbg_step_t kind)
+{
+    dbg_step(kind);
+    g_shown_stopped = dbg_is_stopped();
+}
+
+void ask_pause()
+{
+    if (!g_launch_done)
+        g_stop_on_entry = true; /* it is held there already */
+    else
+    {
+        script_pause();
+        if (!proc_exited())
+            dbg_request_pause();
+    }
+}
+
+/* What was typed at once, and the answers to it, each on a line. The first failure
+ * is the end of it. */
+struct Typed
+{
+    std::vector<std::string> lines;
+    size_t next = 0;
+    std::string answers;
+    std::function<void(dap::ResponseOrError<dap::EvaluateResponse>)> respond;
+};
+std::deque<Typed *> g_typed; /* whose next line has its turn */
+Typed *g_pausing;            /* its pause has not come yet, and what is typed after it waits */
+
+void said(void *user, bool ok, const char *text)
+{
+    Typed *t = static_cast<Typed *>(user);
+    if (program_generation() != g_program)
+    {
+        g_program = program_generation();
+        g_varnodes.clear();
+        replace_bps();
+    }
+    t->answers += (t->next ? "\n" : "") + std::string(text ? text : "ok");
+    if (ok && ++t->next < t->lines.size())
+    {
+        g_typed.push_back(t);
+        return;
+    }
+    if (!dbg_is_stopped())
+        show_running();
+    out_flush(); /* what the program said before the answer */
+    dap::EvaluateResponse r;
+    r.result = t->answers;
+    r.variablesReference = 0;
+    dap::ResponseOrError<dap::EvaluateResponse> answer(r);
+    if (!ok)
+        answer = dap::Error(t->answers);
+    outbox([respond = t->respond, answer]() { respond(answer); });
+    delete t;
+    if (g_invalidates && g_shown_stopped && dbg_is_stopped() &&
+        (dbg_stop_pc() != g_shown_pc || w65c02_s(cpu()) != g_shown_sp))
+    {
+        g_shown_pc = dbg_stop_pc();
+        g_shown_sp = w65c02_s(cpu());
+        outbox_send(dap::InvalidatedEvent());
+    }
+}
+
+/* Whether the line is only this word. */
+bool is_word(const std::string &line, const std::string &word)
+{
+    const char *const blanks = " \t\r";
+    size_t at = line.find_first_not_of(blanks);
+    if (at == std::string::npos || line.compare(at, word.size(), word) != 0)
+        return false;
+    at += word.size();
+    size_t rest = line.find_first_not_of(blanks, at);
+    return rest == std::string::npos || (rest > at && line[rest] == '#');
+}
+
+void type_lines()
+{
+    if (g_pausing && (script_busy() || !(dbg_is_stopped() || proc_exited())))
+        return;
+    if (g_pausing)
+        said(std::exchange(g_pausing, nullptr), true, nullptr);
+    while (!g_pausing && !g_typed.empty())
+    {
+        Typed *t = g_typed.front();
+        g_typed.pop_front();
+        const std::string &line = t->lines[t->next];
+        if (is_word(line, "pause"))
+        {
+            ask_pause();
+            g_pausing = t;
+        }
+        else if (is_word(line, "continue"))
+        {
+            let_go();
+            said(t, true, nullptr);
+        }
+        else
+            script_line(line.c_str(), said, t);
+    }
+}
+
+/* Watch, hover and the rest: a C expression, in the frame that the client selected.
+ * It runs on the reader thread under the machine lock like VariablesRequest, so sram[]
+ * and the registers hold still whether or not the CPU is stopped. */
+dap::ResponseOrError<dap::EvaluateResponse> evaluate(const dap::EvaluateRequest &req)
+{
+    machine_lock lk; /* the machine and the source maps are the machine thread's */
+    if (!program_info())
+        return dap::Error("no debug info loaded");
+    EvalResult e = eval_expr_at(req.expression.c_str(), frame_ctx(req.frameId.value(0)));
+    if (!e.ok)
+        return dap::Error(e.err);
+    dap::EvaluateResponse r;
+    if (e.lvalue)
+    {
+        dap::Variable v = make_var("", e, e.type, e.width);
+        r.result = v.value;
+        r.type = v.type;
+        r.variablesReference = v.variablesReference;
+        r.memoryReference = v.memoryReference;
+    }
+    else
+    {
+        char b[48];
+        snprintf(b, sizeof b, "%lld (0x%llX)", (long long)e.ival,
+                 (unsigned long long)(uint64_t)e.ival);
+        r.result = b;
+        r.variablesReference = 0;
+    }
+    return r;
+}
+
 /* stdin as the DAP reader. cppdap's dap::file(stdin, false) never reports
  * closed, so when the client goes away its reader thread spins forever. */
 class StdinReader : public dap::Reader
@@ -1686,11 +1891,13 @@ extern "C" void dap_start(void)
     dbg_set_watch_cb(dbg_watch_on_access);
     dbg_set_data_filter(watch_filter);
     manifold_set_std_tap(std_tap);
+    script_open();
 
     g_session = dap::Session::create();
     g_session->onError([](const char *msg) { RP6502_LOG(dap, ERROR, "%s", msg); });
 
-    g_session->registerHandler([](const dap::InitializeRequest &) {
+    g_session->registerHandler([](const dap::InitializeRequest &req) {
+        g_invalidates = req.supportsInvalidatedEvent.value(false);
         dap::InitializeResponse r;
         r.supportsConfigurationDoneRequest = true;
         r.supportsReadMemoryRequest = true;
@@ -1757,6 +1964,7 @@ extern "C" void dap_start(void)
                     program_open_beside(program.c_str());
                 else
                     program_open(elf.c_str());
+                g_program = program_generation();
             }
 
             g_stop_on_entry = soe;
@@ -1804,17 +2012,14 @@ extern "C" void dap_start(void)
             for (auto &sb : sbs)
             {
                 dap::Breakpoint ob;
-                uint16_t addr = 0;
-                int bound = 0, overlay = OVERLAY_NONE;
-                if (dwarf_line_src_to_addr(program_lines(), path.c_str(), (int)sb.line, &addr, &overlay, &bound))
+                Bp bp = {};
+                int bound = 0;
+                bp.line = (int)sb.line;
+                if (bp_place(path, bp, &bound))
                 {
-                    addr = dwarf_line_after_prologue(program_lines(), addr, overlay);
                     ob.verified = true;
                     ob.line = bound;
-                    ob.instructionReference = hex16(addr);
-                    Bp bp;
-                    bp.addr = addr;
-                    bp.overlay = overlay;
+                    ob.instructionReference = hex16(bp.addr);
                     set_meta(sb, bp.meta, ob);
                     bp.meta.logMessage = sb.logMessage.value("");
                     bps.push_back(bp);
@@ -2009,30 +2214,28 @@ extern "C" void dap_start(void)
     });
 
     g_session->registerHandler([](const dap::ContinueRequest &) {
-        post([]() { dbg_continue(); });
+        post([]() {
+            let_go();
+            g_shown_stopped = dbg_is_stopped();
+        });
         dap::ContinueResponse r;
         r.allThreadsContinued = true;
         return r;
     });
     g_session->registerHandler([](const dap::PauseRequest &) {
-        post([]() {
-            if (g_launch_done)
-                dbg_request_pause();
-            else
-                g_stop_on_entry = true; /* it is held there already */
-        });
+        post(ask_pause);
         return dap::PauseResponse();
     });
     /* Stepping granularity: "instruction" (the Disassembly view) -> one machine
      * instruction; otherwise source-line over/into/out. */
     g_session->registerHandler([](const dap::NextRequest &req) {
         bool insn = req.granularity.value("") == "instruction";
-        post([insn]() { dbg_step(insn ? DBG_STEP_INSTR : DBG_STEP_LINE_OVER); });
+        post([insn]() { step(insn ? DBG_STEP_INSTR : DBG_STEP_LINE_OVER); });
         return dap::NextResponse();
     });
     g_session->registerHandler([](const dap::StepInRequest &req) {
         bool insn = req.granularity.value("") == "instruction";
-        post([insn]() { dbg_step(insn ? DBG_STEP_INSTR : DBG_STEP_LINE_INTO); });
+        post([insn]() { step(insn ? DBG_STEP_INSTR : DBG_STEP_LINE_INTO); });
         return dap::StepInResponse();
     });
     g_session->registerHandler([](const dap::StepOutRequest &) {
@@ -2046,6 +2249,7 @@ extern "C" void dap_start(void)
                 dbg_step_out((uint8_t)regs.s);
             else
                 dbg_step(DBG_STEP_LINE_OUT);
+            g_shown_stopped = dbg_is_stopped();
         });
         return dap::StepOutResponse();
     });
@@ -2064,7 +2268,7 @@ extern "C" void dap_start(void)
             dap::Breakpoint ob;
             ob.verified = true;
             ob.instructionReference = hex16(addr);
-            addrs->push_back(Bp{addr, OVERLAY_NONE, {}});
+            addrs->push_back(Bp{addr});
             set_meta(bp, addrs->back().meta, ob);
             r.breakpoints.push_back(ob);
         }
@@ -2176,37 +2380,22 @@ extern "C" void dap_start(void)
         return r;
     });
 
-    /* Expression evaluation (watch/hover/repl). Read-only; runs on the reader
-     * thread under the machine lock like VariablesRequest, so sram[] and the
-     * registers hold still whether or not the CPU is stopped. */
     g_session->registerHandler(
-        [](const dap::EvaluateRequest &req) -> dap::ResponseOrError<dap::EvaluateResponse> {
-            machine_lock lk; /* the machine and the source maps are the machine thread's */
-            if (!program_info())
-                return dap::Error("no debug info loaded");
-            /* Evaluate in the client-selected frame (watch/hover on a caller frame),
-             * not always the innermost one. */
-            EvalResult e = eval_expr_at(req.expression.c_str(), frame_ctx(req.frameId.value(0)));
-            if (!e.ok)
-                return dap::Error(e.err);
-            dap::EvaluateResponse r;
-            if (e.lvalue)
+        [](const dap::EvaluateRequest &req,
+           std::function<void(dap::ResponseOrError<dap::EvaluateResponse>)> respond) {
+            if (req.context.value("") != "repl")
             {
-                dap::Variable v = make_var("", e, e.type, e.width);
-                r.result = v.value;
-                r.type = v.type;
-                r.variablesReference = v.variablesReference;
-                r.memoryReference = v.memoryReference;
+                respond(evaluate(req));
+                return;
             }
-            else
-            {
-                char b[48];
-                snprintf(b, sizeof b, "%lld (0x%llX)", (long long)e.ival,
-                         (unsigned long long)(uint64_t)e.ival);
-                r.result = b;
-                r.variablesReference = 0;
-            }
-            return r;
+            Typed *t = new Typed;
+            std::istringstream text(req.expression);
+            for (std::string line; std::getline(text, line);)
+                t->lines.push_back(line);
+            if (t->lines.empty())
+                t->lines.push_back("");
+            t->respond = respond;
+            post([t]() { g_typed.push_back(t); });
         });
 
     /* SetVariable / SetExpression / WriteMemory: writes to sram[]/registers, on
@@ -2406,15 +2595,14 @@ extern "C" void dap_start(void)
                 for (auto &fb : fbs)
                 {
                     dap::Breakpoint ob;
-                    uint16_t addr = 0;
-                    int overlay = OVERLAY_NONE;
-                    if (dwarf_line_func_addr(program_lines(), fb.name.c_str(), &addr, &overlay))
+                    Bp bp = {};
+                    bp.function = fb.name;
+                    if (bp_place("", bp, nullptr))
                     {
-                        addr = dwarf_line_after_prologue(program_lines(), addr, overlay);
                         ob.verified = true;
-                        ob.instructionReference = hex16(addr);
-                        g_func_bps.push_back(Bp{addr, overlay, {}});
-                        set_meta(fb, g_func_bps.back().meta, ob);
+                        ob.instructionReference = hex16(bp.addr);
+                        set_meta(fb, bp.meta, ob);
+                        g_func_bps.push_back(bp);
                     }
                     else
                         ob.verified = false;
@@ -2481,36 +2669,41 @@ extern "C" void dap_pump(void)
         }
     }
 
-    /* Program exit (once): either keep the session alive in a stopped state so
-     * the final screen + machine state stay inspectable until the client
-     * disconnects (stopOnExit, the default), or terminate the session. */
-    if (!g_terminated && g_launch_done && proc_exited() && !dbg_is_stopped())
+    if (g_launch_done)
+        type_lines();
+    if (!dbg_is_stopped())
+        show_running();
+
+    /* A line of the console started a program again. */
+    if (!proc_exited())
+        g_terminated = false;
+
+    /* Program exit: either keep the session alive in a stopped state so the final
+     * screen + machine state stay inspectable until the client disconnects
+     * (stopOnExit, the default), or terminate the session. A line of the console
+     * that waits still can, and the program stays stopped however the client lets
+     * it go on. */
+    if (g_launch_done && proc_exited() && !dbg_is_stopped() && !script_busy())
     {
-        g_terminated = true;
-        if (g_session)
+        const int code = proc_get_exit_code();
+        if (!g_terminated)
         {
             /* The numeric exit code the client (VS Code) renders itself. */
             dap::ExitedEvent exited;
-            exited.exitCode = proc_get_exit_code();
+            exited.exitCode = code;
             outbox_send(exited);
-            if (g_stop_on_exit)
-            {
-                g_stop_gen++; /* a new client-visible stop: stale last stop's var refs */
-                dbg_note_stop(w65c02_pc(cpu())); /* present halt as a stop */
-                dap::StoppedEvent ev;
-                ev.reason = "exited";
-                ev.description = "Program exited (code " + std::to_string(proc_get_exit_code()) +
-                                 ") — press Stop to close";
-                ev.threadId = 1;
-                ev.allThreadsStopped = true;
-                outbox_send(ev);
-            }
-            else
-            {
-                outbox_send(dap::TerminatedEvent());
-                g_term_sent = true;
-            }
         }
+        if (g_stop_on_exit)
+        {
+            dbg_note_stop(w65c02_pc(cpu())); /* present halt as a stop */
+            show_stopped("exited", "Program exited (code " + std::to_string(code) + ") — press Stop to close");
+        }
+        else if (!g_terminated)
+        {
+            outbox_send(dap::TerminatedEvent());
+            g_term_sent = true;
+        }
+        g_terminated = true;
     }
 }
 

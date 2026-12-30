@@ -31,7 +31,7 @@ def test_argv(rom):
 
             # Loaded by a relative path, argv[0] is the absolute one, with
             # its drive.
-            sys stop
+            stop
             load "x.rp6502"
             wait "|||{drive}{cwd}/x.rp6502|]\r\n"
             """)

@@ -2,10 +2,9 @@
 # Copyright (c) 2026 Rumbledethumps
 #
 # SPDX-License-Identifier: BSD-3-Clause
-"""Each way a name or an expression can fail ends the run with its own
-message. A failure ends the run, so each case gets its own emulator. The
-lookups in Python's rp6502.Symbols give the same values and messages as
-the emulator's."""
+"""Each way a name or a number in memory can fail has its own message, and the
+emulator goes on after it. The lookups in Python's rp6502.Symbols give the same
+values and messages as the emulator's."""
 
 import sys
 
@@ -77,77 +76,144 @@ def shown(form, text):
     return f"{form}({text})" if form else f"({text})"
 
 
-CASTLE = "poke uint8($4000) " + " ".join(str(0x10 + i) for i in range(32))
-CAVE = "poke uint8($4000) " + " ".join(str(0x80 + i) for i in range(32))
+CASTLE = f"uint8($4000) = {[0x10 + i for i in range(32)]}"
+CAVE = f"uint8($4000) = {[0x80 + i for i in range(32)]}"
 
 # The lines to send, and the message the last one fails with.
 CASES = [
-    (["poke xram.uint8(XRAM_PSGG) $00"], "unknown name 'XRAM_PSGG'"),
-    (["poke xram.uint8(XRAM_DATA_TAB + 6 / 2) $01"],
-     "xram.uint8(XRAM_DATA_TAB + 6 / 2): floats are not allowed, use //"),
-    (["poke xram.uint8($1000) (1.5 * 2)"], "1.5 * 2: floats are not allowed"),
-    (["expect XRAM_PSG // 0"], "XRAM_PSG // 0 divides by zero"),
-    (["poke xram.uint8($1000) (1 << 63)"], "1 << 63 overflows 64 bits"),
-    (["poke xram.uint8($1000) (2 ** -1)"], "2 ** -1: floats are not allowed"),
-    (["poke xram.uint8($1000) (1 << -1)"], "1 << -1 shifts by a negative count"),
-    (["expect XRAM_PSG +"], "bad expression 'XRAM_PSG +'"),
-    (["poke xram.uint8(XRAM_PSG + 4 $00"],
-     "missing ) in 'xram.uint8(XRAM_PSG + 4 $00'"),
-    (["press NOPE"], "unknown key 'NOPE'"),
-    # A character in single quotes is a number, and its space, parenthesis or #
-    # ends no word.
-    (["poke uint8($1000) 'h' ' ' ')' '#' '\\'' # these", "peek uint8($1000) 104 32 41 35 39",
-      "expect uint8($1003) == '#' # this", "wait uint8($1002) == ')' 1", "expect 'text'"],
-     "'text': single quotes hold one ASCII character"),
+    (["xram.uint8(XRAM_PSGG) = $00"], "unknown name 'XRAM_PSGG'"),
+    (["expect XRAM_PSG // 0"], "division by zero"),
+    (["expect XRAM_PSG +"], "the line ends too early"),
+    (["keyboard.NOPE = 1"], "keyboard has no 'NOPE'"),
+    (["input NOPE"], "unknown key 'NOPE'"),
+    # A character in single quotes is a number, and a # in it begins no comment.
+    (["uint8($1000) = ['h', ' ', ')', '#', '\\''] # these", "expect uint8($1000, 5) == [104, 32, 41, 35, 39]",
+      "expect uint8($1003) == '#' # this", "wait uint8($1002) == ')' within 1", "expect 'text'"],
+     "single quotes hold one ASCII character"),
     (["expect nope == '('"], "unknown name 'nope'"),
-    (["poke uint8($1000) ('((')"], "('(('): single quotes hold one ASCII character"),
     # A path is only for the text of a lookup. Outside one, / divides.
-    (["expect src/game.c/events"],
-     "src/game.c/events: floats are not allowed, use //"),
-    (["expect sizeof(table"], "missing ) in 'sizeof(table'"),
-    (["expect 1 + sizeof( )"], "bad expression '1 + sizeof( )'"),
+    (["expect src/game.c/events"], "floats are not allowed"),
+    (["expect sizeof(table"], "missing )"),
+    (["expect 1 + sizeof( )"], "unexpected ')'"),
     # A number in memory says its size, and its memory.
-    (["poke $1000 1"], "poke wants a number in memory, such as uint8(lives), not '$1000'"),
-    (["poke uint8($1000)"], "poke wants the numbers to write"),
-    (["poke uint8($1000) 256"], "256 does not fit in 8 bits"),
-    (["poke int16($1000) -32769"], "-32769 does not fit in 16 bits"),
-    (["poke uint16($FFFF) 1"], "address 65535 is outside memory"),
-    (["poke uint16(-1) 1"], "address -1 is outside memory"),
-    (["poke uint16($FEFE) 1 2"], "$FF00 is unassigned"),
-    (["poke xram.uint16($FFFE) 1 2"], "this runs past the end of memory"),
-    (["poke uint16($1000) 1 2 -3", "peek int16($1000) 1 2 -4"], "$1000+2 is -3, expected -4"),
-    (["poke uint16($1000) 436", "expect uint16($1000) == 437"],
+    (["poke $1000 1"], "unexpected '$1000'"),
+    (["poke table 1"], "table is not a number in memory"),
+    (["poke uint8($1000)"], "the line ends too early"),
+    (["poke uint8($1000) 1 2"], "unexpected '2'"),
+    (["table = 1"], "cannot assign to table"),
+    (["uint8($1000) = 5", "poke uint8($1000) 256"], "256 does not fit in uint8"),
+    (["uint8($1000) = -1"], "-1 does not fit in uint8"),
+    (["int8($1000) = 128"], "128 does not fit in int8"),
+    (["int8($1000) = [127, -128]", "expect int8($1000, 2) == [127, -128]", "int8($1000) = -129"],
+     "-129 does not fit in int8"),
+    (["poke int16($1000) -32769"], "-32769 does not fit in int16"),
+    (["uint24($1000) = $1000000"], "16777216 does not fit in uint24"),
+    (["uint64($1000) = -1"], "-1 does not fit in uint64"),
+    (["int64($1000) = [2 ** 63 - 1, -2 ** 63]", "int64($1000) = 2 ** 63"],
+     "9223372036854775808 does not fit in int64"),
+    (["uint8($1000) = None"], "a number is needed, not None"),
+    (["uint8($1000) = [1, [2]]"], "a number is needed, not a list"),
+    (["uint8($1000, 3) = 1"], "a list of 3 is needed"),
+    (["uint8($1000, 3) = [1, 2]"], "the list has 2, not 3"),
+    (["uint16($1000, 2) = [1, 2]", "uint16($1000, 1) = [3]", "uint16($1000) = []",
+      "expect uint16($1000, 2) == [3, 2] and uint16($1000, 0) == [] and uint16($1000, 1) == [3]",
+      "uint16($1000) = [4, 65536]"], "65536 does not fit in uint16"),
+    # catches: a list that is written in part
+    (["uint16($1000) = [3, 2]", "poke uint16($1000) [4, 5, -1]"], "-1 does not fit in uint16"),
+    (["expect uint16($1000, 2) == [3, 2]"], None),
+    (["uint16($FFFF) = 1"], "this runs past the end of memory"),
+    (["uint16(-1) = 1"], "address -1 is outside memory"),
+    (["uint8($10000)"], "address 65536 is outside memory"),
+    (["uint16($FEFE) = [1, 2]"], "$FF00 is unassigned"),
+    (["uint8($FEFF, 3)"], "$FF00 is unassigned"),
+    (["peek uint8($FFCF)"], "$FFCF is unassigned"),
+    (["xram.uint16($FFFE) = [1, 2]"], "this runs past the end of memory"),
+    (["uint16($1000) = 436", "expect uint16($1000) == 437"],
      "expected uint16($1000) == 437; it is 436 == 437"),
-    (["poke uint8($1000) 0", "expect uint8($1000)"], "expected uint8($1000); it is 0"),
-    (["expect canvas.width == 640", "expect canvas.height == 1"],
-     "expected canvas.height == 1; it is 480 == 1"),
-    (["poke uint8($1000) 7", "expect-not uint8($1000) > 5"], "did not expect uint8($1000) > 5"),
-    (["poke uint8($1000) 7", "wait uint8($1000) < 3 2"],
+    (["uint8($1000) = 0", "expect uint8($1000)"], "expected uint8($1000); it is 0"),
+    (["uint8($1000) = 7", "expect not uint8($1000) > 5"], "expected not uint8($1000) > 5; it is 7 > 5"),
+    (["uint8($1000) = 7", "wait uint8($1000) < 3 within 2"],
      "timed out waiting for uint8($1000) < 3; it is 7 < 3"),
-    (["expect bus.uint8($1000) == 1"], "bus is only for poke"),
+    (["uint8($1000) = [7, 8]", "expect 5 in uint8($1000, 2)"],
+     "expected 5 in uint8($1000, 2); it is 5 in [7, 8]"),
     (["expect rom.uint8($1000) == 1"], "unknown memory 'rom'"),
     (["expect uint8(tiles) == 1"], "tiles is in XRAM"),
     (["expect xram.uint8(table + 2) == 1"], "table is not in XRAM"),
     (["expect uint8(uint16(tiles)) == 1"], "tiles is in XRAM"),
     # What is in an overlay is there only while that is loaded.
     ([CAVE, "expect uint8(door) == $18"], "castle is not loaded"),
-    ([CAVE, "expect castle.uint8($4008) == $18"], "castle is not loaded"),
+    ([CAVE, "castle.uint8($4008) = $18"], "castle is not loaded"),
     ([CASTLE, "expect castle.uint8(bats) == 1"], "bats is not in castle"),
     ([CASTLE, "expect castle.uint8(table) == 1"], "table is not in castle"),
-    (["wait at tiles"], "tiles is in XRAM"),
-    (["wait at $1000 2"], "timed out waiting for the program to reach $1000"),
+    (["run to tiles"], "tiles is in XRAM"),
+    (["call $10000"], "address 65536 is outside memory"),
+    ([CAVE, "call door"], "castle is not loaded"),
+    (["run to $1000 within 2"], "timed out waiting for the program to reach $1000"),
 ] + [([f"expect {shown(form, text)}"], message) for form, text, message in LOOKUPS]
+
+# The lines of a name alone, and their answers.
+NAMES = [
+    ("table", {"address": 0x1500, "size": 14, "type": None}),
+    ("(table)", {"address": 0x1500, "size": 14, "type": None}),
+    ("tiles", {"address": 0x3000, "size": 4, "type": None, "memory": "xram"}),
+    ("main", {"address": 0x210, "type": None}),
+    ("XRAM_PSG", 0x1200),
+    ("dude_t.at.y", 3),
+    ("sizeof(table)", 14),
+    # A struct with members whose size alone is known, and one that was taken apart.
+    ("dude.at", {"address": 0x1801, "type": "struct at_t", "value": {"x": None, "y": None}}),
+    ("shot", {"address": 0x1900, "type": "shot_t",
+              "value": {"x": -2, "at": [[1, 2, 3], [4, 5, 6]], "up": 1, "kind": -1, "next": 0x1234, "speed": None,
+                        "low": 5, "high": -3, "w": 0x0201, "c": [1, 2]}}),
+    ("shot.x", {"address": 0x1900, "type": "int16", "value": -2}),
+    ("shot.at", {"address": 0x1902, "type": "uint8[2][3]", "value": [[1, 2, 3], [4, 5, 6]]}),
+    ("shot.up", {"address": 0x1908, "type": "_Bool", "value": 1}),
+    ("shot.kind", {"address": 0x1909, "type": "enum kind", "value": -1}),
+    ("shot.next", {"address": 0x190A, "type": "shot_t *", "value": 0x1234}),
+    ("shot.speed", {"address": 0x190C, "type": "float", "value": None}),
+    ("apart", {"address": None, "type": "struct point_t", "value": {"x": 258, "y": None}}),
+    ("apart.x", {"address": 0x1940, "type": "int16", "value": 258}),
+    ("open", {"address": 0x1900, "type": "int16[]", "value": None}),
+    # A struct of cc65, of which only the size is known.
+    ("sealed", {"address": 0x1950, "size": 5, "type": None}),
+]
+SHOT = ("uint8($1900) = [$FE, $FF, 1, 2, 3, 4, 5, 6, 1, $FF, $34, $12, 0, 0, $80, $3F, $D5, 1, 2]",
+        "uint16($1940) = 258")
 
 
 def test_symbols_fail():
     errors = []
-    for (*before, last), want in CASES:
-        with rp6502.Emu() as emu:
+    with rp6502.Emu() as emu:
+        for (*before, last), want in CASES:
             for line in before:
-                emu.cmd(line)
-            reason = emu.fails(last).reason
-        if reason != want:
-            errors.append(f"{last!r} should fail with {want!r}, not {reason!r}")
+                emu(line)
+            try:
+                emu(last)
+                reason = None
+            except rp6502.ScriptError as e:
+                reason = e.reason
+            if reason != want:
+                errors.append(f"{last!r} should fail with {want!r}, not {reason!r}")
+    assert not errors, "\n".join(errors)
+
+
+def test_names():
+    """A name alone tells all that is known about it."""
+    errors = []
+    with rp6502.Emu() as emu:
+        for line in SHOT:
+            emu(line)
+        for name, want in NAMES:
+            got = emu(name)
+            if got != want or type(got) is dict and list(got) != list(want):
+                errors.append(f"{name} is {got}, not {want}")
+        for line, overlay, door in (CASTLE, "castle", 0x18), (CAVE, "cave", None):
+            emu(line)
+            got = emu("door"), emu("gate")
+            want = ({"address": 0x4008, "size": 1, "type": None, "overlay": "castle"},
+                    {"address": 0x4008, "type": "uint8", "value": door, "overlay": "castle"})
+            if got != want:
+                errors.append(f"door and gate with {overlay} are {got}")
     assert not errors, "\n".join(errors)
 
 
@@ -178,10 +244,11 @@ def test_symbols_python():
     assert not errors, "\n".join(errors)
 
 
-def test_both():
+def test_all():
     test_symbols_fail()
+    test_names()
     test_symbols_python()
 
 
-TESTS = {"symbols_fail": test_both}
+TESTS = {"symbols_fail": test_all}
 TESTS[sys.argv.pop(1)]()

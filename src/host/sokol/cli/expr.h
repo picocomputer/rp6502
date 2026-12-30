@@ -8,29 +8,14 @@
 #ifndef _HOST_SOKOL_CLI_EXPR_H_
 #define _HOST_SOKOL_CLI_EXPR_H_
 
+#include "host/sokol/cli/value.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-/* expr_eval evaluates script expressions with Python 3's rules for whole
- * numbers. Numbers are 64-bit, and a result that does not fit is an overflow
- * error. Floats are not allowed, so a float such as 1.5, a /, or a negative
- * power is an error. */
-
-typedef enum
-{
-    EXPR_OK,
-    EXPR_BAD,
-    EXPR_UNKNOWN,
-    EXPR_AMBIGUOUS,
-    EXPR_ZERO,
-    EXPR_OVERFLOW,
-    EXPR_SHIFT,
-    EXPR_FLOAT,
-    EXPR_DIVIDE,
-    EXPR_REFUSED,
-    EXPR_CHARACTER,
-} expr_status_t;
+/* The expressions and assignments of the script language, with Python 3's syntax.
+ * A line is read from left to right: a command takes its parts one after the
+ * other. The machine and the program are behind expr_host_t. */
 
 /* A name, or the text between the parentheses of address(), define(),
  * sizeof() or countof(). That text is not an expression, so it can hold a
@@ -44,55 +29,142 @@ typedef enum
     EXPR_COUNTOF,
 } expr_form_t;
 
-/* A number in memory, as uint16(page) or xram.int8(ball + 2). */
-typedef enum
-{
-    EXPR_UINT8,
-    EXPR_INT8,
-    EXPR_UINT16,
-    EXPR_INT16,
-    EXPR_UINT32,
-    EXPR_INT32,
-} expr_type_t;
-int expr_type_size(expr_type_t type);
-
-/* Each function sets the value and returns EXPR_OK, or it returns another status,
- * which is then that of the expression.
- *
- * lookup reads a name. It returns EXPR_UNKNOWN, EXPR_AMBIGUOUS, or EXPR_REFUSED
- * for a name that has no such value.
- *
- * begin comes before the address of a number in memory is worked out, and read
- * after it. space is what is before the ., and empty without one. value is NULL
- * for expr_place, which wants to know only where the number is. */
+/* The memory of the first name that an address is made of. */
 typedef struct
 {
-    expr_status_t (*lookup)(expr_form_t form, const char *name, size_t len, int64_t *value);
-    void (*begin)(void);
-    expr_status_t (*read)(const char *space, size_t len, expr_type_t type, int64_t addr,
-                          int64_t *value);
+    const char *name; /* in the line, or NULL for an address of numbers alone */
+    size_t len;
+    bool xram;
+    int overlay;
+} expr_origin_t;
+
+/* Numbers in memory, as xram.uint16(page, 3). */
+typedef struct
+{
+    const char *space; /* what is before the . */
+    size_t space_len;
+    int size; /* of each, in bytes */
+    bool is_signed;
+    int64_t addr;
+    expr_origin_t origin;
+    bool is_list; /* it has a count */
+    int64_t count;
+} expr_place_t;
+
+/* A part of the machine that has a name, as pad[0].lx: its keys are 0 and "lx". */
+#define EXPR_KEYS 3
+typedef struct
+{
+    const char *name;
+    size_t len;
+    value_t keys[EXPR_KEYS];
+    int count;
+} expr_part_t;
+
+typedef struct expr expr_t;
+
+/* What a failure says is set with value_fail(). */
+typedef struct
+{
+    /* The value of a name of the program. One in a memory sets the origin, which has no
+     * name before. */
+    value_status_t (*lookup)(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
+                             expr_origin_t *origin);
+
+    /* Whether a name is one of the machine's, and its value unless out is NULL. */
+    bool (*word)(value_pool_t *pool, const char *name, size_t len, value_t *out);
+
+    value_status_t (*read)(value_pool_t *pool, const expr_place_t *place, value_t *out);
+    value_status_t (*write)(value_pool_t *pool, const expr_place_t *place, const value_t *value);
+
+    value_status_t (*set)(value_pool_t *pool, const expr_part_t *part, const value_t *value);
+
+    /* The CRC-32 of what only crc() can read, as crc(screenshot). */
+    bool (*crc)(const char *name, size_t len, uint32_t *crc);
+
+    /* `in` found a text in another one, where it ends at end. */
+    void (*found)(const char *end);
 } expr_host_t;
 
-/* Reads a character in single quotes, such as 'h' or '\n', which is its number:
- * an ASCII character or one of Python's escapes but \u, \U and \N. Returns the
- * end, or NULL if there is no such character at s. */
-const char *expr_character(const char *s, const char *end, int64_t *value);
-
-/* The last comparison that was worked out: x, the operator and y. */
-typedef struct
+/* What an expression was when it was only a name of the program or the machine, or
+ * only a text. */
+typedef enum
 {
-    bool any;
-    int64_t x, y;
-    const char *op;
-} expr_compared_t;
+    EXPR_MORE,
+    EXPR_ONLY_NAME,
+    EXPR_ONLY_TEXT,
+} expr_only_t;
 
-/* With rest, what follows the expression may be more text, and rest is where it
- * starts. compared can be NULL. */
-expr_status_t expr_eval(const char *text, size_t len, const expr_host_t *host,
-                        int64_t *out, const char **rest, expr_compared_t *compared);
+typedef enum
+{
+    EXPR_NO_TARGET,
+    EXPR_MEMORY,
+    EXPR_PART,
+} expr_target_t;
 
-/* The text is one number in memory and nothing else. read gets it, with a value of
- * NULL. */
-expr_status_t expr_place(const char *text, size_t len, const expr_host_t *host);
+struct expr
+{
+    const expr_host_t *host;
+    value_pool_t *pool;
+    const char *s, *end; /* what is left of the line */
+
+    /* The next token: its text, and what it is worth. */
+    int tok;
+    const char *text;
+    size_t len;
+    expr_form_t form;
+    value_t value;
+    bool too_big, is_float;
+
+    bool skip;   /* only the syntax is read */
+    bool target; /* the place is wanted, not what is there */
+    value_status_t refused; /* the first float */
+    expr_origin_t origin;   /* of the value, outside of numbers in memory */
+
+    expr_target_t target_kind;
+    expr_place_t place;
+    expr_part_t part;
+
+    expr_only_t only;
+    const char *name; /* of EXPR_ONLY_NAME */
+    size_t name_len;
+
+    /* The comparison that was worked out last: x, the operator and y. NULL when what
+     * was last between and, or and not is none. */
+    const char *compared;
+    value_t x, y;
+};
+
+void expr_start(expr_t *e, const expr_host_t *host, value_pool_t *pool, const char *text, size_t len);
+
+/* The next expression. until is what can follow it: a word, or the end for "", or
+ * anything for NULL. */
+value_status_t expr_read(expr_t *e, const char *until, value_t *out);
+
+/* The numbers in memory that are next, as uint8(lives). Anything can follow. */
+value_status_t expr_place(expr_t *e, expr_place_t *out);
+
+/* All that is left: an expression with its value, or an assignment, which has none. */
+value_status_t expr_statement(expr_t *e, bool *assigned, value_t *out);
+
+/* Takes the next word, up to a space, if it is this one. */
+bool expr_keyword(expr_t *e, const char *word);
+
+/* The next word, up to a space, or a text, whose value is then not None. False at
+ * the end. */
+value_status_t expr_item(expr_t *e, const char **word, size_t *len, value_t *text);
+
+bool expr_more(expr_t *e);
+
+/* Fails unless the line ends here, and fails in any case. */
+value_status_t expr_end(expr_t *e);
+value_status_t expr_wrong(expr_t *e);
+
+/* Whether all that is left is a name of the program or the machine. */
+bool expr_name_alone(expr_t *e, const char **name, size_t *len);
+
+/* The length of a line without its comment, which begins with a # at the start of a
+ * word, outside of quotes. */
+size_t expr_length(const char *text, size_t len);
 
 #endif /* _HOST_SOKOL_CLI_EXPR_H_ */

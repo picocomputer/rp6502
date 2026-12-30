@@ -16,6 +16,7 @@
 #include "core/api/api.h"
 #include "core/aud/mix.h"
 #include "core/ria/ria.h"
+#include "core/sys/hot.h"
 
 static ria_t ria;
 
@@ -165,7 +166,8 @@ static bool ria_tx_ready(void)
     return manifold_tx_len() < RIA_TX_FIFO && manifold_cts() && !rln_replying();
 }
 
-uint8_t ria_reg_read(uint16_t addr)
+/* In the loop of the 6502 a call would cost 3 % of all its speed. */
+HOT_INLINE uint8_t ria_read(uint16_t addr)
 {
     switch (addr & 0x1F)
     {
@@ -226,7 +228,7 @@ bool ria_tick(uint16_t addr, bool read, uint8_t *data)
     if (selected)
     {
         if (read)
-            *data = ria_reg_read(addr);
+            *data = ria_read(addr);
         else
             ria_reg_write(addr, *data);
         ria_rw_publish();
@@ -300,4 +302,20 @@ void ria_run(void)
     ria.irq_enabled = 0;
     ria.irq_pending = 0;
     regs[0x10] = 0;
+}
+
+uint8_t ria_reg_read(uint16_t addr) { return ria_read(addr); }
+
+uint8_t ria_bus_read(uint16_t addr)
+{
+    ria_rw_publish();
+    const uint8_t data = ria_read(addr);
+    ria_rw_publish();
+    return data;
+}
+
+void ria_bus_write(uint16_t addr, uint8_t data)
+{
+    ria_reg_write(addr, data);
+    ria_rw_publish();
 }

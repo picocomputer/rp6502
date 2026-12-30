@@ -3040,6 +3040,13 @@ def wave(a, b): return [b, a]
         with open(os.path.join(self.dir.name, "p.lst")) as f:
             self.assertTrue(f.read().endswith("nop\n\n" + out))
 
+    def run_script(self, script):
+        """Runs p.rp6502 with a script that is to pass."""
+        self.write("p.txt", script)
+        run = subprocess.run([EMU, "--phi2", "0", "--script", "p.txt", "p.rp6502"], cwd=self.dir.name,
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
     @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
     def test_levels(self):
         """Two programs in one ROM. The first loads its levels from assets."""
@@ -3051,20 +3058,30 @@ def wave(a, b): return [b, a]
         first.asm('.include "levels.asm"')
         second.asm('.include "driver.asm"')
         first.write(os.path.join(self.dir.name, "p.rp6502"), second)
-        run = subprocess.run(
-            [EMU, "--phi2", "0", "--script", "-", "p.rp6502"], cwd=self.dir.name, capture_output=True, text=True,
-            input='wait "castle"\nwait "cave"\nwait exit 60\nexpect exit 0\npeek xram.uint8(picture) $30 $31\n'
-                  "expect xram.uint8(picture_end - 1) == $39\nexpect cave.uint8(level.start + CAVE.size - 1) == 0\nexpect uint8($7000) == $EA\n")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.run_script("""
+            wait "castle"
+            wait "cave"
+            wait status.exit != None within 60
+            expect status.exit == 0
+            expect xram.uint8(picture, 2) == [$30, $31]
+            expect xram.uint8(picture_end - 1) == $39
+            expect cave.uint8(level.start + CAVE.size - 1) == 0
+            expect uint8($7000) == $EA
+            """)
 
     @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
     def test_keyboard(self):
         with open(os.path.join(HERE, "keyboard.asm")) as f:
             self.assertEqual(self.run_command(f.read()), (0, "", ""))
-        run = subprocess.run(
-            [EMU, "--phi2", "0", "--script", "-", "p.rp6502"], cwd=self.dir.name, capture_output=True, text=True,
-            input='wait "Press A"\npress b\nrun 5\nrelease b\npress a\nwait exit 60\nexpect exit 0\n')
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.run_script("""
+            wait "Press A"
+            keyboard.b = 1
+            run 5
+            keyboard.b = 0
+            keyboard.a = 1
+            wait status.exit != None within 60
+            expect status.exit == 0
+            """)
 
     @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
     def test_hello(self):
@@ -3182,24 +3199,26 @@ def test_b(rom):
 from rp6502 import Emu
 def one(v): assert v == 1
 def test_a(emu):
-    emu.cmd("poke uint8($400) 2")
-    one(emu.uint8(0x400))
+    emu("uint8($400) = 2")
+    one(emu("uint8($400)"))
 def test_b(rom):
-    with Emu(rom) as other: one(other.uint8(start))
+    with Emu(rom) as other: one(other("uint8(start)"))
 def test_c(emu):
-    emu.uint8("nope")
+    emu("uint8(nope)")
 def test_d(emu):
     emu(\"\"\"
         run 1
-        eval nope\"\"\")
+        nope\"\"\")
 """
         for name, value in ("a", 2), ("b", 0xEA):
             first, second = self.run_test(source, name)[2].splitlines()
             self.assertEqual(first, f"p.asm:5: error: expected v == 1; it is {value} == 1")
             self.assertRegex(second, r"^PC=\$.* ROM=.*p\.rp6502$")
-        # catches: a failed command with no place, or with two
-        for name, want in ("c", "12: error: eval uint8(nope): "), ("d", "16: error: eval nope: "):
-            self.assertEqual(self.run_test(source, name)[2].splitlines()[0], f"p.asm:{want}unknown name 'nope'")
+        # catches: a failed line with no place, or with two
+        for name, line in ("c", 12), ("d", 16):
+            first, second = self.run_test(source, name)[2].splitlines()
+            self.assertEqual(first, f"p.asm:{line}: error: unknown name 'nope'")
+            self.assertRegex(second, r"^PC=\$.* ROM=.*p\.rp6502$")
         for words, want in (("--save-file", "x.sav"), "--save-file "), (("--save-file=x.sav",), "--save-file="), (
                 ("--screenshot", "x.sav"), "--screenshot "):
             out = self.run_test("import sys\ndef test_a(rom): print(*sys.argv[1:])\n", "a", *words)[1]

@@ -21,23 +21,33 @@ start:  xreg    0, 1, 0, psg
 def test_psg(emu):
     # The note starts within three frames, loud, and the twelve frames after
     # them are 440 Hz within a tenth.
-    start = emu.wav(3).peaks()
+    start = record(emu, 3).peaks()
     assert next(filter(None, start), 0) > LOUD, f"no loud note in frames 0-2: {start}"
-    note = emu.wav(12)
+    note = record(emu, 12)
     assert min(note.peaks()) > LOUD and 396 < note.hertz() < 484, \
         f"{note.hertz():.1f} Hz, {note.peaks()}"
 
-    # A plain poke of the gate byte changes XRAM only. The PSG takes its
+    # An assignment to the gate byte changes XRAM only. The PSG takes its
     # registers only as the RIA writes them, so it plays on.
     emu("""
-        poke xram.uint8(psg+6) $00
-        run 1
+        xram.uint8(psg+6) = 0
+        run
         """)
-    assert max(emu.wav(2).peaks()) > LOUD, "a plain poke of the gate released the note"
+    assert max(record(emu, 2).peaks()) > LOUD, "an assignment to the gate released the note"
 
-    # xbus writes it the way the RIA does, and the note is released.
+    # poke writes it the way the RIA does, and the note is released.
     emu("""
-        poke xbus.uint8(psg+6) $00
-        run 1
+        poke xram.uint8(psg+6) 0
+        run
         """)
-    assert not max(emu.wav(2).peaks()), "the note plays on after an xbus poke of the gate"
+    assert not max(record(emu, 2).peaks()), "the note plays on after a poke of the gate"
+
+    # catches: a recording with its sides swapped, or of the wrong length or speed
+    emu("""
+        poke xram.uint8(psg+6) $83      # the gate, with the pan at the left
+        run 2
+        """)
+    note = record(emu, 12)
+    assert not any(note.right), "a note at the left is on the right"
+    assert abs(len(note.left) - 12 * 800) < 2 and len(note.left) == len(note.right), len(note.left)
+    assert min(note.peaks()) > LOUD and 439 < note.hertz() < 441, f"{note.hertz():.1f} Hz, {note.peaks()}"

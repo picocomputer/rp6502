@@ -1,19 +1,22 @@
-rp6502_add_test(script LIBS emu_core_test ROM ${GAMEPAD_ROM} DEPENDS gamepad_rom
-    SOURCES test_script.c ${RP6502_SRC}/host/sokol/cli/script.c
-        ${RP6502_SRC}/host/sokol/cli/expr.c
-        ${RP6502_SRC}/host/sokol/cli/png.c ${RP6502_SRC}/host/sokol/cli/state.c)
+rp6502_test_rom(routines host/emu/routines.asm)
+rp6502_add_test(script LIBS emu_core_test ROM ${GAMEPAD_ROM} DEPENDS gamepad_rom routines_rom
+    SOURCES test_script.c ${RP6502_EMU_SCRIPT} DEFS TEST_ROUTINES="${ROUTINES_ROM}")
 
 rp6502_add_script_test(NAME poke COMMAND poke.txt ${GAMEPAD_ROM})
 
-rp6502_add_script_test(NAME state COMMAND state.txt ${GAMEPAD_ROM})
+rp6502_add_script_test(NAME state COMMAND state.py ${GAMEPAD_ROM})
 
-rp6502_add_script_test(NAME state_mode COMMAND state_mode.txt
+rp6502_add_script_test(NAME state_mode COMMAND state.py
     ${RP6502_TEST_CORPUS}/mode3_8bpp.rp6502)
 
 rp6502_add_script_test(NAME state_load_after_stop COMMAND
     state_load_after_stop.txt ${STDIO_ROM})
 
 rp6502_add_script_test(NAME capture COMMAND capture.txt ${STDIO_ROM})
+
+rp6502_add_script_test(NAME answers COMMAND lines.py ${ADVENTURE_ROM})
+rp6502_add_script_test(NAME file COMMAND lines.py ${STDIO_ROM})
+rp6502_add_script_test(NAME devices COMMAND lines.py ${GAMEPAD_ROM})
 
 rp6502_add_script_test(NAME headless_eof COMMAND headless_eof.py ${STDIO_ROM})
 rp6502_add_script_test(NAME headless_frames COMMAND headless_eof.py ${STDIO_ROM})
@@ -37,7 +40,7 @@ set_tests_properties(script.unassigned PROPERTIES PASS_REGULAR_EXPRESSION
 # line after it.
 rp6502_add_script_test(NAME stuck COMMAND stuck.txt ${ADVENTURE_ROM})
 set_tests_properties(script.stuck PROPERTIES PASS_REGULAR_EXPRESSION
-    "timed out waiting for \"standing at the end of a road\"\nrp6502-emu: PC=[$][0-9A-F]+ A=[$][0-9A-F]+ X=[$][0-9A-F]+ Y=[$][0-9A-F]+ SP=[$][0-9A-F]+ P=[$][0-9A-F]+ OP=[$]16 BUSY=[$]FE RESB=1")
+    "timed out waiting for \"standing at the end of a road\"\nPC=[$][0-9A-F]+ A=[$][0-9A-F]+ X=[$][0-9A-F]+ Y=[$][0-9A-F]+ SP=[$][0-9A-F]+ P=[$][0-9A-F]+ OP=[$]16 BUSY=[$]FE RESB=1")
 
 # The symbols tests use copies of adventure, each with an ELF file that
 # symbols_elf.py makes, so a script can load another copy and check that the
@@ -63,7 +66,7 @@ rp6502_add_script_test(NAME symbols_fail COMMAND symbols_fail.py ${_symbols})
 rp6502_add_script_test(NAME options COMMAND options.py
     --miss 5 --memse 1234 ${ADVENTURE_ROM})
 
-foreach(_test routines canvas_size state_after_call call_in_another_machine profile profile_of_a_swap
+foreach(_test routines registers_of_the_6502 canvas_size call_that_does_not_return state_after_call call_in_another_machine profile profile_of_a_swap
     profile_of_the_next_program memories)
     rp6502_add_script_test(NAME ${_test} COMMAND routines.asm)
 endforeach()
@@ -247,11 +250,10 @@ rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM})
 # only from a window. Its machine is a fork.
 if(TARGET cppdap AND NOT WIN32)
     rp6502_test_library(cppdap)
-    rp6502_test_rom(routines host/emu/routines.asm)
-    rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom
-        SOURCES test_dap.cpp ${RP6502_SRC}/core/dap/dap.cpp
+    rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom stdio_rom
+        SOURCES test_dap.cpp ${RP6502_SRC}/core/dap/dap.cpp ${RP6502_EMU_SCRIPT}
         INCLUDES ${RP6502_VENDOR}
-        DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm")
+        DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm" TEST_STDIO="${STDIO_ROM}")
 endif()
 
 rp6502_test_rom(overlays host/emu/overlays.asm)
@@ -273,4 +275,5 @@ add_custom_command(OUTPUT ${EXPR_CASES}
     VERBATIM)
 add_custom_target(expr_cases DEPENDS ${EXPR_CASES})
 rp6502_add_test(expr ROM ${EXPR_CASES} DEPENDS expr_cases
-    SOURCES test_expr.c ${RP6502_SRC}/host/sokol/cli/expr.c)
+    SOURCES test_expr.c ${RP6502_SRC}/host/sokol/cli/expr.c
+        ${RP6502_SRC}/host/sokol/cli/value.c)

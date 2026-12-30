@@ -48,7 +48,7 @@ def opl_drops(path):
     return int.from_bytes(blob[at:at + 4], "big")
 
 def test_opl_init(emu):
-    peaks = emu.wav(3).peaks()
+    peaks = record(emu, 3).peaks()
     emu('state save "init.sst"')
     # The clear and the note fit the queue, so the note sounds, loud from its
     # first frame.

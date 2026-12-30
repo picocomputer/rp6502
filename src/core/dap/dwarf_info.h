@@ -78,6 +78,7 @@ typedef struct
     bool has_value; /* false for what is not in the linked program, or not as its type says */
     dwarf_place_t place; /* of a variable */
     bool number; /* an equate of assembly, which can be an address in any memory */
+    bool function;
     bool xram;
     int overlay;
     uint32_t size; /* what the symbol table says, for a name without a type */
@@ -148,6 +149,10 @@ const dtype_t *dwarf_type_pointee(const dtype_t *t);
 /* DW_KIND_ARRAY. count is of all dimensions together. */
 const dtype_t *dwarf_type_element(const dtype_t *t, uint32_t *count);
 uint32_t dwarf_type_count(const dtype_t *t); /* of the first dimension; 0 when it is not known */
+
+/* The count of each dimension, 0 for one that is not known. */
+#define DWARF_DIMENSIONS 4 /* the last one has all that there are more */
+int dwarf_type_dimensions(const dtype_t *t, const uint32_t **dims);
 
 /* DW_KIND_STRUCT and DW_KIND_UNION. */
 int dwarf_type_member_count(const dtype_t *t);

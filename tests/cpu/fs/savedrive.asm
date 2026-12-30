@@ -57,8 +57,7 @@ def writes(emu):
         wait "FFFF "
         wait " open\r\n"
         wait "0002 00 write\r\n0000 00 close\r\n"
-        wait exit
-        expect exit 0
+        wait status.exit == 0
         """)
 
 ; ctest gives this test no --save-file (NO_SAVE_FILE).
@@ -79,8 +78,7 @@ def test_savedrive(rom):
     with rp6502.Emu(game) as emu:
         emu(r"""
             wait "read hi\r\n"
-            wait exit
-            expect exit 0
+            wait status.exit == 0
             """)
 
     # --save-file names the volume, away from the ROM, and Game.sav is left
@@ -95,7 +93,7 @@ def test_savedrive(rom):
     # A .sav that is no volume stops the start, and is left as it was.
     bad = here / "Bad.sav"
     bad.write_bytes(b"high score 1000\n")
-    ran = rp6502.Emu.run(str(shutil.copy(rom, here / "Bad.rp6502")))
+    ran = rp6502.run_rom(str(shutil.copy(rom, here / "Bad.rp6502")))
     assert (ran.code, ran.stderr) == (1, b"rp6502-emu: ?Save file invalid\n")
     assert bad.read_bytes() == b"high score 1000\n", "Bad.sav was written"
 

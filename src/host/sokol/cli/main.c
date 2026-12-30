@@ -98,7 +98,7 @@ static int run_dap(const cli_options *o)
 
 
 /* host_seed returns the first seed of the program's RNG: --seed's, or one
- * chosen once from the OS. A script's seed command restarts the RNG from a
+ * chosen once from the OS. A script's status.seed restarts the RNG from a
  * seed of its own. */
 static uint32_t run_seed;
 static bool run_seed_taken;
@@ -459,11 +459,8 @@ int main(int argc, char **argv)
         while (script_running())
         {
             script_task();
-            if (script_running())
-            {
-                vga_run_frame();
-                script_listen();
-            }
+            if (script_running() && vga_run_frame())
+                script_frame();
         }
         if (script_exit_code() || !(o.screenshot || o.crc))
         {

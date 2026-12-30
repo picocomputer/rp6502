@@ -25,11 +25,11 @@ def test_gamepad_bounds(emu):
         # gamepad_bounds.asm keeps what its two xreg calls return at result and
         # sets done when it is done.
 
-        wait uint8(done) == $01
+        wait uint8(done) == 1
         # Four ten-byte records must end by $FFFF, so $FFD9 is refused with -1 and
         # $FFD8 is taken with 0.
-        peek int16(result) -1 0
+        expect int16(result, 2) == [-1, 0]
         # Player 3's record is the last ten bytes.
-        pad 3 connect
+        pad[3].connected = 1
         expect xram.uint8(LAST+3*RECORD) == $80
         """)

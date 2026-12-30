@@ -1,26 +1,38 @@
-# The program waits in the RIA's spin loop for a line. A peek finds a register
-# without what a read does, a plain poke sets one without what a write does,
-# and bus: stores the way the program would.
+# The program waits in the RIA's spin loop for a line. An expression finds a register
+# without what a read does, an assignment sets one without what a write does, and
+# peek and poke do it the way the program would.
 
 wait "Would you like instructions?"
 run 2
-peek uint8($FFF1) $80 $FE
+expect uint8($FFF1, 2) == [$80, $FE]
 
-poke uint8($FFE5) $01 $00 $10
-poke bus.uint8($FFE4) $41
-poke bus.uint8($FFE4) $42
-peek xram.uint8($1000) $41 $42
-peek uint8($FFE6) $02 $10
+uint8($FFE5) = [$01, $00, $10]
+poke uint8($FFE4) $41
+poke uint8($FFE4) $42
+expect xram.uint8($1000, 2) == [$41, $42]
+expect uint16($FFE6) == $1002
 
-poke bus.uint8($FFE1) $41
+# RW0 steps as it is read.
+uint16($FFE6) = $1000
+expect uint16($FFE6) == $1000
+peek uint8($FFE4)
+expect uint16($FFE6) == $1001
+peek uint8($FFE4)
+expect uint16($FFE6) == $1002
+
+poke uint8($FFE1) $41
 expect "A"
 
-# A read of T1CL on the bus would clear the T1 flag in IFR.
-poke bus.uint8($FFDD) $7F
-poke bus.uint8($FFD4) $10 $00
+# A read of T1CL on the bus clears the T1 flag in IFR.
+poke uint8($FFDD) $7F
+poke uint8($FFD4, 2) [$10, $00]
 run 1
 expect uint8($FFDD) == $40
-dump uint8($FFD4) 1
+uint8($FFD4)
 expect uint8($FFDD) == $40
-poke uint8($FFDD) $00
+peek uint8($FFD4)
+expect uint8($FFDD) == $00
+uint8($FFDD) = $40
+expect uint8($FFDD) == $40
+uint8($FFDD) = 0
 expect uint8($FFDD) == $00

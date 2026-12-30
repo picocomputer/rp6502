@@ -1,14 +1,12 @@
 wait "Colossal Cave Adventure"
 wait "Would you like instructions?"
-type "no\r"
+input "no\r"
 
 wait "standing at the end of a road"
 wait "small brick"
 
-type "take lamp\r"
+input "take lamp\r"
 wait "I see no lamp here"
 
-type "take lampX"
-key backspace
-type "\r"
+input "take lampX" backspace "\r"
 wait "I see no lamp here"

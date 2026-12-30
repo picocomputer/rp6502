@@ -51,6 +51,7 @@ typedef enum
     PROGRAM_DEFINE,
     PROGRAM_SIZEOF,
     PROGRAM_COUNTOF,
+    PROGRAM_NAME, /* the value, and what else is known about it */
 } program_form_t;
 
 typedef struct
@@ -59,6 +60,15 @@ typedef struct
     bool address; /* it is an address in a memory that is known */
     bool xram;
     int overlay;
+
+    /* For PROGRAM_NAME. A variable that the compiler took apart has no value. */
+    bool has_value;
+    bool define;
+    bool function;
+    const dtype_t *type; /* NULL when it is not known */
+    uint32_t size;       /* 0 when it is not known */
+    dwarf_place_t place; /* of a type: the value begins at offset in it */
+    uint32_t offset;
 } program_value_t;
 
 /* Looks up a name, or the path of a source from the project folder, a / and a

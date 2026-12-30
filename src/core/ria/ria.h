@@ -51,6 +51,11 @@ typedef struct
 uint8_t ria_reg_read(uint16_t addr);
 void ria_reg_write(uint16_t addr, uint8_t data);
 
+/* A read and a write as the 6502 makes them, where RW0 and RW1 have what is at their addresses,
+ * without a cycle of the bus. For a script. */
+uint8_t ria_bus_read(uint16_t addr);
+void ria_bus_write(uint16_t addr, uint8_t data);
+
 /* An XRAM write as RW0 and RW1 make it: the byte, and the PSG or OPL told
  * when the byte is in its block. */
 void ria_xram_write(uint16_t addr, uint8_t data);

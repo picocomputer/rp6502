@@ -25,9 +25,9 @@ static struct
 } program;
 
 /* What a lookup is written as, and what a name lacks for it. */
-static const char *const program_forms[] = {"", "address", "define", "sizeof", "countof"};
+static const char *const program_forms[] = {"", "address", "define", "sizeof", "countof", ""};
 static const char *const program_lacks[] = {"", "is a #define", "is not a #define",
-                                            "has no size", "is not an array"};
+                                            "has no size", "is not an array", ""};
 
 /* The host's, so the savestate carries none of it. */
 #define PROGRAM_SST(X)          \
@@ -136,12 +136,15 @@ typedef struct
     bool define;
     bool has_value;
     uint32_t size, count;
+    const dtype_t *type;
+    uint32_t offset;
 } found_t;
 
 static found_t whole(const dwarf_name_t *n)
 {
     found_t f = {.of = n, .value = n->value, .define = n->kind == DWARF_NAME_DEFINE,
                  .has_value = n->has_value};
+    f.type = n->type;
     if (n->type)
     {
         f.count = dwarf_type_count(n->type);
@@ -186,7 +189,8 @@ static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, f
     const bool there = dwarf_place_at(&n->place, offset, dwarf_type_extent(type), &addr);
     *out = (found_t){
         .of = n, .value = define ? offset : addr, .define = define, .has_value = define || there,
-        .size = dwarf_type_size(type), .count = dwarf_type_count(type)};
+        .size = dwarf_type_size(type), .count = dwarf_type_count(type),
+        .type = define ? NULL : type, .offset = offset};
     return true;
 }
 
@@ -232,7 +236,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     int name_len = (int)(len - (size_t)(name - text));
     /* A refusal starts with what was asked, unless that is the name. */
     char asked[256] = "";
-    if (form != PROGRAM_VALUE)
+    if (*program_forms[form])
         snprintf(asked, sizeof asked, "%s(%.*s): ", program_forms[form], (int)len, text);
     else if (path)
         snprintf(asked, sizeof asked, "%.*s: ", (int)len, text);
@@ -262,7 +266,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     }
     kept = 0;
     for (int i = 0; i < n; i++)
-        if (form == PROGRAM_VALUE || found[i].define == (form == PROGRAM_DEFINE))
+        if (!*program_forms[form] || found[i].define == (form == PROGRAM_DEFINE))
             found[kept++] = found[i];
 
     int missing = 0;
@@ -273,7 +277,8 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     {
         const found_t *f = &found[i];
         bool has = form == PROGRAM_SIZEOF ? f->size > 0
-                   : form == PROGRAM_COUNTOF ? f->count > 0 : f->has_value;
+                   : form == PROGRAM_COUNTOF ? f->count > 0
+                   : f->has_value || (form == PROGRAM_NAME && f->of->place.count);
         int64_t value = form == PROGRAM_SIZEOF ? f->size : form == PROGRAM_COUNTOF ? f->count : f->value;
         if (!has)
         {
@@ -298,7 +303,9 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     {
         *out = (program_value_t){
             .value = first, .address = !measure && !from->define && !from->of->number,
-            .xram = from->of->xram, .overlay = from->of->overlay};
+            .xram = from->of->xram, .overlay = from->of->overlay,
+            .has_value = from->has_value, .define = from->define, .function = from->of->function,
+            .type = from->type, .size = from->size, .place = from->of->place, .offset = from->offset};
         return true;
     }
     else

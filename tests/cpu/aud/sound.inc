@@ -2,6 +2,7 @@
 
 .once
 .include "test.inc"
+from sound import Sound, record
 
 ; In a recording, one PSG voice at full volume peaks near 9,200, and one OPL2
 ; voice near 5,000 with its feedback, both over LOUD.

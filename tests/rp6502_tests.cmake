@@ -255,7 +255,7 @@ function(rp6502_add_script_test)
     if(NOT IS_ABSOLUTE ${file})
         set(file ${CMAKE_CURRENT_LIST_DIR}/${file})
     endif()
-    # A relative path in a script's shot command or in a program's file calls
+    # A relative path in a script or in a program's file calls
     # resolves against the working directory, so each script test gets its own
     # directory and tests run by ctest --parallel do not overwrite each other's
     # files. The same directory holds the test's save.sav, SAVE:'s volume for

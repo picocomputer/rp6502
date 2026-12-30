@@ -50,6 +50,8 @@ void dbg_stop_at_entry(void); /* a one-shot stop at the first instruction */
 /* Stop at pc without firing the stopped callback, so that a program exit can be
  * presented as a stop the client did not ask for. */
 void dbg_note_stop(uint16_t pc);
+/* The stopped 6502 was taken to pc. */
+void dbg_note_pc(uint16_t pc);
 
 void dbg_clear_breakpoints(void);
 void dbg_add_breakpoint(uint16_t addr);
@@ -60,6 +62,23 @@ bool dbg_has_breakpoint(uint16_t addr);
  * running, which is how a condition, a hit count, or a logpoint is expressed.
  * NULL, the default, stops on every breakpoint. */
 void dbg_set_break_filter(bool (*cb)(uint16_t pc));
+
+/* A stop for a script, apart from the breakpoints and from what the user of the
+ * debugger is told: cb is asked before each instruction, which runs unless an
+ * interrupt drops it or a WAI or STP holds the 6502, and true stops there. That is
+ * once; NULL takes it back. A step and a request to pause outlast such a stop.
+ * dbg_report_stop makes it one of the user's after all, and tells the stopped
+ * callback. */
+void dbg_stop_when(bool (*cb)(uint16_t pc, bool runs));
+bool dbg_stopped_when(void); /* it is stopped, by that */
+void dbg_report_stop(void);
+
+/* The machine goes on from any stop, and a step with it. With here, a breakpoint
+ * where such a stop was, which has not been asked yet, can stop it. */
+void dbg_go_on(bool here);
+
+/* cb runs once, before the machine goes on from where it is stopped. */
+void dbg_before_going(void (*cb)(void));
 
 /* Watchpoints, which the Debug Adapter Protocol calls data breakpoints. The DAP
  * layer sets dbg_watch_armed to the number of watches, so the bus hook in

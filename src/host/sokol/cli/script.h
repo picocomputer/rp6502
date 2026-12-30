@@ -12,55 +12,84 @@
 #include <stdint.h>
 #include <stdio.h>
 
-/* Scripted input: a line-oriented command language that plugs in gamepads,
- * moves pointers, types and asserts, so a program reading its input from XRAM
- * can be tested with nothing at the keyboard. Like the other hosts, it
- * assembles reports and hands them to the same core/hid entry points a real
- * device would.
- *
- * A failed assertion names the line it failed on and where the 6502 is, then
- * writes the program's stdout that no check used, and ends the run;
- * script_exit_code is what the process should return.
- *
- * `reply` turns on a line of stdout per command -- ok, ok <values>, or
- * fail <why> -- written when the command finishes rather than when it parses,
- * because a driver that read it sooner would race the machine. It stays off
- * until a script asks, so a driver can send a whole preamble without waiting
- * and then read the ok for `reply` itself as the moment the machine begins
- * answering.
- *
- * Any number can be a Python expression using the names in the ROM's ELF file. */
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 
-/* Open a script and arm it, with the names from the ELF file beside rom. "-"
- * reads stdin one line at a time, so a driver in any language can work the
- * machine: the machine waits for each line. */
-bool script_load(const char *path, const char *rom);
+/* The script language: each line is a command, an assignment or an expression,
+ * which reads and works the machine as its user and its 6502 do. The lines come from
+ * a file, from a program at the other end of stdin, or from a debugger.
+ *
+ * A file prints its values as JSON and ends at the first line that fails: that says
+ * where, and what the program printed that nothing used follows on stdout. On stdin
+ * each line is answered, once it is finished, with a line on stdout: `ok` and the
+ * value, or `fail` and the reason, both as JSON. A failure ends nothing there.
+ *
+ * script.c has the lines and the commands, expr.c and value.c the language, and
+ * memory.c, names.c, status.c, devices.c and capture.c what it reads and sets. */
 
-/* The verbs, for --help. Printed here rather than in cli.c because cli.c is
- * also linked without script.c. */
+/* What a command, an operator and the rest are, for --help. Printed here rather than
+ * in cli.c because cli.c is also linked without script.c. */
 void script_usage(FILE *out);
-
-/* Loaded is true once --script has opened one; running is true only while it
- * is still going, so a loaded script that is not running has finished. */
-bool script_loaded(void);
-bool script_running(void);
-
-/* Advance the script until it owes the machine a frame: settle whatever it is
- * waiting for, then run commands until the next one that has to wait.
- * Returning is itself the request for a frame, so the caller runs exactly one
- * and calls again, which is what makes `run 600` six hundred frames rather
- * than at least six hundred. */
-void script_task(void);
-
-/* Take the sound of the frame that just ran, into the wav if one is being
- * written. The caller runs it after every frame. */
-void script_listen(void);
-
-/* 0 when every assertion held. */
-int script_exit_code(void);
 
 /* How RAM and XRAM were filled, for status: one byte, or a random fill from
  * memseed. */
 void script_set_memory(bool memfill_set, uint8_t memfill, uint32_t memseed);
+
+/* Opens a script, or stdin for "-", with the names from the ELF file beside rom. The
+ * machine waits for each line. */
+bool script_load(const char *path, const char *rom);
+
+/* Loaded is true once script_load has opened one, and running while it goes on. */
+bool script_loaded(void);
+bool script_running(void);
+
+/* 0 unless a file had a line that failed. */
+int script_exit_code(void);
+
+/* Runs lines until one has to wait. Returning is itself the request for a frame, so
+ * the caller runs one and calls again, which is what makes `run 600` six hundred
+ * frames. script_frame comes after each frame that ran to its end. */
+void script_task(void);
+void script_frame(void);
+
+/* ---- lines from a debugger ----
+ *
+ * They run on the machine's thread, with the machine free or held, and a session of
+ * the debugger around them: a line that lets a held machine run holds it again when it
+ * is done, which the stopped callback of core/dap/dbg.h is told of. When something else
+ * stops it before, as a breakpoint does, the line fails, and so do those after it.
+ *
+ * What the program prints is known from script_open on, when whoever has the std tap of
+ * core/com/manifold.h gives it to script_output too. */
+void script_open(void);
+bool script_is_open(void);
+void script_output(int fd, const char *buf, int len);
+
+/* Takes a line, which runs after those before it. answer is called when it is
+ * finished: with ok and its value as JSON, or NULL for none, or without ok and with the
+ * reason. */
+typedef void (*script_answer_t)(void *user, bool ok, const char *text);
+void script_line(const char *line, script_answer_t answer, void *user);
+
+/* A line has begun and is not finished. */
+bool script_busy(void);
+
+/* The user of the debugger wants a pause, beside dbg_request_pause: a line that waits
+ * for a program that is not there ends too. */
+void script_pause(void);
+
+/* The user lets the program go on: a line that runs does not hold it again. False when
+ * there is none. */
+bool script_continue(void);
+
+/* Where `clipboard` is read, for a window, which keeps no clipboard of its own to
+ * read. host_clipboard_get by default. */
+void script_set_clipboard(const char *(*get)(void));
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _HOST_SOKOL_CLI_SCRIPT_H_ */

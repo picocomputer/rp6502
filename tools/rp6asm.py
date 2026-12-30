@@ -2907,7 +2907,7 @@ def failed(text, *values):
     while frame and not error.status:
         for emu in reversed([v for v in frame.f_locals.values() if isinstance(v, Emu)]):
             with contextlib.suppress(ScriptError, OSError, ValueError):  # it may have ended
-                error.status = error.status or emu.cmd("status")
+                error.status = error.status or emu._status()
         frame = frame.f_back
     return error
 
@@ -7342,12 +7342,12 @@ def test_failure(e):
     """What to print for an exception of a test: a line for a check that
     failed, and for any other where it comes from."""
     if isinstance(e, (AssertionError, AsmError, ScriptError)):
-        inside = *OURS, Emu.cmd.__code__.co_filename
+        inside = *OURS, Emu.__call__.__code__.co_filename
         frames = [(f.filename, f.lineno) for f in traceback.extract_tb(e.__traceback__)
                   if f.filename not in inside and not f.filename.startswith(LIBRARY)]
         file, line = frames[-1] if frames else ("", 0)
         text = str(e) or type(e).__name__
-        if file and not (isinstance(e, ScriptError) and text.startswith(file + ":")):  # as emu("""...""") says it
+        if file and not (isinstance(e, ScriptError) and text.startswith(file + ":")):  # as a line of a script says it
             text = f"{file}:{line}: error: {text}"
         return text if isinstance(e, ScriptError) else f"{text}\n{getattr(e, 'status', '')}".rstrip("\n")
     found = shown = traceback.TracebackException.from_exception(e)

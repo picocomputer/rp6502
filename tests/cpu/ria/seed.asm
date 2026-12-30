@@ -34,38 +34,37 @@ def lrand(seed):
     return x & 0x7FFFFFFF
 
 def drew(emu):
-    return emu.uint32("got")
+    return emu("uint32(got)")
 
 def quoted(path):
     """A path as a script string, where a backslash would be an escape. Windows
     takes forward slashes too."""
     return f'"{Path(path).as_posix()}"'
 
-def fails(rom, line, want):
-    """Runs a line that fails with want, in an emulator of its own, because a
-    failure ends it."""
-    with rp6502.Emu(rom) as emu:
-        assert emu.fails(line).reason == want
+def reason(emu, line):
+    """Why a line fails."""
+    try:
+        return f"{line} gives {emu(line)}"
+    except rp6502.ScriptError as e:
+        return e.reason
 
 def test_seed(rom):
-    """seed sets the stream that the program draws from, before its first
-    frame and before a load, and status shows it."""
+    """status.seed sets the stream that the program draws from, before its
+    first frame and before a load."""
     with rp6502.Emu(rom) as emu:
-        emu("seed 5")
-        assert emu.status()["SEED"] == 5, emu.status()
         emu("""
-            wait exit
-            expect exit EXIT_CODE
-            expect-not exit 0
+            status.seed = 5
+            expect status.seed == 5
+            wait status.exit == EXIT_CODE
             """)
         assert drew(emu) == lrand(5), f"{drew(emu):08X} is not lrand(5)"
         # A seed can be any expression, such as one that a loop builds.
         for seed, value in ((0, 0), (4294967295, 4294967295), ("(2 + 3)", 5)):
             emu(f"""
-                discard
-                seed {seed}
+                stdout = ""
+                status.seed = {seed}
                 load {quoted(rom)}
-                wait exit
+                wait not status.running
                 expect "drew\\n"
                 """)
             assert drew(emu) == lrand(value), f"seed {seed} drew {drew(emu):08X}"
@@ -76,112 +75,110 @@ def test_seed_option(rom):
     # catches: an option that the first draw's own seed replaces, or that seeds
     # memory too
     with rp6502.Emu("--seed", "5", "--memseed", "7", rom) as emu:
-        s = emu.status()
-        assert (s["SEED"], s["MEMSEED"]) == (5, 7), s
-        emu("wait exit")
+        emu("""
+            expect status.seed == 5
+            expect status.memseed == 7
+            wait not status.running
+            """)
         assert drew(emu) == lrand(5), f"{drew(emu):08X} is not lrand(5)"
-        emu(f"load {quoted(rom)}")
-        emu("wait exit")
+        emu(f"load {quoted(rom)}\nwait not status.running")
         second = (5 * 1664525 + 1013904223) & 0xFFFFFFFF
         assert drew(emu) == lrand(second), f"{drew(emu):08X} is not the second draw"
-        emu("seed 9")
-        assert emu.status()["SEED"] == 9, emu.status()
+        emu("""
+            status.seed = 9
+            expect status.seed == 9
+            """)
 
-def test_seed_range(rom):
+def test_seed_range(emu):
     """A seed is 0 to 4294967295 on every system."""
-    for seed in ("4294967296", "-1", ""):
-        fails(rom, f"seed {seed}", "seed wants a number from 0 to 4294967295")
+    for seed in ("4294967296", "-1"):
+        assert reason(emu, f"status.seed = {seed}") == f"{seed} is not from 0 to 4294967295"
+    assert reason(emu, "status.seed =") == "the line ends too early"
 
-def test_leftover(rom):
-    """Words after the last argument fail, so an expression with spaces is
-    not cut short without a word."""
-    fails(rom, "run 1 + 1", "unexpected '+'; spaces separate arguments")
-    fails(rom, "seed 2 + 3", "unexpected '+'; spaces separate arguments")
+def test_leftover(emu):
+    """Words after the last argument fail, and an expression with spaces is
+    not cut short."""
+    assert reason(emu, "run 1 1") == "unexpected '1'"
+    assert reason(emu, "status.seed = 2 3") == "unexpected '3'"
+    assert emu("status.seed = 2 + 3\nstatus.seed") == 5
 
 def test_failure_line(rom):
     """A failure ends with the cpu, the exit code and both seeds."""
-    script = "seed 5\nwait exit\nexpect exit 0\n"
-    r = subprocess.run(rp6502.Emu.command("--script", "-", "--memseed", "7", rom),
-                       input=script, capture_output=True, text=True)
+    Path("game.txt").write_text("status.seed = 5\nwait not status.running\nexpect status.exit == 0\n")
+    r = subprocess.run(rp6502.Emu.command("--script", "game.txt", "--memseed", "7", rom),
+                       capture_output=True, text=True)
     failure, line = r.stderr.splitlines()
     assert r.returncode == 1
-    assert failure == f"rp6502-emu: <stdin>:3: exit code {EXIT_CODE}, expected 0"
-    assert line.startswith("rp6502-emu: PC=")
+    assert failure == f"game.txt:3: expected status.exit == 0; it is {EXIT_CODE} == 0", failure
+    assert line.startswith("PC=")
     want = f" RESB=0 EXIT={EXIT_CODE} SEED=5 MEMSEED=7 ROM="
     assert want in line and line.endswith("/seed.rp6502"), line
-    # Emu gives the same fields with the error.
-    with rp6502.Emu("--memseed", "7", rom) as emu:
-        emu("wait exit")
-        status = emu.fails("expect exit 0").status
-        assert status["EXIT"] == EXIT_CODE
-        assert status["ROM"].endswith("/seed.rp6502")
+    # Emu gives the same line with the error.
+    with rp6502.Emu("--memseed", "7", "--seed", "5", rom) as emu:
+        try:
+            emu("wait not status.running\nexpect status.exit == 0")
+        except rp6502.ScriptError as e:
+            assert want in str(e).splitlines()[1], e
+        else:
+            raise AssertionError("the exit code is 0")
 
 def test_exit_checks(rom):
-    """expect exit checks without running frames, so it fails while the
-    program runs. A stop that the script asks for is not an exit, even after
-    another program exited."""
-    fails(rom, "expect exit 0", "the program has not exited")
+    """status.exit is None while the program runs. A stop that the script asks
+    for is not an exit, even after another program exited, and it leaves the
+    exit of a program that ended before it."""
     with rp6502.Emu(rom) as emu:
-        emu("sys stop")
-        assert emu.fails("expect exit 0").reason == "the program has not exited"
+        assert reason(emu, "expect status.exit == 0") == "expected status.exit == 0; it is None == 0"
+        emu("""
+            stop
+            expect status.exit == None
+            """)
+        assert reason(emu, "wait status.exit != None within 5") == \
+            "timed out waiting for status.exit != None; it is None != None"
     with rp6502.Emu(rom) as emu:
         emu(f"""
-            wait exit
+            wait status.exit == EXIT_CODE
+            stop
+            expect status.exit == EXIT_CODE
             load {quoted(rom)}
-            sys stop
+            stop
+            expect status.exit == None
             """)
-        assert emu.fails("expect exit 3").reason == "the program has not exited"
-    with rp6502.Emu(rom) as emu:
-        emu("""
-            wait exit
-            sys stop
-            expect exit EXIT_CODE
-            """)
-    with rp6502.Emu(rom) as emu:
-        emu("""
-            sys stop
-            status
-            """)
-        error = emu.fails("wait exit 5")
-        assert error.reason == "timed out waiting for the program to exit"
-        assert "EXIT" not in error.status, error.status
 
 def test_discard(rom):
-    """discard drops the output that no check took, one stream or all."""
+    """An empty text drops the output that no check took, of one stream."""
     with rp6502.Emu(rom) as emu:
         emu("""
-            wait exit
-            discard stdout
-            expect-not "drew"
-            expect console "drew"
+            wait not status.running
+            stdout = ""
+            expect stdout == ""
+            expect "drew" in console
             """)
-        assert emu.fails("discard stdin").reason == "discard wants stdout, stderr or console"
 
 def test_memfill(rom):
-    """status names the fill that took effect: MEMFILL for one byte, else
-    MEMSEED."""
+    """status tells the fill that took effect: memfill for one byte, else
+    memseed."""
     with rp6502.Emu("--memfill", "$55", rom) as emu:
-        s = emu.status()
-        assert s["MEMFILL"] == 0x55 and "MEMSEED" not in s, s
+        emu("""
+            expect status.memfill == $55
+            expect status.memseed == None
+            """)
 
 def test_status(rom):
-    """status names the running ROM last, so a path with spaces needs no
-    quotes, and Emu.status gives the fields as a dict."""
+    """status.running and status.rom, the program that runs."""
     spaced = Path.cwd() / "a b" / "my rom.rp6502"
     spaced.parent.mkdir(exist_ok=True)
     shutil.copy(rom, spaced)
     with rp6502.Emu(rom) as emu:
-        emu("seed 9")
-        s = emu.status()
-        assert s["SEED"] == 9 and s["RESB"] == 1 and "EXIT" not in s, s
-        assert s["ROM"].endswith("/seed.rp6502"), s
-        emu("wait exit")
-        s = emu.status()
-        assert s["EXIT"] == EXIT_CODE and s["RESB"] == 0, s
-        emu(f"load {quoted(spaced)}")
-        s = emu.status()
-        assert s["ROM"].endswith("/a b/my rom.rp6502"), s
-        assert emu("status").endswith(" ROM=" + s["ROM"])
+        emu("""
+            expect status.running
+            expect status.rom[-12:] == "/seed.rp6502"
+            wait status.exit == EXIT_CODE
+            expect not status.running
+            """)
+        emu(f"""
+            load {quoted(spaced)}
+            expect status.rom[-18:] == "/a b/my rom.rp6502"
+            """)
 
 def test_load_errors(rom):
     """A ROM that does not start gives the same message as the monitor of an
@@ -192,11 +189,11 @@ def test_load_errors(rom):
     assets = rp6502.ROM()
     assets.add_asset("help", b"help")
     assets.write("assets.rp6502")
-    ran = rp6502.Emu.run("novec.rp6502")
+    ran = rp6502.run_rom("novec.rp6502")
     assert (ran.code, ran.stderr) == (1, b"rp6502-emu: ?ROM has no reset vector\n")
-    for name, want in (("novec.rp6502", "?ROM has no reset vector"),
-                       ("assets.rp6502", "?ROM data invalid"),
-                       ("missing.rp6502", "?No file")):
-        with rp6502.Emu(rom) as emu:
-            emu("wait exit")
-            assert emu.fails(f"load {quoted(os.path.abspath(name))}").reason == want
+    with rp6502.Emu(rom) as emu:
+        emu("wait not status.running")
+        for name, want in (("novec.rp6502", "?ROM has no reset vector"),
+                           ("assets.rp6502", "?ROM data invalid"),
+                           ("missing.rp6502", "?No file")):
+            assert reason(emu, f"load {quoted(os.path.abspath(name))}") == want

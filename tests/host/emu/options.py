@@ -142,8 +142,8 @@ def test_options_run():
     args = rp6502.parse_args(p)
     assert args.miss == 5, args
     with rp6502.Emu() as e:
-        memseed = e.status()["MEMSEED"]
-    assert memseed == 1234, f"MEMSEED={memseed}"
+        memseed = e("status.memseed")
+    assert memseed == 1234, memseed
 
 
 def test_both():

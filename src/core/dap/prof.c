@@ -185,8 +185,29 @@ void prof_goto(uint16_t addr, uint8_t data, cpu_fetch_t fetch)
     prof_cycle(addr, data, fetch);
 }
 
+static void prof_text(FILE *out, const char *key, const char *text, int line)
+{
+    fprintf(out, ", \"%s\": ", key);
+    if (!text)
+    {
+        fprintf(out, "null");
+        return;
+    }
+    fputc('"', out);
+    for (; *text; text++)
+    {
+        if (*text == '"' || *text == '\\')
+            fputc('\\', out);
+        fputc(*text, out);
+    }
+    if (line)
+        fprintf(out, ":%d", line);
+    fputc('"', out);
+}
+
 void prof_write(FILE *out)
 {
+    const char *before = "[";
     for (uint32_t a = 0; prof_counts && a < 0x10000; a++)
         for (int i = 0; i <= prof_overlays; i++)
         {
@@ -197,16 +218,17 @@ void prof_write(FILE *out)
             int line = 0;
             const char *function = dwarf_line_func_in(program_lines(), (uint16_t)a, i - 1);
             dwarf_line_src_in(program_lines(), (uint16_t)a, i - 1, &file, &line);
-            fprintf(out, "%04X %" PRIu64 " ", (unsigned)a, c->runs);
+            fprintf(out, "%s{\"address\": %u, \"runs\": %" PRIu64 ", \"taken\": ", before, (unsigned)a, c->runs);
             if (c->branch)
                 fprintf(out, "%" PRIu64, c->taken);
             else
-                fprintf(out, "-");
-            fprintf(out, " %" PRIu64 " %s %s ", c->cycles, i ? program_overlays()->at[i - 1].name : "-",
-                    function ? function : "-");
-            if (file)
-                fprintf(out, "%s:%d\n", file, line);
-            else
-                fprintf(out, "-\n");
+                fprintf(out, "null");
+            fprintf(out, ", \"cycles\": %" PRIu64, c->cycles);
+            prof_text(out, "overlay", i ? program_overlays()->at[i - 1].name : NULL, 0);
+            prof_text(out, "function", function, 0);
+            prof_text(out, "line", file, line);
+            fputc('}', out);
+            before = ",\n ";
         }
+    fprintf(out, *before == '[' ? "[]\n" : "]\n");
 }

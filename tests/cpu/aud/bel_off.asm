@@ -16,11 +16,11 @@ wait:   lda     go
         halt
 
 def test_bel_off(emu):
-    emu(r'wait "\a" 10')
-    assert not max(emu.wav(16).peaks()), "a BEL rang with the bell off"
+    emu(r'wait "\a" within 10')
+    assert not max(record(emu, 16).peaks()), "a BEL rang with the bell off"
     emu(r"""
-        poke uint8(go) 1
-        wait "\a" 10
+        uint8(go) = 1
+        wait "\a" within 10
         """)
     # No silence reaches 32.
-    assert max(emu.wav(4).peaks()) > 32, "no bell once it was back on"
+    assert max(record(emu, 4).peaks()) > 32, "no bell once it was back on"

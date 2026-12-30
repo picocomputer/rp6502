@@ -15,7 +15,7 @@ import rp6502
 
 def test_headless_eof():
     for typed, want in (b"bb", b"bb\neof\n"), (b"", b"eof\n"):
-        ran = rp6502.Emu.run("--phi2", "8000", input=typed)
+        ran = rp6502.run_rom("--phi2", "8000", input=typed)
         assert ran.stdout == want, f"{typed} gave {ran.stdout}"
 
 
@@ -38,8 +38,8 @@ def test_headless_frames():
         assert code == 124, f"exit code was {code}"
         assert out == "bb\n", f"stdout was {out!r}"
         assert "still running after 30 frames" in err, f"stderr was {err!r}"
-    free = rp6502.Emu.run("--phi2", "8000")
-    ended = rp6502.Emu.run("--phi2", "8000", "--frames", "600")
+    free = rp6502.run_rom("--phi2", "8000")
+    ended = rp6502.run_rom("--phi2", "8000", "--frames", "600")
     assert free.code == ended.code != 124, (free, ended)
     assert ended.stdout == b"eof\n", f"stdout was {ended.stdout}"
 

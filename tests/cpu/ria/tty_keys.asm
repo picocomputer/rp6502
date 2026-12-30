@@ -24,52 +24,43 @@ fd:     .res 1
 def test_tty_keys(emu):
     emu(r"""
         run 10
-        key a+ctrl
+        input a+ctrl
         wait "\x01"
-        type "\2"
+        input "\2"
         wait "\x02"
-        type "\x41\102"
+        input "\x41\102"
         wait "AB"
-        type "\r\n"
+        input "\r\n"
         wait "\r\n"
-        key space
+        input space
         wait " "
-        key minus
+        input minus
         wait "-"
-        key 3+shift
+        input 3+shift
         wait "#"
-        key kp5
+        input kp5
         wait "\x1B[E"
-        lock num on
-        key kp5
+        keyboard.num = 1
+        input kp5
         wait "5"
-        key kp5+shift
+        input kp5+shift
         wait "\x1B[E"
-        key a+shift
+        input a+shift
         wait "A"
-        lock caps on
-        key a
+        keyboard.caps = 1
+        input a
         wait "A"
-        key a+shift
+        input a+shift
         wait "a"
-        key 3
+        input 3
         wait "3"
-        key a+ctrl
+        input a+ctrl
         wait "\x01"
-        lock caps off
-        key a
+        keyboard.caps = 0
+        input a
         wait "a"
-        key 2+ctrl
-        key 2+shift+ctrl
-        key space+ctrl
-        key 3+ctrl
-        key 4+ctrl
-        key 5+ctrl
-        key 6+ctrl
-        key 7+ctrl
-        key 8+ctrl
-        key slash+ctrl
+        input 2+ctrl 2+shift+ctrl space+ctrl 3+ctrl 4+ctrl 5+ctrl 6+ctrl 7+ctrl 8+ctrl slash+ctrl
         wait "\0\0\0\x1B\x1C\x1D\x1E\x1F\x7F\x1F"
-        type "console reads."
+        input "console reads."
         wait "console reads."
         """)

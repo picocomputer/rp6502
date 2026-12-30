@@ -162,7 +162,8 @@ struct dtype
     char *name;
     struct dtype *inner; /* the pointee of a pointer or the element of an array */
     uint32_t count;
-    uint32_t outer; /* the count of the first dimension, 0 when it has none */
+    uint32_t dims[DWARF_DIMENSIONS]; /* 0 for one that has no count */
+    int ndims;
     struct dmember
     {
         char *name;
@@ -383,6 +384,7 @@ typedef struct
     uint16_t tag;
     int parent;
     char *name;
+    const char *alias; /* of a struct, a union or an enum: its typedef */
     uint32_t type_ref; /* an absolute .debug_info offset, 0 if none */
     bool has_type;
     const uint8_t *fb;
@@ -744,23 +746,25 @@ static struct dtype *void_type(dwarf_info_t *di)
 
 static struct dtype *build_type(cu_ctx *cu, int idx, int depth);
 
-static uint32_t array_count(cu_ctx *cu, int arr_idx, uint32_t *outer)
+/* A multi-dimensional array is one DIE with a subrange child per dimension, so the
+ * element count is the product of them all. */
+static void array_dimensions(cu_ctx *cu, int arr_idx, struct dtype *t)
 {
-    /* A multi-dimensional array is one DIE with a subrange child per dimension,
-     * so the element count is the product of them all. */
-    uint32_t total = 0;
+    uint64_t total = 0;
     for (int i = arr_idx + 1; i < cu->ndies && cu->dies[i].parent >= arr_idx; i++)
     {
-        if (cu->dies[i].parent != arr_idx) continue;
-        if (cu->dies[i].tag != DW_TAG_subrange_type) continue;
-        uint32_t m = (cu->dies[i].has_count ? (uint32_t)cu->dies[i].count : 0);
-        if (!total)
-            *outer = m;
-        if (!m) m = 1;
-        uint64_t prod = total ? (uint64_t)total * m : m;
-        total = prod > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)prod;
+        if (cu->dies[i].parent != arr_idx || cu->dies[i].tag != DW_TAG_subrange_type)
+            continue;
+        const uint32_t m = cu->dies[i].has_count ? (uint32_t)cu->dies[i].count : 0;
+        if (t->ndims < DWARF_DIMENSIONS)
+            t->dims[t->ndims++] = m;
+        else
+            t->dims[DWARF_DIMENSIONS - 1] *= m;
+        total = (total ? total : 1) * (m ? m : 1);
+        if (total > 0xFFFFFFFFu)
+            total = 0xFFFFFFFFu;
     }
-    return total; /* zero only when the DIE has no subrange child at all */
+    t->count = (uint32_t)total; /* zero only when the DIE has no subrange child at all */
 }
 
 /* The type of a member that has only some bits. */
@@ -775,6 +779,23 @@ static struct dtype *bit_field(dwarf_info_t *di, const struct dtype *of, const d
     snprintf(buf, sizeof buf, "%s : %d", of->name, d->bits);
     t->name = intern(di, buf);
     return t;
+}
+
+static bool is_alias(const die_t *d)
+{
+    return d->tag == DW_TAG_typedef || d->tag == DW_TAG_const_type ||
+           d->tag == DW_TAG_volatile_type || d->tag == DW_TAG_restrict_type;
+}
+
+/* The name of a struct, a union or an enum. */
+static char *tag_name(dwarf_info_t *di, const char *tag, const die_t *d)
+{
+    char buf[160];
+    if (d->alias && !d->name)
+        snprintf(buf, sizeof buf, "%s", d->alias);
+    else
+        snprintf(buf, sizeof buf, "%s %s", tag, d->name ? d->name : "");
+    return intern(di, buf);
 }
 
 static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
@@ -792,15 +813,21 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
 
     /* A typedef or a qualifier maps straight through to the type underneath,
      * whose kind and members are what formatting a value needs. The name of the
-     * typedef is lost. */
-    if (d->tag == DW_TAG_typedef || d->tag == DW_TAG_const_type ||
-        d->tag == DW_TAG_volatile_type || d->tag == DW_TAG_restrict_type)
+     * typedef is lost, but for a struct, a union or an enum that has no other. */
+    if (is_alias(d))
     {
-        cu->memo[idx] = void_type(di); /* a placeholder, so a cycle terminates */
-        struct dtype *under = d->has_type ? build_type(cu, die_index_by_off(cu, d->type_ref), depth + 1)
-                                          : void_type(di);
-        cu->memo[idx] = under;
-        return under;
+        const char *name = NULL;
+        int under = idx;
+        for (int i = 0; i < 256 && under >= 0 && is_alias(&cu->dies[under]); i++)
+        {
+            if (cu->dies[under].tag == DW_TAG_typedef)
+                name = cu->dies[under].name;
+            under = cu->dies[under].has_type ? die_index_by_off(cu, cu->dies[under].type_ref) : -1;
+        }
+        if (under >= 0 && !cu->dies[under].name)
+            cu->dies[under].alias = name;
+        return cu->memo[idx] = under >= 0 && !is_alias(&cu->dies[under]) ? build_type(cu, under, depth + 1)
+                                                                         : void_type(di);
     }
 
     struct dtype *t = new_dtype(di);
@@ -830,7 +857,7 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
     {
         t->kind = DW_KIND_ARRAY;
         t->inner = d->has_type ? build_type(cu, die_index_by_off(cu, d->type_ref), depth + 1) : NULL;
-        t->count = array_count(cu, idx, &t->outer);
+        array_dimensions(cu, idx, t);
         uint64_t asz = (uint64_t)(t->inner ? t->inner->size : 0) * t->count;
         t->size = asz > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)asz;
         const char *et = t->inner && t->inner->name ? t->inner->name : "?";
@@ -848,9 +875,7 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
         bool uni = d->tag == DW_TAG_union_type;
         t->kind = uni ? DW_KIND_UNION : DW_KIND_STRUCT;
         t->size = d->has_byte_size ? d->byte_size : 0;
-        char buf[160];
-        snprintf(buf, sizeof buf, "%s %s", uni ? "union" : "struct", d->name ? d->name : "");
-        t->name = intern(di, buf);
+        t->name = tag_name(di, uni ? "union" : "struct", d);
         for (int i = idx + 1; i < cu->ndies && cu->dies[i].parent >= idx; i++)
         {
             if (cu->dies[i].parent != idx || cu->dies[i].tag != DW_TAG_member)
@@ -872,9 +897,7 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
     {
         t->kind = DW_KIND_ENUM;
         t->size = d->has_byte_size ? d->byte_size : 2;
-        char buf[160];
-        snprintf(buf, sizeof buf, "enum %s", d->name ? d->name : "");
-        t->name = intern(di, buf);
+        t->name = tag_name(di, "enum", d);
         for (int i = idx + 1; i < cu->ndies && cu->dies[i].parent >= idx; i++)
         {
             if (cu->dies[i].parent != idx || cu->dies[i].tag != DW_TAG_enumerator)
@@ -1169,6 +1192,7 @@ static void collect_names(cu_ctx *cu)
         n->xram = d->xram;
         n->value = d->tag == DW_TAG_constant ? d->const_value : d->low_pc;
         n->has_value = !d->gone;
+        n->function = d->tag == DW_TAG_subprogram;
         if (d->tag == DW_TAG_variable)
             n->type = d->has_type ? build_type(cu, die_index_by_off(cu, d->type_ref), 0) : NULL;
         else if (type)
@@ -1334,6 +1358,7 @@ static void collect_symbols(dwarf_info_t *di, const elf_image *im)
         add->has_value = true;
         add->number = home == 0xFFF1 /* SHN_ABS */;
         add->size = room;
+        add->function = kind == 2 /* STT_FUNC */;
         add->overlay = overlays_of_section(di->ov, home);
         add->xram = home < di->ov->nsections && di->ov->xram[home];
     }
@@ -1601,7 +1626,12 @@ const dtype_t *dwarf_type_element(const dtype_t *t, uint32_t *count)
     return t->inner;
 }
 
-uint32_t dwarf_type_count(const dtype_t *t) { return t && t->kind == DW_KIND_ARRAY ? t->outer : 0; }
+uint32_t dwarf_type_count(const dtype_t *t) { return t && t->kind == DW_KIND_ARRAY ? t->dims[0] : 0; }
+int dwarf_type_dimensions(const dtype_t *t, const uint32_t **dims)
+{
+    *dims = t->dims;
+    return t->ndims;
+}
 
 int dwarf_type_member_count(const dtype_t *t) { return t ? t->nmembers : 0; }
 

@@ -2,6 +2,7 @@
 ; a WAI or STP that holds the 6502.
 
 .include "rp6asm.inc"
+import json, types
 
 .segment ZEROPAGE, at=$10, bss
 turns:  .bss 1
@@ -75,28 +76,30 @@ stores: sta (vector),y
         rts
 
 def rows(emu):
-    return {row.address: row for row in emu.profile()}
+    emu('profile stop "profile.json"')
+    with open("profile.json", encoding="utf-8") as f:
+        return {row["address"]: types.SimpleNamespace(**row) for row in json.load(f)}
 
 ; catches: a second stop in the same turn, where an interrupt dropped the first inc.
 def test_one_stop_each_turn(emu):
-    emu("wait at main\nprofile start\ncall often")
-    first = emu.uint8("turns")
+    emu("run to main\nprofile start\ncall often")
+    first = emu("uint8(turns)")
     for turn in range(1, 60):
-        emu("wait at main")
-        assert emu.uint8("turns") == first + turn
-    assert emu.uint8("irqs") > 20
+        emu("run to main")
+        assert emu("uint8(turns)") == first + turn
+    assert emu("uint8(irqs)") > 20
     # Each interrupt is as long as its handler, and the program loses no run to it.
     ran = rows(emu)
-    assert ran[emu.value("main")][1:4] == (60, None, 59 * 5 + 1), ran
-    assert ran[emu.value("irq")].runs == emu.uint8("irqs"), ran
+    assert (ran[emu.sym["main"]].runs, ran[emu.sym["main"]].taken, ran[emu.sym["main"]].cycles) == (60, None, 59 * 5 + 1), ran
+    assert ran[emu.sym["irq"]].runs == emu("uint8(irqs)"), ran
 
 ; catches: a stop, or runs, at what is after a WAI before the interrupt came.
 def test_wai(emu):
-    emu("wait at main\nprofile start\npoke uint8(mode) 1")
+    emu("run to main\nprofile start\nuint8(mode) = 1")
     for turn in range(3):
-        emu("wait at goes\nexpect uint8(VIA_IFR) & $40 and cpu.x == 1")
+        emu("run to goes\nexpect uint8(VIA_IFR) & $40 and status.x == 1")
     ran = rows(emu)
-    holds, goes = ran[emu.value("holds")], ran[emu.value("goes")]
+    holds, goes = ran[emu.sym["holds"]], ran[emu.sym["goes"]]
     assert (holds.runs, goes.runs, goes.cycles) == (3, 3, 2 * 2 + 1), ran
     assert 3 * 19900 < holds.cycles < 3 * 20000, ran
 
@@ -104,27 +107,27 @@ def test_wai(emu):
 def test_call_while_held(emu):
     for mode, holds, after in (2, "holds", "goes"), (3, "halt", "never"):
         emu(f"""
-            wait at main
+            run to main
             profile start
-            poke uint8(mode) {mode}
+            uint8(mode) = {mode}
             run 2
             call twice 21
-            expect cpu.a == 42 and cpu.pc == {after}
+            expect status.a == 42 and status.pc == {after}
             run 2
             call twice 4
-            expect cpu.a == 8 and cpu.pc == {after}
+            expect status.a == 8 and status.pc == {after}
             run 2
-            expect cpu.x == 1 and cpu.pc == {after}
+            expect status.x == 1 and status.pc == {after}
         """)
         ran = rows(emu)
-        assert emu.value(after) not in ran and ran[emu.value(holds)].runs == 1, ran
+        assert emu.sym[after] not in ran and ran[emu.sym[holds]].runs == 1, ran
         if mode == 2:
-            emu("poke uint8(mode) 0\ncall once\nwait at goes\nexpect cpu.x == 1\nwait at main")
+            emu("uint8(mode) = 0\ncall once\nrun to goes\nexpect status.x == 1\nrun to main")
             # The interrupt comes while the routine runs, and no other one does.
-            emu("poke uint8(mode) 1\nrun 2\ncall long\nwait at goes\nwait at main")
+            emu("uint8(mode) = 1\nrun 2\ncall long\nrun to goes\nrun to main")
 
 ; catches: a store that is taken for the read of the vector, and is not counted.
 def test_store_to_the_vector(emu):
-    emu("wait at main\nprofile start\ncall point")
-    stores = rows(emu)[emu.value("stores")]
+    emu("run to main\nprofile start\ncall point")
+    stores = rows(emu)[emu.sym["stores"]]
     assert (stores.runs, stores.cycles) == (1, 6), stores

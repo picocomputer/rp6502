@@ -141,6 +141,38 @@ def adventure():
     unit.add("variable", name="bits", type=bits, location=at(0x18D0))
     # The same with its union in another place.
     unit.add("variable", name="far", type=bits, location=split((4, 0x18E0), (2, 0x18F0)))
+    # The types of C, which say more than a size.
+    int16 = unit.add("base_type", name="int", encoding=5, byte_size=2)
+    uint8 = unit.add("base_type", name="unsigned char", encoding=8, byte_size=1)
+    either = unit.add("union_type", byte_size=2)
+    either.add("member", name="w", type=int16, data_member_location=0)
+    either.add("member", name="c", type=unit.array(uint8, 2), data_member_location=0)
+    grid = unit.add("array_type", type=uint8)
+    grid.add("subrange_type", count=2)
+    grid.add("subrange_type", count=3)
+    kind = unit.add("enumeration_type", name="kind", byte_size=1)
+    kind.add("enumerator", name="NONE", const_value=-1)
+    kind.add("enumerator", name="ROCK", const_value=1)
+    shot = unit.add("structure_type", byte_size=19)
+    shot_t = unit.add("typedef", name="shot_t", type=shot)
+    shot.add("member", name="x", type=int16, data_member_location=0)
+    shot.add("member", name="at", type=grid, data_member_location=2)
+    shot.add("member", name="up", type=unit.add("base_type", name="_Bool", encoding=2, byte_size=1),
+             data_member_location=8)  # fmt: skip
+    shot.add("member", name="kind", type=kind, data_member_location=9)
+    shot.add("member", name="next", type=unit.add("pointer_type", type=shot_t, byte_size=2), data_member_location=10)
+    shot.add("member", name="speed", type=unit.add("base_type", name="float", encoding=4, byte_size=4),
+             data_member_location=12)  # fmt: skip
+    shot.add("member", name="low", type=uint8, bit_size=4, data_bit_offset=128)
+    shot.add("member", name="high", type=int16, bit_size=4, data_bit_offset=132)
+    shot.add("member", type=either, data_member_location=17)
+    unit.add("variable", name="shot", type=shot_t, location=at(0x1900))
+    unit.add("variable", name="open", type=unit.array(int16, None), location=at(0x1900))
+    unit.add("variable", name="sealed", type=unit.add("structure_type", byte_size=5), location=at(0x1950))
+    point = unit.add("structure_type", name="point_t", byte_size=4)
+    point.add("member", name="x", type=int16, data_member_location=0)
+    point.add("member", name="y", type=int16, data_member_location=2)
+    unit.add("variable", name="apart", type=point, location=split((2, 0x1940), (2, None)))
     # Two overlays that take turns, where castle has other bytes than cave. The
     # test pokes one or the other there.
     for name, first in ("castle", 0x10), ("cave", 0x80):
@@ -149,6 +181,9 @@ def adventure():
         p.units[name] = unit = p.dwarf.unit("levels.asm", ROOT, "rp6asm.py")
         door = {"castle": "door", "cave": "bats"}[name]
         unit.add("variable", name=door, type=unit.number(1), location=at(0x4008))
+        if name == "castle":
+            unit.add("variable", name="gate", type=unit.add("base_type", name="char", encoding=8, byte_size=1),
+                     location=at(0x4008))  # fmt: skip
     return p
 
 

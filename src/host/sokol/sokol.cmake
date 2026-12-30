@@ -6,13 +6,16 @@ set(RP6502_SOKOL ${CMAKE_CURRENT_LIST_DIR})
 rp6502_submodule(vendor/sokol SENTINEL sokol_app.h
     WANTS "the emulator's window and input")
 
+# The script language, which a test links too.
+set(RP6502_EMU_SCRIPT)
+foreach(_part capture devices expr hold memory names png script state status value wav)
+    list(APPEND RP6502_EMU_SCRIPT ${CMAKE_CURRENT_LIST_DIR}/cli/${_part}.c)
+endforeach()
+
 set(RP6502_EMU_APP
     ${CMAKE_CURRENT_LIST_DIR}/cli/cli.c
-    ${CMAKE_CURRENT_LIST_DIR}/cli/expr.c
     ${CMAKE_CURRENT_LIST_DIR}/app/input.c
-    ${CMAKE_CURRENT_LIST_DIR}/cli/png.c
-    ${CMAKE_CURRENT_LIST_DIR}/cli/script.c
-    ${CMAKE_CURRENT_LIST_DIR}/cli/state.c
+    ${RP6502_EMU_SCRIPT}
     ${RP6502_SRC}/core/sys/crc32.c
     ${RP6502_SRC}/core/sys/version.c)
 

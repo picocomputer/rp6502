@@ -3,52 +3,71 @@
 # the two streams would fail here.
 
 run 10
-expect-not stdout "err"
-wait stderr "err"
-type "bb\r"
-wait stdout "bb\n"
-expect-not stderr "bb"
+expect "err" not in stdout
+wait "err" in stderr
+input "bb\r"
+wait "bb\n" in stdout
+expect "bb" not in stderr
 
 # console is what reaches the screen: the console puts a CR before each
 # newline from stdout and stderr, the line editor echoes what is typed, and a
 # byte stored to TX goes out as it is.
 
-expect console "err\r\n"
+expect "err\r\n" in console
 
-type "zz"
+input "zz"
 run 2
-expect-not stdout "z"
-expect console "z"
-type "\r"
-wait stdout "zz\n"
-expect console "zz\r\n"
+expect "z" not in stdout
+expect "z" in console
+input "\r"
+wait "zz\n" in stdout
+expect "zz\r\n" in console
 
-poke bus.uint8(RIA_TX) $71
-poke bus.uint8(RIA_TX) $0A
+poke uint8(RIA_TX) $71
+poke uint8(RIA_TX) $0A
 run 1
-expect stdout "q\n"
-expect console "q\n"
+expect "q\n" in stdout
+expect "q\n" in console
 
 # The line editor breaks its own rows: CR LF right after the 80th column,
 # with autowrap never turned on. The program copies the line to stdout whole.
 
-type "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+input "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 run 2
-expect-not console "\x1b[?7h"
-expect console "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\naaaaaaaaaaaaaaaaaaaa"
-type "\r"
-wait stdout "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+expect "\x1b[?7h" not in console
+expect "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\naaaaaaaaaaaaaaaaaaaa" in console
+input "\r"
+wait "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" in stdout
 
 # Typing converts the script's UTF-8 to the code page, and the capture
 # converts the program's output back, so a check matches the text as the
 # script writes it.
 
-type "café ─\r"
+input "café ─\r"
 wait "café ─\n"
 
 # A zero byte written, and what comes after it can still be matched.
 
-poke bus.uint8(RIA_TX) $41
-poke bus.uint8(RIA_TX) $00
-poke bus.uint8(RIA_TX) $42
+poke uint8(RIA_TX) $41
+poke uint8(RIA_TX) $00
+poke uint8(RIA_TX) $42
 wait "A\0B"
+
+# What was found is used up to its end, in that stream only, and so is a stream alone.
+# Anything else uses nothing.
+
+input "one two three\r"
+wait "two" in stdout
+expect "one" not in stdout and " three\n" in stdout[-9:]
+expect stdout == ""
+expect "one two" in console
+input "four\r"
+wait stdout == "four\n"
+expect "nothing" not in stdout and stdout[:4] == "four" and stdout
+stdout
+expect not stdout
+input "five\r" within 60
+wait "five" in stdout or "never" in stdout
+stdout = ""
+console = ""
+expect stdout == "" and not console

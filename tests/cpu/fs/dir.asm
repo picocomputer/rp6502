@@ -62,8 +62,7 @@ def test_dir(rom):
 
     with rp6502.Emu(rom) as emu:
         emu("""
-            wait exit 20
-            expect exit 0
+            wait status.exit == 0 within 20
             expect uint8(opendir) == 0
             expect uint8(readdir) == 0
             expect uint8(closedir) == 0
@@ -75,4 +74,4 @@ def test_dir(rom):
         # os.scandir gives for the same folder.
         for found in os.scandir():
             shown = "10 0000" if found.is_dir() else f"20 {found.stat().st_size:04X}"
-            emu.cmd(f'expect "{found.name} {shown}\\r\\n"')
+            emu(f'expect "{found.name} {shown}\\r\\n"')

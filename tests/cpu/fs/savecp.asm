@@ -54,13 +54,12 @@ def test_savecp(emu):
 
         wait "ready\r\n"
         state save "cp.sst"
-        poke uint8(go) 1
+        uint8(go) = 1
         wait "in 437\r\n"
         state load "cp.sst"
-        poke uint8(go) 2
-        wait exit
-        expect exit 0
+        uint8(go) = 2
+        wait status.exit == 0
         expect uint16(count) == 2
         expect uint8(errno) == 0
+        expect uint8(text, 2) == ['h', 'i']
         """)
-    assert emu.bytes("text", 2) == b"hi"

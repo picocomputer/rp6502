@@ -20,6 +20,10 @@
  * itself. Set before the machine's thread starts and after it stops. */
 void machine_set_window(bool on);
 
+/* What sees each message first, and takes it for itself when it returns true: for a
+ * script that has the devices too. NULL, the default, is nothing. */
+void machine_set_tap(bool (*tap)(const evq_msg_t *m));
+
 /* One message from the window, any but a display tick (run.c). */
 void machine_take(const evq_msg_t *m);
 
