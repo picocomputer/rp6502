@@ -13,6 +13,7 @@
 #include "emu_boot.h"
 #include "host/host.h"
 #include "core/com/manifold.h"
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -261,13 +262,22 @@ UTEST(debugger, a_free_machine_goes_on)
     ask((const char *const[]){"run 3", "status.running", "expect 0", "wait 1", NULL}, 10, &frames);
     ASSERT_STREQ(answers, "-\ntrue\n!expected 0, got 0\n-\n");
     ASSERT_EQ(frames, 3ul);
-    ASSERT_STREQ(ASK("run to second", "call twice 4", "status.a = 5", "wait 0 within 2"), "-\n-\n-\n!wait 0 timed out after 2 frames, got 0\n");
+    ASSERT_STREQ(ASK("status.a = 5", "wait 0 within 2"), "-\n!wait 0 timed out after 2 frames, got 0\n");
     ASSERT_FALSE(dbg_is_stopped());
     ASSERT_EQ(reported, 0);
     const unsigned long before = vga_frame_count();
     turn();
     turn();
     ASSERT_EQ(vga_frame_count() - before, 2ul);
+    /* But for these two, which hold it where they end. */
+    ASSERT_STREQ(ASK("run to second", "status.pc == second"), "-\ntrue\n");
+    ASSERT_TRUE(dbg_is_stopped());
+    ASSERT_EQ(reported, 1);
+    dbg_continue();
+    turn();
+    ASSERT_STREQ(ASK("call twice 4", "status.a"), "-\n8\n");
+    ASSERT_TRUE(dbg_is_stopped());
+    ASSERT_EQ(reported, 2);
 }
 
 UTEST(debugger, a_held_machine_is_held_again)
@@ -339,7 +349,9 @@ UTEST(debugger, a_stop_ends_a_wav)
         const size_t size = fread(header, 1, sizeof header, f);
         fclose(f);
         ASSERT_EQ(size, cut ? 44u : 45u);
-        ASSERT_EQ(header[4] | header[5] << 8, cut ? 36 : 36 + 3 * 800 * 4);
+        /* A frame has 800 samples, and one more or fewer where the rates fall that way. */
+        const int bytes = header[4] | header[5] << 8;
+        ASSERT_TRUE(cut ? bytes == 36 : abs(bytes - (36 + 3 * 800 * 4)) <= 3 * 4);
     }
 }
 

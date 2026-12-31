@@ -484,15 +484,30 @@ UTEST(console, a_free_program_goes_on)
     c.at_main();
     c.go();
     ASSERT_TEXT("ok", c.line("run 3"));
-    ASSERT_TEXT("ok", c.line("run to second"));
-    ASSERT_TEXT("ok", c.line("call twice 1"));
     ASSERT_TEXT("ok", c.line("status.a = 1"));
     ASSERT_TEXT("ok", c.line("status.pc = second"));
     ASSERT_TEXT("!wait 0 timed out after 2 frames, got 0", c.line("wait 0 within 2"));
-    ASSERT_TEXT("!call forever timed out after 600 frames at $", c.line("call forever").substr(0, 45));
     ASSERT_TEXT("", c.happened());
     c.pause();
     ASSERT_TEXT("pause", c.stop().reason);
+}
+
+/* catches: a result that is gone before anyone can look at it. */
+UTEST(console, run_to_and_call_hold_a_free_program)
+{
+    Client c;
+    c.at_main();
+    c.go();
+    ASSERT_TEXT("!symbol 'nope' is not defined", c.line("run to nope"));
+    ASSERT_TEXT("", c.happened());
+    ASSERT_TEXT("ok\ntrue", c.line("run to second\nstatus.pc == second"));
+    ASSERT_TEXT("pause ", c.happened());
+    c.go();
+    ASSERT_TEXT("ok\n42", c.line("call twice 21\nstatus.a"));
+    ASSERT_TEXT("pause ", c.happened());
+    c.go();
+    ASSERT_TEXT("!call forever timed out after 600 frames at $", c.line("call forever").substr(0, 45));
+    ASSERT_TEXT("pause ", c.happened());
 }
 
 /* catches: an adapter that does nothing else while a line waits. */
@@ -565,7 +580,7 @@ UTEST(console, breakpoints_of_the_user_stay)
     c.go();
     ASSERT_TEXT("breakpoint", c.stop().reason);
 
-    /* One where a line of a free program ends has not. */
+    /* The same where a line of a free program ends, which holds it once. */
     c.at("start:");
     c.go();
     c.happened();
@@ -577,8 +592,8 @@ UTEST(console, breakpoints_of_the_user_stay)
     goes.value = "1";
     c.send(goes);
     ASSERT_TEXT("ok", Client::answer(std::move(line)));
-    ASSERT_TEXT("breakpoint", c.stop().reason);
-    ASSERT_TEXT("breakpoint ", c.happened());
+    ASSERT_TEXT("pause", c.stop().reason);
+    ASSERT_TEXT("pause ", c.happened());
 
     /* The step over a routine goes on after a line. */
     c.at("start:");

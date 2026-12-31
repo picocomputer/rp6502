@@ -58,7 +58,7 @@ void script_frame(void);
  *
  * They run on the machine's thread, with the machine free or held, and a session of
  * the debugger around them: a line that lets a held machine run holds it again when it
- * is done, which the stopped callback of core/dap/dbg.h is told of. When something else
+ * is done, and `run to` and `call` hold a free one too, which the stopped callback of core/dap/dbg.h is told of. When something else
  * stops it before, as a breakpoint does, the line fails, and so do those after it.
  *
  * What the program prints is known from script_open on, when whoever has the std tap of

@@ -101,7 +101,7 @@ static struct
 
     script_wait_t wait; /* NULL for a line that needs no frame */
     uint64_t budget, elapsed; /* in frames */
-    bool held; /* a debugger held the machine when the line began */
+    bool held; /* for a debugger: hold the machine when the line is done, as before it */
     bool went; /* the line let the machine run */
     bool holding; /* it is done, and the machine has to be held again */
     bool paused; /* the user wants a pause */
@@ -390,7 +390,7 @@ static value_status_t script_run(void)
     if (status != VALUE_OK)
         return status;
     script.wait = script_wait_at;
-    script.went = true;
+    script.went = script.held = true;
     hold_at(script.addr, overlay);
     return VALUE_OK;
 }
@@ -441,7 +441,7 @@ static value_status_t script_call(void)
         return value_fail(pool, VALUE_REFUSED, "the program is not running");
     script.budget = SCRIPT_WAIT_FRAMES;
     script.wait = script_wait_call;
-    script.went = true;
+    script.went = script.held = true;
     hold_call(script.addr, registers);
     return VALUE_OK;
 }
