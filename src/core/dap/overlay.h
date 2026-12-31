@@ -177,6 +177,7 @@ typedef struct
 
     uint32_t size, same; /* its bytes, and how many of them are in memory */
     overlay_count_t count;
+    uint64_t compared_ns; /* how long its bytes took to compare, in the looks that were timed */
     bool maybe, settled; /* while a look chooses among those that meet */
     uint32_t unit, cie;  /* where it begins in .debug_info and .debug_frame */
     overlay_part_t *parts;
@@ -219,6 +220,7 @@ typedef struct
     char **region_of;    /* the region of each section, NULL for none */
     int nsections;
     overlays_seen_t *seen; /* NULL without overlays */
+    uint64_t (*clock)(void); /* of a look that is timed, in nanoseconds; NULL in any other */
 } overlays_t;
 
 void overlays_load(overlays_t *ov, const elf_image *im);
@@ -240,6 +242,10 @@ bool overlays_within(const overlays_t *ov, int overlay, int outer);
  * every write was reported and none changed a byte of an overlay or a byte
  * that tells of one. */
 void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram);
+
+/* The same, and each overlay whose bytes are compared has the time that took
+ * added to its compared_ns, by a clock that gives nanoseconds. */
+void overlays_look_timed(overlays_t *ov, const uint8_t *ram, const uint8_t *xram, uint64_t (*clock)(void));
 
 /* The same from the writes that were reported alone, and without XRAM. It
  * costs nothing when none of them changed such a byte. */

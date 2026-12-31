@@ -304,7 +304,7 @@ static bool passes(const overlay_t *o, uint8_t byte)
 
 /* Counts the bytes of an overlay that are in memory. One that its bytes tell
  * of needs OVERLAY_LIKE of 100, and the count stops when it cannot have them. */
-static void count(overlay_t *o, const uint8_t *memory)
+static void count_bytes(overlay_t *o, const uint8_t *memory)
 {
     const uint32_t spare = o->tested ? o->size : (uint32_t)(o->size * (100ull - OVERLAY_LIKE) / 100);
     uint32_t other = 0;
@@ -320,6 +320,14 @@ static void count(overlay_t *o, const uint8_t *memory)
                 return;
     }
     o->count = OVERLAY_COUNT_EXACT;
+}
+
+static void count(const overlays_t *ov, overlay_t *o, const uint8_t *memory)
+{
+    const uint64_t t0 = ov->clock ? ov->clock() : 0;
+    count_bytes(o, memory);
+    if (ov->clock)
+        o->compared_ns += ov->clock() - t0;
 }
 
 /* Whether an overlay is there by what tells of it alone: its parent, then its
@@ -346,7 +354,7 @@ static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_
             return false;
     }
     if (o->count == OVERLAY_COUNT_STALE)
-        count(o, o->xram ? xram : ram);
+        count(ov, o, o->xram ? xram : ram);
     const bool is = o->count == OVERLAY_COUNT_EXACT && like(o) >= OVERLAY_LIKE;
     if (o->with && is)
         o->came = OVERLAY_CAME_THERE;
@@ -405,7 +413,7 @@ static void choose(overlays_t *ov, int depth, const uint8_t *ram, const uint8_t 
         if (!met)
             o->count = OVERLAY_COUNT_STALE;
         else if (o->count != OVERLAY_COUNT_EXACT)
-            count(o, o->xram ? xram : ram);
+            count(ov, o, o->xram ? xram : ram);
     }
     for (;;)
     {
@@ -444,12 +452,19 @@ static bool unseen(const overlays_t *ov, const uint8_t *ram)
     const overlays_seen_t *seen = ov->seen;
     for (int i = 0; i < ov->count; i++)
     {
-        const overlay_t *o = &ov->at[i];
+        overlay_t *o = &ov->at[i];
         if (o->tested && seen->ram[o->test_addr] != ram[o->test_addr])
             return true;
-        for (int k = 0; k < o->nparts && !o->xram && o->count != OVERLAY_COUNT_STALE; k++)
-            if (memcmp(seen->ram + o->parts[k].addr, ram + o->parts[k].addr, o->parts[k].size))
-                return true;
+        if (o->xram || o->count == OVERLAY_COUNT_STALE)
+            continue;
+        const uint64_t t0 = ov->clock ? ov->clock() : 0;
+        bool other = false;
+        for (int k = 0; k < o->nparts && !other; k++)
+            other = memcmp(seen->ram + o->parts[k].addr, ram + o->parts[k].addr, o->parts[k].size) != 0;
+        if (ov->clock)
+            o->compared_ns += ov->clock() - t0;
+        if (other)
+            return true;
     }
     return false;
 }
@@ -477,6 +492,13 @@ void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram)
 {
     if (ov->seen)
         look(ov, ram, xram, true);
+}
+
+void overlays_look_timed(overlays_t *ov, const uint8_t *ram, const uint8_t *xram, uint64_t (*clock)(void))
+{
+    ov->clock = clock;
+    overlays_look(ov, ram, xram);
+    ov->clock = NULL;
 }
 
 void overlays_look_reported(overlays_t *ov, const uint8_t *ram, const uint8_t *xram)

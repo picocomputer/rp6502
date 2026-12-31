@@ -16,7 +16,9 @@
 
 #include "core/dap/dap_view.h"
 #include "host/sokol/dbg/code.h"
+#include "host/sokol/dbg/look.h"
 #include "host/sokol/dbg/ops.h"
+#include "host/sokol/dbg/sched.h"
 
 extern "C"
 {
@@ -67,7 +69,6 @@ static unsigned g_ran_in;         /* the program_generation() that those ran in 
 static bool g_ran_more;           /* since the rows were made */
 static uint16_t g_pc;             /* of the instruction that runs */
 static unsigned g_made_for = (unsigned)-1;
-static int g_wait;
 static bool g_follow = true;
 static int g_show = -1;     /* an address to scroll to */
 static bool g_focused;
@@ -284,7 +285,7 @@ bool select_get(bool *xram, uint16_t *addr, uint32_t *size)
 
 unsigned select_serial(void) { return g_sel.serial; }
 int select_from(void) { return g_sel.from; }
-unsigned select_color(void) { return ImGui::GetColorU32(ImGuiCol_Header, 0.5f); }
+unsigned select_color(void) { return look(LOOK_SELECTED); }
 
 void code_show(uint16_t addr) { select_set(SELECT_ANY, false, addr, 1); }
 
@@ -307,8 +308,10 @@ struct Place
 {
     uint16_t addr;
     int overlay;
+    int nth; /* among the places of its line, as the line table has them */
 };
 static std::map<std::string, std::map<int, std::vector<Place>>> g_line_addr;
+static unsigned g_line_addr_of = (unsigned)-1; /* the program_generation() that its places are of */
 
 /* The lines of a source file, by the name that the ELF file has for it. The
  * file is where program_source finds it. Empty when it is not found. */
@@ -415,7 +418,6 @@ static unsigned g_about_names; /* the names_now() that it was read in */
 
 static void read_program(void)
 {
-    g_line_addr.clear();
     const dwarf_line_t *lines = program_lines();
     const overlays_t *ov = program_overlays();
     for (uint32_t a = 0; a < 0x10000; a++)
@@ -429,21 +431,41 @@ static void read_program(void)
         g_about[a].vacant = overlays_vacant(ov, (uint16_t)a);
     }
     /* The lines of every overlay, loaded or not, so that a breakpoint can be
-     * where the code is yet to come: the lowest address of a line in each,
-     * and first the one that is loaded now. */
-    const char *file;
-    int line, overlay;
-    uint16_t addr;
-    for (size_t i = 0; dwarf_line_row(lines, i, &file, &line, &addr, &overlay); i++)
+     * where the code is yet to come: the lowest address of a line in each.
+     * They are the same while the program is. */
+    if (g_line_addr_of != program_generation())
     {
-        if (!file)
-            continue;
-        std::vector<Place> &places = g_line_addr[file][line];
-        bool has = false;
-        for (const Place &place : places)
-            has = has || place.overlay == overlay;
-        if (!has)
-            places.insert(overlays_visible(ov, overlay) ? places.begin() : places.end(), {addr, overlay});
+        g_line_addr_of = program_generation();
+        g_line_addr.clear();
+        const char *file;
+        int line, overlay;
+        uint16_t addr;
+        for (size_t i = 0; dwarf_line_row(lines, i, &file, &line, &addr, &overlay); i++)
+        {
+            if (!file)
+                continue;
+            std::vector<Place> &places = g_line_addr[file][line];
+            bool has = false;
+            for (const Place &place : places)
+                has = has || place.overlay == overlay;
+            if (!has)
+                places.push_back({addr, overlay, (int)places.size()});
+        }
+    }
+    /* First the places that are loaded now, the last of them in the line
+     * table first, and then the others as the table has them. A file that
+     * has no lines is here for its names alone, of what was loaded before. */
+    for (auto file = g_line_addr.begin(); file != g_line_addr.end();)
+    {
+        for (auto &line : file->second)
+            if (line.second.size() > 1)
+                std::sort(line.second.begin(), line.second.end(), [ov](const Place &a, const Place &b) {
+                    const bool a_loaded = overlays_visible(ov, a.overlay), b_loaded = overlays_visible(ov, b.overlay);
+                    if (a_loaded != b_loaded)
+                        return a_loaded;
+                    return a_loaded ? a.nth > b.nth : a.nth < b.nth;
+                });
+        file = file->second.empty() ? g_line_addr.erase(file) : std::next(file);
     }
     int names_count;
     const dwarf_name_t *names = dwarf_info_names(program_info(), &names_count);
@@ -761,24 +783,11 @@ void code_where(uint16_t addr, char *out, size_t size)
 }
 
 /* The rows follow the program: another one, another overlay, or an
- * instruction that ran where none was known. A look compares every overlay
- * with memory, so it is a few times a second, and at once when the program
- * stops: the code that it stops in may have come since the last one. */
+ * instruction that ran where none was known. The job of the Disassembler,
+ * of Source and of Execution History. */
 static void refresh(void)
 {
-    static bool was_stopped;
-    static uint16_t was_at;
-    const bool stopped = dbg_is_stopped();
-    if (stopped && (!was_stopped || was_at != dbg_stop_pc()))
-        g_wait = 0;
-    was_stopped = stopped;
-    was_at = dbg_stop_pc();
-    if (g_wait-- > 0)
-        return;
-    g_wait = 20;
     const overlays_t *ov = program_overlays();
-    if (ov->count)
-        program_look();
     /* What is chosen has other lines in another program or another overlay. */
     static std::vector<bool> loaded_were;
     static std::vector<uint32_t> arrived_were;
@@ -819,18 +828,17 @@ static void refresh(void)
 static void draw_mark(ImDrawList *dl, ImVec2 p, float h, int mark)
 {
     const ImVec2 at(p.x + h * 0.45f, p.y + h * 0.5f);
-    const ImVec4 red(0.9f, 0.2f, 0.2f, 1.0f);
     if (mark == DBG_MARK_ON)
-        dl->AddCircleFilled(at, h * 0.36f, ImGui::GetColorU32(red));
+        dl->AddCircleFilled(at, h * 0.36f, look(LOOK_BREAKPOINT));
     else if (mark == DBG_MARK_OFF)
-        dl->AddCircleFilled(at, h * 0.36f, ImGui::GetColorU32(ImVec4(0.9f, 0.2f, 0.2f, 0.35f)));
+        dl->AddCircleFilled(at, h * 0.36f, look(LOOK_BREAKPOINT_OFF));
     else if (mark == DBG_MARK_EDITOR)
     {
-        dl->AddCircleFilled(at, h * 0.36f, ImGui::GetColorU32(ImVec4(0.3f, 0.6f, 1.0f, 1.0f)));
+        dl->AddCircleFilled(at, h * 0.36f, look(LOOK_EDITOR_BREAKPOINT));
         ImGui::SetItemTooltip("An instruction breakpoint of the editor, which removes it");
     }
     else if (ImGui::IsItemHovered())
-        dl->AddCircle(at, h * 0.36f, ImGui::GetColorU32(red));
+        dl->AddCircle(at, h * 0.36f, look(LOOK_BREAKPOINT));
 }
 
 /* The breakpoint that stopped the program, in words after where it stopped:
@@ -883,7 +891,8 @@ void code_draw(const char *title, bool *open)
     }
     g_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
-    refresh();
+    static const int job = sched_job(title, refresh);
+    sched_on_screen(job);
 
     const bool running = sys_running();
     const bool stopped = running && dbg_is_stopped();
@@ -931,7 +940,7 @@ void code_draw(const char *title, bool *open)
         }
     }
     if (why[0])
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
+        ImGui::TextColored(look_vec4(LOOK_ERROR_TEXT), "%s", why);
 
     /* What was chosen in another window comes into view, and the program is no
      * longer followed away from it. */
@@ -970,9 +979,9 @@ void code_draw(const char *title, bool *open)
             dbg_bp_click(row.addr);
     }
 
-    const ImU32 col_dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    const ImU32 col_source = ImGui::GetColorU32(ImVec4(0.45f, 0.75f, 0.45f, 1.0f));
-    const ImU32 col_pc = ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 1.0f));
+    const ImU32 col_dim = look(LOOK_DIM_TEXT);
+    const ImU32 col_source = look(LOOK_SOURCE_TEXT);
+    const ImU32 col_pc = look(LOOK_STOP_ARROW);
     if (ImGui::BeginTable("##code", 5,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable |
                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
@@ -1004,7 +1013,7 @@ void code_draw(const char *title, bool *open)
                 ImGui::PushID(i);
                 const bool at_pc = running && row.kind == ROW_CODE && row.addr == pc;
                 if (at_pc)
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, look(LOOK_STOP_ROW));
                 else if (row.kind != ROW_SOURCE && row.kind != ROW_LABEL && select_has(false, row.addr, row.size))
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
 
@@ -1074,8 +1083,11 @@ void code_history_draw(const char *title, bool *open)
         return;
     const float em = ImGui::GetFontSize();
     ImGui::SetNextWindowSize(ImVec2(em * 34, em * 24), ImGuiCond_FirstUseEver);
-    refresh();
-    if (ImGui::Begin(title, open) &&
+    static const int job = sched_job(title, refresh);
+    const bool shown = ImGui::Begin(title, open);
+    if (shown)
+        sched_on_screen(job);
+    if (shown &&
         ImGui::BeginTable("##history", 4,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable |
                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
@@ -1218,7 +1230,7 @@ void code_breakpoints_draw(const char *title, bool *open)
         }
     }
     if (why[0])
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
+        ImGui::TextColored(look_vec4(LOOK_ERROR_TEXT), "%s", why);
 
     /* Every breakpoint there is: the table of dbg.c, and whose each is. One
      * of the editor has no switch, which the editor could not show, and goes
@@ -1259,7 +1271,7 @@ void code_breakpoints_draw(const char *title, bool *open)
             ImGui::TableNextRow();
             ImGui::PushID(bp->id);
             if (stopped)
-                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, look(LOOK_STOP_ROW));
             ImGui::TableNextColumn();
             bool on = bp->enabled && bp->placed;
             ImGui::BeginDisabled(!ours);
@@ -1341,7 +1353,8 @@ void code_source_draw(const char *title, bool *open)
         ImGui::End();
         return;
     }
-    refresh();
+    static const int job = sched_job(title, refresh);
+    sched_on_screen(job);
     static std::string shown;
     static bool follow = true;
     static int scroll_to = -1;
@@ -1408,7 +1421,7 @@ void code_source_draw(const char *title, bool *open)
         ImGui::TextDisabled("%s changed after the program was built", code_base_name(shown.c_str()));
     const std::map<int, std::vector<Place>> none;
     const std::map<int, std::vector<Place>> &addrs = g_line_addr.count(shown) ? g_line_addr[shown] : none;
-    const ImU32 col_pc = ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 1.0f));
+    const ImU32 col_pc = look(LOOK_STOP_ARROW);
     /* The breakpoints on the code of each line of the file, wherever in the
      * line and in whichever overlay, loaded or not: its mark, and their ids.
      * Their lines are looked up again when one of them, the file or the names
@@ -1484,7 +1497,7 @@ void code_source_draw(const char *title, bool *open)
                 ImGui::TableNextRow(0, row_h);
                 ImGui::PushID(i);
                 if (here)
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, look(LOOK_STOP_ROW));
                 else
                 {
                     /* Looked up for each row: a click on a row above made another choice. */

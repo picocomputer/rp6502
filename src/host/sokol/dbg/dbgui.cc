@@ -18,6 +18,7 @@
 #include "imgui.h"
 #include <string>
 #include "imgui_internal.h" /* chips ui_*.h reach a few internal ImGui APIs */
+#include "host/sokol/dbg/look.h"
 
 #include <algorithm>
 #include <vector>
@@ -41,6 +42,7 @@ extern "C"
 #include "host/sokol/dbg/dbgui.h"        /* the C-callable entry points this TU defines */
 #include "host/sokol/dbg/dbgui_layout.h" /* ImGui-owned layout persistence (file side) */
 #include "host/sokol/dbg/code.h"         /* our Disassembler */
+#include "host/sokol/dbg/sched.h"        /* what hands out the overlay's work */
 #include "host/sokol/app/app.h"
 #include "host/sokol/app/gfx.h"      /* window-scale presets */
 #include "host/sokol/app/prompt.h"   /* the Open dialog */
@@ -48,6 +50,7 @@ extern "C"
 #include "osal/os.h"
 #include "core/rom/rom.h"        /* rom_read_asset (ROM Help viewer) */
 }
+#include "host/sokol/dbg/imgui_impl.h" /* the overlay's texture */
 #include "host/sokol/credits.h" /* EMU_CREDITS */
 #include "core/sys/version.h"
 #include "host/sokol/app/icon.h"    /* icon_desc() - Credits masthead icon */
@@ -96,6 +99,7 @@ static bool g_prof_open = false;     /* our "Profiler" (prof.cc) */
 static bool g_history_open = false;  /* our "Execution History" (code.cc) */
 static bool g_breaks_open = false;   /* our "Breakpoints" (code.cc) */
 static bool g_code_open = false;     /* our "Disassembler" (code.cc) */
+static bool g_timing_open = false;   /* our "Timing" */
 static bool g_open_asked;            /* File > Open ROM, for after the machine's lock */
 static bool g_step_keys;             /* a window with the step keys has the focus */
 static bool g_credits_open = false;  /* the native "Credits" about box */
@@ -123,7 +127,7 @@ static ImFont *g_font_bitmap, *g_font_vector;
  * scaled sizes from it so repeated changes don't accumulate ScaleAllSizes' truncation. */
 static ImGuiStyle g_style_base;
 static bool g_style_base_valid = false;
-static int g_theme = 0;      /* Options > Theme: 0=Dark 1=Light 2=Classic */
+static int g_theme = LOOK_RP6_DARK; /* Options > Theme */
 static float g_alpha = 1.0f; /* Options > UI Alpha */
 static float g_bg_alpha;     /* Options > BG Alpha; 0 is the theme's own */
 static bool g_laid_out;      /* the windows were given their first places */
@@ -166,12 +170,7 @@ static bool dbgui_set_ui_scale(float scale)
 /* The theme's colors, then the two alphas of the Options menu over them. */
 static void dbgui_apply_theme(void)
 {
-    if (g_theme == 1)
-        ImGui::StyleColorsLight();
-    else if (g_theme == 2)
-        ImGui::StyleColorsClassic();
-    else
-        ImGui::StyleColorsDark();
+    look_apply(g_theme);
     ImGuiStyle &style = ImGui::GetStyle();
     style.Alpha = g_alpha;
     if (g_bg_alpha > 0.0f)
@@ -436,6 +435,7 @@ static void dbgui_collect_settings(void)
     ui_settings_add(&g_settings, "Execution History", g_history_open);
     ui_settings_add(&g_settings, "Breakpoints", g_breaks_open);
     ui_settings_add(&g_settings, "Disassembler", g_code_open);
+    ui_settings_add(&g_settings, "Timing", g_timing_open);
     ui_settings_add(&g_settings, "Credits", g_credits_open);
     ui_settings_add(&g_settings, "ROM Help", g_rom_help_open);
 }
@@ -484,6 +484,7 @@ static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
     g_history_open = ui_settings_isopen(&g_settings, "Execution History");
     g_breaks_open = ui_settings_isopen(&g_settings, "Breakpoints");
     g_code_open = ui_settings_isopen(&g_settings, "Disassembler");
+    g_timing_open = ui_settings_isopen(&g_settings, "Timing");
     g_credits_open = ui_settings_isopen(&g_settings, "Credits");
     g_rom_help_open = ui_settings_isopen(&g_settings, "ROM Help");
 }
@@ -514,8 +515,16 @@ static void rp6502ui_ini_readline(ImGuiContext *, ImGuiSettingsHandler *, void *
     int i = 0;
     if (std::sscanf(line, "Scale=%f", &f) == 1)
         dbgui_set_ui_scale(f); /* snaps to / ignores an out-of-set value */
-    else if (std::sscanf(line, "Theme=%d", &i) == 1 && i >= 0 && i <= 2)
-        g_theme = i;
+    else if (std::strncmp(line, "Theme=", 6) == 0)
+    {
+        /* A theme by its name, and Dark, Light and Classic by the numbers they
+         * were once saved as. */
+        static const char *const numbers[] = {"0", "1", "2"};
+        for (int t = 0; t < LOOK_THEMES; t++)
+            if (std::strcmp(line + 6, look_theme_name(t)) == 0 ||
+                (t >= LOOK_DARK && std::strcmp(line + 6, numbers[t - LOOK_DARK]) == 0))
+                g_theme = t;
+    }
     else if (std::sscanf(line, "Alpha=%f", &f) == 1 && f >= 0.1f && f <= 1.0f)
         g_alpha = f;
     else if (std::sscanf(line, "BgAlpha=%f", &f) == 1 && f >= 0.1f && f <= 1.0f)
@@ -526,8 +535,8 @@ static void rp6502ui_ini_readline(ImGuiContext *, ImGuiSettingsHandler *, void *
 static void rp6502ui_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *) { dbgui_apply_theme(); }
 static void rp6502ui_ini_writeall(ImGuiContext *, ImGuiSettingsHandler *handler, ImGuiTextBuffer *buf)
 {
-    buf->appendf("[%s][Look]\nScale=%g\nTheme=%d\nAlpha=%g\nLaidOut=%d\n", handler->TypeName, g_ui_scale, g_theme,
-                 g_alpha, g_laid_out);
+    buf->appendf("[%s][Look]\nScale=%g\nTheme=%s\nAlpha=%g\nLaidOut=%d\n", handler->TypeName, g_ui_scale,
+                 look_theme_name(g_theme), g_alpha, g_laid_out);
     if (g_bg_alpha > 0.0f)
         buf->appendf("BgAlpha=%g\n", g_bg_alpha);
     buf->append("\n");
@@ -583,35 +592,6 @@ static void dbgui_register_settings_handlers(void)
     ui_ini_register(&g_ini);
 }
 
-/* The two numbers on the menu bar, measured over half-second windows of wall
- * time: how many frames the machine ran a second, and what one cost. Held at
- * a breakpoint, both read zero. */
-static void dbgui_pace(float *fps, float *ms)
-{
-    static uint64_t win_start_ns, win_machine_ns;
-    static unsigned long win_frames;
-    static float last_fps, last_ms;
-    const uint64_t now = os_mono_ns();
-    if (!win_start_ns)
-    {
-        win_start_ns = now;
-        win_frames = vga_frame_count();
-        win_machine_ns = run_machine_ns();
-    }
-    else if (now - win_start_ns >= 500000000ull)
-    {
-        const unsigned long frames = vga_frame_count() - win_frames;
-        const uint64_t machine_ns = run_machine_ns() - win_machine_ns;
-        last_fps = (float)((double)frames * 1e9 / (double)(now - win_start_ns));
-        last_ms = frames ? (float)((double)machine_ns / 1e6 / (double)frames) : 0.0f;
-        win_start_ns = now;
-        win_frames += frames;
-        win_machine_ns += machine_ns;
-    }
-    *fps = last_fps;
-    *ms = last_ms;
-}
-
 /* The menu bar: each item toggles a window's open flag, so a window closed with
  * its title-bar X can always be brought back. */
 static void dbgui_draw_menu(void)
@@ -647,15 +627,15 @@ static void dbgui_draw_menu(void)
             ImGui::MenuItem("Breakpoints", nullptr, &g_breaks_open);
             ImGui::MenuItem("Profiler", nullptr, &g_prof_open);
             ImGui::MenuItem("Stopwatch", nullptr, &g_dbg.ui.stopwatch.open);
+            ImGui::MenuItem("Timing", nullptr, &g_timing_open);
             ImGui::Separator();
             ImGui::MenuItem("Memory", nullptr, &g_mem_open);
             ImGui::MenuItem("Memory Heatmap", nullptr, &g_dbg.ui.heatmap.open);
             ImGui::MenuItem("Memory Segments", nullptr, &g_segments_open);
             ImGui::EndMenu();
         }
-        /* Our own Options (replaces vendor ui_util_options_menu, whose trailing
-         * SameLine(width-120) fought the FPS readout): all display/appearance
-         * settings as submenus, then the info windows. */
+        /* Our own Options (replaces vendor ui_util_options_menu): all
+         * display/appearance settings as submenus, then the info windows. */
         if (ImGui::BeginMenu("Options"))
         {
             if (ImGui::BeginMenu("Window Scale"))
@@ -683,9 +663,8 @@ static void dbgui_draw_menu(void)
             }
             if (ImGui::BeginMenu("Theme"))
             {
-                static const char *const themes[] = {"Dark", "Light", "Classic"};
-                for (int i = 0; i < 3; i++)
-                    if (ImGui::MenuItem(themes[i], nullptr, g_theme == i))
+                for (int i = 0; i < LOOK_THEMES; i++)
+                    if (ImGui::MenuItem(look_theme_name(i), nullptr, g_theme == i))
                     {
                         g_theme = i;
                         dbgui_apply_theme();
@@ -713,35 +692,187 @@ static void dbgui_draw_menu(void)
             ImGui::MenuItem("Credits", nullptr, &g_credits_open);
             ImGui::EndMenu();
         }
-        /* Right-aligned, held a few pixels off the window edge: "1.4 ms  60.0 FPS". */
-        float fps, ms;
-        dbgui_pace(&fps, &ms);
-        char stats[24];
-        std::snprintf(stats, sizeof stats, "%.1f ms  %.1f FPS", ms, fps);
-        float pad = ImGui::GetStyle().ItemSpacing.x + ImGui::GetFontSize() * 0.5f;
-        float at = ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats).x - pad;
-        if (at > ImGui::GetCursorPosX()) /* not over the menus of a narrow window */
-        {
-            ImGui::SameLine(at);
-            ImGui::TextUnformatted(stats);
-        }
         ImGui::EndMainMenuBar();
     }
+}
+
+/* ---- Timing ---- */
+
+/* How long the bytes of each overlay took to compare in a look, for the
+ * overlays that are told by their bytes. */
+static std::vector<sched_meter_t> g_compare;
+static std::vector<uint64_t> g_compared_ns; /* overlay_t.compared_ns, as of the last look */
+static unsigned g_compare_of = ~0u;         /* the program_generation() that they are of */
+
+/* The look for the overlays of the program in memory, for every window. */
+static void dbgui_check(void)
+{
+    const overlays_t *ov = program_overlays();
+    if (g_compare_of != program_generation() || g_compare.size() != (size_t)ov->count)
+    {
+        g_compare_of = program_generation();
+        g_compare.assign((size_t)ov->count, {});
+        g_compared_ns.resize((size_t)ov->count);
+        for (int i = 0; i < ov->count; i++)
+            g_compared_ns[(size_t)i] = ov->at[i].compared_ns;
+    }
+    program_look_timed(os_mono_ns);
+    const uint64_t now = os_mono_ns();
+    for (int i = 0; i < ov->count; i++)
+    {
+        const uint64_t ns = ov->at[i].compared_ns - g_compared_ns[(size_t)i];
+        g_compared_ns[(size_t)i] = ov->at[i].compared_ns;
+        if (ns)
+            sched_meter_add(&g_compare[(size_t)i], (double)ns / 1e6, now);
+    }
+}
+
+/* A row of the window: what takes time, and its three numbers as they were
+ * when the window last worked. */
+struct timing_row
+{
+    std::string name;
+    int depth;
+    bool kids; /* the rows after it that are deeper are under it */
+    sched_meter_t meter;
+};
+static std::vector<timing_row> g_timing;
+
+/* The job of Timing: the rows that there are now, with their numbers. */
+static void timing_work(void)
+{
+    static const char *const engine[SCHED_ENGINE_COUNT] = {"6502 and chips", "Video", "Sound", "Input", "Present"};
+    g_timing.clear();
+    g_timing.push_back({"Engine", 0, true, *sched_engine_total()});
+    for (int i = 0; i < SCHED_ENGINE_COUNT; i++)
+        g_timing.push_back({engine[i], 1, false, *sched_engine_meter((sched_engine_t)i)});
+    g_timing.push_back({"Debug", 0, true, *sched_debug_total()});
+    g_timing.push_back({"Draw the overlay", 1, false, *sched_draw_meter()});
+    g_timing.push_back({"Overlay check", 1, false, *sched_check_meter()});
+    const overlays_t *ov = program_overlays();
+    for (size_t i = 0; i < g_compare.size() && g_compare_of == program_generation(); i++)
+        if (g_compare[i].any)
+        {
+            g_timing.back().kids = g_timing.back().depth == 1;
+            g_timing.push_back({ov->at[i].name, 2, false, g_compare[i]});
+        }
+    for (int i = 0; i < sched_job_count(); i++)
+        if (sched_job_on_screen(i))
+            g_timing.push_back({sched_job_title(i), 1, false, *sched_job_meter(i)});
+}
+
+/* A number of a row, at the right of its column. */
+static void timing_number(double ms)
+{
+    char text[24];
+    std::snprintf(text, sizeof text, "%.3f", ms);
+    ImGui::TableNextColumn();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(text).x);
+    ImGui::TextUnformatted(text);
+}
+
+static void timing_draw(const char *title, bool *open)
+{
+    if (!*open)
+        return;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(em * 48, em * 24), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(title, open))
+    {
+        ImGui::End();
+        return;
+    }
+    static const int job = sched_job(title, timing_work);
+    sched_on_screen(job);
+    /* The bars have one length for a millisecond, and the longest of them
+     * fits: the next of 1, 2 and 5 times a power of ten above the slowest. */
+    double longest = 0.0;
+    for (const timing_row &r : g_timing)
+        if (r.meter.any && r.meter.slowest > longest)
+            longest = r.meter.slowest;
+    double full = 0.01;
+    for (int step = 0; full < longest; step++)
+        full *= step % 3 == 1 ? 2.5 : 2.0;
+    if (ImGui::BeginTable("##timing", 5,
+                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
+                              ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
+    {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Milliseconds in a frame", 0, em * 17);
+        ImGui::TableSetupColumn("Average", 0, em * 5);
+        ImGui::TableSetupColumn("Fastest", 0, em * 5);
+        ImGui::TableSetupColumn("Slowest", 0, em * 5);
+        char scale[32];
+        std::snprintf(scale, sizeof scale, "0 to %g", full);
+        ImGui::TableSetupColumn(scale, ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        const float indent = ImGui::GetStyle().IndentSpacing;
+        const float line_h = ImGui::GetTextLineHeight();
+        int closed = -1; /* the depth of a row that is closed, while the rows under it go by */
+        for (size_t i = 0; i < g_timing.size(); i++)
+        {
+            const timing_row &r = g_timing[i];
+            if (closed >= 0 && r.depth > closed)
+                continue;
+            closed = -1;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if (r.depth)
+                ImGui::Indent(indent * (float)r.depth);
+            ImGui::PushID((int)i);
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            flags |= r.kids ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_Bullet;
+            if (!ImGui::TreeNodeEx(r.name.c_str(), flags) && r.kids)
+                closed = r.depth;
+            ImGui::PopID();
+            if (r.depth)
+                ImGui::Unindent(indent * (float)r.depth);
+            if (!r.meter.any)
+                continue;
+            timing_number(r.meter.average);
+            timing_number(r.meter.fastest);
+            timing_number(r.meter.slowest);
+            /* Solid to the average, a whisker to the slowest, a notch at the
+             * fastest. */
+            ImGui::TableNextColumn();
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            const float average = p.x + w * (float)(r.meter.average / full);
+            const float fastest = p.x + w * (float)(r.meter.fastest / full);
+            const float slowest = p.x + w * (float)(r.meter.slowest / full);
+            const float top = p.y + line_h * 0.15f, bottom = p.y + line_h * 0.85f, middle = p.y + line_h * 0.5f;
+            ImDrawList *dl = ImGui::GetWindowDrawList();
+            const ImU32 bar = ImGui::GetColorU32(ImGuiCol_PlotHistogram);
+            dl->AddRectFilled(ImVec2(p.x, top), ImVec2(average, bottom), bar);
+            dl->AddLine(ImVec2(average, middle), ImVec2(slowest, middle), bar);
+            dl->AddLine(ImVec2(slowest, top), ImVec2(slowest, bottom), bar);
+            dl->AddLine(ImVec2(fastest, top), ImVec2(fastest, bottom), ImGui::GetColorU32(ImGuiCol_WindowBg));
+            ImGui::Dummy(ImVec2(w, line_h));
+        }
+        ImGui::EndTable();
+    }
+    ImGui::End();
 }
 
 void dbgui_init(float display_scale)
 {
     if (g_inited)
         return;
-    /* Leave the pixel formats at 0: sokol-gfx then defaults them to the same
-     * swapchain formats the canvas pipelines use, so the ImGui pipeline matches
-     * in the final (swapchain) pass. (Setting them explicitly mismatched.) */
+    /* ImGui draws into the overlay's own texture (imgui_impl.h), and these
+     * are its formats. */
     simgui_desc_t sd{};
+    sd.color_format = SG_PIXELFORMAT_RGBA8;
+    sd.depth_format = SG_PIXELFORMAT_NONE;
+    sd.sample_count = 1;
+    sd.write_alpha_channel = true;
     sd.no_default_font = true; /* we add the bitmap default ourselves */
     sd.disable_set_mouse_cursor = true; /* the input layer's update_cursor is the sole
                                          * cursor writer; a second per-frame setter
                                          * double-applies and flickers on X11/WSLg */
     simgui_setup(&sd);
+    over_setup();
+    sched_reset(os_mono_ns);
+    sched_set_check(dbgui_check);
     /* The debugger's windows are built under the machine's lock, which no call
      * to the desktop's clipboard may be made under: the OS may keep one
      * waiting on another program. A copy goes where the machine's do, to be
@@ -891,12 +1022,20 @@ void dbgui_discard(void)
     ui_dbg_discard(&g_dbg);
     sg_destroy_view(g_credits_icon_view);
     sg_destroy_image(g_credits_icon_img);
+    over_discard();
     simgui_shutdown();
     g_inited = false;
 }
 
-void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale)
+/* A frame of ImGui's. A dpi_scale of 1.0 makes its units framebuffer pixels,
+ * so the UI scale, rather than a fractional display scale, sizes the bitmap
+ * font, and at a whole-multiple UI scale each texel lands on one pixel. */
+static void dbgui_new_frame(int width, int height)
 {
+    static uint64_t last;
+    const uint64_t now = os_mono_ns();
+    const double delta_time = last ? (double)(now - last) / 1e9 : 1.0 / VGA_HZ;
+    last = now;
     /* Set before simgui_new_frame: ImGui::NewFrame latches style.FontSizeBase for
      * the whole frame (UpdateFontsNewFrame), so this applies without a frame lag. */
     ImGui::GetStyle().FontSizeBase = DBGUI_FONT_BASE;
@@ -906,7 +1045,7 @@ void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale)
     fd.width = width;
     fd.height = height;
     fd.delta_time = delta_time;
-    fd.dpi_scale = dpi_scale;
+    fd.dpi_scale = 1.0f;
     simgui_new_frame(&fd);
 }
 
@@ -951,8 +1090,9 @@ int dbgui_mouse_cursor(void)
     }
 }
 
-void dbgui_draw(void)
+static void dbgui_draw(void)
 {
+    sched_draw_begin();
     /* Persist layout changes. ImGui sets WantSaveIniSettings (after its timer) for
      * geometry moves/resizes; window open-flags don't dirty ImGui's settings, so we
      * watch them with a cheap signature and flush on any change too. The signature
@@ -1026,12 +1166,12 @@ void dbgui_draw(void)
                 ImGui::DockBuilderDockWindow(name, right);
             for (const char *name : {"Variables", "Call Stack", "Breakpoints"})
                 ImGui::DockBuilderDockWindow(name, right_low);
-            for (const char *name : {"Memory", "Memory Segments", "Profiler", "Execution History"})
+            for (const char *name : {"Timing", "Memory", "Memory Segments", "Profiler", "Execution History"})
                 ImGui::DockBuilderDockWindow(name, below);
             ImGui::DockBuilderFinish(dockspace_id);
             if (!g_ini_windows)
                 g_code_open = g_source_open = g_vars_open = g_stack_open = g_breaks_open = g_mem_open = g_segments_open =
-                    true;
+                    g_timing_open = true;
         }
     }
     if (const ImGuiDockNode *central = ImGui::DockBuilderGetCentralNode(dockspace_id))
@@ -1077,9 +1217,54 @@ void dbgui_draw(void)
 
     ui_w65c02_draw(&g_cpuwin);
     ui_m6522_draw(&g_viawin);
+    timing_draw("Timing", &g_timing_open);
     mem_draw("Memory", &g_mem_open);
     mem_segments_draw("Memory Segments", &g_segments_open);
     ui_audio_draw(&g_audio, g_audio.open ? aud_viz_take(g_audio_samples) : 0);
+}
+
+static unsigned g_program_seen = ~0u; /* the program_generation() that the overlay last worked for */
+static bool g_drawn;                  /* the windows were drawn in this callback */
+static uint64_t g_draw_ns;            /* and how long that took so far */
+
+bool dbgui_frame_due(uint64_t now, bool machine_frame)
+{
+    /* What the machine's thread spent since the last callback. */
+    static uint64_t machine_ns, video_ns;
+    static uint32_t made;
+    const uint64_t video = run_video_ns(), machine = run_machine_ns();
+    const uint64_t lines = video - video_ns, all = machine - machine_ns;
+    sched_spent(SCHED_VIDEO, lines);
+    sched_spent(SCHED_CPU, all > lines ? all - lines : 0);
+    video_ns = video;
+    machine_ns = machine;
+    unsigned frames = 0;
+    if (machine_frame)
+    {
+        const uint32_t now_made = run_frames_made();
+        frames = now_made != made ? now_made - made : 1;
+        made = now_made;
+    }
+    return sched_frame(now, frames, run_held());
+}
+
+void dbgui_frame(int width, int height)
+{
+    /* A program that was loaded is answered at once. */
+    if (g_program_seen != program_generation())
+    {
+        g_program_seen = program_generation();
+        sched_everything();
+    }
+    sched_work();
+    /* A window that is minimized can have no size, and then no texture. */
+    g_drawn = sched_draws() && width > 0 && height > 0;
+    if (!g_drawn)
+        return;
+    const uint64_t t0 = os_mono_ns();
+    dbgui_new_frame(width, height);
+    dbgui_draw();
+    g_draw_ns = os_mono_ns() - t0;
 }
 
 bool dbgui_open_asked(void)
@@ -1089,8 +1274,17 @@ bool dbgui_open_asked(void)
     return asked;
 }
 
-void dbgui_flush(void) { simgui_flush(); }
-void dbgui_render(void) { simgui_draw(); }
+void dbgui_flush(void)
+{
+    if (!g_drawn)
+        return;
+    g_drawn = false;
+    const uint64_t t0 = os_mono_ns();
+    over_draw(sapp_width(), sapp_height());
+    sched_drew(g_draw_ns + os_mono_ns() - t0);
+}
+
+void dbgui_render(void) { over_show(); }
 
 /* Per-cycle view update. This is the chips-native way to keep the disassembly
  * view honest: ui_dbg_tick records
@@ -1150,10 +1344,9 @@ void dbgui_clipboard_read(const void *evp)
         g_clipboard_in = sapp_get_clipboard_string();
 }
 
-bool dbgui_handle_event(const void *evp)
+/* Whether an event is the overlay's and not the machine's. */
+static bool dbgui_takes(const sapp_event *e)
 {
-    const sapp_event *e = (const sapp_event *)evp;
-    simgui_handle_event(e);
     ImGuiIO &io = ImGui::GetIO();
     switch (e->type)
     {
@@ -1180,4 +1373,17 @@ bool dbgui_handle_event(const void *evp)
     default:
         return false;
     }
+}
+
+bool dbgui_handle_event(const void *evp)
+{
+    const sapp_event *e = (const sapp_event *)evp;
+    simgui_handle_event(e);
+    const bool taken = dbgui_takes(e);
+    /* What the user does to the overlay is answered at once (sched.h): a key
+     * or a button that is the overlay's, the wheel over it, and the pointer
+     * while a button is down. A window of another size moves every panel. */
+    if (e->type == SAPP_EVENTTYPE_RESIZED || (taken && (e->type != SAPP_EVENTTYPE_MOUSE_MOVE || ImGui::IsAnyMouseDown())))
+        sched_input();
+    return taken;
 }

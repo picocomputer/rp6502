@@ -45,6 +45,10 @@ const overlays_t *program_overlays(void);
 void program_look(void);
 void program_look_at(uint16_t pc);
 
+/* The first of them, with the time that the bytes of each overlay took to
+ * compare added to its compared_ns, by a clock that gives nanoseconds. */
+void program_look_timed(uint64_t (*clock)(void));
+
 /* The same from the writes that the machine reported alone, for what is asked
  * before each instruction. */
 void program_look_reported(void);

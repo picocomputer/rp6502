@@ -19,6 +19,7 @@
 #include "sokol/util/sokol_gl.h"
 #ifdef EMU_WITH_DEBUGGER
 #include "host/sokol/dbg/dbgui.h"
+#include "host/sokol/dbg/sched.h"
 #include "core/dap/dap.h"
 #endif
 #include "host/sokol/app/entry.h"
@@ -122,6 +123,13 @@ static unsigned unpaced_presents;
  * two apart. */
 #define PRESENT_WAIT_NS 2000000
 
+#ifdef EMU_WITH_DEBUGGER
+/* For the debugger's Timing window: when the last callback left, and what
+ * the sound device's thread spent making sound. */
+static uint64_t left_ns;
+static _Atomic uint64_t sound_ns;
+#endif
+
 /* The title says what the window is doing with the pointer, and whether the
  * program has stopped, as the machine last told it. */
 static int title_variant(void)
@@ -157,9 +165,16 @@ static void update_title(int v)
  * web player has its own sound (host/web/audio.c). */
 static void app_sound(float *dst, int frames, uint32_t rate)
 {
+#ifdef EMU_WITH_DEBUGGER
+    const uint64_t t0 = dbg_is_active() ? os_mono_ns() : 0;
+#endif
     aud_set_sink_rate(rate);
     aud_render(dst, frames);
     wav_play(dst, frames, rate);
+#ifdef EMU_WITH_DEBUGGER
+    if (dbg_is_active())
+        atomic_fetch_add(&sound_ns, os_mono_ns() - t0);
+#endif
 }
 #endif
 
@@ -211,6 +226,15 @@ void app_frame(void)
     paced = !returned_ns || now - returned_ns >= PRESENT_WAIT_NS || (paced && (shown_new || input_status()->follows));
     const uint64_t dt = entered_ns ? now - entered_ns : VGA_FRAME_NS;
     entered_ns = now;
+#ifdef EMU_WITH_DEBUGGER
+    /* From when the last callback left until this one came the window was
+     * in its present. Where the machine follows the display that is the
+     * display's wait, which costs nothing; anywhere else it is counted
+     * whole, because a present that copies the window for milliseconds and
+     * one that waits that long look the same from here. */
+    if (dbg_is_active() && left_ns && !input_status()->follows)
+        sched_spent(SCHED_PRESENT, now - left_ns);
+#endif
 
     /* What the frames due at this callback read is sent first, so they see it
      * at the age the events before the callback have: the lock keys and the
@@ -220,6 +244,9 @@ void app_frame(void)
     gamepad_input_poll();
 #endif
     input_locks();
+#ifdef EMU_WITH_DEBUGGER
+    uint64_t input_ns = os_mono_ns() - now;
+#endif
 
     /* The machine runs the frames due, and the window waits for them as long
      * as it can and still make the display's next present. A present that
@@ -261,29 +288,31 @@ void app_frame(void)
     const bool quit = run_quit_asked();
 #ifdef EMU_WITH_DEBUGGER
     /* The debugger windows are built before the upload below, because
-     * dbgui_canvas_rect reports the dockspace central node only after a
-     * dbgui_draw and the canvas viewport is fitted into that rect.
-     *
-     * A dpi_scale of 1.0 makes ImGui units framebuffer pixels, so the UI scale,
-     * rather than a fractional display scale, sizes the bitmap font, and at a
-     * whole-multiple UI scale each texel lands on one pixel. */
+     * dbgui_canvas_rect reports the dockspace central node only once they
+     * are and the canvas viewport is fitted into that rect. */
+    uint64_t debugged = os_mono_ns();
+    input_ns += debugged - waited;
     if (dbg_is_active())
     {
         /* The debugger's windows read the machine as it stands, the one thing
-         * that takes the machine's lock (run.h). */
-        run_lock();
-        dbgui_new_frame(sapp_width(), sapp_height(), (double)dt / 1e9, 1.0f);
-        dbgui_draw();
-        run_unlock();
+         * that takes the machine's lock (run.h), and only in the callbacks
+         * that the overlay has work in. */
+        if (dbgui_frame_due(now, shown_new))
+        {
+            run_lock();
+            dbgui_frame(sapp_width(), sapp_height());
+            run_unlock();
+        }
         if (dbgui_open_asked())
             prompt_open();
+        debugged = os_mono_ns();
     }
 #endif
 #ifndef __EMSCRIPTEN__
     prompt_open_task();
 #endif
-    /* After dbgui_draw, because ImGui knows which item the pointer is over only
-     * once the windows for this frame are built. */
+    /* After dbgui_frame, because ImGui knows which item the pointer is over only
+     * once its windows are built. */
     input_cursor_task();
     input_apply();
     update_title(title_variant());
@@ -311,8 +340,13 @@ void app_frame(void)
     work_ns = returned_ns - waited;
     gfx_upload(shown_new);
 #ifdef EMU_WITH_DEBUGGER
+    uint64_t flushed = 0;
     if (dbg_is_active())
+    {
+        const uint64_t t0 = os_mono_ns();
         dbgui_flush();
+        flushed = os_mono_ns() - t0;
+    }
 #endif
     gfx_begin_pass();
     gfx_blit();
@@ -322,6 +356,18 @@ void app_frame(void)
         dbgui_render();
 #endif
     gfx_end_pass();
+#ifdef EMU_WITH_DEBUGGER
+    if (dbg_is_active())
+    {
+        static uint64_t sound_was;
+        const uint64_t sound = atomic_load(&sound_ns);
+        left_ns = os_mono_ns();
+        sched_spent(SCHED_SOUND, sound - sound_was);
+        sound_was = sound;
+        sched_spent(SCHED_INPUT, input_ns + returned_ns - debugged);
+        sched_spent(SCHED_PRESENT, left_ns - returned_ns - flushed);
+    }
+#endif
 }
 
 

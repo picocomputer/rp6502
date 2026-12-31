@@ -97,7 +97,13 @@ void run_web_clock(int64_t page_minus_worker_ns);
 void run_web_up(void);
 #endif
 
-/* The host time spent running frames, for the debugger's pace window. */
+/* For the debugger's Timing window, from any thread: the host time spent
+ * running frames, how much of it went into drawing scanlines, which is
+ * measured only while a debugger is up, how many frames the machine has made,
+ * and whether a debugger held the last one, so that none are coming. */
 uint64_t run_machine_ns(void);
+uint64_t run_video_ns(void);
+uint32_t run_frames_made(void);
+bool run_held(void);
 
 #endif /* _HOST_SOKOL_APP_RUN_H_ */

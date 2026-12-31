@@ -13,7 +13,9 @@
 #include "imgui.h"
 
 #include "host/sokol/dbg/code.h"
+#include "host/sokol/dbg/look.h"
 #include "host/sokol/dbg/ops.h"
+#include "host/sokol/dbg/sched.h"
 
 extern "C"
 {
@@ -196,6 +198,18 @@ void mem_show(bool xram_, uint16_t addr)
     g_high = false;
 }
 
+/* The job of Memory: what was asked about the rows is forgotten when the
+ * program or its loaded overlays are others. */
+static void mem_work(void)
+{
+    const unsigned serial = where_serial();
+    if (g_rows_of == serial)
+        return;
+    g_rows_of = serial;
+    for (mem_row &r : g_rows)
+        r.key = -1;
+}
+
 void mem_draw(const char *title, bool *open)
 {
     if (!*open)
@@ -207,6 +221,8 @@ void mem_draw(const char *title, bool *open)
         ImGui::End();
         return;
     }
+    static const int job = sched_job(title, mem_work);
+    sched_on_screen(job);
     ImGui::SetNextItemWidth(em * 6);
     if (ImGui::Combo("##memory", &g_mem, mem_names, MEM_COUNT))
         g_at = -1;
@@ -250,13 +266,7 @@ void mem_draw(const char *title, bool *open)
     const uint32_t size = mem_size(g_mem);
     if (g_at >= (int)size)
         g_at = -1;
-    const unsigned serial = where_serial();
-    if (g_rows_of != serial)
-    {
-        g_rows_of = serial;
-        for (mem_row &r : g_rows)
-            r.key = -1;
-    }
+    const unsigned serial = g_rows_of;
     /* What is known about the byte that is chosen. */
     if (g_at >= 0)
     {
@@ -311,7 +321,7 @@ void mem_draw(const char *title, bool *open)
             ImGui::Text("$%04X  = $%02X %u", g_at, v, v);
     }
     if (why[0])
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
+        ImGui::TextColored(look_vec4(LOOK_ERROR_TEXT), "%s", why);
 
     /* A hex digit that is typed goes into the byte that is chosen. */
     const bool focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput;
@@ -355,8 +365,8 @@ void mem_draw(const char *title, bool *open)
             was[g_mem][a] = mem_get(g_mem, a);
     }
     const float now = (float)ImGui::GetTime();
-    const ImU32 col_changed = ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 1.0f));
-    const ImU32 col_dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const ImU32 col_changed = look(LOOK_CHANGED);
+    const ImU32 col_dim = look(LOOK_DIM_TEXT);
     const ImU32 col_text = ImGui::GetColorU32(ImGuiCol_Text);
     if (ImGui::BeginTable("##memory", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit |
                                              ImGuiTableFlags_Hideable | ImGuiTableFlags_Resizable))
@@ -416,9 +426,9 @@ void mem_draw(const char *title, bool *open)
                     const bool in_segment = r.in_segment >> i & 1;
                     const bool chosen = g_mem != MEM_XSTACK && select_has(g_mem == MEM_XRAM, a, 1);
                     if (in_segment)
-                        dl->AddRectFilled(lo, hi, tint_color(r.tint[i], chosen ? 0.65f : 0.11f));
+                        dl->AddRectFilled(lo, hi, tint_color(r.tint[i], look_strength(chosen ? LOOK_TINT_CHOSEN : LOOK_TINT)));
                     else if (chosen)
-                        dl->AddRectFilled(lo, hi, ImGui::GetColorU32(ImGuiCol_HeaderActive));
+                        dl->AddRectFilled(lo, hi, look(LOOK_SELECTED_BYTE));
                     if ((int)a == g_at)
                         dl->AddRect(lo, hi, col_text);
                     const char hex[3] = {digits[v >> 4], digits[v & 15], 0};
@@ -654,7 +664,7 @@ static void seg_bar(int at, ImVec2 p, float w, float h, bool outlines)
         const float x1 = std::max(x0 + 2.0f, p.x + w * (float)n.end / 65536.0f);
         const ImVec2 lo(x0, p.y + (n.there ? 0 : 2)), hi(x1, p.y + h - (n.there ? 0 : 2));
         /* Dim, and bright when what is chosen is in it. */
-        const ImU32 color = tint_color(n.tint, n.chosen ? 1.0f : 0.4f);
+        const ImU32 color = tint_color(n.tint, look_strength(n.chosen ? LOOK_BAR_CHOSEN : LOOK_BAR));
         if (n.there)
             dl->AddRectFilled(lo, hi, color);
         else
@@ -676,7 +686,7 @@ static void seg_row(const overlays_t *ov, int at, bool above)
     ImGui::TableNextColumn();
     ImGui::PushID(at);
     if (!there)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::PushStyleColor(ImGuiCol_Text, look_vec4(LOOK_DIM_TEXT));
     /* An overlay opens when it comes and closes when it goes. */
     if (n.kind == SEG_OVERLAY && there != n.was)
         ImGui::SetNextItemOpen(there);
@@ -710,7 +720,7 @@ static void seg_row(const overlays_t *ov, int at, bool above)
         {
             const float x = p.x + ImGui::GetTreeNodeToLabelSpacing();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x, p.y + h * 0.15f), ImVec2(x + h * 0.7f, p.y + h * 0.85f),
-                                                      tint_color(n.tint, n.chosen ? 1.0f : 0.4f));
+                                                      tint_color(n.tint, look_strength(n.chosen ? LOOK_BAR_CHOSEN : LOOK_BAR)));
         }
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(n.start_text.c_str());
@@ -753,7 +763,7 @@ static void seg_row(const overlays_t *ov, int at, bool above)
             if (n.kind == SEG_REGION)
                 ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(bar.x + w * (float)n.start / 65536.0f, bar.y + h * 0.4f),
                                                           ImVec2(bar.x + w * (float)n.end / 65536.0f, bar.y + h * 0.6f),
-                                                          ImGui::GetColorU32(ImGuiCol_FrameBg));
+                                                          look(LOOK_BAR_EMPTY));
             seg_bar(at, bar, w, h, true);
         }
     }
@@ -768,26 +778,11 @@ static void seg_row(const overlays_t *ov, int at, bool above)
     ImGui::PopID();
 }
 
-void mem_segments_draw(const char *title, bool *open)
+/* The job of Memory Segments: the tree of another program, and what of it
+ * is loaded and chosen now. */
+static void seg_work(void)
 {
-    if (!*open)
-        return;
-    const float em = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize(ImVec2(em * 66, em * 28), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(title, open))
-    {
-        ImGui::End();
-        return;
-    }
     const overlays_t *ov = program_overlays();
-    static int wait;
-    if (wait-- <= 0)
-    {
-        /* What is loaded changes while the program runs. */
-        wait = 15;
-        if (ov->count)
-            program_look();
-    }
     static unsigned looked_of, chosen_of;
     const unsigned serial = where_serial();
     const bool made = g_tree_of != program_generation();
@@ -803,6 +798,22 @@ void mem_segments_draw(const char *title, bool *open)
         for (int at : g_top)
             seg_look(ov, at, true);
     }
+}
+
+void mem_segments_draw(const char *title, bool *open)
+{
+    if (!*open)
+        return;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(em * 66, em * 28), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(title, open))
+    {
+        ImGui::End();
+        return;
+    }
+    const overlays_t *ov = program_overlays();
+    static const int job = sched_job(title, seg_work);
+    sched_on_screen(job);
     if (g_sections.empty())
         ImGui::TextDisabled("The segments are known from the ELF file of a program, and this one has none.");
 
@@ -814,7 +825,7 @@ void mem_segments_draw(const char *title, bool *open)
         ImGui::TextUnformatted("now");
         ImGui::SameLine(label_w);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + bar_w, p.y + bar_h), ImGui::GetColorU32(ImGuiCol_FrameBg));
+        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + bar_w, p.y + bar_h), look(LOOK_BAR_EMPTY));
         for (int at : g_top)
             seg_bar(at, p, bar_w, bar_h, false);
         ImGui::Dummy(ImVec2(bar_w, bar_h));

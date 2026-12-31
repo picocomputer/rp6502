@@ -190,6 +190,10 @@ rp6502_add_test(div64 SOURCES test_div64.c ${RP6502_SRC}/core/sys/div64.c
 rp6502_add_test(pace SOURCES test_pace.c
     INCLUDES ${RP6502_SRC}/host/sokol)
 
+# The debugger's scheduler has no ImGui in it, and is run alone here.
+rp6502_add_test(sched SOURCES test_sched.c ${RP6502_SRC}/host/sokol/dbg/sched.cc
+    INCLUDES ${RP6502_SRC}/host/sokol)
+
 rp6502_add_test(ring SOURCES test_ring.c ${RP6502_SRC}/core/sys/ring.c
     INCLUDES ${RP6502_SRC}/host/sokol)
 

@@ -34,6 +34,7 @@ static bool vga_needs_reset;
 static bool vga_scanout = true;
 static uint32_t *g_framebuffer;
 static void (*vga_pause)(void);
+static void (*vga_draw_timer)(bool begin);
 
 /* The emulators render one line at a time, so one set of caches serves. A
  * row of text is forgotten before every line, which builds its pairs again:
@@ -48,6 +49,7 @@ static vga_fill_cache_t vga_fill_cache[SCANVIDEO_PLANE_COUNT];
     X(SKIP, vga_scanout, "whether this host wants pixels at all")      \
     X(SKIP, g_framebuffer, "the host's; no row touches the pixels")    \
     X(SKIP, vga_pause, "the host's")                                   \
+    X(SKIP, vga_draw_timer, "the host's")                              \
     X(SKIP, vga_fill_cache, "keyed, and a row of text is built again " \
                             "on every line")
 SST_TABLE(vga, VGA_SST)
@@ -171,6 +173,11 @@ void vga_set_pause(void (*pause)(void))
     vga_pause = pause;
 }
 
+void vga_set_draw_timer(void (*timer)(bool begin))
+{
+    vga_draw_timer = timer;
+}
+
 void vga_task(void)
 {
     /* The reset waits for everything printed before the stop to go out,
@@ -195,7 +202,13 @@ void vga_task(void)
     const int16_t y_scale = vga_canvas_y_scale();
     const int16_t row = line / y_scale;
     if (vga_scanout && line % y_scale == 0 && row < vga_canvas_height())
+    {
+        if (vga_draw_timer)
+            vga_draw_timer(true);
         vga_render_scanline(row);
+        if (vga_draw_timer)
+            vga_draw_timer(false);
+    }
     beam_n++;
     if (!vsynced && line + 1 >= vga_vsync_line())
     {

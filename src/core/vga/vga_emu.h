@@ -44,6 +44,11 @@ bool vga_run_frame(void);
  * of its own lets others at it there. NULL, the default, calls nothing. */
 void vga_set_pause(void (*pause)(void));
 
+/* Called before each scanline is drawn, with true, and after it, with false:
+ * a host that wants to know how long the drawing takes. NULL, the default,
+ * calls nothing. */
+void vga_set_draw_timer(void (*timer)(bool begin));
+
 /* No canvas is larger than 640x480, and a framebuffer must hold that. */
 #define VGA_MAX_WIDTH 640
 #define VGA_MAX_HEIGHT 480

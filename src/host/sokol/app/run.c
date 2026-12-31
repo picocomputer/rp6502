@@ -124,6 +124,13 @@ const run_frame_t *run_frame(bool *fresh)
 /* ---------------- the lock and the thread ---------------- */
 
 static _Atomic uint64_t run_machine;
+/* For the debugger's Timing window: the frames the machine has made, the
+ * host time of them that went into drawing scanlines, and whether a debugger
+ * held the last one. */
+static _Atomic uint32_t run_made;
+static _Atomic uint64_t run_video;
+static _Atomic bool run_is_held;
+static uint64_t run_lines_ns; /* the machine's own: of the frame so far */
 
 static uint32_t run_ticks_sent;        /* the window's */
 static _Atomic uint32_t run_ticks_run; /* the newest tick the machine has run */
@@ -234,16 +241,22 @@ static bool run_one(void)
     const bool whole = vga_run_frame();
     if (whole && script_is_open())
         script_frame();
+    const bool last = whole && run.exit_on_halt && proc_exited() && !machine_menu_up();
+    if (last)
+        vga_run_frame();
+    /* Counted before the frame is handed over, so the window has the times
+     * of the frame that it shows. */
+    atomic_fetch_add(&run_machine, os_mono_ns() - t0);
+    atomic_fetch_add(&run_video, run_lines_ns);
+    run_lines_ns = 0;
     if (whole)
     {
-        const bool last = run.exit_on_halt && proc_exited() && !machine_menu_up();
-        if (last)
-            vga_run_frame();
+        atomic_fetch_add(&run_made, 1);
         run_publish(last);
         run.done = last;
     }
-    atomic_fetch_add(&run_machine, os_mono_ns() - t0);
     run.held = !whole;
+    atomic_store(&run_is_held, !whole);
     run_bench();
     return whole;
 }
@@ -491,6 +504,32 @@ uint64_t run_machine_ns(void)
     return atomic_load(&run_machine);
 }
 
+uint64_t run_video_ns(void)
+{
+    return atomic_load(&run_video);
+}
+
+uint32_t run_frames_made(void)
+{
+    return atomic_load(&run_made);
+}
+
+bool run_held(void)
+{
+    return atomic_load(&run_is_held);
+}
+
+#ifdef EMU_WITH_DEBUGGER
+static void run_line_timer(bool begin)
+{
+    static uint64_t from;
+    if (begin)
+        from = os_mono_ns();
+    else
+        run_lines_ns += os_mono_ns() - from;
+}
+#endif
+
 void run_set_unpaced(bool on)
 {
     run.unpaced = on;
@@ -530,6 +569,10 @@ void run_prepare(uint32_t *fb, bool exit_on_halt)
 void run_start(void)
 {
     run.owed_to = run.bench_from = os_mono_ns();
+#ifdef EMU_WITH_DEBUGGER
+    if (dbg_is_active())
+        vga_set_draw_timer(run_line_timer);
+#endif
 #if RUN_THREAD
     /* The two more frames a thread needs, shaped as the first. */
     bool frames = true;

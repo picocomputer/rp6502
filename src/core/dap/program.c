@@ -198,6 +198,11 @@ void program_look(void)
     overlays_look(&program.overlays, sram, (const uint8_t *)xram);
 }
 
+void program_look_timed(uint64_t (*clock)(void))
+{
+    overlays_look_timed(&program.overlays, sram, (const uint8_t *)xram, clock);
+}
+
 void program_look_reported(void)
 {
     overlays_look_reported(&program.overlays, sram, (const uint8_t *)xram);

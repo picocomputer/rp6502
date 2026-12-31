@@ -12,6 +12,7 @@
 #include "imgui_internal.h" /* PushOverrideID */
 
 #include "host/sokol/dbg/code.h"
+#include "host/sokol/dbg/sched.h"
 
 extern "C"
 {
@@ -39,6 +40,7 @@ struct Function
 
 static std::vector<Function> g_functions;
 static uint64_t g_cycles; /* of them all */
+static bool g_sorted;     /* g_order and g_lines are of these counts */
 
 static void each(void *, const prof_row_t *row)
 {
@@ -98,6 +100,27 @@ static bool chosen(const Function &f, const overlays_t *ov)
     return false;
 }
 
+/* The job of the window: the counts are added up when there can be other
+ * counts: the profile was started or stopped, the machine ran while it was
+ * on, or the program is another. */
+static void prof_work(void)
+{
+    static bool added, was_on;
+    static uint64_t cycles; /* of the machine, when they were added up */
+    static unsigned program;
+    const bool on = prof_is_on();
+    if (added && on == was_on && program == program_generation() && !(on && cycles != bus_cycles()))
+        return;
+    added = true;
+    was_on = on;
+    cycles = bus_cycles();
+    program = program_generation();
+    g_functions.clear();
+    g_cycles = 0;
+    prof_each(each, nullptr);
+    g_sorted = false;
+}
+
 void prof_draw(const char *title, bool *open)
 {
     if (!*open)
@@ -109,6 +132,8 @@ void prof_draw(const char *title, bool *open)
         ImGui::End();
         return;
     }
+    static const int job = sched_job(title, prof_work);
+    sched_on_screen(job);
     const bool on = prof_is_on();
     if (ImGui::Button(on ? "Stop" : "Start"))
     {
@@ -121,28 +146,6 @@ void prof_draw(const char *title, bool *open)
     ImGui::SameLine();
     ImGui::TextUnformatted(on ? "Counting." : g_functions.empty() ? "Not counting." : "Stopped.");
 
-    /* The counts are added up a few times a second, when there can be other
-     * counts: the profile was started or stopped, the machine ran while it was
-     * on, or the program is another. */
-    static int wait;
-    static bool added, was_on;
-    static uint64_t cycles; /* of the machine, when they were added up */
-    static unsigned program;
-    static bool sorted; /* g_order and g_lines are of these counts */
-    if (wait > 0)
-        wait--;
-    else if (!added || on != was_on || program != program_generation() || (on && cycles != bus_cycles()))
-    {
-        wait = 12;
-        added = true;
-        was_on = on;
-        cycles = bus_cycles();
-        program = program_generation();
-        g_functions.clear();
-        g_cycles = 0;
-        prof_each(each, nullptr);
-        sorted = false;
-    }
     if (ImGui::BeginTable("##profile", 5,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable |
                               ImGuiTableFlags_Sortable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
@@ -167,9 +170,9 @@ void prof_draw(const char *title, bool *open)
         static int sorted_by;
         static bool sorted_down;
         char text[256];
-        if (!sorted || by != sorted_by || down != sorted_down)
+        if (!g_sorted || by != sorted_by || down != sorted_down)
         {
-            sorted = true;
+            g_sorted = true;
             sorted_by = by;
             sorted_down = down;
             g_order.clear();
