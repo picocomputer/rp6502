@@ -32,6 +32,11 @@ void dbgui_discard(void); /* before sg_shutdown */
  * are framebuffer pixels. */
 void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale);
 void dbgui_draw(void);   /* between new_frame and flush */
+
+/* File > Open ROM was chosen, once for each time. The dialog is the desktop's,
+ * which is not asked for under the machine's lock, so the window layer opens
+ * it after dbgui_draw. */
+bool dbgui_open_asked(void);
 void dbgui_flush(void);  /* after draw, outside any sokol-gfx pass */
 void dbgui_render(void); /* into the current sokol-gfx pass */
 

@@ -84,7 +84,7 @@ enum
     OPT_HELP = 256, OPT_SCREENSHOT, OPT_FRAMES, OPT_SCALE, OPT_FILTER, OPT_SCRIPT,
     OPT_SAVE_FILE, OPT_BGCOLOR, OPT_PHI2, OPT_CP, OPT_SEED, OPT_MEMSEED,
     OPT_MEMFILL,
-    OPT_MUTE, OPT_DEBUG, OPT_DAP, OPT_VERSION, OPT_INI,
+    OPT_MUTE, OPT_FULLSCREEN, OPT_DEBUG, OPT_DAP, OPT_VERSION, OPT_INI,
     OPT_CRC, OPT_HEADLESS, OPT_STDIN, OPT_ASPECT, OPT_LIST_OPTIONS,
 #ifndef __EMSCRIPTEN__
     OPT_CREDITS,
@@ -109,6 +109,7 @@ static const struct option longopts[] = {
     {"memseed",      required_argument, NULL, OPT_MEMSEED},
     {"memfill",      required_argument, NULL, OPT_MEMFILL},
     {"mute",         no_argument,       NULL, OPT_MUTE},
+    {"fullscreen",   no_argument,       NULL, OPT_FULLSCREEN},
     {"debug",        no_argument,       NULL, OPT_DEBUG},
     {"dap",          no_argument,       NULL, OPT_DAP},
 #ifndef __EMSCRIPTEN__
@@ -161,6 +162,7 @@ void cli_usage(FILE *out, const char *argv0)
             "  --memfill <byte>          fill RAM and XRAM with one byte, as $FF or 255,\n"
             "                            in place of the random fill of --memseed\n"
             "  --mute                    mute all audio\n"
+            "  --fullscreen              open the window fullscreen\n"
             "  --debug                   on-screen machine debugger (CPU/VIA/disasm); holds\n"
             "                            the window open on stop for inspection; no window\n"
             "                            with --script\n"
@@ -322,6 +324,7 @@ int cli_parse_args(int argc, char **argv, cli_options *o)
             break;
         }
         case OPT_MUTE: o->mute = true; break;
+        case OPT_FULLSCREEN: o->fullscreen = true; break;
         case OPT_DEBUG: o->debug = true; break;
         case OPT_DAP: o->dap = true; break;
 #ifndef __EMSCRIPTEN__

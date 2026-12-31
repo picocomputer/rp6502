@@ -35,6 +35,7 @@ typedef struct
     bool console; /* --stdin */
     bool unpaced; /* --phi2 0 */
     bool mute;
+    bool fullscreen;
     bool debug;
     bool dap;
 #ifndef __EMSCRIPTEN__

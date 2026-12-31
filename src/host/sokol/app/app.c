@@ -66,6 +66,13 @@ void app_set_break(bool (*asked)(void), void (*leave)(void))
     app_break_leave = leave;
 }
 
+static bool app_fullscreen;
+
+void app_set_fullscreen(bool on)
+{
+    app_fullscreen = on;
+}
+
 void app_set_unpaced(bool on)
 {
     run_set_unpaced(on);
@@ -168,6 +175,9 @@ void app_init(void)
 #endif
     gfx_setup();
     host_window_init();
+#ifndef __EMSCRIPTEN__
+    prompt_open_setup();
+#endif
     input_locks();
 #ifdef EMU_WITH_DEBUGGER
     if (dbg_is_active())
@@ -258,7 +268,12 @@ void app_frame(void)
         dbgui_new_frame(sapp_width(), sapp_height(), (double)dt / 1e9, 1.0f);
         dbgui_draw();
         run_unlock();
+        if (dbgui_open_asked())
+            prompt_open();
     }
+#endif
+#ifndef __EMSCRIPTEN__
+    prompt_open_task();
 #endif
     /* After dbgui_draw, because ImGui knows which item the pointer is over only
      * once the windows for this frame are built. */
@@ -444,6 +459,7 @@ void app_cleanup(void)
     gamepad_input_stop();
 #endif
 #ifndef __EMSCRIPTEN__
+    prompt_open_end();
     if (aud_enabled())
         host_audio_close();
 #endif
@@ -490,6 +506,7 @@ int entry_run(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt)
         .width = win_w,
         .height = win_h,
         .high_dpi = true,
+        .fullscreen = app_fullscreen,
         .swap_interval = 1,
         .window_title = "Picocomputer 6502",
         .enable_dragndrop = true,

@@ -263,17 +263,22 @@ static void input_key(const sapp_event *e)
     }
     const bool ctrl = (e->modifiers & SAPP_MODIFIER_CTRL) != 0;
     const bool alt = (e->modifiers & SAPP_MODIFIER_ALT) != 0;
-    /* The system gives no text for a Ctrl or Alt chord, so its character is
-     * guessed, a US keyboard's. Any other key's text arrives as a CHAR. Plain
+    /* The system gives no text for a Ctrl or Alt chord. With Ctrl, the key
+     * event itself has the character of the keyboard's own layout, so Ctrl+Z
+     * is the key marked Z; with Alt it has none, and where it has none the
+     * character is guessed, a US keyboard's. Any other key's text arrives as a CHAR. Plain
      * Ctrl+V is the program's, and types 0x16 as Ctrl+C types 0x03: the paste
      * keys are others (core/hid/key.h). Ctrl+Alt is excluded only where it
      * means AltGr, whose composed character arrives as a CHAR. */
     const bool guess = (ctrl && !alt) || (alt && !(ALTGR_IS_CTRL_ALT && ctrl));
     const uint8_t usage = sokol_to_hid(e->key_code), modifier = input_modifier(e);
+    char ch = guess ? hostkey_guess(usage, modifier, input_sent_locks > 0 && (input_sent_locks & KEYBOARD_LED_CAPSLOCK)) : 0;
+    if (ctrl && !alt && e->char_code >= 32 && e->char_code < 127)
+        ch = (char)e->char_code;
     event_key_t k = {
         .usage = usage,
         .modifier = modifier,
-        .ch = guess ? hostkey_guess(usage, modifier, input_sent_locks > 0 && (input_sent_locks & KEYBOARD_LED_CAPSLOCK)) : 0,
+        .ch = ch,
         .down = e->type == SAPP_EVENTTYPE_KEY_DOWN,
         .repeat = e->key_repeat,
         .meta = true,

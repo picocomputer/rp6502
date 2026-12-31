@@ -15,3 +15,5 @@
 #include "sokol/sokol_app.h"
 #include "sokol/sokol_gfx.h"
 #include "sokol/util/sokol_imgui.h" /* SOKOL_IMGUI_IMPL provided by CMake */
+#define SOKOL_APP_IMGUI_IMPL
+#include "sokol/util/sokol_app_imgui.h" /* the windows of Options > Host */

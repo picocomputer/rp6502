@@ -42,6 +42,7 @@ extern "C"
 #include "host/sokol/dbg/dbgui_layout.h" /* ImGui-owned layout persistence (file side) */
 #include "host/sokol/app/app.h"
 #include "host/sokol/app/gfx.h"      /* window-scale presets */
+#include "host/sokol/app/prompt.h"   /* the Open dialog */
 #include "host/sokol/app/run.h"      /* run_machine_ns */
 #include "osal/os.h"
 #include "core/rom/rom.h"        /* rom_read_asset (ROM Help viewer) */
@@ -56,6 +57,7 @@ extern "C"
 #include "sokol/sokol_app.h"
 #include "sokol/sokol_gfx.h"
 #include "sokol/util/sokol_imgui.h" /* simgui_* + simgui_imtextureid */
+#include "sokol/util/sokol_app_imgui.h" /* the host's frame timing and events */
 
 /* chips UI headers — CHIPS_UI_IMPL is set by CMake on this TU only. Order per
  * ui_dbg.h's "include before the implementation" note. All come from
@@ -92,6 +94,7 @@ static ui_audio_t g_audio;
 static float g_audio_samples[AUD_VIZ_SAMPLES];
 static bool g_inited;
 static bool g_control_open = false;  /* the native "Debug Control" window */
+static bool g_open_asked;            /* File > Open ROM, for after the machine's lock */
 static bool g_step_keys;             /* a window with the step keys has the focus */
 static bool g_credits_open = false;  /* the native "Credits" about box */
 static bool g_rom_help_open = false; /* the loaded ROM's "help" asset viewer */
@@ -744,6 +747,13 @@ static void dbgui_draw_menu(void)
         /* Record the bar's drawn height so the window layer can reserve a strip
          * for it and lay the emulated canvas out below it (dbgui_menu_height). */
         g_menu_h = ImGui::GetWindowSize().y;
+        if (ImGui::BeginMenu("File"))
+        {
+            /* Greyed out where the desktop has no dialog to show. */
+            if (ImGui::MenuItem("Open ROM...", nullptr, false, prompt_can_open()))
+                g_open_asked = true;
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Hardware"))
         {
             ImGui::MenuItem("MOS 65C02 (CPU)", nullptr, &g_cpuwin.open);
@@ -821,6 +831,16 @@ static void dbgui_draw_menu(void)
             }
             if (ImGui::IsItemDeactivatedAfterEdit())
                 ImGui::MarkIniSettingsDirty();
+            /* sokol's own windows of what the desktop gives the emulator. */
+            if (ImGui::BeginMenu("Host"))
+            {
+                sappimgui_draw_hud_menu_item("Frame Timing");
+                sappimgui_draw_event_menu_item("Events");
+                sappimgui_draw_publicstate_menu_item("Window");
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem("Fullscreen", nullptr, sapp_is_fullscreen()))
+                sapp_toggle_fullscreen();
             ImGui::Separator();
             ImGui::MenuItem("ROM Help", nullptr, &g_rom_help_open);
             ImGui::MenuItem("Credits", nullptr, &g_credits_open);
@@ -938,6 +958,7 @@ void dbgui_init(float display_scale)
                                          * cursor writer; a second per-frame setter
                                          * double-applies and flickers on X11/WSLg */
     simgui_setup(&sd);
+    sappimgui_setup();
     /* The debugger's windows are built under the machine's lock, which no call
      * to the desktop's clipboard may be made under: the OS may keep one
      * waiting on another program. A copy goes where the machine's do, to be
@@ -1128,6 +1149,7 @@ void dbgui_discard(void)
     ui_dbg_discard(&g_dbg);
     sg_destroy_view(g_credits_icon_view);
     sg_destroy_image(g_credits_icon_img);
+    sappimgui_shutdown();
     simgui_shutdown();
     g_inited = false;
 }
@@ -1145,6 +1167,7 @@ void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale)
     fd.delta_time = delta_time;
     fd.dpi_scale = dpi_scale;
     simgui_new_frame(&fd);
+    sappimgui_track_frame();
 }
 
 /* Does ui_dbg's breakpoint list hold an execution breakpoint at addr? */
@@ -1296,6 +1319,7 @@ void dbgui_draw(void)
         const ImGuiWindow *nav = GImGui->NavWindow;
         g_step_keys = dis && nav && nav->RootWindow == dis->RootWindow;
     }
+    sappimgui_draw();
     draw_control();
     draw_credits();
     draw_rom_help();
@@ -1411,6 +1435,13 @@ void dbgui_draw(void)
     ui_audio_draw(&g_audio, g_audio.open ? aud_viz_take(g_audio_samples) : 0);
 }
 
+bool dbgui_open_asked(void)
+{
+    const bool asked = g_open_asked;
+    g_open_asked = false;
+    return asked;
+}
+
 void dbgui_flush(void) { simgui_flush(); }
 void dbgui_render(void) { simgui_draw(); }
 
@@ -1475,6 +1506,7 @@ bool dbgui_handle_event(const void *evp)
 {
     const sapp_event *e = (const sapp_event *)evp;
     simgui_handle_event(e);
+    sappimgui_track_event(e);
     ImGuiIO &io = ImGui::GetIO();
     switch (e->type)
     {
