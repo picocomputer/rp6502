@@ -36,14 +36,14 @@ static bool devices_same(const char *word, const value_t *text)
 static value_status_t devices_no(value_pool_t *pool, const char *device, const value_t *key)
 {
     if (key->kind == VALUE_TEXT)
-        return value_fail(pool, VALUE_KEY, "%s has no '%.*s'", device, (int)key->count, key->text);
-    return value_fail(pool, VALUE_KEY, "%s has no %s", device, value_shown(pool, key));
+        return value_fail(pool, VALUE_KEY, "'%s' has no attribute '%.*s'", device, (int)key->count, key->text);
+    return value_fail(pool, VALUE_KEY, "'%s' has no key %s", device, value_shown(pool, key));
 }
 
 static value_status_t devices_flag(value_pool_t *pool, const value_t *v, bool *out)
 {
     int64_t number;
-    const value_status_t status = value_as_number(pool, v, &number);
+    const value_status_t status = value_as_number(pool, "value", v, &number);
     *out = number != 0;
     return status;
 }
@@ -194,7 +194,7 @@ static value_status_t devices_set_keyboard(value_pool_t *pool, const value_t *ke
     int64_t usage;
     if (key->kind == VALUE_TEXT)
         usage = devices_key(key->text, key->count);
-    else if (value_in_range(pool, key, DEVICES_FIRST_KEY, 255, &usage) != VALUE_OK)
+    else if (value_in_range(pool, "key", key, DEVICES_FIRST_KEY, 255, &usage) != VALUE_OK)
         usage = 0;
     if (!usage)
         return devices_no(pool, "keyboard", key);
@@ -281,7 +281,7 @@ static value_status_t devices_set_pad(value_pool_t *pool, int player, const valu
         return status;
     }
     if (!pad->id)
-        return value_fail(pool, VALUE_REFUSED, "pad[%d] not connected", player);
+        return value_fail(pool, VALUE_REFUSED, "pad[%d] is not connected", player);
     int8_t *const sticks[] = {&pad->lx, &pad->ly, &pad->rx, &pad->ry};
     uint8_t *const triggers[] = {&pad->lt, &pad->rt};
     static const char *const stick_names[] = {"lx", "ly", "rx", "ry"}, *const trigger_names[] = {"lt", "rt"};
@@ -289,11 +289,11 @@ static value_status_t devices_set_pad(value_pool_t *pool, int player, const valu
     bool known = false;
     for (int i = 0; i < 4 && !known; i++)
         if ((known = devices_same(stick_names[i], key)) &&
-            (status = value_in_range(pool, v, -128, 127, &number)) == VALUE_OK)
+            (status = value_in_range(pool, stick_names[i], v, -128, 127, &number)) == VALUE_OK)
             *sticks[i] = (int8_t)number;
     for (int i = 0; i < 2 && !known; i++)
         if ((known = devices_same(trigger_names[i], key)) &&
-            (status = value_in_range(pool, v, 0, 255, &number)) == VALUE_OK)
+            (status = value_in_range(pool, trigger_names[i], v, 0, 255, &number)) == VALUE_OK)
             *triggers[i] = (uint8_t)number;
     for (size_t i = 0; i < DEVICES_PAD_BUTTONS && !known; i++)
         if ((known = devices_same(devices_pad_buttons[i].name, key)) &&
@@ -311,7 +311,7 @@ static value_status_t devices_set_pad(value_pool_t *pool, int player, const valu
         while (type && !devices_same(devices_pad_types[type], v))
             type--;
         if (!type && v->kind != VALUE_NONE)
-            return value_fail(pool, VALUE_RANGE, "Unknown gamepad type %s", value_shown(pool, v));
+            return value_fail(pool, VALUE_RANGE, "unknown gamepad type %s", value_shown(pool, v));
         pad->type = (uint8_t)type;
     }
     if (!known)
@@ -404,7 +404,7 @@ static value_status_t devices_set_mouse(value_pool_t *pool, const value_t *key, 
     if (axis == 4)
         return devices_no(pool, "mouse", key);
     int64_t to;
-    const value_status_t status = value_in_range(pool, v, INT32_MIN, INT32_MAX, &to);
+    const value_status_t status = value_in_range(pool, names[axis], v, INT32_MIN, INT32_MAX, &to);
     for (int64_t left = to - at[axis]; status == VALUE_OK && left;)
     {
         event_mouse_t m = {.buttons = devices.mouse_buttons};
@@ -455,18 +455,18 @@ static value_status_t devices_touch(value_pool_t *pool, const value_t *v)
 {
     event_tablet_t t = {0};
     if (v->kind != VALUE_LIST)
-        return value_fail(pool, VALUE_TYPE, "List of [x, y] expected");
+        return value_fail(pool, VALUE_TYPE, "touch must be a list of [x, y], not %s", value_shown(pool, v));
     if (v->count > EVENT_CONTACTS)
-        return value_fail(pool, VALUE_RANGE, "More than %d touches", EVENT_CONTACTS);
+        return value_fail(pool, VALUE_RANGE, "expected at most %d touches, got %d", EVENT_CONTACTS, (int)v->count);
     for (size_t i = 0; i < v->count; i++)
     {
         const value_t *at = &v->list[i];
         int64_t place[2];
         if (at->kind != VALUE_LIST || at->count != 2)
-            return value_fail(pool, VALUE_TYPE, "List of [x, y] expected");
+            return value_fail(pool, VALUE_TYPE, "touch must be a list of [x, y], not %s", value_shown(pool, v));
         for (int k = 0; k < 2; k++)
         {
-            const value_status_t status = value_in_range(pool, &at->list[k], INT16_MIN, INT16_MAX, &place[k]);
+            const value_status_t status = value_in_range(pool, k ? "y" : "x", &at->list[k], INT16_MIN, INT16_MAX, &place[k]);
             if (status != VALUE_OK)
                 return status;
         }
@@ -487,7 +487,7 @@ static value_status_t devices_set_tablet(value_pool_t *pool, const value_t *key,
     const bool pan = devices_same("pan", key);
     if (pan || devices_same("wheel", key))
     {
-        status = value_in_range(pool, v, INT32_MIN, INT32_MAX, &number);
+        status = value_in_range(pool, pan ? "pan" : "wheel", v, INT32_MIN, INT32_MAX, &number);
         for (int64_t left = number - (pan ? devices.tablet_pan : devices.tablet_wheel); status == VALUE_OK && left;)
         {
             const int16_t step = (int16_t)devices_step(&left);
@@ -504,7 +504,7 @@ static value_status_t devices_set_tablet(value_pool_t *pool, const value_t *key,
     bool on;
     if (y || devices_same("x", key))
     {
-        status = value_in_range(pool, v, INT16_MIN, INT16_MAX, &number);
+        status = value_in_range(pool, y ? "y" : "x", v, INT16_MIN, INT16_MAX, &number);
         *(y ? &c.y : &c.x) = (int16_t)number;
     }
     else if (button || hover)
@@ -573,9 +573,9 @@ bool devices_set(value_pool_t *pool, const expr_part_t *part, const value_t *v, 
     const int keys = word == DEVICES_PAD ? 2 : 1;
     int64_t player = 0;
     if (part->count != keys)
-        *status = value_fail(pool, VALUE_TYPE, "Cannot assign to %s", devices_words[word]);
+        *status = value_fail(pool, VALUE_TYPE, "cannot assign to '%s'", devices_words[word]);
     else if (word != DEVICES_PAD ||
-             (*status = value_in_range(pool, &part->keys[0], 0, GAMEPAD_PLAYERS - 1, &player)) == VALUE_OK)
+             (*status = value_in_range(pool, "pad index", &part->keys[0], 0, GAMEPAD_PLAYERS - 1, &player)) == VALUE_OK)
         *status = word == DEVICES_KEYBOARD ? devices_set_keyboard(pool, &part->keys[0], v)
                   : word == DEVICES_PAD ? devices_set_pad(pool, (int)player, &part->keys[1], v)
                   : word == DEVICES_MOUSE ? devices_set_mouse(pool, &part->keys[0], v)

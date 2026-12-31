@@ -102,25 +102,26 @@ static value_status_t memory_resolve(value_pool_t *pool, const expr_place_t *pla
             if (strlen(ov->at[i].name) == place->space_len && !memcmp(ov->at[i].name, place->space, place->space_len))
                 overlay = i;
         if (overlay < 0)
-            return value_fail(pool, VALUE_REFUSED, "Unknown memory '%.*s'", (int)place->space_len, place->space);
+            return value_fail(pool, VALUE_REFUSED, "unknown memory '%.*s'", (int)place->space_len, place->space);
         *in_xram = ov->at[overlay].xram;
     }
     if (of->name && of->xram != *in_xram)
-        return value_fail(pool, VALUE_REFUSED, *in_xram ? "%.*s is not in XRAM" : "%.*s is in XRAM", len, of->name);
+        return value_fail(pool, VALUE_REFUSED, *in_xram ? "'%.*s' is not in XRAM" : "'%.*s' is in XRAM", len, of->name);
     if (overlay >= 0 && of->name && of->overlay != overlay)
-        return value_fail(pool, VALUE_REFUSED, "%.*s is not in %s", len, of->name, ov->at[overlay].name);
+        return value_fail(pool, VALUE_REFUSED, "'%.*s' is not in overlay '%s'", len, of->name, ov->at[overlay].name);
     if (overlay < 0 && of->name)
         overlay = of->overlay;
     if (overlay >= 0 && !ov->at[overlay].loaded)
-        return value_fail(pool, VALUE_REFUSED, "Overlay %s not loaded", ov->at[overlay].name);
+        return value_fail(pool, VALUE_REFUSED, "overlay '%s' is not loaded", ov->at[overlay].name);
     if (place->addr < 0 || place->addr > 0xFFFF)
-        return value_fail(pool, VALUE_REFUSED, "Address %" PRId64 " out of range", place->addr);
+        return value_fail(pool, VALUE_REFUSED, "address must be in range(0, 65536), not %" PRId64, place->addr);
     const int64_t end = place->addr + count * place->size;
     if (end > 0x10000)
-        return value_fail(pool, VALUE_REFUSED, "Past the end of memory");
+        return value_fail(pool, VALUE_REFUSED, "memory out of range: %" PRId64 " bytes at $%04X", count * place->size,
+                          (unsigned)place->addr);
     for (int64_t addr = place->addr; addr < end && !*in_xram; addr++)
         if (memory_unassigned((uint32_t)addr))
-            return value_fail(pool, VALUE_REFUSED, "Address $%04X unassigned", (unsigned)addr);
+            return value_fail(pool, VALUE_REFUSED, "address $%04X is unassigned", (unsigned)addr);
     return VALUE_OK;
 }
 
@@ -163,14 +164,19 @@ static value_status_t memory_fits(value_pool_t *pool, const expr_place_t *place,
     if (v->kind != VALUE_NUMBER && v->kind != VALUE_BOOL)
     {
         int64_t unused;
-        return value_as_number(pool, v, &unused);
+        return value_as_number(pool, "", v, &unused);
     }
     const int bits = 8 * place->size;
     const uint64_t most = UINT64_MAX >> (64 - bits + place->is_signed);
     if (v->negative ? place->is_signed && ~v->bits <= most : v->bits <= most)
         return VALUE_OK;
-    return value_fail(pool, VALUE_RANGE, "%s out of range for %sint%d", value_shown(pool, v),
-                      place->is_signed ? "" : "u", bits);
+    char low[24] = "0", high[24] = "18446744073709551616";
+    if (most < UINT64_MAX)
+        snprintf(high, sizeof high, "%" PRIu64, most + 1);
+    if (place->is_signed)
+        snprintf(low, sizeof low, "-%s", high);
+    return value_fail(pool, VALUE_RANGE, "%sint%d must be in range(%s, %s), not %s", place->is_signed ? "" : "u", bits,
+                      low, high, value_shown(pool, v));
 }
 
 /* Nothing is written unless all of it can be. */
@@ -182,9 +188,9 @@ static value_status_t memory_set_all(value_pool_t *pool, const expr_place_t *pla
     bool in_xram;
     value_status_t status = memory_resolve(pool, place, count, &in_xram);
     if (status == VALUE_OK && place->is_list && !list)
-        status = value_fail(pool, VALUE_TYPE, "List of %" PRId64 " expected", place->count);
+        status = value_fail(pool, VALUE_TYPE, "expected a list of %" PRId64 ", not '%s'", place->count, value_type(value));
     if (status == VALUE_OK && place->is_list && count != place->count)
-        status = value_fail(pool, VALUE_RANGE, "List of %" PRId64 " expected, got %" PRId64, count, place->count);
+        status = value_fail(pool, VALUE_RANGE, "expected a list of %" PRId64 ", got %" PRId64, place->count, count);
     for (int64_t i = 0; i < count && status == VALUE_OK; i++)
         status = memory_fits(pool, place, &values[i]);
     if (status != VALUE_OK)
@@ -226,13 +232,13 @@ value_status_t memory_store(value_pool_t *pool, const expr_place_t *place, const
 value_status_t memory_code(value_pool_t *pool, const value_t *v, const expr_origin_t *of, uint16_t *addr, int *overlay)
 {
     int64_t number;
-    const value_status_t status = value_as_number(pool, v, &number);
+    const value_status_t status = value_as_number(pool, "address", v, &number);
     if (status != VALUE_OK)
         return status;
     if (number < 0 || number > 0xFFFF)
-        return value_fail(pool, VALUE_REFUSED, "Address %" PRId64 " out of range", number);
+        return value_fail(pool, VALUE_REFUSED, "address must be in range(0, 65536), not %" PRId64, number);
     if (of->name && of->xram)
-        return value_fail(pool, VALUE_REFUSED, "%.*s is in XRAM", (int)of->len, of->name);
+        return value_fail(pool, VALUE_REFUSED, "'%.*s' is in XRAM", (int)of->len, of->name);
     *addr = (uint16_t)number;
     *overlay = of->name ? of->overlay : OVERLAY_NONE;
     return VALUE_OK;

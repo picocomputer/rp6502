@@ -58,6 +58,7 @@ typedef struct
     uint16_t addr;
     uint32_t size;
     int overlay;
+    const char *region; /* owned by dl; NULL for none */
 } dwarf_section_t;
 
 int dwarf_line_sections(const dwarf_line_t *dl, dwarf_section_t *out, int max);

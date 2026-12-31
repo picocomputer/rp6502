@@ -176,8 +176,8 @@ class Branches(unittest.TestCase):
     def test_reach(self):
         self.assertEqual(code(" beq far\n .res 127\nfar: nop")[:2], bytes.fromhex("F07F"))
         self.assertEqual(code("back: .res 126\n bne back")[-2:], bytes.fromhex("D080"))
-        self.assertIn("(1 too many); write jeq", errors(" beq far\n .res 128\nfar: nop")[0])
-        self.assertIn("(1 too many); write jne", errors("back: .res 127\n bne back")[0])
+        self.assertEqual(errors(" beq far\n .res 128\nfar: nop"), ["1:6: branch target out of range: 128 bytes, limit 127"])
+        self.assertEqual(errors("back: .res 127\n bne back"), ["2:6: branch target out of range: -129 bytes, limit -128"])
 
     def test_long_form_only_when_needed(self):
         self.assertEqual(code(" jeq far\n .res 127\nfar: nop")[:2], bytes.fromhex("F07F"))
@@ -221,7 +221,7 @@ class Cycles(unittest.TestCase):
         self.assertEqual(errors(text + '\n.assert cycles(a1, b1).max < 8, f"{cycles(a1, b1)}"'), ["7:1: 7+"])
         self.assertEqual(errors(text + "\n.assert cycles(a1, b1).max == 8 and cycles(a1, a1) == (0, 0)"), [])
         self.assertEqual(errors(text + "\n.assert cycles(b1, a1).min"),
-                         ["7:9: cycles() goes from $0207 to $0200, which is before it"])
+                         ["7:9: cycles() end $0200 is before start $0207"])
         self.assertEqual(code(" .byte cycles(5, 9).max, 1"), b"\0\1")
         program = build(text)
         self.assertEqual(program.cycles(program.value("a1"), program.value("t")), (13, 14))
@@ -232,8 +232,8 @@ class Cycles(unittest.TestCase):
         self.assertEqual(code(text + " .res 200\nt:")[8:10], b"\x08\4")
         self.assertEqual(code(".if size(s, e) == 3\n nop\n.end\ns: .res 3\ne:"), b"\xEA\0\0\0")
         self.assertEqual(errors(" .byte size(1, 2, 3)\n .byte cycles(1).max"), [
-            "1:8: size() takes two addresses: size(start, end)", "2:8: cycles() takes two addresses: cycles(start, end)"])
-        self.assertEqual(errors(text + "t: .byte size(b1, a1)"), ["4:10: size() goes from $0205 to $0200, which is before it"])
+            "1:8: size() takes 2 arguments but 3 were given", "2:8: cycles() missing 1 required positional argument: 'end'"])
+        self.assertEqual(errors(text + "t: .byte size(b1, a1)"), ["4:10: size() end $0200 is before start $0205"])
 
     def test_python_can_decide_by_them(self):
         text = "if cycles(a1, b1).max > 3: asm(' nop')\na1: lda {}\nb1:"
@@ -244,9 +244,9 @@ class Cycles(unittest.TestCase):
         program = build(".macro m\n sta ($10),y\n.end\n lda #1\n m\n.byte 5\nl: bbr1 $10,l\n jmp (l,x)\n asl")
         self.assertEqual(
             [(i.addr, i.size, i.op, i.mode, str(i.cycles), i.segment, i.where.line) for i in program.instructions()], [
-                (0x200, 2, "lda", "#", "2", "anon_0200", 4), (0x202, 2, "sta", "(zp),y", "6", "anon_0200", 2),
-                (0x205, 3, "bbr1", "zp,rel", "5+", "anon_0200", 7), (0x208, 3, "jmp", "(abs,x)", "6", "anon_0200", 8),
-                (0x20B, 1, "asl", "", "2", "anon_0200", 9)])
+                (0x200, 2, "lda", "#", "2", "org_0200", 4), (0x202, 2, "sta", "(zp),y", "6", "org_0200", 2),
+                (0x205, 3, "bbr1", "zp,rel", "5+", "org_0200", 7), (0x208, 3, "jmp", "(abs,x)", "6", "org_0200", 8),
+                (0x20B, 1, "asl", "", "2", "org_0200", 9)])
 
 
 class Warnings(unittest.TestCase):
@@ -256,13 +256,13 @@ class Warnings(unittest.TestCase):
 
     def test_a_character_as_an_address(self):
         self.assertEqual(self.warnings(" nop\n lda 'A'"), [
-            "2:6: this is the address $41; write #'A' for the character, or z:'A' if you mean the address"])
+            "2:6: 'A' is the address $41, not a character"])
         self.assertEqual(self.warnings(" lda z:'A'\n lda a:'A'\n lda 'A'+$0500\n lda #'A'\n sta 'A'\n ldx 40"), [])
 
     def test_a_prefix_that_takes_too_little(self):
         self.assertEqual(self.warnings(" lda #<t+1\n lda  # >t - 1 ; hm"), [
-            "1:7: < takes only t, not t+1; write #<(t+1), or #(<t)+1 if you mean that",
-            "2:9: > takes only t, not t - 1; write #>(t - 1), or #(>t) - 1 if you mean that"])
+            "1:7: '<' applies to 't', not to 't+1'",
+            "2:9: '>' applies to 't', not to 't - 1'"])
         self.assertEqual(len(self.warnings(" lda #<(t-1)+1\n lda #<max(1, 2)*3\n lda #<*+1")), 3)
         for quiet in ("<(t+1)", "(<t)+1", "<t-<5", ">t-(<t)//9", "<-5", "<[1, 2+3][0]", ">t & 15", "<t if t+1 else 3", "<max(1, 2+3)"):
             with self.subTest(quiet):
@@ -353,25 +353,25 @@ class Expressions(unittest.TestCase):
 
     def test_a_name_means_one_thing(self):
         for text, *want in (
-            ("next: nop\nmap = 3\nEOFError: nop\nsize: nop\nclass: nop", "1:1: next is a Python function and cannot be a name",
-             "2:1: map is a Python type and", "3:1: EOFError is a Python exception and", "4:1: size is a function of the assembler and",
-             "5:1: class is a Python keyword and"),
-            (".macro m len\n.end\n.for id in [1]\n.end\n.namespace max\n.end\n.segment min", "1:10: len is a", "3:6: id is a",
-             "5:1: max is a", "7:1: min is a"),
+            ("next: nop\nmap = 3\nEOFError: nop\nsize: nop\nclass: nop", "1:1: cannot use built-in 'next' as a symbol",
+             "2:1: cannot use built-in 'map' as a symbol", "3:1: cannot use built-in 'EOFError' as a symbol", "4:1: cannot use function 'size' as a symbol",
+             "5:1: cannot use keyword 'class' as a symbol"),
+            (".macro m len\n.end\n.for id in [1]\n.end\n.namespace max\n.end\n.segment min", "1:10: cannot use built-in 'len' as a parameter", "3:6: cannot use built-in 'id' as a symbol",
+             "5:1: cannot use built-in 'max' as a symbol", "7:1: cannot use built-in 'min' as a symbol"),
             ("k = 1\nl: nop\n.macro m\n.end\n.namespace n\n.end\nif True:\n    k = 2\nl, m = 3, 4\nimport os as n",
-             "8:5: k is already a constant, defined on line 1", "9:1: l is already a label, defined on line 2",
-             "9:1: m is already a macro, defined on line 3", "10:1: n is already a namespace, defined on line 5"),
+             "8:5: symbol 'k' is already defined on line 1", "9:1: macro 'm' is already defined on line 3",
+             "9:1: symbol 'l' is already defined on line 2", "10:1: namespace 'n' is already defined on line 5"),
             ("if True:\n    k = 2\nimport os\nclass c: pass\ndef d(): pass\nk = 1\nos: nop\n.macro c\n.end\nd = 5",
-             "6:1: k is already a Python variable, defined on line 2", "7:1: os is already a Python module, defined on line 3",
-             "8:1: c is already a Python class, defined on line 4", "10:1: d is already a Python function, defined on line 5"),
-            ("from math import *\npi: nop", "2:1: pi is already a Python variable, defined on line 1"),
-            (".macro m n\n.end\n m(5)", "3:2: m is a macro; write it without the parentheses"),
-            ("foo: nop\ndef foo(): return 1\n .byte foo()\n foo", "2:1: foo is already a label, defined on line 1"),
-            (".macro m p\np: nop\n.end\n m 1\n.for i in [1]\ni: nop\n.end", "2:1: p is already a parameter of this macro",
-             "6:1: i is already the variable of this .for"),
-            ("def q(): return 1\nasm('q: nop')", "2:6: q is already a Python function, defined on line 1"),
-            ("foo: nop\n foo", "2:2: foo is a label, defined on line 1, and not an instruction"),
-            (" lda len\n next 5", "1:6: len is a Python function, not a value", "2:2: next is a Python function, not an instruction"),
+             "6:1: symbol 'k' is already defined on line 2", "7:1: symbol 'os' is already defined on line 3",
+             "8:1: symbol 'c' is already defined on line 4", "10:1: symbol 'd' is already defined on line 5"),
+            ("from math import *\npi: nop", "2:1: symbol 'pi' is already defined on line 1"),
+            (".macro m n\n.end\n m(5)", "3:2: macro 'm' is not callable"),
+            ("foo: nop\ndef foo(): return 1\n .byte foo()\n foo", "2:1: symbol 'foo' is already defined on line 1"),
+            (".macro m p\np: nop\n.end\n m 1\n.for i in [1]\ni: nop\n.end", "2:1: symbol 'p' is already a parameter of the macro",
+             "6:1: symbol 'i' is already the variable of the '.for'"),
+            ("def q(): return 1\nasm('q: nop')", "2:6: symbol 'q' is already defined on line 1"),
+            ("foo: nop\n foo", "2:2: unknown instruction 'foo'"),
+            (" lda len\n next 5", "1:6: cannot use built-in 'len' as a value", "2:2: unknown instruction 'next'"),
         ):
             with self.subTest(text):
                 found = errors(text)
@@ -422,109 +422,112 @@ class Errors(unittest.TestCase):
 
     def test_messages(self):
         for text, *wanted in (
-            (" ldq #5", "1:2: ldq is not an instruction"),
-            (" lad #5", "1:2: lad is not an instruction"),
-            (" sta RIA_TX", '1:6: RIA_TX is not defined; write .include "rp6asm.inc", which has it'),
-            (" xreg 1", '1:2: xreg is not an instruction; write .include "rp6asm.inc", which has it'),
-            (" ldx (5)", "1:6: there is no ldx (address); there is ldx #value, ldx address, ldx address,y"),
-            (" lda (5),x", "1:6: no instruction has (address),x; through a pointer"),
-            (" lda (5,y)", "1:6: no instruction has (address,y); through a pointer"),
+            (" ldq #5", "1:2: unknown instruction 'ldq'"),
+            (" lad #5", "1:2: unknown instruction 'lad'"),
+            (" sta RIA_TX", "1:6: symbol 'RIA_TX' is not defined"),
+            (" xreg 1", "1:2: unknown instruction 'xreg'"),
+            (" ldx (5)", "1:6: invalid addressing mode 'ldx (address)'"),
+            (" lda (5),x", "1:6: invalid addressing mode 'lda (address),x'"),
+            (" lda (5,y)", "1:6: invalid addressing mode 'lda (address,y)'"),
             (" stx $1234,y", "1:6: $1234 is not in zero page"),
-            (" inx 5", "1:6: inx takes no operand"),
-            (" sta", "1:2: sta needs an operand: sta address,"),
-            (" lda 5,z", "1:6: after the comma in lda's operand comes x or y"),
-            (" lda #300", "1:7: 300 ($12C) does not fit in one byte"),
-            (" .byte 1, -200", "1:11: -200 does not fit in one byte, which holds down to -128"),
-            (" .word 70000", "1:8: 70000 ($11170) does not fit in two bytes"),
-            (" lda mesage\nmessage: rts", "1:6: mesage is not defined"),
-            (" lda Message\nmessage: rts", "1:6: Message is not defined"),
-            ("@a: nop\nb: jmp @a", "2:8: @a on line 1 cannot be seen from here"),
-            (" jmp :-", "1:6: :- finds nothing"),
-            ("start ldx #0\n bra start", "1:1: a label needs its colon; write start:"),
-            ("loop\n bra loop", "1:1: loop is not an instruction; if it is a label, it needs its colon: loop:"),
-            ("a1: nop\na1: nop", "2:1: a1 is already defined on line 1"),
-            ("v = 1\nv = 2", "2:1: v is already defined on line 1"),
-            ("x = 1", "1:1: x is a register"),
-            ("v = w\nw = v", "1:5: the value of v depends on itself, through w"),
-            ("v = v + 1\n lda #v", "1:5: the value of v depends on itself"),
-            ("v = 1 +\n lda v", "1:7: a value is missing after +"),
-            (' .byte "hi', '1:8: this text has no closing "'),
-            (" .byte 'hi'", '1:8: single quotes hold one character; for text write "hi"'),
-            (" lda (5,x", "1:6: this ( is never closed"),
-            (" .byte [1, 2\nv: ldq", "1:8: this [ is never closed", "2:4: ldq"),
-            (" lda #5 6", "1:9: did not expect 6 after 5"),
-            (" lda #", "1:7: a value is missing here"),
-            (" .byte 1 +", "1:10: a value is missing after +"),
-            (" .byte 5/2", "1:8: 2.5 is not a whole number; divide with //"),
-            (" .byte 0x1G", "1:8: 0x1G is not a number"),
-            (" .byte 1//0", "1:8: cannot work this out: "),
-            (" .byte table(3)", "1:8: there is no function table"),
-            (" .byt 5", "1:2: there is no .byt"),
-            (" .org $200", "1:2: there is no .org"),
-            (' .incbin "x"', '1:2: there is no .incbin'),
-            (".ifdef K", "1:1: there is no .ifdef"),
-            (" .setcpu 5", "1:2: there is no .setcpu"),
-            (" byte 5", "1:2: byte is not an instruction"),
-            ("!text 5", "1:1: a line cannot start with !"),
-            ("// hi", "1:1: a line cannot start with /; a comment starts with ;"),
-            ("- dex", "1:1: a line cannot start with -; write : for a label"),
-            ("v equ 5", "1:1: v is not an instruction"),
-            ("v += 5\n lda v", "1:1: write v = value"),
-            ("v = 1\nv += 5\n lda v", "2:1: v is a constant, and its value cannot change"),
-            ("jmp return\nreturn: rts\n sta in", "1:5: return is a Python keyword", "2:1: return is a Python keyword", "3:6: in is"),
-            (" bbr0 $1234,*", "1:7: 4660 ($1234) is not in zero page"),
-            (" jsr s::v", "1:7: cannot read this expression at :"),
-            (" lda #.lobyte(5)", "1:7: cannot read this expression at ."),
-            (" .byte 1 .and 2, 1 <> 2", "1:11: and is a Python keyword and cannot be a name"),
-            (" .byte 1 <> 2", "1:10: write != for <>"),
-            (" lda #<(1000 / 10)", "1:7: 100.0 is not a whole number; divide with //"),
-            (r" cmp #'\'", r"1:7: a backslash is '\\'"),
-            ('t = """', '1:5: this text has no closing """'),
-            (' .byte 5 # five', "1:10: # goes only before an instruction's whole operand; a comment starts with ;"),
-            (" .byte open(1)", "1:8: open() cannot be used in an expression"),
-            ("v: = 5", "1:4: write v = value, without the colon"),
-            ("my-label: dex\n jmp my-label", "1:1: my-label cannot be a name"),
-            ("caf\u00e9: dex", "1:1: caf\u00e9 cannot be a name"),
-            ("v : dex\n jmp v", "1:1: no space goes before the colon; write v:"),
-            ("my label: dex\n jmp label", "1:1: a label is one word; write my_label:"),
-            ("\u00a0dex", "1:1: this is no plain space but a no-break space (U+00A0)"),
-            (" lda \u200b5", "1:6: there is a character here that cannot be seen, zero width space (U+200B)"),
-            (" lda v #1\nv = 5", "1:8: # goes only before an instruction's whole operand; a comment"),
-            (" .byte #1", "1:8: # goes only before"),
-            (" lda #1 : ldx #2", "1:11: one instruction goes on each line"),
-            (" dex : dex", "1:8: one instruction goes on each line"),
-            (" asl a ldx #2", "1:8: one instruction goes on each line"),
-            (" .byte 1 : .byte 2", "1:12: one instruction goes on each line"),
-            (" bne -", "1:6: write :- for the : label before"),
-            ("v: bne v:", "1:9: the colon goes only where the label is defined; write v"),
-            (" lda.w 5", "1:5: leave out .w; before an address"),
-            (" lda !5", "1:6: there is no ! before an address; a: forces"),
-            (' lda "A"', "1:6: a number is needed here, not the text \"A\"; write #'A'"),
-            (" lda #'A ; it's", "1:7: a character is written between two quotes"),
-            (" .byte '\u00e9'", "1:8: \u00e9 is not an ASCII character"),
-            (' .byte "\u00e9"', "1:8: \u00e9 is not an ASCII character"),
-            (r' .byte "C:\xyz"', '1:8: cannot read this expression at "C:'),
-            (" .byte (await v)", "1:9: await cannot be used"),
-            (" .byte " + "-" * 20000 + "1", "1:8: this expression is too long"),
-            (" .byte high(5)", "1:8: there is no function high"),
-            (" .byte 1 && 2", "1:10: write and for &&"),
-            (" .byte (1]", "1:8: this ( is closed by a ]"),
-            (" lda [5],y", "1:6: a pointer goes in round brackets"),
-            (" lda (5,x),y", "1:6: no instruction has (address,x),y"),
-            (" bne a:*", "1:6: bne takes no a: before its address"),
-            (" sta a:($12),y", "1:6: sta (address),y has no absolute form"),
-            (" lda z:v\nv = $1234", "1:8: $1234 is not in zero page, $00 to $FF; leave out the z:"),
-            (" * = 4\n beq -4", "2:6: -4 is not an address"),
-            (" lda #1 << 99", "1:7: a number of 100 bits does not fit"),
-            (" .res -1", "1:7: -1 is not a size"),
-            (" .res 1, 2, v\nv = 1", "1:13: .res takes a count and at most one value"),
-            (" * = $0200\n .res 9\n * = $0204\n nop", "3:2: anon_0204, $0204 to $0204, overlaps anon_0200, $0200 to $0208, by 1 byte"),
-            (" * = $FFFF\n lda #5", "2:2: this goes past $FFFF, the end of memory; write the .segment that it belongs in above this line"),
-            ("s: .res 10 - (e - s)\ne:", "1:9: the program cannot be laid out"),
-            (".if 1\n ldq\n.end\n ldx", "2:2: ldq", "4:2: ldx needs an operand"),
-            (".data", "1:1: there is no .data"),
-            (" .byte (1,\n  300", "1:8: this ( is never closed", "2:3: a name or an instruction"),
-            (" .byte [1,\n  2, w]", "2:6: w is not defined"),
+            (" inx 5", "1:6: inx takes 0 operands but 1 was given"),
+            (" sta", "1:2: sta missing required operand"),
+            (" lda 5,z", "1:6: invalid addressing mode 'lda address,address'"),
+            (" lda #300", "1:7: byte must be in range(0, 256), not 300"),
+            (" .byte 1, -200", "1:11: byte must be in range(-128, 256), not -200"),
+            (" .word 70000", "1:8: word must be in range(0, 65536), not 70000"),
+            (" lda mesage\nmessage: rts", "1:6: symbol 'mesage' is not defined"),
+            (" lda Message\nmessage: rts", "1:6: symbol 'Message' is not defined"),
+            ("@a: nop\nb: jmp @a", "2:8: symbol '@a' is out of scope: defined on line 1"),
+            (" jmp :-", "1:6: label ':-' is not defined"),
+            ("start ldx #0\n bra start", "1:1: expected ':' after 'start'"),
+            ("loop\n bra loop", "1:1: unknown instruction 'loop'"),
+            ("a1: nop\na1: nop", "2:1: symbol 'a1' is already defined on line 1"),
+            ("v = 1\nv = 2", "2:1: symbol 'v' is already defined on line 1"),
+            ("x = 1", "1:1: cannot use register 'x' as a symbol"),
+            ("v = w\nw = v", "1:5: symbol 'v' depends on itself through 'w'"),
+            ("v = v + 1\n lda #v", "1:5: symbol 'v' depends on itself"),
+            ("v = 1 +\n lda v", "1:7: expected a value after '+'"),
+            (' .byte "hi', "1:8: unterminated string literal"),
+            (" .byte 'hi'", "1:8: expected a character, but string of length 2 found"),
+            (" lda (5,x", "1:6: '(' was never closed"),
+            (" .byte [1, 2\nv: ldq", "1:8: '[' was never closed", "2:4: unknown instruction 'ldq'"),
+            (" lda #5 6", "1:9: invalid syntax: '6'"),
+            (" lda #", "1:7: expected a value after '#'"),
+            (" .byte 1,", "1:10: expected a value after ','"),
+            (" .align", "1:8: expected a value after '.align'"),
+            (" .byte ''", "1:8: expected a character, but string of length 0 found"),
+            (" .byte 1 +", "1:10: expected a value after '+'"),
+            (" .byte 5/2", "1:8: expected an integer, not 'float'"),
+            (" .byte 0x1G", "1:8: invalid hexadecimal literal '0x1G'"),
+            (" .byte 1//0", "1:8: ZeroDivisionError: integer division or modulo by zero"),
+            (" .byte table(3)", "1:8: symbol 'table' is not defined"),
+            (" .byt 5", "1:2: unknown directive '.byt'"),
+            (" .org $200", "1:2: unknown directive '.org'"),
+            (' .incbin "x"', "1:2: unknown directive '.incbin'"),
+            (".ifdef K", "1:1: unknown directive '.ifdef'"),
+            (" .setcpu 5", "1:2: unknown directive '.setcpu'"),
+            (" byte 5", "1:2: unknown instruction 'byte'"),
+            ("!text 5", "1:1: invalid syntax: '!'"),
+            ("// hi", "1:1: invalid syntax: '/'"),
+            ("- dex", "1:1: invalid syntax: '-'"),
+            ("v equ 5", "1:1: unknown instruction 'v'"),
+            ("v += 5\n lda v", "1:1: invalid syntax: '+='"),
+            ("v = 1\nv += 5\n lda v", "2:1: cannot assign to constant 'v'"),
+            ("jmp return\nreturn: rts\n sta in", "1:5: cannot use keyword 'return' as a symbol", "2:1: cannot use keyword 'return' as a symbol", "3:6: cannot use keyword 'in' as a symbol"),
+            (" bbr0 $1234,*", "1:7: $1234 is not in zero page"),
+            (" jsr s::v", "1:7: invalid syntax: ':'"),
+            (" lda #.lobyte(5)", "1:7: invalid syntax: '.'"),
+            (" .byte 1 .and 2, 1 <> 2", "1:11: cannot use keyword 'and' as a symbol"),
+            (" .byte 1 <> 2", "1:10: invalid syntax: '<>'"),
+            (" lda #<(1000 / 10)", "1:7: expected an integer, not 'float'"),
+            (r" cmp #'\'", "1:7: unterminated string literal"),
+            ('t = """', "1:5: unterminated triple-quoted string literal"),
+            (' .byte 5 # five', "1:10: invalid syntax: '#'"),
+            (" .byte open(1)", "1:8: cannot call 'open' in an expression"),
+            ("v: = 5", "1:4: invalid syntax: '='"),
+            ("my-label: dex\n jmp my-label", "1:1: invalid symbol 'my-label'"),
+            ("caf\u00e9: dex", "1:1: invalid symbol 'café'"),
+            ("v : dex\n jmp v", "1:1: unexpected space before ':'"),
+            ("my label: dex\n jmp label", "1:1: invalid syntax: 'my label: dex'"),
+            ("\u00a0dex", "1:1: invalid non-printable character U+00A0"),
+            (" lda \u200b5", "1:6: invalid non-printable character U+200B"),
+            (" lda v #1\nv = 5", "1:8: invalid syntax: '#'"),
+            (" .byte #1", "1:8: invalid syntax: '#'"),
+            (" lda #1 : ldx #2", "1:11: invalid syntax: 'ldx'"),
+            (" dex : dex", "1:8: invalid syntax: 'dex'"),
+            (" asl a ldx #2", "1:8: invalid syntax: 'ldx'"),
+            (" .byte 1 : .byte 2", "1:12: invalid syntax: '.byte'"),
+            (" bne -", "1:6: invalid syntax: '-'"),
+            ("v: bne v:", "1:9: invalid syntax: ':'"),
+            (" lda.w 5", "1:5: invalid syntax: '.w'"),
+            (" lda !5", "1:6: invalid syntax: '!'"),
+            (' lda "A"', "1:6: expected an integer, not 'str'"),
+            (" lda #'A ; it's", "1:7: unterminated string literal"),
+            (" .byte '\u00e9'", "1:8: invalid character '\u00e9' (U+00E9)"),
+            (' .byte "\u00e9"', r"1:8: 'ascii' codec can't encode character '\xe9' in position 0: ordinal not in range(128)"),
+            (r' .byte "C:\xyz"', "1:8: invalid syntax: '\"C:\\xyz\"'"),
+            (" .byte (await v)", "1:9: 'await' outside function"),
+            (" .byte " + "-" * 20000 + "1", "1:8: maximum recursion depth exceeded during compilation"),
+            (" .byte high(5)", "1:8: symbol 'high' is not defined"),
+            (" .byte 1 && 2", "1:10: invalid syntax: '&&'"),
+            (" .byte (1]", "1:8: closing parenthesis ']' does not match opening parenthesis '('"),
+            (" lda [5],y", "1:6: invalid syntax: '['"),
+            (" lda (5,x),y", "1:6: invalid addressing mode 'lda (address,x),y'"),
+            (" bne a:*", "1:6: invalid syntax: 'a:'"),
+            (" sta a:($12),y", "1:6: 'sta (address),y' has no absolute form"),
+            (" lda z:v\nv = $1234", "1:8: $1234 is not in zero page"),
+            (" * = 4\n beq -4", "2:6: address must be in range(0, 65536), not -4"),
+            (" lda #1 << 99", "1:7: byte must be in range(0, 256), not an integer of 100 bits"),
+            (" .res -1", "1:7: size must be in range(0, 65537), not -1"),
+            (" .res 1, 2, v\nv = 1", "1:13: .res takes 2 arguments but 3 were given"),
+            (" * = $0200\n .res 9\n * = $0204\n nop", "3:2: segment 'org_0204' overlaps 'org_0200' by 1 byte at $0204"),
+            (" * = $FFFF\n lda #5", "2:2: segment 'org_FFFF' is too large by 1 byte: ends at $10000, limit $FFFF"),
+            ("s: .res 10 - (e - s)\ne:", "1:9: layout never settles: this depends on an address that it moves"),
+            (".if 1\n ldq\n.end\n ldx", "2:2: unknown instruction 'ldq'", "4:2: ldx missing required operand"),
+            (".data", "1:1: unknown directive '.data'"),
+            (" .byte (1,\n  300", "1:8: '(' was never closed", "2:3: invalid syntax: '300'"),
+            (" .byte [1,\n  2, w]", "2:6: symbol 'w' is not defined"),
         ):
             with self.subTest(text):
                 found = errors(text)
@@ -649,23 +652,23 @@ done:
     def test_whether_an_argument_was_given(self):
         text = ".macro m n=None, op=None\n.if n is not None\n{n}:\n.end\n.if op is None\n nop\n.else\n {op} #5\n.end\n.end\n"
         self.assertEqual(runs(text + " m\n m first\n m op=lda\n lda first"), (1, bytes.fromhex("EA EA A905 AD0102")))
-        self.assertEqual(errors(".macro m n=None\n.if n is not None\n lda n\n.end\n.end\n m\n m zork"), ["7:4: zork is not defined"])
+        self.assertEqual(errors(".macro m n=None\n.if n is not None\n lda n\n.end\n.end\n m\n m zork"), ["7:4: symbol 'zork' is not defined"])
 
     def test_any_number_of_arguments(self):
         text = ".macro m p, *rest\n .byte p, len(rest), rest\n.for v in rest\n .byte <v\n.end\n.end\n m 1\n m 2, 3, k\nk = 4"
         self.assertEqual(code(text), bytes.fromhex("0100 0202 0304 0304"))
-        self.assertEqual(errors(text + "\n m"), ["10:2: m needs p, and p is missing"])
-        self.assertEqual(errors(text + "\n m 1, q=2"), ["10:9: m has no q, only p, *rest"])
+        self.assertEqual(errors(text + "\n m"), ["10:2: m missing required argument: 'p'"])
+        self.assertEqual(errors(text + "\n m 1, q=2"), ["10:9: m got an unexpected keyword argument 'q'"])
         self.assertEqual(code(".macro zeros *names\n.for n in names\n{n}: .byte 0\n.end\n.end\n zeros p, q\n .word q"),
                          bytes.fromhex("0000 0102"))
         # A list that holds a value from further down, in an expression that waits for another.
         self.assertEqual(code(".macro m p, *rest\n .byte [p] + [<v for v in rest]\n.end\n m k, l\nk = 5\nl:"), b"\5\2")
         for text, want in (
-            ("*r, q", "1:14: nothing goes after the parameter with the *"), ("*r = 1", "1:10: a parameter is a name, name=value or *name"),
-            ("r, *r", "1:13: r is there twice"),
+            ("*r, q", "1:14: arguments cannot follow var-positional argument"), ("*r = 1", "1:10: var-positional argument cannot have default value"),
+            ("r, *r", "1:13: duplicate argument 'r' in macro definition"),
         ):
             with self.subTest(text):
-                self.assertTrue(errors(f".macro m {text}\n.end")[0].startswith(want))
+                self.assertEqual(errors(f".macro m {text}\n.end"), [want])
 
     def test_a_list_as_arguments(self):
         text = ".macro m p, q=9, *r\n .byte p, q, [<v for v in r]\n.end\n.macro n1 *r\n m *r\n.end\n"
@@ -679,16 +682,16 @@ done:
                 self.assertEqual(code(text + use + "\nk = 5\nl = [7, 8]"), want)
         self.assertEqual(code('def f(p, *v): asm(" .byte p, v")\n f *[1, 2], 3'), b"\1\2\3")
         self.assertEqual(code(".macro m *r\n.for op in r\n {op}\n.end\n.end\n.macro n1 *r\n m *r\n.end\n n1 inx, iny"), b"\xE8\xC8")
-        self.assertEqual(errors(text + " m *5"), ["7:5: * goes before a list, and 5 is none"])
+        self.assertEqual(errors(text + " m *5"), ["7:5: 'int' object is not iterable"])
 
     def test_a_mistake_in_an_argument_is_shown_where_it_was_given(self):
         text = ".macro m p, *r\n.for v in r\n lda #v\n.end\n lda #<p\n.assert p != 5, \"not 5\"\n.end\n"
         self.assertEqual(full_errors(text + ' m "ab"')[:2], [
-            't.asm:8:4: error: a number is needed here, not the text "ab"', "t.asm:5:2: note: used here"])
+            "t.asm:8:4: error: '==' not supported between instances of 'str' and 'int'", "t.asm:6:1: note: used here"])
         self.assertEqual(full_errors(text + " m k\nk = 5"), ["t.asm:8:4: error: not 5", "t.asm:6:1: note: used here"])
-        self.assertEqual(errors(text + " m 1, 300")[0][:20], "8:7: 300 ($12C) does")
+        self.assertEqual(errors(text + " m 1, 300")[0], "8:7: byte must be in range(0, 256), not 300")
         # One of several, which has no column.
-        self.assertEqual(errors(text + " m 1, 2, 300")[0][:20], "8:2: 300 ($12C) does")
+        self.assertEqual(errors(text + " m 1, 2, 300")[0], "8:2: byte must be in range(0, 256), not 300")
 
     def test_a_namespace_as_an_argument(self):
         scopes = ".namespace s\nk = 3\n.end\n.namespace r\nk = 4\n.end\n"
@@ -714,12 +717,12 @@ done:
         text = ".namespace s1\nN = 2\n.end\n.namespace s2\nN = l1\n.end\nboth = (s1, s2)\n.for s in both\n .word s.N\n.end\n .word [s.N for s in both]\nl1: nop"
         self.assertEqual(runs(text), (1, bytes.fromhex("0200 0802 0200 0802 EA")))
         self.assertEqual(errors(text + "\n lda s1+1\n .byte both"), [
-            "13:6: a namespace is no number; a name in it is written namespace.name", "14:8: s1 is a namespace; a name in it is written s1.name"])
+            "13:6: TypeError: unsupported operand type(s) for +: 'namespace' and 'int'", "14:8: expected an integer, not namespace 's1'"])
 
     def test_python_in_a_namespace(self):
         text = ".namespace o, public=(f, g)\ndef f(): asm(' nop')\ndef g(): return 7\nh = [1]\n.end\n o.f\n .byte o.g()"
         self.assertEqual(code(text), b"\xEA\7")
-        self.assertIn("h is private to o", errors(text + ", o.h")[0])
+        self.assertEqual(errors(text + ", o.h"), ["7:15: symbol 'h' is private to 'o'"])
 
     def test_scoped_names_in_the_symbols(self):
         names = [(line.name, line.value) for line in lines(build(SOUND + "k = 5"))]
@@ -844,10 +847,10 @@ class Placement(unittest.TestCase):
         self.assertEqual(build(" nop\n.segment B\n inx\n* = $300\n iny").memory(), """RAM           bytes    left
 $0000-$00FF     256          (free)
 $0100-$01FF     256          (the stack)
-$0200-$0200       1          anon_0200
+$0200-$0200       1          org_0200
 $0201-$0201       1          B
 $0202-$02FF     254          (free)
-$0300-$0300       1          anon_0300
+$0300-$0300       1          org_0300
 $0301-$FEFF   64511          (free)
 """)
 
@@ -871,9 +874,9 @@ $0301-$FEFF   64511          (free)
         self.assertEqual(program.assets(), {"o": bytes.fromhex("0010 010203")})
         self.assertIn("room, bss, for o", program.memory())
         for words, wanted in (
-                (("2", ".byte 3", "rts"), "6:16: the overlay o is 1 byte too big: it is 3 bytes, and room has 2"),
-                (("o.size", "nop", "rts"), "10:8: code cannot run in extended RAM"),
-                (("o.size", ".byte 3", "lda hello"), "14:6: hello is in extended RAM")):
+                (("2", ".byte 3", "rts"), "6:16: overlay 'o' is too large by 1 byte: 3 bytes, limit 2"),
+                (("o.size", "nop", "rts"), "10:8: instruction in '.xram'"),
+                (("o.size", ".byte 3", "lda hello"), "14:6: 'hello' is in XRAM")):
             with self.subTest(words):
                 found = errors(text.format(*words))
                 self.assertEqual([f[: len(wanted)] for f in found], [wanted])
@@ -888,8 +891,8 @@ $0301-$FEFF   64511          (free)
         for again in ("A1, at=$0300", "A1, at=$0301, public=(l1, l2)", "A1, bss", "A1, at=l1, public=(l1, l2)"):
             with self.subTest(again):
                 self.assertEqual(errors(text.format(again)), [
-                    "4:1: A1 has other arguments on line 1; to go on in it write .segment A1"])
-        self.assertEqual(errors(".region r, at=5\n.region r, at=5\n.region r, at=6"), ["3:1: r has other arguments on line 1; give this region another name"])
+                    "4:1: segment 'A1' is already defined with other arguments on line 1"])
+        self.assertEqual(errors(".region r, at=5\n.region r, at=5\n.region r, at=6"), ["3:1: region 'r' is already defined with other arguments on line 1"])
 
     def test_one_after_the_other(self):
         text = (".segment A1, at=$0300\n nop\n.segment B, after=A1, bss\nb: .bss 5\n.segment D, after=r\n .byte 1\n"
@@ -902,11 +905,11 @@ $0301-$FEFF   64511          (free)
         text = " * = $10\np1: * = * + 2\np2: .res 1\n.segment A1, at=$0300\n nop\n * = $C000\n jmp p2\n.segment A1\n rts\n * = (* + 255) & $FF00\n .byte 7"
         p = build(text)
         self.assertEqual(dict(p.pieces), {0x12: b"\0", 0x300: b"\xEA\x60", 0xC000: b"\x4C\x12\0", 0x400: b"\7"})
-        self.assertEqual([(s.name, s.addr, s.size) for s in Elf(p.elf()).sections if s.name[:4] == "anon"], [
-            ("anon_0012", 0x12, 1), ("anon_C000", 0xC000, 3), ("anon_0400", 0x400, 1)])
-        self.assertIn("$C000-$C002       3          anon_C000\n", p.memory())
+        self.assertEqual([(s.name, s.addr, s.size) for s in Elf(p.elf()).sections if s.name[:4] == "org_"], [
+            ("org_0012", 0x12, 1), ("org_C000", 0xC000, 3), ("org_0400", 0x400, 1)])
+        self.assertIn("$C000-$C002       3          org_C000\n", p.memory())
         self.assertEqual(errors(".segment A1, at=9\n * = $300\nl: nop\n * = $400\nl: nop"), [
-            "5:1: l is already defined on line 3; for one in each segment, put the lines of each in a .namespace"])
+            "5:1: symbol 'l' is already defined on line 3"])
         many = " * = 0\n" + "".join(f"v{i}: * = * + 1\n" for i in range(200)) + " * = $200\n lda v199"
         self.assertEqual(runs(many), (1, b"\xA5\xC7"))
 
@@ -927,7 +930,7 @@ $0301-$FEFF   64511          (free)
                 self.assertEqual(len(p.pieces), 2)  # what is bss is not loaded
         p = build(".region w, end=$4000, size=$100, holds=A1\n.segment A1\n nop\n.segment B, after=w\n nop")
         self.assertEqual(p.pieces, [(0x3F00, b"\xEA"), (0x4000, b"\xEA")])
-        self.assertEqual(errors(".region w, at=5, holds=(cave, cage)\n.overlay cage, holds=C\n.segment C"), ["1:25: there is no segment or overlay cave"])
+        self.assertEqual(errors(".region w, at=5, holds=(cave, cage)\n.overlay cage, holds=C\n.segment C"), ["1:25: segment or overlay 'cave' is not defined"])
 
     def test_overlays(self):
         text = (".region level, at=$4000, max=$6000{}\n.overlay castle{}\n.overlay cave{}\n.segment CVARS, bss{}\nplan: .bss 10\n"
@@ -945,7 +948,7 @@ $0301-$FEFF   64511          (free)
                 self.assertEqual(p.assets()["all"].hex(), "8d044060ea")  # nothing of what is bss
         self.assertEqual((p.value("castle.size"), p.value("castle.end"), p.value("CVARS.start")), (14, 0x400E, 0x4004))
         self.assertEqual((p.bytes("castle"), p.bytes("CASTLE"), p.bytes("CVARS")), (bytes.fromhex("8D044060"), bytes.fromhex("8D044060"), b""))
-        with self.assertRaisesRegex(rp6asm.AsmError, "level is a region; write level.start"):
+        with self.assertRaisesRegex(rp6asm.AsmError, "region 'level' has no bytes"):
             p.bytes("level")
 
     def test_data_and_bss(self):
@@ -984,9 +987,9 @@ $0301-$FEFF   64511          (free)
         text = (" * = $F0\n.byte o\nv: .byte 1\n.region w, at=$1000\n.overlay o, in=w, holds=O\n.segment O\n lda v\n .res 14\n")
         self.assertEqual(self.pieces(text), {0xF0: "ad0101" + "00" * 14 + "01"})
         for text, want in (
-            (".segment A1, at=9\n nop\n .byte A1", "3:8: the bytes of the segment A1 cannot go in the segment A1 itself"),
-            (".region w, at=9\n.overlay o, in=w, holds=A1\n.segment A1\n .byte o", "4:8: the bytes of the overlay o cannot go in the overlay o itself"),
-            (".segment A1, at=9\n.byte B\n.segment B, at=$300\n.byte A1", "itself, through "),
+            (".segment A1, at=9\n nop\n .byte A1", "3:8: segment 'A1' contains its own bytes"),
+            (".region w, at=9\n.overlay o, in=w, holds=A1\n.segment A1\n .byte o", "4:8: overlay 'o' contains its own bytes"),
+            (".segment A1, at=9\n.byte B\n.segment B, at=$300\n.byte A1", "4:7: segment 'A1' contains its own bytes through 'B'"),
         ):
             with self.subTest(text):
                 self.assertIn(want, "\n".join(errors(text)))
@@ -1039,14 +1042,11 @@ $0301-$FEFF   64511          (free)
         for line, name, col in (("lda l1", "l1", 6), ("sta l1+1,x", "l1", 6), ("jsr l2", "l2", 6), ("lda k", "k", 6), ("lda (l1),y", "l1", 7),
                                 ("jeq l1", "l1", 6), ("bne l1", "l1", 6), ("jmp (l1)", "l1", 7), ("inc l3", "l3", 6), ("bbr0 l1, r1", "l1", 7)):
             with self.subTest(line):
-                why = f"and {line.split()[0]} reaches only RAM; put its address in RIA_ADDR0 and use RIA_RW0, or"
-                if line[0] == "j" and "(" not in line or line[:3] == "bne":
-                    why = "where code cannot run; to use it all the same,"
-                self.assertEqual(found(line), [f"9:{col}: {name} is in extended RAM, {why} write unsafe({name})"])
+                self.assertEqual(found(line), [f"9:{col}: '{name}' is in XRAM"])
         for line in ("lda #<l1", "lda unsafe(l1)", "jsr unsafe(l1)", "lda r1 + l2 - l1", "lda r1 + l3 - l1", ".word l1", "ldx #size(l1, l2)"):
             with self.subTest(line):
                 self.assertEqual(found(line), [])
-        place = "l1 is in extended RAM, and this goes in RAM; to use its address all the same, write unsafe(l1)"
+        place = "'l1' is in XRAM"
         self.assertEqual(found("* = l1"), ["9:6: " + place])
         self.assertEqual(found(".segment D, at=$300, max=l1\n nop"), ["9:27: " + place])
         for line in ("* = unsafe(l1)", ".segment D, at=$300 + l2 - l1\n nop", ".xram\n * = l1 + $100\n .byte 1\n.end"):
@@ -1126,22 +1126,21 @@ play: jmp play
         self.assertEqual(self.pieces(".if z1.size > 1\n nop\n.end\n.segment z1, at=$10\n .res 2")[0x200], "ea")
 
     def test_private_labels(self):
-        name = "is private to the overlay m; to use it all the same, write unsafe"
         for line, want in (
-            ("jmp go", None), ("jmp mm", f"mm {name}(mm)"), ("lda #mn - mm", None), ("lda #size(mm, mn)", None),
-            ("lda #<K", f"K comes from mm, which {name}(K)"), ("lda #>K", f"K comes from mm, which {name}(K)"),
-            ("jmp unsafe(mm)", None), ("jmp unsafe(K)", None), (".assert mm > 5", None), ("jmp m.start", None), ("sta v", f"v {name}(v)"),
-            (".word mm - m.start, mm - go, M.start, w.end", None), ("jmp H", f"H {name}(H)"),
-            ("jmp J", f"J comes from @k, which {name}(J)"), ("jmp sc.in2", f"sc.in2 {name}(sc.in2)"),
-            ("jmp unsafe(sc.in2)", None), (".word [mm + i for i in range(2)]", f"mm {name}(mm)"),
+            ("jmp go", None), ("jmp mm", "symbol 'mm' is private to 'm'"), ("lda #mn - mm", None), ("lda #size(mm, mn)", None),
+            ("lda #<K", "symbol 'K' is private to 'm': it comes from 'mm'"), ("lda #>K", "symbol 'K' is private to 'm': it comes from 'mm'"),
+            ("jmp unsafe(mm)", None), ("jmp unsafe(K)", None), (".assert mm > 5", None), ("jmp m.start", None), ("sta v", "symbol 'v' is private to 'm'"),
+            (".word mm - m.start, mm - go, M.start, w.end", None), ("jmp H", "symbol 'H' is private to 'm'"),
+            ("jmp J", "symbol 'J' is private to 'm': it comes from '@k'"), ("jmp sc.in2", "symbol 'sc.in2' is private to 'm'"),
+            ("jmp unsafe(sc.in2)", None), (".word [mm + i for i in range(2)]", "symbol 'mm' is private to 'm'"),
             ("n1 = mm\n .word n1 - mm", None), ("lda #cycles(mm, mn).max", None),
             ("U = unsafe(mm)\n jmp U", None), (" jmp U2\nU = [unsafe(mm)+1]\nU2 = U[0]+1", None),
-            ("U = mm\nU2 = U+1\n jmp U2", f"U2 comes from mm, which {name}(U2)"),
-            (".for i, r in enumerate((go, mm))\n .word r+i\n.end", f"mm {name}(mm)"),
-            ("T = [mm]\n.for r in T\n jmp r\n.end", f"mm {name}(mm)"), (".for r in (K,)\n jmp r\n.end", f"K comes from mm, which {name}(K)"),
-            ("* = $FFFE\n .word mm", f"mm {name}(mm)"), ("* = $FFFE\n .word unsafe(mm)", None), ("* = mm", f"mm {name}(mm)"), ('.asset "a", word(mm)', f"mm {name}(mm)"),
+            ("U = mm\nU2 = U+1\n jmp U2", "symbol 'U2' is private to 'm': it comes from 'mm'"),
+            (".for i, r in enumerate((go, mm))\n .word r+i\n.end", "symbol 'mm' is private to 'm'"),
+            ("T = [mm]\n.for r in T\n jmp r\n.end", "symbol 'mm' is private to 'm'"), (".for r in (K,)\n jmp r\n.end", "symbol 'K' is private to 'm': it comes from 'mm'"),
+            ("* = $FFFE\n .word mm", "symbol 'mm' is private to 'm'"), ("* = $FFFE\n .word unsafe(mm)", None), ("* = mm", "symbol 'mm' is private to 'm'"), ('.asset "a", word(mm)', "symbol 'mm' is private to 'm'"),
             # One report, and not another for each use of the region.
-            (".segment o1, at=mm + $4000\n nop\n jmp o1.start", f"mm {name}(mm)"),
+            (".segment o1, at=mm + $4000\n nop\n jmp o1.start", "symbol 'mm' is private to 'm'"),
         ):
             with self.subTest(line):
                 found = [e.split(": ", 1)[1] for e in errors(PRIVATE.replace("{}", line))]
@@ -1151,7 +1150,7 @@ play: jmp play
         text = (".segment m, at=$1000, public=(s, t1)\n.namespace s, public=(p1, in1)\np1: nop\np2: nop\n.namespace in1\nq: nop\n.end\n.end\n"
                 ".macro t1\n.end\n * = $200\n")
         self.assertEqual(self.pieces(text + " lda s.p1\n lda s.in1.q\n lda unsafe(s.p2)")[0x200], "ad0010ad0210ad0110")
-        self.assertEqual(errors(text + " lda s.p2"), ["12:6: p2 is private to s; to use it all the same, write unsafe(s.p2)"])
+        self.assertEqual(errors(text + " lda s.p2"), ["12:6: symbol 'p2' is private to 's'"])
 
     def test_a_chain_of_places(self):
         """Each begins at a label in the one before. No jump is long that need not be."""
@@ -1162,177 +1161,173 @@ play: jmp play
     def test_messages(self):
         for text, *wanted in (
             (".segment v, at=$1000",),
-            (".segment v, at=0\n .res 300", "1:1: the segment v is 44 bytes too big: it ends at $012B, and zero page at $00FF"),
+            (".segment v, at=0\n .res 300", "1:1: segment 'v' is too large by 44 bytes: ends at $012B, limit $00FF"),
             (".segment v, at=0, max=$180\n .res 300",), (" * = 0\n .res 300",),
-            (".segment v, at=$FF00\n nop", "2:2: this cannot be loaded: from $FF00 to $FFF9 are the registers"),
-            (" * = $FEFF\n nop\nl1: nop", "1:2: anon_FEFF is 1 byte too big: it ends at $FF00, and the registers begin at $FF00"),
+            (".segment v, at=$FF00\n nop", "2:2: cannot load at $FF00: the registers are at $FF00 to $FFF9"),
+            (" * = $FEFF\n nop\nl1: nop", "1:2: segment 'org_FEFF' is too large by 1 byte: ends at $FF00, limit $FEFF"),
             (".segment v, at=$FFE0, bss\n .bss 3",),
-            (".segment v, at=$10000\n nop", "1:1: the segment v is 1 byte too big: it ends at $10000, and the last address is $FFFF; "
-             "for extended RAM write * = $0000 between .xram and .end"),
+            (".segment v, at=$10000\n nop", "1:1: address must be in range(0, 65536), not 65536"),
             # Every address fits a place that a label inside it gives.
-            (".segment v, at=s1\ns1: rts", "1:16: the place of v depends on itself, through s1"),
-            (".segment v, end=s1\n nop\ns1:\n.segment w, after=v\n nop", "1:17: the place of v depends on itself, through s1"),
+            (".segment v, at=s1\ns1: rts", "1:16: address of segment 'v' depends on itself through 's1'"),
+            (".segment v, end=s1\n nop\ns1:\n.segment w, after=v\n nop", "1:17: address of segment 'v' depends on itself through 's1'"),
             (".segment w, at=s1 + 9\n nop\n.region r, at=(s1 + 255) & $FF00, holds=v\n.segment v\ns1: rts",
-             "3:15: the place of r depends on itself, through s1"),
-            ("k = s1\n * = k\ns1: jmp s1", "2:6: the place of anon_0000 depends on itself, through s1"),
-            (".xram\n * = s1\ns1: .byte 1\n.end", "2:6: the place of the .xram at $0000 depends on itself, through s1"),
-            (".segment v, at=s2\ns1: nop\n.segment w, at=s1 + $100\ns2: nop\n .res 9", "1:1: the segment v cannot be placed: ", "3:1: the segment w cannot"),
+             "3:15: address of region 'r' depends on itself through 's1'"),
+            ("k = s1\n * = k\ns1: jmp s1", "2:6: address of segment 'org_0000' depends on itself through 's1'"),
+            (".xram\n * = s1\ns1: .byte 1\n.end", "2:6: address of '.xram' at $0000 depends on itself through 's1'"),
+            (".segment v, at=s2\ns1: nop\n.segment w, at=s1 + $100\ns2: nop\n .res 9", "1:1: address of segment 'v' never settles: it depends on itself", "3:1: address of segment 'w' never settles: it depends on itself"),
             (".segment v, at=$300 + s2 - s1, max=s1 + 9\ns1: nop\ns2: nop",),
             (".segment v, at=$200\n nop\n .res 1\n.byte o\n.region w, after=v\n.overlay o, in=w, holds=O\n.segment O\n .byte 1\n .align 4\n .byte 2",
-             "4:7: this copy moves the overlay o itself, so the .align in it never settles; put the copy after it, or give the region at="),
+             "4:7: '.align' in overlay 'o' never settles: this copy moves it"),
             (".region zp, at=0, holds=ZEROPAGE\n.segment ZEROPAGE\n.segment B\n .bss 1",
-             "4:2: the segment B is not bss, so .bss cannot go in it; write .res, or put bss on its line, as in .segment B, bss"),
-            (" * = $10000\n nop", "1:2: anon_10000 is 1 byte too big: it ends at $10000, and the last address is $FFFF; for extended RAM"),
-            (".region w, at=9\n.segment v, in=w, at=5\n nop", "2:22: v is in the region w, which gives it its place; leave out at="),
-            (".xram\n nop\n rts\n .byte 1\n.end", "2:2: code cannot run in extended RAM; to keep an overlay there write .byte OVERLAY"),
-            (".bss 5", "1:1: .bss goes only in a segment that is bss; write .res here, or begin one above this line: .segment NAME, bss"),
-            (".segment v, at=9\n .bss 5\nl: .bss 6\n nop\n .bss 1", "2:2: the segment v is not bss, so .bss cannot go in it; "
-             "write .res, or put it in a segment of its own: .segment NAME, bss", "5:2: the segment v is not bss"),
-            (".segment v, at=9\nl: .bss 5\n .align 4", "2:4: the segment v is not bss, so .bss cannot go in it; "
-             "write .res, or put bss on its line, as in .segment v, bss"),
-            (".bss", "1:1: write how many bytes: .bss 32; a segment for them begins with .segment NAME, bss"), (".xram\n.bss\n.end", "2:1: write how many bytes"),
-            (".xram\n .bss 4, 5\n.end", "2:10: a .bss has no value; .res has one, and is loaded"),
-            (".struct b\nx1: .res 2\n.end\n.xram\n .bss b, 5\n.end", "5:10: for 5 of them write .bss b * 5"),
-            (".struct b\nx1: .bss 2\n.end", "2:5: a .struct has only fields"),
-            (".xram 5\n.end", "1:7: write .xram on a line of its own"),
-            (".xram\n.segment v\n nop\n.end", "2:1: this .segment is in an .xram; write .end above it"),
+             "4:2: '.bss' in segment 'B', which is not bss"),
+            (" * = $10000\n nop", "1:2: address must be in range(0, 65536), not 65536"),
+            (".region w, at=9\n.segment v, in=w, at=5\n nop", "2:22: 'at=' not allowed for segment 'v' in region 'w'"),
+            (".xram\n nop\n rts\n .byte 1\n.end", "2:2: instruction in '.xram'"),
+            (".bss 5", "1:1: '.bss' in segment 'org_0200', which is not bss"),
+            (".segment v, at=9\n .bss 5\nl: .bss 6\n nop\n .bss 1", "2:2: '.bss' in segment 'v', which is not bss", "5:2: '.bss' in segment 'v', which is not bss"),
+            (".segment v, at=9\nl: .bss 5\n .align 4", "2:4: '.bss' in segment 'v', which is not bss"),
+            (".bss", "1:1: .bss missing required argument: 'count'"), (".xram\n.bss\n.end", "2:1: .bss missing required argument: 'count'"),
+            (".xram\n .bss 4, 5\n.end", "2:10: .bss takes 1 argument but 2 were given"),
+            (".struct b\nx1: .res 2\n.end\n.xram\n .bss b, 5\n.end", "5:10: .bss b takes 1 argument but 2 were given"),
+            (".struct b\nx1: .bss 2\n.end", "2:5: expected a field in '.struct'"),
+            (".xram 5\n.end", "1:7: invalid syntax: '5'"),
+            (".xram\n.segment v\n nop\n.end", "2:1: '.segment' inside '.xram'"),
             (".xram\nq1: .res 40\n * = $20\n .res 10\n.end",
-             "3:2: the .xram at $0020, $0020 to $0029, overlaps q1, $0000 to $0027, by 8 bytes"),
-            (".xram\n * = $FFF0\n .bss 10\n .res 20\n .byte 1\n.end", "4:2: extended RAM ends at $FFFF, and this .xram is 15 bytes too big"),
-            (".align 0", "1:8: 0 cannot be aligned to; .align takes 1 to $10000, as .align 256"), (".align 3, 4", "1:11: .align takes one number"),
+             "3:2: '.xram' at $0020 overlaps 'q1' by 8 bytes at $0020"),
+            (".xram\n * = $FFF0\n .bss 10\n .res 20\n .byte 1\n.end", "4:2: '.xram' at $FFF0 is too large by 15 bytes: ends at $1000E, limit $FFFF"),
+            (".align 0", "1:8: alignment must be in range(1, 65537), not 0"), (".align 3, 4", "1:11: .align takes 1 argument but 2 were given"),
             (".segment v, end=$1000\n .byte 1\n .align 4\n .byte 1",
-             "3:9: this never settles: its size depends on its address, and its address on its size, because the segment v is placed by its end"),
-            (".region w, at=9, size=-5", "1:23: -5 is not a size"),
+             "3:9: size never settles: it depends on its address, and its address on its size, because segment 'v' is placed by its end"),
+            (".region w, at=9, size=-5", "1:23: negative size -5"),
             (".segment v, at=9\ngo: nop\n * = $300\n jsr v.go\n .byte v.load\n .byte f'{v.name}'",
-             "4:6: the segment v has no go; the name go is written alone, without the segment",
-             "5:8: the segment v has no load; it has start, end, size", "6:8: the segment v has no name; for a segment s"),
+             "4:6: segment 'v' has no attribute 'go'",
+             "5:8: segment 'v' has no attribute 'load'", "6:8: segment 'v' has no attribute 'name'"),
             (".segment v, at=9\ngo: nop\n * = $300\ngo: nop",
-             "4:1: go is already defined on line 2; for one in each segment, put the lines of each in a .namespace"),
+             "4:1: symbol 'go' is already defined on line 2"),
             (".region z1, at=$F0, max=$100, holds=(D, E)\n.in D\n .res 20\n.end\n.in E\n .byte 5\n.end",
-             "1:25: the region z1 is 5 bytes too big: its end is $0105, and max= is $0100; it holds D 20, E 1"),
+             "1:25: region 'z1' is too large by 5 bytes (D 20, E 1): ends at $0104, limit $00FF"),
             (".region z1, at=$F0, size=20, holds=(D, E)\n.in D\n .res 20\n.end\n.in E\n .byte 5\n.end",
-             "1:26: the region z1 is 1 byte too big: it is 21 bytes, and size= is 20; it holds D 20, E 1"),
-            (".region v, at=9, holds=(D)\n.segment D, size=4\n .res 5", "2:18: the segment D is 1 byte too big: it is 5 bytes, and size= is 4"),
-            (".segment v, at=9, size=4\n .res 5", "1:24: the segment v is 1 byte too big: it is 5 bytes, and size= is 4"),
+             "1:26: region 'z1' is too large by 1 byte (D 20, E 1): 21 bytes, limit 20"),
+            (".region v, at=9, holds=(D)\n.segment D, size=4\n .res 5", "2:18: segment 'D' is too large by 1 byte: 5 bytes, limit 4"),
+            (".segment v, at=9, size=4\n .res 5", "1:24: segment 'v' is too large by 1 byte: 5 bytes, limit 4"),
             (".segment v, end=$300, min=$2FF\n .res 5",
-             "1:27: the segment v is 4 bytes too big: it begins at $02FB, and min= is $02FF"),
-            (".segment v, end=3\n .res 5", "1:1: the segment v is 2 bytes too big: it would begin before address 0"),
+             "1:27: segment 'v' is too large by 4 bytes: starts at $02FB, limit $02FF"),
+            (".segment v, end=3\n .res 5", "1:1: segment 'v' is too large by 2 bytes: starts at -2, limit $0000"),
             (".region w, at=9, size=4\n.overlay v, in=w, holds=V\n.segment V\n .res 5\n.asset \"v\", v",
-             "1:23: the region w is 1 byte too big: it is 5 bytes, and size= is 4; its largest overlay is v"),
-            (".segment v\n .res $FD01", "1:1: the program needs 64769 bytes, and the largest free room in memory is 64768"),
+             "1:23: region 'w' is too large by 1 byte (largest overlay 'v'): 5 bytes, limit 4"),
+            (".segment v\n .res $FD01", "1:1: program is too large by 1 byte: 64769 bytes, limit 64768"),
             (".segment v\n .res 60000\n.segment w\n .res 5000\n.segment x1, at=$300\n nop",
-             "3:1: the segments without an address need 65000 bytes, and the largest free room in memory is 64511; it holds v 60000, w 5000"),
-            (".region v, at=5, holds=(CDOE)\n.segment CODE, at=9", "1:25: there is no segment or overlay CDOE"),
-            (".region v, at=5, holds=(A1)\n.region w, at=9, holds=(A1)\n.in A1\n nop\n.end", "2:25: A1 is in the region v already"),
+             "3:1: segments without an address are too large by 489 bytes (v 60000, w 5000): 65000 bytes, limit 64511"),
+            (".region v, at=5, holds=(CDOE)\n.segment CODE, at=9", "1:25: segment or overlay 'CDOE' is not defined"),
+            (".region v, at=5, holds=(A1)\n.region w, at=9, holds=(A1)\n.in A1\n nop\n.end", "2:25: segment 'A1' is already in region 'v'"),
             (".region v, at=5, holds=(A1)\n.segment A1, at=9\n nop",
-             "2:17: A1 is in the region v, which gives it its place; leave out at="),
+             "2:17: 'at=' not allowed for segment 'A1' in region 'v'"),
             (".region v, at=5, holds=(A1)\n.region w, at=9\n.segment A1, in=w\n nop",
-             "3:17: A1 is in the region v by the holds= on line 1; write in=v here, or take it out there"),
+             "3:17: segment 'A1' is already in region 'v' by the 'holds=' on line 1"),
             (".region v, at=5, holds=(A1)\n.segment A1\n nop\n.segment B, in=v\n nop",
-             "4:16: the holds= of the region v on line 1 does not have B; put it in there"),
-            (".region v, at=5, holds=(A1, store(B))", "1:24: holds is written holds=name or holds=(first, second)"),
-            (".region v, at=5, holds=(A1, A1)\n.segment A1", "1:29: A1 is there twice"),
-            (".segment v, at=5, holds=(A1)", "1:19: a segment holds no others; write .region NAME, at=address, holds=(FIRST, SECOND)"),
-            (".overlay o", "1:1: nothing says where the overlay o goes; write .overlay o, in=REGION, holds=(SEGMENT)"),
-            (".overlay o, holds=O\n.segment O\n nop", "1:1: nothing says where the overlay o goes"),
-            (".region w, at=5\n.overlay o, in=w\n nop", "2:1: the overlay o has no segments; write .segment NAME, in=o above its lines"),
-            (".region w, at=5\n.overlay o, in=w, at=5", "2:19: an overlay begins where its region does; at= goes on the .region"),
-            (".overlay o, after=v", "1:13: an overlay begins where its region does; after= goes on the .region"),
-            (".overlay o, in=w, bss", "1:19: write bss on the line of a segment: .segment NAME, bss"),
-            (".overlay o in=w", "1:10: write .overlay o, in=w"), (".overlay 5", "1:10: write .overlay NAME, in=REGION"),
+             "4:16: segment 'B' is not in the 'holds=' of region 'v' on line 1"),
+            (".region v, at=5, holds=(A1, store(B))", "1:24: invalid syntax: '(A1, store(B))'"),
+            (".region v, at=5, holds=(A1, A1)\n.segment A1", "1:29: duplicate 'A1' in 'holds='"),
+            (".segment v, at=5, holds=(A1)", "1:19: .segment got an unexpected keyword argument 'holds'"),
+            (".overlay o", "1:1: overlay 'o' is not in a region"),
+            (".overlay o, holds=O\n.segment O\n nop", "1:1: overlay 'o' is not in a region"),
+            (".region w, at=5\n.overlay o, in=w\n nop", "2:1: overlay 'o' has no segments"),
+            (".region w, at=5\n.overlay o, in=w, at=5", "2:19: .overlay got an unexpected keyword argument 'at'"),
+            (".overlay o, after=v", "1:13: .overlay got an unexpected keyword argument 'after'"),
+            (".overlay o, in=w, bss", "1:19: invalid syntax: 'bss'"),
+            (".overlay o in=w", "1:10: invalid syntax: 'o in=w'"), (".overlay 5", "1:10: invalid syntax: '5'"),
             (".region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n nop",
-             '2:1: the bytes of the overlay o are not in the ROM; write .asset "o", o for a file that the program loads, '
-             "or o_copy: .byte o in a segment or an .xram"),
+             "2:1: overlay 'o' is not in the ROM"),
             (".region w, at=5\n.overlay o, in=w, holds=(O, P)\n.segment O\n nop\n.segment P\n nop\n.asset \"o\", O",
-             '5:1: the bytes of the segment P are not in the ROM; write .asset "P", P'),
-            (".region w, at=5\n.region x1, at=9, holds=w", "2:25: the region w cannot be in the region x1; segments go in an overlay or a region"),
-            (".segment B, at=5\n.segment A1, in=B\n", "2:17: the segment A1 cannot be in the segment B; segments go in"),
+             "5:1: segment 'P' is not in the ROM"),
+            (".region w, at=5\n.region x1, at=9, holds=w", "2:25: region 'w' cannot be in region 'x1'"),
+            (".segment B, at=5\n.segment A1, in=B\n", "2:17: segment 'A1' cannot be in segment 'B'"),
             (".region w, at=5\n.overlay o, in=w, holds=p\n.overlay p, in=w, holds=O\n.segment O\n.byte 1\n.asset \"p\", p",
-             "2:25: the overlay p cannot be in the overlay o; segments go in"),
+             "2:25: overlay 'p' cannot be in overlay 'o'"),
             (".region w, at=5\n.segment A1, in=w\n.overlay o, in=w, holds=O\n.segment O",
-             "3:16: w holds segments, so the overlay o needs a .region of its own"),
+             "3:16: overlay 'o' cannot be in region 'w' with segments"),
             (".region w, at=5, holds=A1\n.overlay o, in=w, holds=O\n.segment O\n.segment A1",
-             "2:16: w holds segments, so the overlay o needs a .region of its own"),
+             "2:16: overlay 'o' cannot be in region 'w' with segments"),
             (".region w, at=5, holds=(A1, o)\n.overlay o, in=w, holds=O\n.segment O\n.segment A1",
-             "1:29: w holds segments, so the overlay o needs a .region of its own"),
+             "1:29: overlay 'o' cannot be in region 'w' with segments"),
             (".region w, at=5\n.overlay o, in=w, holds=C\n.overlay o, in=w, holds=D\n.segment C\n.segment D",
-             "3:1: o has other arguments on line 2; give this overlay another name"),
-            (".region w, at=5, holds=\"CODE\"", "1:24: holds is written holds=name or holds=(first, second), without quotes"),
+             "3:1: overlay 'o' is already defined with other arguments on line 2"),
+            (".region w, at=5, holds=\"CODE\"", "1:24: invalid syntax: '\"CODE\"'"),
             (".region w, at=$200, holds=(C, D)\n.segment C\n nop\n.segment D\n nop\n.segment v, after=C\n nop",
-             "6:1: the segment v, $0201 to $0201, overlaps the region w, $0200 to $0201, by 1 byte; C is in the region w, so write after=w"),
+             "6:1: segment 'v' overlaps region 'w' by 1 byte at $0201"),
             (".segment v, after=o\n nop\n.region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n nop\n"
              ".overlay p, in=w, holds=P\n.segment P\n .res 2\n.asset \"o\", o, p",
-             "1:1: the segment v, $0006 to $0006, overlaps the region w, $0005 to $0006, by 1 byte; o is in the region w, so write after=w"),
-            (".segment v, at=5, end=9\n nop", "1:23: write at= or end=, not both"),
-            (".segment v, in=ww\n.region w, at=5", "1:16: there is no overlay or region ww"),
-            (".segment v, after=ww\n.segment w, at=5", "1:19: there is no segment ww"),
-            (".region w\n", "1:1: nothing says where w goes; write .region w, at=address"),
-            (".region w, at=5\n.segment w\n nop", "2:1: w is a region on line 1; give the segment another name"),
-            (".region w, in=v", "1:12: a region cannot be in another region; write at=, after= or end="),
-            (".region w, at=5, bss", "1:18: write bss on the line of a segment: .segment NAME, bss"),
-            (".segment v, at=5\nv: nop", "2:1: v is already defined on line 1; a segment needs a name of its own"),
-            (".segment v, at=5, foo=3", "1:19: after the name of a .segment go at=, after=, end=, in=, bss, min="),
-            (".segment v at=5", "1:10: write .segment v, at=5"),
-            (".segment v, at=5, bss, bss", "1:24: bss is there twice"),
-            (".segment v, at=v.end", "1:1: the place of v depends on itself"),
-            (".segment v, after=v", "1:1: the place of v depends on itself"),
-            (".segment v, at=K\nK = w.end\n.segment w, end=v.start", "1:1: the place of v depends on itself, through"),
-            (".segment v, at=5, public=(p)\nq: nop", "1:27: p is not defined"),
-            ("p: nop\n.segment v, at=5, public=(p)", "2:27: p is not in the segment v but in anon_0200"),
+             "1:1: segment 'v' overlaps region 'w' by 1 byte at $0006"),
+            (".segment v, at=5, end=9\n nop", "1:23: 'end=' not allowed with 'at='"),
+            (".segment v, in=ww\n.region w, at=5", "1:16: overlay or region 'ww' is not defined"),
+            (".segment v, after=ww\n.segment w, at=5", "1:19: segment 'ww' is not defined"),
+            (".region w\n", "1:1: .region missing required argument: 'at', 'after' or 'end'"),
+            (".region w, at=5\n.segment w\n nop", "2:1: region 'w' is already defined on line 1"),
+            (".region w, in=v", "1:12: .region got an unexpected keyword argument 'in'"),
+            (".region w, at=5, bss", "1:18: invalid syntax: 'bss'"),
+            (".segment v, at=5\nv: nop", "2:1: segment 'v' is already defined on line 1"),
+            (".segment v, at=5, foo=3", "1:19: .segment got an unexpected keyword argument 'foo'"),
+            (".segment v at=5", "1:10: invalid syntax: 'v at=5'"),
+            (".segment v, at=5, bss, bss", "1:24: keyword argument repeated: bss"),
+            (".segment v, at=v.end", "1:1: address of segment 'v' depends on itself"),
+            (".segment v, after=v", "1:1: address of segment 'v' depends on itself"),
+            (".segment v, at=K\nK = w.end\n.segment w, end=v.start", "1:1: address of segment 'v' depends on itself through 'K', 'w'"),
+            (".segment v, at=5, public=(p)\nq: nop", "1:27: symbol 'p' is not defined"),
+            ("p: nop\n.segment v, at=5, public=(p)", "2:27: symbol 'p' is in segment 'org_0200', not in segment 'v'"),
             (".segment v, at=$1FF\n .res 5\n * = $200\n nop",
-             "3:2: anon_0200, $0200 to $0200, overlaps the segment v, $01FF to $0203, by 1 byte"),
+             "3:2: segment 'org_0200' overlaps 'v' by 1 byte at $0200"),
             (".segment v, at=5\n .res 5\n.segment w, at=5\n nop",
-             "3:1: the segment w, $0005 to $0005, overlaps the segment v, $0005 to $0009, by 1 byte; to take turns there, each goes in an .overlay"),
-            (".segment v, at=5, bss\n .byte 5\n .word 1\nl: .byte \"\"", "2:2: the segment v is bss, so it holds no values; write .bss for room, or put them in another segment"),
-            (".segment v, at=5, bss\n lda #1\nl: rts\n .bss 1\n rts", "2:2: the segment v is bss, so no code can go in it; write the .segment for the code above", "5:2: "),
-            (".segment v, at=5, bss\n .res 5\n .res 5, 1\n .res 0", "2:2: the segment v is bss, and .res puts bytes in; write .bss with only a count"),
-            (".segment v, at=5, bss\n .bss 5, 1", "2:10: a .bss has no value; .res has one, and is loaded"),
+             "3:1: segment 'w' overlaps 'v' by 1 byte at $0005"),
+            (".segment v, at=5, bss\n .byte 5\n .word 1\nl: .byte \"\"", "2:2: value in bss segment 'v'"),
+            (".segment v, at=5, bss\n lda #1\nl: rts\n .bss 1\n rts", "2:2: instruction in bss segment 'v'", "5:2: "),
+            (".segment v, at=5, bss\n .res 5\n .res 5, 1\n .res 0", "2:2: '.res' in bss segment 'v'"),
+            (".segment v, at=5, bss\n .bss 5, 1", "2:10: .bss takes 1 argument but 2 were given"),
             (".region w, at=5\n.overlay o, in=w, holds=(A1, V, W1, B)\n.segment A1\n nop\n.segment V, bss\n .bss 1\n.segment W1, bss\n.segment B\n nop\n.asset \"o\", o",
-             "2:30: V is bss, and in an overlay that comes last; write holds=(A1, B, V, W1)"),
-            (".segment v, at=5\n .byte v.data\n .byte w.bss\n.region w, at=9", "2:8: the segment v has no data; only an overlay has .data and .bss",
-             "3:8: the region w has no bss; only an overlay has .data and .bss"),
+             "2:30: bss segment 'V' is not last in overlay 'o'"),
+            (".segment v, at=5\n .byte v.data\n .byte w.bss\n.region w, at=9", "2:8: segment 'v' has no attribute 'data'",
+             "3:8: region 'w' has no attribute 'bss'"),
             # What has no place is not also at a wrong one.
             (".region w, at=5, holds=(A1)\n.segment A1\n nop\n.segment B, in=w, bss\n .bss 944",
-             "4:16: the holds= of the region w on line 1 does not have B; put it in there"),
-            (".segment v, after=ww\n .res 944", "1:19: there is no segment ww"),
-            (".overlay o, holds=O\n.segment O\n .res 944", "1:1: nothing says where the overlay o goes"),
+             "4:16: segment 'B' is not in the 'holds=' of region 'w' on line 1"),
+            (".segment v, after=ww\n .res 944", "1:19: segment 'ww' is not defined"),
+            (".overlay o, holds=O\n.segment O\n .res 944", "1:1: overlay 'o' is not in a region"),
             (".segment v, end=$300\n nop\n .res -* % 256\n rts",
-             "3:7: this never settles: its size depends on its address, and its address on its size, because the segment v is"),
-            (".segment v, at=$FFFE\n .res 5", "2:2: this goes past $FFFF"),
-            (".region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n .res 5\n.segment v, at=$FFFC\n .byte o", "6:2: this goes past $FFFF"),
-            (".region w, at=$E000, size=$2000", "1:1: the region w is 256 bytes too big: it ends at $FFFF, and the registers begin at $FF00"),
-            (".segment v, at=$FE00, max=$FFFF, bss\n .bss $180", "1:27: the segment v is 128 bytes too big: it ends at $FF7F, and"),
+             "3:7: size never settles: it depends on its address, and its address on its size, because segment 'v' is placed by its end"),
+            (".segment v, at=$FFFE\n .res 5", "2:2: segment 'v' is too large by 3 bytes: ends at $10002, limit $FFFF"),
+            (".region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n .res 5\n.segment v, at=$FFFC\n .byte o", "6:2: segment 'v' is too large by 1 byte: ends at $10000, limit $FFFF"),
+            (".region w, at=$E000, size=$2000", "1:1: region 'w' is too large by 256 bytes: ends at $FFFF, limit $FEFF"),
+            (".segment v, at=$FE00, max=$FFFF, bss\n .bss $180", "1:27: segment 'v' is too large by 128 bytes: ends at $FF7F, limit $FEFF"),
             (".segment v, at=$4000, max=$2000\n nop",
-             "1:27: the segment v: max= is an address, and $2000 is not after its start, $4000; for a number of bytes write size="),
-            (" nop\n.segment S1, at=$300, bss\nv: .bss 1\n.asset \"x\", S1", "4:13: S1 is bss, so it has no bytes"),
-            (".segment A, at=$300\n nop\n.asset \"x\", A", "1:1: A is a register and cannot be a name"),
+             "1:27: segment 'v' starts at $4000, and 'max=' is $2000"),
+            (" nop\n.segment S1, at=$300, bss\nv: .bss 1\n.asset \"x\", S1", "4:13: segment 'S1' is bss and has no bytes"),
+            (".segment A, at=$300\n nop\n.asset \"x\", A", "1:1: cannot use register 'A' as a symbol"),
             ("* = $200\n nop\n.segment BSS, after=CODE, bss",
-             "3:21: there is no segment CODE; write .segment CODE, at=$0200 in place of the * = on line 1"),
-            (" nop\n.segment BSS, after=anon_0200", "2:21: there is no segment anon_0200; write .segment CODE, at=$0200 above the first line of code"),
+             "3:21: segment 'CODE' is not defined"),
+            (" nop\n.segment BSS, after=org_0200", "2:21: segment 'org_0200' is not defined"),
             (".segment v, at=9\n nop\n.segment w, after=v\n nop\n.segment x1, after=v\n nop",
-             "5:1: the segment x1, $000A to $000A, overlaps the segment w, $000A to $000A, by 1 byte; both are after v, so write after=w here"),
+             "5:1: segment 'x1' overlaps 'w' by 1 byte at $000A"),
             (".segment v, at=$300\n .res 40\n.segment w, at=$304\n nop\n.segment x1, at=$308\n nop",
-             "3:1: the segment w, $0304", "5:1: the segment x1, $0308"),
+             "3:1: segment 'w' overlaps 'v' by 1 byte at $0304", "5:1: segment 'x1' overlaps 'v' by 1 byte at $0308"),
             (".region w, at=$400, size=4\n.overlay v, in=w, holds=V, end=$500\n.segment V\n nop\n.asset \"v\", V",
-             "2:32: the overlay v is not inside the region w, $0400 to $0403"),
-            (".segment v, at=5, space=xram", "1:19: what is in extended RAM goes between .xram and .end"), (".segment v, in=5", "1:16: in= takes the name of an overlay or a region"),
-            (".segment v, after=5", "1:19: after= takes the name of a segment"),
-            (".region v, at=5, holds=(5)", "1:24: holds is written holds=name or holds=(first, second)"),
-            (".segment v, at=5, public=(p q)", "1:26: public is written public=name or public=(first, second)"),
-            (".segment v, at=5\n lda v\n lda v+1\n lda v.stat", "2:6: v is a segment; write v.start for its address",
-             "3:6: v is a segment; write v.start for its address", "4:6: the segment v has no stat; it has start, end, size"),
+             "2:32: overlay 'v' is not inside region 'w', $0400 to $0403"),
+            (".segment v, at=5, space=xram", "1:19: .segment got an unexpected keyword argument 'space'"), (".segment v, in=5", "1:16: invalid syntax: '5'"),
+            (".segment v, after=5", "1:19: invalid syntax: '5'"),
+            (".region v, at=5, holds=(5)", "1:24: invalid syntax: '(5)'"),
+            (".segment v, at=5, public=(p q)", "1:26: invalid syntax: '(p q)'"),
+            (".segment v, at=5\n lda v\n lda v+1\n lda v.stat", "2:6: expected an integer, not segment 'v'",
+             "3:6: expected an integer, not segment 'v'", "4:6: segment 'v' has no attribute 'stat'"),
             (".segment v, at=5\np: nop\n.segment w, at=9\nq: nop\n .byte size(p, q), cycles(p, q).max",
-             "5:8: size() needs two places in one segment; this goes from the segment v to the segment w"),
-            ('.segment "v"', "1:10: write .segment NAME, at=address"),
-            (".in v, order=w\nw: nop\n.end\n.segment v, at=5", "1:14: order= is a whole number, which must be known here"),
-            (".window w, at=5\n.segment v, in=w", "1:1: there is no .window"),
-            (".segment v, at=5\n.byte store(v)", "2:7: there is no function store"),
-            (".segment v, at=5\n.byte foo(v)", "2:7: there is no function foo"),
-            (".segment v, at=5\n.byte foo(v)\ndef foo(a): return 1", "2:7: foo is only defined further down; a def comes before its first use"),
-            (".segment v, at=5\n.byte 2 | v * 2\n.byte v > 5\n.byte <v", "2:7: v is a segment; write v.start", "3:7: v is a segment", "4:7: v is a segment"),
-            (".byte *[1, 2]", "1:7: cannot read this expression at *; leave out the *: a list goes in as it is"),
-            (".struct b\n.align 2\n.end", "2:1: a .struct has only fields"),
-            (".vector irq=5", "1:1: there is no .vector"),
+             "5:8: size() arguments are in different segments: segment 'v' and segment 'w'"),
+            ('.segment "v"', "1:10: invalid syntax: '\"v\"'"),
+            (".in v, order=w\nw: nop\n.end\n.segment v, at=5", "1:14: expected an integer, not a value that is not known yet"),
+            (".window w, at=5\n.segment v, in=w", "1:1: unknown directive '.window'"),
+            (".segment v, at=5\n.byte store(v)", "2:7: symbol 'store' is not defined"),
+            (".segment v, at=5\n.byte foo(v)", "2:7: symbol 'foo' is not defined"),
+            (".segment v, at=5\n.byte foo(v)\ndef foo(a): return 1", "2:7: symbol 'foo' is used before its definition"),
+            (".segment v, at=5\n.byte 2 | v * 2\n.byte v > 5\n.byte <v", "2:7: expected an integer, not segment 'v'", "3:7: expected an integer, not segment 'v'", "4:7: expected an integer, not segment 'v'"),
+            (".byte *[1, 2]", "1:7: invalid syntax: '*'"),
+            (".struct b\n.align 2\n.end", "2:1: expected a field in '.struct'"),
+            (".vector irq=5", "1:1: unknown directive '.vector'"),
         ):
             with self.subTest(text):
                 found = errors(text)
@@ -1351,20 +1346,19 @@ play: jmp play
             ("start: nop\n.xram\n .byte 1\n.end", None), (".region w, at=5, holds=C\n.segment C\n nop\nstart: nop", None),
             (".region w, at=5, holds=C\n.segment C\n nop\nstart = w.start", None),
             ("start = r1\nr1 = l1\n" + level + "l1: nop",
-             "1:9: error: the program begins in the overlay o, which is not loaded at the start; put start in a segment that is loaded"),
-            (level + "start: nop", "5:1: error: the program begins in the overlay o"),
-            (level + " nop\n * = $200\nstart = O.start", "7:9: error: the program begins in the overlay o"),
-            (level + " nop\n * = $200\nstart = w.start", "7:9: error: the program begins in the region w, which is not"),
-            (" rts\nstart:", "2:1: error: start has nothing after it; put it at the first instruction"),
-            (".segment CODE, at=$FFF\n rts\nstart:\n" + level + " nop", "3:1: error: start has nothing after it"),
-            (" rts\nstart:\n.segment V, at=$201, bss\n .bss 1", "2:1: error: start has nothing after it"),
+             "1:9: error: program starts in overlay 'o', which is not loaded at the start"),
+            (level + "start: nop", "5:1: error: program starts in overlay 'o', which is not loaded at the start"),
+            (level + " nop\n * = $200\nstart = O.start", "7:9: error: program starts in overlay 'o', which is not loaded at the start"),
+            (level + " nop\n * = $200\nstart = w.start", "7:9: error: program starts in region 'w', which is not loaded at the start"),
+            (" rts\nstart:", "2:1: error: nothing is loaded at 'start'"),
+            (".segment CODE, at=$FFF\n rts\nstart:\n" + level + " nop", "3:1: error: nothing is loaded at 'start'"),
+            (" rts\nstart:\n.segment V, at=$201, bss\n .bss 1", "2:1: error: nothing is loaded at 'start'"),
             (" rts\nstart = $5000", None),
             (" nop\n.segment x1, at=5, bss\nstart: .bss 1",
-             "3:1: error: the program begins in the segment x1, which is bss; put start in a segment that is loaded"),
-            (".xram\nstart: .byte 1\n.end", "2:1: error: the program begins in the .xram at $0000, which is extended RAM; put start in"),
-            (level + "g: nop\n * = $FFFA\n .word 0, g, g", "7:2: error: the program begins in the overlay o, which is not loaded at "
-             "the start; put g in a segment that is loaded"),
-            (level + "g: nop\n * = $FFFC\n .byte <g, >g", "7:2: error: the program begins in the overlay o, which"),
+             "3:1: error: program starts in segment 'x1', which is bss"),
+            (".xram\nstart: .byte 1\n.end", "2:1: error: program starts in '.xram' at $0000, which is not in RAM"),
+            (level + "g: nop\n * = $FFFA\n .word 0, g, g", "7:2: error: program starts in overlay 'o', which is not loaded at the start"),
+            (level + "g: nop\n * = $FFFC\n .byte <g, >g", "7:2: error: program starts in overlay 'o', which is not loaded at the start"),
             # An interrupt can come after the program has loaded what it leads to.
             ("g: nop\n" + level + "i: nop\n * = $FFFC\n .word g, i", None),
         ):
@@ -1426,7 +1420,7 @@ later: nop
         text = "rs = [b1, b2]\n.for r in rs\n .byte r.size\n.end\n.in b1\n .res 5\n.end\n.in b2\n .res 6\n.end\n" + places
         self.assertEqual(dict(build(text).pieces)[0x200], b"\5\6")
         self.assertEqual(errors(text.split("\n", 1)[1] + text.split("\n")[0]), [
-            "1:1: this goes through segments, regions or namespaces that are only defined further down; define them before this line"])
+            "1:1: segment, region or namespace is used before its definition"])
 
     def test_a_segment_in_a_text(self):
         text = ('.macro m r\n .byte f"ROM:{r}"\n.end\n.for r in [b1]\n.asset f"{r}", r\n.end\nstart: m b1\n'
@@ -1504,7 +1498,7 @@ $0000-$000F      16          (free)
 $0010-$0013       4      12  zp
 $0014-$00FF     236          (free)
 $0100-$01FF     256          (the stack)
-$0200-$0200       1          anon_0200
+$0200-$0200       1          org_0200
 $0201-$3FF6   15862          (free)
 $3FF7-$3FFF       9    4087  w, a region
 $3FF7-$3FFD       7    4089    b1, an overlay, data 5 + bss 2, in the asset "one"
@@ -1518,7 +1512,7 @@ $5000-$5000       1            main_code, also in the asset "one"
 $5001-$5007       7            V, bss
 $5001             0          scr, a region
 $5008-$FEFF   44792          (free)
-$FFFE-$FFFF       2          anon_FFFE
+$FFFE-$FFFF       2          org_FFFE
 
 XRAM          bytes
 $0000-$001F      32          keys, bss
@@ -1546,11 +1540,11 @@ Assets        bytes
         self.assertEqual(rom.data, {0x200: 0xEA, 0x5000: 0x60, 0x5001: 0x60, 0xFFFC: 0, 0xFFFD: 2})
         self.assertEqual(rom.assets, [("help", b"\1"), ("b", b"\2")])
         for text, want in (
-            (" nop", "t.asm:1:2: error: anon_0200 and another program in the ROM are both loaded at $0200"),
+            (" nop", "t.asm:1:2: error: segment 'org_0200' overlaps another program in the ROM at $0200"),
             (".segment b, at=$1FF\n nop\n rts\n * = $5002\nstart: nop",
-             "t.asm:3:2: error: the segment b and another program in the ROM are both loaded at $0200"),
-            ('.asset "HELP", 1', 't.asm:1:8: error: another program in the ROM has an asset "HELP" too'),
-            (" * = $FFFC\n .word 5", "t.asm:2:2: error: anon_FFFC and another program in the ROM are both loaded at $FFFC"),
+             "t.asm:3:2: error: segment 'b' overlaps another program in the ROM at $0200"),
+            ('.asset "HELP", 1', "t.asm:1:8: error: asset 'HELP' is already defined in another program in the ROM"),
+            (" * = $FFFC\n .word 5", "t.asm:2:2: error: segment 'org_FFFC' overlaps another program in the ROM at $FFFC"),
         ):
             with self.subTest(text):
                 other = build(text)
@@ -1559,26 +1553,26 @@ Assets        bytes
                         first.rom(other)
                     self.assertEqual(str(raised.exception), want)
                 other.assets()
-        with self.assertRaisesRegex(TypeError, "take each other Program by itself"):
+        with self.assertRaisesRegex(TypeError, "expected a Program, not 'list'"):
             first.rom([second])
 
     def test_messages(self):
         for text, want in (
-            ('.asset "a"', '1:1: an .asset is written .asset "name", file("picture.bin")'),
-            (".asset r1, 1" + self.SEGMENT, "1:8: an asset begins with its name, a text"),
-            ('.asset "ROM:help", 1', '1:8: leave out ROM: here; the program opens the asset "help" as "ROM:help"'),
-            ('.asset " a", 1', "1:8: the name of an asset is 1 to 255 ASCII characters"),
-            ('.asset "lev{n}", 1', "1:8: to have { } filled in here, write an f before the text"),
-            ('.asset "h", 1\n.asset "H", 2', '2:8: there is an asset "H" already, on line 1'),
-            ('.asset "a", b', "1:13: b is not defined"),
-            ('.asset "a", file("no.bin")', "1:13: cannot read no.bin: "),
-            ('.asset "a", file(5)', "1:13: file() takes the name of a file"),
-            ('.asset "a", word(70000)', "1:13: 70000 ($11170) does not fit in two bytes"),
-            ('.asset "a", word(r1)' + self.SEGMENT, "1:13: r1 is a segment; write r1.start for its address"),
-            ('.asset "a", go\n.xram\ngo: .byte 1\n.end', "1:13: go is an address; an asset takes a segment, an overlay, file() or bytes, and word(go) is its address"),
-            ('.macro m n\n.asset "a", n\n.end\n.xram\ngo: .byte 1\n.end\nk = go + 1\n m k', "8:4: k is an address"),
-            ('.asset "a", w\n.region w, at=5', "1:13: w is a region; write w.start for its address, or the name of a segment or an overlay for its bytes"),
-            (".word r1" + self.SEGMENT.replace(" * = $200\n nop\n", ""), "1:7: r1 is a segment; write r1.start"),
+            ('.asset "a"', "1:1: .asset missing required argument: 'content'"),
+            (".asset r1, 1" + self.SEGMENT, "1:8: expected a string, not segment 'r1'"),
+            ('.asset "ROM:help", 1', "1:8: asset name 'ROM:help' starts with 'ROM:'"),
+            ('.asset " a", 1', "1:8: asset name must be 1 to 255 ASCII characters without a space at either end, not ' a'"),
+            ('.asset "lev{n}", 1', "1:8: invalid character '{' in asset name 'lev{n}'"),
+            ('.asset "h", 1\n.asset "H", 2', "2:8: asset 'H' is already defined on line 1"),
+            ('.asset "a", b', "1:13: symbol 'b' is not defined"),
+            ('.asset "a", file("no.bin")', "1:13: No such file or directory: 'no.bin'"),
+            ('.asset "a", file(5)', "1:13: file() expected a string, not 'int'"),
+            ('.asset "a", word(70000)', "1:13: word must be in range(0, 65536), not 70000"),
+            ('.asset "a", word(r1)' + self.SEGMENT, "1:13: expected an integer, not segment 'r1'"),
+            ('.asset "a", go\n.xram\ngo: .byte 1\n.end', "1:13: expected bytes, not the address 'go'"),
+            ('.macro m n\n.asset "a", n\n.end\n.xram\ngo: .byte 1\n.end\nk = go + 1\n m k', "8:4: expected bytes, not the address 'k'"),
+            ('.asset "a", w\n.region w, at=5', "1:13: region 'w' has no bytes"),
+            (".word r1" + self.SEGMENT.replace(" * = $200\n nop\n", ""), "1:7: expected an integer, not segment 'r1'"),
         ):
             with self.subTest(text):
                 found = errors(text)
@@ -1635,18 +1629,18 @@ b: .res 2
 
     def test_messages(self):
         for text, *wanted in (
-            (".struct P\nq: .byte 1\n * = 5\n.end", "2:4: a .struct has only fields, written name: .res 2", "3:2: a .struct has only fields, written name: .res 2"),
-            (".struct P\nq: .res 1\nq: .res 1\n.end", "3:1: q is in this .struct already"),
-            (".struct P\nsize: .res 1\n.end", "2:1: size is the size of the .struct"),
-            (".struct P\n.region w, at=5\n.segment v, at=5\n.asset 'a', 1\n.in v\n.end\n.end", *(f"{n}:1: a .struct has only" for n in (2, 3, 4, 5))),
-            (".struct P\nq: .res 1\n.end\n .res P+3", "4:7: a .struct is no number; write .size after its name"),
-            (".struct P\nq: .res 1\n.end\n .res P, 3\n .byte P*3", "4:10: for 3 of them write .res P * 3",
-             "5:8: (P * 3) is a .struct"),
-            (".struct P\nq: .res L\n.end\nL = l1\nl1:", "2:9: the size of a field must be known here"),
-            (".struct\n.end", "1:8: a .struct is written .struct Name"),
+            (".struct P\nq: .byte 1\n * = 5\n.end", "2:4: expected a field in '.struct'", "3:2: expected a field in '.struct'"),
+            (".struct P\nq: .res 1\nq: .res 1\n.end", "3:1: field 'q' is already defined"),
+            (".struct P\nsize: .res 1\n.end", "2:1: cannot use 'size' as a field"),
+            (".struct P\n.region w, at=5\n.segment v, at=5\n.asset 'a', 1\n.in v\n.end\n.end", *(f"{n}:1: expected a field in '.struct'" for n in (2, 3, 4, 5))),
+            (".struct P\nq: .res 1\n.end\n .res P+3", "4:7: TypeError: unsupported operand type(s) for +: 'struct' and 'int'"),
+            (".struct P\nq: .res 1\n.end\n .res P, 3\n .byte P*3", "4:10: .res P takes 1 argument but 2 were given",
+             "5:8: expected an integer, not struct '(P * 3)'"),
+            (".struct P\nq: .res L\n.end\nL = l1\nl1:", "2:9: size of a field is used before its definition"),
+            (".struct\n.end", "1:8: expected a struct after '.struct'"),
             (".struct P\nq: .res 1\n.end\nv: .res P\n lda v.w\n lda P\n lda P.w\nw: lda w.q",
-             "5:6: P has no w", "6:6: P is a .struct; write P.size", "7:6: P has no w", "8:8: w has no q"),
-            (" .res P\n.struct P\n.end", "1:7: define the .struct, and the number of them, before this line"),
+             "5:6: struct 'P' has no attribute 'w'", "6:6: expected an integer, not struct 'P'", "7:6: struct 'P' has no attribute 'w'", "8:8: 'int' object has no attribute 'q'"),
+            (" .res P\n.struct P\n.end", "1:7: struct 'P' is used before its definition"),
         ):
             with self.subTest(text):
                 found = errors(text)
@@ -1732,7 +1726,7 @@ dest = $30
         ):
             with self.subTest(text):
                 self.assertEqual(code(text), want)
-        self.assertIn("3:2: ldq", errors(' .byte """a\nb"""\n ldq')[0])
+        self.assertIn("3:2: unknown instruction 'ldq'", errors(' .byte """a\nb"""\n ldq')[0])
 
     def test_a_comment_of_python(self):
         text = "# one ; two\n  # three\n.macro m\n # four\n nop\n.end\n m\n .byte [1, ; five\n # six ]\n 2]\n# seven"
@@ -1744,12 +1738,12 @@ dest = $30
         for op in "+ - * // % & | ^ << >> **".split():
             with self.subTest(op):
                 self.assertEqual(code(f"def f(v):\n v {op}= 2\n return v\n.byte f(5)"), bytes([eval(f"5 {op} 2")]))
-            self.assertIn("v is a constant, and its value cannot change", errors(f"v = 1\nv {op}= 2")[0])
-        self.assertIn("v is in lines of Python here", errors("def f(v):\n v ^x\n")[0])
+            self.assertEqual(errors(f"v = 1\nv {op}= 2"), ["2:1: cannot assign to constant 'v'"])
+        self.assertEqual(errors("def f(v):\n v ^x\n"), ["2:2: 'v' in Python code"])
 
     def test_an_assert_of_the_source(self):
         # catches: a label that is not known yet, shown as an object; a number that is not as in the source
-        self.assertIn("2:1: expected [end, 1] == 0xFF; it is [513, 1] == 255", "\n".join(
+        self.assertIn("2:1: expected [end, 1] == 0xFF, got [513, 1] == 255", "\n".join(
             errors("* = $200\nassert [end, 1] == 0xFF\nnop\nend:")))
 
     def test_a_loop_that_waits_for_a_later_value(self):
@@ -1825,12 +1819,12 @@ dest = $30
         def chain(n):  # nobody can tell what a Python if would have put in
             return "".join(f"a{i}:\nif b{i + 1} - a{i + 1} > 0: asm(' nop') ; more\nb{i}:\n" for i in range(n)) + f"a{n}: nop\nb{n}:"
         self.assertEqual(runs(chain(4)), (5, b"\xEA" * 5))
-        self.assertIn("this condition still changes after the source ran 5 times; define what it depends on further up: if b1 - a1 > 0",
+        self.assertIn("condition still changes after 5 runs of the source: 'if b1 - a1 > 0",
                       errors(chain(5))[0])
 
     def test_loops_without_end(self):
         with unittest.mock.patch.object(rp6asm, "MAX_QUESTIONS", 500):
-            self.assertIn("Python asked for 500 values here", errors("if 1:\n    while e > s: pass\ns: nop\ne:")[0])
+            self.assertIn("too many values that depend on the program: limit 500", errors("if 1:\n    while e > s: pass\ns: nop\ne:")[0])
             self.assertIn("contradicts itself", errors("s:\nif 1:\n    while e - s < 10: asm(' nop')\ne:")[0])
 
     def test_no_guess_is_left_in_the_rom(self):
@@ -1883,12 +1877,12 @@ class Arrays(unittest.TestCase):
         self.assertEqual(code('.segment RP6ASM, at=$200\nt: .word "A", t'), bytes.fromhex("0402 0002 41"))
         self.assertEqual(code('names = ["A", k]\n .word names, [names, 1]\nk:'), bytes.fromhex("0A02 0A02 0B02 0A02 0100 41 41"))
         self.assertEqual(errors(' .word t\nt = "A"\n .dword "B"'), [
-            "1:8: .word must know a text when it comes to it; define it, and what it depends on, further up", '3:9: a number is needed here, not the text "B"; write \'B\' for the character\'s number'])
+            "1:8: '.word' uses a string before its definition", "3:9: expected an integer, not 'str'"])
 
     def test_an_array(self):
         self.assertEqual(code("from array import array\n .byte array(\"B\", [1, 2]), 3\n .word array(\"H\", [1, 0x1234])"), bytes.fromhex("010203 0100 3412"))
         self.assertEqual(errors("from array import array\n .byte 5, array(\"H\", [1, 256])"), [
-            "2:11: 256 ($100) does not fit in one byte, which holds up to 255; < before a value takes its low byte and > its high byte"])
+            "2:11: byte must be in range(0, 256), not 256"])
 
     def test_numpy(self):
         try:
@@ -1904,16 +1898,16 @@ class Arrays(unittest.TestCase):
         ):
             with self.subTest(text):
                 self.assertEqual(code(head + text), bytes.fromhex(want))
-        self.assertEqual(errors(head + ".byte wave / 2"), ["4:7: 0.0 is not a whole number; divide with //, or use int()"])
-        self.assertEqual(errors(head + "lda #wave"), ["4:6: a number is needed here, not a ndarray"])
-        self.assertEqual(errors(head + ".byte wave + 300")[0][:17], "4:7: 300 ($12C) d")
+        self.assertEqual(errors(head + ".byte wave / 2"), ["4:7: expected an integer, not 'float'"])
+        self.assertEqual(errors(head + "lda #wave"), ["4:6: expected an integer, not 'ndarray'"])
+        self.assertEqual(errors(head + ".byte wave + 300")[0], "4:7: byte must be in range(0, 256), not 300")
 
 
 class Namespaces(unittest.TestCase):
     def test_reopened(self):
         text = ".namespace s, public=(p, q)\nk = 1\np: jsr r\n.end\n nop\n.namespace s\nq: jsr p\nr: lda #k\n jsr s.r\n.end\n jsr s.q"
         self.assertEqual(code(text), bytes.fromhex("200702 EA 200002 A901 200702 200402"))
-        self.assertEqual(errors(text + "\n jsr s.r"), ["12:6: r is private to s; to use it all the same, write unsafe(s.r)"])
+        self.assertEqual(errors(text + "\n jsr s.r"), ["12:6: symbol 'r' is private to 's'"])
         text = ".namespace s\n.namespace t\np: nop\n.end\n.end\n.namespace s\n.namespace t\n jsr p\n.end\n.end\n jsr s.t.p"
         self.assertEqual(code(text), bytes.fromhex("EA 200002 200002"))
         text = ".namespace s\nk = [1]\ndef f(): return k[0]\n.end\n.namespace s\n .byte f(), k[0]\n@l: bne @l\n.end\n@l: bne @l"
@@ -1923,17 +1917,17 @@ class Namespaces(unittest.TestCase):
         first = ".namespace s\np: nop\n.end\n.namespace s, public=(p)\nq: nop\n.end\n"
         self.assertEqual(code(first + ".namespace s, public=(p)\n.end"), b"\xEA\xEA")
         self.assertEqual(errors(first + ".namespace s, public=(q)\n.end\n lda s.q"), [
-            "7:12: s has another public= on line 4; write it only once",
-            "9:6: q is private to s; to use it all the same, write unsafe(s.q)"])
+            "7:12: 'public=' of namespace 's' is already defined on line 4",
+            "9:6: symbol 'q' is private to 's'"])
 
     def test_messages(self):
         for text, *want in (
-            (".namespace s\np: nop\n.end\n.namespace s\np: nop\n.end", "5:1: p is already defined on line 2"),
-            ("s: nop\n.namespace s\n.end", "2:1: s is already defined on line 1"),
-            (".namespace s, public=(p+3)\np: nop\n.end", "1:22: public is written public=name or public=(first, second)"),
-            (".proc p\nq: nop\n.end\n jsr p", "1:1: there is no .proc", "3:1: this .end has no block to end"),
-            (".scope s\np: nop\n.end\n nop", "1:1: there is no .scope", "3:1: this .end has no block to end"),
-            (".namespace\n.end", "1:11: a .namespace is written .namespace name, or .namespace name, public=(first, second)"),
+            (".namespace s\np: nop\n.end\n.namespace s\np: nop\n.end", "5:1: symbol 'p' is already defined on line 2"),
+            ("s: nop\n.namespace s\n.end", "2:1: symbol 's' is already defined on line 1"),
+            (".namespace s, public=(p+3)\np: nop\n.end", "1:22: invalid syntax: '(p+3)'"),
+            (".proc p\nq: nop\n.end\n jsr p", "1:1: unknown directive '.proc'", "3:1: unmatched '.end'"),
+            (".scope s\np: nop\n.end\n nop", "1:1: unknown directive '.scope'", "3:1: unmatched '.end'"),
+            (".namespace\n.end", "1:11: expected a namespace after '.namespace'"),
         ):
             with self.subTest(text):
                 self.assertEqual(errors(text), want)
@@ -1984,7 +1978,7 @@ class Optional(unittest.TestCase):
         # What makes no name, or no difference, is not worth a run, and its mistakes are nobody's.
         self.assertEqual(runs("start: rts\n.optional\nf: rts\n.if Q\n nop\n.end\n.end\nQ = 1"), (1, b"\x60"))
         self.assertEqual(runs("start: rts\n.optional\n.if nothing\nf: rts\n.end\n.end"), (1, b"\x60"))
-        self.assertEqual(errors("start: jsr no\n.optional\n.if Q\nf: jsr nothing\n .byte 999\n.end\n.end\nQ = 1"), ["1:12: no is not defined"])
+        self.assertEqual(errors("start: jsr no\n.optional\n.if Q\nf: jsr nothing\n .byte 999\n.end\n.end\nQ = 1"), ["1:12: symbol 'no' is not defined"])
 
     def test_in_other_blocks(self):
         inner = ".optional\nf: jsr g\n.optional\ng: rts\n.end\n.end"
@@ -2026,7 +2020,7 @@ class Optional(unittest.TestCase):
         self.assertEqual(code(block + ".segment V, at=$90, bss\nw: .bss 1\n* = $200\n lda w"), b"\xA5\x90")
         self.assertEqual(code(block + block.replace("$80", "$90").replace("v:", "w:") + "* = $200\n lda w"), b"\xA5\x90")
         self.assertEqual(errors(block + ".segment V, at=$90, bss\n* = $200\n lda v"), [
-            "5:1: V has other arguments on line 2; to go on in it write .segment V"])
+            "5:1: segment 'V' is already defined with other arguments on line 2"])
         text = ".optional\n.segment V, after=W, bss\n.end\n.optional\n.segment W, at=$300\n .byte 9\n.end\n.segment V, at=$90, bss\n* = $200\n nop"
         self.assertEqual(code(text), b"\xEA")
         # Its public names need not all be used.
@@ -2039,22 +2033,22 @@ class Optional(unittest.TestCase):
     def test_error_only_when_used(self):
         text = "{}\n.optional\nN = 1\n.if N < 2\nerror('N is too small')\n.end\nf: jsr nothing\n.end"
         self.assertEqual(code(text.format(" rts")), b"\x60")
-        self.assertEqual(errors(text.format(" jsr f")), ["5:1: N is too small", "7:8: nothing is not defined"])
+        self.assertEqual(errors(text.format(" jsr f")), ["5:1: N is too small", "7:8: symbol 'nothing' is not defined"])
 
     def test_macros_and_functions(self):
         self.assertEqual(code(".optional\n.macro m\n nop\n.end\ndef g(): return 1\n.end\n m\n .byte g()"), b"\xEA\1")
 
     def test_messages(self):
-        none = "nothing can use this .optional block, because it defines no name"
+        none = "'.optional' defines no symbols"
         block = ".optional\nf: rts\n.end\n"
         for text, *want in (
             # Its names are the program's, whether something uses them or not.
-            (block + "f: nop", "4:1: f is already defined on line 2"), ("f: nop\n" + block, "3:1: f is already defined on line 1"),
-            (block + block, "5:1: f is already defined on line 2"), (block + "f = 3\n jsr f", "4:1: f is already defined on line 2"),
+            (block + "f: nop", "4:1: symbol 'f' is already defined on line 2"), ("f: nop\n" + block, "3:1: symbol 'f' is already defined on line 1"),
+            (block + block, "5:1: symbol 'f' is already defined on line 2"), (block + "f = 3\n jsr f", "4:1: symbol 'f' is already defined on line 2"),
             (".optional\n .byte 1\n@a: nop\n.if 1\n nop\n.end\n.end", "1:1: " + none), (".optional\n.end", "1:1: " + none),
-            (".optional k = 1\n lda #k", "1:1: write .optional, k = 1 and .end on three lines"),
-            (".optional k = 1\n.end", "1:11: write .optional on a line of its own"),
-            (".struct s\n.optional\n.end\n.end", "2:1: a .struct has only fields, written name: .res 2"),
+            (".optional k = 1\n lda #k", "1:1: '.optional' was never closed"),
+            (".optional k = 1\n.end", "1:11: invalid syntax: 'k = 1'"),
+            (".struct s\n.optional\n.end\n.end", "2:1: expected a field in '.struct'"),
         ):
             with self.subTest(text):
                 self.assertEqual(errors(text), want)
@@ -2100,27 +2094,27 @@ class Weak(unittest.TestCase):
 
     def test_messages(self):
         half = " jsr begin\n jsr finish\n{}.weak\nbegin: nop\nfinish: nop\n.end"
-        none = "this .weak block defines no name that could be replaced"
+        none = "'.weak' defines no symbols"
         for text, *want in (
             (half.format("") + "\nbegin: rts",
-             "2:6: finish is not defined; your begin replaces the .weak block that had it (line 3), so define finish too"),
+             "2:6: symbol 'finish' is not defined: its '.weak' on line 3 is replaced by 'begin'"),
             (".weak\n .byte 1\n@a: nop\n.if 1\n nop\n.end\n.end", "1:1: " + none), (".weak\n.end", "1:1: " + none),
-            (".weak\ndef f(): return 1\n.end\n.weak\ndef f(): return 2\n.end", "5:1: f is in another .weak block already; only one can have it"),
-            (".weak k = 1\n lda #k", "1:1: write .weak, k = 1 and .end on three lines"),
+            (".weak\ndef f(): return 1\n.end\n.weak\ndef f(): return 2\n.end", "5:1: symbol 'f' is already defined in another '.weak'"),
+            (".weak k = 1\n lda #k", "1:1: '.weak' was never closed"),
             (half.format("begin: rts\n"),
-             "2:6: finish is not defined; your begin replaces the .weak block that had it (line 4), so define finish too"),
-            (".weak\nk = 1\n.end\n.weak\nk = 2\n.end\nk = 3", "5:1: k is already defined on line 2; only one .weak block can have it"),
-            (".weak\nk = 1\nk = 2\n.end", "3:1: k is already defined on line 2"),
-            (".weak\nk = 1\n.end\n.if k == 1\nk = 2\n.end", "2:1: this value never settles: what the source makes of it changes it"),
-            (".weak k = 1\n.end", "1:7: write .weak on a line of its own"),
-            (".weak\n lda (3\n.end\n nop", "2:6: this ( is never closed"),
-            (".struct s\n.weak\n.end\n.end", "2:1: a .struct has only fields, written name: .res 2"),
+             "2:6: symbol 'finish' is not defined: its '.weak' on line 4 is replaced by 'begin'"),
+            (".weak\nk = 1\n.end\n.weak\nk = 2\n.end\nk = 3", "5:1: symbol 'k' is already defined on line 2"),
+            (".weak\nk = 1\nk = 2\n.end", "3:1: symbol 'k' is already defined on line 2"),
+            (".weak\nk = 1\n.end\n.if k == 1\nk = 2\n.end", "2:1: value never settles: what the source makes of it changes it"),
+            (".weak k = 1\n.end", "1:7: invalid syntax: 'k = 1'"),
+            (".weak\n lda (3\n.end\n nop", "2:6: '(' was never closed"),
+            (".struct s\n.weak\n.end\n.end", "2:1: expected a field in '.struct'"),
         ):
             with self.subTest(text):
                 self.assertEqual(errors(text), want)
         for text, name, want in (
-            (half.format(""), "begin", "finish is not defined; -D begin replaces the .weak block that had it (line 3), so define finish too"),
-            ("k = 1", "k", "-D cannot change k; put this line in a .weak block"),
+            (half.format(""), "begin", "symbol 'finish' is not defined: its '.weak' on line 3 is replaced by -D begin"),
+            ("k = 1", "k", "symbol 'k' is already defined by -D"),
         ):
             with self.assertRaises(rp6asm.BuildError) as raised:
                 build(text, **{name: 2})
@@ -2130,66 +2124,67 @@ class Weak(unittest.TestCase):
 class ScriptErrors(unittest.TestCase):
     def test_messages(self):
         for text, *wanted in (
-            (".if sped > 2\n.end\nspeed = 3", "1:5: sped is not defined"),
-            ("if sped > 2: pass\nspeed = 3", "1:1: sped is not defined"),
-            ('.if v == "on"\n.end\nv: nop', '1:5: this compares the number 512 with the text "on"'),
-            ('if v == "on": pass\nv: nop', '1:1: this compares the number 512 with the text "on"'),
-            (".if v = 5\n.end", "1:7: cannot read this expression at =; to compare, write =="),
-            ("s: .if e - s > 3\n nop\n.else\n .res 5\n.end\ne:", "1:4: this condition contradicts itself"),
-            (".for i in range(5 - (e - s))\n .byte i\n.end\ns: .res e2 - s2\ne:\ns2: .if e - s < 1\n nop\n .end\ne2:", "1:1: this value never settles"),
-            ("v = 3\nif True:\n    v = 4\n lda #v", "3:5: v is already a constant, defined on line 1"),
-            ("n = 0\ndef f():\n    global n\n    n += 1\n f\n lda #n", "1:1: n is a constant, and Python code gives the name another value"),
-            ("if True: v = 4\nv: lda v\n bne v", "2:1: v is already a Python variable, defined on line 1"),
-            (".if 0\n.elsif 1\n nop\n.endif", "1:1: this .if has no .end", "2:1: there is no .elsif", "4:1: there is no .endif"),
-            (".if 0\n nop\n.else if 1\n nop\n.end if", "3:1: write .elif for .else if", "5:1: nothing goes after .end"),
-            (".macro m\n.if 0\n.esle\n.end\n.end", "3:1: there is no .esle"),
-            (".if 1:\n.else:\n.end\n.for i in [1]:\n.end", "1:1: no colon goes at the end of .if", "2:1: no", "4:1: no"),
-            (".macro m(p, q)\n.end\n m 1, 2", "1:9: write .macro m p, q, with no brackets"),
-            (".macro m p\n lda p\n.end\ndef f():\n    v = 3\n    m 3\n f", "6:5: m is in lines of Python"),
-            ("def f():\n    .byte 3\n f", "2:5: .byte is in lines of Python"),
-            (".macro use bank\n jsr bank.play\n.end\n use sond\n.namespace sound\nplay: rts\n.end", "2:6: sond is not defined"),
-            (".macro m\n .byte i\n.end\n.for i in [1]\n m\n.end", "2:8: i is a variable where this macro is used"),
-            (".macro m op\n {opp} #1\n {op #1\n.end\n m lda", "2:3: opp is not defined", "3:2: this { is never closed"),
-            (" .word [t{i} for i in range(3)]", "1:11: i is not known yet: { } is filled in before the line runs"),
-            (".macro f\n.end\ndef f(): pass", "3:1: f is already a macro, defined on line 1"),
-            (" lda #f(1)\ndef f(n): return n", "1:7: f is only defined further down; a def comes before"),
-            ("if 1: total += 1\n .byte total", "1:1: total is not defined"),
-            ("import nowhere\nfrom nowhere import f\n f 3\n lda #f(3)\n ldq", "1:1: ModuleNotFoundError", "2:1: ModuleNotFoundError", "5:2: ldq"),
-            (" nop\nexit()", "2:1: a source cannot end rp6asm"),
-            ("s: nop\ne: .assert cycles(s, e) < 9", "2:12: write .max or .min after cycles"),
-            ("def f(): return 1//0\n" + " f\n" * 70, "1:1: ZeroDivisionError"),
-            (".for i in [1, 2]\nl{3}: nop\n.end", "2:1: l3 is already defined by this line, which runs more than once"),
-            (".for n in [1]\n.end\n lda n", "3:6: n is not defined"),
-            ("v = 1\n.namespace s\n .byte v\nv = 2\n.end", "3:8: v is used here with the value from outside"),
-            (".if 1\n nop", "1:1: this .if has no .end"),
-            (" nop\n.end", "2:1: this .end has no block"),
-            (".if 1\n.endif\n ldq", "1:1: this .if has no .end", "2:1: there is no .endif"),
-            (".if 1\n.else\n.elif 1\n.end", "3:1: this .elif comes after the .else"),
-            (".for i\n.end", "1:6: a .for is written"),
-            (".for i in 5\n.end", "1:6: a .for needs a list or a range, not int"),
-            (".for i, j in [1]\n.end", "1:6: there are 2 names for one value"),
-            (".macro lda\n.end", "1:8: lda is an instruction"),
-            (".macro m p, 3\n.end", "1:13: a parameter is a name"),
-            (".macro m p\n.end\n m\n m 1, 2\n m q=1", "3:2: m needs p", "4:7: m takes no more than 1: p", "5:6: m has no q"),
-            (" m 5\n.macro m p\n.end", "1:2: m is only defined further down"),
-            (" m\n.macro m\n.end", "1:2: m is only defined further down"),
-            (".macro m\nl: nop\n.end\n m\n jmp l", "5:6: l on line 2 cannot be seen from here"),
-            (".macro m\n m\n.end\n m", "2:2: m uses itself without end"),
+            (".if sped > 2\n.end\nspeed = 3", "1:5: symbol 'sped' is not defined"),
+            ("if sped > 2: pass\nspeed = 3", "1:1: symbol 'sped' is not defined"),
+            ('.if v == "on"\n.end\nv: nop', "1:5: '==' not supported between instances of 'int' and 'str'"),
+            ('if v == "on": pass\nv: nop', "1:1: '==' not supported between instances of 'int' and 'str'"),
+            (".for 3 in [1]\n.end", "1:6: cannot assign to literal"),
+            (".if v = 5\n.end", "1:7: invalid syntax: '='"),
+            ("s: .if e - s > 3\n nop\n.else\n .res 5\n.end\ne:", "1:4: condition contradicts itself: taken as true it is false, and as false it is true"),
+            (".for i in range(5 - (e - s))\n .byte i\n.end\ns: .res e2 - s2\ne:\ns2: .if e - s < 1\n nop\n .end\ne2:", "1:1: value never settles: what the source makes of it changes it"),
+            ("v = 3\nif True:\n    v = 4\n lda #v", "3:5: symbol 'v' is already defined on line 1"),
+            ("n = 0\ndef f():\n    global n\n    n += 1\n f\n lda #n", "1:1: symbol 'n' is ambiguous: constant and Python variable"),
+            ("if True: v = 4\nv: lda v\n bne v", "2:1: symbol 'v' is already defined on line 1"),
+            (".if 0\n.elsif 1\n nop\n.endif", "1:1: '.if' was never closed", "2:1: unknown directive '.elsif'", "4:1: unknown directive '.endif'"),
+            (".if 0\n nop\n.else if 1\n nop\n.end if", "3:1: invalid syntax: 'if 1'", "5:1: invalid syntax: 'if'"),
+            (".macro m\n.if 0\n.esle\n.end\n.end", "3:1: unknown directive '.esle'"),
+            (".if 1:\n.else:\n.end\n.for i in [1]:\n.end", "1:1: invalid syntax: ':'", "2:1: invalid syntax: ':'", "4:1: invalid syntax: ':'"),
+            (".macro m(p, q)\n.end\n m 1, 2", "1:9: invalid syntax: '(p, q)'"),
+            (".macro m p\n lda p\n.end\ndef f():\n    v = 3\n    m 3\n f", "6:5: 'm' in Python code"),
+            ("def f():\n    .byte 3\n f", "2:5: '.byte' in Python code"),
+            (".macro use bank\n jsr bank.play\n.end\n use sond\n.namespace sound\nplay: rts\n.end", "2:6: symbol 'sond' is not defined"),
+            (".macro m\n .byte i\n.end\n.for i in [1]\n m\n.end", "2:8: symbol 'i' is out of scope: defined where the macro is used"),
+            (".macro m op\n {opp} #1\n {op #1\n.end\n m lda", "2:3: symbol 'opp' is not defined", "3:2: '{' was never closed"),
+            (" .word [t{i} for i in range(3)]", "1:11: symbol 'i' is used in { } before its definition"),
+            (".macro f\n.end\ndef f(): pass", "3:1: macro 'f' is already defined on line 1"),
+            (" lda #f(1)\ndef f(n): return n", "1:7: symbol 'f' is used before its definition"),
+            ("if 1: total += 1\n .byte total", "1:1: symbol 'total' is not defined"),
+            ("import nowhere\nfrom nowhere import f\n f 3\n lda #f(3)\n ldq", "1:1: ModuleNotFoundError: No module named 'nowhere'", "2:1: ModuleNotFoundError: No module named 'nowhere'", "5:2: unknown instruction 'ldq'"),
+            (" nop\nexit()", "2:1: SystemExit: None"),
+            ("s: nop\ne: .assert cycles(s, e) < 9", "2:12: TypeError: '<' not supported between instances of 'cycles' and 'int'"),
+            ("def f(): return 1//0\n" + " f\n" * 70, "1:1: ZeroDivisionError: integer division or modulo by zero"),
+            (".for i in [1, 2]\nl{3}: nop\n.end", "2:1: symbol 'l3' is already defined on this line"),
+            (".for n in [1]\n.end\n lda n", "3:6: symbol 'n' is not defined"),
+            ("v = 1\n.namespace s\n .byte v\nv = 2\n.end", "3:8: symbol 'v' is used before its definition on line 4"),
+            (".if 1\n nop", "1:1: '.if' was never closed"),
+            (" nop\n.end", "2:1: unmatched '.end'"),
+            (".if 1\n.endif\n ldq", "1:1: '.if' was never closed", "2:1: unknown directive '.endif'"),
+            (".if 1\n.else\n.elif 1\n.end", "3:1: '.elif' after '.else'"),
+            (".for i\n.end", "1:6: invalid syntax: 'i'"),
+            (".for i in 5\n.end", "1:6: 'int' object is not iterable"),
+            (".for i, j in [1]\n.end", "1:6: cannot unpack non-iterable int object"),
+            (".macro lda\n.end", "1:8: cannot use instruction 'lda' as a macro"),
+            (".macro m p, 3\n.end", "1:13: invalid syntax: '3'"),
+            (".macro m p\n.end\n m\n m 1, 2\n m q=1", "3:2: m missing required argument: 'p'", "4:7: m takes 1 argument but 2 were given", "5:6: m got an unexpected keyword argument 'q'"),
+            (" m 5\n.macro m p\n.end", "1:2: macro 'm' is used before its definition"),
+            (" m\n.macro m\n.end", "1:2: macro 'm' is used before its definition"),
+            (".macro m\nl: nop\n.end\n m\n jmp l", "5:6: symbol 'l' is out of scope: defined on line 2"),
+            (".macro m\n m\n.end\n m", "2:2: maximum recursion depth exceeded in 'm'"),
             (SOUND + " jsr sound.mix\n jsr sound.ply\n jsr sound",
-             "7:6: mix is private to sound; to use it all the same, write unsafe(sound.mix)",
-             "8:6: sound has no ply", "9:6: sound is a namespace"),
-            (".namespace s, public=(p, q)\np:\n.end", "1:26: q is not defined in s"),
-            ("def f(p): pass\n f\n lda f", "2:2: f() missing 1 required positional argument", "3:6: a number is needed here, not the function f"),
-            ("def f():\n    lda #5\n    return 3\n ldq", "2:5: lda is in lines of Python"),
-            ("if 1:\n        nop", "2:9: nop is in lines of Python"),
-            ("import os ; the files", "1:17: SyntaxError: invalid syntax; a comment on a line of Python starts with #"),
-            ("def f(:\n    pass\n ldq", "1:7: SyntaxError", "3:2: ldq"),
-            ("prnt(5)", "1:1: there is no function prnt"),
+             "7:6: symbol 'mix' is private to 'sound'",
+             "8:6: namespace 'sound' has no attribute 'ply'", "9:6: expected an integer, not namespace 'sound'"),
+            (".namespace s, public=(p, q)\np:\n.end", "1:26: symbol 'q' is not defined in namespace 's'"),
+            ("def f(p): pass\n f\n lda f", "2:2: f() missing 1 required positional argument: 'p'", "3:6: expected an integer, not 'function'"),
+            ("def f():\n    lda #5\n    return 3\n ldq", "2:5: 'lda' in Python code"),
+            ("if 1:\n        nop", "2:9: 'nop' in Python code"),
+            ("import os ; the files", "1:17: SyntaxError: invalid syntax"),
+            ("def f(:\n    pass\n ldq", "1:7: SyntaxError: invalid syntax", "3:2: unknown instruction 'ldq'"),
+            ("prnt(5)", "1:1: symbol 'prnt' is not defined"),
             ('error("no " + "good")\ndef f(): error("bad")\n f', "1:1: no good", "3:2: bad"),
-            ('.include "nothing.inc"', "1:10: cannot read nothing.inc"),
-            ('.include "a", "b"', "1:15: .include takes one file"),
-            ("a1: lda t + cycles(a1, t).max,x\nt:", "1:9: this value depends on itself"),
-            ('if 1: n = {k: 1}\nk:', "1:1: a value that is not known yet cannot be in a set"),
+            ('.include "nothing.inc"', "1:10: No such file or directory: 'nothing.inc'"),
+            ('.include "a", "b"', "1:15: .include takes 1 argument but 2 were given"),
+            ("a1: lda t + cycles(a1, t).max,x\nt:", "1:9: maximum recursion depth exceeded"),
+            ('if 1: n = {k: 1}\nk:', "1:1: unhashable value: it is not known yet"),
         ):
             with self.subTest(text):
                 found = errors(text)
@@ -2199,7 +2194,7 @@ class ScriptErrors(unittest.TestCase):
 
     def test_braces_in_python(self):
         found, = errors('.for m in "A"\nn1.append(gs{m}.x)\n.end\n nop')  # the rest is not the same in every Python
-        self.assertTrue(found.endswith("; { } is filled in only in lines of assembly, and this one is Python"), found)
+        self.assertRegex(found, r"^2:\d+: SyntaxError: invalid syntax")
 
     def test_a_def_that_cannot_be_read(self):
         # Each Python has its own words and place for this. The uses of f are no news.
@@ -2216,10 +2211,10 @@ class ScriptErrors(unittest.TestCase):
 
     def test_what_has_no_end(self):
         with unittest.mock.patch.object(rp6asm, "MAX_ITEMS", 1000):
-            goes_on = "the source goes on here after 1000 statements; a loop may have no end"
+            goes_on = "too many statements: limit 1000"
             for text in ("while True: asm(' nop')", "while True: asm('')", ".for i in range(99)\n.for j in range(99)\n.end\n.end"):
                 self.assertRegex(" ".join(errors(text)), rf"^\d:\d+: {goes_on}$")
-            many = "this gives more than 1000 values, or has no end"
+            many = "too many values: limit 1000"
             self.assertEqual(errors("import itertools\n.for i in itertools.count()\n.end"), ["2:11: " + many])
             self.assertEqual(errors(" .byte range(9999)"), ["1:8: " + many])
             self.assertEqual(errors("t = [0] * 9999\n .byte t"), ["1:5: " + many])
@@ -2232,14 +2227,14 @@ class ScriptErrors(unittest.TestCase):
             self.assertTrue(f.startswith("t.asm:" + w), f"{f!r}\nis not {w!r}")
 
     def test_the_body_of_a_macro_is_wrong(self):
-        self.check_lines(".macro m\n ldq #1\n.end\n nop\n m\n m", "2:2: error: ldq", "5:2: note: used here")
+        self.check_lines(".macro m\n ldq #1\n.end\n nop\n m\n m", "2:2: error: unknown instruction 'ldq'", "5:2: note: used here")
 
     def test_the_argument_is_wrong(self):
         self.check_lines(".macro m q\n lda #q\n.end\n.macro n z\n m z+1\n.end\n n 300",
-                         "7:4: error: 301 ($12D) does not fit", "2:2: note", "5:2: note")
-        self.check_lines(".macro m op\n {op} #1\n.end\n m ldq", "4:4: error: ldq is not", "2:2: note")
+                         "7:4: error: byte must be in range(0, 256), not 301", "2:2: note", "5:2: note")
+        self.check_lines(".macro m op\n {op} #1\n.end\n m ldq", "4:4: error: unknown instruction 'ldq'", "2:2: note")
         self.check_lines('def m(n):\n    asm("""\n  lda #n\n  lda #zz\n    """)\n m 300',
-                         "4:8: error: zz is not defined", "6:2: note", "6:4: error: 300", "3:3: note")
+                         "4:8: error: symbol 'zz' is not defined", "6:2: note", "6:4: error: byte must be in range(0, 256), not 300", "3:3: note")
 
     def test_python_fails(self):
         self.check_lines("def f(n):\n    return [1][n]\ndef g(n):\n    return f(n)\n nop\n .byte g(3)",
@@ -2247,7 +2242,7 @@ class ScriptErrors(unittest.TestCase):
         self.check_lines("x1 = 1\nif 1:\n    y1 = 1//0", "3:5: error: ZeroDivisionError")
 
     def test_columns_after_braces(self):
-        self.check_lines(".for i in [1000]\n .byte {i}-999, zz\n.end", "2:17: error: zz is not defined")
+        self.check_lines(".for i in [1000]\n .byte {i}-999, zz\n.end", "2:17: error: symbol 'zz' is not defined")
 
     def test_a_warning(self):
         program = build("def f(): warning('hm')\n f\n nop")
@@ -2319,7 +2314,7 @@ class FromPython(unittest.TestCase):
     def test_a_line_break_in_a_text(self):
         p = rp6asm.Program()
         p.asm(""" .byte "a\n" """)
-        with self.assertRaisesRegex(rp6asm.BuildError, 'begin that with r"""'):
+        with self.assertRaisesRegex(rp6asm.BuildError, "unterminated string literal"):
             p.build()
 
 
@@ -2362,7 +2357,7 @@ class Operations(unittest.TestCase):
         """An operation's own names mean something in its values, and others
         are free for the program."""
         self.assertEqual(code(self.HEAD + "lda #open_file.O_CREAT\n lda #f_lseek.op"), bytes.fromhex("A910 A91D"))
-        self.assertEqual(errors(self.HEAD + "lda #SEEK_END"), ["5:13: SEEK_END is not defined"])
+        self.assertEqual(errors(self.HEAD + "lda #SEEK_END"), ["5:13: symbol 'SEEK_END' is not defined"])
         for name in ("path", "string", "push", "SEEK_END"):
             with self.subTest(name):
                 self.assertEqual(errors(self.HEAD + f"f_lseek #0, #SEEK_END, #1\n xstack_pop {name}\n{name}: nop"), [])
@@ -2381,7 +2376,7 @@ import rp6502
 start: time
  .byte time.op, mode()"""), bytes.fromhex("A93F 8DEFFF 20F1FF 3F") + b"r")
         for text in ("import time", "from os import remove"):
-            self.assertRegex(errors('.include "rp6asm.inc"\n' + text)[0], r"^2:1: (time|remove) is already a macro, defined at ")
+            self.assertRegex(errors('.include "rp6asm.inc"\n' + text)[0], r"^2:1: macro '(time|remove)' is already defined at ")
 
     def test_value(self):
         program = build('.include "rp6asm.inc"\nstart: nop\ndef five(): return 5')
@@ -2398,16 +2393,16 @@ start: time
             with self.subTest(line):
                 self.assertEqual(code(self.HEAD + line), bytes.fromhex(want))
         self.assertEqual(build(self.HEAD + "xstack_pop v, ax").pieces, build(self.HEAD + "xstack_pop v").pieces)
-        last = "can only be the last value of a call, where the ABI has a number"
+        last = "8: register '{}' is not the last argument".format
         for line, want in (
-            ("close_file ax", "8: this takes a uint8, so write a and not ax"), ("read_xstack a, #1", "8: a " + last),
-            ("remove ax", "8: ax " + last), ('ria_exec "x", a', "8: a " + last), ("localtime a", "8: a " + last),
-            ("xstack_push a, #1", "8: a can be the number of bytes, and not the place"),
-            ("lda ax", "12: ax is the registers A and X and cannot be used here"),
+            ("close_file ax", "8: expected 'uint8', not register 'ax'"), ("read_xstack a, #1", last("a")),
+            ("remove ax", last("ax")), ('ria_exec "x", a', last("a")), ("localtime a", last("a")),
+            ("xstack_push a, #1", "8: expected an address, not register 'a'"),
+            ("lda ax", "12: cannot use register 'ax' as a value"),
         ):
             with self.subTest(line):
                 self.assertEqual(errors(self.HEAD + line), ["5:" + want])
-        self.assertEqual(errors("AX: nop"), ["1:1: AX is the registers A and X and cannot be a name"])
+        self.assertEqual(errors("AX: nop"), ["1:1: cannot use register 'AX' as a symbol"])
 
     def test_lists(self):
         """A list is the same as its items with commas."""
@@ -2419,8 +2414,8 @@ start: time
         same("xreg 1, 0, 1, [v]", "xreg 1, 0, 1, v")
         same('ria_exec ["x", "3"], (v)', 'ria_exec "x", "3", (v)')
         self.assertEqual(errors(self.HEAD + "xstack_push range(256), #2"), [])
-        self.assertEqual(errors(self.HEAD + 'remove ["a", "b"]'), ["5:8: this takes one string, not a list; + joins strings"])
-        self.assertIn("XSTACK holds 512 bytes", errors(self.HEAD + 'xstack_push "x" * 513')[0])
+        self.assertEqual(errors(self.HEAD + 'remove ["a", "b"]'), ["5:8: expected a string, not 'list'"])
+        self.assertIn("too many bytes for XSTACK: limit 512", errors(self.HEAD + 'xstack_push "x" * 513')[0])
 
     def test_definitions(self):
         program = build('.include "rp6asm.inc"\nstart: nop')
@@ -2431,19 +2426,19 @@ start: time
 
     def test_mistakes(self):
         for line, want in (
-            ('open_file "x"', "8: this takes 2 values, not 1"), ("strftime", "8: this takes 1 value, not 0"),
-            ("close_file #300", "8: 300 does not fit in a uint8"), ("f_lseek #0, #128, #1", "8: 128 does not fit in an int8"),
-            ("close_file uint16(v)", "8: this takes a uint8, not a uint16"), ("write_xstack v, v",
-             "8: xstack_push goes before this, for buf; leave it out here"),
-            ("close_file nothing", "19: nothing is not defined"), ("close_file #", "20: a value is missing here"),
-            (f'remove "{"x" * 256}"', "8: this string has 256 characters, and 255 is the most"), (f'remove "{"x" * 255}"', None),
+            ('open_file "x"', "8: open_file takes 2 arguments but 1 was given"), ("strftime", "8: strftime takes 1 argument but 0 were given"),
+            ("close_file #300", "8: uint8 must be in range(0, 256), not 300"), ("f_lseek #0, #128, #1", "8: int8 must be in range(-128, 128), not 128"),
+            ("close_file uint16(v)", "8: expected 'uint8', not 'uint16'"), ("write_xstack v, v",
+             "8: argument 'buf' is taken from XSTACK"),
+            ("close_file nothing", "19: symbol 'nothing' is not defined"), ("close_file #", "20: expected a value after '#'"),
+            (f'remove "{"x" * 256}"', "8: string is too long: 256 characters, limit 255"), (f'remove "{"x" * 255}"', None),
         ):
             with self.subTest(line[:40]):
                 self.assertEqual(errors(self.HEAD + line), [f"5:{want}"] if want else [])
         with open(os.path.join(TOOLS, "rp6asm.inc")) as f:
             line = 1 + f.read().split("\nclose_file ")[0].count("\n") + 1
         self.assertEqual(errors(self.HEAD + "nop\nclose_file: nop\n close_file #1"), [
-            f"6:1: close_file is already defined at {os.path.normpath(os.path.join(TOOLS, 'rp6asm.inc'))}:{line}"])
+            f"6:1: macro 'close_file' is already defined at {os.path.normpath(os.path.join(TOOLS, 'rp6asm.inc'))}:{line}"])
         self.assertEqual(build('.include "rp6asm.inc"\nstart: close_file #1').memory().count("RP6ASM"), 0)
 
     def test_raw(self):
@@ -2573,6 +2568,8 @@ bats:   rts
         self.assertEqual(rows["CODE"], (0, None, None, 0xFFFFFFFF))
         self.assertEqual(rows["the .xram at $0000"], (1, None, None, 0xFFFFFFFF))
         self.assertEqual((rows["C1"][:3], rows["C2"][:3]), ((0, "castle", "level"), (0, "cave", "level")))
+        elf = Elf(build(".region main, at=$0200, holds=CODE\n.segment CODE\nstart: rts\n.segment T, at=$4000\n nop").elf())
+        self.assertEqual({elf.sections[row[0]].name: row[2:4] for row in elf.memory()}, {"CODE": (None, "main"), "T": (None, None)})
         info = self.elf.section(".debug_info").data
         for name, label in ("C1", b"door\0"), ("C2", b"bats\0"):
             unit = rows[name][3]
@@ -2748,9 +2745,9 @@ class Start(unittest.TestCase):
 
     def test_nothing_to_start(self):
         for text, want in (
-            (" nop\nstart = 70000", "t.asm:2:9: error: start is where the program begins, and 70000"),
-            (" nop\nstart = 'A' * 1.0", "t.asm:2:9: error: start is where"),
-            (" nop\n * = $FFFD\n .byte 7", "t.asm:3:2: error: the reset vector is two bytes"),
+            (" nop\nstart = 70000", "t.asm:2:9: error: invalid 'start': address must be in range(0, 65536), not 70000"),
+            (" nop\nstart = 'A' * 1.0", "t.asm:2:9: error: invalid 'start': expected an integer, not 'float'"),
+            (" nop\n * = $FFFD\n .byte 7", "t.asm:3:2: error: reset vector must be 2 bytes, not 1"),
         ):
             with self.subTest(text), self.assertRaises(rp6asm.BuildError) as raised:
                 build(text).rom()
@@ -2802,14 +2799,13 @@ class Command(unittest.TestCase):
         status, _, err = self.run_command(" ldq\n lda w\n")
         self.assertEqual(status, 1)
         first, second = err.splitlines()
-        self.assertTrue(first.startswith("p.asm:1:2: error: ldq is not an instruction"))
-        self.assertEqual(second, "p.asm:2:6: error: w is not defined")
+        self.assertTrue(first.startswith("p.asm:1:2: error: unknown instruction 'ldq'"))
+        self.assertEqual(second, "p.asm:2:6: error: symbol 'w' is not defined")
         self.assertFalse(os.path.exists(os.path.join(self.dir.name, "p.rp6502")))
 
     def test_a_warning_still_writes_the_rom(self):
         self.assertEqual(self.run_command(" lda 'A'", *self.START), (
-            0, "", "p.asm:1:6: warning: this is the address $41; write #'A' for the character, "
-            "or z:'A' if you mean the address\n"))
+            0, "", "p.asm:1:6: warning: 'A' is the address $41, not a character\n"))
         self.assertTrue(os.path.exists(os.path.join(self.dir.name, "p.rp6502")))
 
     def test_the_cycles_in_the_listing(self):
@@ -2837,7 +2833,7 @@ class Command(unittest.TestCase):
         self.write("inc/b.asm", " ldq\n")
         status, _, err = self.run_command(source)
         lines = [line.replace(os.sep, "/") for line in err.splitlines()]
-        self.assertTrue(lines[0].startswith("inc/b.asm:1:2: error: ldq"), err)
+        self.assertTrue(lines[0].startswith("inc/b.asm:1:2: error: unknown instruction 'ldq'"), err)
         self.assertEqual(lines[1:], [
             "inc/a.asm:1:1: note: used here", "p.asm:4:1: note: used here", "p.asm:5:1: warning: hm"])
 
@@ -2868,7 +2864,7 @@ def wave(a, b): return [b, a]
         self.assertEqual(self.run_command("from shapes import *\n copy 1, 2, 10", *self.START)[2], "p.asm:2:2: warning: long\n")
         status, _, err = self.run_command("import shapes\n shapes.fail")
         self.assertEqual(err.splitlines()[1:], ["p.asm:2:2: note: used here"])
-        self.assertTrue(err.startswith("shapes.py:13:9: error: ldq"), err)
+        self.assertTrue(err.startswith("shapes.py:13:9: error: unknown instruction 'ldq'"), err)
         self.write("shapes.py", "x = 1\ndef f(n)\n    pass\n")
         status, _, err = self.run_command("from shapes import f\n f 5")
         self.assertRegex(err, r"^shapes.py:2:\d+: error: SyntaxError: .*\np.asm:1:1: note: used here\n$")
@@ -2896,8 +2892,7 @@ def wave(a, b): return [b, a]
             self.assertIn("0201  05 06 07 ", f.read())
         self.write("lib/one.asm", '.include "../more/five.inc"\n')
         status, _, err = self.run_command(source, "-I", "more")
-        self.assertTrue(err.replace(os.sep, "/").startswith("p.asm:2:1: error: more/five.inc is included twice"), err)
-        self.assertIn("write .once on a line of its own in that file", err)
+        self.assertEqual(err.replace(os.sep, "/"), "p.asm:2:1: error: 'more/five.inc' is already included at lib/one.asm:1\n")
 
     def test_python_in_the_listing(self):
         # The bytes stand beside the line outside all functions that led to them.
@@ -2942,13 +2937,13 @@ def wave(a, b): return [b, a]
         with open(source, "w") as f:
             f.write(" nop")
         for outputs in ([source, "q.elf"], ["q.rp6502", os.path.join(self.dir.name, ".", "p.asm")]):
-            self.assertIn("overwrite a file", rp6asm.clash(["none.inc", source], outputs))
-        self.assertIn("two files", rp6asm.clash([source], ["q.elf", "q.elf"]))
+            self.assertIn("error: output file is also a source file", rp6asm.clash(["none.inc", source], outputs))
+        self.assertIn("error: duplicate output file", rp6asm.clash([source], ["q.elf", "q.elf"]))
         self.assertIsNone(rp6asm.clash([source], ["q.rp6502", "q.elf"]))
         for name, line in ("p.rp6502", ' .byte file("p.rp6502")'), ("p.elf", '.byte file("p.elf")'):
             self.write(name, "; 1")
             status, _, err = self.run_command(line)
-            self.assertEqual((status, err.split(": this")[0]), (1, f"{name}: error"))
+            self.assertEqual((status, err), (1, f"{name}: error: output file is also a source file\n"))
             with open(os.path.join(self.dir.name, name)) as f:
                 self.assertEqual(f.read(), "; 1")
 
@@ -2983,8 +2978,8 @@ def wave(a, b): return [b, a]
                 self.assertEqual(build(source.format(args)).pieces, [(0x200, bytes.fromhex(want))])
         # What a value has to be is said at the line with the xreg.
         for value, want in (
-            ("$12345", "74565 does not fit in two bytes, which hold -32768 to 65535"), ("1.5", "1.5 is not a whole number"),
-            ('"ab"', 'a number is needed here, not the text "ab"'),
+            ("$12345", "word must be in range(-32768, 65536), not 74565"), ("1.5", "expected an integer, not 'float'"),
+            ('"ab"', "expected an integer, not 'str'"),
         ):
             for args, col in ((value, 22), ("k", 22), ("1, 2, 3, 4, 5, " + value, 8)):
                 with self.subTest(args=args):
@@ -3015,7 +3010,7 @@ def wave(a, b): return [b, a]
                 program.source(text, os.path.join(self.dir.name, "p.asm"))
                 self.assertEqual(program.build().pieces[0][1].hex().upper(), want)
         self.assertEqual(errors(".if 1\n.once\n.end\n.once 3"), [
-            "2:1: .once goes in a file, outside its blocks", "4:7: nothing goes after this"])
+            "2:1: '.once' must occur at the top level of a file", "4:7: invalid syntax: '3'"])
 
     def test_a_library(self):
         """Blocks in a file that is included, and what -D replaces."""
@@ -3027,8 +3022,7 @@ def wave(a, b): return [b, a]
             self.assertEqual(program.build().pieces[0][1], bytes.fromhex(want))
         for text, want in (
             ('.segment CODE, at=$0200\nstart: jsr show\n.segment CAVE, at=$0300, public=()\n.include "lib.inc"\n',
-             "p.asm:2:12: error: show is private to the segment CAVE, since lib.inc is included there; "
-             "put the .include after another .segment, or write unsafe(show)\n"),
+             "p.asm:2:12: error: symbol 'show' is private to 'CAVE': 'lib.inc' is included there\n"),
         ):
             self.assertEqual(self.run_command(text), (1, "", want))
 
@@ -3150,8 +3144,8 @@ def test_all(rom):
         status, out, err = self.run_test(source)
         self.assertEqual((status, err), (0, ""))
         *shown, both, long, own, calls = out.splitlines()
-        self.assertEqual(shown, [f"expected {check}; it is {values}" for check, values in cases])
-        self.assertEqual(both, "expected f(4) == 5; it is 4 == 5")
+        self.assertEqual(shown, [f"expected {check}, got {values}" for check, values in cases])
+        self.assertEqual(both, "expected f(4) == 5, got 4 == 5")
         self.assertLess(len(long), 500)
         self.assertEqual(own, "mine 7")
         # catches: a side worked out twice, or one that Python leaves out
@@ -3166,9 +3160,9 @@ def test_all(rom):
         for name, line in ("a", "p.asm:5"), ("b", "helper.py:2"):
             status, out, err = self.run_test(source, name)
             self.assertEqual((status, out), (1, ""))
-            self.assertTrue(err.endswith(line + ": error: expected v == 1; it is 2 == 1\n"), err)
+            self.assertTrue(err.endswith(line + ": error: expected v == 1, got 2 == 1\n"), err)
             self.assertEqual(len(err.splitlines()), 1)
-        self.assertRegex(self.run_test(source, "c")[2], r"^p\.asm:11: error: cannot read .*\n$")
+        self.assertRegex(self.run_test(source, "c")[2], r"^p\.asm:11: error: No such file or directory: '.*'\n$")
 
     def test_another_exception(self):
         status, _, err = self.run_test("def test_a(rom):\n    1 + ''\n")
@@ -3184,9 +3178,9 @@ def test_all(rom):
             for words in (), ("--seed", "1"):
                 status, _, err = self.run_test(source, "a", *words, emu=emu)
                 self.assertEqual((status, len(err.splitlines())), (1, 1), err)
-        self.assertEqual(self.run_test(source, "b")[2], "p.asm: error: there is no test_b\n")
+        self.assertEqual(self.run_test(source, "b")[2], "p.asm: error: 'test_b' is not defined\n")
         self.assertIn("p.asm:3:", self.run_test(" foo <\n", "b")[2])
-        self.assertEqual(self.run_test("def test_a(): pass\n")[2], "p.asm:3: error: test_a takes no emu or rom\n")
+        self.assertEqual(self.run_test("def test_a(): pass\n")[2], "p.asm:3: error: test_a() missing required argument: 'emu' or 'rom'\n")
 
     def test_the_folder(self):
         # What a test finds beside its source and in the -I folders, and where its own files go.
@@ -3230,12 +3224,12 @@ def test_d(emu):
 """
         for name, value in ("a", 2), ("b", 0xEA):
             first, second = self.run_test(source, name)[2].splitlines()
-            self.assertEqual(first, f"p.asm:5: error: expected v == 1; it is {value} == 1")
+            self.assertEqual(first, f"p.asm:5: error: expected v == 1, got {value} == 1")
             self.assertRegex(second, r"^PC=\$.* ROM=.*p\.rp6502$")
         # catches: a failed line with no place, or with two
         for name, line in ("c", 12), ("d", 16):
             first, second = self.run_test(source, name)[2].splitlines()
-            self.assertEqual(first, f"p.asm:{line}: error: Unknown name 'nope'")
+            self.assertEqual(first, f"p.asm:{line}: error: symbol 'nope' is not defined")
             self.assertRegex(second, r"^PC=\$.* ROM=.*p\.rp6502$")
         for words, want in (("--save-file", "x.sav"), "--save-file "), (("--save-file=x.sav",), "--save-file="), (
                 ("--screenshot", "x.sav"), "--screenshot "):

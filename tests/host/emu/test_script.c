@@ -256,12 +256,12 @@ UTEST(debugger, a_free_machine_goes_on)
     unsigned long frames;
     ask((const char *const[]){"1 + 2", "uint8(turns) == uint8(turns)", "", "# nothing", "\"a\\n\"", "nope", "uint8(deep) = 9",
                               "uint8(deep)", NULL}, 1, &frames);
-    ASSERT_STREQ(answers, "3\ntrue\n-\n-\n\"a\\n\"\n!Unknown name 'nope'\n-\n9\n");
+    ASSERT_STREQ(answers, "3\ntrue\n-\n-\n\"a\\n\"\n!symbol 'nope' is not defined\n-\n9\n");
     ASSERT_EQ(frames, 0ul);
     ask((const char *const[]){"run 3", "status.running", "expect 0", "wait 1", NULL}, 10, &frames);
-    ASSERT_STREQ(answers, "-\ntrue\n!Expected 0, got 0\n-\n");
+    ASSERT_STREQ(answers, "-\ntrue\n!expected 0, got 0\n-\n");
     ASSERT_EQ(frames, 3ul);
-    ASSERT_STREQ(ASK("run to second", "call twice 4", "status.a = 5", "wait 0 within 2"), "-\n-\n-\n!Timeout waiting for 0, got 0\n");
+    ASSERT_STREQ(ASK("run to second", "call twice 4", "status.a = 5", "wait 0 within 2"), "-\n-\n-\n!wait 0 timed out after 2 frames, got 0\n");
     ASSERT_FALSE(dbg_is_stopped());
     ASSERT_EQ(reported, 0);
     const unsigned long before = vga_frame_count();
@@ -298,7 +298,7 @@ UTEST(debugger, a_held_machine_is_held_again)
     /* A failure holds it too. */
     dbg_clear_breakpoints();
     reported = 0;
-    ASSERT_STREQ(ASK("wait 0 within 3"), "!Timeout waiting for 0, got 0\n");
+    ASSERT_STREQ(ASK("wait 0 within 3"), "!wait 0 timed out after 3 frames, got 0\n");
     ASSERT_TRUE(dbg_is_stopped());
     ASSERT_EQ(reported, 1);
     ASSERT_STREQ(ASK("status.a = 3", "status.a", "status.pc = start", "status.pc == start"), "-\n3\n-\ntrue\n");
@@ -311,8 +311,8 @@ UTEST(debugger, a_stop_of_the_user_ends_a_line)
     ASSERT_TRUE(session(false));
     char want[64];
     dbg_add_breakpoint(address("second"));
-    snprintf(want, sizeof want, "!Program stopped at $%04X\n", address("second"));
-    ASSERT_STREQ(ASK("run to never within 9"), "!Unknown name 'never'\n");
+    snprintf(want, sizeof want, "!the program stopped at $%04X\n", address("second"));
+    ASSERT_STREQ(ASK("run to never within 9"), "!symbol 'never' is not defined\n");
     ASSERT_STREQ(ASK("run 5"), want);
     ASSERT_TRUE(dbg_is_stopped());
     ASSERT_EQ(reported, 1);
@@ -329,7 +329,7 @@ UTEST(debugger, a_stop_ends_a_wav)
     ASSERT_TRUE(session(false));
     ASSERT_STREQ(ASK("wav \"" TEST_SCRATCH "/whole.wav\" 3"), "-\n");
     dbg_add_breakpoint(address("second"));
-    ASSERT_TRUE(strstr(ASK("wav \"" TEST_SCRATCH "/cut.wav\" 3"), "!Program stopped at $") != NULL);
+    ASSERT_TRUE(strstr(ASK("wav \"" TEST_SCRATCH "/cut.wav\" 3"), "!the program stopped at $") != NULL);
     dbg_clear_breakpoints();
     ASSERT_STREQ(ASK("run 3"), "-\n");
     for (int cut = 0; cut < 2; cut++)

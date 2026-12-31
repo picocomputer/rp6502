@@ -33,7 +33,8 @@ void overlays_load(overlays_t *ov, const elf_image *im)
     ov->nsections = elf_section_count(im);
     ov->of_section = malloc((size_t)ov->nsections * sizeof *ov->of_section);
     ov->xram = calloc((size_t)ov->nsections, sizeof *ov->xram);
-    if (!ov->of_section || !ov->xram)
+    ov->regions = calloc((size_t)ov->nsections, sizeof *ov->regions);
+    if (!ov->of_section || !ov->xram || !ov->regions)
     {
         ov->nsections = 0;
         return;
@@ -54,6 +55,8 @@ void overlays_load(overlays_t *ov, const elf_image *im)
         const uint8_t *row = rows + at;
         int section = (int)u32(row);
         ov->xram[section] = u32(row + 4) == 1;
+        if (u32(row + 12))
+            ov->regions[section] = strdup(names + u32(row + 12));
         if (!u32(row + 8))
             continue;
         const char *name = names + u32(row + 8);
@@ -121,6 +124,9 @@ void overlays_free(overlays_t *ov)
     free(ov->at);
     free(ov->of_section);
     free(ov->xram);
+    for (int i = 0; i < ov->nsections && ov->regions; i++)
+        free(ov->regions[i]);
+    free(ov->regions);
     free(ov->seen);
     memset(ov, 0, sizeof *ov);
 }
@@ -144,6 +150,11 @@ int overlays_of_cie(const overlays_t *ov, uint32_t offset)
 int overlays_of_section(const overlays_t *ov, int section)
 {
     return section < ov->nsections ? ov->of_section[section] : OVERLAY_NONE;
+}
+
+const char *overlays_region_of_section(const overlays_t *ov, int section)
+{
+    return section < ov->nsections ? ov->regions[section] : NULL;
 }
 
 /* How many of 100 bytes are the same in memory. */

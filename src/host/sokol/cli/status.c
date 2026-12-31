@@ -97,7 +97,7 @@ value_t status_value(value_pool_t *pool)
 value_status_t status_set(value_pool_t *pool, const expr_part_t *part, const value_t *value)
 {
     if (part->count != 1)
-        return value_fail(pool, VALUE_TYPE, "Cannot assign to status");
+        return value_fail(pool, VALUE_TYPE, "cannot assign to 'status'");
     const value_t *key = &part->keys[0];
     int i = 0;
     while (i < STATUS_NAMES && (key->kind != VALUE_TEXT || strlen(status_names[i]) != key->count ||
@@ -110,9 +110,12 @@ value_status_t status_set(value_pool_t *pool, const expr_part_t *part, const val
     }
     const bool seed = !strcmp(status_names[i], "seed");
     if (i >= STATUS_REGISTERS && !seed)
-        return value_fail(pool, VALUE_REFUSED, "status.%s is read-only", status_names[i]);
+        return value_fail(pool, VALUE_REFUSED, "cannot assign to 'status.%s'", status_names[i]);
     int64_t number;
-    const value_status_t result = value_in_range(pool, value, 0, seed ? UINT32_MAX : i == HOLD_PC ? 0xFFFF : 0xFF, &number);
+    char what[16];
+    snprintf(what, sizeof what, "status.%s", status_names[i]);
+    const value_status_t result = value_in_range(pool, what, value, 0,
+                                                 seed ? UINT32_MAX : i == HOLD_PC ? 0xFFFF : 0xFF, &number);
     if (result != VALUE_OK)
         return result;
     if (seed)
@@ -124,7 +127,7 @@ value_status_t status_set(value_pool_t *pool, const expr_part_t *part, const val
         return VALUE_OK;
     }
     if (!sys_running())
-        return value_fail(pool, VALUE_REFUSED, "Program not running");
+        return value_fail(pool, VALUE_REFUSED, "the program is not running");
     status.pending = true;
     status.which = (hold_register_t)i;
     status.to = (uint16_t)number;

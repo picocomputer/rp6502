@@ -51,7 +51,6 @@ import re
 import sys
 import tempfile
 import traceback
-import unicodedata
 import warnings
 from collections.abc import Iterator
 
@@ -117,42 +116,51 @@ class BuildError(Exception):
 
 
 @functools.lru_cache(None)
-def shipped(name):
-    """The end of a message about a name that is not defined, if it is one
-    of those in rp6asm.inc."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rp6asm.inc")
-    with contextlib.suppress(OSError), open(path) as f:
-        if re.search(rf"^(\.macro |def )?{re.escape(name)}\b", f.read(), re.M):
-            return '; write .include "rp6asm.inc", which has it'
-    return ""
-
-
 def trouble(e):
-    """The text for an exception from an expression."""
-    text = str(e) or type(e).__name__
-    if isinstance(e, TypeError) and "'float'" in text:
-        return "a whole number is needed here; divide with //, or use int()"
-    if isinstance(e, TypeError) and "'Cycles'" in text:
-        return "write .max or .min after cycles(...)"
-    if isinstance(e, TypeError) and "'Struct'" in text:
-        return "a .struct is no number; write .size after its name for its size"
-    if isinstance(e, TypeError) and "'Scope'" in text:
-        return "a namespace is no number; a name in it is written namespace.name"
-    return f"cannot work this out: {text}"
+    """The text for an exception from an expression or a line of Python."""
+    return f"{type(e).__name__}: {words_of(e)}" if str(e) else type(e).__name__
+
+
+def words_of(e):
+    """What Python says, with our words for the types that are ours."""
+    return re.sub("'(Cycles|Scope|Struct)'", lambda m: f"'{KINDS[m[1]]}'", str(e))
+
+
+KINDS = {"Cycles": "cycles", "Scope": "namespace", "Struct": "struct"}  # what a message calls these types
 
 
 def bytes_of(count):
     return "1 byte" if count == 1 else f"{count} bytes"
 
 
-def both(value):
-    """A number as people read it and as assembly writes it."""
-    if abs(value) >> 64:
-        return f"a number of {value.bit_length()} bits"
-    return f"{value} (${value:X})" if value > 9 else str(value)
+def brief(value):
+    """A number for a message."""
+    return f"an integer of {value.bit_length()} bits" if abs(value) >> 64 else str(value)
 
 
-# ---- Instructions
+def takes(what, most, count, noun="argument"):
+    """The message about too many arguments."""
+    return f"{what} takes {most} {noun}{'s' * (most != 1)} but {count} {'was' if count == 1 else 'were'} given"
+
+
+def invalid_syntax(text):
+    return f"invalid syntax: '{cut(text.strip())}'"
+
+
+def misread(text, after, what="a symbol"):
+    """The message about a text that is not what has to follow a word."""
+    return invalid_syntax(text) if text.strip() else f"expected {what} after '{after}'"
+
+
+def unexpected(char):
+    """The message about a character that begins nothing."""
+    if not char.isprintable():
+        return f"invalid non-printable character U+{ord(char):04X}"
+    if not char.isascii():
+        return f"invalid character '{char}' (U+{ord(char):04X})"
+    return invalid_syntax(char)
+
+
 #
 # An instruction has forms, named by how its operand is written; n is an
 # address. Each form has a zero page opcode, an absolute one after a slash,
@@ -260,7 +268,7 @@ JUMPS = {"j" + op[1:] for op in BRANCHES if op != "bra"}
 SHOWN = {
     "a": "a", "#": "#value", "n": "address", "n,x": "address,x",
     "n,y": "address,y", "(n,x)": "(address,x)", "(n),y": "(address),y",
-    "(n)": "(address)", "n,n": "address, label",
+    "(n)": "(address)", "n,n": "address,address",
 }  # fmt: skip
 
 # ---- Expressions
@@ -372,7 +380,6 @@ VALUE_NEXT = re.compile(r"""\s*(?!(?:if|else|and|or|in|is|not|for)\b)[\w$("'@\[]
 SPACE = re.compile(r"\s*", re.ASCII)
 CLOSERS = {")": "(", "]": "[", "}": "{"}
 BEGINS_VALUE = {"not", "lambda", "None", "True", "False", "await", "yield"}  # words of Python
-PLAIN = {'“': '"', '”': '"', "‘": "'", "’": "'"}
 
 
 @contextlib.contextmanager
@@ -410,32 +417,30 @@ def tokenize(text, pos=0):
                 word = "%" + BINARY.match(text, start)[1]
                 pos = start + len(word)
                 if not re.fullmatch("%[01_]*[01]", word):
-                    raise AsmError(f"{word}: a number after % has only the digits 0 and 1", start)
+                    raise AsmError(f"invalid binary literal '{word}'", start)
                 python = "0b" + word[1:].lstrip("_")
             elif not after_value and word == "*" and not VALUE_NEXT.match(text, pos):
                 kind, python, is_value = "here", "_", True
             elif not after_value and word in PREFIXES:
                 kind, python = "prefix", "+"
-            elif word == "#":
-                text = "# goes only before an instruction's whole operand"
-                raise AsmError(text + ("; a comment starts with ;" if after_value else ""), start)
-            elif word in ("&&", "||"):
-                raise AsmError(f"write {'and' if word == '&&' else 'or'} for {word}", start)
+            elif word in ("#", "&&", "||"):
+                raise AsmError(invalid_syntax(word), start)
             elif word == "<" and text[pos : pos + 1] == ">":
-                raise AsmError("write != for <>", start)
+                raise AsmError(invalid_syntax("<>"), start)
             elif word in "([{":
                 opened.append((word, start))
             elif word in CLOSERS:
                 if not opened:
-                    raise AsmError(f"this {word} has no {CLOSERS[word]} before it", start)
+                    raise AsmError(f"unmatched '{word}'", start)
                 if opened[-1][0] != CLOSERS[word]:
-                    raise AsmError(f"this {opened[-1][0]} is closed by a {word}", opened[-1][1])
+                    raise AsmError(
+                        f"closing parenthesis '{word}' does not match opening parenthesis '{opened[-1][0]}'", opened[-1][1])
                 opened.pop()
                 depth -= 1
                 is_value = True
         elif kind == "hex":
             if not re.fullmatch(r"\$[0-9A-Fa-f_]*[0-9A-Fa-f]", word):
-                raise AsmError(f"{word}: a number after $ has the digits 0-9 and A-F", start)
+                raise AsmError(f"invalid hexadecimal literal '{word}'", start)
             kind, python = "number", "0x" + word[1:].lstrip("_")
         elif kind == "number":
             try:
@@ -445,7 +450,8 @@ def tokenize(text, pos=0):
                 try:
                     float(word)
                 except ValueError:
-                    raise AsmError(f"{word} is not a number", start) from None
+                    base = {"0x": "hexadecimal", "0b": "binary", "0o": "octal"}.get(word[:2].lower(), "decimal")
+                    raise AsmError(f"invalid {base} literal '{word}'", start) from None
         elif kind == "char":
             with quiet():
                 try:
@@ -453,12 +459,11 @@ def tokenize(text, pos=0):
                 except SyntaxError:
                     value = word
             if len(value) != 1:
-                if word[1] == "\\":
-                    raise AsmError(f"{word} is not a character; a backslash is '\\\\'", start)
-                raise AsmError(f'single quotes hold one character; for text write "{word[1:-1]}"', start)
+                if value == word or value[0] == "\\" != word[2]:
+                    raise AsmError(f"invalid escape sequence '{word[1:3]}'", start)
+                raise AsmError(f"expected a character, but string of length {len(value)} found", start)
             if not word.isascii():
-                text = f'its number in the usual code page write "{value}".encode("cp437")[0]'
-                raise AsmError(not_ascii(value) + text, start)
+                raise AsmError(unexpected(value), start)
             kind, python = "number", str(ord(value))
         elif kind in ("local", "anonymous"):
             python = "_"  # for Python to read; Names puts the inside name there
@@ -469,51 +474,24 @@ def tokenize(text, pos=0):
             is_value = word in ("None", "True", "False")
         if after_value and is_value and word not in CLOSERS:
             if not (kind == "text" and out[-1].kind == "text"):
-                raise AsmError(
-                    f"did not expect {word} after {out[-1].text}; "
-                    "an operator or a comma is missing", start)
+                raise AsmError(invalid_syntax(word), start)
         out.append(Token(kind, word, start, depth, python))
         after_value = is_value
     if opened:
-        raise AsmError(f"this {opened[-1][0]} is never closed", opened[-1][1])
+        raise AsmError(f"'{opened[-1][0]}' was never closed", opened[-1][1])
     return out
-
-
-UNCLOSED = 'this text has no closing "'
 
 
 def unreadable(text, pos):
     """The error for text that starts no token."""
     pos = SPACE.match(text, pos).end()
     char = text[pos]
-    if char == '"':
-        return AsmError(UNCLOSED + '""' * text.startswith('"""', pos), pos)
-    if text.startswith("'\\'", pos):
-        return AsmError(r"a backslash is '\\'", pos)
-    if char == "'":
-        return AsmError("a character is written between two quotes, as 'A', and a text as \"ABC\"", pos)
-    if char == "@":
-        return AsmError("a name is missing after @", pos)
-    if char == "!":
-        return AsmError("write not for !", pos)
-    if char in PLAIN:
-        return AsmError(f"{char} is a typographic quote; write a plain {PLAIN[char]}", pos)
-    return AsmError(invisible(char) or f"did not expect {char} here", pos)
-
-
-def invisible(char):
-    """The message for a character that cannot be seen, or None."""
-    if char.isprintable():
-        return None
-    name = f"{unicodedata.name(char, 'a control character').lower()} (U+{ord(char):04X})"
-    if char.isspace():
-        return f"this is no plain space but a {name}; type a space"
-    return f"there is a character here that cannot be seen, {name}; delete it"
-
-
-def not_ascii(char):
-    """The start of a message, which goes on with what to write."""
-    return f"{char} is not an ASCII character; for "
+    if text.startswith("''", pos):
+        return AsmError("expected a character, but string of length 0 found", pos)
+    if char in "'\"":
+        kind = "triple-quoted string" if text.startswith('"""', pos) else "string"
+        return AsmError(f"unterminated {kind} literal", pos)
+    return AsmError("expected a symbol after '@'" if char == "@" else unexpected(char), pos)
 
 
 def split(tokens, end):
@@ -530,11 +508,11 @@ def split(tokens, end):
     return list(zip(parts, ends + [end]))
 
 
-def expression(tokens, end=0):
+def expression(tokens, end=0, after=None):
     """A Known or a Formula for these tokens. end is the position to blame
-    when there are none."""
+    when there are none, and after is what is in front of it."""
     if not tokens:
-        raise AsmError("a value is missing here", end)
+        raise AsmError(f"expected a value after '{after}'" if after else "expected a value", end)
     first = tokens[0]
     # These need no Python, and are four of five operands.
     if len(tokens) == 1 and first.kind == "number":
@@ -668,7 +646,7 @@ def _compiled(tokens):
 
         def visit_Await(self, node):
             t = token_at(node.col_offset)
-            raise AsmError(f"{t.text} cannot be used in an expression", t.pos)
+            raise AsmError(f"'{t.text}' outside function", t.pos)
 
         visit_Yield = visit_YieldFrom = visit_Await
 
@@ -682,14 +660,11 @@ def _compiled(tokens):
         except SyntaxError as e:
             last = tokens[-1]
             if last.kind in ("op", "prefix", "word") and last.text not in CLOSERS:
-                raise AsmError(f"a value is missing after {last.text}", last.pos) from None
+                raise AsmError(f"expected a value after '{last.text}'", last.pos) from None
             t = token_at((e.offset or 1) - 1)
-            hint = "; in a text a backslash is written \\\\" if t.kind == "text" and "\\" in t.text else ""
-            hint = "; to compare, write ==" if t.text == "=" else hint
-            hint = "; leave out the *: a list goes in as it is" if t is tokens[0] and t.text == "*" else hint
-            raise AsmError(f"cannot read this expression at {t.text}{hint}", t.pos) from None
+            raise AsmError(invalid_syntax(t.text), t.pos) from None
         except (RecursionError, MemoryError):
-            raise AsmError("this expression is too long for Python", tokens[0].pos) from None
+            raise AsmError("maximum recursion depth exceeded during compilation", tokens[0].pos) from None
     pos = tokens[0].pos
     if not refs:
         try:
@@ -717,9 +692,9 @@ def stored(tree):
     return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
 
 
-def read_value(text):
+def read_value(text, after=None):
     """The Known or Formula for a text that is one expression."""
-    return expression(tokenize(text), len(text))
+    return expression(tokenize(text), len(text), after)
 
 
 def listed(value):
@@ -731,7 +706,7 @@ def listed(value):
     if hasattr(type(value), "ndim") and hasattr(type(value), "tolist") and value.ndim == 0:
         return value.tolist()  # one number from an array of NumPy is no int
     if isinstance(value, (list, tuple, range)) and len(value) > MAX_ITEMS:
-        raise AsmError(f"this gives more than {MAX_ITEMS} values, or has no end")
+        raise AsmError(f"too many values: limit {MAX_ITEMS}")
     return value
 
 
@@ -772,8 +747,7 @@ def _equal(a, b):
     """a == b, but a text is never the same as a number, so asking that is a
     mistake."""
     if isinstance(a, str) and isinstance(b, int) or isinstance(a, int) and isinstance(b, str):
-        a, b = (b, a) if isinstance(a, str) else (a, b)
-        raise AsmError(f'this compares the number {a} with the text "{b}"')
+        raise AsmError(f"'==' not supported between instances of '{type(a).__name__}' and '{type(b).__name__}'")
     return a == b
 
 
@@ -864,8 +838,7 @@ class Later(Symbol):
         values = self.program._decide(self, lambda value: listed(iter(value)), [])
         if any(places_in(values)):
             # They are those of the last run, of which nothing holds any more.
-            raise AsmError("this goes through segments, regions or namespaces that are only defined further down; "
-                           "define them before this line")
+            raise AsmError("segment, region or namespace is used before its definition")
         return iter(values)
 
     def __format__(self, spec):
@@ -875,10 +848,10 @@ class Later(Symbol):
         return format(self, "")
 
     def __hash__(self):
-        raise AsmError("a value that is not known yet cannot be in a set or the key of a dict")
+        raise AsmError("unhashable value: it is not known yet")
 
     def __call__(self, *args, **kwargs):
-        raise AsmError("this is not a function")
+        raise AsmError("value is not callable")
 
     def __getitem__(self, key):
         return Result(operator.getitem, self, key)
@@ -1050,7 +1023,7 @@ class Use(Later):
             for value in values:
                 if isinstance(value, (Scope, list, tuple)) and any(isinstance(p, Scope) for p in places_in(value)):
                     # In time it would have been a Use, which finds the names in it.
-                    raise AsmError("this uses a namespace that is only defined further down; define it before this line")
+                    raise AsmError("namespace is used before its definition")
             value = kept(f.function(*values))
         except Broken:
             raise
@@ -1074,7 +1047,7 @@ class Use(Later):
 
     def __getattr__(self, member):
         if member[:2] == "__" or not self.name:
-            raise AttributeError(f"a value that is not known yet has no {member}")
+            raise AttributeError(f"value that is not known yet has no attribute '{member}'")
         return self.program._seen(f"{self.name}.{member}", self.scope)
 
     def holds_text(self):
@@ -1104,11 +1077,10 @@ class Use(Later):
         refs = self.formula.refs if self.formula.function is None else ()
         if refs and isinstance(self.scope.find(refs[0][1])[0], Macro):
             raise AsmError(NO_CALL.format(refs[0][1]))
-        raise AsmError(f"there is no function {refs[0][1]} here; a def comes before its first use" if refs else
-                       "this is not a function")
+        raise AsmError(f"symbol '{refs[0][1]}' is not defined" if refs else "value is not callable")
 
 
-NO_CALL = "{} is a macro; write it without the parentheses, as an instruction"
+NO_CALL = "macro '{}' is not callable"
 
 
 class Text(Later):
@@ -1166,8 +1138,7 @@ class Member(Symbol):
         except AsmError as e:
             raise AsmError(e.text, self.pos) from None
         except AttributeError:
-            name = getattr(self.symbol, "name", None) or "this value"
-            raise AsmError(f"{name} has no {self.member}", self.pos) from None
+            raise AsmError(f"{described(value)} object has no attribute '{self.member}'", self.pos) from None
 
 
 class Missing(Symbol):
@@ -1203,35 +1174,32 @@ class Here(Symbol):
 # what to blame if it is wrong: its position in the text, or what holds it.
 
 
-def number(value, pos, before=""):
-    """The value, which must be a whole number. before is what goes before a
-    character's number there, None if it has no place there."""
+def described(value):
+    """What a message calls a value that is of the wrong type."""
+    if isinstance(value, Place):
+        return value.title
+    if isinstance(value, Scope):
+        return f"namespace '{value.name}'"
+    if isinstance(value, Struct):
+        return f"struct '{value._name}'"
+    if isinstance(value, Later):
+        return "a value that is not known yet"
+    name = type(value).__name__
+    return f"'{KINDS.get(name, name)}'"
+
+
+def number(value, pos):
+    """The value, which must be a whole number."""
     if isinstance(value, int):
         return value
-    if isinstance(value, float):
-        raise AsmError(f"{value} is not a whole number; divide with //, or use int()", pos)
-    if isinstance(value, str):
-        hint = f"; write {before}'{value}' for the character's number" if len(value) == 1 and before is not None else ""
-        raise AsmError(f'a number is needed here, not the text "{value}"{hint}', pos)
-    if callable(value):
-        raise AsmError(f"a number is needed here, not the function {value.__name__}", pos)
-    if isinstance(value, Cycles):
-        raise AsmError("a number is needed here; write .max or .min after cycles(...)", pos)
-    if isinstance(value, Place):
-        raise AsmError(f"{value.name} is {value.what}; write {value.name}.start for its address", pos)
-    if isinstance(value, Scope):
-        raise AsmError(f"{value.name} is a namespace; a name in it is written {value.name}.name", pos)
-    if isinstance(value, Struct):
-        name = value._name
-        raise AsmError(f"{name} is a .struct; write {name}.size for its size", pos)
-    raise AsmError(f"a number is needed here, not a {type(value).__name__}", pos)
+    raise AsmError(f"expected an integer, not {described(value)}", pos)
 
 
-def address(value, pos, before=""):
+def address(value, pos):
     """The value, which must be an address."""
-    value = number(value, pos, before)
+    value = number(value, pos)
     if not 0 <= value <= 0xFFFF:
-        raise AsmError(f"{both(value)} is not an address; they go from 0 to $FFFF", pos)
+        raise AsmError(f"address must be in range(0, 65536), not {brief(value)}", pos)
     return value
 
 
@@ -1241,12 +1209,9 @@ def fit(value, size, pos):
     bits = 8 * size
     if -(1 << bits - 1) <= value < 1 << bits:
         return (value & (1 << bits) - 1).to_bytes(size, "little")
-    room = {1: "one byte", 2: "two bytes", 4: "four bytes"}[size]
-    limit = f"up to {(1 << bits) - 1}" if value > 0 else f"down to {-(1 << bits - 1)}"
-    text = f"{both(value)} does not fit in {room}, which hold{'s' if size == 1 else ''} {limit}"
-    if size == 1 and 0 <= value <= 0xFFFF:
-        text += "; < before a value takes its low byte and > its high byte"
-    raise AsmError(text, pos)
+    unit = {1: "byte", 2: "word", 4: "dword"}[size]
+    low = 0 if value > 0 else -(1 << bits - 1)
+    raise AsmError(f"{unit} must be in range({low}, {1 << bits}), not {brief(value)}", pos)
 
 
 # ---- Items: what a program is made of
@@ -1415,17 +1380,11 @@ class Op(Instruction):
         value, pos = self.operand.value, self.operand
         if self.form == "#":
             return bytes([self.short]) + fit(value, 1, pos)
-        value = address(value, pos, "#" if "#" in OPCODES[self.op] else None)
+        value = address(value, pos)
         if self.size == 3:
             return bytes([self.long]) + value.to_bytes(2, "little")
         if value > 0xFF:
-            raise AsmError(
-                f"${value:04X} is not in zero page, $00 to $FF, "
-                f"and {self.op} {SHOWN[self.form]} reaches only there"
-                if OPCODES[self.op][self.form][1] is None
-                else f"${value:04X} is not in zero page, $00 to $FF; leave out the z:",
-                pos,
-            )
+            raise AsmError(f"${value:04X} is not in zero page", pos)
         return bytes([self.short, value])
 
 
@@ -1459,27 +1418,13 @@ class Branch(Instruction):
         if self.operand is not None:
             value = number(self.operand.value, self.operand)
             if not 0 <= value <= 0xFF:
-                raise AsmError(f"{both(value)} is not in zero page, and {self.op} reaches only there", self.operand)
+                raise AsmError(f"{f'${value:04X}' if value > 0 else value} is not in zero page", self.operand)
             out.append(value)
         distance = address(self.target.value, self.target) - self.addr - self.size
         if not -128 <= distance <= 127:
-            raise AsmError(self.too_far(distance), self.target)
+            limit = 127 if distance > 0 else -128
+            raise AsmError(f"branch target out of range: {distance} bytes, limit {limit}", self.target)
         return bytes(out + [distance & 0xFF])
-
-    def too_far(self, distance):
-        if distance > 0:
-            text = f"{self.op} cannot reach this: it is {distance} bytes ahead, and 127 is the most"
-            over = distance - 127
-        else:
-            text = f"{self.op} cannot reach this: it is {-distance} bytes back, and 128 is the most"
-            over = -distance - 128
-        text += f" ({over} too many); "
-        if self.op == "bra":
-            return text + "write jmp"
-        if self.operand is not None:
-            other = ("bbs" if self.op[:3] == "bbr" else "bbr") + self.op[3]
-            return text + f"use {other} to skip over a jmp"
-        return text + f"write j{self.op[1:]}, which reaches everywhere"
 
 
 class Jump(Instruction):
@@ -1525,7 +1470,7 @@ class Jump(Instruction):
         return bytes([code ^ 0x20, 3, OPCODES["jmp"]["n"][1]]) + target.to_bytes(2, "little")
 
 
-NO_BYTES = "{0} is a region; write {0}.start for its address, or the name of a segment or an overlay for its bytes"
+NO_BYTES = "region '{}' has no bytes"
 
 
 class Data(Item):
@@ -1548,7 +1493,7 @@ class Data(Item):
     def checked(size):
         # A list whose length depends on where it ends can double each time.
         if size > 0x10000:
-            raise AsmError(f"this is {size} bytes, and the 6502 can use only 65536")
+            raise AsmError(f"too many bytes: {brief(size)}, limit 65536")
         return size
 
     def count(self, value):
@@ -1576,21 +1521,21 @@ class Data(Item):
         if self.unit == 1 and isinstance(value, bytes):
             out += value
         elif self.unit == 1 and isinstance(value, str):
-            if not value.isascii():
-                bad = next(c for c in value if not c.isascii())
-                raise AsmError(not_ascii(bad) + 'the text in the usual code page write "text".encode("cp437")', pos)
-            out += value.encode("ascii")
+            try:
+                out += value.encode("ascii")
+            except UnicodeEncodeError as e:
+                raise AsmError(str(e), pos) from None
         elif self.unit == 1 and isinstance(value, Place):
             if isinstance(value, Region):
                 raise AsmError(NO_BYTES.format(value.name), pos)
             if value.size and not value.data:
-                raise AsmError(f"{value.name} is bss, so it has no bytes", pos)
+                raise AsmError(f"{value.title} is bss and has no bytes", pos)
             out += value.bytes
         elif isinstance(value, (list, tuple, range)):
             for v in value:
                 self.put(out, v, pos)
         elif self.unit == 2 and isinstance(value, (str, bytes)):
-            raise AsmError(".word must know a text when it comes to it; define it, and what it depends on, further up", pos)
+            raise AsmError("'.word' uses a string before its definition", pos)
         else:
             out += fit(value, self.unit, pos)
 
@@ -1603,13 +1548,14 @@ class Asset(Data):
     def file_name(self):
         name = self.name.value
         if not isinstance(name, str):
-            raise AsmError('an asset begins with its name, a text: .asset "help", file("help.txt")', self.name)
+            raise AsmError(f"expected a string, not {described(name)}", self.name)
         if name[:4].upper() == "ROM:":
-            raise AsmError(f'leave out ROM: here; the program opens the asset "{name[4:]}" as "{name}"', self.name)
+            raise AsmError(f"asset name '{name}' starts with 'ROM:'", self.name)
         if "{" in name:
-            raise AsmError(f'to have {{ }} filled in here, write an f before the text: f"{name}"', self.name)
+            raise AsmError(f"invalid character '{{' in asset name '{name}'", self.name)
         if not re.fullmatch(r"[!-~]([ -~]{0,253}[!-~])?", name):
-            raise AsmError("the name of an asset is 1 to 255 ASCII characters, with no space at either end", self.name)
+            raise AsmError(
+                f"asset name must be 1 to 255 ASCII characters without a space at either end, not {cut(repr(name))}", self.name)
         return name
 
     def put(self, out, value, pos):
@@ -1619,8 +1565,7 @@ class Asset(Data):
             symbol = symbol.source if isinstance(symbol, Constant) else symbol.found[0]
         if isinstance(symbol, Label):  # which would fit in a byte or not by where it is
             name = name or symbol.name
-            raise AsmError(f"{name} is an address; an asset takes a segment, an overlay, file() or bytes, "
-                           f"and word({name}) is its address", pos)
+            raise AsmError(f"expected bytes, not the address '{name}'", pos)
         super().put(out, value, pos)
 
     @staticmethod
@@ -1654,10 +1599,10 @@ class Space(Item):
     def measure(self, growing):
         count = self.count.value
         if isinstance(count, Struct):
-            raise AsmError("define the .struct, and the number of them, before this line", self.count)
+            raise AsmError(f"struct '{count._name}' is used before its definition", self.count)
         count = number(count, self.count)
         if not 0 <= count <= 0x10000:
-            raise AsmError(f"{both(count)} is not a size; they go from 0 to $10000", self.count)
+            raise AsmError(f"size must be in range(0, 65537), not {brief(count)}", self.count)
         return count
 
     def uses(self):
@@ -1676,7 +1621,7 @@ class Align(Space):
     def measure(self, growing):
         count = number(self.count.value, self.count)
         if not 1 <= count <= 0x10000:
-            raise AsmError(f"{both(count)} cannot be aligned to; .align takes 1 to $10000, as .align 256", self.count)
+            raise AsmError(f"alignment must be in range(1, 65537), not {brief(count)}", self.count)
         return -self.addr % count
 
 
@@ -1698,7 +1643,7 @@ class Field(int):
         if name == "size":
             return self._size
         if not self._struct:
-            raise AsmError(f"this field has no parts, so no {name}")
+            raise AsmError(f"field has no attribute '{name}'")
         field = self._struct._field(name)
         return Field(self + field, field._struct, field._size)
 
@@ -1724,7 +1669,7 @@ class Struct:
 
     def _field(self, name):
         if name not in self._fields:
-            raise AsmError(f"{self._name} has no {name}")
+            raise AsmError(f"struct '{self._name}' has no attribute '{name}'")
         return self._fields[name]
 
     def _member(self, name):
@@ -1743,7 +1688,7 @@ class Struct:
     __getattr__ = Field.__getattr__
 
 
-ONLY_FIELDS = "a .struct has only fields, written name: .res 2"
+ONLY_FIELDS = "expected a field in '.struct'"
 
 
 class FieldLines:
@@ -1763,11 +1708,11 @@ class FieldLines:
 
     def label(self, name):
         if not name or name[0] == "@":
-            raise AsmError("a field of a .struct has a name, without an @")
+            raise AsmError(f"invalid field '{name or ':'}'")
         if name == "size":
-            raise AsmError("size is the size of the .struct, and no field can have that name")
+            raise AsmError("cannot use 'size' as a field")
         if name in self.struct._fields or name in self.waiting:
-            raise AsmError(f"{name} is in this .struct already")
+            raise AsmError(f"field '{name}' is already defined")
         self.waiting.append(name)
 
     def room(self, size, struct=None):
@@ -1867,7 +1812,7 @@ class Place(Symbol):
         at = self.start
         with contextlib.suppress(Exception):  # it may have no value, or none yet
             at = self.option("at", at)
-        return f"the .xram at ${at:04X}" if self.xram else f"anon_{at:04X}"
+        return f"the .xram at ${at:04X}" if self.xram else f"org_{at:04X}"
 
     def counting(self):
         """The PlaceLines in the program. If all are in .weak blocks that
@@ -1883,11 +1828,13 @@ class Place(Symbol):
     @property
     def title(self):
         """What a message calls it."""
-        return f"the {self.kind} {self.name}" if self.given_name else self.name
+        if self.xram and not self.given_name:
+            return self.name.replace("the .xram", "'.xram'")
+        return f"{self.kind} '{self.name}'"
 
     @property
     def what(self):
-        """What it is, for a message."""
+        """What it is, for the list of the memory."""
         return f"{'an' if self.kind == 'overlay' else 'a'} {self.kind}"
 
     @property
@@ -1921,14 +1868,7 @@ class Place(Symbol):
 
     def _member(self, name):
         if name not in self.has:
-            hint = f"; it has {', '.join(self.has)}"
-            if name == "name":
-                hint = f'; for {self.what} s its name is f"{{s}}"'
-            elif isinstance(self.scope.find(name)[0], (Label, Constant, Scope)):
-                hint = f"; the name {name} is written alone, without the {self.kind}"
-            elif name in Overlay.has:
-                hint = "; only an overlay has .data and .bss"
-            raise AsmError(f"{self.title} has no {name}{hint}")
+            raise AsmError(f"{self.title} has no attribute '{name}'")
         return getattr(self, name)
 
     def position(self, word):
@@ -1997,8 +1937,8 @@ class Place(Symbol):
         """The end of a message: what fills it."""
         parts = [part for part in self.parts if part.size]
         if self.turns and parts:
-            return f"; its largest overlay is {max(parts, key=lambda p: p.size).name}"
-        return f"; it holds {', '.join(f'{p.name} {p.size}' for p in parts)}" if len(parts) > 1 else ""
+            return f" (largest overlay '{max(parts, key=lambda p: p.size).name}')"
+        return f" ({', '.join(f'{p.name} {p.size}' for p in parts)})" if len(parts) > 1 else ""
 
 
 for name in "add sub mul floordiv truediv mod pow and or xor lshift rshift".split():
@@ -2081,7 +2021,7 @@ class Reserved(Region):
 
     @property
     def title(self):
-        return f"{self.name} in extended RAM"
+        return f"'{self.name}' in XRAM"
 
     def limit(self):
         return self.start + self.space.size
@@ -2127,13 +2067,6 @@ class Segment(Place):
     def take(self, line):
         super().take(line)
         self.is_bss = "bss" in line.given
-
-    def only_room(self, empty=False):
-        """Whether all that it has is .bss, so that it can be bss. empty is
-        the answer for a segment with nothing in it."""
-        items = [i for s in self.streams.values() for i in s.items
-                 if isinstance(i, (Instruction, Data, Space)) and not isinstance(i, Align)]
-        return all(isinstance(i, Space) and not i.loaded for i in items) if items else empty
 
     @property
     def loaded(self):
@@ -2277,17 +2210,17 @@ DIRECTIVES = {}  # a dot word: its method and what reads its arguments
 BLOCKS = {}  # a dot word that goes on to its .end: its method
 
 
-def values(text):
+def values(word, text):
     """The arguments of most dot words: expressions between commas."""
-    tokens = tokenize(text)
-    return [expression(part, end) for part, end in split(tokens, len(text))]
+    parts = split(tokenize(text), len(text))
+    return [expression(part, end, "," if i else word) for i, (part, end) in enumerate(parts)]
 
 
-def directive(word, read=values):
+def directive(word, read=None):
     """Makes a Program method the dot word of that name."""
 
     def register(method):
-        DIRECTIVES[word] = (method.__name__, read)
+        DIRECTIVES[word] = (method.__name__, read or functools.partial(values, word))
         return method
 
     return register
@@ -2296,13 +2229,13 @@ def directive(word, read=values):
 def nothing(text):
     """The arguments of a dot word that has none."""
     if text:
-        raise AsmError("nothing goes after this", 0)
+        raise AsmError(invalid_syntax(text), 0)
     return []
 
 
 def maybe(text):
-    """The arguments of a dot word that says itself what is missing."""
-    return values(text) if text else []
+    """The arguments of .bss, which says itself what is missing."""
+    return values(".bss", text) if text else []
 
 
 def block(word):
@@ -2364,34 +2297,29 @@ REGISTERS = ("a", "x", "y", "ax")
 OWN = ("asm", "cycles", "error", "file", "print", "raw", "size", "unsafe", "warning", "word")  # functions that a source has
 
 
-def cannot_name(name):
+def cannot_name(name, what="symbol"):
     """Why the program cannot have this name, or None. A name means one
     thing, and these mean something already."""
-    what = taken(name)
-    return what and f"{name} is {what} and cannot be a name"
+    kind = taken(name)
+    return kind and f"cannot use {kind} '{name}' as a {what}"
 
 
 def taken(name):
     """What a name is before the source defines anything, or None."""
     if keyword.iskeyword(name):
-        return "a Python keyword"
+        return "keyword"
     if name.lower() in REGISTERS:
-        return "a register" if len(name) == 1 else "the registers A and X"
-    if name in OWN:
-        return "a function of the assembler"
-    if hasattr(builtins, name):
-        return kind_of(getattr(builtins, name))
+        return "register"
+    return "function" if name in OWN else "built-in" if hasattr(builtins, name) else None
 
 
 def kind_of(value):
     """What Python calls a value that has a name."""
     if inspect.ismodule(value):
-        return "a Python module"
+        return "Python module"
     if isinstance(value, type):
-        if value is not getattr(builtins, value.__name__, None):
-            return "a Python class"
-        return "a Python exception" if issubclass(value, BaseException) else "a Python type"
-    return "a Python function" if callable(value) else "a Python variable"
+        return "Python class"
+    return "Python function" if callable(value) else "Python variable"
 
 
 def strip_comment(line):
@@ -2435,7 +2363,7 @@ def crowded(text, error):
     m = SECOND.search(STRINGS.sub(lambda m: '"' * len(m[0]), text))
     if not m or m[1][0] == "." and not is_ours(m[1]):
         return error
-    return AsmError("one instruction goes on each line", m.start(1))
+    return AsmError(invalid_syntax(m[1]), m.start(1))
 
 
 @functools.lru_cache(None)
@@ -2462,7 +2390,7 @@ def template(text):
             holes.append((start, m.end(), expression(tokens, m.start())))
     for start, _, bracket in opened:
         if bracket == "{":
-            raise AsmError("this { is never closed", start)
+            raise AsmError("'{' was never closed", start)
     return holes
 
 
@@ -2497,10 +2425,7 @@ class Parser:
         for word, statement, out in reversed(self.blocks):
             self.out = out
             statement.method = "_fault"
-            text = f"this {word} has no .end"
-            if word in (".weak", ".optional") and ASSIGN.match(statement.text):
-                text = f"write {word}, {statement.text} and .end on three lines"
-            statement.args = (text, None, True)
+            statement.args = (f"'{word}' was never closed", None, True)
 
     def add(self, method, args, n, start, col=0, text=""):
         first = 0 if n else self.col
@@ -2535,11 +2460,9 @@ class Parser:
                 name = m[1]
                 if re.fullmatch(r"@?\w+", name, re.ASCII):
                     self.add("label", (name,), n, m.start(1))
-                    text = f"no space goes before the colon; write {name}:"
-                    self.add("_fault", (text,), n, m.start(1))
+                    self.add("_fault", ("unexpected space before ':'",), n, m.start(1))
                 else:
-                    text = f"{name} cannot be a name; names have only the letters A to Z, digits and _"
-                    self.add("_fault", (text, None, True), n, m.start(1))
+                    self.add("_fault", (f"invalid symbol '{name}'", None, True), n, m.start(1))
             pos = m.end()
         pos = SPACE.match(code, pos).end()
         if pos == len(code):
@@ -2553,7 +2476,7 @@ class Parser:
             return
         m = WORD.match(code, pos)
         if not m:
-            self.add("_fault", (self.bad_start(code[pos:], name),), n, pos)
+            self.add("_fault", (self.bad_start(code[pos:]),), n, pos)
             return
         word = m[1]
         start, col = m.start(1), m.end()
@@ -2589,22 +2512,10 @@ class Parser:
         return m and (m[1].lower() in BLOCKS or m[1].lower() in INNER)
 
     @staticmethod
-    def bad_start(code, name):
-        """The message for a line that starts with no word. name is its
-        label."""
-        char = code[0]
-        if char.isdigit():
-            return "a name or an instruction starts with a letter"
-        if char == "=" and name:
-            return f"write {name} = value, without the colon"
-        text = invisible(char) or f"a line cannot start with {char}"
-        if char == "/":
-            text += "; a comment starts with ;"
-        elif char == "*":
-            text += "; * = $0200 sets the address, and a comment starts with ;"
-        elif char in "+-":
-            text += "; write : for a label with no name, and :- or :+ to use it"
-        return text
+    def bad_start(code):
+        """The message for a line that starts with no word."""
+        m = re.match(r"\w+", code, re.ASCII)
+        return invalid_syntax(m[0]) if m else unexpected(code[0])
 
     def whole(self, code, col):
         """The text from a column on, with the next lines while a bracket or a
@@ -2632,7 +2543,7 @@ class Parser:
             self.add("_no_assign", (name, sign), n, start, col, text)
             return
         try:
-            value = read_value(text)
+            value = read_value(text, "=")
         except AsmError as e:
             self.add("_fault", (e.text, e.pos), n, start, col, text)
         if name != "*":
@@ -2653,7 +2564,7 @@ class Parser:
     def dot_word(self, n, word, start, col, code):
         text = self.whole(code, col)
         if text[-1:] == ":" and (word in BLOCKS or word in INNER):
-            self.misplaced(f"no colon goes at the end of {word}", n, start)
+            self.misplaced(invalid_syntax(":"), n, start)
             text = text[:-1].rstrip()
         if word in DIRECTIVES:
             method, read = DIRECTIVES[word]
@@ -2675,21 +2586,19 @@ class Parser:
         elif word in INNER:
             self.inner(n, word, start, col, text)
         else:
-            self.misplaced(f"there is no {word}", n, start, text)
+            self.misplaced(f"unknown directive '{word}'", n, start, text)
 
     def inner(self, n, word, start, col, text):
         """.elif, .else and .end: what belongs to an open block."""
         problem = None
         if not self.blocks:
-            problem = f"this {word} has no block to {'end' if word == '.end' else 'belong to'}"
+            problem = f"unmatched '{word}'" if word == ".end" else f"'{word}' outside '.if'"
         elif word != ".end" and self.blocks[-1][0] != ".if":
-            problem = f"this {word} is in a {self.blocks[-1][0]}, not in an .if; an .end may be missing"
+            problem = f"'{word}' outside '.if'"
         elif text and word != ".elif":
-            problem = f"nothing goes after {word}"
-            if word == ".else" and text.split()[0] == "if":
-                problem = "write .elif for .else if"
+            problem = invalid_syntax(text)
         elif word != ".end" and self.blocks[-1][1].args[0][-1][0].method:
-            problem = f"this {word} comes after the .else"
+            problem = f"'{word}' after '.else'"
         if problem:
             self.misplaced(problem, n, start)
         if not self.blocks:
@@ -2710,32 +2619,21 @@ class Parser:
         """The lines of Python that begin on line n, at column pos."""
         word = WORD.match(self.lines[n], pos)[1]
         if word in ("else", "elif"):
-            self.add("_fault", (f"this {word} belongs to no if of Python; an .if goes on with .{word}",), n, pos)
+            self.add("_fault", (invalid_syntax(word),), n, pos)
             return
         end, stray = self.python_end(n)
         self.next = end
         if stray:
             line, op = stray
-            text = f'{op} is in lines of Python here, where instructions go in asm("""...""")'
-            if word in ("if", "for"):
-                text += f"; or write .{word} and .end"
+            text = f"'{op}' in Python code"
             self.add("_fault", (text, None, True), line, SPACE.match(self.lines[line]).end())
             return
         text = " " * pos + "\n".join(self.lines[n:end])[pos:]
         try:
             self.add("_python", compile_python(text, self.file, self.line + n * self.step), n, pos)
         except SyntaxError as e:
-            message = f"{type(e).__name__}: {e.msg}"
             line = min(max((e.lineno or 0) - self.line, n), len(self.lines) - 1)
-            code = STRINGS.sub("", self.lines[line])
-            m = re.match(r"[A-Za-z_]\w*\(\s*#", self.lines[n][pos:])
-            if m:
-                message = "a macro is written without the parentheses; to Python # starts a comment"
-            elif ";" in code:
-                message += "; a comment on a line of Python starts with #"
-            elif re.search(r"\w\{|\}\w", code):
-                message += "; { } is filled in only in lines of assembly, and this one is Python"
-            self.add("_fault", (message, None, True, text), line, max((e.offset or 1) - 1, 0))
+            self.add("_fault", (f"{type(e).__name__}: {e.msg}", None, True, text), line, max((e.offset or 1) - 1, 0))
 
     def python_end(self, n):
         """The line after the Python that begins on line n, and the line and
@@ -2855,7 +2753,7 @@ class AsmCalls(ast.NodeTransformer):
         def keep(value, name):
             return ast.NamedExpr(ast.Name(name, ast.Store()), self.visit(value))
 
-        text = "expected " + cut(self.written(test)).replace("{", "{{").replace("}", "}}") + "; it is "
+        text = "expected " + cut(self.written(test)).replace("{", "{{").replace("}", "}}") + ", got "
         if node.msg:
             check(wrong(self.visit(test)), None, self.visit(node.msg))
         elif isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
@@ -2977,23 +2875,20 @@ def read_for(text):
     """The names of a .for, as a tree, and the values for them."""
     m = re.match(r"(.+?)\s+in\b\s*", text, re.DOTALL)
     if not m:
-        raise AsmError("a .for is written .for i in range(8)", 0)
+        raise AsmError(misread(text, ".for"), 0)
     try:
         with quiet():
-            target = ast.parse(m[1].strip(), mode="eval").body
-    except SyntaxError:
-        target = None
-    for node in ast.walk(target) if target else ():
+            target = ast.parse(f"for {m[1].strip()} in (): pass").body[0].target
+    except SyntaxError as e:
+        raise AsmError(e.msg if e.msg.startswith("cannot assign") else invalid_syntax(m[1]), 0) from None
+    for node in ast.walk(target):
         if isinstance(node, ast.Name):
             reserved = cannot_name(node.id)
             if reserved:
                 raise AsmError(reserved, 0)
         elif not isinstance(node, (ast.Tuple, ast.List, ast.expr_context)):
-            target = None
-            break
-    if not target:
-        raise AsmError(f"before the in of a .for go names, not {m[1]}", 0)
-    return target, expression(tokenize(text, m.end()), len(text))
+            raise AsmError(f"cannot assign to '{m[1]}'", 0)
+    return target, expression(tokenize(text, m.end()), len(text), "in")
 
 
 def split_text(text, pos=0):
@@ -3016,26 +2911,29 @@ def read_macro(text):
     None. The one that takes the rest of the arguments keeps its *."""
     m = re.match(r"([A-Za-z_]\w*)(?:\s+|$|(?=\())", text, re.ASCII)
     if not m:
-        raise AsmError("a .macro is written .macro name first, second", 0)
+        raise AsmError(misread(text, ".macro", "a macro"), 0)
     name = m[1]
     if text[m.end() : m.end() + 1] == "(":
-        raise AsmError(f"write .macro {name} {text[m.end() :].strip('()')}, with no brackets", m.end())
-    reserved = cannot_name(name) or name.lower() in OPCODES and f"{name} is an instruction"
+        raise AsmError(invalid_syntax(text[m.end() :]), m.end())
+    reserved = cannot_name(name, "macro") or name.lower() in OPCODES and f"cannot use instruction '{name}' as a macro"
     if reserved:
         raise AsmError(reserved, 0)
     params = {}
     for pos, part in split_text(text, m.end()) if m.end() < len(text) else ():
         p = re.match(r"\s*(\*?)([A-Za-z_]\w*)\s*(=(?!=)|$)", part, re.ASCII)
         start = SPACE.match(text, pos).end()
-        if not p or p[1] and p[3]:
-            raise AsmError(f"a parameter is a name, name=value or *name, not {part.strip() or 'nothing'}", start)
-        reserved = cannot_name(p[2]) or p[2] in [n.lstrip("*") for n in params] and f"{p[2]} is there twice"
+        if not p:
+            raise AsmError(misread(part or text[start : start + 1], ",", "a parameter"), start)
+        if p[1] and p[3]:
+            raise AsmError("var-positional argument cannot have default value", start)
+        reserved = cannot_name(p[2], "parameter") or p[2] in [n.lstrip("*") for n in params] and (
+            f"duplicate argument '{p[2]}' in macro definition")
         if not reserved and any(n[0] == "*" for n in params):
-            reserved = "nothing goes after the parameter with the *, which takes the rest"
+            reserved = "arguments cannot follow var-positional argument"
         if reserved:
             raise AsmError(reserved, start)
         end = pos + len(part)
-        params[p[1] + p[2]] = expression(tokenize(text[:end], pos + p.end()), end) if p[3] else None
+        params[p[1] + p[2]] = expression(tokenize(text[:end], pos + p.end()), end, "=") if p[3] else None
     return name, params
 
 
@@ -3045,7 +2943,7 @@ def read_namespace(text):
     with its position."""
     m = re.match(r"([A-Za-z_]\w*)\s*(,\s*public\s*=|$)", text, re.ASCII)
     if not m:
-        raise AsmError("a .namespace is written .namespace name, or .namespace name, public=(first, second)", 0)
+        raise AsmError(misread(text, ".namespace", "a namespace"), 0)
     return m[1], read_names(text, m.end(), "public") if m[2] else None
 
 
@@ -3058,15 +2956,13 @@ def read_names(text, pos, what):
     """The names of a name or of (first, second), each with its position."""
     m = PLACE.fullmatch(text, pos)
     if not m:
-        hint = ", without quotes" if re.search("[\"']", text[pos:]) else \
-            "; for the bytes of a segment somewhere else write .byte NAME there" if what == "holds" else ""
-        raise AsmError(f"{what} is written {what}=name or {what}=(first, second){hint}", SPACE.match(text, pos).end())
+        raise AsmError(misread(text[pos:], f"{what}=", "a segment" if what == "holds" else "a symbol"), SPACE.match(text, pos).end())
     found = {}
     group = 1 if m[1] is not None else 2
     for n in NAMES.finditer(m[group]):
         at = m.start(group) + n.start()
         if n[0] in found:
-            raise AsmError(f"{n[0]} is there twice", at)
+            raise AsmError(f"duplicate '{n[0]}' in '{what}='", at)
         found[n[0]] = at
     return found
 
@@ -3075,14 +2971,6 @@ NUMBERS = "at", "end", "min", "max", "size"
 FOR_SEGMENTS = "at", "after", "end", "in", "bss", "min", "max", "size", "public"
 FOR_OVERLAYS = "in", "holds", "end", "min", "max", "size", "public"
 FOR_REGIONS = "at", "after", "end", "min", "max", "size", "holds"
-ONLY_FOR = {
-    "bss": "write bss on the line of a segment: .segment NAME, bss",
-    "holds": "a segment holds no others; write .region NAME, at=address, holds=(FIRST, SECOND)",
-    "in": "a region cannot be in another region; write at=, after= or end=",
-    "at": "an overlay begins where its region does; at= goes on the .region",
-    "after": "an overlay begins where its region does; after= goes on the .region",
-    "space": "what is in extended RAM goes between .xram and .end",
-}
 
 
 def read_place(text, word, options):
@@ -3090,22 +2978,17 @@ def read_place(text, word, options):
     its word, the value as read, its position and its text."""
     m = re.match(r"([A-Za-z_]\w*)\s*(?:,|$)", text, re.ASCII)
     if not m:
-        text = re.sub(r"^(\w+)\s+", r"\1, ", text) if text[:1].isalpha() else f"NAME, {options[0]}=" + (
-            "address" if options[0] == "at" else "REGION")
-        raise AsmError(f"write {word} {text}", 0)
+        raise AsmError(misread(text, word, f"{'an' if word == '.overlay' else 'a'} {word[1:]}"), 0)
     given = {}
     for pos, part in split_text(text, m.end()) if m.end() < len(text) else ():
         start, end = SPACE.match(text, pos).end(), pos + len(part)
         k = KEYWORD_ARGUMENT.match(text, pos, end)
         name = k[1] if k else "bss" if part.strip() == "bss" else None
-        if name in ONLY_FOR and name not in options:
-            raise AsmError(ONLY_FOR[name], start)
         if name not in options or name == "bss" and k:
-            words = ", ".join(o if o == "bss" else o + "=" for o in options)
-            raise AsmError(f"after the name of {'an' if word == '.overlay' else 'a'} {word} go {words}, "
-                           f"not {part.strip() or 'nothing'}", start)
+            raise AsmError(f"{word} got an unexpected keyword argument '{name}'" if k else
+                           misread(part, ",", "an argument"), start)
         if name in given:
-            raise AsmError(f"{name}{'=' * (name != 'bss')} is there twice", start)
+            raise AsmError(f"keyword argument repeated: {name}", start)
         start = SPACE.match(text, k.end()).end() if k else start
         shown = text[start:end].strip()
         value = True
@@ -3114,9 +2997,9 @@ def read_place(text, word, options):
         elif name in ("in", "after"):
             value = shown
             if not NAMES.fullmatch(value):
-                raise AsmError(f"{name}= takes the name of {'an overlay or a region' if name == 'in' else 'a segment'}", start)
+                raise AsmError(misread(value, f"{name}=", "an overlay or region" if name == "in" else "a segment"), start)
         elif name in NUMBERS:
-            value = expression(tokenize(text[:end], k.end()), end)
+            value = expression(tokenize(text[:end], k.end()), end, f"{name}=")
         given[name] = value, start, shown
     return [m[1], given]
 
@@ -3138,7 +3021,7 @@ def read_in(text):
     """The name of the segment of an .in, and its order or None."""
     m = re.match(r"([A-Za-z_]\w*)\s*(?:,\s*order\s*=\s*(?=\S)|$)", text, re.ASCII)
     if not m:
-        raise AsmError("an .in is written .in NAME, or .in NAME, order=1", 0)
+        raise AsmError(misread(text, ".in", "a segment"), 0)
     return m[1], expression(tokenize(text, m.end()), len(text)) if m.end() < len(text) else None
 
 
@@ -3160,7 +3043,7 @@ class Argument:
         self.text = self.whole[self.pos :]
         self.value = self.error = None
         try:
-            self.value = expression(tokenize(text[:end], self.pos), self.pos)
+            self.value = expression(tokenize(text[:end], self.pos), self.pos, f"{m[1]}=" if m else "," if pos else None)
         except AsmError as e:
             self.error = (e.text, e.pos)
             if not self.text:
@@ -3178,7 +3061,7 @@ def read_raw(text, pos):
     if not form and len(tokens) > 2 and tokens[0].text == "(" and all(t.depth for t in tokens[1:-1]):
         form = "("
         tokens, end = tokens[1:-1], tokens[-1].pos
-    return form, expression(tokens, end)
+    return form, expression(tokens, end, form)
 
 
 @functools.lru_cache(None)
@@ -3217,7 +3100,7 @@ def read_operand(text):
     if not text:
         return Operand("")
     if re.fullmatch(r"@?[A-Za-z_]\w*:", text, re.ASCII) and text.lower() not in ("a:", "z:"):
-        raise AsmError(f"the colon goes only where the label is defined; write {text[:-1]}", len(text) - 1)
+        raise AsmError(invalid_syntax(":"), len(text) - 1)
     m = OPERAND_LABEL.match(text)
     if not m:
         return _operand(text, 0)
@@ -3229,18 +3112,17 @@ def read_operand(text):
 def _operand(text, start):
     """The operand from start on."""
     if text[start] in "!|":
-        raise AsmError(f"there is no {text[start]} before an address; a: forces an absolute one, as in a:$12", start)
+        raise AsmError(invalid_syntax(text[start]), start)
     size = re.compile(r"\.[a-z]?(?!\w)", re.IGNORECASE).match(text, start)
     if size:
-        raise AsmError(f"leave out {size[0]}; before an address z: forces zero page, and a: absolute", start)
+        raise AsmError(invalid_syntax(size[0]), start)
     if re.compile(r"-+|\++").fullmatch(text, start):
-        way = "after" if text[start] == "+" else "before"
-        raise AsmError(f"write :{text[start:]} for the : label {way} this line", start)
+        raise AsmError(invalid_syntax(text[start:]), start)
     if text[start] == "#":
         parts = split(tokenize(text, start + 1), len(text))
         if len(parts) > 1:
-            raise AsmError("nothing can follow a # value", parts[0][1])
-        return Operand("#", None, [expression(*parts[0])], doubt_prefix(text, parts[0][0]))
+            raise AsmError(invalid_syntax(","), parts[0][1])
+        return Operand("#", None, [expression(*parts[0], "#")], doubt_prefix(text, parts[0][0]))
     tokens = tokenize(text, start)
     first = tokens[0]
     if len(tokens) == 1 and first.text in ("a", "A"):
@@ -3250,9 +3132,9 @@ def _operand(text, start):
         force = first.text.lower()
         tokens = tokens[2:]
         if not tokens:
-            raise AsmError(f"an address is missing after {force}:", len(text))
+            raise AsmError(f"expected an address after '{force}:'", len(text))
     if tokens[0].text == "[":
-        raise AsmError("a pointer goes in round brackets: (address),y", tokens[0].pos)
+        raise AsmError(invalid_syntax("["), tokens[0].pos)
     parts = split(tokens, len(text))
     main, _ = parts[0]
     index = [p[0].text.lower() if len(p) == 1 else "" for p, _ in parts[1:]]
@@ -3263,20 +3145,19 @@ def _operand(text, start):
         if len(inner) == 2 and len(inner[1][0]) == 1 and inner[1][0][0].text.lower() in ("x", "y"):
             form = f"(n,{inner[1][0][0].text.lower()})"
         elif len(inner) > 1:
-            raise AsmError("inside the brackets only x can follow the comma: (address,x)", inner[0][1])
+            raise AsmError(invalid_syntax(","), inner[0][1])
         main = inner[0][0]
     values = [expression(main, parts[0][1])]
     if not index:
         doubt = None
         if len(tokens) == 1 and first.text[0] == "'":  # so no z: and no a:
-            doubt = (f"this is the address ${values[0].value:02X}; write #{first.text} for the character, "
-                     f"or z:{first.text} if you mean the address", first.pos)
+            doubt = f"{first.text} is the address ${values[0].value:02X}, not a character", first.pos
         return Operand(form, force, values, doubt)
     if len(index) == 1 and index[0] in ("x", "y"):
         return Operand(f"{form},{index[0]}", force, values)
     if len(index) == 1 and form in ("n", "(n)"):  # for bbr and bbs
-        return Operand("n,n", force, values + [expression(*parts[1])])
-    raise AsmError("this comma does not belong here; an operand has one index, x or y", parts[-2][1])
+        return Operand("n,n", force, values + [expression(*parts[1], ",")])
+    raise AsmError(invalid_syntax(","), parts[-2][1])
 
 
 def doubt_prefix(text, tokens):
@@ -3293,8 +3174,7 @@ def doubt_prefix(text, tokens):
         return None
     whole = text[prefix.pos + 1 :].strip()
     part = text[prefix.pos + 1 : t.pos].strip()
-    return (f"{prefix.text} takes only {part}, not {whole}; write #{prefix.text}({whole}), "
-            f"or #({prefix.text}{part}){whole[len(part) :]} if you mean that", prefix.pos)
+    return f"'{prefix.text}' applies to '{part}', not to '{whole}'", prefix.pos
 
 
 # ---- The program
@@ -3519,7 +3399,7 @@ class Macro(Symbol):
 
     @property
     def value(self):
-        raise AsmError(f"{self.name} is a macro; it goes where an instruction does")
+        raise AsmError(f"cannot use macro '{self.name}' as a value")
 
 
 class Given:
@@ -3574,8 +3454,8 @@ def addresses(method):
         except TypeError as e:
             if e.__traceback__.tb_next:  # it comes from inside
                 raise
-            name = method.__name__
-            raise AsmError(f"{name}() takes two addresses: {name}(start, end)") from None
+            text = takes(f"{method.__name__}()", 2, len(args)) if len(args) > 2 else str(e).replace("Program.", "")
+            raise AsmError(text) from None
 
     return call
 
@@ -3588,9 +3468,11 @@ def assign(target, value, env):
     try:
         values = list(value)
     except TypeError:
-        raise AsmError(f"there are {len(target.elts)} names for one value", 0) from None
-    if len(values) != len(target.elts):
-        raise AsmError(f"there are {len(target.elts)} names for {len(values)} values", 0)
+        raise AsmError(f"cannot unpack non-iterable {type(value).__name__} object", 0) from None
+    if len(values) > len(target.elts):
+        raise AsmError(f"too many values to unpack (expected {len(target.elts)})", 0)
+    if len(values) < len(target.elts):
+        raise AsmError(f"not enough values to unpack (expected {len(target.elts)}, got {len(values)})", 0)
     for part, v in zip(target.elts, values):
         assign(part, v, env)
 
@@ -3647,7 +3529,7 @@ class raw:
 
 def running():
     if not current:
-        raise RuntimeError("no program is being assembled; from a script, call the asm() of a Program")
+        raise RuntimeError("no program is being assembled")
     return current
 
 
@@ -3700,7 +3582,7 @@ class Imports:
 sys.meta_path.insert(0, Imports)
 
 
-CHANGED = "{} is a constant, and its value cannot change; count in a def and return the result"
+CHANGED = "cannot assign to constant '{}'"
 
 
 class Program:
@@ -3911,10 +3793,7 @@ class Program:
             return AsmError(f"{type(e).__name__}: {e.msg}", None, where)
         if where is before:
             return e if known else AsmError(trouble(e))
-        text = e.text if known else (
-            str(e) if isinstance(e, AssertionError) else f"{type(e).__name__}: {e}") if str(e) else type(e).__name__
-        if isinstance(e, SystemExit):
-            text = 'a source cannot end rp6asm; for a mistake write error("message")'
+        text = e.text if known else str(e) if isinstance(e, AssertionError) and str(e) else trouble(e)
         return AsmError(text, None, where)
 
     def _complain(self, text):
@@ -4002,8 +3881,7 @@ class Program:
             self._define(name, place)
             self._scope = scope
         if type(place) is not kind:
-            line = place.where.seen_from(self._where)
-            raise AsmError(f"{name} is {place.what} {line}; give the {kind.kind} another name")
+            raise AsmError(f"{place.title} is already defined {place.where.seen_from(self._where)}")
         self._touched.append(place)
         return place
 
@@ -4019,7 +3897,7 @@ class Program:
         """Stops a source that makes things without end, before the memory
         is full."""
         if len(made) > MAX_ITEMS:
-            self._error(f"the source goes on here after {MAX_ITEMS} statements; a loop may have no end")
+            self._error(f"too many statements: limit {MAX_ITEMS}")
             raise Endless
 
     def _later(self, value, item):
@@ -4117,7 +3995,7 @@ class Program:
         """unsafe(sound.mix) in Python, which AsmCalls makes a text."""
         outside = sys._getframe(1).f_globals["__builtins__"]
         if not isinstance(outside, Outside) or not isinstance(name, str):
-            raise AsmError("unsafe() goes around a name in an expression")
+            raise AsmError(f"unsafe() argument must be a symbol, not {described(name)}")
         return self._seen(name, outside.scope, UNSAFE)
 
     def _watch(self, later):
@@ -4147,8 +4025,7 @@ class Program:
             return question(later.value)
         if len(self._decisions) == MAX_QUESTIONS:
             # Only this statement ends: the names further down can be what the loop waits for.
-            raise AsmError(f"Python asked for {MAX_QUESTIONS} values here that depend on the program; "
-                           "a loop may have no end")
+            raise AsmError(f"too many values that depend on the program: limit {MAX_QUESTIONS}")
         self._watch(later)
         try:
             answer = question(later.value)
@@ -4230,7 +4107,7 @@ class Program:
         if first is None:
             names[name] = item
         else:
-            self._defined_twice(name, item, first)
+            self._defined_twice(name, first)
 
     def _collision(self, name, text, where=None):
         self._error(text, None, where)
@@ -4242,10 +4119,10 @@ class Program:
         scope = self._scope.outside if name in self._where.built else self._scope
         if name in scope.env and not self._scope.in_string:
             if scope.given:
-                self._collision(name, f"{name} is already a parameter of this macro")
+                self._collision(name, f"symbol '{name}' is already a parameter of the macro")
                 return
             if name in scope.turns[0]:
-                self._collision(name, f"{name} is already the variable of this .for")
+                self._collision(name, f"symbol '{name}' is already the variable of the '.for'")
                 return
         while scope.parent and scope.parent.names is scope.names:  # the text of an asm() or a block
             scope = scope.parent
@@ -4253,7 +4130,7 @@ class Program:
         if first and name in scope.env:
             value = scope.env[name]
             if self._weak_defs.get((id(scope.env), name), (None,))[0] is not value:  # it gives way
-                self._collision(name, f"{name} is already {kind_of(value)}, defined {first.seen_from(self._where)}")
+                self._collision(name, f"symbol '{name}' is already defined {first.seen_from(self._where)}")
             del scope.env[name]  # one report is enough
 
     def _names_for(self, name):
@@ -4270,7 +4147,7 @@ class Program:
         same = self._weak_names.setdefault((id(names), name), item)
         first = names.get(name, item)
         if same is not item or isinstance(first, (Scope, Place)):
-            self._defined_twice(name, item, first if same is item else same)
+            self._defined_twice(name, first if same is item else same)
             return True
         if first is not item:
             if isinstance(item, Label):
@@ -4284,35 +4161,19 @@ class Program:
             return True
         return False
 
-    def _defined_twice(self, name, item, defined):
-        text = f"{name} is already defined "
-        first = defined.where
-        if first and (first.file, first.line) == (self._where.file, self._where.line):
-            # The same line, which runs a second time.
-            up = self._where.up
-            if up and up.statement.method == "include":
-                before = f", first {first.up.seen_from(up)}" if first.up else ""
-                self._error(
-                    f"{first.file} is included twice{before}; to let it go in only the first time, "
-                    "write .once on a line of its own in that file", None, up)
-                return
-            again = up and first.up.line != up.line
-            text += f"by the use of this {first.up.seen_from(up)}" if again else "by this line, which runs more than once"
+    def _defined_twice(self, name, defined):
+        first, up = defined.where, self._where.up
+        if not first:
+            place = "by -D"
+        elif (first.file, first.line) != (self._where.file, self._where.line):
+            place = first.seen_from(self._where)
+        elif up and up.statement.method == "include":  # the same line, which runs a second time
+            before = f" {first.up.seen_from(up)}" if first.up else ""
+            self._error(f"'{first.file}' is already included{before}", None, up)
+            return
         else:
-            text += first.seen_from(self._where) if first else ""
-        if not first:  # it is from -D
-            text = f"-D cannot change {name}; put this line in a .weak block"
-        if name[0] == "@":
-            text += "; an @name can be used again after the next ordinary label"
-        elif self._weak and self._weak_names.get((id(self._names_for(name)), name)) is defined and (
-                self._weak_of.get(id(defined), (None, None))[1] is not self._weak):
-            text += "; only one .weak block can have it"
-        elif isinstance(item, Place) or isinstance(defined, Place):
-            place = item if isinstance(item, Place) else defined
-            text += f"; {place.what} needs a name of its own"
-        elif isinstance(item, Label) and isinstance(defined, Label) and item.stream.segment is not defined.stream.segment:
-            text += "; for one in each segment, put the lines of each in a .namespace"
-        self._error(text)
+            place = first.up.seen_from(up) if up and first.up.line != up.line else "on this line"
+        self._error(f"{self._titled(name, defined)} is already defined {place}")
 
     # -- Statements
 
@@ -4329,7 +4190,7 @@ class Program:
                 pass
             except RecursionError:
                 self._scope = scope
-                self._error("something here holds itself or calls itself without end")
+                self._error("maximum recursion depth exceeded")
             except SystemExit as e:
                 self._scope = scope
                 e = self._python_error(e)
@@ -4353,7 +4214,7 @@ class Program:
         """Around what a macro or a file does, which can lead to itself."""
         self._depth += 1
         if self._depth > MAX_DEPTH:
-            self._error(f"{name} uses itself without end", None, self._where)
+            self._error(f"maximum recursion depth exceeded in '{name}'", None, self._where)
             raise Endless
         try:
             yield
@@ -4422,7 +4283,7 @@ class Program:
 
     @directive(".once", nothing)
     def _once(self):
-        raise AsmError(".once goes in a file, outside its blocks")
+        raise AsmError("'.once' must occur at the top level of a file")
 
     @directive(".include")
     @statement
@@ -4431,19 +4292,19 @@ class Program:
         one of the program's or rp6asm's own. The segment stays the one that
         it was."""
         if more:
-            raise AsmError(".include takes one file", more[0])
+            raise AsmError(takes(".include", 1, 1 + len(more)), more[0])
         name, pos = (path, None) if isinstance(path, str) else (self._evaluate(path), path.pos)
         if not isinstance(name, str):
-            raise AsmError('.include takes the name of a file: .include "file.asm"', pos)
+            raise AsmError(f"expected a string, not {described(name)}", pos)
         file = self._path(name, self._where)
         if file not in self._sources:
             try:
                 with open(file, encoding="utf-8-sig") as f:
                     self._sources[file] = f.read()
-            except UnicodeDecodeError:
-                raise AsmError(f"{file} is not a text file in UTF-8", pos) from None
+            except UnicodeDecodeError as e:
+                raise AsmError(f"{e}: '{file}'", pos) from None
             except OSError as e:
-                raise AsmError(f"cannot read {file}: {e.strerror}", pos) from None
+                raise AsmError(f"{e.strerror}: '{file}'", pos) from None
         stream = self._stream
         with self._deeper(name):
             self._file(file, self._where)
@@ -4460,14 +4321,14 @@ class Program:
         """file(): the bytes of a file. In a function or a macro it can be
         beside the source that uses that."""
         if not isinstance(name, str):
-            raise AsmError('file() takes the name of a file: file("picture.bin")')
+            raise AsmError(f"file() expected a string, not {described(name)}")
         path = self._path(name, *self._here().chain())
         try:
             with open(path, "rb") as f:
                 self._read.add(path)
                 return f.read()
         except OSError as e:
-            raise AsmError(f"cannot read {path}: {e.strerror}") from None
+            raise AsmError(f"{e.strerror}: '{path}'") from None
 
     def _two_bytes(self, value):
         """word(): a number as .word has it."""
@@ -4490,7 +4351,7 @@ class Program:
                         continue
                     first, block = self._weak_defs.setdefault((id(env), name), (f, self._weak))
                     if name in defs and first is defs[name] and block is not self._weak:
-                        self._error(f"{name} is in another .weak block already; only one can have it")
+                        self._error(f"symbol '{name}' is already defined in another '.weak'")
                 env.update(defs)  # those of a .weak block give way
                 if "*" in stored:
                     stored = {**dict.fromkeys(env.keys() - before, stored["*"]), **stored}
@@ -4501,7 +4362,7 @@ class Program:
                         if name in names:
                             del env[name]
                             if not self._weak or self._weak.optional:
-                                self._collision(name, f"{name} is already {self._kind(names[name])}, defined "
+                                self._collision(name, f"{self._titled(name, names[name])} is already defined "
                                                 f"{self._seen_from(names[name], where)}", where)
         except Exception as e:
             self._lost.update(code.co_names)
@@ -4511,11 +4372,18 @@ class Program:
     def _kind(symbol):
         """What a name of the program is."""
         if callable(symbol.answer):
-            return "a macro" if hasattr(symbol.answer, "names") else "a function"  # those of ria_op() have names
+            return "macro" if hasattr(symbol.answer, "names") else "function"  # those of ria_op() have names
         if isinstance(symbol.answer, Struct):
-            return "a struct"
-        kinds = (Macro, "a macro"), (Label, "a label"), (Scope, "a namespace"), (Place, "a segment")
-        return next((text for kind, text in kinds if isinstance(symbol, kind)), "a constant")
+            return "struct"
+        if isinstance(symbol, Place):
+            return symbol.kind
+        kinds = (Macro, "macro"), (Label, "label"), (Scope, "namespace")
+        return next((text for kind, text in kinds if isinstance(symbol, kind)), "constant")
+
+    def _titled(self, name, symbol):
+        """What a message calls a name that stands for this Symbol."""
+        kind = self._kind(symbol)
+        return f"{'symbol' if kind in ('label', 'constant', 'function') else kind} '{name}'"
 
     @staticmethod
     def _seen_from(symbol, where):
@@ -4526,8 +4394,6 @@ class Program:
         it would have made."""
         self._incomplete |= incomplete
         self._lost.update(WORDS.findall(lost))
-        if self._scope.in_string and text == UNCLOSED:
-            text += r'; for a \n in the text of an asm(), begin that with r"""'
         raise AsmError(text, pos)
 
     def _fill(self, text):
@@ -4587,7 +4453,7 @@ class Program:
                 raise Broken  # until the next run, which has the value
         if isinstance(value, (int, str)):
             return str(value)
-        raise AsmError(f"{{ }} puts in a name or a number, not a {type(value).__name__}", formula.pos)
+        raise AsmError(f"expected an integer or a string, not {described(value)}", formula.pos)
 
     def _filled(self, text):
         """A line with { }."""
@@ -4603,7 +4469,8 @@ class Program:
         with Fork(self, (first.file, first.line), clauses) as fork:
             for clause, body in clauses:
                 self._where = Where(clause, self._where.up)
-                condition = clause.method == "else" or self._evaluate(read_condition(self._fill(clause.text)[0]))
+                condition = clause.method == "else" or self._evaluate(
+                    read_condition(self._fill(clause.text)[0], ".if" if clause is first else ".elif"))
                 chosen = bool(condition)
                 if not isinstance(condition, Later):
                     fork.asked.append((condition, bool, chosen))
@@ -4622,8 +4489,8 @@ class Program:
             values = self._spread(self._evaluate(formula))
             try:
                 values = listed(iter(values))  # the body can change the list
-            except TypeError:
-                raise AsmError(f"a .for needs a list or a range, not {type(values).__name__}", 0) from None
+            except TypeError as e:
+                raise AsmError(words_of(e), 0) from None
             for value in values:
                 scope = outer.inner()
                 scope.turns = turns
@@ -4659,7 +4526,7 @@ class Program:
             self._define(name, scope)
         if public is not None:
             if scope.listed and scope.public.keys() != public.keys():
-                raise AsmError(f"{name} has another public= {scope.listed.seen_from(self._where)}; write it only once", 0)
+                raise AsmError(f"'public=' of namespace '{name}' is already defined {scope.listed.seen_from(self._where)}", 0)
             scope.public, scope.listed = public, scope.listed or self._where
         part = scope.inner(scope.env, scope.names)
         part.range.outer, part.anonymous = self._scope.range, self._scope.anonymous
@@ -4679,10 +4546,9 @@ class Program:
     def _apart(self, word, text, body):
         self._no_fields()
         if text:
-            raise AsmError(f"write {word} on a line of its own", 0)
+            raise AsmError(invalid_syntax(text), 0)
         if not defines(body):
-            raise AsmError("nothing can use this .optional block, because it defines no name" if word == ".optional"
-                           else "this .weak block defines no name that could be replaced")
+            raise AsmError(f"'{word}' defines no symbols")
         around = self._weak, self._fork, self._stream, self._xram
         outer = {name: getattr(self, name) for name in APART}
         self._weak = block = Weak(self._where, word == ".optional")
@@ -4748,8 +4614,8 @@ class Program:
                 continue
             try:
                 several = listed(iter(value))
-            except TypeError:
-                raise AsmError(f"* goes before a list, and {value} is none", arg.pos) from None
+            except TypeError as e:
+                raise AsmError(words_of(e), arg.pos) from None
             for v in several:
                 yield arg, raw("", v) if arg in written else v
 
@@ -4760,26 +4626,24 @@ class Program:
         rest = names[-1][1:] if names and names[-1][0] == "*" else None
         if rest:
             given[rest], values[rest] = [], []
-        for arg, value in self._arguments(args):
+        for i, (arg, value) in enumerate(self._arguments(args), 1):
             name = arg.name or next((n for n in names if n not in given and n[0] != "*"), None)
             if rest and not name:
                 given[rest].append(arg)
                 values[rest].append(value)
                 continue
             if name not in macro.params:
-                text = f"takes no more than {len(names)}:" if names else "takes nothing"
-                text = f"has no {name}, only" if name and names else text
-                raise AsmError(f"{macro.name} {text}" + (f" {', '.join(names)}" if names else ""), arg.pos)
+                raise AsmError(f"{macro.name} got an unexpected keyword argument '{name}'" if name else
+                               takes(macro.name, len(names), max(i, len(args))), arg.pos)
             if name in given:
-                raise AsmError(f"{macro.name} gets {name} twice", arg.pos)
+                raise AsmError(f"{macro.name} got multiple values for argument '{name}'", arg.pos)
             given[name], values[name] = arg, value
         scope = Scope(self, macro.scope, dict(values), None, self._scope, self._scope.outside)
         scope.given = Given(given, values, self._where, self._scope)
         for name, default in macro.params.items():
             if name not in given and name[0] != "*":
                 if default is None:
-                    needed = ", ".join(n for n in names if n[0] != "*")
-                    raise AsmError(f"{macro.name} needs {needed}, and {name} is missing")
+                    raise AsmError(f"{macro.name} missing required argument: '{name}'")
                 scope.env[name] = self._evaluate(default, scope)
         with self._deeper(macro.name):
             self._inside(scope, macro.body, self._where)
@@ -4811,11 +4675,11 @@ class Program:
     def _no_macro(self, word, rest):
         label = self._find((PASSED, word, None), self._scope)[0]
         if isinstance(label, (Label, Constant)):
-            self._error(f"{word} is {self._kind(label)}, defined {self._seen_from(label, self._where)}, and not an instruction")
+            self._error(f"unknown instruction '{word}'")
             return
         following = re.match(r"\.?\w*", rest)[0].lower()
         if following in OPCODES or is_ours(following):
-            self._error(f"a label needs its colon; write {word}:")
+            self._error(f"expected ':' after '{word}'")
             Program.label(self, word)
             # The rest of the line, still in its columns.
             s = self._where.statement
@@ -4823,10 +4687,10 @@ class Program:
             return
         m = re.match(r"(?![azAZ]:)([A-Za-z_]\w*)\s*:(?![-+=])", rest, re.ASCII)
         if m:
-            self._fault(f"a label is one word; write {word}_{m[1]}:", None, True)
+            self._fault(invalid_syntax(f"{word} {rest}"), None, True)
         if not rest:
             Program.label(self, word)
-        self._unknown.append((word, self._scope, self._where, not rest))
+        self._unknown.append((word, self._scope, self._where))
 
     # -- Statements that add an item
 
@@ -4848,7 +4712,7 @@ class Program:
         """name += value and the like."""
         if name in self._scope.names and sign[0] in "-+*/%&|^<>":
             raise AsmError(CHANGED.format(name))
-        self._error(f"write {name} = value, with a plain =")
+        self._error(invalid_syntax(sign))
         if name != "*":
             Program.equ(self, name, None)
 
@@ -4889,11 +4753,11 @@ class Program:
             raise AsmError(self._no_form(op, form), None if form == "" else 0)
         if operand.label:
             if op in JUMPS or not operand.values:
-                raise AsmError(f"{op}{' a' if form == 'a' else ''} has no place for a name", 0)
+                raise AsmError(invalid_syntax(f"{operand.label}:"), 0)
             self._define(operand.label, self._add(Label(operand.label, self._stream, 1)))
         if op in BRANCHES or form == "n,n":
             if force and not (form == "n,n" and force == "z"):
-                raise AsmError(f"{op} takes no {force}: before its address", 0)
+                raise AsmError(invalid_syntax(f"{force}:"), 0)
             item = Branch(op, form == "n,n")
             *zero_page, target = operand.values
             item.target = self._later(target, item)
@@ -4901,14 +4765,14 @@ class Program:
                 item.operand = self._later(zero_page[0], item)
         elif op in JUMPS:
             if force == "z":
-                raise AsmError(f"{op} takes no z: before its address", 0)
+                raise AsmError(invalid_syntax("z:"), 0)
             item = Jump(op, force)
             item.target = self._later(operand.values[0], item)
         else:
             short, long = OPCODES[op][form]
             if force == "z" and short is None or force == "a" and long is None:
                 kind = "zero page" if force == "z" else "absolute"
-                raise AsmError(f"{op} {SHOWN[form]} has no {kind} form; leave out the {force}:", 0)
+                raise AsmError(f"'{op} {SHOWN[form]}' has no {kind} form", 0)
             item = Op(op, form, force)
             if operand.values:
                 item.operand = self._later(operand.values[0], item)
@@ -4919,21 +4783,12 @@ class Program:
 
     @staticmethod
     def _no_form(op, form):
-        """Why op cannot have this form, and the ones it has."""
-        if form and form not in SHOWN:
-            return (
-                f"no instruction has {form.replace('n', 'address')}; through a pointer it is "
-                "(address),y or (address,x)"
-            )
-        forms = [f for f in OPCODES[op] if f]
-        if not forms:
-            return f"{op} takes no operand"
-        if form == "n,n":
-            return f"after the comma in {op}'s operand comes x or y"
-        shown = ", ".join(f"{op} {SHOWN[f]}" for f in forms)
+        """Why op cannot have this form."""
         if form == "":
-            return f"{op} needs an operand: {shown}"
-        return f"there is no {op} {SHOWN[form]}; there is {shown}"
+            return f"{op} missing required operand"
+        if not any(OPCODES[op]):
+            return takes(op, 0, 1, "operand")
+        return f"invalid addressing mode '{op} {SHOWN.get(form) or form.replace('n', 'address')}'"
 
     def _data(self, unit, args):
         item = Data(unit)
@@ -4990,7 +4845,7 @@ class Program:
         or several as Name * 4, is as many as it has, and gives its fields to
         the label before."""
         if len(fill) > 1:
-            raise AsmError(".res takes a count and at most one value to fill with", fill[1])
+            raise AsmError(takes(".res", 2, 1 + len(fill)), fill[1])
         self._reserve(".res", count, fill)
 
     @directive(".bss", maybe)
@@ -5000,7 +4855,7 @@ class Program:
         segment that is bss."""
         self._no_fields()
         if not count:
-            raise AsmError("write how many bytes: .bss 32; a segment for them begins with .segment NAME, bss")
+            raise AsmError(".bss missing required argument: 'count'")
         self._reserve(".bss", count[0], count[1:])
 
     @directive(".align")
@@ -5008,7 +4863,7 @@ class Program:
     def align(self, count, *more):
         """Goes on at the next multiple of count."""
         if more:
-            raise AsmError(".align takes one number", more[0])
+            raise AsmError(takes(".align", 1, 1 + len(more)), more[0])
         self._no_fields()
         item = Align()
         item.count = self._later(count, item)
@@ -5024,20 +4879,18 @@ class Program:
         size = item.count.answer
         struct = size if isinstance(size, Struct) else None
         if struct and fill:
-            count = self._later(fill[0], None).answer
-            many, count = (count, count) if isinstance(count, int) else ("several", "count")
-            raise AsmError(f"for {many} of them write {word} {struct._name} * {count}", fill[0])
+            raise AsmError(takes(f"{word} {struct._name}", 1, 1 + len(fill)), fill[0])
         if fill and not item.loaded:
-            raise AsmError("a .bss has no value; .res has one, and is loaded", fill[0])
+            raise AsmError(takes(word, 1, 1 + len(fill)), fill[0])
         if struct:
             size, item.count = struct._size, Known(struct._size, item.count.pos)
         if isinstance(self._stream, FieldLines):
             if size is UNKNOWN or isinstance(size, Later):
-                raise AsmError("the size of a field must be known here; define what it depends on further up", item.count)
+                raise AsmError("size of a field is used before its definition", item.count)
             if fill:
-                raise AsmError("a field has no value; give it to the variable", fill[0])
+                raise AsmError(takes(f"{word} in '.struct'", 1, 1 + len(fill)), fill[0])
             if number(size, item.count) < 0:
-                raise AsmError(f"{size} is not a size", item.count)
+                raise AsmError(f"negative size {brief(size)}", item.count)
             self._stream.room(size, struct)
             return
         item.fill = self._later(fill[0] if fill else 0, item)
@@ -5054,7 +4907,7 @@ class Program:
         read_place(), says where that is."""
         self._no_fields()
         if self._stream.xram:
-            self._error("this .segment is in an .xram; write .end above it")
+            self._error("'.segment' inside '.xram'")
             self._lost.add(name)
         segment = self._place_of(name)
         if not segment.opened:  # an .in before it, in a library say, does not count for the order
@@ -5078,7 +4931,7 @@ class Program:
         if order:
             pos, order = order.pos, self._evaluate(order)
             if type(order) is not int:
-                raise AsmError("order= is a whole number, which must be known here", pos)
+                raise AsmError(f"expected an integer, not {described(order)}", pos)
         self._elsewhere(self._stream_of(self._place_of(name), order or 0), body)
 
     @block(".xram")
@@ -5086,7 +4939,7 @@ class Program:
         """Lines for extended RAM, which go on after those of the last one."""
         self._no_fields()
         if text:
-            raise AsmError("write .xram on a line of its own", 0)
+            raise AsmError(invalid_syntax(text), 0)
         self._touched.append(self._xram.segment)
         self._elsewhere(self._xram, body)
 
@@ -5109,7 +4962,7 @@ class Program:
                 line.options[word] = self._later(given[word][0], None)
         places = [word for word in ("at", "after", "end") if word in given]
         for word in places[1:]:
-            self._error(f"write {places[0]}= or {word}=, not both; max= is how far it may go", given[word][1])
+            self._error(f"'{word}=' not allowed with '{places[0]}='", given[word][1])
             line.options.pop(word, None)
         place.lines.append(line)
         if len(place.lines) == 1:
@@ -5122,7 +4975,7 @@ class Program:
         self._no_fields()
         self._give(self._place_of(name, Region), given)
         if not {"at", "after", "end"} & given.keys():
-            self._error(f"nothing says where {name} goes; write .region {name}, at=address")
+            self._error(".region missing required argument: 'at', 'after' or 'end'")
 
     @directive(".overlay", read_overlay)
     @statement
@@ -5139,7 +4992,7 @@ class Program:
         is in it, as for .byte."""
         self._no_fields()
         if not parts:
-            raise AsmError('an .asset is written .asset "name", file("picture.bin"), or with an overlay or bytes')
+            raise AsmError(f".asset missing required argument: '{'content' if name else 'name'}'")
         item = Asset(1)
         item.where = self._where
         item.name = self._later(name, None)
@@ -5161,8 +5014,8 @@ class Program:
         outer = self._stream if isinstance(self._stream, FieldLines) else None
         text, _, built = self._fill(text)
         if not re.fullmatch(r"[A-Za-z_]\w*", text, re.ASCII) and (text or not outer):
-            word = ".union" if union else ".struct"
-            raise AsmError(f"a {word} is written {word} Name", 0)
+            word = "union" if union else "struct"
+            raise AsmError(misread(text, f".{word}", f"a {word}"), 0)
         struct = Struct(text or outer.struct._name)
         around = self._stream
         self._stream = lines = FieldLines(struct, union)
@@ -5182,7 +5035,7 @@ class Program:
         at = outer.room(struct._size, struct)
         for name, field in () if text else struct._fields.items():
             if name in outer.struct._fields:
-                raise AsmError(f"{name} is in this .struct already")
+                raise AsmError(f"field '{name}' is already defined")
             outer.struct._fields[name] = Field(at + field, field._struct, field._size)
 
     @directive(".assert")
@@ -5190,10 +5043,10 @@ class Program:
     def assert_(self, condition, *message):
         """A mistake unless the condition is true in the finished program."""
         if len(message) > 1:
-            raise AsmError(".assert takes a condition and at most one message", message[1])
+            raise AsmError(takes(".assert", 2, 1 + len(message)), message[1])
         item = Check()
         item.condition = self._later(condition, item)
-        item.message = self._later(message[0] if message else "this is not true", item)
+        item.message = self._later(message[0] if message else "assertion failed", item)
         self._add(item)
 
     def instructions(self):
@@ -5219,10 +5072,10 @@ class Program:
         homes = [self._homes(arg) for arg in args]
         if homes[0] and homes[1] and not homes[0] & homes[1]:
             first, second = (min(r.title for r in h) for h in homes)
-            raise AsmError(f"{name}() needs two places in one segment; this goes from {first} to {second}")
+            raise AsmError(f"{name}() arguments are in different segments: {first} and {second}")
         start, end = (number(solid(arg), None) for arg in args)
         if end < start:
-            raise AsmError(f"{name}() goes from ${start:04X} to ${end:04X}, which is before it")
+            raise AsmError(f"{name}() end ${end:04X} is before start ${start:04X}")
         if what == 2:
             return end - start
         home = next(iter(homes[0] or homes[1]), None)
@@ -5322,8 +5175,7 @@ class Program:
                 found = symbol.member(member)
                 private = symbol.public is not None and member not in symbol.public
                 if private and found and ref[0] != UNSAFE and symbol not in scope.levels():
-                    raise AsmError(
-                        f"{member} is private to {base}; to use it all the same, write unsafe({ref[1]})", ref[2])
+                    raise AsmError(f"symbol '{member}' is private to '{base}'", ref[2])
                 if found is None:
                     return None
                 symbol = found
@@ -5394,7 +5246,7 @@ class Program:
                     self._put(named[name], holder, pos, holder)
                 elif not self._incomplete and name not in self._lost:
                     kind = "segment" if isinstance(holder, Overlay) else "segment or overlay"
-                    self._error(f"there is no {kind} {name}", pos, holder.where)
+                    self._error(f"{kind} '{name}' is not defined", pos, holder.where)
         for place in self._places:
             name, pos, _ = place.given.get("in", (None, 0, ""))
             holder = named.get(name)
@@ -5403,16 +5255,16 @@ class Program:
             if name and not holder:
                 self._lost.add(place.name)
                 if name not in self._lost:
-                    self._error(f"there is no overlay or region {name}", pos, place.where)
+                    self._error(f"overlay or region '{name}' is not defined", pos, place.where)
             elif place.holder and holder not in (place.holder, None):
-                self._error(f"{place.name} is in {place.holder.title} by the holds= {place.holder.where.seen_from(place.where)}; "
-                            f"write in={place.holder.name} here, or take it out there", pos, place.where)
+                self._error(f"{place.title} is already in {place.holder.title} by the 'holds=' "
+                            f"{place.holder.where.seen_from(place.where)}", pos, place.where)
             elif not holder or place.holder or place.name in self._lost:
                 pass
             elif holder.holds is not None and not self._mixed(place, holder):
                 self._lost.add(place.name)
-                self._error(f"the holds= of {holder.title} {holder.where.seen_from(place.where)} does not have {place.name}; "
-                            "put it in there", pos, place.where)
+                self._error(f"{place.title} is not in the 'holds=' of {holder.title} "
+                            f"{holder.where.seen_from(place.where)}", pos, place.where)
             else:
                 self._put(place, holder, pos, place)
             self._find_after(place, named)
@@ -5478,8 +5330,7 @@ class Program:
         ordered = sorted(overlay.parts, key=lambda part: part.is_bss)
         if overlay.holds is not None and ordered != overlay.parts:
             part = next(part for part in overlay.parts if part.is_bss)
-            self._error(f"{part.name} is bss, and in an overlay that comes last; "
-                        f"write holds=({', '.join(p.name for p in ordered)})", overlay.holds[part.name], overlay.where)
+            self._error(f"bss {part.title} is not last in {overlay.title}", overlay.holds[part.name], overlay.where)
         overlay.parts = ordered
 
     @staticmethod
@@ -5494,12 +5345,11 @@ class Program:
         fits = isinstance(holder, Region) and not isinstance(part, Region) or (
             isinstance(holder, Overlay) and isinstance(part, Segment))
         if part.holder:
-            text = f"{part.name} is in {part.holder.title} already"
+            text = f"{part.title} is already in {part.holder.title}"
         elif not fits:
-            text = f"{part.title} cannot be in {holder.title}; segments go in an overlay or a region, " \
-                "and overlays in a region"
+            text = f"{part.title} cannot be in {holder.title}"
         elif self._mixed(part, holder):
-            text = f"{holder.name} holds {holder.parts[0].kind}s, so {part.title} needs a .region of its own"
+            text = f"{part.title} cannot be in {holder.title} with {holder.parts[0].kind}s"
         else:
             part.holder = holder
             holder.parts.append(part)
@@ -5513,14 +5363,7 @@ class Program:
         place.after = named.get(name)
         if place.after or not name:
             return
-        hint = ""
-        plain = next((p for p in self._places if isinstance(p, Segment) and not p.given_name and not p.xram and p.streams[0].items), None)
-        if plain:
-            there = f"in place of the * = {plain.where.seen_from(place.where)}" if plain is not self._unplaced \
-                else "above the first line of code"
-            new = "CODE" if name[:5] == "anon_" else name
-            hint = f"; write .segment {new}, at=${plain.name[5:]} {there}"
-        self._error(f"there is no segment {name}{hint}", pos, place.where)
+        self._error(f"segment '{name}' is not defined", pos, place.where)
 
     def _check_places(self):
         """Reports the segments and overlays that have no place, or two, and
@@ -5536,13 +5379,11 @@ class Program:
                 continue
             if isinstance(place, Segment):
                 if place.holder and own and not isinstance(place.holder, Rest):
-                    self._error(f"{place.name} is in {place.holder.title}, which gives it its place; "
-                                f"leave out {own[0]}=", place.position(own[0]), place.where)
+                    self._error(f"'{own[0]}=' not allowed for {place.title} in {place.holder.title}", place.position(own[0]), place.where)
             elif isinstance(place, Overlay) and not place.holder:
-                self._error(f"nothing says where {place.title} goes; "
-                            f"write .overlay {place.name}, in=REGION, holds=(SEGMENT)", None, place.where)
+                self._error(f"{place.title} is not in a region", None, place.where)
             elif isinstance(place, Overlay) and not place.parts:
-                self._error(f"{place.title} has no segments; write .segment NAME, in={place.name} above its lines",
+                self._error(f"{place.title} has no segments",
                             None, place.where)
 
     def _find_public(self):
@@ -5571,13 +5412,13 @@ class Program:
                         (id(scope.names), name) in apart for scope in segment.scope.levels()):
                     continue  # it is not used, or the program has its own
                 if outside:
-                    self._error(f"{name} is not in {segment.title} but in {symbol.stream.segment.title}", pos, segment.where)
+                    self._error(f"symbol '{name}' is in {symbol.stream.segment.title}, not in {segment.title}", pos, segment.where)
                 elif isinstance(symbol, (Label, Constant)):
                     found.add(id(symbol))
                 elif isinstance(symbol, Scope):
                     add(symbol)
                 elif not self._incomplete and name not in self._lost and not isinstance(symbol, Macro):
-                    self._error(f"{name} is not defined" + shipped(name), pos, segment.where)
+                    self._error(f"symbol '{name}' is not defined", pos, segment.where)
             segment.public = found
 
     def _items(self):
@@ -5622,15 +5463,14 @@ class Program:
             if again and not foreseen or len(tried) + 1 == MAX_RUNS:
                 where, answer = wrong[0]
                 self.errors = []
-                text = "this value never settles: what the source makes of it changes it"
+                text = "value never settles: what the source makes of it changes it"
                 if isinstance(answer, bool) and len({(w.file, w.line) for w, _ in wrong}) == 1:
-                    text = "this condition contradicts itself: taken as true it comes out false, and as false true"
+                    text = "condition contradicts itself: taken as true it is false, and as false it is true"
                 if not again:
                     where, answer = max(wrong, key=lambda w: changes[w[0].file, w[0].line])
                     what = "condition" if isinstance(answer, bool) else "value"
                     line = strip_comment(self._line(where)).strip()
-                    text = f"this {what} still changes after the source ran {MAX_RUNS} times; " \
-                        f"define what it depends on further up: {line}"
+                    text = f"{what} still changes after {MAX_RUNS} runs of the source: '{line}'"
                 self._error(text, None, where)
                 self._show_prints()
                 return False
@@ -5753,7 +5593,7 @@ class Program:
         for scope in self._scopes:
             for name in scope.public or ():
                 if scope.member(name) is None:
-                    self._error(f"{name} is not defined in {scope.name}",
+                    self._error(f"symbol '{name}' is not defined in namespace '{scope.name}'",
                                 scope.public[name], scope.listed)
         reported = set()
         self._bind(self._unknown, self._open, reported)
@@ -5766,10 +5606,8 @@ class Program:
                 place.take(line)
             for other in others:
                 if not line.same(other):
-                    hint = f"to go on in it write .segment {place.name}" if isinstance(place, Segment) else \
-                        f"give this {place.kind} another name"
                     self._lost.update(other.given.get("holds", ((),))[0])
-                    self._error(f"{place.name} has other arguments {line.where.seen_from(other.where)}; {hint}",
+                    self._error(f"{place.title} is already defined with other arguments {line.where.seen_from(other.where)}",
                                 None, other.where)
         self._check_clashes()
 
@@ -5863,8 +5701,8 @@ class Program:
             own, other = block.replaced
             file, line = block.where.file, block.where.line
             line = f"line {line}" if file == use.where.file else f"{file}:{line}"
-            whose = f"your {own}" if other.where else f"-D {own}"
-            self._error(f"{name} is not defined; {whose} replaces the .weak block that had it ({line}), so define {name} too",
+            by = f"'{own}'" if other.where else f"-D {own}"
+            self._error(f"symbol '{name}' is not defined: its '.weak' on {line} is replaced by {by}",
                         pos, use.where)
 
     def _leave_out(self):
@@ -5896,18 +5734,16 @@ class Program:
     def _bind(self, unknown, opened, reported):
         """Finds what the names in Uses mean in the end. reported has the
         names that there is an error about."""
-        for word, scope, where, label in unknown:
+        for word, scope, where in unknown:
             if word in self._lost:
                 continue
             with contextlib.suppress(AsmError):
-                if self._macro_for(word, scope) is not None:
-                    self._error(f"{word} is only defined further down; a macro comes before its first use", None, where)
+                macro = self._macro_for(word, scope)
+                if macro is not None:
+                    what = "macro" if isinstance(macro, Macro) else "symbol"
+                    self._error(f"{what} '{word}' is used before its definition", None, where)
                     continue
-            hint = shipped(word)
-            if label:
-                hint += f"{'' if hint else ';'} {'If' if hint else 'if'} it is a label, it needs its colon: {word}:"
-            what = f"{taken(word)}, not an instruction" if taken(word) else f"not an instruction{hint}"
-            self._error(f"{word} is {what}", None, where)
+            self._error(f"unknown instruction '{word}'", None, where)
         for use in opened:
             for i, ref in enumerate(use.formula.refs):
                 old, level = use.found[i], use.levels[i]
@@ -5931,9 +5767,7 @@ class Program:
                 elif symbol is not old and old is not MISSING:
                     while isinstance(symbol, Member):
                         symbol = symbol.symbol
-                    self._error(
-                        f"{name} is used here with the value from outside, but it is defined "
-                        f"{symbol.where.seen_from(use.where)} too; define that one before this line", pos, use.where)
+                    self._error(f"symbol '{name}' is used before its definition {symbol.where.seen_from(use.where)}", pos, use.where)
 
     def _check_clashes(self):
         """Reports the names in the text of an asm() that the function
@@ -5944,7 +5778,7 @@ class Program:
                     self._check_clash(name, scope)
                 elif not any(name == other for other, _ in self._collided):  # a global in a def made it
                     symbol = scope.names[name]
-                    self._collision(name, f"{name} is {self._kind(symbol)}, and Python code gives the name another value",
+                    self._collision(name, f"symbol '{name}' is ambiguous: {self._kind(symbol)} and {kind_of(scope.env[name])}",
                                     symbol.where)
 
     def _find_again(self, ref, use, old, level):
@@ -5973,8 +5807,8 @@ class Program:
             return
         use, pos = clashes[0]
         place = self._seen_from(scope.names[name], use.where)
-        self._error(f"{name} is {self._kind(scope.names[name])}, defined {place}, and {kind_of(scope.env[name])} too; "
-                    "give one of them another name", pos, use.where)
+        self._error(f"symbol '{name}' is ambiguous: {self._kind(scope.names[name])} defined {place} "
+                    f"and {kind_of(scope.env[name])}", pos, use.where)
         for use, _ in clashes:  # what they lead to is no news
             use.answer = UNKNOWN
             use.symbols = [MISSING] * len(use.formula.refs)
@@ -6019,11 +5853,11 @@ class Program:
             first = min(ring, key=found.index)
             i = ring.index(first)
             others = [c.name for c in ring[i + 1 :] + ring[:i]]
-            through = f", through {', '.join(others)}" if others else ""
+            through = f" through {', '.join(map(repr, others))}" if others else ""
             if isinstance(first, Place):
-                self._error(f"the place of {first.name} depends on itself{through}", None, first.where)
+                self._error(f"address of {first.title} depends on itself{through}", None, first.where)
             else:
-                self._error(f"the value of {first.name} depends on itself{through}", first.source.pos, first.where)
+                self._error(f"symbol '{first.name}' depends on itself{through}", first.source.pos, first.where)
             for symbol in ring:
                 if isinstance(symbol, Place):
                     symbol.options, symbol.after = {}, None
@@ -6034,46 +5868,38 @@ class Program:
     def _not_found(self, kind, name, use):
         """Why a name means nothing."""
         if kind in (BACK, AHEAD):
-            sign, way = ("+", "after") if kind == AHEAD else ("-", "before")
-            count = int(name)
-            many = "is no : label" if count == 1 else f"are not {count} : labels"
-            return f":{sign * count} finds nothing: there {many} {way} this line"
+            return f"label ':{('+' if kind == AHEAD else '-') * int(name)}' is not defined"
         if kind == LOCAL:
             name = "@" + name
             for r in use.scope.ranges.values():
                 if name in r.names:
-                    line = r.names[name].where.line
-                    return f"{name} on line {line} cannot be seen from here; an @name lasts until the next ordinary label"
-            return f"{name} is not defined"
-        if kind == CALLED:
-            functions = [n for s in use.scope.levels() for n in s.env if callable(s.env[n])]
-            if name in functions:
-                return f"{name} is only defined further down; a def comes before its first use"
-            if hasattr(builtins, name):
-                return f"{name}() cannot be used in an expression; call a def that uses it"
-            if isinstance(use.scope.find(name)[0], Macro):
-                return NO_CALL.format(name)
-            return f"there is no function {name}"
-        if name.lower() in REGISTERS:
-            return f"{name} is {taken(name)} and cannot be used here"
-        base, dot, member = name.rpartition(".")
-        scope = self._symbol(base, use.scope) if dot else None
-        if isinstance(scope, Scope):
-            return f"{base} has no {member}"
-        name = name.split(".")[0]
+                    return f"symbol '{name}' is out of scope: defined on line {r.names[name].where.line}"
+            return f"symbol '{name}' is not defined"
         found = use.scope.find(name)[0]
+        if kind == CALLED:
+            if name in [n for s in use.scope.levels() for n in s.env if callable(s.env[n])]:
+                return f"symbol '{name}' is used before its definition"
+            if hasattr(builtins, name):
+                return f"cannot call '{name}' in an expression"
+            if isinstance(found, Macro):
+                return NO_CALL.format(name)
+            return f"symbol '{name}' is {'not defined' if found is None else 'not callable'}"
+        base, dot, member = name.rpartition(".")
+        if dot and isinstance(self._symbol(base, use.scope), Scope):
+            return f"namespace '{base}' has no attribute '{member}'"
+        name = name.split(".")[0]
         if taken(name):
-            return f"{name} is {taken(name)}, not a value"
-        if found is None and any(name in s.env for s in use.scope.levels()):
-            return f"{name} is a variable where this macro is used; give it to the macro as an argument"
+            return f"cannot use {taken(name)} '{name}' as a value"
+        if use.scope.find(name)[0] is None and any(name in s.env for s in use.scope.levels()):
+            return f"symbol '{name}' is out of scope: defined where the macro is used"
         if re.search(rf"\bfor\b.*\b{name}\b.*\bin\b", use.where.statement.text):
-            return f"{name} is not known yet: {{ }} is filled in before the line runs; use a .for"
+            return f"symbol '{name}' is used in {{ }} before its definition"
         for other in self._scopes:
             if name in other.names:
                 place = other.names[name].where.seen_from(use.where)
-                hint = f"; write {other.name}.{name}" if other.name else ""
-                return f"{name} {place} cannot be seen from here{hint}"
-        return f"{name} is not defined" + shipped(name)
+                inside = f" in namespace '{other.name}'" if other.name else ""
+                return f"symbol '{name}' is out of scope: defined {place}{inside}"
+        return f"symbol '{name}' is not defined"
 
     def _layout(self):
         """Sizes the items, again and again until nothing changes. Sizes can
@@ -6118,19 +5944,16 @@ class Program:
                 isinstance(i, Align) for s in p.layout for i in s.items)), None)
             if copied:
                 self._error(
-                    f"this copy moves {copied.title} itself, so the .align in it never settles; "
-                    f"put the copy after it, or give the region at=", item.values[0], item.where)
+                    f"'.align' in {copied.title} never settles: this copy moves it", item.values[0], item.where)
             elif isinstance(item, Place):
-                self._error(f"{item.title} cannot be placed: where it goes depends on where it is, "
-                            "and never settles", None, item.where)
+                self._error(f"address of {item.title} never settles: it depends on itself", None, item.where)
             elif id(item) in by_end:
                 self._error(
-                    "this never settles: its size depends on its address, and its address on its size, because "
-                    f"{by_end[id(item)].title} is placed by its end; it can be done in a segment with at=", 0, item.where)
+                    "size never settles: it depends on its address, and its address on its size, because "
+                    f"{by_end[id(item)].title} is placed by its end", 0, item.where)
             else:
                 self._error(
-                    "the program cannot be laid out: this depends on an address "
-                    "that it moves itself, and never settles", 0, item.where)
+                    "layout never settles: this depends on an address that it moves", 0, item.where)
         return False
 
     def _find_copies(self):
@@ -6153,8 +5976,8 @@ class Program:
         except graphlib.CycleError as e:
             inner, outer, *others = e.args[1]  # each is in the next, and the last is the first
             item, place = copies[outer][inner]
-            through = f", through {', '.join(s.segment.name for s in [outer, *others][:-1])}" if others else ""
-            self._error(f"the bytes of {place.title} cannot go in {place.title} itself{through}", item.values[0], item.where)
+            through = f" through {', '.join(repr(s.segment.name) for s in [outer, *others][:-1])}" if others else ""
+            self._error(f"{place.title} contains its own bytes{through}", item.values[0], item.where)
             return False
         return True
 
@@ -6250,7 +6073,7 @@ class Program:
             value = place.options.get("at", place.options.get("end"))
             labels = [s for s in self._addresses(value) if not isinstance(s, Place)]
             if labels:
-                found.append((place, value, labels, place.start, place.name))
+                found.append((place, value, labels, place.start, place.title))
         if not found:
             return True
         self._stand = None
@@ -6269,8 +6092,8 @@ class Program:
             if place.start != start for label in labels), key=lambda x: x[:2])
         for _, i, label in lost[:1]:
             place, value, *_, name = found[i]
-            through = f", through {label.name}" if isinstance(label, Label) else ""
-            self._error(f"the place of {name} depends on itself{through}", value, place.where)
+            through = f" through '{label.name}'" if isinstance(label, Label) else ""
+            self._error(f"address of {name} depends on itself{through}", value, place.where)
         return not lost
 
     def _check_place(self, place):
@@ -6293,8 +6116,8 @@ class Program:
         if isinstance(place, Rest):
             room = max(end - start for start, end in place.rooms())
             if needs > room:
-                what = "the program needs" if len(place.parts) == 1 else "the segments without an address need"
-                self._error(f"{what} {bytes_of(needs)}, and the largest free room in memory is {room}{place.contents()}",
+                what = "program is" if len(place.parts) == 1 else "segments without an address are"
+                self._error(f"{what} too large by {bytes_of(needs - room)}{place.contents()}: {bytes_of(needs)}, limit {room}",
                             None, place.where)
             return end <= 0x10000
         low, high, most = place.option("min"), place.limit(), place.option("size")
@@ -6303,50 +6126,42 @@ class Program:
             low = low or 0
             high = top if high is None else min(high, top)
         if most is not None and most < 0:
-            self._error(f"{most} is not a size", place.position("size"), place.where)
+            self._error(f"negative size {brief(most)}", place.position("size"), place.where)
             return False
         if isinstance(place, Segment) and (place.xram or start >= 0xFFFA) and start < 0x10000 < end:
             items = (i for s in place.layout for i in s.items)
             item = next((i for i in items if i.addr + i.size > 0x10000), place)
-            self._error(f"extended RAM ends at $FFFF, and this .xram is {bytes_of(end - 0x10000)} too big" if place.xram else
-                        "this goes past $FFFF, the end of memory; write the .segment that it belongs in above this line",
+            self._error(f"{place.title} is too large by {bytes_of(end - 0x10000)}: ends at ${end - 1:04X}, limit $FFFF",
                         None, item.where)
             return False
         text = None
         over = 0
         if most is not None and needs > most:
             word, over = "size", needs - most
-            text = f"it is {bytes_of(needs)}, and size= is {most}"
+            text = f"{bytes_of(needs)}, limit {most}"
+        elif "at" in place.options and (start < 0 or start > 0xFFFF and end > 0x10000):
+            self._error(f"address must be in range(0, 65536), not {brief(start)}",
+                        place.position("min" if start < 0 else "max"), place.where)
+            return False
         elif "end" in place.options and holder and holder.size >= needs and not holder.start <= start <= end <= holder.end:
             word = "end"
-            text = f"it is not inside {holder.title}, ${holder.start:04X} to ${holder.end - 1:04X}"
+            text = f"is not inside {holder.title}, ${holder.start:04X} to ${holder.end - 1:04X}"
         elif low is not None and start < low:
             word, over = "min", low - start if place.by_end else 0
-            text = f"it begins at ${start:04X}" if start >= 0 else "it would begin before address 0"
-            text += f", and min= is ${low:04X}" if "min" in place.options else ""
+            text = f"starts at {f'${start:04X}' if start >= 0 else start}, limit ${low:04X}"
         elif high is not None and end > high:
             word, over = "max", 0 if "end" in place.options else end - high
-            text = f"it ends at ${end - 1:04X}, and the last address is $FFFF"
+            text = f"ends at ${end - 1:04X}, limit ${high - 1:04X}"
             if isinstance(holder, Reserved) and "max" not in place.options:
                 word = "in"
-                text = f"it is {bytes_of(needs)}, and {holder.name} has {holder.space.size}"
+                text = f"{bytes_of(needs)}, limit {holder.space.size}"
             elif "max" in place.options and place.option("max") <= start:
                 over = 0
-                text = f"max= is an address, and ${high:04X} is not after its start, ${start:04X}; " \
-                    "for a number of bytes write size="
-            elif "max" in place.options and place.option("max") <= top:
-                text = f"its end is ${end:04X}, and max= is ${high:04X}"
-            elif high == 0x100:
-                text = f"it ends at ${end - 1:04X}, and zero page at $00FF, before the stack; max= can allow more"
-            elif high == 0xFF00:
-                text = f"it ends at ${end - 1:04X}, and the registers begin at $FF00"
-            elif start >= 0x10000 and not place.xram:
-                text += f"; for extended RAM write * = ${start - 0x10000:04X} between .xram and .end"
+                text = f"starts at ${start:04X}, and 'max=' is ${high:04X}"
         if text:
             if over:
-                text = f"it is {bytes_of(over)} too big: {text}{place.contents()}"
-            text = f"{place.title} {text[3:]}" if text[:3] == "it " else f"{place.title}: {text}"
-            self._error(text, place.position(word), place.where)
+                text = f"is too large by {bytes_of(over)}{place.contents()}: {text}"
+            self._error(f"{place.title} {text}", place.position(word), place.where)
         return 0 <= start and end <= 0x10000
 
     def _encode(self):
@@ -6365,7 +6180,7 @@ class Program:
         self.pieces = [(addr, bytes(data)) for addr, data in loaded]
         for addr, data in self.pieces:
             if 0xFF00 <= addr < 0xFFFA:  # _check_place() has those that begin before
-                self._error("this cannot be loaded: from $FF00 to $FFF9 are the registers of the Picocomputer",
+                self._error(f"cannot load at ${addr:04X}: the registers are at $FF00 to $FFF9",
                             None, self._loaded_from(addr)[0].where)
         self._files = self._encode_assets()
         self._check_walls()
@@ -6385,8 +6200,7 @@ class Program:
             lost = [part for part in parts if not part.users]
             if lost:
                 place = overlay if lost == parts else lost[0]
-                self._error(f"the bytes of {place.title} are not in the ROM; write .asset \"{place.name}\", {place.name} "
-                            f"for a file that the program loads, or {place.name}_copy: .byte {place.name} in a segment or an .xram",
+                self._error(f"{place.title} is not in the ROM",
                             None, place.where)
 
     def _loaded_from(self, addr):
@@ -6399,21 +6213,20 @@ class Program:
                     if item.addr <= at < item.addr + item.size:
                         return item, stream.segment
 
-    def _check_start(self, value, name):
+    def _check_start(self, value):
         """An AsmError if the program cannot begin at the address that a
-        value has. name is what it is called, or None."""
+        value has."""
         for symbol in self._addresses(value):
             place = symbol if isinstance(symbol, Place) else symbol.stream.segment
             if isinstance(place.root, Overlay) or place.turns:
                 place, why = place.root, "is not loaded at the start"
             elif place.xram:
-                why = "is extended RAM"
+                why = "is not in RAM"
             elif isinstance(place, Segment) and place.is_bss:
                 why = "is bss"
             else:
                 continue
-            raise AsmError(f"the program begins in {place.title}, which {why}" + (
-                f"; put {name} in a segment that is loaded" if name else ""))
+            raise AsmError(f"program starts in {place.title}, which {why}")
 
     def _encode_assets(self):
         """The bytes of each asset by its name."""
@@ -6424,7 +6237,7 @@ class Program:
                 name = asset.file_name()
                 before = first.setdefault(name.lower(), asset)
                 if before is not asset:
-                    raise AsmError(f'there is an asset "{name}" already, {before.where.seen_from(asset.where)}', asset.name)
+                    raise AsmError(f"asset '{name}' is already defined {before.where.seen_from(asset.where)}", asset.name)
                 files[name] = asset.encode()
         assert len(files) == len(self._assets) or self.errors, "an asset is missing and no mistake was reported"
         return files
@@ -6439,7 +6252,7 @@ class Program:
         except AsmError as e:
             self._error(e.text, e.pos, e.where or item.where)
         except RecursionError:
-            self._error("this value depends on itself, or on too long a chain of others", 0, item.where)
+            self._error("maximum recursion depth exceeded", 0, item.where)
         except Exception as e:
             self._error(trouble(e), 0, item.where)
 
@@ -6476,21 +6289,16 @@ class Program:
         """Why an Item cannot be in a segment, or None."""
         if isinstance(item, Instruction):
             if segment.xram:
-                return "code cannot run in extended RAM; to keep an overlay there write .byte OVERLAY"
+                return "instruction in '.xram'"
             if segment.is_bss:
-                return f"{segment.title} is bss, so no code can go in it; write the .segment for the code above this line"
+                return f"instruction in bss {segment.title}"
         elif segment.is_bss and isinstance(item, Data):
-            return f"{segment.title} is bss, so it holds no values; write .bss for room, or put them in another segment"
+            return f"value in bss {segment.title}"
         elif isinstance(item, Space) and not isinstance(item, Align):
             if segment.is_bss and item.loaded:
-                return f"{segment.title} is bss, and .res puts bytes in; write .bss with only a count"
+                return f"'.res' in bss {segment.title}"
             if not (segment.is_bss or segment.xram or item.loaded) and segment.placed:
-                if not segment.given_name:
-                    return ".bss goes only in a segment that is bss; write .res here, " \
-                        "or begin one above this line: .segment NAME, bss"
-                return f"{segment.title} is not bss, so .bss cannot go in it; write .res, or put " + (
-                    f"bss on its line, as in .segment {segment.name}, bss" if segment.only_room() and segment.given_name else
-                    "it in a segment of its own: .segment NAME, bss")
+                return f"'.bss' in {segment.title}, which is not bss"
 
     def _check_overlap(self):
         last = None
@@ -6501,17 +6309,11 @@ class Program:
                 by = min(place.end, last.end) - place.start
                 if first.after and first.after is not second and second in first.after.around():
                     first, second = second, first
-                named = first.given_name and second.given_name
-                hint = "; to take turns there, each goes in an .overlay of one .region" if named else ""
-                if second.after and second.after is not first and first in second.after.around():
-                    hint = f"; {second.after.name} is in {first.title}, so write after={first.name}"
-                elif named and first.after and first.after is second.after:
-                    hint = f"; both are after {first.after.name}, so write after={first.name} here"
-                names = [next((i.name for s in p.layout for i in s.items if isinstance(i, Label) and i.name and i.name[0] != "@"),
-                              p.title) if p.xram else p.title for p in (first, second)]
-                self._error(
-                    f"{names[1]}, ${second.start:04X} to ${second.end - 1:04X}, overlaps {names[0]}, "
-                    f"${first.start:04X} to ${first.end - 1:04X}, by {bytes_of(by)}{hint}", None, second.where)
+                names = [next((f"'{i.name}'" for s in p.layout for i in s.items if p.xram and isinstance(i, Label) and i.name
+                               and i.name[0] != "@"), p.title) for p in (first, second)]
+                if first.kind == second.kind and (first.given_name or not first.xram):
+                    names[0] = f"'{first.name}'"
+                self._error(f"{names[1]} overlaps {names[0]} by {bytes_of(by)} at ${place.start:04X}", None, second.where)
             if not last or place.xram != last.xram or place.end > last.end:
                 last = place
 
@@ -6537,22 +6339,17 @@ class Program:
         for (place, public), value, item, reached in self._moved_uses(homes, users) if homes else ():
             name, label = self._private_name(value, (place, public), reached)
             if public is None:
-                why = "and this goes in RAM; to use its address all the same," if isinstance(item, Place) else \
-                    "where code cannot run; to use it all the same," if (
-                        getattr(item, "target", None) is value or item.op in ("jsr", "jmp") and item.form == "n") else \
-                    f"and {item.op} reaches only RAM; put its address in RIA_ADDR0 and use RIA_RW0, or"
-                found = self._message("error", f"{name} is in extended RAM, {why} write unsafe({name})", value, item.where)
+                found = self._message("error", f"'{name}' is in XRAM", value, item.where)
                 # That a branch cannot reach it, say, is no news.
                 self.errors = [e for e in self.errors if e[:3] != found[:3]] + [found]
                 continue
             other = getattr(label, "name", None)
-            text = f"{name} comes from {other}, which" if other not in (None, name.split(".")[-1]) else name
-            text += f" is private to {place.title}"
+            text = f"symbol '{name}' is private to '{place.name}'"
+            if other not in (None, name.split(".")[-1]):
+                text += f": it comes from '{other}'"
             if isinstance(label, Label) and label.where.file != place.where.file:
-                text += f", since {label.where.file} is included there; put the .include after another .segment, or"
-            else:
-                text += "; to use it all the same,"
-            self._error(f"{text} write unsafe({name})", value, item.where)
+                text += f": '{label.where.file}' is included there"
+            self._error(text, value, item.where)
 
     def _moved_uses(self, homes, users):
         """The uses of the address of a label, by users outside of its place:
@@ -6683,8 +6480,9 @@ class Program:
         """The program as a ROM. It starts at the name start, if there is one,
         unless it fills in the reset vector itself. What other Programs load,
         and their assets, go in too."""
-        if not all(isinstance(other, Program) for other in others):
-            raise TypeError("write() and rom() take each other Program by itself: p.write(path, second, third)")
+        for other in others:
+            if not isinstance(other, Program):
+                raise TypeError(f"expected a Program, not {described(other)}")
         rom = ROM()
         self._join(rom)
         vector = [a for a in (0xFFFC, 0xFFFD) if a in rom.data]
@@ -6698,11 +6496,11 @@ class Program:
                 after = at + item.count(value.value)
                 if at <= 0xFFFC < after:
                     with self._reported(item):
-                        self._check_start(value, getattr(value, "name", None))
+                        self._check_start(value)
                 at = after
             self._check()
         else:
-            self._error("the reset vector is two bytes, at $FFFC and $FFFD, and this gives only one", None,
+            self._error("reset vector must be 2 bytes, not 1", None,
                         self._loaded_from(vector[0])[0].where)
             self._check()
         for other in others:
@@ -6719,12 +6517,12 @@ class Program:
         if taken:
             item, segment = self._loaded_from(taken[0])
             place = f"${taken[0] & 0xFFFF:04X}{' in XRAM' if taken[0] > 0xFFFF else ''}"
-            text = f"{segment.title} and another program in the ROM are both loaded at {place}"
+            text = f"{segment.title} overlaps another program in the ROM at {place}"
             problems.append(self._message("error", text, None, item.where))
         names = {name.lower() for name, _ in rom.assets}
         for asset, name in zip(self._assets, self._files):
             if name.lower() in names:
-                text = f'another program in the ROM has an asset "{name}" too'
+                text = f"asset '{name}' is already defined in another program in the ROM"
                 problems.append(self._message("error", text, asset.name, asset.where))
         if problems:
             raise BuildError(problems)
@@ -6742,16 +6540,16 @@ class Program:
         start = self._names["start"]
         pos = start.source.pos if isinstance(start, Constant) and start.where else None
         try:
-            addr = address(start.value, pos, None)
+            addr = address(start.value, pos)
             try:
-                self._check_start(start, "start")
+                self._check_start(start)
                 if isinstance(start, Label) and not self._loaded_from(addr):
-                    raise AsmError("start has nothing after it; put it at the first instruction")
+                    raise AsmError("nothing is loaded at 'start'")
                 return addr
             except AsmError as e:
                 self._error(e.text, pos, start.where)
         except AsmError as e:
-            self._error(f"start is where the program begins, and {e.text}", pos, start.where or self._top())
+            self._error(f"invalid 'start': {e.text}", pos, start.where or self._top())
         self._check()
 
     def write(self, path, *others):
@@ -6956,7 +6754,9 @@ class ElfWriter:
             places = [0xFFFFFFFF] * 2
             if overlay in self.units and overlay:
                 places = self.units[overlay].at, frames.get(overlay, 0xFFFFFFFF)
-            names = (overlay.name, overlay.holder.name if overlay.holder else None) if overlay else (None, None)
+            holder = (overlay or segment).holder
+            named = holder and (overlay or isinstance(holder, Region) and not isinstance(holder, Rest))
+            names = overlay and overlay.name, holder.name if named else None
             rows.append((home, int(segment.xram), names, places))
         self.elf.add_memory(rows, self.strings)
         self.elf.add_symbols(self.symbols, self.strings)
@@ -7309,7 +7109,7 @@ def define_argument(text):
     """NAME=value, where the value is an expression. NAME alone is 1."""
     name, sign, given = text.partition("=")
     if not re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII):
-        raise argparse.ArgumentTypeError(f"{name!r} is not a name")
+        raise argparse.ArgumentTypeError(f"invalid symbol '{name}'")
     if cannot_name(name):
         raise argparse.ArgumentTypeError(cannot_name(name))
     try:
@@ -7317,7 +7117,7 @@ def define_argument(text):
     except AsmError as e:
         raise argparse.ArgumentTypeError(f"{text}: {e.text}")
     if isinstance(value, Later):
-        raise argparse.ArgumentTypeError(f'{given} is not a number; for text write {name}=\'"{given}"\'')
+        raise argparse.ArgumentTypeError(f"invalid value: '{given}'")
     return name, value
 
 
@@ -7326,9 +7126,9 @@ def clash(sources, outputs):
     are those that were read."""
     for i, path in enumerate(outputs):
         if any(os.path.exists(f) and os.path.samefile(path, f) for f in sources if os.path.exists(path)):
-            return f"{path}: error: this would overwrite a file that the program is made from; give another name with -o"
+            return f"{path}: error: output file is also a source file"
         if path in outputs[:i]:
-            return f"{path}: error: two files would get this name; give another with -o"
+            return f"{path}: error: duplicate output file"
 
 
 def depfile(target, sources):
@@ -7382,7 +7182,7 @@ def run_tests(program, source, name, words=()):
     program.build()
     names = [name] if name else [n[5:] for n in program._scope.env if n.startswith("test_")]
     if name and "test_" + name not in program._scope.env:
-        raise ScriptError(f"{source}: error: there is no test_{name}")
+        raise ScriptError(f"{source}: error: 'test_{name}' is not defined")
     sys.path.insert(0, os.path.dirname(os.path.abspath(source)))  # what a test imports can be beside it
     if os.path.isfile(os.environ.get("RP6502_EMU", "")):
         os.environ["RP6502_EMU"] = os.path.abspath(os.environ["RP6502_EMU"])
@@ -7397,7 +7197,7 @@ def run_tests(program, source, name, words=()):
                 test = program.value("test_" + name)
                 takes = inspect.signature(test).parameters
                 if not takes:
-                    raise ScriptError(f"{source}:{test.__code__.co_firstlineno}: error: test_{name} takes no emu or rom")
+                    raise ScriptError(f"{source}:{test.__code__.co_firstlineno}: error: test_{name}() missing required argument: 'emu' or 'rom'")
                 os.chdir(folder)
                 if "rom" in takes:
                     test(rom)
@@ -7463,8 +7263,8 @@ def main(argv=None):
     except ScriptError as e:
         print(e, file=sys.stderr)
         return 1
-    except UnicodeDecodeError:
-        print(f"{args.source}: error: this is not a text file in UTF-8", file=sys.stderr)
+    except UnicodeDecodeError as e:
+        print(f"{args.source}: error: {e}", file=sys.stderr)
         return 1
     except OSError as e:
         print(f"{e.filename}: error: {e.strerror}", file=sys.stderr)
@@ -7473,7 +7273,7 @@ def main(argv=None):
         program._show_prints()
         where = program._python_error(e).where or program._where
         if where:
-            print(*report([program._message("error", "stopped here", None, where)]), sep="\n", file=sys.stderr)
+            print(*report([program._message("error", "KeyboardInterrupt", None, where)]), sep="\n", file=sys.stderr)
         return 130
     return 0
 

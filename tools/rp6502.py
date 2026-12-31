@@ -1252,8 +1252,7 @@ class Elf:
         """Adds .mos.memory, which says of each section what the ELF
         standard has no place for. A row is six 32-bit words: the index of the
         section; its memory, 0 for RAM and 1 for XRAM; the names of the overlay
-        that it is in and of the region where that takes turns with others, 0
-        without; and where the unit in .debug_info and the CIE in .debug_frame
+        and of the region that it is in, 0 without; and where the unit in .debug_info and the CIE in .debug_frame
         are that are about this overlay alone, 0xFFFFFFFF without. Call it
         before add_symbols(), which adds the Strings."""
         data = b"".join(
@@ -2169,14 +2168,12 @@ class Symbols(dict):
     def _look(self, form, text):
         """The value, and the Line that it is from."""
         where, slash, name = text.rpartition("/")
-        # A message starts with what was asked, unless that is the name.
-        asked = f"{form}({text}): " if form else f"{text}: " if slash else ""
         lines = self.lines.get(name) or self._part(name)
         if slash:
             own = [s for s in lines if s.path == where]
             lines = own or [s for s in lines if s.path is None] or lines[: len(lines) == 1]
         if not lines:
-            raise KeyError(f"Unknown name '{text}'")
+            raise KeyError(f"symbol '{text}' is not defined")
         field, why = Symbols._FORMS[form]
         if form:
             kind = "define" if form == "define" else "address"
@@ -2187,14 +2184,14 @@ class Symbols(dict):
         # A size or a count that one Line has and another has not is
         # ambiguous, so it is refused only when no Line has it.
         if not kept or values == {None} and form in ("sizeof", "countof"):
-            raise KeyError(f"{asked}{name} {why}")
+            raise KeyError(f"'{text}' {why}")
         if len(values) == 1 and None not in values:
             return values.pop(), kept[0]
         if values == {None}:
             where = "memory as it is declared" if any(s.pieces for s in kept) else "the linked program"
-            raise KeyError(f"{asked}{name} is not in {where}")
+            raise KeyError(f"'{text}' is not in {where}")
         paths = list(dict.fromkeys(f"{s.path}/{name}" for s in kept if s.path))
-        raise KeyError(f"Ambiguous name '{text}'" + (": " + " ".join(paths) if paths else ""))
+        raise KeyError(f"symbol '{text}' is ambiguous" + (": " + " ".join(paths) if paths else ""))
 
     def __missing__(self, name):
         return self._find("", name)
@@ -2663,12 +2660,11 @@ class Emu:
         argv_names, argv_roms = Emu._names(argv, options)
         for name in given_names:
             if name in argv_names:
-                raise ScriptError(f"--{name} is in Emu() and in the arguments of the test")
+                raise ScriptError(f"Emu() got multiple values for argument '--{name}'")
         if given_roms and argv_roms:
-            raise ScriptError("a ROM is in Emu() and in the arguments of the test")
+            raise ScriptError("Emu() got multiple values for argument 'ROM'")
         if given_rom and argv_rom:
-            raise ScriptError(
-                "ROM arguments are in Emu() and in the arguments of the test")
+            raise ScriptError("Emu() got multiple values for argument 'ROM arguments'")
         cmd = [Emu._program()] + given + argv
         rom_args = given_rom or argv_rom
         if rom_args:
@@ -2680,7 +2676,7 @@ class Emu:
         """The path of the emulator, $RP6502_EMU."""
         emu = os.environ.get("RP6502_EMU")
         if not emu:
-            raise ScriptError("RP6502_EMU, the path of the emulator, is not set")
+            raise ScriptError("environment variable 'RP6502_EMU' is not set")
         return emu
 
     @staticmethod
@@ -2696,10 +2692,9 @@ class Emu:
                                         capture_output=True, encoding="utf-8",
                                         errors="replace")
             except OSError as e:
-                raise ScriptError(f"RP6502_EMU is {emu}: {e.strerror}") from None
+                raise ScriptError(f"{e.strerror}: '{emu}'") from None
             if result.returncode:
-                raise ScriptError(
-                    f"{emu} is too old for these tools: update the emulator")
+                raise ScriptError(f"emulator '{emu}' is too old for these tools")
             Emu._listed[emu] = {
                 word[2:].rstrip("="): word.endswith("=")
                 for word in result.stdout.split()}
@@ -2889,7 +2884,7 @@ def run_rom(*args, input=b"", timeout=60) -> Ran:
     try:
         ran = subprocess.run(Emu.command(*args), input=input, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise ScriptError(f"the program did not exit in {timeout} seconds") from None
+        raise ScriptError(f"the program timed out after {timeout} seconds") from None
     return Ran(ran.stdout, ran.stderr, ran.returncode)
 
 
@@ -2907,7 +2902,7 @@ def parse_args(parser) -> argparse.Namespace:
             continue
         for string in action.option_strings:
             if Emu._option(string, options):
-                raise ScriptError(f"{string} is reserved for the emulator")
+                raise ScriptError(f"conflicting option string: {string}")
     rest = Emu._take(Emu._split(sys.argv[1:])[0], options)[1]
     args, extras = parser.parse_known_args(rest)
     unknown = [word for word in extras if not Emu._positional(word)]

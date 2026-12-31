@@ -741,8 +741,8 @@ static void dbgui_draw_menu(void)
     }
 }
 
-/* The memory map: the sections of the program, then a layer for each region
- * where overlays take turns, with the one that is loaded lit. ui_memmap holds
+/* The memory map: the sections in no region, a layer for each region of
+ * sections, then one for each region where overlays take turns, with the one that is loaded lit. ui_memmap holds
  * UI_MEMMAP_MAX_REGIONS bands a layer, so a program with more sections gets
  * another layer. */
 static unsigned g_memmap_gen = (unsigned)-1; /* force the first build */
@@ -753,20 +753,30 @@ static void dbgui_build_memmap(void)
     g_memmap_gen = program_generation();
     sections.resize(256);
     sections.resize((size_t)dwarf_line_sections(program_lines(), sections.data(), (int)sections.size()));
-    int bands = UI_MEMMAP_MAX_REGIONS;
+    /* What is in no region, then each region that holds segments. */
+    std::vector<const char *> rows{nullptr};
     for (const dwarf_section_t &s : sections)
+        if (s.overlay == OVERLAY_NONE && s.region &&
+            std::none_of(rows.begin(), rows.end(), [&](const char *r) { return r && !strcmp(r, s.region); }))
+            rows.push_back(s.region);
+    int bands;
+    for (const char *row : rows)
     {
-        if (s.overlay != OVERLAY_NONE)
-            continue;
-        if (bands == UI_MEMMAP_MAX_REGIONS)
+        bands = UI_MEMMAP_MAX_REGIONS;
+        for (const dwarf_section_t &s : sections)
         {
-            if (g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
-                return;
-            ui_memmap_layer(&g_memmap, "Program");
-            bands = 0;
+            if (s.overlay != OVERLAY_NONE || (row && s.region ? strcmp(row, s.region) != 0 : row != s.region))
+                continue;
+            if (bands == UI_MEMMAP_MAX_REGIONS)
+            {
+                if (g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
+                    return;
+                ui_memmap_layer(&g_memmap, row ? row : "(anonymous)");
+                bands = 0;
+            }
+            ui_memmap_region(&g_memmap, s.name, s.addr, (int)std::min(s.size, (uint32_t)0x10000), true);
+            bands++;
         }
-        ui_memmap_region(&g_memmap, s.name, s.addr, (int)std::min(s.size, (uint32_t)0x10000), true);
-        bands++;
     }
     const overlays_t *ov = program_overlays();
     for (int i = 0; i < ov->count; i++)

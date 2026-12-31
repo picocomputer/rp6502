@@ -36,6 +36,7 @@ typedef struct
     uint16_t addr;
     uint32_t size;
     int overlay;
+    const char *region;
 } dl_section;
 
 struct dwarf_line
@@ -515,6 +516,8 @@ dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
         dl->sections[dl->nsections].addr = (uint16_t)saddr;
         dl->sections[dl->nsections].size = ssize;
         dl->sections[dl->nsections].overlay = overlays_of_section(ov, i);
+        const char *region = overlays_region_of_section(ov, i);
+        dl->sections[dl->nsections].region = region ? intern(dl, region) : NULL;
         dl->nsections++;
     }
 
@@ -568,6 +571,7 @@ int dwarf_line_sections(const dwarf_line_t *dl, dwarf_section_t *out, int max)
         out[n].addr = dl->sections[i].addr;
         out[n].size = dl->sections[i].size;
         out[n].overlay = dl->sections[i].overlay;
+        out[n].region = dl->sections[i].region;
         n++;
     }
     return n;

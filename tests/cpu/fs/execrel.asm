@@ -46,7 +46,7 @@ def test_execrel(rom):
     with rp6502.Emu(rom) as emu:
         emu("""
             wait "y"
-            # y.Overlay rp6502 not loaded there, so what the long name gave is
+            # y.rp6502 is not loaded there, so what the long name gave is
             # still in RAM.
             expect int16(result) == -1
             expect uint8(errno) == EINVAL

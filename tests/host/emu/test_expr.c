@@ -209,20 +209,20 @@ UTEST(expr, assigns)
     ASSERT_STREQ(assign("pads[1].a ^= 0xFF"), "pads[1, \"a\"]=255");
     ASSERT_STREQ(assign("uint8(a) == 7"), "true");
 
-    ASSERT_STREQ(assign("a = 5"), "Cannot assign to a");
-    ASSERT_STREQ(assign("uint8(a) + 1 = 5"), "Cannot assign to uint8(a) + 1");
-    ASSERT_STREQ(assign("uint8(a, 2)[0] = 5"), "Cannot assign to uint8(a, 2)[0]");
-    ASSERT_STREQ(assign("keys.word[0:1] = 5"), "Cannot assign to keys.word[0:1]");
-    ASSERT_STREQ(assign("not keys = 5"), "Cannot assign to not keys");
-    ASSERT_STREQ(assign("\"x\" = 5"), "Cannot assign to \"x\"");
-    ASSERT_STREQ(assign("uint8(a) ="), "Missing argument");
-    ASSERT_STREQ(assign("uint8(a) = 5 = 6"), "Unexpected '='");
-    ASSERT_STREQ(assign("uint8(a) = 5 6"), "Unexpected '6'");
-    ASSERT_STREQ(assign("uint8(nope) = "), "Missing argument");
-    ASSERT_STREQ(assign("uint8(a) /= 5"), "Unexpected '='");
-    ASSERT_STREQ(assign("uint8(a) **= 5"), "Unexpected '='");
-    ASSERT_STREQ(assign("uint8(a) = 1.5"), "Floating point not supported");
-    ASSERT_STREQ(assign("uint8(a, 2) += 1"), "Cannot use + on list");
+    ASSERT_STREQ(assign("a = 5"), "cannot assign to 'a'");
+    ASSERT_STREQ(assign("uint8(a) + 1 = 5"), "cannot assign to 'uint8(a) + 1'");
+    ASSERT_STREQ(assign("uint8(a, 2)[0] = 5"), "cannot assign to 'uint8(a, 2)[0]'");
+    ASSERT_STREQ(assign("keys.word[0:1] = 5"), "cannot assign to 'keys.word[0:1]'");
+    ASSERT_STREQ(assign("not keys = 5"), "cannot assign to 'not keys'");
+    ASSERT_STREQ(assign("\"x\" = 5"), "cannot assign to '\"x\"'");
+    ASSERT_STREQ(assign("uint8(a) ="), "expected a value after '='");
+    ASSERT_STREQ(assign("uint8(a) = 5 = 6"), "invalid syntax: '='");
+    ASSERT_STREQ(assign("uint8(a) = 5 6"), "invalid syntax: '6'");
+    ASSERT_STREQ(assign("uint8(nope) = "), "expected a value after '='");
+    ASSERT_STREQ(assign("uint8(a) /= 5"), "invalid syntax: '='");
+    ASSERT_STREQ(assign("uint8(a) **= 5"), "invalid syntax: '='");
+    ASSERT_STREQ(assign("uint8(a) = 1.5"), "expected an integer, not 'float'");
+    ASSERT_STREQ(assign("uint8(a, 2) += 1"), "unsupported operand type(s) for +: 'list' and 'int'");
 }
 
 /* catches: a mistake later in the line that is reported after something that fails when
@@ -233,38 +233,59 @@ UTEST(expr, says_what_is_wrong)
     {
         const char *text, *why;
     } cases[] = {
-        {"nope = 3", "Cannot assign to nope"},
-        {"1 // 0 +", "Missing argument"},
-        {"uint8(a", "Missing )"},
-        {"[1, 2", "Missing ]"},
-        {"keys[1", "Missing ]"},
-        {"sizeof(t", "Missing )"},
-        {"1 // 0 @", "Unexpected '@'"},
-        {"1 \xE2\x82\xAC", "Unexpected '\xE2\x82\xAC'"},
-        {"0x + 1", "Invalid number '0x'"},
-        {"'ab'", "Invalid character"},
-        {"\"ab", "Missing \""},
-        {"\"a\\q\"", "Unknown escape '\\q'"},
-        {"\"\xFF\"", "Invalid UTF-8"},
-        {"1 // 0", "Division by zero"},
-        {"1 << -1", "Negative shift count"},
-        {"1 << 64", "Overflow"},
-        {"1 << True << None", "Cannot use << on None"},
-        {"\"a\" + \"b\"", "Cannot use + on text"},
-        {"-[1]", "Cannot use - on list"},
-        {"1 in 5", "Cannot use in on number"},
-        {"1 in \"5\"", "Text expected, got number"},
-        {"5[0]", "Cannot index number"},
-        {"5 .a", "No member 'a'"},
-        {"[1][None]", "Number expected, got None"},
-        {"[1][-2]", "Index -2 out of range"},
-        {"[1][::0]", "Slice step is zero"},
-        {"keys.nope", "keys has no 'nope'"},
-        {"pads[0][99]", "keys has no 99"},
-        {"crc(256)", "256 out of range, 0 to 255"},
-        {"crc(None)", "Number expected, got None"},
-        {"uint8(\"a\")", "Number expected, got text"},
-        {"uint8(1, -1)", "-1 out of range, 0 to 65536"},
+        {"nope = 3", "cannot assign to 'nope'"},
+        {"1 // 0 +", "expected a value after '+'"},
+        {"uint8(a", "'(' was never closed"},
+        {"[1, 2", "'[' was never closed"},
+        {"keys[1", "'[' was never closed"},
+        {"sizeof(t", "'(' was never closed"},
+        {"1 // 0 @", "invalid syntax: '@'"},
+        {"1 \xE2\x82\xAC", "invalid character '\xE2\x82\xAC' (U+20AC)"},
+        {"0x + 1", "invalid hexadecimal literal '0x'"},
+        {"'ab'", "expected a character, but string of length 2 found"},
+        {"''", "expected a character, but string of length 0 found"},
+        {"'\\q'", "invalid escape sequence '\\q'"},
+        {"'\xC3\xA9'", "invalid character '\xC3\xA9' (U+00E9)"},
+        {"'\\'", "unterminated string literal"},
+        {"'a", "unterminated string literal"},
+        {"0b", "invalid binary literal '0b'"},
+        {"1_", "invalid decimal literal '1_'"},
+        {"010", "leading zeros in decimal integer literals are not permitted: '010'"},
+        {"1 \xC2\xA0", "invalid non-printable character U+00A0"},
+        {"", "missing required argument"},
+        {"not", "expected a value after 'not'"},
+        {"keys.", "expected an attribute after '.'"},
+        {"(", "'(' was never closed"},
+        {"uint8(a,", "'(' was never closed"},
+        {"[1,", "'[' was never closed"},
+        {"keys[1:", "'[' was never closed"},
+        {"1)", "unmatched ')'"},
+        {")", "unmatched ')'"},
+        {"(1]", "closing parenthesis ']' does not match opening parenthesis '('"},
+        {"1 < \"a\"", "'<' not supported between instances of 'int' and 'str'"},
+        {"0 ** -1", "0.0 cannot be raised to a negative power"},
+        {"\"ab", "unterminated string literal"},
+        {"\"a\\q\"", "invalid escape sequence '\\q'"},
+        {"\"\xFF\"", "'utf-8' codec can't decode byte 0xff"},
+        {"1 // 0", "integer division or modulo by zero"},
+        {"1 << -1", "negative shift count"},
+        {"1 << 64", "int too big to convert"},
+        {"1 << True << None", "unsupported operand type(s) for <<: 'int' and 'NoneType'"},
+        {"\"a\" + \"b\"", "unsupported operand type(s) for +: 'str' and 'str'"},
+        {"-[1]", "bad operand type for unary -: 'list'"},
+        {"1 in 5", "argument of type 'int' is not iterable"},
+        {"1 in \"5\"", "'in <string>' requires string as left operand, not int"},
+        {"5[0]", "'int' object is not subscriptable"},
+        {"5 .a", "'int' object has no attribute 'a'"},
+        {"[1][None]", "list indices must be integers or slices, not NoneType"},
+        {"[1][-2]", "list index out of range"},
+        {"[1][::0]", "slice step cannot be zero"},
+        {"keys.nope", "'keys' has no attribute 'nope'"},
+        {"pads[0][99]", "'keys' has no key 99"},
+        {"crc(256)", "byte must be in range(0, 256), not 256"},
+        {"crc(None)", "expected an integer, not 'NoneType'"},
+        {"uint8(\"a\")", "expected an integer, not 'str'"},
+        {"uint8(1, -1)", "count must be in range(0, 65537), not -1"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)
         ASSERT_STREQ(assign(cases[i].text), cases[i].why);
@@ -300,7 +321,7 @@ UTEST(expr, reads_the_parts_of_a_line)
     ASSERT_EQ(expr_read(&e, "", &v), VALUE_SYNTAX);
     start(&e, "keys 5");
     ASSERT_EQ(expr_place(&e, &place), VALUE_SYNTAX);
-    ASSERT_STREQ(pool.why, "keys is not memory");
+    ASSERT_STREQ(pool.why, "expected memory, not 'keys'");
 }
 
 UTEST(expr, knows_a_name_or_a_text_alone)

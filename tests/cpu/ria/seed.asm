@@ -92,14 +92,14 @@ def test_seed_option(rom):
 def test_seed_range(emu):
     """A seed is 0 to 4294967295 on every system."""
     for seed in ("4294967296", "-1"):
-        assert reason(emu, f"status.seed = {seed}") == f"{seed} out of range, 0 to 4294967295"
-    assert reason(emu, "status.seed =") == "Missing argument"
+        assert reason(emu, f"status.seed = {seed}") == f"status.seed must be in range(0, 4294967296), not {seed}"
+    assert reason(emu, "status.seed =") == "expected a value after '='"
 
 def test_leftover(emu):
     """Words after the last argument fail, and an expression with spaces is
     not cut short."""
-    assert reason(emu, "run 1 1") == "Unexpected '1'"
-    assert reason(emu, "status.seed = 2 3") == "Unexpected '3'"
+    assert reason(emu, "run 1 1") == "invalid syntax: '1'"
+    assert reason(emu, "status.seed = 2 3") == "invalid syntax: '3'"
     assert emu("status.seed = 2 + 3\nstatus.seed") == 5
 
 def test_failure_line(rom):
@@ -109,7 +109,7 @@ def test_failure_line(rom):
                        capture_output=True, text=True)
     failure, line = r.stderr.splitlines()
     assert r.returncode == 1
-    assert failure == f"game.txt:3: Expected status.exit == 0, got {EXIT_CODE} == 0", failure
+    assert failure == f"game.txt:3: expected status.exit == 0, got {EXIT_CODE} == 0", failure
     assert line.startswith("PC=")
     want = f" RESB=0 EXIT={EXIT_CODE} SEED=5 MEMSEED=7 ROM="
     assert want in line and line.endswith("/seed.rp6502"), line
@@ -127,13 +127,13 @@ def test_exit_checks(rom):
     for is not an exit, even after another program exited, and it leaves the
     exit of a program that ended before it."""
     with rp6502.Emu(rom) as emu:
-        assert reason(emu, "expect status.exit == 0") == "Expected status.exit == 0, got None == 0"
+        assert reason(emu, "expect status.exit == 0") == "expected status.exit == 0, got None == 0"
         emu("""
             stop
             expect status.exit == None
             """)
         assert reason(emu, "wait status.exit != None within 5") == \
-            "Timeout waiting for status.exit != None, got None != None"
+            "wait status.exit != None timed out after 5 frames, got None != None"
     with rp6502.Emu(rom) as emu:
         emu(f"""
             wait status.exit == EXIT_CODE

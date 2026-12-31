@@ -24,8 +24,7 @@ static struct
     dwarf_frame_t *frames;
 } program;
 
-/* What a lookup is written as, and what a name lacks for it. */
-static const char *const program_forms[] = {"", "address", "define", "sizeof", "countof", ""};
+/* What a name lacks for a lookup. */
 static const char *const program_lacks[] = {"", "is a #define", "is not a #define",
                                             "has no size", "is not an array", ""};
 
@@ -33,7 +32,6 @@ static const char *const program_lacks[] = {"", "is a #define", "is not a #defin
 #define PROGRAM_SST(X)          \
     X(SKIP, program)            \
     X(SKIP, program_opened)     \
-    X(SKIP, program_forms)      \
     X(SKIP, program_lacks)
 SST_TABLE(program, PROGRAM_SST)
 
@@ -234,12 +232,6 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
             break;
         }
     int name_len = (int)(len - (size_t)(name - text));
-    /* A refusal starts with what was asked, unless that is the name. */
-    char asked[256] = "";
-    if (*program_forms[form])
-        snprintf(asked, sizeof asked, "%s(%.*s): ", program_forms[form], (int)len, text);
-    else if (path)
-        snprintf(asked, sizeof asked, "%.*s: ", (int)len, text);
 
     found_t found[FOUND_MAX];
     int n = find(name, (size_t)name_len, found), kept = 0;
@@ -261,12 +253,12 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     }
     if (!n)
     {
-        snprintf(why, why_size, "Unknown name '%.*s'", (int)len, text);
+        snprintf(why, why_size, "symbol '%.*s' is not defined", (int)len, text);
         return false;
     }
     kept = 0;
     for (int i = 0; i < n; i++)
-        if (!*program_forms[form] || found[i].define == (form == PROGRAM_DEFINE))
+        if (!*program_lacks[form] || found[i].define == (form == PROGRAM_DEFINE))
             found[kept++] = found[i];
 
     int missing = 0;
@@ -295,9 +287,9 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     }
     bool measure = form == PROGRAM_SIZEOF || form == PROGRAM_COUNTOF;
     if (!kept || (measure && missing == kept))
-        snprintf(why, why_size, "%s%.*s %s", asked, name_len, name, program_lacks[form]);
+        snprintf(why, why_size, "'%.*s' %s", (int)len, text, program_lacks[form]);
     else if (missing == kept)
-        snprintf(why, why_size, "%s%.*s is not in %s", asked, name_len, name,
+        snprintf(why, why_size, "'%.*s' is not in %s", (int)len, text,
                  split ? "memory as it is declared" : "the linked program");
     else if (!missing && agree)
     {
@@ -311,7 +303,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     else
     {
         /* The paths that pick each one. */
-        size_t at = (size_t)snprintf(why, why_size, "Ambiguous name '%.*s'", (int)len, text);
+        size_t at = (size_t)snprintf(why, why_size, "symbol '%.*s' is ambiguous", (int)len, text);
         const char *last = NULL, *sep = ": ";
         for (int i = 0; i < kept && at < why_size; i++)
         {

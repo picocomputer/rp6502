@@ -240,8 +240,15 @@ struct Client
         return send(r).result;
     }
 
-    /* What is typed into the debug console. */
     typedef dap::future<dap::ResponseOrError<dap::EvaluateResponse>> Asked;
+    std::string value_or_error(const std::string &expression)
+    {
+        dap::EvaluateRequest r;
+        r.expression = expression;
+        return answer(session->send(r));
+    }
+
+    /* What is typed into the debug console. */
     Asked type(const std::string &lines)
     {
         dap::EvaluateRequest r;
@@ -294,7 +301,7 @@ struct Client
 UTEST(dap, a_condition_with_an_error_stops_and_says_why_once)
 {
     Client c;
-    const std::string why = "condition \"nope == 1\": Unknown name 'nope'";
+    const std::string why = "condition \"nope == 1\": symbol 'nope' is not defined";
     const std::string where = "routines.asm:" + std::to_string(line_of("main:")) + ": ";
     ASSERT_TRUE(c.at("main:", "nope == 1").verified);
     c.configured();
@@ -309,7 +316,7 @@ UTEST(dap, a_condition_with_an_error_stops_and_says_why_once)
     ASSERT_TEXT(where + why + "\n", c.console);
 
     c.at("main:", "draw == 1");
-    ASSERT_TEXT("condition \"draw == 1\": Overlay castle not loaded",
+    ASSERT_TEXT("condition \"draw == 1\": overlay 'castle' is not loaded",
                  c.next().description.value(""));
 
     c.at("main:", "turns == 9");
@@ -323,16 +330,51 @@ UTEST(dap, what_cannot_be_read_is_unverified)
     ASSERT_TRUE(c.at("main:", "*(turns.low[0] + &nope) == 1").verified);
     dap::Breakpoint bp = c.at("main:", "turns ==");
     ASSERT_FALSE(bp.verified);
-    ASSERT_TEXT("condition \"turns ==\": Missing operand",
+    ASSERT_TEXT("condition \"turns ==\": expected a value after '=='",
                  bp.message.value(""));
+    static const char *const cases[][2] = {
+        {"turns foo", "invalid syntax: 'foo'"},
+        {"turns + \xE2\x82\xAC", "invalid syntax: '\xE2\x82\xAC'"},
+        {"(turns", "'(' was never closed"},
+        {"turns[", "'[' was never closed"},
+        {"(turns]", "closing parenthesis ']' does not match opening parenthesis '('"},
+        {"turns)", "unmatched ')'"},
+        {"turns.", "expected an attribute after '.'"},
+    };
+    for (auto &[text, why] : cases)
+        ASSERT_TEXT("condition \"" + std::string(text) + "\": " + why, c.at("main:", text).message.value(""));
+    bp = c.at("main:", "turns ==");
     c.configured();
     ASSERT_TEXT(bp.message.value(""), c.stop().description.value(""));
 
     bp = c.at("main:", "", "often");
     ASSERT_FALSE(bp.verified);
-    ASSERT_TEXT("hit count \"often\" is not a number", bp.message.value(""));
+    ASSERT_TEXT("hit count must be an integer, not 'often'", bp.message.value(""));
     ASSERT_TEXT(bp.message.value(""), c.next().description.value(""));
     ASSERT_TRUE(c.at("main:", "", ">= 2 ").verified);
+}
+
+UTEST(dap, an_expression_says_what_is_wrong)
+{
+    Client c;
+    c.at("main:");
+    c.configured();
+    c.stop();
+    static const char *const cases[][2] = {
+        {"turns.nope", "'uint16' object has no attribute 'nope'"},
+        {"turns[0]", "'uint16' object is not subscriptable"},
+        {"*turns", "expected a pointer, not 'uint16'"},
+        {"turns->nope", "expected a pointer, not 'uint16'"},
+        {"&5", "cannot take the address of an rvalue"},
+        {"$Q", "unknown register '$Q'"},
+    };
+    for (auto &[text, why] : cases)
+        ASSERT_TEXT(std::string("!") + why, c.value_or_error(text));
+    ASSERT_TEXT("!maximum recursion depth exceeded", c.value_or_error(std::string(300, '(')));
+    dap::SetExpressionRequest r;
+    r.expression = "turns + 1";
+    r.value = "1";
+    ASSERT_TEXT("cannot assign to 'turns + 1'", c.session->send(r).get().error.message);
 }
 
 UTEST(dap, a_data_breakpoint_has_a_condition)
@@ -348,7 +390,7 @@ UTEST(dap, a_data_breakpoint_has_a_condition)
     c.on_write("turns", "nope");
     dap::StoppedEvent ev = c.next();
     ASSERT_TEXT("data breakpoint", ev.reason);
-    ASSERT_TEXT("condition \"nope\": Unknown name 'nope'", ev.description.value(""));
+    ASSERT_TEXT("condition \"nope\": symbol 'nope' is not defined", ev.description.value(""));
     ASSERT_TEXT("6 (0x6)", c.value("turns + 0"));
 }
 
@@ -369,7 +411,7 @@ UTEST(dap, a_function_breakpoint_has_a_condition)
     goes.value = "1";
     c.send(goes);
     c.at("recurse:");
-    ASSERT_TEXT("condition \"nope\": Unknown name 'nope'", c.next().description.value(""));
+    ASSERT_TEXT("condition \"nope\": symbol 'nope' is not defined", c.next().description.value(""));
 }
 
 UTEST(dap, a_pause_of_a_stopped_program_is_dropped)
@@ -406,10 +448,10 @@ UTEST(console, a_line_is_answered)
     ASSERT_TEXT("ok", c.line("uint8(deep) = 7"));
     ASSERT_TEXT("7", c.line("uint8(deep)"));
     ASSERT_TEXT("7 (0x7)", c.value("deep + 0"));
-    ASSERT_TEXT("!Unknown name 'nope'", c.line("nope"));
+    ASSERT_TEXT("!symbol 'nope' is not defined", c.line("nope"));
     ASSERT_TEXT("ok", c.line("# nothing"));
     ASSERT_TEXT("ok\n9\n\"a\"", c.line("uint8(deep) = 9\nuint8(deep)\n\"a\""));
-    ASSERT_TEXT("1\nUnknown name 'nope'", c.line("1\nnope\nuint8(deep) = 1").substr(1));
+    ASSERT_TEXT("1\nsymbol 'nope' is not defined", c.line("1\nnope\nuint8(deep) = 1").substr(1));
     ASSERT_TEXT("9", c.line("uint8(deep)"));
     ASSERT_TEXT("", c.happened());
 }
@@ -446,8 +488,8 @@ UTEST(console, a_free_program_goes_on)
     ASSERT_TEXT("ok", c.line("call twice 1"));
     ASSERT_TEXT("ok", c.line("status.a = 1"));
     ASSERT_TEXT("ok", c.line("status.pc = second"));
-    ASSERT_TEXT("!Timeout waiting for 0, got 0", c.line("wait 0 within 2"));
-    ASSERT_TEXT("!Timeout waiting for the call to $", c.line("call forever").substr(0, 34));
+    ASSERT_TEXT("!wait 0 timed out after 2 frames, got 0", c.line("wait 0 within 2"));
+    ASSERT_TEXT("!call forever timed out after 600 frames at $", c.line("call forever").substr(0, 45));
     ASSERT_TEXT("", c.happened());
     c.pause();
     ASSERT_TEXT("pause", c.stop().reason);
@@ -496,15 +538,15 @@ UTEST(console, a_pause_ends_what_waits)
             ASSERT_TEXT("ok\ntrue", c.line("pause\nstatus.running"));
         else
             c.pause();
-        ASSERT_TEXT("!Program stopped at $", Client::answer(std::move(first)).substr(0, 21));
-        ASSERT_TEXT("!Program stopped at $", Client::answer(std::move(second)).substr(0, 21));
+        ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(first)).substr(0, 25));
+        ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(second)).substr(0, 25));
         ASSERT_TEXT("> pause ", c.happened());
     }
     /* In a routine it stops there, and in one that does not return. */
     auto call = c.type("call forever");
     ASSERT_TRUE(Client::waits(call));
     c.pause();
-    ASSERT_TEXT("!Program stopped at $", Client::answer(std::move(call)).substr(0, 21));
+    ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(call)).substr(0, 25));
     ASSERT_TEXT("true", c.line("status.pc >= forever and status.pc < recurse"));
 }
 
@@ -514,7 +556,7 @@ UTEST(console, breakpoints_of_the_user_stay)
     Client c;
     c.at_main();
     c.at("second:");
-    ASSERT_TEXT("!Program stopped at $", c.line("wait 0").substr(0, 21));
+    ASSERT_TEXT("!the program stopped at $", c.line("wait 0").substr(0, 25));
     ASSERT_TEXT("> breakpoint ", c.happened());
     ASSERT_TEXT("true", c.line("status.pc == second"));
     /* One where a line of a held program ends has been seen. */
@@ -561,7 +603,7 @@ UTEST(console, a_program_that_exited)
     ASSERT_TRUE(Client::waits(line));
     ASSERT_TEXT("> ", c.happened());
     c.pause();
-    ASSERT_TEXT("!Program not running", Client::answer(std::move(line)));
+    ASSERT_TEXT("!the program is not running", Client::answer(std::move(line)));
     ASSERT_TEXT("exited", c.stop().reason);
     c.go();
     ASSERT_TEXT("exited", c.stop().reason);

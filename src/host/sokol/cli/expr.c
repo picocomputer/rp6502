@@ -154,11 +154,13 @@ static const char *expr_digits(const char *s, const char *end, int base,
 }
 
 /* Reads a number in Python's syntax, or hex with a leading $. Returns the end,
- * or NULL if the number is invalid. A float such as 1.5 sets is_float. */
+ * or NULL with why set if the number is invalid. A float such as 1.5 sets
+ * is_float. */
 static const char *expr_number(const char *s, const char *end, uint64_t *whole,
-                               bool *big, bool *is_float)
+                               bool *big, bool *is_float, const char **why)
 {
     *whole = 0, *big = false, *is_float = false;
+    *why = "invalid decimal literal";
     int base = 0;
     if (*s == '$')
         base = 16, s++;
@@ -174,7 +176,10 @@ static const char *expr_number(const char *s, const char *end, uint64_t *whole,
             s += 2;
     }
     if (base)
+    {
+        *why = base == 16 ? "invalid hexadecimal literal" : base == 8 ? "invalid octal literal" : "invalid binary literal";
         return expr_digits(s, end, base, true, whole, big);
+    }
 
     const char *start = s;
     uint64_t part = 0;
@@ -203,7 +208,10 @@ static const char *expr_number(const char *s, const char *end, uint64_t *whole,
     }
     /* In Python, 010 is a syntax error, but 00, 010.5 and 01e1 are valid. */
     if (s && !*is_float && *start == '0' && (*whole || *big))
+    {
+        *why = "leading zeros in decimal integer literals are not permitted:";
         return NULL;
+    }
     return s;
 }
 
@@ -248,6 +256,23 @@ static const char *expr_character(const char *s, const char *end, uint32_t *code
     return s && s < end && *s == '\'' ? s + 1 : NULL;
 }
 
+/* What no token begins with. */
+static value_status_t expr_invalid(expr_t *e, const char *s)
+{
+    const size_t n = value_character(s, e->end);
+    const unsigned char first = (unsigned char)*s;
+    if (!n)
+        return value_fail(e->pool, VALUE_SYNTAX, "'utf-8' codec can't decode byte 0x%02x", first);
+    if (first > ' ' && first < 0x7F)
+        return value_fail(e->pool, VALUE_SYNTAX, "invalid syntax: '%c'", first);
+    unsigned code = n == 1 ? first : first & (0x7F >> n);
+    for (size_t i = 1; i < n; i++)
+        code = code << 6 | ((unsigned char)s[i] & 0x3F);
+    if (code <= 0xA0)
+        return value_fail(e->pool, VALUE_SYNTAX, "invalid non-printable character U+%04X", code);
+    return value_fail(e->pool, VALUE_SYNTAX, "invalid character '%.*s' (U+%04X)", (int)n, s, code);
+}
+
 /* A text in double quotes. NULL with why set for none. */
 static const char *expr_text(expr_t *e, const char *s, value_t *out)
 {
@@ -256,7 +281,7 @@ static const char *expr_text(expr_t *e, const char *s, value_t *out)
         close += *close == '\\' && close + 1 < e->end ? 2 : 1;
     if (close >= e->end)
     {
-        value_fail(e->pool, VALUE_SYNTAX, "Missing \"");
+        value_fail(e->pool, VALUE_SYNTAX, "unterminated string literal");
         return NULL;
     }
     char *text = value_alloc(e->pool, (size_t)(close - s));
@@ -271,7 +296,7 @@ static const char *expr_text(expr_t *e, const char *s, value_t *out)
             size = after ? value_utf8(code, text + len) : 0;
             if (!size)
             {
-                value_fail(e->pool, VALUE_SYNTAX, "Unknown escape '\\%.*s'", (int)value_character(s + 1, close), s + 1);
+                value_fail(e->pool, VALUE_SYNTAX, "invalid escape sequence '\\%.*s'", (int)value_character(s + 1, close), s + 1);
                 return NULL;
             }
             s = after;
@@ -283,7 +308,7 @@ static const char *expr_text(expr_t *e, const char *s, value_t *out)
         }
         else
         {
-            value_fail(e->pool, VALUE_SYNTAX, "Invalid UTF-8");
+            expr_invalid(e, s);
             return NULL;
         }
         len += size;
@@ -292,9 +317,46 @@ static const char *expr_text(expr_t *e, const char *s, value_t *out)
     return close + 1;
 }
 
+/* Why there is no character in the single quotes that begin before s. */
+static void expr_no_character(expr_t *e, const char *s)
+{
+    const char *close = s;
+    int count = 0;
+    while (close < e->end && *close != '\'')
+    {
+        const size_t size = value_character(close, e->end);
+        if (*close != '\\')
+            close += size ? size : 1;
+        else if (close + 1 < e->end)
+        {
+            uint32_t code;
+            const char *after = expr_escape(close + 1, e->end, &code);
+            if (!after)
+            {
+                value_fail(e->pool, VALUE_SYNTAX, "invalid escape sequence '\\%.*s'",
+                           (int)value_character(close + 1, e->end), close + 1);
+                return;
+            }
+            close = after;
+        }
+        else
+            close++;
+        count++;
+    }
+    if (close >= e->end)
+        value_fail(e->pool, VALUE_SYNTAX, "unterminated string literal");
+    else if (count == 1)
+        expr_invalid(e, s);
+    else
+        value_fail(e->pool, VALUE_SYNTAX, "expected a character, but string of length %d found", count);
+}
+
 static void expr_next(expr_t *e)
 {
     const char *s = expr_past_spaces(e->s, e->end);
+    e->before = e->tok;
+    e->before_text = e->text;
+    e->before_len = e->len;
     e->text = e->s = s;
     e->len = 0;
     e->tok = EXPR_T_BAD;
@@ -304,11 +366,12 @@ static void expr_next(expr_t *e)
              (*s == '.' && s + 1 < e->end && expr_digit(s[1], 10) >= 0))
     {
         uint64_t whole;
-        s = expr_number(s, e->end, &whole, &e->too_big, &e->is_float);
+        const char *why;
+        s = expr_number(s, e->end, &whole, &e->too_big, &e->is_float, &why);
         if (!s)
         {
             const char *stop = expr_name_end(e->text + 1, e->end);
-            value_fail(e->pool, VALUE_SYNTAX, "Invalid number '%.*s'", (int)(stop - e->text), e->text);
+            value_fail(e->pool, VALUE_SYNTAX, "%s '%.*s'", why, (int)(stop - e->text), e->text);
             return;
         }
         e->value = value_unsigned(whole);
@@ -320,7 +383,7 @@ static void expr_next(expr_t *e)
         s = expr_character(s, e->end, &code);
         if (!s)
         {
-            value_fail(e->pool, VALUE_SYNTAX, "Invalid character");
+            expr_no_character(e, e->text + 1);
             return;
         }
         e->value = value_unsigned(code);
@@ -355,8 +418,7 @@ static void expr_next(expr_t *e)
         }
         if (e->tok == EXPR_T_BAD)
         {
-            const size_t n = value_character(s, e->end);
-            value_fail(e->pool, VALUE_SYNTAX, "Unexpected '%.*s'", (int)(n ? n : 1), s);
+            expr_invalid(e, s);
             return;
         }
     }
@@ -367,13 +429,40 @@ static void expr_next(expr_t *e)
         e->refused = VALUE_FLOAT;
 }
 
+static value_status_t expr_unclosed(expr_t *e, char open)
+{
+    return value_fail(e->pool, VALUE_SYNTAX, "'%c' was never closed", open);
+}
+
 static value_status_t expr_unexpected(expr_t *e)
 {
     if (e->tok == EXPR_T_BAD)
         return VALUE_SYNTAX;
-    if (e->tok == EXPR_T_END)
-        return value_fail(e->pool, VALUE_SYNTAX, "Missing argument");
-    return value_fail(e->pool, VALUE_SYNTAX, "Unexpected '%.*s'", (int)e->len, e->text);
+    if (e->before == EXPR_T_END && (e->tok == EXPR_T_CLOSE || e->tok == EXPR_T_CLOSE_LIST))
+        return value_fail(e->pool, VALUE_SYNTAX, "unmatched '%c'", *e->text);
+    if (e->tok != EXPR_T_END)
+        return value_fail(e->pool, VALUE_SYNTAX, "invalid syntax: '%.*s'", (int)e->len, e->text);
+    switch (e->before)
+    {
+    case EXPR_T_END:
+        return value_fail(e->pool, VALUE_SYNTAX, "missing required argument");
+    case EXPR_T_OPEN:
+    case EXPR_T_COMMA:
+        return expr_unclosed(e, '(');
+    case EXPR_T_OPEN_LIST:
+    case EXPR_T_COLON:
+        return expr_unclosed(e, '[');
+    default:
+        return value_fail(e->pool, VALUE_SYNTAX, "expected %s after '%.*s'",
+                          e->before == EXPR_T_DOT ? "an attribute" : "a value", (int)e->before_len, e->before_text);
+    }
+}
+
+/* What follows all that the line can have. */
+static value_status_t expr_extra(expr_t *e)
+{
+    e->before = EXPR_T_END;
+    return expr_unexpected(e);
 }
 
 /* Whether the next token is the bracket that closes, which is not taken. A comma can
@@ -385,8 +474,12 @@ static value_status_t expr_closed(expr_t *e, expr_tok_t close)
         expr_next(e);
     if (e->tok == (int)close)
         return VALUE_OK;
+    const char open = close == EXPR_T_CLOSE ? '(' : '[';
     if (e->tok == EXPR_T_END)
-        return value_fail(e->pool, VALUE_SYNTAX, "Missing %c", close == EXPR_T_CLOSE ? ')' : ']');
+        return expr_unclosed(e, open);
+    if (e->tok == EXPR_T_CLOSE || e->tok == EXPR_T_CLOSE_LIST)
+        return value_fail(e->pool, VALUE_SYNTAX, "closing parenthesis '%c' does not match opening parenthesis '%c'",
+                          *e->text, open);
     return expr_unexpected(e);
 }
 
@@ -445,9 +538,9 @@ static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
         st = expr_closed(e, EXPR_T_CLOSE);
     e->origin = outer;
     if (st == VALUE_OK && !e->skip)
-        st = value_as_number(e->pool, &addr, &place.addr);
+        st = value_as_number(e->pool, "address", &addr, &place.addr);
     if (st == VALUE_OK && !e->skip && place.is_list)
-        st = value_in_range(e->pool, &count, 0, 0x10000, &place.count);
+        st = value_in_range(e->pool, "count", &count, 0, 0x10000, &place.count);
     if (st == VALUE_OK && !e->skip && !target)
         st = e->host->read(e->pool, &place, v);
     e->only = EXPR_MORE;
@@ -469,13 +562,13 @@ static value_status_t expr_lookup(expr_t *e, expr_form_t form, value_t *v)
     const char *open = expr_past_spaces(e->s, e->end) + 1;
     const char *close = memchr(open, ')', (size_t)(e->end - open));
     if (!close)
-        return value_fail(e->pool, VALUE_SYNTAX, "Missing )");
+        return expr_unclosed(e, '(');
     e->s = close + 1;
     const char *s = expr_past_spaces(open, close);
     while (close > s && expr_space(close[-1]))
         close--;
     if (s == close)
-        return value_fail(e->pool, VALUE_SYNTAX, "Unexpected ')'");
+        return value_fail(e->pool, VALUE_SYNTAX, "invalid syntax: ')'");
     expr_compound(e);
     return expr_program(e, form, s, (size_t)(close - s), v);
 }
@@ -559,7 +652,7 @@ static value_status_t expr_list(expr_t *e, value_t *v)
     size_t count = 0, room = 0;
     value_t *list = NULL;
     expr_next(e);
-    while (e->tok != EXPR_T_CLOSE_LIST)
+    while (e->tok != EXPR_T_CLOSE_LIST && e->tok != EXPR_T_END)
     {
         value_t item;
         const value_status_t st = expr_or(e, &item);
@@ -592,7 +685,7 @@ static value_status_t expr_atom(expr_t *e, value_t *v)
     {
     case EXPR_T_NUM:
         if (e->too_big && !e->skip)
-            return value_fail(e->pool, VALUE_OVERFLOW, "Overflow");
+            return value_fail(e->pool, VALUE_OVERFLOW, "int too big to convert");
         *v = e->value;
         expr_compound(e);
         break;
@@ -696,7 +789,8 @@ static value_status_t expr_postfix(expr_t *e, value_t *v)
             if (!e->skip && !target)
             {
                 if (v->kind != VALUE_HASH)
-                    st = value_fail(e->pool, VALUE_TYPE, "No member '%.*s'", (int)e->len, e->text);
+                    st = value_fail(e->pool, VALUE_TYPE, "'%s' object has no attribute '%.*s'",
+                                    value_type(v), (int)e->len, e->text);
                 else
                     st = value_index(e->pool, v, &key);
             }
@@ -913,6 +1007,7 @@ static value_status_t expr_check(expr_t *e)
     value_t unused;
     e->skip = true;
     e->refused = VALUE_OK;
+    e->tok = EXPR_T_END;
     expr_next(e);
     return expr_or(e, &unused);
 }
@@ -920,7 +1015,7 @@ static value_status_t expr_check(expr_t *e)
 static value_status_t expr_checked(expr_t *e)
 {
     e->skip = false;
-    return e->refused ? value_fail(e->pool, e->refused, "Floating point not supported") : VALUE_OK;
+    return e->refused ? value_fail(e->pool, e->refused, "expected an integer, not 'float'") : VALUE_OK;
 }
 
 static value_status_t expr_work_out(expr_t *e, value_t *out)
@@ -936,7 +1031,7 @@ value_status_t expr_read(expr_t *e, const char *until, value_t *out)
     value_status_t st = expr_check(e);
     if (st == VALUE_OK && until && e->tok != EXPR_T_END &&
         !(*until && expr_same(until, e->text, e->len)))
-        st = expr_unexpected(e);
+        st = expr_extra(e);
     if (st == VALUE_OK)
         st = expr_checked(e);
     e->s = start;
@@ -962,7 +1057,7 @@ value_status_t expr_place(expr_t *e, expr_place_t *out)
         st = e->tok == EXPR_T_NAME ? expr_name(e, &unused) : expr_unexpected(e);
         e->target = false;
         if (st == VALUE_OK && e->target_kind != EXPR_MEMORY)
-            st = value_fail(e->pool, VALUE_SYNTAX, "%.*s is not memory",
+            st = value_fail(e->pool, VALUE_SYNTAX, "expected memory, not '%.*s'",
                             (int)(e->s - e->text), e->text);
         if (st == VALUE_OK && !pass)
             st = expr_checked(e);
@@ -985,14 +1080,14 @@ value_status_t expr_statement(expr_t *e, bool *assigned, value_t *out)
             const char *end = e->text;
             while (end > start && expr_space(end[-1]))
                 end--;
-            return value_fail(e->pool, VALUE_SYNTAX, "Cannot assign to %.*s", (int)(end - start), start);
+            return value_fail(e->pool, VALUE_SYNTAX, "cannot assign to '%.*s'", (int)(end - start), start);
         }
         value_t unused;
         expr_next(e);
         st = expr_or(e, &unused);
     }
     if (st == VALUE_OK && e->tok != EXPR_T_END)
-        st = expr_unexpected(e);
+        st = expr_extra(e);
     if (st == VALUE_OK)
         st = expr_checked(e);
     if (st != VALUE_OK)
@@ -1071,8 +1166,9 @@ value_status_t expr_item(expr_t *e, const char **word, size_t *len, value_t *tex
 
 value_status_t expr_wrong(expr_t *e)
 {
+    e->tok = EXPR_T_END;
     expr_next(e);
-    return expr_unexpected(e);
+    return expr_extra(e);
 }
 
 value_status_t expr_end(expr_t *e) { return expr_more(e) ? expr_wrong(e) : VALUE_OK; }

@@ -1174,7 +1174,7 @@ bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
     }
     if (value.address && !overlays_visible(program_overlays(), value.overlay))
     {
-        r.err = "Overlay " + std::string(program_overlays()->at[value.overlay].name) + " not loaded";
+        r.err = "overlay '" + std::string(program_overlays()->at[value.overlay].name) + "' is not loaded";
         return false;
     }
     r = ev_rvalue(value.value | (value.address && value.xram ? IN_XRAM : 0));
@@ -1184,6 +1184,7 @@ bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
 struct Eval
 {
     const char *p;
+    const char *start = nullptr;
     FrameCtx fc;
     int depth = 0;
     bool err = false;
@@ -1197,7 +1198,7 @@ struct Eval
     struct Depth
     {
         Eval &e;
-        Depth(Eval &ev) : e(ev) { if (++e.depth > MAX_DEPTH) e.fail("Expression too complex"); }
+        Depth(Eval &ev) : e(ev) { if (++e.depth > MAX_DEPTH) e.fail("maximum recursion depth exceeded"); }
         ~Depth() { --e.depth; }
     };
 
@@ -1209,13 +1210,57 @@ struct Eval
     /* Whether a value can be read. */
     static std::string missing(const EvalResult &v)
     {
-        return v.what + " is not in memory" + (v.place.count ? " as it is declared" : "");
+        return "'" + v.what + "' is not in memory" + (v.place.count ? " as it is declared" : "");
     }
     bool there(const EvalResult &v)
     {
         if (v.addr_ok) return true;
         fail(missing(v));
         return false;
+    }
+    static std::string type_text(const dtype_t *t)
+    {
+        std::string s = t ? dwarf_type_name(t) : "void";
+        while (!s.empty() && s.back() == ' ') s.pop_back(); /* a struct without a name */
+        return "'" + s + "'";
+    }
+
+    /* What is at p, where something else has to be. */
+    void unexpected(const char *wanted = "a value")
+    {
+        const char *s = p;
+        if (*s)
+        {
+            if (is_alpha(*s) || is_dig(*s))
+                while (is_alpha(*s) || is_dig(*s)) s++;
+            else
+                do s++; while ((*s & 0xC0) == 0x80);
+            fail("invalid syntax: '" + std::string(p, s) + "'");
+            return;
+        }
+        if (!start) start = p;
+        while (s > start && (s[-1] == ' ' || s[-1] == '\t')) s--;
+        const char *end = s;
+        while (s > start && strchr("+-*/%=!<>&|.", s[-1])) s--;
+        if (s < end) fail(std::string("expected ") + wanted + " after '" + std::string(s, end) + "'");
+        else if (s > start) fail(std::string("'") + s[-1] + "' was never closed");
+        else fail("invalid syntax");
+    }
+    void close(char open, char shut)
+    {
+        skip();
+        if (*p == shut) p++;
+        else if (!*p) fail(std::string("'") + open + "' was never closed");
+        else if (*p == ')' || *p == ']')
+            fail(std::string("closing parenthesis '") + *p + "' does not match opening parenthesis '" + open + "'");
+        else unexpected();
+    }
+    /* After the whole expression. */
+    void finish()
+    {
+        skip();
+        if (*p == ')' || *p == ']') fail(std::string("unmatched '") + *p + "'");
+        else if (*p) unexpected();
     }
     int64_t scalar(const EvalResult &v) { return there(v) ? load_scalar(v) : 0; }
 
@@ -1227,7 +1272,7 @@ struct Eval
         return s;
     }
 
-    EvalResult expr() { Depth d(*this); if (err) return EvalResult{}; return lor(); }
+    EvalResult expr() { Depth d(*this); if (!start) start = p; if (err) return EvalResult{}; return lor(); }
 
     EvalResult lor()
     {
@@ -1351,7 +1396,7 @@ struct Eval
             p++;
             EvalResult v = unary();
             if (only_read) return v;
-            if (!v.lvalue) { fail("'&' needs an lvalue"); return v; }
+            if (!v.lvalue) { fail("cannot take the address of an rvalue"); return v; }
             if (!there(v)) return v;
             return ev_rvalue(v.addr);
         }
@@ -1385,7 +1430,7 @@ struct Eval
                 uint32_t c;
                 return part(v, 0, dwarf_type_element(v.type, &c), "[0]");
             }
-            fail("Not a pointer"); return v;
+            fail("expected a pointer, not " + type_text(v.type)); return v;
         }
         EvalResult r; r.ok = r.lvalue = true; /* cc65: raw 16-bit pointer */
         r.addr = v.lvalue ? (uint16_t)mem_le(v.addr, 2) : (addr_t)v.ival & (IN_XRAM | 0xFFFF);
@@ -1404,8 +1449,7 @@ struct Eval
             {
                 p++;
                 EvalResult idx = expr();
-                skip();
-                if (*p == ']') p++; else fail("Missing ]");
+                close('[', ']');
                 v = index(v, scalar(idx));
             }
             else break;
@@ -1416,29 +1460,28 @@ struct Eval
     EvalResult member(EvalResult v, bool arrow)
     {
         std::string nm = ident();
-        if (nm.empty()) { fail("Missing member name"); return v; }
+        if (nm.empty()) { unexpected("an attribute"); return v; }
         if (only_read) return v;
-        if (!v.type) { fail("Type unknown"); return v; }
+        if (!v.type) { fail("type is unknown"); return v; }
         const dtype_t *st = v.type;
         if (arrow)
         {
-            if (dwarf_type_kind(st) != DW_KIND_POINTER) { fail("'->' needs a pointer"); return v; }
+            if (dwarf_type_kind(st) != DW_KIND_POINTER) { fail("expected a pointer, not " + type_text(st)); return v; }
             if (!there(v)) return v;
             v.addr = (uint16_t)mem_le(v.addr, 2);
             st = dwarf_type_pointee(st);
         }
-        if (!st || (dwarf_type_kind(st) != DW_KIND_STRUCT && dwarf_type_kind(st) != DW_KIND_UNION))
-        { fail("Not a struct or union"); return v; }
         uint32_t off;
         const dtype_t *mt;
-        if (dwarf_type_find(st, nm.c_str(), nm.size(), &off, &mt))
+        if (st && (dwarf_type_kind(st) == DW_KIND_STRUCT || dwarf_type_kind(st) == DW_KIND_UNION) &&
+            dwarf_type_find(st, nm.c_str(), nm.size(), &off, &mt))
             return part(v, off, mt, "." + nm);
-        fail("No member '" + nm + "'"); return v;
+        fail(type_text(st) + " object has no attribute '" + nm + "'"); return v;
     }
     EvalResult index(EvalResult v, int64_t i)
     {
         if (only_read) return v;
-        if (!v.type) { fail("Type unknown"); return v; }
+        if (!v.type) { fail("type is unknown"); return v; }
         dw_kind_t k = dwarf_type_kind(v.type);
         if (k == DW_KIND_ARRAY)
         {
@@ -1456,7 +1499,7 @@ struct Eval
             r.addr = (uint16_t)((uint16_t)mem_le(v.addr, 2) + i * es); r.type = e;
             return r;
         }
-        fail("Cannot index this"); return v;
+        fail(type_text(v.type) + " object is not subscriptable"); return v;
     }
     EvalResult reg()
     {
@@ -1468,7 +1511,7 @@ struct Eval
         if (nm == "S" || nm == "SP") return ev_rvalue(w65c02_s(c));
         if (nm == "P") return ev_rvalue(w65c02_p(c));
         if (nm == "PC") return ev_rvalue(w65c02_pc(c));
-        fail("Unknown register '$" + nm + "'");
+        fail("unknown register '$" + nm + "'");
         return EvalResult{};
     }
     EvalResult number()
@@ -1487,8 +1530,7 @@ struct Eval
         {
             p++;
             EvalResult v = expr();
-            skip();
-            if (*p == ')') p++; else fail("Missing )");
+            close('(', ')');
             return v;
         }
         if (c == '$') { p++; return reg(); }
@@ -1515,7 +1557,7 @@ struct Eval
             if (!resolve_ident(nm, fc, r)) fail(r.err);
             return r;
         }
-        fail(c ? std::string("Unexpected '") + c + "'" : "Missing operand");
+        unexpected();
         return EvalResult{};
     }
 };
@@ -1528,8 +1570,7 @@ EvalResult eval_expr_at(const char *expr, const FrameCtx &fc)
     e.p = expr;
     e.fc = fc;
     EvalResult r = e.expr();
-    e.skip();
-    if (!e.err && *e.p) e.fail("Unexpected text at the end");
+    e.finish();
     if (e.err) { EvalResult bad; bad.ok = false; bad.err = e.errmsg; return bad; }
     return r;
 }
@@ -1541,8 +1582,7 @@ std::string misread(const std::string &expr)
     e.p = expr.c_str();
     e.only_read = true;
     e.expr();
-    e.skip();
-    if (!e.err && *e.p) e.fail("Unexpected text at the end");
+    e.finish();
     return e.errmsg;
 }
 
@@ -1623,7 +1663,7 @@ void parse_hit(const std::string &s, BpMeta &m)
     bool number = end != s.c_str() + i;
     while (*end == ' ' || *end == '\t') end++;
     if (!number || *end)
-        m.hitWrong = "hit count \"" + s + "\" is not a number";
+        m.hitWrong = "hit count must be an integer, not '" + s + "'";
 }
 
 std::string condition_wrong(const BpMeta &m, const std::string &why)
@@ -2501,7 +2541,7 @@ extern "C" void dap_start(void)
             if (!rhs.ok)
                 return dap::Error(rhs.err);
             if (!rhs.addr_ok)
-                return dap::Error("Value not in memory");
+                return dap::Error(Eval::missing(rhs));
             int64_t val = load_scalar(rhs);
             dap::SetVariableResponse r;
             if (ref == 1) /* Registers */
@@ -2516,11 +2556,11 @@ extern "C" void dap_start(void)
                 else if (nm == "PC")
                 {
                     if (!dbg_is_stopped())
-                        return dap::Error("Program running");
+                        return dap::Error("the program is running");
                     bus_goto((uint16_t)val);
                     dbg_note_stop((uint16_t)val);
                 }
-                else return dap::Error("Unknown register '%s'", nm.c_str());
+                else return dap::Error("unknown register '%s'", nm.c_str());
                 char b[16];
                 snprintf(b, sizeof b, nm == "PC" ? "$%04X" : "$%02X", (unsigned)val);
                 r.value = b;
@@ -2537,9 +2577,9 @@ extern "C" void dap_start(void)
             else /* Locals (LOCALS_REF_BASE + frameId) / Globals (3) */
                 resolve_ident(req.name, fc, tgt);
             if (!tgt.ok || !tgt.lvalue)
-                return dap::Error(tgt.ok ? "not assignable" : tgt.err);
+                return dap::Error(tgt.ok ? "cannot assign to '" + req.name + "'" : tgt.err);
             if (!tgt.addr_ok)
-                return dap::Error("Value not in memory");
+                return dap::Error(Eval::missing(tgt));
             store_scalar(tgt, val);
             dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
             r.value = nv.value;
@@ -2555,14 +2595,14 @@ extern "C" void dap_start(void)
             FrameCtx fc = frame_ctx(req.frameId.value(0));
             EvalResult tgt = eval_expr_at(req.expression.c_str(), fc);
             if (!tgt.ok || !tgt.lvalue)
-                return dap::Error(tgt.ok ? "expression is not assignable" : tgt.err);
+                return dap::Error(tgt.ok ? "cannot assign to '" + req.expression + "'" : tgt.err);
             if (!tgt.addr_ok)
-                return dap::Error("Value not in memory");
+                return dap::Error(Eval::missing(tgt));
             EvalResult rhs = eval_expr_at(req.value.c_str(), fc);
             if (!rhs.ok)
                 return dap::Error(rhs.err);
             if (!rhs.addr_ok)
-                return dap::Error("Value not in memory");
+                return dap::Error(Eval::missing(rhs));
             store_scalar(tgt, load_scalar(rhs));
             dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
             dap::SetExpressionResponse r;

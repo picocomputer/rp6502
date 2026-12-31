@@ -112,6 +112,9 @@ struct expr
     int tok;
     const char *text;
     size_t len;
+    int before; /* the token before it, and its text */
+    const char *before_text;
+    size_t before_len;
     expr_form_t form;
     value_t value;
     bool too_big, is_float;

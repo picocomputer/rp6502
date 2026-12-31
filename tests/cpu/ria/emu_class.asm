@@ -2,7 +2,7 @@
 ; with EXIT_CODE. The tests are of the class Emu and of run_rom of rp6502.py.
 
 .include "test.inc"
-import os, sys
+import errno, os, sys
 from unittest import mock
 
 LINES, EXIT_CODE = 30, 3
@@ -43,7 +43,7 @@ def test_run_rom(rom):
     with mock.patch.object(sys, "argv", [*sys.argv, "--phi2", "8000"]):
         assert rp6502.run_rom(rom).code == EXIT_CODE
     error = error_of(lambda: rp6502.run_rom(rom, timeout=0))
-    assert str(error) == "the program did not exit in 0 seconds" and error.reason == "", error
+    assert str(error) == "the program timed out after 0 seconds" and error.reason == "", error
 
 def test_emu_answers(emu):
     """The answer is a Python value, and that of the last line."""
@@ -66,7 +66,7 @@ def test_emu_fails(emu):
         expect uint8(start) == 7
         expect 1
         """))
-    assert error.reason == "Expected uint8(start) == 7, got 162 == 7", error.reason
+    assert error.reason == "expected uint8(start) == 7, got 162 == 7", error.reason
     first, status, *last = str(error).split("\n")
     where, _, message = first.partition(": error: ")
     path, _, line = where.rpartition(":")
@@ -91,8 +91,8 @@ def test_emu_ends(rom):
 
 def test_emu_unset(rom):
     """No emulator, or one that is not there, is a ScriptError of one line."""
-    for path, want in ((None, "RP6502_EMU, the path of the emulator, is not set"),
-                       ("no/emu", "RP6502_EMU is no/emu: ")):
+    for path, want in ((None, "environment variable 'RP6502_EMU' is not set"),
+                       ("no/emu", f"{os.strerror(errno.ENOENT)}: 'no/emu'")):
         with mock.patch.dict(os.environ):
             del os.environ["RP6502_EMU"]
             if path:

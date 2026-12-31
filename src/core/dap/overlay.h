@@ -57,6 +57,7 @@ typedef struct
     int count;
     int16_t *of_section; /* the overlay of each section */
     bool *xram;          /* whether each section is in XRAM */
+    char **regions;      /* the region of each section, NULL for none */
     int nsections;
     overlays_seen_t *seen; /* NULL without overlays */
 } overlays_t;
@@ -68,6 +69,7 @@ void overlays_free(overlays_t *ov);
 int overlays_of_unit(const overlays_t *ov, uint32_t offset);
 int overlays_of_cie(const overlays_t *ov, uint32_t offset);
 int overlays_of_section(const overlays_t *ov, int section);
+const char *overlays_region_of_section(const overlays_t *ov, int section);
 
 /* Finds out what is loaded, from the memory as it is. */
 void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram);

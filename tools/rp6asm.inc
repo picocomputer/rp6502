@@ -141,7 +141,7 @@ def ria_is_zero(byte):              # a name defined further down is not known y
 .end
 
 .for value in values
-.assert not isinstance(value, int) or -$8000 <= value <= $FFFF, f"{value} does not fit in two bytes, which hold -32768 to 65535"
+.assert not isinstance(value, int) or -$8000 <= value <= $FFFF, f"word must be in range(-32768, 65536), not {value}"
 .end
 
 count = 3 + 2 * len(values)
@@ -239,7 +239,7 @@ def ria_int(size, signed):
         return ria_variable(variable, place)
 
     variable.size, variable.signed = size, signed
-    variable.title = f"{'an int' if signed else 'a uint'}{8 * size}"
+    variable.title = f"{'int' if signed else 'uint'}{8 * size}"
     return variable
 
 
@@ -254,7 +254,7 @@ def ria_fits(value, size, signed):
     return low <= value < low + (1 << 8 * size)
 
 
-RIA_ONLY_LAST = "{} can only be the last value of a call, where the ABI has a number"
+RIA_ONLY_LAST = "register '{}' is not the last argument"
 
 ; Makes the macro for an operation, from its ABI. The names are those of its
 ; values, each with its type, and of constants for them.
@@ -264,7 +264,7 @@ def ria_op(op, /, returns, pop=None, **names):
 
     def macro(*args: raw):
         if not all(isinstance(arg, raw) for arg in args):
-            error("this is a macro; write it without the parentheses, as an instruction")
+            error(f"macro '{macro.__name__}' is not callable")
             return
         if args and "strings" in params.values():
             ria_strings(args)
@@ -272,12 +272,13 @@ def ria_op(op, /, returns, pop=None, **names):
         left_out = [*params.values()][: len(params) - len(args)]    # on XSTACK already
         if len(args) > len(params) or any(p not in ("push", "strings", int64) for p in left_out):
             count = sum(p != "push" for p in params.values())
-            error(f"this takes {count} value{'s' * (count != 1)}, not {len(args)}")
+            error(f"{macro.__name__} takes {count} argument{'s' * (count != 1)} "
+                  f"but {len(args)} {'was' if len(args) == 1 else 'were'} given")
             return
         last = [*params.values()][-1] if args else None
         if args and args[-1].form in ("a", "ax") and last not in ("push", "string", int64):
             if last.size < len(args[-1].form):
-                error(f"this takes {last.title}, so write a and not ax")
+                error(f"expected '{last.title}', not register 'ax'")
             asm("sta RIA_A")                # first, because the other values need A
             if last.size == 2:
                 asm("stx RIA_X" if args[-1].form == "ax" else "stz RIA_X")
@@ -288,7 +289,7 @@ def ria_op(op, /, returns, pop=None, **names):
             if arg.form in ("a", "ax"):
                 error(RIA_ONLY_LAST.format(arg.form))
             elif param == "push":
-                error(f"xstack_push goes before this, for {name}; leave it out here")
+                error(f"argument '{name}' is taken from XSTACK")
             elif param == "string":
                 ria_string(arg)
             elif arg is args[-1] and param.size <= 4:
@@ -315,7 +316,8 @@ def ria_value(arg, param, short=False):
         value, size = arg.value, param.size
         if isinstance(value, int):      # the address of a label is not known yet
             if not ria_fits(value, size, param.signed):
-                error(f"{value} does not fit in {param.title}")
+                low = -(1 << 8 * size - 1) if param.signed else 0
+                error(f"{param.title} must be in range({low}, {low + (1 << 8 * size)}), not {value}")
             while short and size > 1 and ria_fits(value, size - 1, param.signed):
                 size -= 1
         return [("#", value >> 8 * i & 0xFF) for i in range(size)]
@@ -323,9 +325,9 @@ def ria_value(arg, param, short=False):
     var = arg.value if isinstance(arg.value, ria_variable) else param(arg.value)
     missing = param.size - var.type.size
     if missing < 0:
-        error(f"this takes {param.title}, not {var.type.title}")
+        error(f"expected '{param.title}', not '{var.type.title}'")
     if missing and var.type.signed and not short:
-        error("only the first value can be a shorter signed one")
+        error(f"expected '{param.title}', not '{var.type.title}'")
     if short:                           # one 0 keeps an unsigned value positive
         missing = 1 if missing and param.signed and not var.type.signed else 0
     return [("", var.place + i) for i in range(var.type.size)] + [("#", 0)] * missing
@@ -349,7 +351,7 @@ def ria_strings(args):
     for arg in args:
         strings += [arg] if arg.form else [raw("", text) for text in ria_flat([arg.value])]
     if len(strings) > 16:
-        error(f"a ROM takes a path and at most 15 arguments, not {len(strings) - 1}")
+        error(f"too many arguments for a ROM: {len(strings) - 1}, limit 15")
         return
     for arg in reversed(strings):
         ria_string(arg, "xstack_push_arg")
@@ -363,10 +365,10 @@ def ria_string(arg, routine="xstack_push_string"):
         error(RIA_ONLY_LAST.format(arg.form))
         return
     if ria_is_list(text):
-        error("this takes one string, not a list; + joins strings")
+        error(f"expected a string, not '{type(text).__name__}'")
         return
     if isinstance(text, (str, bytes)) and len(text) > 255:
-        error(f"this string has {len(text)} characters, and 255 is the most")
+        error(f"string is too long: {len(text)} characters, limit 255")
     if arg.form == "(":
         asm("""
             lda text
@@ -406,7 +408,7 @@ def xstack_push(source: raw, count: raw = None):
         constant: .byte data
         constant_end:
         .end
-            .assert size(constant, constant_end) <= 512, "XSTACK holds 512 bytes"
+            .assert size(constant, constant_end) <= 512, "too many bytes for XSTACK: limit 512"
             ldy #<constant
             sty xstack_from
             ldy #>constant
@@ -440,7 +442,7 @@ def xstack_drop():
 ; Y does it, because the count can be in A and X.
 def xstack_place(arg, to):
     if arg.form in ("a", "ax"):
-        error(f"{arg.form} can be the number of bytes, and not the place")
+        error(f"expected an address, not register '{arg.form}'")
         return
     place, low, high = arg.value, "#<place", "#>place"
     if arg.form == "(":

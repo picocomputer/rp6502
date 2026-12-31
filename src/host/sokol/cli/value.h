@@ -93,13 +93,17 @@ value_t value_hash(const char *name, const value_entry_t *entries, size_t count,
 /* The number of size bytes whose low byte is at data. */
 value_t value_from_memory(const uint8_t *data, int size, bool is_signed);
 
+/* Its type by the name that Python has for it. */
+const char *value_type(const value_t *v);
+
 bool value_true(const value_t *v);
 bool value_equal(const value_t *a, const value_t *b);
 
 /* The value as a C number. The first fails for anything else, and the second for
  * a number outside low to high too. */
-value_status_t value_as_number(value_pool_t *pool, const value_t *v, int64_t *out);
-value_status_t value_in_range(value_pool_t *pool, const value_t *v, int64_t low, int64_t high, int64_t *out);
+value_status_t value_as_number(value_pool_t *pool, const char *what, const value_t *v, int64_t *out);
+value_status_t value_in_range(value_pool_t *pool, const char *what, const value_t *v, int64_t low, int64_t high,
+                              int64_t *out);
 
 typedef enum
 {
