@@ -1270,9 +1270,11 @@ class Elf:
          0  what it is: 0 an overlay, 1 a region
          1  its name with those of the overlays around it, as dialect5.sound.
             The rows of .rp6.memory that name it have the same number here.
-         2  the record of the overlay that it is in, 0xFFFFFFFF without
-         3  of an overlay, the record of the region that it is in, 0xFFFFFFFF
-            without
+         2  the record of the overlay that it is in, the innermost one,
+            0xFFFFFFFF without
+         3  the record of the region that it is in: of an overlay, the one
+            that it takes its turn in, and of a region, the one around it;
+            0xFFFFFFFF without
          4  its first address
          5  the address after its last
          6  bits: 1 its addresses are in XRAM; 2 the ROM loads it with the

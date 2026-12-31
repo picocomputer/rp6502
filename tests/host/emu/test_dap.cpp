@@ -17,6 +17,7 @@ extern "C"
 {
 #include "core/dap/dap.h"
 #include "core/dap/dbg.h"
+#include "core/dap/overlay.h"
 #include "core/sys/sys.h"
 #include "core/vga/vga_emu.h"
 #include "host/sokol/cli/script.h"
@@ -64,7 +65,9 @@ struct Click
 {
     char what; /* c: a click on the mark of the instruction at addr, o: the switch
                 * of the overlay's breakpoint there, to off, b: a new one for the
-                * byte at addr coming to be val */
+                * byte at addr coming to be val, w: one for a write of it, x: Remove
+                * of the breakpoint with the id val, r: a breakpoint at addr that
+                * a script makes, which is not offered to the editor */
     uint16_t addr;
     int val;
 };
@@ -74,7 +77,13 @@ void clicked(const Click &click)
     if (click.what == 'c')
         dbg_bp_click(click.addr);
     else if (click.what == 'b')
-        dbg_bp_window_add(DBG_BP_BYTE, click.addr, DBG_BP_EQ, click.val);
+        dbg_bp_window_add(DBG_BP_BYTE, click.addr, DBG_BP_EQ, click.val, NULL);
+    else if (click.what == 'w')
+        dbg_bp_window_access(click.addr, OVERLAY_NONE, 1, false, true, NULL);
+    else if (click.what == 'x')
+        dbg_bp_window_remove(click.val);
+    else if (click.what == 'r')
+        dbg_add_breakpoint(click.addr);
     else
         for (int i = 0; i < dbg_bp_count(); i++)
             if (dbg_bp_at(i)->addr == click.addr)
@@ -155,6 +164,7 @@ struct Client
     std::string console, output;
     std::string events; /* the reason of each stop, > where the program goes on */
     std::string changes; /* what the adapter said became of each breakpoint */
+    std::string new_path; /* the file of the last one that it said was new */
     int clicks;
 
     explicit Client(const std::string &rom = TEST_FIXTURE)
@@ -191,8 +201,16 @@ struct Client
         session->registerHandler([](const dap::ExitedEvent &) {});
         session->registerHandler([this](const dap::BreakpointEvent &ev) {
             std::lock_guard<std::mutex> lk(mutex);
-            changes += ev.reason + " " + std::to_string(ev.breakpoint.id.value(0)) +
-                       (ev.breakpoint.verified ? "" : " unverified: " + ev.breakpoint.message.value("")) + "|";
+            changes += ev.reason + " " + std::to_string(ev.breakpoint.id.value(0));
+            if (ev.reason == "new")
+            {
+                new_path = ev.breakpoint.source.value(dap::Source()).path.value("");
+                changes += " line " + std::to_string(ev.breakpoint.line.value(0));
+            }
+            else if (ev.reason != "removed" && !ev.breakpoint.verified)
+                changes += " unverified: " + ev.breakpoint.message.value("");
+            changes += "|";
+            came.notify_all();
         });
         session->registerHandler([this](const dap::OutputEvent &ev) {
             std::lock_guard<std::mutex> lk(mutex);
@@ -311,6 +329,14 @@ struct Client
         const Click click = {what, addr, val};
         if (write(clicks, &click, sizeof click) != sizeof click)
             abort();
+    }
+    /* What the adapter said became of the breakpoints since the last call, once
+     * it has said something. */
+    std::string told()
+    {
+        std::unique_lock<std::mutex> lk(mutex);
+        came.wait_for(lk, std::chrono::seconds(5), [this]() { return !changes.empty(); });
+        return std::exchange(changes, "");
     }
     /* The ids of the breakpoints that a stop names. */
     static std::string ids(const dap::StoppedEvent &ev)
@@ -515,29 +541,102 @@ UTEST(dap, a_function_breakpoint_has_a_condition)
     ASSERT_TEXT(std::to_string(there.id.value(0)) + " ", Client::ids(ev));
 }
 
-/* catches: a click in the overlay that takes away a breakpoint which the editor
- * goes on showing. */
-UTEST(dap, the_window_leaves_the_breakpoints_of_the_editor)
+/* catches: a breakpoint that the overlay makes on a line of the source and that
+ * the editor never shows, or shows without the file, the line or the id that a
+ * stop there names; and word to the editor of one where no line is. */
+UTEST(dap, the_editor_is_told_of_a_breakpoint_of_the_overlay)
 {
     Client c;
     c.at_main();
-    const dap::Breakpoint bp = c.at("second:", "turns > 0");
+    c.window('c', 0x7000); /* no code of the program is there */
     c.window('c', c.address("second"));
-    c.happened();
+    const std::string told = c.told();
+    ASSERT_TEXT("new ", told.substr(0, 4));
+    const int id = std::stoi(told.substr(4));
+    ASSERT_TEXT("new " + std::to_string(id) + " line " + std::to_string(line_of("second:")) + "|", told);
+    ASSERT_TEXT(TEST_ASM, c.new_path);
     dap::StoppedEvent ev = c.next();
     ASSERT_TEXT("breakpoint", ev.reason);
-    ASSERT_TEXT(std::to_string(bp.id.value(0)) + " ", Client::ids(ev));
+    ASSERT_TEXT(std::to_string(id) + " ", Client::ids(ev));
     ASSERT_TEXT("true", c.line("status.pc == second"));
 }
 
-/* catches: a breakpoint of the overlay that the editor's at the same place hides
- * or takes with it, and a stop at one that the editor cannot tell from its own. */
-UTEST(dap, the_editor_leaves_the_breakpoints_of_the_window)
+/* catches: a breakpoint of the overlay that is there twice, or under another
+ * id, once the editor sends its list of the file, and one that stays when that
+ * list no longer has it. */
+UTEST(dap, the_list_of_the_editor_has_the_breakpoint_of_the_overlay)
+{
+    Client c;
+    c.at_main();
+    c.window('c', c.address("second"));
+    const int id = std::stoi(c.told().substr(4));
+    const dap::Breakpoint bp = c.at("second:", "turns > 0");
+    ASSERT_EQ(id, (int)bp.id.value(0));
+    ASSERT_TRUE(bp.verified);
+    dap::StoppedEvent ev = c.next();
+    ASSERT_TEXT(std::to_string(id) + " ", Client::ids(ev));
+    ASSERT_TEXT("true", c.line("status.pc == second"));
+    /* The condition that the editor gave it since is asked. */
+    c.at("second:", "goes == 9"); /* which is not so */
+    ASSERT_TEXT("ok", c.line("run 3"));
+    c.at("second:");
+    c.happened();
+    ASSERT_TEXT(std::to_string(id) + " ", Client::ids(c.next()));
+    c.at("reset:");
+    ASSERT_TEXT("ok", c.line("run 3"));
+    ASSERT_TEXT("", c.changes);
+}
+
+/* catches: a click or a Remove in the overlay that leaves the editor showing a
+ * breakpoint which is gone, and one that takes an instruction breakpoint away,
+ * of which the editor cannot be told. */
+UTEST(dap, the_editor_is_told_of_a_breakpoint_that_the_overlay_removes)
 {
     Client c;
     c.at_main();
     const uint16_t second = c.address("second");
+    const dap::Breakpoint on_line = c.at("second:", "turns > 0");
     c.window('c', second);
+    ASSERT_TEXT("removed " + std::to_string(on_line.id.value(0)) + "|", c.told());
+    dap::SetFunctionBreakpointsRequest functions;
+    dap::FunctionBreakpoint both;
+    both.name = "both";
+    functions.breakpoints.push_back(both);
+    const dap::Breakpoint on_function = c.send(functions).breakpoints.at(0);
+    c.window('x', 0, (int)on_function.id.value(0));
+    ASSERT_TEXT("removed " + std::to_string(on_function.id.value(0)) + "|", c.told());
+    const dap::Breakpoint on_data = c.on_write("turns", "");
+    c.window('x', 0, (int)on_data.id.value(0));
+    ASSERT_TEXT("removed " + std::to_string(on_data.id.value(0)) + "|", c.told());
+    /* None of the three stops the program now. */
+    dap::SetExpressionRequest goes;
+    goes.expression = "goes";
+    goes.value = "1";
+    c.send(goes);
+    ASSERT_TEXT("ok", c.line("run 3"));
+    /* An instruction breakpoint stays, and stops. */
+    dap::SetInstructionBreakpointsRequest at;
+    dap::InstructionBreakpoint there;
+    there.instructionReference = std::to_string(second);
+    at.breakpoints.push_back(there);
+    const dap::Breakpoint on_instruction = c.send(at).breakpoints.at(0);
+    c.window('c', second);
+    c.happened();
+    dap::StoppedEvent ev = c.next();
+    ASSERT_TEXT("instruction breakpoint", ev.reason);
+    ASSERT_TEXT(std::to_string(on_instruction.id.value(0)) + " ", Client::ids(ev));
+    ASSERT_TEXT("", c.changes);
+}
+
+/* catches: a breakpoint of the emulator alone that the editor's at the same
+ * place hides or takes with it, and a stop at one, or at a write that the
+ * emulator watches, that the editor cannot tell from its own. */
+UTEST(dap, the_editor_leaves_the_breakpoints_of_the_emulator)
+{
+    Client c;
+    c.at_main();
+    const uint16_t second = c.address("second");
+    c.window('r', second);
     c.at("second:", "turns == 200"); /* which is not so */
     for (int editors = 1; editors >= 0; editors--)
     {
@@ -552,7 +651,7 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_window)
     c.window('o', second);
     ASSERT_TEXT("ok", c.line("run 3"));
     c.window('c', second);
-    c.window('c', second);
+    c.window('r', second);
     c.happened();
     ASSERT_TEXT("breakpoint of the emulator", c.next().description.value(""));
     /* One on a value says what it is. */
@@ -564,6 +663,14 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_window)
     c.happened();
     ASSERT_TEXT(text, c.next().description.value(""));
     ASSERT_EQ(comes, std::stoi(c.line("uint8(turns)")));
+    /* And one on a write. */
+    c.window('w', c.address("turns"));
+    c.happened();
+    dap::StoppedEvent ev = c.next();
+    ASSERT_TEXT("data breakpoint", ev.reason);
+    ASSERT_TEXT("breakpoint of the emulator: turns is written", ev.description.value(""));
+    ASSERT_TEXT("", Client::ids(ev));
+    ASSERT_TEXT("", c.changes);
 }
 
 UTEST(dap, a_pause_of_a_stopped_program_is_dropped)

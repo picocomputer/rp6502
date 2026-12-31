@@ -439,7 +439,10 @@ static void seg_tree_make(const overlays_t *ov)
     for (int i = 0; i < ov->count; i++)
     {
         const overlay_t &o = ov->at[i];
-        seg_node n = {SEG_OVERLAY, i, o.xram, o.start, o.end, o.last, "", seg_waits(ov, o.parent, o.waits), {}};
+        /* Under a region it has the name that the region is seen from: the
+         * tables of each dialect in one region of XRAM are dialect5.tables. */
+        const char *name = o.region >= 0 ? seg_name_in(ov, ov->regions[o.region].overlay, o.name) : o.last;
+        seg_node n = {SEG_OVERLAY, i, o.xram, o.start, o.end, name, "", seg_waits(ov, o.parent, o.waits), {}};
         char text[160];
         if (o.tested)
         {
@@ -449,6 +452,8 @@ static void seg_tree_make(const overlays_t *ov)
             if (o.equals)
                 std::snprintf(text + at, sizeof text - (size_t)at, " = %u", o.test_value);
             n.how = text;
+            if (o.with)
+                n.how += std::string(", came with ") + seg_name_in(ov, o.parent, o.with);
         }
         else if (o.with)
             n.how = std::string("came with ") + seg_name_in(ov, o.parent, o.with);
@@ -461,7 +466,8 @@ static void seg_tree_make(const overlays_t *ov)
     {
         const overlay_region_t &r = ov->regions[i];
         g_nodes.push_back({SEG_REGION, i, r.xram, r.start, r.end, r.last, "", seg_waits(ov, r.overlay, r.waits), {}});
-        parent.push_back(r.overlay);
+        /* A region in a region is under it. */
+        parent.push_back(r.region >= 0 ? regions + r.region : r.overlay);
     }
     for (size_t i = 0; i < g_sections.size(); i++)
     {
@@ -511,12 +517,14 @@ static void seg_bar(const overlays_t *ov, int at, ImVec2 p, float w, float h, bo
                           there ? "" : "  (not loaded)");
 }
 
-/* Whether an overlay of a region, or of what is in it, is there. */
+/* Whether an overlay of a region, or of a region in it, is there. */
 static bool seg_any_loaded(const overlays_t *ov, const seg_node &n, bool *has)
 {
     for (int in : n.in)
     {
         const seg_node &k = g_nodes[(size_t)in];
+        if (k.kind == SEG_REGION && seg_any_loaded(ov, k, has))
+            return true;
         if (k.kind != SEG_OVERLAY)
             continue;
         *has = true;
@@ -605,7 +613,9 @@ static void seg_row(const overlays_t *ov, int at, bool above)
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(n.waits.c_str());
     ImGui::TableNextColumn();
-    if (!n.xram)
+    if (n.xram)
+        ImGui::TextUnformatted("in XRAM");
+    else
     {
         const ImVec2 bar = ImGui::GetCursorScreenPos();
         const float w = ImGui::GetContentRegionAvail().x;

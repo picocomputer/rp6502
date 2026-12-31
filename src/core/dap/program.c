@@ -5,6 +5,7 @@
  */
 
 #include "core/dap/program.h"
+#include "core/dap/dbg.h"
 #include "core/dap/prof.h"
 #include "core/sys/sst.h"
 #include "core/sys/xram.h"
@@ -89,6 +90,7 @@ bool program_open(const char *elf_path)
     elf_close(&im);
     program.path = strdup(elf_path);
     prof_program();
+    dbg_program_opened();
     return true;
 }
 

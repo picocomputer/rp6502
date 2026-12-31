@@ -96,8 +96,9 @@ static unsigned g_history_at; /* how many there were in all; the newest is at th
 
 /* The kinds of breakpoint that the Breakpoints window makes, and how the
  * table of dbg.c, which has them all, calls each. */
-static const char *const bp_kinds[] = {"Run at", "Byte at", "Word at", "IRQ", "NMI"};
-static const int bp_kind_is[] = {DBG_BP_RUN, DBG_BP_BYTE, DBG_BP_WORD, DBG_BP_IRQ, DBG_BP_NMI};
+static const char *const bp_kinds[] = {"Run at", "Byte at", "Word at", "Written at", "Read at", "IRQ", "NMI"};
+static const int bp_kind_is[] = {DBG_BP_RUN, DBG_BP_BYTE, DBG_BP_WORD, DBG_BP_ACCESS, DBG_BP_ACCESS, DBG_BP_IRQ, DBG_BP_NMI};
+enum { BP_KIND_READ = 4 };
 static const char *const bp_conds[] = {"==", "!=", ">", "<", ">=", "<="};
 
 void code_tick(uint64_t pins)
@@ -603,18 +604,21 @@ void code_source_text(uint16_t addr, char *out, size_t size)
 }
 
 /* A symbol or a hex address that was typed, as an address, and the overlay
- * that a symbol is in. On a failure why says why. */
-static bool typed_address(const char *text, uint16_t *addr, int *overlay, char *why, size_t why_size)
+ * that a symbol is in and its size, 0 for an address. On a failure why says
+ * why. */
+static bool typed_address(const char *text, uint16_t *addr, int *overlay, uint32_t *size, char *why, size_t why_size)
 {
     program_value_t value;
     char *end;
     unsigned long hex = std::strtoul(text[0] == '$' ? text + 1 : text, &end, 16);
     why[0] = 0;
     *overlay = OVERLAY_NONE;
+    *size = 0;
     if (program_look_up(PROGRAM_ADDRESS, text, std::strlen(text), &value, why, why_size) && value.address && !value.xram)
     {
         *addr = (uint16_t)value.value;
         *overlay = value.overlay;
+        *size = value.size ? value.size : 1;
     }
     else if (text[0] && !*end && hex <= 0xFFFF)
         *addr = (uint16_t)hex;
@@ -701,7 +705,7 @@ static void draw_mark(ImDrawList *dl, ImVec2 p, float h, int mark)
     else if (mark == DBG_MARK_EDITOR)
     {
         dl->AddCircleFilled(at, h * 0.36f, ImGui::GetColorU32(ImVec4(0.3f, 0.6f, 1.0f, 1.0f)));
-        ImGui::SetItemTooltip("A breakpoint of the editor, which changes it");
+        ImGui::SetItemTooltip("An instruction breakpoint of the editor, which removes it");
     }
     else if (ImGui::IsItemHovered())
         dl->AddCircle(at, h * 0.36f, ImGui::GetColorU32(red));
@@ -798,7 +802,8 @@ void code_draw(const char *title, bool *open)
     {
         uint16_t addr;
         int unused;
-        if (typed_address(go, &addr, &unused, why, sizeof why))
+        uint32_t size;
+        if (typed_address(go, &addr, &unused, &size, why, sizeof why))
         {
             select_set(SELECT_ANY, false, addr, 1);
             go[0] = 0;
@@ -1038,9 +1043,10 @@ void code_breakpoints_draw(const char *title, bool *open)
     }
     static int kind, cond;
     static char at[64], val[16], why[128];
-    ImGui::SetNextItemWidth(em * 6);
+    ImGui::SetNextItemWidth(em * 7.5f);
     ImGui::Combo("##kind", &kind, bp_kinds, IM_ARRAYSIZE(bp_kinds));
-    const bool has_addr = kind <= 2, has_val = kind == 1 || kind == 2;
+    const int is = bp_kind_is[kind];
+    const bool has_addr = is != DBG_BP_IRQ && is != DBG_BP_NMI, has_val = is == DBG_BP_BYTE || is == DBG_BP_WORD;
     bool add = false;
     if (has_addr)
     {
@@ -1072,22 +1078,29 @@ void code_breakpoints_draw(const char *title, bool *open)
                 std::snprintf(why, sizeof why, "'%s' is no number", val);
         }
         int overlay = OVERLAY_NONE;
-        if (!why[0] && (!has_addr || typed_address(at, &addr, &overlay, why, sizeof why)))
+        uint32_t size = 0;
+        if (!why[0] && (!has_addr || typed_address(at, &addr, &overlay, &size, why, sizeof why)))
         {
+            /* One that was typed as a symbol goes with the symbol when the
+             * program is built again. */
+            const char *from = size ? at : nullptr;
             /* A symbol of an overlay means the code of that one, loaded or not. */
-            if (bp_kind_is[kind] == DBG_BP_RUN && overlay >= 0)
-                dbg_bp_window_run(addr, overlay);
+            if (is == DBG_BP_RUN && overlay >= 0)
+                dbg_bp_window_run(addr, overlay, from);
+            else if (is == DBG_BP_ACCESS)
+                dbg_bp_window_access(addr, overlay, (uint16_t)std::min<uint32_t>(size, 256), kind == BP_KIND_READ, kind != BP_KIND_READ, from);
             else
-                dbg_bp_window_add(bp_kind_is[kind], addr, cond, (int)v);
+                dbg_bp_window_add(is, addr, cond, (int)v, from);
             at[0] = val[0] = 0;
         }
     }
     if (why[0])
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
 
-    /* Every breakpoint there is: the table of dbg.c. Those of the editor are
-     * its own to change, so they have no switch and no button here. */
-    if (ImGui::BeginTable("##breakpoints", 5,
+    /* Every breakpoint there is: the table of dbg.c, and whose each is. One
+     * of the editor has no switch, which the editor could not show, and goes
+     * from the editor too when it is removed here. */
+    if (ImGui::BeginTable("##breakpoints", 6,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
     {
@@ -1096,6 +1109,7 @@ void code_breakpoints_draw(const char *title, bool *open)
         ImGui::TableSetupColumn("Stops when", 0, em * 22.0f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Hits", 0, em * 3.0f);
+        ImGui::TableSetupColumn("Whose", 0, em * 4.5f);
         ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_NoResize, em * 4.5f);
         ImGui::TableHeadersRow();
         char text[256];
@@ -1129,7 +1143,10 @@ void code_breakpoints_draw(const char *title, bool *open)
                 ImGui::TextDisabled("%s is not in this program", bp->name ? bp->name : "it");
             else if (has_addr)
             {
-                code_where(bp->addr, text, sizeof text);
+                if (bp->origin == DBG_BP_FUNCTION && bp->name)
+                    std::snprintf(text, sizeof text, "function %s", bp->name);
+                else
+                    code_where(bp->addr, text, sizeof text);
                 if (!dbg_bp_loaded(bp))
                 {
                     /* What is at the address now is not what it is for. */
@@ -1149,12 +1166,15 @@ void code_breakpoints_draw(const char *title, bool *open)
             if (bp->hits)
                 ImGui::Text("%lu", bp->hits);
             ImGui::TableNextColumn();
-            if (!ours)
-            {
-                ImGui::TextDisabled("editor");
-                ImGui::SetItemTooltip("A breakpoint of the editor, which changes it");
-            }
-            else if (ImGui::SmallButton("Remove"))
+            ImGui::TextUnformatted(ours ? "emulator" : "editor");
+            if (ours)
+                ImGui::SetItemTooltip("The editor does not show it");
+            else if (dbg_bp_removable(bp))
+                ImGui::SetItemTooltip("The editor shows it too, and changes it");
+            else
+                ImGui::SetItemTooltip("An instruction breakpoint of the editor, which removes it");
+            ImGui::TableNextColumn();
+            if (dbg_bp_removable(bp) && ImGui::SmallButton("Remove"))
                 remove = bp->id;
             ImGui::PopID();
         }
@@ -1271,7 +1291,7 @@ void code_source_draw(const char *title, bool *open)
             file = nullptr;
         if (!file || shown != file)
             continue;
-        const int mark = bp->origin != DBG_BP_WINDOW ? DBG_MARK_EDITOR : bp->enabled ? DBG_MARK_ON : DBG_MARK_OFF;
+        const int mark = !dbg_bp_removable(bp) ? DBG_MARK_EDITOR : bp->enabled ? DBG_MARK_ON : DBG_MARK_OFF;
         marks[line] = std::max(marks[line], mark);
         marked.emplace(line, bp->id);
     }
@@ -1322,13 +1342,7 @@ void code_source_draw(const char *title, bool *open)
                     if (ImGui::InvisibleButton("##bp", ImVec2(em * 1.6f, h)))
                     {
                         if (mark == marks.end())
-                        {
-                            /* One breakpoint, where the line is in each overlay. */
-                            const std::vector<Place> &places = code->second;
-                            const int id = dbg_bp_window_run(places[0].addr, places[0].overlay);
-                            for (size_t k = 1; k < places.size(); k++)
-                                dbg_bp_also(id, places[k].addr, places[k].overlay);
-                        }
+                            dbg_bp_window_line(shown.c_str(), line); /* one breakpoint, where the line is in each overlay */
                         else
                             for (auto at = marked.lower_bound({line, 0}); at != marked.end() && at->first == line; at++)
                                 dbg_bp_window_remove(at->second);

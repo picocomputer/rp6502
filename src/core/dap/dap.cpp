@@ -47,12 +47,14 @@ extern "C"
 #include <io.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -60,6 +62,7 @@ extern "C"
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #include <unistd.h>
@@ -162,6 +165,7 @@ struct Bp
     int id = 0;
     BpMeta meta;
     int line = 0;         /* of a source breakpoint, as it was asked for */
+    bool here = false;    /* the overlay made it, on an instruction of that line, where it stays */
     std::string function; /* of a function breakpoint */
     uint16_t addr = 0;    /* of an instruction breakpoint */
 };
@@ -260,6 +264,7 @@ std::string base_name(const std::string &p)
 }
 
 std::atomic<bool> g_configured{false};
+std::atomic<bool> g_client{false}; /* a client has said that it is there */
 std::atomic<bool> g_quit{false};
 bool g_reached_entry = false;
 bool g_launch_done = false;
@@ -372,6 +377,8 @@ std::string window_text(const dbg_bp_t *bp)
     dbg_bp_what(bp, what, sizeof what);
     program_where_t w;
     program_where(bp->addr, &w);
+    if (bp->kind == DBG_BP_ACCESS) /* "it is written" */
+        return text + ": " + (w.label ? w.label : hex16(bp->addr)) + (what + 2);
     const std::string kind(what, 4); /* byte or word */
     return text + ": " + kind + " at " + (w.label ? w.label : hex16(bp->addr)) + (what + 4);
 }
@@ -1884,7 +1891,10 @@ dap::Breakpoint bp_settle(Bp &bp, const std::string &path)
     if (placed && (bp.line || !bp.function.empty()))
         addr = dwarf_line_after_prologue(lines, addr, overlay);
     if (bp.id)
+    {
         dbg_bp_place(bp.id, placed, addr, overlay);
+        bp.here = false;
+    }
     else
     {
         const std::string name = bp.line ? base_name(path) + ":" + std::to_string(bp.line) : bp.function;
@@ -1938,6 +1948,84 @@ dap::Breakpoint watch_settle(Watch &w)
         shown.message = why;
     show_wrong(w.meta, shown);
     return shown;
+}
+
+/* Whether two paths are of one file. */
+bool same_file(const std::string &a, const std::string &b)
+{
+    std::error_code failed;
+    return a == b || std::filesystem::equivalent(a, b, failed);
+}
+
+/* The overlay made a breakpoint where an instruction runs (dbg_editor_t). On
+ * a line of the source, where the editor has none yet, it becomes a source
+ * breakpoint of the editor, which is told of it as a new one: a client adds
+ * that to its own, and has it in the next list that it sends of the file. */
+bool overlay_made(int id)
+{
+    const dbg_bp_t *bp = dbg_bp_find(id);
+    const dwarf_line_t *lines = program_lines();
+    const char *file = nullptr;
+    int line = 0;
+    if (!g_client.load() || g_quit.load() || !dwarf_line_src_in(lines, bp->addr, bp->overlay, &file, &line) || !line)
+        return false;
+    for (int i = 0; i < dbg_bp_count(); i++)
+    {
+        const dbg_bp_t *has = dbg_bp_at(i);
+        const char *its_file = nullptr;
+        int its_line = 0;
+        if (has->origin == DBG_BP_SOURCE && has->placed &&
+            dwarf_line_src_in(lines, has->addr, has->overlay, &its_file, &its_line) && its_line == line &&
+            !strcmp(its_file, file))
+            return false;
+    }
+    char path[1024];
+    program_source(file, path, sizeof path);
+    Bp made;
+    made.id = id;
+    made.line = line;
+    made.here = true;
+    g_src_bps[path].push_back(made);
+    dbg_bp_give(id, DBG_BP_SOURCE, (base_name(file) + ":" + std::to_string(line)).c_str());
+    dap::Source source;
+    source.path = path;
+    source.name = base_name(file);
+    dap::BreakpointEvent ev;
+    ev.reason = "new";
+    ev.breakpoint.id = id;
+    ev.breakpoint.verified = true;
+    ev.breakpoint.source = source;
+    ev.breakpoint.line = line;
+    ev.breakpoint.instructionReference = hex16(bp->addr);
+    outbox_send(ev);
+    return true;
+}
+
+/* The overlay takes a breakpoint of the editor away (dbg_editor_t): one on a
+ * line, a function or data, which a client removes from its own when it is
+ * told so by the id. An instruction breakpoint is not removed that way. */
+bool overlay_removed(int id)
+{
+    const auto gone = [id](auto &bps) {
+        for (auto bp = bps.begin(); bp != bps.end(); bp++)
+            if (bp->id == id)
+            {
+                bps.erase(bp);
+                return true;
+            }
+        return false;
+    };
+    bool found = gone(g_func_bps) || gone(g_watches);
+    for (auto &kv : g_src_bps)
+        found = found || gone(kv.second);
+    if (!found)
+        return false;
+    dap::BreakpointEvent ev;
+    ev.reason = "removed";
+    ev.breakpoint.id = id;
+    ev.breakpoint.verified = false;
+    outbox_send(ev);
+    return true;
 }
 
 /* Another program was opened: each breakpoint of the editor is where that has
@@ -2250,6 +2338,8 @@ extern "C" void dap_start(void)
     dbg_set_stopped_cb(on_stopped);
     dbg_set_line_lookup(line_lookup);
     dbg_set_break_filter(bp_filter);
+    static const dbg_editor_t editor = {overlay_made, overlay_removed};
+    dbg_set_editor(&editor);
     manifold_set_std_tap(std_tap);
     script_open();
 
@@ -2257,6 +2347,7 @@ extern "C" void dap_start(void)
     g_session->onError([](const char *msg) { RP6502_LOG(dap, ERROR, "%s", msg); });
 
     g_session->registerHandler([](const dap::InitializeRequest &req) {
+        g_client.store(true);
         g_invalidates = req.supportsInvalidatedEvent.value(false);
         dap::InitializeResponse r;
         r.supportsConfigurationDoneRequest = true;
@@ -2362,8 +2453,17 @@ extern "C" void dap_start(void)
          * respond() is thread-safe and may fire after we return. */
         post([path, sbs, respond]() {
             dap::SetBreakpointsResponse r;
+            /* This request has all of the file, and so the breakpoints that the
+             * overlay made in it, which are under the path that the client was
+             * told. */
+            std::vector<Bp> was;
+            for (auto &kv : g_src_bps)
+                if (same_file(kv.first, path))
+                {
+                    was.insert(was.end(), kv.second.begin(), kv.second.end());
+                    kv.second.clear();
+                }
             std::vector<Bp> &bps = g_src_bps[path];
-            drop(bps); /* this request has all of the file */
             for (auto &sb : sbs)
             {
                 dap::Breakpoint unused;
@@ -2371,9 +2471,29 @@ extern "C" void dap_start(void)
                 bp.line = (int)sb.line;
                 set_meta(sb, bp.meta, unused);
                 bp.meta.logMessage = sb.logMessage.value("");
-                r.breakpoints.push_back(bp_settle(bp, path));
+                /* One that the overlay made on the line is that one still, with
+                 * its id, and stays on its instruction. */
+                const auto made = std::find_if(was.begin(), was.end(),
+                                               [&](const Bp &b) { return b.here && b.line == bp.line; });
+                if (made == was.end())
+                    r.breakpoints.push_back(bp_settle(bp, path));
+                else
+                {
+                    bp.id = made->id;
+                    bp.here = true;
+                    was.erase(made);
+                    dbg_bp_texts(bp.id, bp.meta.condition.c_str(), bp.meta.hit.c_str(), bp.meta.logMessage.c_str());
+                    dap::Breakpoint shown;
+                    shown.id = bp.id;
+                    shown.verified = true;
+                    shown.line = bp.line;
+                    shown.instructionReference = hex16(dbg_bp_find(bp.id)->addr);
+                    show_wrong(bp.meta, shown);
+                    r.breakpoints.push_back(shown);
+                }
                 bps.push_back(bp);
             }
+            drop(was);
             outbox([respond, r]() { respond(r); });
         });
     });

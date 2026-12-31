@@ -21,8 +21,8 @@
  *                A segment that several overlays share has the overlay around
  *                them here
  *   12  region   the name of the region that it is in, or that its overlay is
- *                in. 0: in none. For an overlay in XRAM, the label whose .bss
- *                it is loaded into
+ *                in, the innermost one. 0: in none. For an overlay in XRAM,
+ *                the region of XRAM
  *   16  unit     the offset in .debug_info of the unit that is about this
  *                overlay alone. 0xFFFFFFFF without an overlay
  *   20  cie      the offset in .debug_frame of the CIE that is about this
@@ -37,10 +37,12 @@
  *    4  name     its path. Word 8 of a row of .rp6.memory that is in it is
  *                the same number
  *    8  overlay  the index of the record of the overlay that it is in.
- *                0xFFFFFFFF: in none
- *   12  region   of an overlay, the index of the record of the region that it
- *                is in. 0xFFFFFFFF: in none, an overlay of the machine or of
- *                a block
+ *                0xFFFFFFFF: in none. A region in a region has the overlay
+ *                of that one
+ *   12  region   the index of the record of the region that it is in: of an
+ *                overlay, the one where it takes its turn, and of a region,
+ *                the one around it. 0xFFFFFFFF: in none, an overlay of the
+ *                machine or of a block, a region that is in no region
  *   16  start    its first address. An overlay with no region reaches from
  *                its lowest part to its highest
  *   20  end      the address after its last
@@ -57,7 +59,8 @@
  *
  * The bits of word 24:
  *
- *   bit 0    1   words 16 and 20 are addresses in XRAM
+ *   bit 0    1   words 16 and 20 are addresses in XRAM: a region of XRAM, a
+ *                region in it, and an overlay in either
  *   bit 1    2   of an overlay: the ROM loads it with the program. It and
  *                every overlay around it came with something
  *   bit 2    4   it has a loaded=: it is there while the byte at word 28 is
@@ -84,7 +87,11 @@
  *     modifies itself changes few bytes, and another overlay is different
  *     in most.
  *   - Two that are in the same overlay, or in none, cannot both be there if
- *     their addresses meet, and those of the whole machine never can. The
+ *     their addresses meet, and those of the whole machine never can. So one
+ *     in a region inside a region takes turns with the others of the inner
+ *     region, and is there together with one elsewhere in the outer region.
+ *     Two in one region are the same, whichever overlays they are of: a
+ *     region of XRAM has the tables of each dialect. The
  *     one that stays has a byte that says so; of two alike, the one more
  *     like memory. So one that came with a place is not there while the
  *     byte of another says that this one has its place.
@@ -181,6 +188,7 @@ typedef struct
     char *name;       /* its path: dialect5.frames */
     const char *last; /* frames */
     int overlay;      /* the overlay that it is in, or OVERLAY_NONE */
+    int region;       /* the region that it is in, or -1 */
     bool xram;
     uint32_t start, end;
     overlay_waits_t waits;

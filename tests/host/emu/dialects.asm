@@ -3,6 +3,7 @@
 ; in all the memory below, each with a cache where overlays come and go.
 .segment LOADER, end=$FF00                      ; always there
 dialect: .byte 0                                ; which dialect is in
+greets: .byte 0                                 ; 1 while the greeting shows
 reset:  jmp boot.boot_run
 
 .overlay boot, with=LOADER                      ; comes with the loader; just under it
@@ -12,8 +13,17 @@ boot_run: lda #5
         rts
 .end
 
+.xram
+.region xr_tab, at=$C400, max=$DB00             ; the tables of the dialect that is in
+.end
+
+.overlay hello, with=LOADER, loaded=greets, is=1 ; comes with the loader too, under the boot code
+.segment HELLO, end=boot.start
+greeting: .byte "TWO DIALECTS", 0
+.end
+
 .for D in (5, 4)
-.overlay dialect{D}, loaded=(dialect, D)
+.overlay dialect{D}, loaded=dialect, is=D
 DIALECT = D
 .segment ZEROPAGE, at=$0000, max=$E7, bss
 .region  zpcode, at=$E7, max=$0100
@@ -39,8 +49,9 @@ DIALECT = D
 .end
 
 ; under the sound: a group at a time
+.region  groups, in=frames, end=sound.start, align=256
 .for n, g in enumerate("AB", 1)
-.overlay group{g}, in=frames, end=sound.start, align=256, public=(), loaded=(ov_on, n)
+.overlay group{g}, in=groups, public=(), loaded=ov_on, is=n
 .segment OV
 .end
 .end
@@ -48,9 +59,14 @@ DIALECT = D
 ; at the bottom of the cache: a mode at a time, after the variables of any mode
 .segment GVARS, in=frames, bss
 .for n, m in enumerate("ABC", 1)
-.overlay mode{m}, in=frames, after=GVARS, loaded=(g_mode, n)
+.overlay mode{m}, in=frames, after=GVARS, loaded=g_mode, is=n
 .segment DRAW
 .end
+.end
+
+; in XRAM: the tables of the dialect
+.overlay tables, in=xr_tab
+.segment TABLE
 .end
 
 .include "dialects_basic.asm"                   ; the sources and the .asset lines

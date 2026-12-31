@@ -46,6 +46,9 @@ voices: .bss 40
 .in music.MSZ
 tune:   .res 600, $60 + DIALECT
 .end
+.in tables.TABLE
+words:  .res 200, $40 + DIALECT
+.end
 .overlay groupA
 .segment OV
 ov_own:                         ; a name that only the group has
@@ -62,3 +65,4 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
 .asset f"sound-{DIALECT}", sound
 .asset f"music-{DIALECT}", music
 .asset f"groups-{DIALECT}", groupA, groupB
+.asset f"tables-{DIALECT}", tables

@@ -91,15 +91,15 @@ static bool load_records(overlays_t *ov, const elf_image *im)
     if (!table(im, ".rp6.overlays", &t))
         return true;
     const uint32_t count = t.size / 52;
-    /* A record is in one that comes before it, an overlay, and an overlay is
-     * in a region that does. A file where that is not so has none. */
+    /* A record is in one that comes before it, an overlay, and an overlay or
+     * a region is in a region that does. A file where that is not so has none. */
     for (uint32_t i = 0; i < count; i++)
     {
         const uint8_t *r = t.at + i * 52;
         const uint32_t outer = u32(r + 8), region = u32(r + 12);
         if (outer != NONE && (outer >= i || u32(t.at + outer * 52)))
             return true;
-        if (!u32(r) && region != NONE && (region >= i || !u32(t.at + region * 52)))
+        if (region != NONE && (region >= i || !u32(t.at + region * 52)))
             return true;
     }
     int *index = malloc(count * sizeof *index); /* of each record among the overlays, or the regions */
@@ -116,19 +116,19 @@ static bool load_records(overlays_t *ov, const elf_image *im)
         const uint32_t bits = u32(r + 24);
         char *name = strdup(name_at(&t, u32(r + 4)));
         const int outer = u32(r + 8) == NONE ? OVERLAY_NONE : index[u32(r + 8)];
+        const int region = u32(r + 12) == NONE ? -1 : index[u32(r + 12)];
         if (u32(r))
         {
             index[i] = ov->nregions;
             ov->regions[ov->nregions++] = (overlay_region_t){
-                .name = name, .last = last_of(name), .overlay = outer, .xram = bits & 1,
+                .name = name, .last = last_of(name), .overlay = outer, .region = region, .xram = bits & 1,
                 .start = u32(r + 16), .end = u32(r + 20), .waits = waits(im, &t, r)};
             continue;
         }
         index[i] = ov->count;
         overlay_t *o = &ov->at[ov->count++];
         *o = (overlay_t){
-            .name = name, .last = last_of(name), .parent = outer,
-            .region = u32(r + 12) == NONE ? -1 : index[u32(r + 12)],
+            .name = name, .last = last_of(name), .parent = outer, .region = region,
             .depth = outer < 0 ? 0 : ov->at[outer].depth + 1,
             .xram = bits & 1, .start = u32(r + 16), .end = u32(r + 20),
             .tested = bits & 4, .equals = bits & 8,
@@ -358,11 +358,13 @@ static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_
     return is;
 }
 
-/* Whether two overlays cannot both be there: they are in the same overlay and
- * their addresses meet. Those of the whole machine take turns. */
+/* Whether two overlays cannot both be there: they are in the same overlay, or
+ * in one region, and their addresses meet. Those of the whole machine take
+ * turns. */
 static bool meets(const overlay_t *a, const overlay_t *b)
 {
-    if (a->parent != b->parent || a->xram != b->xram)
+    const bool one_region = a->region >= 0 && a->region == b->region;
+    if ((a->parent != b->parent && !one_region) || a->xram != b->xram)
         return false;
     if (a->parent < 0 && a->region < 0 && b->region < 0)
         return true;
