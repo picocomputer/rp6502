@@ -54,7 +54,7 @@ def test_answers():
         ("expect 1 == 2 or 1 < 1 and 1 // 0", "expected 1 == 2 or 1 < 1 and 1 // 0, got 1 < 1"),
         ("\"a\0\rb\"", "a\0\rb"), ("1\r", 1), ("crc(screenshot) == crc(screenshot)", True),
         ("stop", None), ("status.running", False), ("status.exit", None), ("status.a = 5", "the program is not running"),
-        ("call 5", "the program is not running"), ("load \"nope\"", "?No file"), ("start", None), ("status.running", True),
+        ("call 5", "the program is not running"), ("load \"nope\"", "cannot load 'nope': no file"), ("start", None), ("status.running", True),
     ]
     ran = script("-", "\n# nothing\n\n".join(line for line, _ in cases) + "\n")
     assert ran.returncode == 0 and not [e for e in ran.stderr.splitlines() if "PNG" not in e], ran.stderr

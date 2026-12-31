@@ -633,8 +633,12 @@ static value_status_t script_load_rom(void)
     hold_put_back();
     if (!proc_boot(oem, 0, NULL, 0))
     {
+        /* In the monitor's voice, as ?No file. A word such as ROM stays in capitals. */
         const char *why = proc_boot_error();
-        return value_fail(&script.pool, VALUE_REFUSED, "%.*s", (int)strcspn(why, "\n"), why);
+        why += *why == '?';
+        const int first = islower((unsigned char)why[1]) ? tolower((unsigned char)why[0]) : why[0];
+        return value_fail(&script.pool, VALUE_REFUSED, "cannot load '%s': %c%.*s", path, first,
+                          (int)strcspn(why, "\n") - 1, why + 1);
     }
     status_halted(false);
     hold_go();

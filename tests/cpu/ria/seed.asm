@@ -193,7 +193,8 @@ def test_load_errors(rom):
     assert (ran.code, ran.stderr) == (1, b"rp6502-emu: ?ROM has no reset vector\n")
     with rp6502.Emu(rom) as emu:
         emu("wait not status.running")
-        for name, want in (("novec.rp6502", "?ROM has no reset vector"),
-                           ("assets.rp6502", "?ROM data invalid"),
-                           ("missing.rp6502", "?No file")):
-            assert reason(emu, f"load {quoted(os.path.abspath(name))}") == want
+        for name, want in (("novec.rp6502", "ROM has no reset vector"),
+                           ("assets.rp6502", "ROM data invalid"),
+                           ("missing.rp6502", "no file")):
+            path = os.path.abspath(name)
+            assert reason(emu, f"load {quoted(path)}") == f"cannot load '{path}': {want}"
