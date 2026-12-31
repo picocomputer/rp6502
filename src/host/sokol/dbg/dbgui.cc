@@ -40,6 +40,7 @@ extern "C"
 #include "host/host.h"
 #include "host/sokol/dbg/dbgui.h"        /* the C-callable entry points this TU defines */
 #include "host/sokol/dbg/dbgui_layout.h" /* ImGui-owned layout persistence (file side) */
+#include "host/sokol/dbg/code.h"         /* our Disassembler */
 #include "host/sokol/app/app.h"
 #include "host/sokol/app/gfx.h"      /* window-scale presets */
 #include "host/sokol/app/prompt.h"   /* the Open dialog */
@@ -94,6 +95,7 @@ static ui_audio_t g_audio;
 static float g_audio_samples[AUD_VIZ_SAMPLES];
 static bool g_inited;
 static bool g_control_open = false;  /* the native "Debug Control" window */
+static bool g_code_open = false;     /* our "Disassembler" (code.cc) */
 static bool g_open_asked;            /* File > Open ROM, for after the machine's lock */
 static bool g_step_keys;             /* a window with the step keys has the focus */
 static bool g_credits_open = false;  /* the native "Credits" about box */
@@ -571,6 +573,7 @@ static void dbgui_collect_settings(void)
     ui_dasm_save_settings(&g_dasm, &g_settings);
     ui_audio_save_settings(&g_audio, &g_settings);
     ui_settings_add(&g_settings, "Debug Control", g_control_open);
+    ui_settings_add(&g_settings, "Disassembler", g_code_open);
     ui_settings_add(&g_settings, "Credits", g_credits_open);
     ui_settings_add(&g_settings, "ROM Help", g_rom_help_open);
 }
@@ -613,6 +616,7 @@ static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
     ui_dasm_load_settings(&g_dasm, &g_settings);
     ui_audio_load_settings(&g_audio, &g_settings);
     g_control_open = ui_settings_isopen(&g_settings, "Debug Control");
+    g_code_open = ui_settings_isopen(&g_settings, "Disassembler");
     g_credits_open = ui_settings_isopen(&g_settings, "Credits");
     g_rom_help_open = ui_settings_isopen(&g_settings, "ROM Help");
 }
@@ -766,7 +770,7 @@ static void dbgui_draw_menu(void)
         {
             ImGui::MenuItem("Debug Control", nullptr, &g_control_open);
             ImGui::Separator();
-            ImGui::MenuItem("Disassembler", nullptr, &g_dbg.ui.open);
+            ImGui::MenuItem("Disassembler", nullptr, &g_code_open);
             ImGui::MenuItem("Disassembly Browser", nullptr, &g_dasm.open);
             ImGui::MenuItem("Execution History", nullptr, &g_dbg.ui.history.open);
             ImGui::Separator();
@@ -1018,7 +1022,7 @@ void dbgui_init(float display_scale)
         freq = 8000000u;
 
     ui_dbg_desc_t dd{};
-    dd.title = "Disassembler";
+    dd.title = "Disassembler (chips)"; /* its own window is not offered: code.cc is the Disassembler */
     dd.w65c02 = cpu;
     dd.freq_hz = freq;
     dd.frame_ticks = freq / VGA_HZ;
@@ -1314,11 +1318,8 @@ void dbgui_draw(void)
         g_canvas_valid = false;
     /* The step keys are the debugger's while one of the two windows that act on
      * them has the focus, and the program's otherwise. */
-    {
-        const ImGuiWindow *dis = ImGui::FindWindowByName(g_dbg.ui.title);
-        const ImGuiWindow *nav = GImGui->NavWindow;
-        g_step_keys = dis && nav && nav->RootWindow == dis->RootWindow;
-    }
+    code_draw("Disassembler", &g_code_open);
+    g_step_keys = code_focused();
     sappimgui_draw();
     draw_control();
     draw_credits();
@@ -1460,6 +1461,7 @@ void dbgui_tick(uint64_t pins)
     if (!g_inited)
         return;
     ui_dbg_tick(&g_dbg, pins);
+    code_tick(pins);
     /* Only ui_dbg's own kinds of breakpoint stop here: memory, IRQ and NMI.
      * The EXEC ones in its list are dbg.c's, mirrored for the gutter, and dbg.c
      * stops on them itself, past a DAP client's condition, hit count or

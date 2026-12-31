@@ -22,7 +22,21 @@ static struct
     dwarf_info_t *info;
     dwarf_line_t *lines;
     dwarf_frame_t *frames;
+    char *path;
 } program;
+
+/* What program_where reads: the symbol at each address and the sections, as
+ * of one program and one set of loaded overlays. */
+#define WHERE_SECTIONS 256
+static struct
+{
+    const dwarf_name_t **at; /* by address */
+    dwarf_section_t sections[WHERE_SECTIONS];
+    int nsections;
+    unsigned opened;
+    uint32_t loaded;
+    bool built;
+} where;
 
 /* What a name lacks for a lookup. */
 static const char *const program_lacks[] = {"", "is a #define", "is not a #define",
@@ -32,6 +46,7 @@ static const char *const program_lacks[] = {"", "is a #define", "is not a #defin
 #define PROGRAM_SST(X)          \
     X(SKIP, program)            \
     X(SKIP, program_opened)     \
+    X(SKIP, where)              \
     X(SKIP, program_lacks)
 SST_TABLE(program, PROGRAM_SST)
 
@@ -39,6 +54,7 @@ const dwarf_info_t *program_info(void) { return program.info; }
 const dwarf_line_t *program_lines(void) { return program.lines; }
 const dwarf_frame_t *program_frames(void) { return program.frames; }
 const overlays_t *program_overlays(void) { return &program.overlays; }
+const char *program_path(void) { return program.path; }
 
 unsigned program_generation(void) { return program_opened; }
 
@@ -49,6 +65,7 @@ void program_close(void)
     dwarf_line_free(program.lines);
     dwarf_info_free(program.info);
     overlays_free(&program.overlays);
+    free(program.path);
     memset(&program, 0, sizeof program);
     prof_program();
 }
@@ -69,6 +86,7 @@ bool program_open(const char *elf_path)
     program.lines = dwarf_line_load(&im, &program.overlays, line_owner, program.info);
     program.frames = dwarf_frame_load(&im, &program.overlays);
     elf_close(&im);
+    program.path = strdup(elf_path);
     prof_program();
     return true;
 }
@@ -97,6 +115,107 @@ void program_look(void)
 void program_look_at(uint16_t pc)
 {
     overlays_look_at(&program.overlays, pc, sram, (const uint8_t *)xram);
+}
+
+/* Which overlays are loaded, as one number. */
+static uint32_t where_loaded(void)
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < program.overlays.count; i++)
+        h = (h ^ (uint32_t)program.overlays.at[i].loaded) * 16777619u;
+    return h;
+}
+
+/* Whether a name is one that the tools made for a segment, a region or an
+ * overlay and not a place in the source. */
+static bool where_made(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    if (dot && (!strcmp(dot, ".start") || !strcmp(dot, ".end")))
+        return true;
+    for (int i = 0; i < where.nsections; i++)
+        if (!strcmp(name, where.sections[i].name) ||
+            (where.sections[i].region && !strcmp(name, where.sections[i].region)))
+            return true;
+    for (int i = 0; i < program.overlays.count; i++)
+        if (!strcmp(name, program.overlays.at[i].name) || !strcmp(name, program.overlays.at[i].region))
+            return true;
+    return false;
+}
+
+static void where_build(void)
+{
+    if (!where.at)
+        where.at = malloc(0x10000 * sizeof *where.at);
+    where.built = where.at != NULL;
+    where.opened = program_opened;
+    where.loaded = where_loaded();
+    if (!where.built)
+        return;
+    memset(where.at, 0, 0x10000 * sizeof *where.at);
+    where.nsections = dwarf_line_sections(program.lines, where.sections, WHERE_SECTIONS);
+    int n;
+    const dwarf_name_t *names = dwarf_info_names(program.info, &n);
+    for (int i = 0; i < n; i++)
+    {
+        const dwarf_name_t *name = &names[i];
+        if (name->kind != DWARF_NAME_ADDRESS || !name->has_value || name->number || name->xram ||
+            name->value < 0 || name->value > 0xFFFF || !overlays_visible(&program.overlays, name->overlay) ||
+            where_made(name->name))
+            continue;
+        /* Of two names for an address, the function, then the one with a size. */
+        const dwarf_name_t **at = &where.at[name->value];
+        if (!*at || (name->function && !(*at)->function) || (name->size && !(*at)->size && !(*at)->function))
+            *at = name;
+    }
+}
+
+void program_where(uint16_t addr, program_where_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->overlay = OVERLAY_NONE;
+    if (!where.built || where.opened != program_opened || where.loaded != where_loaded())
+        where_build();
+    if (!where.built)
+        return;
+    uint16_t low = 0;
+    for (int i = 0; i < where.nsections; i++)
+    {
+        const dwarf_section_t *s = &where.sections[i];
+        if (addr >= s->addr && addr - s->addr < s->size && overlays_visible(&program.overlays, s->overlay))
+        {
+            out->section = s->name;
+            out->overlay = s->overlay;
+            low = s->addr;
+        }
+    }
+    if (where.at[addr])
+    {
+        out->label = where.at[addr]->name;
+        out->size = where.at[addr]->size;
+    }
+    /* The nearest symbol before it, when its size reaches or is not known and
+     * it is in the same section. */
+    for (uint32_t a = addr; out->section && a >= low && addr - a < 0x400; a--)
+    {
+        const dwarf_name_t *name = where.at[a];
+        if (name)
+        {
+            if (!name->size || addr - a < name->size)
+            {
+                out->base = name->name;
+                out->offset = addr - a;
+                out->function = name->function;
+            }
+            break;
+        }
+        if (!a)
+            break;
+    }
+    if (dwarf_line_addr_to_src(program.lines, addr, &out->file, &out->line))
+        out->starts = dwarf_line_starts(program.lines, addr);
+    else
+        out->file = NULL, out->line = 0;
 }
 
 /* Whether s, which can be NULL, is the text. */

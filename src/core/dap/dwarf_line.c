@@ -659,6 +659,25 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
     return true;
 }
 
+bool dwarf_line_starts(const dwarf_line_t *dl, uint16_t addr)
+{
+    if (!dl)
+        return false;
+    size_t lo = 0, hi = dl->nrows;
+    while (lo < hi)
+    {
+        size_t mid = (lo + hi) / 2;
+        if (dl->rows[mid].addr < addr)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    for (; lo < dl->nrows && dl->rows[lo].addr == addr; lo++)
+        if (!dl->rows[lo].end_seq && dl->rows[lo].file && wanted(dl, ANY_LOADED, dl->rows[lo].overlay))
+            return true;
+    return false;
+}
+
 bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr, const char **file, int *line)
 {
     return addr_to_src(dl, addr, ANY_LOADED, file, line);

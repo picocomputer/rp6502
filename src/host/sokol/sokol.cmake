@@ -61,6 +61,7 @@ function(rp6502_emu_debugger tgt)
         ${RP6502_SRC}/core/dap/dap.cpp
         ${RP6502_SOKOL}/dbg/dbgui_layout.cc
         ${RP6502_SOKOL}/dbg/dbgui.cc
+        ${RP6502_SOKOL}/dbg/code.cc
         ${RP6502_SOKOL}/dbg/imgui_impl.cc
         ${RP6502_VENDOR}/imgui/imgui_draw.cpp
         ${RP6502_VENDOR}/imgui/imgui_tables.cpp

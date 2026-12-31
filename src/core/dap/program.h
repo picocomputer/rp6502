@@ -43,6 +43,26 @@ const overlays_t *program_overlays(void);
 void program_look(void);
 void program_look_at(uint16_t pc);
 
+/* The path of the ELF file that is open, or NULL. */
+const char *program_path(void);
+
+/* What the ELF file says about an address of 6502 RAM, as memory is now. Where
+ * an overlay is loaded, it is what that overlay has there. */
+typedef struct
+{
+    const char *label;  /* a symbol that is this address; NULL for none */
+    const char *base;   /* the symbol at or before it that it belongs to; NULL for none */
+    uint32_t offset;    /* how far past base */
+    bool function;      /* base is a function */
+    uint32_t size;      /* of label; 0 when it is not known */
+    const char *file;   /* the source line of its instruction; NULL for none */
+    int line;
+    bool starts;        /* that line's first instruction is here */
+    const char *section; /* NULL for none */
+    int overlay;        /* OVERLAY_NONE when it is in none */
+} program_where_t;
+void program_where(uint16_t addr, program_where_t *out);
+
 /* What a name is asked for. */
 typedef enum
 {

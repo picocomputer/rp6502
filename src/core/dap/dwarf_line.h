@@ -41,6 +41,10 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
  * zero, because zero means unknown rather than empty. */
 const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr);
 
+/* Whether a line of source begins at addr, among what is loaded: its first
+ * instruction is there. */
+bool dwarf_line_starts(const dwarf_line_t *dl, uint16_t addr);
+
 bool dwarf_line_func_addr(const dwarf_line_t *dl, const char *name, uint16_t *addr, int *overlay);
 
 /* The same two for what is in one overlay, or in none, loaded or not. */
