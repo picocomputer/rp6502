@@ -196,5 +196,5 @@ def test_load_errors(rom):
         for name, want in (("novec.rp6502", "ROM has no reset vector"),
                            ("assets.rp6502", "ROM data invalid"),
                            ("missing.rp6502", "no file")):
-            path = os.path.abspath(name)
-            assert reason(emu, f"load {quoted(path)}") == f"cannot load '{path}': {want}"
+            path = quoted(os.path.abspath(name))
+            assert reason(emu, f"load {path}") == f"cannot load '{path[1:-1]}': {want}"

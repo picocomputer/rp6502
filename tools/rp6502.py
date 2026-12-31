@@ -2692,7 +2692,7 @@ class Emu:
                                         capture_output=True, encoding="utf-8",
                                         errors="replace")
             except OSError as e:
-                raise ScriptError(f"{e.strerror}: '{emu}'") from None
+                raise ScriptError(f"{os.strerror(e.errno)}: '{emu}'") from None
             if result.returncode:
                 raise ScriptError(f"emulator '{emu}' is too old for these tools")
             Emu._listed[emu] = {
