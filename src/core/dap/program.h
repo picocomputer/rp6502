@@ -46,6 +46,17 @@ void program_look_at(uint16_t pc);
 /* The path of the ELF file that is open, or NULL. */
 const char *program_path(void);
 
+/* Where a source file is now: path gets the name that the ELF file has for it
+ * when that is a file, and else, for a name in a directory of the build, the
+ * rest of it from the directory of the ELF file or from one of the few above
+ * it. So a project that was moved or copied still has its sources. False when
+ * there is no such file, and path is then the name. */
+bool program_source(const char *file, char *path, size_t size);
+
+/* Whether that file was written after the ELF file, so that its lines may not
+ * be the ones the program was made from. */
+bool program_source_changed(const char *file);
+
 /* What the ELF file says about an address of 6502 RAM, as memory is now. Where
  * an overlay is loaded, it is what that overlay has there. */
 typedef struct

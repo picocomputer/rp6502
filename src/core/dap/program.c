@@ -9,6 +9,7 @@
 #include "core/sys/sst.h"
 #include "core/sys/xram.h"
 #include "core/wdc/sram.h"
+#include "osal/os.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,6 +106,85 @@ bool program_open_beside(const char *rom_path)
     bool ok = program_open(path);
     free(path);
     return ok;
+}
+
+static bool is_file(const char *path)
+{
+    FILE *f = os_fopen(path, "rb");
+    if (f)
+        fclose(f);
+    return f != NULL;
+}
+
+/* Whether path gets the part of a name from each directory that the ELF file
+ * is in, from its own up, and one of them is a file. The path of the ELF file
+ * may be one from the current directory. */
+static bool source_from_elf(const char *part, char *path, size_t size)
+{
+    char dir[1024];
+    size_t len = program.path ? strlen(program.path) : 0;
+    while (len && program.path[len - 1] != '/' && program.path[len - 1] != '\\')
+        len--;
+    if (!program.path || len > sizeof dir - 32)
+        return false;
+    if (len)
+        snprintf(dir, sizeof dir, "%.*s", (int)len - 1, program.path);
+    else
+        strcpy(dir, ".");
+    for (int up = 0; up < 6; up++)
+    {
+        if (up)
+        {
+            char *name = dir + strlen(dir);
+            while (name > dir && name[-1] != '/' && name[-1] != '\\')
+                name--;
+            if (!*name || name[strlen(name) - 1] == ':')
+                return false; /* the root, or a drive, has nothing above it */
+            if (!strcmp(name, ".") || !strcmp(name, ".."))
+            {
+                if (strlen(dir) + sizeof "/.." > sizeof dir)
+                    return false;
+                strcat(dir, "/..");
+            }
+            else if (name == dir)
+                strcpy(dir, ".");
+            else
+                name[-1] = 0;
+        }
+        if ((size_t)snprintf(path, size, "%s/%s", dir, part) < size && is_file(path))
+            return true;
+    }
+    return false;
+}
+
+bool program_source(const char *file, char *path, size_t size)
+{
+    if (is_file(file))
+    {
+        snprintf(path, size, "%s", file);
+        return true;
+    }
+    const char *dirs[64];
+    int ndirs = dwarf_line_dirs(program.lines, dirs, 64);
+    for (int i = 0; i < ndirs; i++)
+    {
+        size_t n = strlen(dirs[i]);
+        if (!strncmp(file, dirs[i], n) && file[n] == '/' && source_from_elf(file + n + 1, path, size))
+            return true;
+    }
+    bool whole = file[0] == '/' || file[0] == '\\' || (file[0] && file[1] == ':');
+    if (!whole && source_from_elf(file, path, size))
+        return true;
+    snprintf(path, size, "%s", file);
+    return false;
+}
+
+bool program_source_changed(const char *file)
+{
+    char path[1024];
+    int64_t source, elf;
+    return program_source(file, path, sizeof path) && os_file_time(path, &source) &&
+           os_file_time(program.path, &elf) && source > elf;
 }
 
 void program_look(void)

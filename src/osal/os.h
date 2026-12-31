@@ -47,4 +47,8 @@ void os_ensure_parent_dir(const char *filepath);
  * page, so Windows converts the path and calls _wfopen. */
 FILE *os_fopen(const char *path, const char *mode);
 
+/* When a file of a host path in UTF-8 was last written, in seconds of UTC
+ * since 1970. False when there is no such file. */
+bool os_file_time(const char *path, int64_t *seconds);
+
 #endif /* _OSAL_OS_H_ */

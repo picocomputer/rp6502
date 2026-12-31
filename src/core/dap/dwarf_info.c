@@ -1370,7 +1370,8 @@ static void collect_symbols(dwarf_info_t *di, const elf_image *im)
          * rc[2n+1]. */
         char *end;
         long n = !strncmp(text, "__rc", 4) && text[4] ? strtol(text + 4, &end, 10) : -1;
-        if (n >= 0 && n < 256 && !*end)
+        const bool reg = n >= 0 && n < 256 && !*end;
+        if (reg)
         {
             di->rc_addr[n] = (uint16_t)value;
             di->rc_known[n] = true;
@@ -1390,7 +1391,8 @@ static void collect_symbols(dwarf_info_t *di, const elf_image *im)
         add->kind = DWARF_NAME_ADDRESS;
         add->value = value;
         add->has_value = true;
-        add->number = home == 0xFFF1 /* SHN_ABS */;
+        /* A register is absolute too, but it is a place in zero page. */
+        add->number = home == 0xFFF1 /* SHN_ABS */ && !reg;
         add->size = room;
         add->function = kind == 2 /* STT_FUNC */;
         add->overlay = overlays_of_section(di->ov, home);

@@ -25,7 +25,8 @@ dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
 void dwarf_line_free(dwarf_line_t *dl);
 
 /* The file is the DWARF directory entry joined to the file name, so it is
- * relative when that entry is. It is owned by dl, and the line is 1-based. */
+ * relative when that entry is. A name that is a whole path is that path, and
+ * nothing is joined to it. It is owned by dl, and the line is 1-based. */
 bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr,
                             const char **file, int *line);
 
@@ -36,6 +37,11 @@ bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr,
  * files[] it set, up to max. */
 int dwarf_line_files(const elf_image *im, uint32_t offset, const char **files, int max,
                      const char *(*keep)(void *user, const char *path), void *user);
+
+/* The directories that the names of the files were joined to: the one that
+ * the compiler ran in, and those it was told of. They are owned by dl. Returns
+ * how many of dirs[] it set, up to max. */
+int dwarf_line_dirs(const dwarf_line_t *dl, const char **dirs, int max);
 
 /* A line with no code binds forward to the next line that has some, so
  * bound_line reports the line actually bound. A whole-component path suffix

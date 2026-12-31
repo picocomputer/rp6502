@@ -94,48 +94,21 @@ static struct
 } g_history[HISTORY];
 static unsigned g_history_at; /* how many there were in all; the newest is at this less one */
 
-/* The breakpoints that dbg.c does not hold: a run breakpoint that is off, and
- * the kinds that watch memory and the interrupt lines, which are looked at
- * here before each instruction. */
-enum : uint8_t { BP_RUN, BP_BYTE, BP_WORD, BP_IRQ, BP_NMI, BP_KINDS };
+/* The kinds of breakpoint that the Breakpoints window makes, and how the
+ * table of dbg.c, which has them all, calls each. */
 static const char *const bp_kinds[] = {"Run at", "Byte at", "Word at", "IRQ", "NMI"};
+static const int bp_kind_is[] = {DBG_BP_RUN, DBG_BP_BYTE, DBG_BP_WORD, DBG_BP_IRQ, DBG_BP_NMI};
 static const char *const bp_conds[] = {"==", "!=", ">", "<", ">=", "<="};
-struct Bp
-{
-    uint8_t kind, cond;
-    uint16_t addr;
-    int val;
-    bool enabled;
-    bool was; /* what it watches was so at the last look, so it stops once */
-    bool hit; /* it stopped the program last */
-};
-static std::vector<Bp> g_bps;
-
-static bool bp_true(const Bp &bp)
-{
-    const int v = bp.kind == BP_BYTE ? peek(bp.addr) : peek(bp.addr) | peek((uint16_t)(bp.addr + 1)) << 8;
-    switch (bp.cond)
-    {
-    case 0: return v == bp.val;
-    case 1: return v != bp.val;
-    case 2: return v > bp.val;
-    case 3: return v < bp.val;
-    case 4: return v >= bp.val;
-    default: return v <= bp.val;
-    }
-}
 
 void code_tick(uint64_t pins)
 {
     static uint64_t pins_were;
     const uint64_t rose = pins & ~pins_were;
     pins_were = pins;
-    for (Bp &bp : g_bps)
-        if (bp.enabled && ((bp.kind == BP_IRQ && (rose & W65C02_IRQ)) || (bp.kind == BP_NMI && (rose & W65C02_NMI))))
-        {
-            bp.hit = true;
-            dbg_request_break();
-        }
+    if (rose & W65C02_IRQ)
+        dbg_interrupt(false);
+    if (rose & W65C02_NMI)
+        dbg_interrupt(true);
     if (!(pins & W65C02_SYNC))
     {
         /* Another cycle of the instruction that runs. */
@@ -153,17 +126,6 @@ void code_tick(uint64_t pins)
         g_history[g_history_at++ % HISTORY].times = 1;
     }
     g_history[(g_history_at - 1) % HISTORY].cycles++; /* the cycle that fetched it */
-    for (Bp &bp : g_bps)
-        if (bp.kind == BP_BYTE || bp.kind == BP_WORD)
-        {
-            const bool is = bp_true(bp);
-            if (is && !bp.was && bp.enabled)
-            {
-                bp.hit = true;
-                dbg_request_break();
-            }
-            bp.was = is;
-        }
     if (!ran(g_pc))
     {
         g_ran[g_pc >> 3] |= (uint8_t)(1u << (g_pc & 7));
@@ -288,25 +250,16 @@ static std::map<std::string, std::vector<std::string>> g_sources;
  * A file that only defines names, such as one of variables, has no lines here. */
 static std::map<std::string, std::map<int, uint16_t>> g_line_addr;
 
-/* The lines of a source file, which is looked for as it is named, then from
- * the directory of the ELF file and those above it. Empty when it is not
- * found. */
+/* The lines of a source file, by the name that the ELF file has for it. The
+ * file is where program_source finds it. Empty when it is not found. */
 static const std::vector<std::string> &source_lines(const char *file)
 {
     auto found = g_sources.find(file);
     if (found != g_sources.end())
         return found->second;
     std::vector<std::string> &lines = g_sources[file];
-    FILE *f = os_fopen(file, "rb");
-    std::string dir = program_path() ? program_path() : "";
-    for (int up = 0; !f && up < 6 && file[0] != '/'; up++)
-    {
-        size_t cut = dir.find_last_of("/\\");
-        if (cut == std::string::npos)
-            break;
-        dir.resize(cut);
-        f = os_fopen((dir + "/" + file).c_str(), "rb");
-    }
+    char path[1024];
+    FILE *f = program_source(file, path, sizeof path) ? os_fopen(path, "rb") : nullptr;
     if (!f)
         return lines;
     std::string line;
@@ -328,8 +281,23 @@ static const std::vector<std::string> &source_lines(const char *file)
     return lines;
 }
 
+/* Whether a source file was written after the program was built, asked once
+ * for each time the rows are made. */
+static std::map<std::string, bool> g_changed;
+static bool source_changed(const char *file)
+{
+    auto found = g_changed.find(file);
+    if (found != g_changed.end())
+        return found->second;
+    return g_changed[file] = program_source_changed(file);
+}
+
+/* A line of source for the Disassembler, which shows none of a file that
+ * changed: its lines may not be those of the instructions. */
 static const char *source_line(const char *file, int line)
 {
+    if (source_changed(file))
+        return nullptr;
     const std::vector<std::string> &lines = source_lines(file);
     return line >= 1 && (size_t)line <= lines.size() ? lines[(size_t)line - 1].c_str() : nullptr;
 }
@@ -380,6 +348,7 @@ static void make_rows(void)
     g_rows.clear();
     g_row_of.assign(0x10000, 0);
     g_sources.clear();
+    g_changed.clear();
     g_line_addr.clear();
     static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
     static uint8_t label[0x10000]; /* 1: a name with a size that is no function is there: data, 2: a name too long for its row, which has seven columns for it and its colon */
@@ -672,6 +641,52 @@ static void refresh(void)
 
 /* ---- the window ---- */
 
+/* The dot of a breakpoint in the column of marks, over the item that takes its
+ * click: the overlay's own red, dim when it is switched off, and the editor's
+ * blue, which a click here does not change. */
+static void draw_mark(ImDrawList *dl, ImVec2 p, float h, int mark)
+{
+    const ImVec2 at(p.x + h * 0.45f, p.y + h * 0.5f);
+    const ImVec4 red(0.9f, 0.2f, 0.2f, 1.0f);
+    if (mark == DBG_MARK_ON)
+        dl->AddCircleFilled(at, h * 0.36f, ImGui::GetColorU32(red));
+    else if (mark == DBG_MARK_OFF)
+        dl->AddCircleFilled(at, h * 0.36f, ImGui::GetColorU32(ImVec4(0.9f, 0.2f, 0.2f, 0.35f)));
+    else if (mark == DBG_MARK_EDITOR)
+    {
+        dl->AddCircleFilled(at, h * 0.36f, ImGui::GetColorU32(ImVec4(0.3f, 0.6f, 1.0f, 1.0f)));
+        ImGui::SetItemTooltip("A breakpoint of the editor, which changes it");
+    }
+    else if (ImGui::IsItemHovered())
+        dl->AddCircle(at, h * 0.36f, ImGui::GetColorU32(red));
+}
+
+/* The breakpoint that stopped the program, in words after where it stopped:
+ * " (breakpoint)", " (ticks: it is written)". Empty for another stop. */
+static void stopped_by(char *out, size_t size)
+{
+    out[0] = 0;
+    for (int i = 0; i < dbg_bp_count(); i++)
+    {
+        const dbg_bp_t *bp = dbg_bp_at(i);
+        if (!bp->stopped)
+            continue;
+        char what[128];
+        dbg_bp_what(bp, what, sizeof what);
+        program_where_t w;
+        program_where(bp->addr, &w);
+        if (bp->kind == DBG_BP_RUN)
+            std::snprintf(out, size, " (breakpoint%s)", bp->origin == DBG_BP_WINDOW ? "" : " of the editor");
+        else if (bp->kind == DBG_BP_IRQ || bp->kind == DBG_BP_NMI)
+            std::snprintf(out, size, " (%s)", what);
+        else if (w.label)
+            std::snprintf(out, size, " (%s: %s)", w.label, what);
+        else
+            std::snprintf(out, size, " ($%04X: %s)", bp->addr, what);
+        return;
+    }
+}
+
 static bool button(const char *label, ImGuiKey key, const char *key_name, bool enabled)
 {
     ImGui::BeginDisabled(!enabled);
@@ -708,7 +723,9 @@ void code_draw(const char *title, bool *open)
     else
     {
         code_where(pc, text, sizeof text);
-        ImGui::Text("%s %s", stopped ? "Paused at" : "Running at", text);
+        char why[160];
+        stopped_by(why, sizeof why);
+        ImGui::Text("%s %s%s", stopped ? "Paused at" : "Running at", text, stopped ? why : "");
     }
     if (button("Continue", ImGuiKey_F5, "F5", stopped))
         dbg_continue();
@@ -776,16 +793,13 @@ void code_draw(const char *title, bool *open)
         /* At the instruction that holds what is chosen, which can be one of its
          * later bytes, and not at data. */
         const Row &row = g_rows[(size_t)g_row_of[g_sel.addr]];
-        if (row.kind == ROW_CODE && dbg_has_breakpoint(row.addr))
-            dbg_remove_breakpoint(row.addr);
-        else if (row.kind == ROW_CODE)
-            dbg_add_breakpoint(row.addr);
+        if (row.kind == ROW_CODE)
+            dbg_bp_click(row.addr);
     }
 
     const ImU32 col_dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const ImU32 col_source = ImGui::GetColorU32(ImVec4(0.45f, 0.75f, 0.45f, 1.0f));
     const ImU32 col_pc = ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 1.0f));
-    const ImU32 col_bp = ImGui::GetColorU32(ImVec4(0.9f, 0.2f, 0.2f, 1.0f));
     if (ImGui::BeginTable("##code", 5,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable |
                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
@@ -816,7 +830,6 @@ void code_draw(const char *title, bool *open)
                 ImGui::TableNextRow(0, row_h);
                 ImGui::PushID(i);
                 const bool at_pc = running && row.kind == ROW_CODE && row.addr == pc;
-                const bool has_bp = row.kind == ROW_CODE && dbg_has_breakpoint(row.addr);
                 if (at_pc)
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
                 else if (row.kind != ROW_SOURCE && row.kind != ROW_LABEL && select_has(false, row.addr, row.size))
@@ -830,17 +843,9 @@ void code_draw(const char *title, bool *open)
                     const ImVec2 p = ImGui::GetCursorScreenPos();
                     const float h = ImGui::GetTextLineHeight();
                     if (ImGui::InvisibleButton("##bp", ImVec2(em * 1.6f, h)))
-                    {
-                        if (has_bp)
-                            dbg_remove_breakpoint(row.addr);
-                        else
-                            dbg_add_breakpoint(row.addr);
-                    }
+                        dbg_bp_click(row.addr);
                     ImDrawList *dl = ImGui::GetWindowDrawList();
-                    if (has_bp)
-                        dl->AddCircleFilled(ImVec2(p.x + h * 0.45f, p.y + h * 0.5f), h * 0.36f, col_bp);
-                    else if (ImGui::IsItemHovered())
-                        dl->AddCircle(ImVec2(p.x + h * 0.45f, p.y + h * 0.5f), h * 0.36f, col_bp);
+                    draw_mark(dl, p, h, dbg_bp_mark(row.addr));
                     if (at_pc)
                         dl->AddTriangleFilled(ImVec2(p.x + h * 0.95f, p.y + h * 0.15f), ImVec2(p.x + h * 0.95f, p.y + h * 0.85f),
                                               ImVec2(p.x + h * 1.5f, p.y + h * 0.5f), col_pc);
@@ -984,16 +989,11 @@ void code_breakpoints_draw(const char *title, bool *open)
         ImGui::End();
         return;
     }
-    /* A stop that one of these made is told once the program goes on. */
-    if (sys_running() && !dbg_is_stopped())
-        for (Bp &bp : g_bps)
-            bp.hit = false;
-
     static int kind, cond;
     static char at[64], val[16], why[128];
     ImGui::SetNextItemWidth(em * 6);
-    ImGui::Combo("##kind", &kind, bp_kinds, BP_KINDS);
-    const bool has_addr = kind <= BP_WORD, has_val = kind == BP_BYTE || kind == BP_WORD;
+    ImGui::Combo("##kind", &kind, bp_kinds, IM_ARRAYSIZE(bp_kinds));
+    const bool has_addr = kind <= 2, has_val = kind == 1 || kind == 2;
     bool add = false;
     if (has_addr)
     {
@@ -1026,96 +1026,89 @@ void code_breakpoints_draw(const char *title, bool *open)
         }
         if (!why[0] && (!has_addr || typed_address(at, &addr, why, sizeof why)))
         {
-            if (kind == BP_RUN)
-                dbg_add_breakpoint(addr);
-            else
-            {
-                Bp bp = {(uint8_t)kind, (uint8_t)cond, addr, (int)v, true, false, false};
-                bp.was = has_val && bp_true(bp); /* what is so already does not stop it */
-                g_bps.push_back(bp);
-            }
+            dbg_bp_window_add(bp_kind_is[kind], addr, cond, (int)v);
             at[0] = val[0] = 0;
         }
     }
     if (why[0])
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
 
-    if (ImGui::BeginTable("##breakpoints", 4,
+    /* Every breakpoint there is: the table of dbg.c. Those of the editor are
+     * its own to change, so they have no switch and no button here. */
+    if (ImGui::BeginTable("##breakpoints", 5,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_NoResize, em * 2.0f);
-        ImGui::TableSetupColumn("Stops when", 0, em * 9.0f);
+        ImGui::TableSetupColumn("Stops when", 0, em * 22.0f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Hits", 0, em * 3.0f);
         ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_NoResize, em * 4.5f);
         ImGui::TableHeadersRow();
         char text[256];
-        int id = 0;
-        /* dbg.c's, which the Disassembler's marks and the editor set too. */
-        static uint16_t armed[256];
-        const int count = dbg_breakpoints(armed, 256);
-        for (int i = 0; i < count; i++)
+        int remove = 0, change = 0;
+        bool change_to = false;
+        for (int i = 0; i < dbg_bp_count(); i++)
         {
+            const dbg_bp_t *bp = dbg_bp_at(i);
+            const bool ours = bp->origin == DBG_BP_WINDOW;
+            const bool has_addr = bp->kind != DBG_BP_IRQ && bp->kind != DBG_BP_NMI;
+            const bool code = bp->kind == DBG_BP_RUN;
             ImGui::TableNextRow();
-            ImGui::PushID(id++);
-            ImGui::TableNextColumn();
-            bool on = true;
-            if (ImGui::Checkbox("##on", &on))
-            {
-                dbg_remove_breakpoint(armed[i]);
-                g_bps.push_back({BP_RUN, 0, armed[i], 0, false, false, false});
-            }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted("it runs");
-            ImGui::TableNextColumn();
-            code_where(armed[i], text, sizeof text);
-            if (select_has_op(armed[i]))
-                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
-            if (ImGui::Selectable(text))
-                select_set(SELECT_ANY, false, armed[i], 1);
-            ImGui::TableNextColumn();
-            if (ImGui::SmallButton("Remove"))
-                dbg_remove_breakpoint(armed[i]);
-            ImGui::PopID();
-        }
-        for (size_t i = 0; i < g_bps.size(); i++)
-        {
-            Bp &bp = g_bps[i];
-            ImGui::TableNextRow();
-            ImGui::PushID(id++);
-            if (bp.hit)
+            ImGui::PushID(bp->id);
+            if (bp->stopped)
                 ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
             ImGui::TableNextColumn();
-            bool gone = false;
-            if (ImGui::Checkbox("##on", &bp.enabled) && bp.kind == BP_RUN)
+            bool on = bp->enabled && bp->placed;
+            ImGui::BeginDisabled(!ours);
+            if (ImGui::Checkbox("##on", &on))
             {
-                dbg_add_breakpoint(bp.addr); /* on again: it is dbg.c's */
-                gone = true;
+                change = bp->id;
+                change_to = on;
             }
+            ImGui::EndDisabled();
             ImGui::TableNextColumn();
-            if (bp.kind == BP_RUN)
-                ImGui::TextUnformatted("it runs");
-            else if (bp.kind == BP_IRQ || bp.kind == BP_NMI)
-                ImGui::Text("%s comes", bp_kinds[bp.kind]);
-            else
-                ImGui::Text(bp.kind == BP_BYTE ? "byte %s $%02X" : "word %s $%04X", bp_conds[bp.cond], bp.val);
+            dbg_bp_what(bp, text, sizeof text);
+            ImGui::TextUnformatted(text);
+            ImGui::SetItemTooltip("%s", text);
             ImGui::TableNextColumn();
-            if (bp.kind <= BP_WORD)
+            if (!bp->placed)
+                ImGui::TextDisabled("%s is not in this program", bp->name ? bp->name : "it");
+            else if (has_addr)
             {
-                code_where(bp.addr, text, sizeof text);
-                if (!bp.hit && (bp.kind == BP_RUN ? select_has_op(bp.addr) : select_has(false, bp.addr, bp.kind == BP_WORD ? 2 : 1)))
+                code_where(bp->addr, text, sizeof text);
+                if (!dbg_bp_loaded(bp))
+                {
+                    const overlays_t *ov = program_overlays();
+                    const size_t n = std::strlen(text);
+                    if (ov && bp->overlay < ov->count)
+                        std::snprintf(text + n, sizeof text - n, "  overlay '%s' is not loaded", ov->at[bp->overlay].name);
+                    else
+                        std::snprintf(text + n, sizeof text - n, "  its overlay is not in this program");
+                }
+                if (!bp->stopped && (code ? select_has_op(bp->addr) : select_has(false, bp->addr, bp->width ? bp->width : 1)))
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
                 if (ImGui::Selectable(text))
-                    select_set(SELECT_ANY, false, bp.addr, bp.kind == BP_WORD ? 2 : 1);
+                    select_set(SELECT_ANY, false, bp->addr, code || !bp->width ? 1 : bp->width);
             }
             ImGui::TableNextColumn();
-            if (ImGui::SmallButton("Remove"))
-                gone = true;
+            if (bp->hits)
+                ImGui::Text("%lu", bp->hits);
+            ImGui::TableNextColumn();
+            if (!ours)
+            {
+                ImGui::TextDisabled("editor");
+                ImGui::SetItemTooltip("A breakpoint of the editor, which changes it");
+            }
+            else if (ImGui::SmallButton("Remove"))
+                remove = bp->id;
             ImGui::PopID();
-            if (gone)
-                g_bps.erase(g_bps.begin() + (long)i--);
         }
+        if (change)
+            dbg_bp_window_switch(change, change_to);
+        if (remove)
+            dbg_bp_window_remove(remove);
         ImGui::EndTable();
     }
     ImGui::End();
@@ -1198,10 +1191,28 @@ void code_source_draw(const char *title, bool *open)
     const std::vector<std::string> &lines = shown.empty() ? empty : source_lines(shown.c_str());
     if (!shown.empty() && lines.empty())
         ImGui::TextDisabled("%s is not found", shown.c_str());
+    else if (!shown.empty() && source_changed(shown.c_str()))
+        ImGui::TextDisabled("%s changed after the program was built", code_base_name(shown.c_str()));
     const std::map<int, uint16_t> none;
     const std::map<int, uint16_t> &addrs = g_line_addr.count(shown) ? g_line_addr[shown] : none;
     const ImU32 col_pc = ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 1.0f));
-    const ImU32 col_bp = ImGui::GetColorU32(ImVec4(0.9f, 0.2f, 0.2f, 1.0f));
+    /* The breakpoints on the code of each line of the file, wherever in the
+     * line: its mark, and their addresses, each once. */
+    std::map<int, int> marks;
+    std::set<std::pair<int, uint16_t>> marked;
+    for (int i = 0; i < dbg_bp_count(); i++)
+    {
+        const dbg_bp_t *bp = dbg_bp_at(i);
+        const int mark = bp->kind == DBG_BP_RUN ? dbg_bp_mark(bp->addr) : DBG_MARK_NONE;
+        program_where_t w;
+        if (mark == DBG_MARK_NONE)
+            continue;
+        program_where(bp->addr, &w);
+        if (!w.file || shown != w.file)
+            continue;
+        marks[w.line] = std::max(marks[w.line], mark);
+        marked.emplace(w.line, bp->addr);
+    }
     if (!lines.empty() &&
         ImGui::BeginTable("##source", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
     {
@@ -1243,18 +1254,18 @@ void code_source_draw(const char *title, bool *open)
                 ImDrawList *dl = ImGui::GetWindowDrawList();
                 if (has_code)
                 {
-                    const bool has_bp = dbg_has_breakpoint(code->second);
+                    /* A click takes the breakpoints of the line away, and gives a
+                     * line without one a breakpoint on its first instruction. */
+                    const auto mark = marks.find(line);
                     if (ImGui::InvisibleButton("##bp", ImVec2(em * 1.6f, h)))
                     {
-                        if (has_bp)
-                            dbg_remove_breakpoint(code->second);
+                        if (mark == marks.end())
+                            dbg_bp_click(code->second);
                         else
-                            dbg_add_breakpoint(code->second);
+                            for (auto at = marked.lower_bound({line, 0}); at != marked.end() && at->first == line; at++)
+                                dbg_bp_click(at->second);
                     }
-                    if (has_bp)
-                        dl->AddCircleFilled(ImVec2(p.x + h * 0.45f, p.y + h * 0.5f), h * 0.36f, col_bp);
-                    else if (ImGui::IsItemHovered())
-                        dl->AddCircle(ImVec2(p.x + h * 0.45f, p.y + h * 0.5f), h * 0.36f, col_bp);
+                    draw_mark(dl, p, h, mark == marks.end() ? DBG_MARK_NONE : mark->second);
                 }
                 if (here)
                     dl->AddTriangleFilled(ImVec2(p.x + h * 0.95f, p.y + h * 0.15f), ImVec2(p.x + h * 0.95f, p.y + h * 0.85f),

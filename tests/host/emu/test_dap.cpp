@@ -30,6 +30,7 @@ extern "C"
 #include <csignal>
 #include <cstdio>
 #include <deque>
+#include <fcntl.h>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -57,10 +58,34 @@ namespace
 
 std::mutex machine;
 
-[[noreturn]] void serve(int in, int out)
+/* What the user of the debug overlay does to the breakpoints, which the machine
+ * hears of between two frames as it does of a click. */
+struct Click
+{
+    char what; /* c: a click on the mark of the instruction at addr, o: the switch
+                * of the overlay's breakpoint there, to off, b: a new one for the
+                * byte at addr coming to be val */
+    uint16_t addr;
+    int val;
+};
+
+void clicked(const Click &click)
+{
+    if (click.what == 'c')
+        dbg_bp_click(click.addr);
+    else if (click.what == 'b')
+        dbg_bp_window_add(DBG_BP_BYTE, click.addr, DBG_BP_EQ, click.val);
+    else
+        for (int i = 0; i < dbg_bp_count(); i++)
+            if (dbg_bp_at(i)->addr == click.addr)
+                dbg_bp_window_switch(dbg_bp_at(i)->id, false);
+}
+
+[[noreturn]] void serve(int in, int out, int clicks)
 {
     dup2(in, STDIN_FILENO);
     dup2(out, STDOUT_FILENO);
+    fcntl(clicks, F_SETFL, O_NONBLOCK);
     sys_init();
     dbg_set_active(true);
     dap_set_host([]() { machine.lock(); }, []() { machine.unlock(); }, []() {});
@@ -69,6 +94,8 @@ std::mutex machine;
     {
         {
             std::lock_guard<std::mutex> lk(machine);
+            for (Click click; read(clicks, &click, sizeof click) == sizeof click;)
+                clicked(click);
             dap_pump();
             script_task();
             if (vga_run_frame())
@@ -127,20 +154,24 @@ struct Client
     std::deque<dap::StoppedEvent> stops;
     std::string console, output;
     std::string events; /* the reason of each stop, > where the program goes on */
+    std::string changes; /* what the adapter said became of each breakpoint */
+    int clicks;
 
     explicit Client(const std::string &rom = TEST_FIXTURE)
     {
-        int down[2], up[2];
-        if (pipe(down) || pipe(up))
+        int down[2], up[2], window[2];
+        if (pipe(down) || pipe(up) || pipe(window))
             abort();
+        clicks = window[1];
         fflush(stdout);
         pid = fork();
         if (!pid)
         {
             close(down[1]);
             close(up[0]);
-            serve(down[0], up[1]);
+            serve(down[0], up[1], window[0]);
         }
+        close(window[0]);
         close(down[0]);
         close(up[1]);
         session->registerHandler([this](const dap::StoppedEvent &ev) {
@@ -158,6 +189,11 @@ struct Client
             events += "again ";
         });
         session->registerHandler([](const dap::ExitedEvent &) {});
+        session->registerHandler([this](const dap::BreakpointEvent &ev) {
+            std::lock_guard<std::mutex> lk(mutex);
+            changes += ev.reason + " " + std::to_string(ev.breakpoint.id.value(0)) +
+                       (ev.breakpoint.verified ? "" : " unverified: " + ev.breakpoint.message.value("")) + "|";
+        });
         session->registerHandler([this](const dap::OutputEvent &ev) {
             std::lock_guard<std::mutex> lk(mutex);
             if (ev.category.value("") == "stdout")
@@ -179,6 +215,7 @@ struct Client
     {
         kill(pid, SIGKILL);
         waitpid(pid, nullptr, 0);
+        close(clicks);
         session.reset();
     }
 
@@ -266,6 +303,24 @@ struct Client
         return got.error ? "!" + got.error.message : got.response.result;
     }
     std::string line(const std::string &lines) { return answer(type(lines)); }
+    uint16_t address(const std::string &name) { return (uint16_t)std::stoi(line("0 + " + name)); }
+    /* The overlay's user does that, before whatever is asked next of the machine's
+     * thread. */
+    void window(char what, uint16_t addr, int val = 0)
+    {
+        const Click click = {what, addr, val};
+        if (write(clicks, &click, sizeof click) != sizeof click)
+            abort();
+    }
+    /* The ids of the breakpoints that a stop names. */
+    static std::string ids(const dap::StoppedEvent &ev)
+    {
+        std::string all;
+        if (ev.hitBreakpointIds.has_value())
+            for (dap::integer id : ev.hitBreakpointIds.value())
+                all += std::to_string(id) + " ";
+        return all;
+    }
     static bool waits(const Asked &asked)
     {
         return asked.wait_for(std::chrono::milliseconds(50)) == dap::future_status::timeout;
@@ -413,8 +468,11 @@ UTEST(dap, a_data_breakpoint_has_a_condition)
     c.configured();
     c.stop();
     c.at("both:");
-    ASSERT_TRUE(c.on_write("turns", "turns == 5").verified);
-    ASSERT_TEXT("data breakpoint", c.next().reason);
+    const dap::Breakpoint bp = c.on_write("turns", "turns == 5");
+    ASSERT_TRUE(bp.verified);
+    dap::StoppedEvent first = c.next();
+    ASSERT_TEXT("data breakpoint", first.reason);
+    ASSERT_TEXT(std::to_string(bp.id.value(0)) + " ", Client::ids(first));
     ASSERT_TEXT("5 (0x5)", c.value("turns + 0"));
     c.on_write("turns", "nope");
     dap::StoppedEvent ev = c.next();
@@ -434,13 +492,78 @@ UTEST(dap, a_function_breakpoint_has_a_condition)
     bp.name = "both";
     bp.condition = "nope";
     r.breakpoints.push_back(bp);
-    ASSERT_TRUE(c.send(r).breakpoints.at(0).verified);
+    const dap::Breakpoint set = c.send(r).breakpoints.at(0);
+    ASSERT_TRUE(set.verified);
     dap::SetExpressionRequest goes;
     goes.expression = "goes";
     goes.value = "1";
     c.send(goes);
     c.at("recurse:");
-    ASSERT_TEXT("condition \"nope\": symbol 'nope' is not defined", c.next().description.value(""));
+    dap::StoppedEvent ev = c.next();
+    ASSERT_TEXT("condition \"nope\": symbol 'nope' is not defined", ev.description.value(""));
+    /* The stop says which breakpoint it is, and how that was set. */
+    ASSERT_TEXT("function breakpoint", ev.reason);
+    ASSERT_TEXT(std::to_string(set.id.value(0)) + " ", Client::ids(ev));
+    dap::SetInstructionBreakpointsRequest at;
+    dap::InstructionBreakpoint to_castle;
+    to_castle.instructionReference = std::to_string(c.address("to_castle"));
+    at.breakpoints.push_back(to_castle);
+    const dap::Breakpoint there = c.send(at).breakpoints.at(0);
+    ASSERT_NE(set.id.value(0), there.id.value(0));
+    ev = c.next();
+    ASSERT_TEXT("instruction breakpoint", ev.reason);
+    ASSERT_TEXT(std::to_string(there.id.value(0)) + " ", Client::ids(ev));
+}
+
+/* catches: a click in the overlay that takes away a breakpoint which the editor
+ * goes on showing. */
+UTEST(dap, the_window_leaves_the_breakpoints_of_the_editor)
+{
+    Client c;
+    c.at_main();
+    const dap::Breakpoint bp = c.at("second:", "turns > 0");
+    c.window('c', c.address("second"));
+    c.happened();
+    dap::StoppedEvent ev = c.next();
+    ASSERT_TEXT("breakpoint", ev.reason);
+    ASSERT_TEXT(std::to_string(bp.id.value(0)) + " ", Client::ids(ev));
+    ASSERT_TEXT("true", c.line("status.pc == second"));
+}
+
+/* catches: a breakpoint of the overlay that the editor's at the same place hides
+ * or takes with it, and a stop at one that the editor cannot tell from its own. */
+UTEST(dap, the_editor_leaves_the_breakpoints_of_the_window)
+{
+    Client c;
+    c.at_main();
+    const uint16_t second = c.address("second");
+    c.window('c', second);
+    c.at("second:", "turns == 200"); /* which is not so */
+    for (int editors = 1; editors >= 0; editors--)
+    {
+        dap::StoppedEvent ev = c.next();
+        ASSERT_TEXT("breakpoint", ev.reason);
+        ASSERT_TEXT("breakpoint of the emulator", ev.description.value(""));
+        ASSERT_TEXT("", Client::ids(ev));
+        ASSERT_TEXT("true", c.line("status.pc == second"));
+        c.at("start:"); /* the editor's is taken away */
+    }
+    /* Switched off, it is still the one breakpoint there, and stops nothing. */
+    c.window('o', second);
+    ASSERT_TEXT("ok", c.line("run 3"));
+    c.window('c', second);
+    c.window('c', second);
+    c.happened();
+    ASSERT_TEXT("breakpoint of the emulator", c.next().description.value(""));
+    /* One on a value says what it is. */
+    c.window('c', second);
+    const int comes = std::stoi(c.line("uint8(turns)")) + 3;
+    char text[80];
+    snprintf(text, sizeof text, "breakpoint of the emulator: byte at turns == $%02X", comes);
+    c.window('b', c.address("turns"), comes);
+    c.happened();
+    ASSERT_TEXT(text, c.next().description.value(""));
+    ASSERT_EQ(comes, std::stoi(c.line("uint8(turns)")));
 }
 
 UTEST(dap, a_pause_of_a_stopped_program_is_dropped)
@@ -657,12 +780,22 @@ UTEST(console, a_program_that_exited)
     ASSERT_TEXT("exited", c.stop().reason);
     c.happened();
     /* It begins where start: was. */
+    const std::string start = std::to_string(c.at("start:").id.value(0));
     ASSERT_TEXT("ok\nok\nok", c.line("load \"" TEST_STDIO "\"\ninput \"a\\n\"\nwait \"a\""));
     ASSERT_TEXT("> pause ", c.happened("> pause "));
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
+    /* The breakpoint on start: has no place in that program, which the client
+     * was told, and has its place again in this one. */
     ASSERT_TEXT("ok", c.line("load \"" TEST_FIXTURE "\""));
-    ASSERT_TEXT("> exited > ", c.happened("> exited > "));
+    ASSERT_TEXT("> exited > breakpoint ", c.happened("> exited > breakpoint "));
+    {
+        std::lock_guard<std::mutex> lk(c.mutex);
+        ASSERT_TEXT("changed " + start + " unverified: line " + std::to_string(line_of("start:")) + " has no code|changed " +
+                        start + "|",
+                    c.changes);
+    }
+    ASSERT_TEXT("true", c.line("status.pc == start"));
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
     c.at("main:");

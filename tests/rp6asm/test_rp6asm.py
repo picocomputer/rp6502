@@ -2489,6 +2489,14 @@ def line_files(data, at):
     return [name.decode() for name in files[1:-2].split(b"\0\0")], code
 
 
+def line_folders(data, at):
+    """The directories of the program at a place of a .debug_line."""
+    code = at + 12 + int.from_bytes(data[at + 8 : at + 12], "little")
+    folders, *_ = data[at + 12 : code].partition(b"\2\1\x08\2\x0b")
+    count = folders.index(b"\1\1\x08") + 3
+    return [name.decode() for name in folders[count + 1 : -1].split(b"\0")][: folders[count]]
+
+
 def line_rows(data):
     """The (address, file, line) of each row of a .debug_line, with None for
     the file where a run ends. It knows only what rp6asm.py writes."""
@@ -2632,23 +2640,37 @@ bats:   rts
     # The oracle is the source: the line that a name is said to be defined on begins with it.
     # catches: a name without the line that defines it (also in a file that makes no instruction), with that of
     # another, or in the wrong file.
+    # catches: a file in the directory of the units that is named with its whole path, which a reader then joins
+    # to that directory again, and one outside of it that is named from it.
     def test_every_name_has_the_line_that_defines_it(self):
+        before = os.getcwd()
         with tempfile.TemporaryDirectory() as folder:
-            texts = {"t.asm": self.LEVELS + '.include "a.asm"\n.include "b.asm"\n',
+            folder = os.path.realpath(folder)
+            texts = {"t.asm": self.LEVELS + '.include "in/sub/a.asm"\n.include "b.asm"\n',
                      "a.asm": "SIZE = 4\nmore: nop\nlast: .byte SIZE\n",
                      "b.asm": "ROOM = 2\nspare: .res ROOM\n"}  # fmt: skip
-            for name in "a.asm", "b.asm":
+            os.makedirs(os.path.join(folder, "in", "sub"))
+            for name in os.path.join("in", "sub", "a.asm"), "b.asm":
                 with open(os.path.join(folder, name), "w") as f:
-                    f.write(texts[name])
-            program = rp6asm.Program(folder)
-            program.source(texts["t.asm"], "t.asm")
-            elf = Elf(program.build().elf())
-        found = {}
+                    f.write(texts[os.path.basename(name)])
+            os.chdir(os.path.join(folder, "in"))
+            try:
+                program = rp6asm.Program(folder)
+                program.source(texts["t.asm"], "t.asm")
+                elf = Elf(program.build().elf())
+            finally:
+                os.chdir(before)
+        found, named = {}, set()
         for unit in Dwarf.read(elf):
-            files, _ = line_files(elf.section(".debug_line").data, unit.attributes["stmt_list"])
+            lines = elf.section(".debug_line").data
+            files, _ = line_files(lines, unit.attributes["stmt_list"])
+            self.assertEqual((unit.attributes["comp_dir"], unit.attributes["name"]), (os.path.join(folder, "in"), "t.asm"))
+            self.assertEqual((line_folders(lines, unit.attributes["stmt_list"]), files[0]), ([os.path.join(folder, "in")], "t.asm"))
+            named.update(files)
             for die in unit.children:
                 if "decl_line" in die.attributes:
                     found[die.attributes["name"]] = files[die.attributes["decl_file"]], die.attributes["decl_line"]
+        self.assertEqual(named, {"t.asm", "sub/a.asm", os.path.join(folder, "b.asm")})
         for name in "start", "go", "words", "points", "SPEED", "ball", "tiles", "door", "keys", "bats", "more", "last", "ROOM", "spare":
             file, line = found[name]
             self.assertRegex(texts[os.path.basename(file)].split("\n")[line - 1], rf"^{name}\s*[:=]")

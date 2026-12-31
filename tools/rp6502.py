@@ -1395,6 +1395,17 @@ class Dwarf:
                 array.add("subrange_type", count=count)
             return self.types[of, count]
 
+    @staticmethod
+    def file_name(path, directory):
+        """How a unit of a directory names a file: from that directory, with
+        /, when the file is in it, and else the whole path."""
+        path = os.path.abspath(os.path.join(directory, path))
+        try:
+            inside = os.path.relpath(path, directory)
+        except ValueError:  # on another drive
+            return path
+        return path if inside.split(os.sep)[0] == os.pardir else inside.replace(os.sep, "/")
+
     def __init__(self):
         self.units = []
         self.frames = bytearray()
@@ -1540,8 +1551,9 @@ class Dwarf:
                 program.append(step * span + more - base + first)
                 at, line = addr, to
             program += b"\2" + Dwarf.uleb(end - at) + b"\0\1\1"  # DW_LNE_end_sequence
-        # A path, and the directory that it is from: always the first. File 0
-        # is that of the unit.
+        # A path, and the directory that it is from: always the first, that
+        # of the unit. A path that is not in it is whole, and a reader joins
+        # no directory to it. File 0 is that of the unit.
         table = b"\1\1\x08\1" + unit.attributes["comp_dir"].encode() + b"\0"
         table += b"\2\1\x08\2\x0b" + Dwarf.uleb(len(files))
         for file in files:
@@ -1790,7 +1802,8 @@ class Dwarf:
                 values = {None: next(iter(values.values()))}
             for source, value in values.items():
                 if source not in units:
-                    units[source] = self.unit(source, root, "rp6502.py", Dwarf.C89)
+                    file = source and Dwarf.file_name(source, root).replace(os.sep, "/")
+                    units[source] = self.unit(file, root, "rp6502.py", Dwarf.C89)
                 if -(1 << 63) <= value < 1 << 63:
                     units[source].add("constant", name=name, const_value=value)
 
@@ -1834,7 +1847,11 @@ class Cc65:
                 fields = {k: v.strip('"') for k, v in re.findall(r'(\w+)=("[^"]*"|[^,\n]*)', rest)}
                 if "id" in fields:
                     self.records[kind][int(fields["id"])] = fields
-        self.sizes = sizes
+        # By the name that a unit has for its source.
+        self.sizes = {
+            name: {Dwarf.file_name(source, root).replace(os.sep, "/"): size for source, size in by.items()}
+            for name, by in sizes.items()
+        }
         self.elf = Elf()
         self.dwarf = Dwarf()
         self.root = root
@@ -1903,9 +1920,7 @@ class Cc65:
     def path(self, file):
         """The path of a file from the project folder, with /."""
         path = os.path.realpath(os.path.join(self.root, file["name"]))
-        with contextlib.suppress(ValueError):  # on another drive
-            path = os.path.relpath(path, self.root)
-        return path.replace(os.sep, "/")
+        return Dwarf.file_name(path, self.root).replace(os.sep, "/")
 
     def unit(self, source):
         if source not in self.units:

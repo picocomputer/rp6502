@@ -6740,6 +6740,7 @@ class ElfWriter:
         self.program = program
         self.elf = Elf(entry=self.entry())
         self.dwarf = Dwarf()
+        self.folder = os.getcwd()  # the one that the units name their files from
         self.units = {}  # by the Overlay, or None
         self.strings = Strings()
         self.symbols = []
@@ -6799,8 +6800,8 @@ class ElfWriter:
     def unit(self, overlay):
         """The unit for an Overlay, or for all that is in none."""
         if overlay not in self.units:
-            source = os.path.abspath(next(iter(self.program._sources), ""))
-            self.units[overlay] = self.dwarf.unit(source, os.getcwd(), "rp6asm.py")
+            source = Dwarf.file_name(next(iter(self.program._sources), ""), self.folder)
+            self.units[overlay] = self.dwarf.unit(source, self.folder, "rp6asm.py")
         return self.units[overlay]
 
     def called(self):
@@ -6819,15 +6820,15 @@ class ElfWriter:
                         found.add(id(label))
         return found
 
-    @staticmethod
-    def line(item):
+    def line(self, item):
         """The file and the line that a debugger shows for an Item: what a
-        macro or a function makes belongs to the line that uses it."""
+        macro or a function makes belongs to the line that uses it. The file
+        is as the units name it."""
         where = item.where
         for up in item.where.chain():
             if up.statement.method != "include":
                 where = up
-        return os.path.abspath(where.file), where.line
+        return Dwarf.file_name(where.file, self.folder), where.line
 
     def add_lines(self, segment):
         """The runs of instructions of a Segment. Data ends a run."""

@@ -49,6 +49,8 @@ struct dwarf_line
     size_t nfuncs;
     dl_section *sections;
     int nsections;
+    const char *dirs[64]; /* the directories that file names were joined to */
+    int ndirs;
     const overlays_t *ov;
     int16_t overlay; /* of the unit that is being read */
     bool zero_is_gone;
@@ -317,10 +319,28 @@ static void run_line_program(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit
     }
 }
 
+/* Whether a path names its place whole, in the way of POSIX or of Windows, so
+ * that no directory is joined to it. */
+static bool path_is_whole(const char *p)
+{
+    return p[0] == '/' || p[0] == '\\' || (p[0] && p[1] == ':');
+}
+
+/* Remembers a directory that a file name was joined to. */
+static void add_dir(dwarf_line_t *dl, const char *dir)
+{
+    for (int i = 0; i < dl->ndirs; i++)
+        if (!strcmp(dl->dirs[i], dir))
+            return;
+    if (dl->ndirs < (int)(sizeof dl->dirs / sizeof dl->dirs[0]))
+        dl->dirs[dl->ndirs++] = intern(dl, dir);
+}
+
 /* The directory strings point into the ELF image, so keep copies each full
- * file path for the caller before that image closes. */
+ * file path for the caller before that image closes. into is the table that
+ * gets the directories, or NULL. */
 static void parse_v5_tables(const char *(*keep)(void *user, const char *path), void *user,
-                            dwarf_cur *c, const char **files,
+                            dwarf_line_t *into, dwarf_cur *c, const char **files,
                             const uint8_t *lstr, uint32_t lstr_size,
                             const uint8_t *str, uint32_t str_size)
 {
@@ -370,10 +390,14 @@ static void parse_v5_tables(const char *(*keep)(void *user, const char *path), v
             else if (ct == DW_LNCT_directory_index) didx = u;
         }
         char full[1024];
-        if (fp[0] == '/' || didx >= (uint64_t)ndirs || didx >= 64)
+        if (path_is_whole(fp) || didx >= (uint64_t)ndirs || didx >= 64)
             snprintf(full, sizeof full, "%s", fp);
         else
+        {
             snprintf(full, sizeof full, "%s/%s", dirs[didx], fp);
+            if (into)
+                add_dir(into, dirs[didx]);
+        }
         if (fi < 256) files[fi] = keep(user, full);
     }
 }
@@ -433,7 +457,7 @@ static void parse_unit(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit_end,
     line_header h;
     if (!read_header(c, unit_end, &h))
         return;
-    parse_v5_tables(keep_in_dl, dl, c, files, lstr, lstr_size, str, str_size);
+    parse_v5_tables(keep_in_dl, dl, dl, c, files, lstr, lstr_size, str, str_size);
     if (!c->ok)
         return;
 
@@ -541,7 +565,7 @@ int dwarf_line_files(const elf_image *im, uint32_t offset, const char **files, i
     line_header h;
     if (!read_header(&c, c.end, &h))
         return 0;
-    parse_v5_tables(keep, user, &c, all, lstr, lstr_size, dstr, dstr_size);
+    parse_v5_tables(keep, user, NULL, &c, all, lstr, lstr_size, dstr, dstr_size);
     int count = 0;
     for (int i = 0; i < 256 && i < max; i++)
         if ((files[i] = all[i]) != NULL)
@@ -677,6 +701,14 @@ static bool addr_to_src(const dwarf_line_t *dl, uint16_t addr, int in, const cha
     if (line)
         *line = r->line;
     return true;
+}
+
+int dwarf_line_dirs(const dwarf_line_t *dl, const char **dirs, int max)
+{
+    int n = 0;
+    for (; dl && n < dl->ndirs && n < max; n++)
+        dirs[n] = dl->dirs[n];
+    return n;
 }
 
 bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,

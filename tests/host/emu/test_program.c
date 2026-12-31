@@ -9,6 +9,7 @@
 #include "core/wdc/sram.h"
 #include "utest.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #ifndef TEST_FIXTURE
@@ -276,11 +277,51 @@ UTEST(program, an_address_means_what_is_loaded)
     program_close();
 }
 
+static void copy(const char *from, const char *to)
+{
+    FILE *in = fopen(from, "rb"), *out = fopen(to, "wb");
+    for (int c; in && out && (c = fgetc(in)) != EOF;)
+        fputc(c, out);
+    if (in)
+        fclose(in);
+    if (out)
+        fclose(out);
+}
+
+/* catches: a project that was moved has no sources when the ROM is named
+ * without a directory, as it is from the directory it is in. */
+UTEST(program, a_moved_source_is_beside_the_elf_file)
+{
+    remove("program_moved.h");
+    copy(TEST_FIXTURE, "program_moved.elf");
+    ASSERT_TRUE(program_open("program_moved.elf"));
+    /* A file of a directory of the build that is not on this machine. */
+    const char *dirs[8];
+    const char *dir = NULL;
+    for (int i = dwarf_line_dirs(program_lines(), dirs, 8); i-- > 0;)
+        if (strcmp(dirs[i], "."))
+            dir = dirs[i];
+    ASSERT_TRUE(dir != NULL);
+    char file[1024], path[1024];
+    snprintf(file, sizeof file, "%s/program_moved.h", dir);
+    ASSERT_FALSE(program_source(file, path, sizeof path));
+    ASSERT_STREQ(file, path);
+    copy(TEST_FIXTURE, "program_moved.h");
+    ASSERT_TRUE(program_source(file, path, sizeof path));
+    FILE *f = fopen(path, "rb");
+    ASSERT_TRUE(f != NULL);
+    fclose(f);
+    program_close();
+    remove("program_moved.h");
+    remove("program_moved.elf");
+}
+
 UTEST_MAIN()
 
 /* catches: a window that names an address shows another symbol's name, takes
- * the middle of an instruction for the start of a line of source, or opens the
- * wrong line of source for where a name is defined */
+ * the middle of an instruction for the start of a line of source, opens the
+ * wrong line of source for where a name is defined, or names a zero-page
+ * operand by a constant that has its value */
 UTEST(where, names_an_address)
 {
     ASSERT_TRUE(program_open(TEST_FIXTURE));
@@ -296,6 +337,13 @@ UTEST(where, names_an_address)
     ASSERT_TRUE(w.decl_file == NULL && w.decl_line == 0);
     ASSERT_STREQ("g_rect", w.base);
     ASSERT_EQ(1u, w.offset);
+
+    /* A register of llvm-mos is a place, and another absolute symbol is a
+     * number: RIA_OP_EXIT is $FF. */
+    program_where(0x0004, &w);
+    ASSERT_STREQ("__rc4", w.label);
+    program_where(0x00ff, &w);
+    ASSERT_TRUE(w.label == NULL);
 
     uint16_t main_addr;
     ASSERT_TRUE(dwarf_line_func_addr(program_lines(), "main", &main_addr, NULL));

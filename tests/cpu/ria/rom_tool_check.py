@@ -95,15 +95,18 @@ CC65 = """\
 file\tid=0,name="a.c",mod=0
 file\tid=1,name="b.s",mod=1
 file\tid=2,name="ram.inc",mod=1
+file\tid=3,name="../up.c",mod=2
 line\tid=0,file=1,line=7
 line\tid=1,file=1,line=8,span=0
 line\tid=2,file=2,line=4
 line\tid=3,file=1,line=9
 mod\tid=0,name="a.o",file=0
 mod\tid=1,name="b.o",file=1
+mod\tid=2,name="up.o",file=3
 scope\tid=0,name="",mod=0
 scope\tid=1,name="",mod=1
-seg\tid=0,name="BSS",start=0x001000,size=0x0018,type=rw
+scope\tid=2,name="",mod=2
+seg\tid=0,name="BSS",start=0x001000,size=0x001E,type=rw
 seg\tid=1,name="CODE",start=0x000200,size=0x0007,type=ro
 span\tid=0,seg=1,start=0,size=1
 sym\tid=0,name="_pts",scope=0,val=0x1000,seg=0,type=lab
@@ -112,6 +115,7 @@ sym\tid=2,name="_byte",scope=0,val=0x1015,seg=0,type=lab
 sym\tid=3,name="LINNUM",scope=1,def=2,val=0x1016,seg=0,type=lab
 sym\tid=4,name="loop",scope=1,def=0,val=0x200,seg=1,type=lab
 sym\tid=5,name="msg",scope=1,def=3,val=0x201,seg=1,size=6,type=lab
+sym\tid=6,name="_far",scope=2,val=0x1018,seg=0,type=lab
 """
 
 
@@ -228,13 +232,15 @@ def check_symbols(scratch):
         same(name, look(symbols, name), wanted)
     same("sizeof(split)", symbols.sizeof("split"), 8)
 
-    # catches: elements of a size that no number has, and an array of one
+    # catches: elements of a size that no number has, an array of one, and no
+    # size for a variable of a source that is outside the project folder
     path = os.path.join(scratch, "rom_tool.dbg")
     Path(path).write_text(CC65)
-    sizes = {"pts": {"a.c": (20, 4)}, "one": {"a.c": (1, 1)}, "byte": {"a.c": (1, None)}}
+    sizes = {"pts": {"a.c": (20, 4)}, "one": {"a.c": (1, 1)}, "byte": {"a.c": (1, None)},
+             "far": {"../up.c": (6, 3)}}  # fmt: skip
     elf = rp6502.Elf(rp6502.Cc65(path, sizes, os.path.realpath(scratch)).write_to().to_bytes())
     symbols = rp6502.Symbols(elf)
-    same("countof in cc65", [symbols.lines[n][0][3:5] for n in sizes], [(20, 4), (1, 1), (1, None)])
+    same("countof in cc65", [symbols.lines[n][0][3:5] for n in sizes], [(20, 4), (1, 1), (1, None), (6, 3)])
     # catches: bytes among the code without the size that the linker tells
     same("sizeof in cc65", symbols.sizeof("msg"), 6)
     # catches: no place for what a file with no code defines, the line of the

@@ -147,91 +147,74 @@ void outbox_send(const T &ev)
 struct BpMeta
 {
     std::string condition, logMessage;
-    std::string hitWrong;       /* what is wrong with the hit count, or empty */
+    std::string hit;            /* the hit count as the client wrote it */
+    std::string hitWrong;       /* what is wrong with it, or empty */
     std::set<std::string> told; /* the errors that the debug console has */
     enum HitOp { HIT_NONE, HIT_EQ, HIT_GE, HIT_GT, HIT_LT, HIT_LE, HIT_MULT } hitOp = HIT_NONE;
     long hitN = 0;
     unsigned long hits = 0;
     bool plain() const { return condition.empty() && logMessage.empty() && hitOp == HIT_NONE && hitWrong.empty(); }
 };
-/* A breakpoint in an overlay waits until that is loaded: it is set at once, and
- * bp_filter() looks what is in memory when the 6502 gets there. */
+/* What the editor asked for. Its place, and whether the program has one for
+ * it, is in the table of dbg.c under its id, which the client has too. */
 struct Bp
 {
-    uint16_t addr;
-    int overlay = OVERLAY_NONE;
+    int id = 0;
     BpMeta meta;
     int line = 0;         /* of a source breakpoint, as it was asked for */
     std::string function; /* of a function breakpoint */
+    uint16_t addr = 0;    /* of an instruction breakpoint */
 };
 std::map<std::string, std::vector<Bp>> g_src_bps; /* source breakpoints, per file */
 std::vector<Bp> g_instr_bps, g_func_bps;
-std::vector<uint16_t> g_published; /* those that dbg.c has from here */
 
 /* Data breakpoints (watchpoints): a store/load into [addr, addr+width) trips a
- * stop. Owned by the machine thread (SetDataBreakpoints post lambda + the bus hook). */
+ * stop. */
 struct Watch
 {
-    uint16_t addr;
-    int width;
-    bool on_read, on_write;
-    bool hit = false; /* since the last instruction boundary */
+    int id = 0;
     BpMeta meta = {};
+    std::string name; /* what it watches, when that is a name of the program */
 };
 std::vector<Watch> g_watches;
 
-template <typename F>
-void each_bp(F fn)
+/* What the client gave the breakpoint with that id, or NULL for one that is
+ * not the editor's. */
+BpMeta *meta_of(int id)
 {
     for (auto &kv : g_src_bps)
         for (Bp &bp : kv.second)
-            fn(bp);
+            if (bp.id == id)
+                return &bp.meta;
     for (Bp &bp : g_instr_bps)
-        fn(bp);
+        if (bp.id == id)
+            return &bp.meta;
     for (Bp &bp : g_func_bps)
-        fn(bp);
+        if (bp.id == id)
+            return &bp.meta;
+    for (Watch &w : g_watches)
+        if (w.id == id)
+            return &w.meta;
+    return nullptr;
 }
 
-/* Gives dbg.c the addresses, after one of the lists changed. Those that the
- * window's debugger set stay. */
-void publish_bps()
+/* Takes the breakpoints of a request that is replaced out of the table. */
+template <typename T>
+void drop(std::vector<T> &bps)
 {
-    for (uint16_t a : g_published)
-        dbg_remove_breakpoint(a);
-    g_published.clear();
-    each_bp([](Bp &bp) {
-        g_published.push_back(bp.addr);
-        dbg_add_breakpoint(bp.addr);
-    });
+    for (T &bp : bps)
+        dbg_bp_remove(bp.id);
+    bps.clear();
 }
 
-/* Finds the place of a source or a function breakpoint. bound is the line that it is
- * on. */
-bool bp_place(const std::string &path, Bp &bp, int *bound)
+void drop_all()
 {
-    const dwarf_line_t *lines = program_lines();
-    if (bp.line ? !dwarf_line_src_to_addr(lines, path.c_str(), bp.line, &bp.addr, &bp.overlay, bound)
-                : !dwarf_line_func_addr(lines, bp.function.c_str(), &bp.addr, &bp.overlay))
-        return false;
-    bp.addr = dwarf_line_after_prologue(lines, bp.addr, bp.overlay);
-    return true;
-}
-
-/* Another program was opened. */
-void replace_bps()
-{
-    auto place = [](const std::string &path, std::vector<Bp> &bps) {
-        std::vector<Bp> placed;
-        int bound;
-        for (Bp &bp : bps)
-            if (bp_place(path, bp, &bound))
-                placed.push_back(bp);
-        bps = placed;
-    };
     for (auto &kv : g_src_bps)
-        place(kv.first, kv.second);
-    place("", g_func_bps);
-    publish_bps();
+        drop(kv.second);
+    g_src_bps.clear();
+    drop(g_instr_bps);
+    drop(g_func_bps);
+    drop(g_watches);
 }
 
 /* Read a byte of 6502 memory — the callback the variable resolvers use to fetch
@@ -319,6 +302,22 @@ const char *reason_str(int r)
     }
 }
 
+/* The reason of a stop at a breakpoint of the editor, by how it was set there. */
+const char *origin_str(int origin)
+{
+    switch (origin)
+    {
+    case DBG_BP_FUNCTION:
+        return "function breakpoint";
+    case DBG_BP_INSTRUCTION:
+        return "instruction breakpoint";
+    case DBG_BP_DATA:
+        return "data breakpoint";
+    default:
+        return "breakpoint";
+    }
+}
+
 void out_flush();
 
 std::string g_stop_wrong; /* the error of a breakpoint that this stop is for */
@@ -335,7 +334,8 @@ void show_running()
     outbox_send(ev);
 }
 
-void show_stopped(const std::string &reason, const std::string &description)
+void show_stopped(const std::string &reason, const std::string &description,
+                  const dap::array<dap::integer> &ids = {})
 {
     g_stop_gen++; /* a new stop: expandable-variable refs from the last one are stale */
     show_running();
@@ -346,16 +346,57 @@ void show_stopped(const std::string &reason, const std::string &description)
     ev.allThreadsStopped = true;
     if (!description.empty())
         ev.description = description;
+    if (!ids.empty())
+        ev.hitBreakpointIds = ids;
     outbox_send(ev);
     g_shown_stopped = true;
     g_shown_pc = dbg_stop_pc();
     g_shown_sp = w65c02_s(cpu());
 }
 
+std::string hex16(addr_t v);
+
+/* A breakpoint of the overlay in the words of a stop. The client has no mark
+ * for one, so the stop says whose it is. */
+std::string window_text(const dbg_bp_t *bp)
+{
+    std::string text = "breakpoint of the emulator";
+    if (bp->kind == DBG_BP_RUN)
+        return text;
+    if (bp->kind == DBG_BP_IRQ || bp->kind == DBG_BP_NMI)
+        return text + (bp->kind == DBG_BP_IRQ ? ": IRQ" : ": NMI");
+    char what[64];
+    dbg_bp_what(bp, what, sizeof what);
+    program_where_t w;
+    program_where(bp->addr, &w);
+    const std::string kind(what, 4); /* byte or word */
+    return text + ": " + kind + " at " + (w.label ? w.label : hex16(bp->addr)) + (what + 4);
+}
+
+/* A stop at breakpoints names those of the editor by their ids, and has the
+ * reason of one of them. One at breakpoints of the overlay alone says so. */
 void send_stopped(int reason)
 {
     program_look();
-    show_stopped(reason_str(reason), g_stop_wrong);
+    std::string why = reason_str(reason), description = g_stop_wrong, local;
+    dap::array<dap::integer> ids;
+    for (int i = 0; (reason == DBG_REASON_BREAKPOINT || reason == DBG_REASON_DATA) && i < dbg_bp_count(); i++)
+    {
+        const dbg_bp_t *bp = dbg_bp_at(i);
+        if (!bp->stopped)
+            continue;
+        if (bp->origin == DBG_BP_WINDOW)
+            local = window_text(bp);
+        else
+        {
+            if (ids.empty())
+                why = origin_str(bp->origin);
+            ids.push_back(bp->id);
+        }
+    }
+    if (ids.empty() && description.empty())
+        description = local;
+    show_stopped(why, description, ids);
     g_stop_wrong.clear();
 }
 
@@ -1688,13 +1729,10 @@ std::string condition_wrong(const BpMeta &m, const std::string &why)
     return "condition \"" + m.condition + "\": " + why;
 }
 
-/* The condition and the hit count that the client gave a breakpoint. One that
- * cannot be read shows as unverified, and stops when it is reached. */
-template <typename B>
-void set_meta(const B &from, BpMeta &m, dap::Breakpoint &shown)
+/* A condition or a hit count that cannot be read shows as unverified, and the
+ * breakpoint stops when it is reached. */
+void show_wrong(const BpMeta &m, dap::Breakpoint &shown)
 {
-    m.condition = from.condition.value("");
-    parse_hit(from.hitCondition.value(""), m);
     std::string wrong = m.hitWrong;
     std::string why = m.condition.empty() ? "" : misread(m.condition);
     if (!why.empty())
@@ -1703,6 +1741,16 @@ void set_meta(const B &from, BpMeta &m, dap::Breakpoint &shown)
         return;
     shown.verified = false;
     shown.message = wrong;
+}
+
+/* The condition and the hit count that the client gave a breakpoint. */
+template <typename B>
+void set_meta(const B &from, BpMeta &m, dap::Breakpoint &shown)
+{
+    m.condition = from.condition.value("");
+    m.hit = from.hitCondition.value("");
+    parse_hit(m.hit, m);
+    show_wrong(m, shown);
 }
 
 /* Hit-count test, after the condition held and m.hits was bumped. */
@@ -1792,52 +1840,120 @@ bool bp_stops(BpMeta &m, uint16_t pc)
     return true;
 }
 
-/* The machine thread's gate registered via dbg_set_break_filter: dbg.c has an
- * address of the breakpoints. Runs while the CPU is live at an instruction
- * boundary, so eval reads the about-to-execute frame/registers directly, under the
- * machine lock, which every writer holds, the reader thread's Set and Write
- * handlers too. */
+/* The machine thread's gate registered via dbg_set_break_filter, for each
+ * breakpoint of the table that is reached: one of the editor's stops by what the
+ * client gave it. Runs while the CPU is live at an instruction boundary, so eval
+ * reads the about-to-execute frame/registers directly, under the machine lock,
+ * which every writer holds, the reader thread's Write handlers too. */
 bool bp_filter(uint16_t pc)
 {
-    bool ours = false, stop = false, looked = false;
-    each_bp([&](Bp &bp) {
-        if (bp.addr != pc)
-            return;
-        ours = true;
-        if (!looked)
-            program_look();
-        looked = true;
-        stop = (overlays_visible(program_overlays(), bp.overlay) && bp_stops(bp.meta, pc)) || stop;
-    });
-    return stop || !ours; /* the window's debugger has its own */
-}
-
-/* Runs on the machine thread mid-cycle; the store has already landed, so we latch a
- * stop for the next instruction boundary (standard watchpoint semantics). */
-void dbg_watch_on_access(uint16_t addr, uint8_t val, bool is_write)
-{
-    (void)val;
-    for (Watch &w : g_watches)
-    {
-        if (is_write ? !w.on_write : !w.on_read) continue;
-        if (addr < w.addr || addr >= (uint32_t)w.addr + w.width) continue;
-        w.hit = true;
-        dbg_note_data_stop(addr);
-    }
-}
-
-/* Whether one of the data breakpoints that were hit stops. */
-bool watch_filter(uint16_t pc)
-{
+    dbg_bp_t *bp = dbg_bp_asked();
+    BpMeta *m = meta_of(bp->id);
+    if (!m || m->plain())
+        return true;
     program_look();
-    bool stop = false;
+    const bool stops = bp_stops(*m, pc);
+    bp->hits = m->hits;
+    return stops;
+}
+
+/* What the table shows of what the client gave a breakpoint. */
+void meta_texts(const BpMeta &m, dbg_bp_t &e)
+{
+    e.condition = const_cast<char *>(m.condition.c_str());
+    e.hit_rule = const_cast<char *>(m.hit.c_str());
+    e.log = const_cast<char *>(m.logMessage.c_str());
+}
+
+/* Finds the place of a breakpoint of the editor in the program that is open and
+ * has the table know it, a new one too. What the client is to show for it: one
+ * without a place stays, unverified, for a program that has one. */
+dap::Breakpoint bp_settle(Bp &bp, const std::string &path)
+{
+    const dwarf_line_t *lines = program_lines();
+    uint16_t addr = bp.addr;
+    int overlay = OVERLAY_NONE, bound = bp.line;
+    bool placed = true;
+    if (bp.line)
+        placed = dwarf_line_src_to_addr(lines, path.c_str(), bp.line, &addr, &overlay, &bound);
+    else if (!bp.function.empty())
+        placed = dwarf_line_func_addr(lines, bp.function.c_str(), &addr, &overlay);
+    if (placed && (bp.line || !bp.function.empty()))
+        addr = dwarf_line_after_prologue(lines, addr, overlay);
+    if (bp.id)
+        dbg_bp_place(bp.id, placed, addr, overlay);
+    else
+    {
+        const std::string name = bp.line ? base_name(path) + ":" + std::to_string(bp.line) : bp.function;
+        dbg_bp_t e = {};
+        e.kind = DBG_BP_RUN;
+        e.origin = bp.line ? DBG_BP_SOURCE : bp.function.empty() ? DBG_BP_INSTRUCTION : DBG_BP_FUNCTION;
+        e.enabled = true;
+        e.placed = placed;
+        e.addr = addr;
+        e.overlay = overlay;
+        e.name = const_cast<char *>(name.c_str());
+        meta_texts(bp.meta, e);
+        bp.id = dbg_bp_add(&e);
+    }
+    dap::Breakpoint shown;
+    shown.id = bp.id;
+    shown.verified = placed;
+    if (bp.line)
+        shown.line = placed ? bound : bp.line;
+    if (placed)
+        shown.instructionReference = hex16(addr);
+    else
+        shown.message = bp.line ? "line " + std::to_string(bp.line) + " has no code"
+                                : "function '" + bp.function + "' is not defined";
+    show_wrong(bp.meta, shown);
+    return shown;
+}
+
+/* The same for a data breakpoint after another program was opened: it goes
+ * where its name is in that. */
+dap::Breakpoint watch_settle(Watch &w)
+{
+    program_value_t v;
+    char why[128] = "it was set in another program";
+    const bool placed = !w.name.empty() &&
+                        program_look_up(PROGRAM_ADDRESS, w.name.data(), w.name.size(), &v, why, sizeof why) &&
+                        v.address && !v.xram;
+    dbg_bp_place(w.id, placed, placed ? (uint16_t)v.value : dbg_bp_find(w.id)->addr, OVERLAY_NONE);
+    dap::Breakpoint shown;
+    shown.id = w.id;
+    shown.verified = placed;
+    if (!placed)
+        shown.message = why;
+    show_wrong(w.meta, shown);
+    return shown;
+}
+
+/* Another program was opened: each breakpoint of the editor is where that has
+ * its line, its function or its name, and the client is told of those that are
+ * elsewhere now or nowhere. */
+void program_changed()
+{
+    if (program_generation() == g_program)
+        return;
+    g_program = program_generation();
+    g_varnodes.clear();
+    auto settle = [](int id, const std::function<dap::Breakpoint()> &again) {
+        const dbg_bp_t was = *dbg_bp_find(id);
+        dap::BreakpointEvent ev;
+        ev.reason = "changed";
+        ev.breakpoint = again();
+        const dbg_bp_t *is = dbg_bp_find(id);
+        if (is->placed != was.placed || is->addr != was.addr || is->overlay != was.overlay)
+            outbox_send(ev);
+    };
+    for (auto &kv : g_src_bps)
+        for (Bp &bp : kv.second)
+            settle(bp.id, [&]() { return bp_settle(bp, kv.first); });
+    for (Bp &bp : g_func_bps)
+        settle(bp.id, [&]() { return bp_settle(bp, ""); });
     for (Watch &w : g_watches)
-        if (w.hit)
-        {
-            w.hit = false;
-            stop = bp_stops(w.meta, pc) || stop;
-        }
-    return stop;
+        settle(w.id, [&]() { return watch_settle(w); });
 }
 
 /* ---- the debug console ----
@@ -1884,12 +2000,7 @@ Typed *g_pausing;            /* its pause has not come yet, and what is typed af
 void said(void *user, bool ok, const char *text)
 {
     Typed *t = static_cast<Typed *>(user);
-    if (program_generation() != g_program)
-    {
-        g_program = program_generation();
-        g_varnodes.clear();
-        replace_bps();
-    }
+    program_changed();
     t->answers += (t->next ? "\n" : "") + std::string(text ? text : "ok");
     if (ok && ++t->next < t->lines.size())
     {
@@ -2128,8 +2239,6 @@ extern "C" void dap_start(void)
     dbg_set_stopped_cb(on_stopped);
     dbg_set_line_lookup(line_lookup);
     dbg_set_break_filter(bp_filter);
-    dbg_set_watch_cb(dbg_watch_on_access);
-    dbg_set_data_filter(watch_filter);
     manifold_set_std_tap(std_tap);
     script_open();
 
@@ -2212,13 +2321,7 @@ extern "C" void dap_start(void)
             g_reached_entry = false;
             g_launch_done = false;
             g_terminated = false;
-            dbg_clear_breakpoints();
-            g_published.clear();
-            g_instr_bps.clear();
-            g_src_bps.clear();
-            g_func_bps.clear();
-            g_watches.clear();
-            dbg_watch_armed = 0;
+            drop_all(); /* the client sends its breakpoints again; the overlay's stay */
             dbg_stop_at_entry();   /* hold at the first instruction for config */
             if (!program.empty())
             {
@@ -2248,31 +2351,18 @@ extern "C" void dap_start(void)
          * respond() is thread-safe and may fire after we return. */
         post([path, sbs, respond]() {
             dap::SetBreakpointsResponse r;
-            std::vector<Bp> bps;
+            std::vector<Bp> &bps = g_src_bps[path];
+            drop(bps); /* this request has all of the file */
             for (auto &sb : sbs)
             {
-                dap::Breakpoint ob;
-                Bp bp = {};
-                int bound = 0;
+                dap::Breakpoint unused;
+                Bp bp;
                 bp.line = (int)sb.line;
-                if (bp_place(path, bp, &bound))
-                {
-                    ob.verified = true;
-                    ob.line = bound;
-                    ob.instructionReference = hex16(bp.addr);
-                    set_meta(sb, bp.meta, ob);
-                    bp.meta.logMessage = sb.logMessage.value("");
-                    bps.push_back(bp);
-                }
-                else
-                {
-                    ob.verified = false;
-                    ob.line = sb.line;
-                }
-                r.breakpoints.push_back(ob);
+                set_meta(sb, bp.meta, unused);
+                bp.meta.logMessage = sb.logMessage.value("");
+                r.breakpoints.push_back(bp_settle(bp, path));
+                bps.push_back(bp);
             }
-            g_src_bps[path] = bps; /* this request has all of the file */
-            publish_bps();
             outbox([respond, r]() { respond(r); });
         });
     });
@@ -2331,8 +2421,11 @@ extern "C" void dap_start(void)
                 int line = 0;
                 if (src_addr_to_line(g_frames[(size_t)i].src_pc, &file, &line))
                 {
+                    /* The editor opens the file where it is now. */
+                    char path[1024];
+                    program_source(file, path, sizeof path);
                     dap::Source src;
-                    src.path = file;
+                    src.path = path;
                     src.name = base_name(file);
                     f.source = src;
                     f.line = line;
@@ -2494,29 +2587,27 @@ extern "C" void dap_start(void)
         return dap::StepOutResponse();
     });
 
-    g_session->registerHandler([](const dap::SetInstructionBreakpointsRequest &req) {
-        machine_lock lk; /* the machine and the source maps are the machine thread's */
-        dap::SetInstructionBreakpointsResponse r;
-        /* DAP replace-semantics: this request carries the full instruction-bp set. */
-        auto addrs = std::make_shared<std::vector<Bp>>();
-        for (auto &bp : req.breakpoints)
-        {
-            long a = (long)parse_addr(bp.instructionReference);
-            if (bp.offset.has_value())
-                a += bp.offset.value();
-            uint16_t addr = (uint16_t)(a & 0xFFFF);
-            dap::Breakpoint ob;
-            ob.verified = true;
-            ob.instructionReference = hex16(addr);
-            addrs->push_back(Bp{addr});
-            set_meta(bp, addrs->back().meta, ob);
-            r.breakpoints.push_back(ob);
-        }
-        post([addrs]() {
-            g_instr_bps = *addrs;
-            publish_bps();
+    /* As SetBreakpoints: on the machine thread, after a launch that waits there. */
+    g_session->registerHandler([](const dap::SetInstructionBreakpointsRequest &req,
+                                  std::function<void(dap::SetInstructionBreakpointsResponse)> respond) {
+        auto ibs = req.breakpoints;
+        post([ibs, respond]() {
+            dap::SetInstructionBreakpointsResponse r;
+            drop(g_instr_bps); /* DAP replace-semantics: this request carries the full instruction-bp set. */
+            for (auto &ib : ibs)
+            {
+                long a = (long)parse_addr(ib.instructionReference);
+                if (ib.offset.has_value())
+                    a += ib.offset.value();
+                dap::Breakpoint unused;
+                Bp bp;
+                bp.addr = (uint16_t)(a & 0xFFFF);
+                set_meta(ib, bp.meta, unused);
+                r.breakpoints.push_back(bp_settle(bp, ""));
+                g_instr_bps.push_back(bp);
+            }
+            outbox([respond, r]() { respond(r); });
         });
-        return r;
     });
 
     g_session->registerHandler([](const dap::ReadMemoryRequest &req) {
@@ -2782,44 +2873,55 @@ extern "C" void dap_start(void)
                 return r;
             }
             if (w <= 0 || w > 256) w = 1;
+            /* The name comes too when it is one of the program and not of a frame or
+             * a part of another variable: another program has it elsewhere. */
             char id[16];
-            snprintf(id, sizeof id, "%04X:%d", e.addr, w);
-            r.dataId = std::string(id);
+            snprintf(id, sizeof id, "%04X:%d:", e.addr, w);
+            r.dataId = std::string(id) + (req.variablesReference.has_value() ? "" : req.name);
             r.description = req.name;
             r.accessTypes = {std::string("read"), std::string("write"), std::string("readWrite")};
             r.canPersist = false;
             return r;
         });
 
-    g_session->registerHandler([](const dap::SetDataBreakpointsRequest &req) {
-        machine_lock lk; /* the machine and the source maps are the machine thread's */
-        dap::SetDataBreakpointsResponse r;
-        auto watches = std::make_shared<std::vector<Watch>>();
-        for (auto &db : req.breakpoints)
-        {
-            dap::Breakpoint ob;
-            unsigned addr = 0, width = 1;
-            if (sscanf(db.dataId.c_str(), "%x:%u", &addr, &width) == 2)
+    g_session->registerHandler([](const dap::SetDataBreakpointsRequest &req,
+                                  std::function<void(dap::SetDataBreakpointsResponse)> respond) {
+        auto dbs = req.breakpoints;
+        post([dbs, respond]() {
+            dap::SetDataBreakpointsResponse r;
+            drop(g_watches);
+            for (auto &db : dbs)
             {
-                Watch w;
-                w.addr = (uint16_t)addr;
-                w.width = (int)(width ? width : 1);
-                std::string acc = db.accessType.value("write");
-                w.on_write = (acc == "write" || acc == "readWrite");
-                w.on_read = (acc == "read" || acc == "readWrite");
-                ob.verified = true;
-                set_meta(db, w.meta, ob);
-                watches->push_back(w);
+                dap::Breakpoint ob;
+                unsigned addr = 0, width = 1;
+                int name = 0;
+                if (sscanf(db.dataId.c_str(), "%x:%u:%n", &addr, &width, &name) >= 2)
+                {
+                    Watch w;
+                    w.name = name ? db.dataId.substr((size_t)name) : "";
+                    const std::string acc = db.accessType.value("write");
+                    dbg_bp_t e = {};
+                    e.kind = DBG_BP_ACCESS;
+                    e.origin = DBG_BP_DATA;
+                    e.enabled = e.placed = true;
+                    e.addr = (uint16_t)addr;
+                    e.width = (uint16_t)(width ? width : 1);
+                    e.overlay = OVERLAY_NONE;
+                    e.write = (acc == "write" || acc == "readWrite");
+                    e.read = (acc == "read" || acc == "readWrite");
+                    e.name = const_cast<char *>(w.name.c_str());
+                    ob.verified = true;
+                    set_meta(db, w.meta, ob);
+                    meta_texts(w.meta, e);
+                    ob.id = w.id = dbg_bp_add(&e);
+                    g_watches.push_back(w);
+                }
+                else
+                    ob.verified = false;
+                r.breakpoints.push_back(ob);
             }
-            else
-                ob.verified = false;
-            r.breakpoints.push_back(ob);
-        }
-        post([watches]() {
-            g_watches = *watches;
-            dbg_watch_armed = (int)g_watches.size();
+            outbox([respond, r]() { respond(r); });
         });
-        return r;
     });
 
     /* Function breakpoints: resolve each name to its entry on the machine thread
@@ -2831,24 +2933,16 @@ extern "C" void dap_start(void)
             auto fbs = req.breakpoints;
             post([fbs, respond]() {
                 dap::SetFunctionBreakpointsResponse r;
-                g_func_bps.clear();
+                drop(g_func_bps);
                 for (auto &fb : fbs)
                 {
-                    dap::Breakpoint ob;
-                    Bp bp = {};
+                    dap::Breakpoint unused;
+                    Bp bp;
                     bp.function = fb.name;
-                    if (bp_place("", bp, nullptr))
-                    {
-                        ob.verified = true;
-                        ob.instructionReference = hex16(bp.addr);
-                        set_meta(fb, bp.meta, ob);
-                        g_func_bps.push_back(bp);
-                    }
-                    else
-                        ob.verified = false;
-                    r.breakpoints.push_back(ob);
+                    set_meta(fb, bp.meta, unused);
+                    r.breakpoints.push_back(bp_settle(bp, ""));
+                    g_func_bps.push_back(bp);
                 }
-                publish_bps();
                 outbox([respond, r]() { respond(r); });
             });
         });
@@ -2909,6 +3003,7 @@ extern "C" void dap_pump(void)
         }
     }
 
+    program_changed();
     if (g_launch_done)
         type_lines();
     if (!dbg_is_stopped())

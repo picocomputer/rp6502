@@ -77,7 +77,7 @@ typedef struct
     int64_t value;
     bool has_value; /* false for what is not in the linked program, or not as its type says */
     dwarf_place_t place; /* of a variable */
-    bool number; /* an equate of assembly, which can be an address in any memory */
+    bool number; /* an equate of assembly, which can be an address in any memory; not a register __rcN of llvm-mos */
     bool function;
     bool xram;
     int overlay;

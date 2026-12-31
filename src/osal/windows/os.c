@@ -282,3 +282,18 @@ FILE *os_fopen(const char *path, const char *mode)
     free(wmode);
     return f;
 }
+
+bool os_file_time(const char *path, int64_t *seconds)
+{
+    api_errno ignored;
+    wchar_t *wpath = win_utf8_to_wide(path, &ignored);
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    bool ok = wpath && GetFileAttributesExW(wpath, GetFileExInfoStandard, &data);
+    free(wpath);
+    if (!ok)
+        return false;
+    /* A FILETIME counts 100 ns from 1601. */
+    uint64_t t = (uint64_t)data.ftLastWriteTime.dwHighDateTime << 32 | data.ftLastWriteTime.dwLowDateTime;
+    *seconds = (int64_t)(t / 10000000u) - 11644473600ll;
+    return true;
+}
