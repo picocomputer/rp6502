@@ -58,7 +58,6 @@ extern "C"
 #include "sokol/sokol_app.h"
 #include "sokol/sokol_gfx.h"
 #include "sokol/util/sokol_imgui.h" /* simgui_* + simgui_imtextureid */
-#include "sokol/util/sokol_app_imgui.h" /* the host's frame timing and events */
 
 /* chips UI headers — CHIPS_UI_IMPL is set by CMake on this TU only. Order per
  * ui_dbg.h's "include before the implementation" note. All come from
@@ -705,14 +704,6 @@ static void dbgui_draw_menu(void)
             }
             if (ImGui::IsItemDeactivatedAfterEdit())
                 ImGui::MarkIniSettingsDirty();
-            /* sokol's own windows of what the desktop gives the emulator. */
-            if (ImGui::BeginMenu("Host"))
-            {
-                sappimgui_draw_hud_menu_item("Frame Timing");
-                sappimgui_draw_event_menu_item("Events");
-                sappimgui_draw_publicstate_menu_item("Window");
-                ImGui::EndMenu();
-            }
             if (ImGui::MenuItem("Fullscreen", nullptr, sapp_is_fullscreen()))
                 sapp_toggle_fullscreen();
             ImGui::Separator();
@@ -749,7 +740,6 @@ void dbgui_init(float display_scale)
                                          * cursor writer; a second per-frame setter
                                          * double-applies and flickers on X11/WSLg */
     simgui_setup(&sd);
-    sappimgui_setup();
     /* The debugger's windows are built under the machine's lock, which no call
      * to the desktop's clipboard may be made under: the OS may keep one
      * waiting on another program. A copy goes where the machine's do, to be
@@ -899,7 +889,6 @@ void dbgui_discard(void)
     ui_dbg_discard(&g_dbg);
     sg_destroy_view(g_credits_icon_view);
     sg_destroy_image(g_credits_icon_img);
-    sappimgui_shutdown();
     simgui_shutdown();
     g_inited = false;
 }
@@ -917,7 +906,6 @@ void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale)
     fd.delta_time = delta_time;
     fd.dpi_scale = dpi_scale;
     simgui_new_frame(&fd);
-    sappimgui_track_frame();
 }
 
 /* Dockspace central-node rect in framebuffer pixels, refreshed each dbgui_draw and
@@ -1054,7 +1042,6 @@ void dbgui_draw(void)
      * them has the focus, and the program's otherwise. */
     code_draw("Disassembler", &g_code_open);
     g_step_keys = code_focused();
-    sappimgui_draw();
     code_source_draw("Source", &g_source_open);
     vars_stack_draw("Call Stack", &g_stack_open);
     vars_draw("Variables", &g_vars_open);
@@ -1160,7 +1147,6 @@ bool dbgui_handle_event(const void *evp)
 {
     const sapp_event *e = (const sapp_event *)evp;
     simgui_handle_event(e);
-    sappimgui_track_event(e);
     ImGuiIO &io = ImGui::GetIO();
     switch (e->type)
     {
