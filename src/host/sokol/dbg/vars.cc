@@ -142,6 +142,14 @@ void vars_draw(const char *title, bool *open)
         ImGui::End();
         return;
     }
+    /* What is loaded changes while the program runs, and with it the globals. */
+    static int wait;
+    if (wait-- <= 0)
+    {
+        wait = 15;
+        if (program_overlays()->count)
+            program_look();
+    }
     dap_view_begin();
     const std::vector<dap_view_frame> frames = dap_view_frames();
     if (g_frame >= frames.size())

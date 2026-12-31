@@ -117,6 +117,15 @@ expect far.g == $18E2 and far.c == $18F0
 uint8($4000) = [16, 17, 18, 19, 20, 21, 22, 23, 99, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
 expect uint8(door) == 99
 expect castle.uint8(door) == 99 and castle.uint8($4009) == 25
+# An overlay inside another has a path, and so has a name in it. The name alone
+# finds it too, and it is in the memory of both overlays.
+uint8($4100) = [64, 65, 66, 67, 68, 69, 70, 71]
+expect castle.hall.uint8(castle.torch) == 66 and castle.hall.uint8($4103) == 67
+expect uint8(torch) == 66 and castle.uint8(torch) == 66
+# The last name of an overlay is the one that is loaded now, a name between its
+# parentheses is its own, and a name of the overlay around it at its addresses
+# is in it too.
+expect hall.uint8(torch) == 66 and castle.hall.uint8(torch) == 66 and hall.uint8(lobby) == 65
 uint8($4000) = [128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159]
 expect cave.uint8(bats) == 136
 

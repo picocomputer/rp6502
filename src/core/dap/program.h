@@ -76,6 +76,11 @@ typedef struct
 } program_where_t;
 void program_where(uint16_t addr, program_where_t *out);
 
+/* The name of an address of RAM as the source of an overlay has it: of the
+ * symbols there, one of the innermost overlay around it that has any, without
+ * the path of that overlay. NULL for none. */
+const char *program_name_in(int overlay, uint16_t addr);
+
 /* The same for an address of XRAM, where there are only the names. */
 void program_where_xram(uint16_t addr, program_where_t *out);
 
@@ -108,8 +113,10 @@ typedef struct
 } program_value_t;
 
 /* Looks up a name, or the path of a source from the project folder, a / and a
- * name. A . leads to a part of a struct, and .size is a size. On a failure why
- * says why, with the words of Symbols in rp6502.py. */
+ * name. A . leads to a part of a struct, and .size is a size. What is in an
+ * overlay with a block has the path of that before it, as dialect5.LINNUM,
+ * whatever is loaded. Without the path it is the one in what is loaded now. On
+ * a failure why says why, with the words of Symbols in rp6502.py. */
 bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size);
 

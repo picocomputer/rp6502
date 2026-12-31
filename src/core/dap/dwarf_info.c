@@ -1396,7 +1396,7 @@ static void collect_symbols(dwarf_info_t *di, const elf_image *im)
         add->size = room;
         add->function = kind == 2 /* STT_FUNC */;
         add->overlay = overlays_of_section(di->ov, home);
-        add->xram = home < di->ov->nsections && di->ov->xram[home];
+        add->xram = home < di->ov->nsections && di->ov->in_xram[home];
     }
     qsort(di->names, (size_t)di->nnames, sizeof *di->names, name_cmp);
     int kept = 0;

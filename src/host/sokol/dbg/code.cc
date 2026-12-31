@@ -246,9 +246,15 @@ const char *code_base_name(const char *path)
 }
 
 static std::map<std::string, std::vector<std::string>> g_sources;
-/* By source file and line, where the line's code begins, among what is loaded.
- * A file that only defines names, such as one of variables, has no lines here. */
-static std::map<std::string, std::map<int, uint16_t>> g_line_addr;
+/* By source file and line, where the line's code begins in each overlay that
+ * has it, loaded or not, and in none. A file that only defines names, such as
+ * one of variables, has no lines here. */
+struct Place
+{
+    uint16_t addr;
+    int overlay;
+};
+static std::map<std::string, std::map<int, std::vector<Place>>> g_line_addr;
 
 /* The lines of a source file, by the name that the ELF file has for it. The
  * file is where program_source finds it. Empty when it is not found. */
@@ -358,11 +364,26 @@ static void make_rows(void)
         program_where_t w;
         program_where((uint16_t)a, &w);
         start[a] = (uint8_t)((w.starts ? 1 : 0) | (ran((uint16_t)a) ? 2 : 0));
-        if (w.starts && w.file)
-            g_line_addr[w.file].emplace(w.line, (uint16_t)a); /* the lowest address stays */
         label[a] = (uint8_t)((w.label && !w.function && !w.file && w.size ? 1 : 0) | (w.label && std::strlen(w.label) > 6 ? 2 : 0));
     }
-    (void)lines;
+    /* The lines of every overlay, loaded or not, so that a breakpoint can be
+     * where the code is yet to come: the lowest address of a line in each,
+     * and first the one that is loaded now. */
+    const overlays_t *ov = program_overlays();
+    const char *file;
+    int line, overlay;
+    uint16_t addr;
+    for (size_t i = 0; dwarf_line_row(lines, i, &file, &line, &addr, &overlay); i++)
+    {
+        if (!file)
+            continue;
+        std::vector<Place> &places = g_line_addr[file][line];
+        bool has = false;
+        for (const Place &place : places)
+            has = has || place.overlay == overlay;
+        if (!has)
+            places.insert(overlays_visible(ov, overlay) ? places.begin() : places.end(), {addr, overlay});
+    }
     int names_count;
     const dwarf_name_t *names = dwarf_info_names(program_info(), &names_count);
     for (int i = 0; i < names_count; i++)
@@ -581,16 +602,20 @@ void code_source_text(uint16_t addr, char *out, size_t size)
     std::snprintf(out, size, "%s", line);
 }
 
-/* A symbol or a hex address that was typed, as an address. On a failure why
- * says why. */
-static bool typed_address(const char *text, uint16_t *addr, char *why, size_t why_size)
+/* A symbol or a hex address that was typed, as an address, and the overlay
+ * that a symbol is in. On a failure why says why. */
+static bool typed_address(const char *text, uint16_t *addr, int *overlay, char *why, size_t why_size)
 {
     program_value_t value;
     char *end;
     unsigned long hex = std::strtoul(text[0] == '$' ? text + 1 : text, &end, 16);
     why[0] = 0;
+    *overlay = OVERLAY_NONE;
     if (program_look_up(PROGRAM_ADDRESS, text, std::strlen(text), &value, why, why_size) && value.address && !value.xram)
+    {
         *addr = (uint16_t)value.value;
+        *overlay = value.overlay;
+    }
     else if (text[0] && !*end && hex <= 0xFFFF)
         *addr = (uint16_t)hex;
     else
@@ -618,25 +643,46 @@ void code_where(uint16_t addr, char *out, size_t size)
 
 /* The rows follow the program: another one, another overlay, or an
  * instruction that ran where none was known. A look compares every overlay
- * with memory, so it is a few times a second. */
+ * with memory, so it is a few times a second, and at once when the program
+ * stops: the code that it stops in may have come since the last one. */
 static void refresh(void)
 {
+    static bool was_stopped;
+    static uint16_t was_at;
+    const bool stopped = dbg_is_stopped();
+    if (stopped && (!was_stopped || was_at != dbg_stop_pc()))
+        g_wait = 0;
+    was_stopped = stopped;
+    was_at = dbg_stop_pc();
     if (g_wait-- > 0)
         return;
     g_wait = 20;
-    if (program_overlays()->count)
+    const overlays_t *ov = program_overlays();
+    if (ov->count)
         program_look();
-    static uint32_t overlays_were;
-    uint32_t overlays_are = 0;
-    for (int i = 0; i < program_overlays()->count; i++)
-        overlays_are = overlays_are * 2 + program_overlays()->at[i].loaded;
     /* What is chosen has other lines in another program or another overlay. */
-    const bool other = g_made_for != program_generation() || overlays_are != overlays_were;
+    static std::vector<bool> loaded_were;
+    bool other = g_made_for != program_generation();
+    if (other)
+        loaded_were.clear();
+    loaded_were.resize((size_t)ov->count);
+    for (int i = 0; i < ov->count; i++)
+    {
+        const overlay_t *o = &ov->at[i];
+        if (o->loaded == loaded_were[(size_t)i])
+            continue;
+        loaded_were[(size_t)i] = o->loaded;
+        other = true;
+        /* The instructions that ran where it is are not those of what is
+         * there now. */
+        for (int k = 0; k < o->nparts && !o->xram; k++)
+            for (uint32_t a = o->parts[k].addr; a < o->parts[k].addr + o->parts[k].size; a++)
+                g_ran[a >> 3] &= (uint8_t)~(1u << (a & 7));
+    }
     if (g_rows.empty() || other || g_ran_more)
         make_rows();
     if (other)
         select_lines();
-    overlays_were = overlays_are;
 }
 
 /* ---- the window ---- */
@@ -751,7 +797,8 @@ void code_draw(const char *title, bool *open)
     if (ImGui::InputTextWithHint("##go", "go to symbol or address", go, sizeof go, ImGuiInputTextFlags_EnterReturnsTrue) && go[0])
     {
         uint16_t addr;
-        if (typed_address(go, &addr, why, sizeof why))
+        int unused;
+        if (typed_address(go, &addr, &unused, why, sizeof why))
         {
             select_set(SELECT_ANY, false, addr, 1);
             go[0] = 0;
@@ -1024,9 +1071,14 @@ void code_breakpoints_draw(const char *title, bool *open)
             if (!val[0] || *end)
                 std::snprintf(why, sizeof why, "'%s' is no number", val);
         }
-        if (!why[0] && (!has_addr || typed_address(at, &addr, why, sizeof why)))
+        int overlay = OVERLAY_NONE;
+        if (!why[0] && (!has_addr || typed_address(at, &addr, &overlay, why, sizeof why)))
         {
-            dbg_bp_window_add(bp_kind_is[kind], addr, cond, (int)v);
+            /* A symbol of an overlay means the code of that one, loaded or not. */
+            if (bp_kind_is[kind] == DBG_BP_RUN && overlay >= 0)
+                dbg_bp_window_run(addr, overlay);
+            else
+                dbg_bp_window_add(bp_kind_is[kind], addr, cond, (int)v);
             at[0] = val[0] = 0;
         }
     }
@@ -1080,8 +1132,9 @@ void code_breakpoints_draw(const char *title, bool *open)
                 code_where(bp->addr, text, sizeof text);
                 if (!dbg_bp_loaded(bp))
                 {
+                    /* What is at the address now is not what it is for. */
                     const overlays_t *ov = program_overlays();
-                    const size_t n = std::strlen(text);
+                    const size_t n = (size_t)std::snprintf(text, sizeof text, "$%04X", bp->addr);
                     if (ov && bp->overlay < ov->count)
                         std::snprintf(text + n, sizeof text - n, "  overlay '%s' is not loaded", ov->at[bp->overlay].name);
                     else
@@ -1193,25 +1246,34 @@ void code_source_draw(const char *title, bool *open)
         ImGui::TextDisabled("%s is not found", shown.c_str());
     else if (!shown.empty() && source_changed(shown.c_str()))
         ImGui::TextDisabled("%s changed after the program was built", code_base_name(shown.c_str()));
-    const std::map<int, uint16_t> none;
-    const std::map<int, uint16_t> &addrs = g_line_addr.count(shown) ? g_line_addr[shown] : none;
+    const std::map<int, std::vector<Place>> none;
+    const std::map<int, std::vector<Place>> &addrs = g_line_addr.count(shown) ? g_line_addr[shown] : none;
     const ImU32 col_pc = ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 1.0f));
     /* The breakpoints on the code of each line of the file, wherever in the
-     * line: its mark, and their addresses, each once. */
+     * line and in whichever overlay, loaded or not: its mark, and their ids. */
     std::map<int, int> marks;
-    std::set<std::pair<int, uint16_t>> marked;
+    std::set<std::pair<int, int>> marked;
     for (int i = 0; i < dbg_bp_count(); i++)
     {
         const dbg_bp_t *bp = dbg_bp_at(i);
-        const int mark = bp->kind == DBG_BP_RUN ? dbg_bp_mark(bp->addr) : DBG_MARK_NONE;
-        program_where_t w;
-        if (mark == DBG_MARK_NONE)
+        if (bp->kind != DBG_BP_RUN || !bp->placed)
             continue;
-        program_where(bp->addr, &w);
-        if (!w.file || shown != w.file)
+        const char *file = nullptr;
+        int line = 0;
+        if (bp->overlay < 0)
+        {
+            program_where_t w;
+            program_where(bp->addr, &w);
+            file = w.file;
+            line = w.line;
+        }
+        else if (!dwarf_line_src_in(program_lines(), bp->addr, bp->overlay, &file, &line))
+            file = nullptr;
+        if (!file || shown != file)
             continue;
-        marks[w.line] = std::max(marks[w.line], mark);
-        marked.emplace(w.line, bp->addr);
+        const int mark = bp->origin != DBG_BP_WINDOW ? DBG_MARK_EDITOR : bp->enabled ? DBG_MARK_ON : DBG_MARK_OFF;
+        marks[line] = std::max(marks[line], mark);
+        marked.emplace(line, bp->id);
     }
     if (!lines.empty() &&
         ImGui::BeginTable("##source", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
@@ -1260,10 +1322,16 @@ void code_source_draw(const char *title, bool *open)
                     if (ImGui::InvisibleButton("##bp", ImVec2(em * 1.6f, h)))
                     {
                         if (mark == marks.end())
-                            dbg_bp_click(code->second);
+                        {
+                            /* One breakpoint, where the line is in each overlay. */
+                            const std::vector<Place> &places = code->second;
+                            const int id = dbg_bp_window_run(places[0].addr, places[0].overlay);
+                            for (size_t k = 1; k < places.size(); k++)
+                                dbg_bp_also(id, places[k].addr, places[k].overlay);
+                        }
                         else
                             for (auto at = marked.lower_bound({line, 0}); at != marked.end() && at->first == line; at++)
-                                dbg_bp_click(at->second);
+                                dbg_bp_window_remove(at->second);
                     }
                     draw_mark(dl, p, h, mark == marks.end() ? DBG_MARK_NONE : mark->second);
                 }
@@ -1271,23 +1339,25 @@ void code_source_draw(const char *title, bool *open)
                     dl->AddTriangleFilled(ImVec2(p.x + h * 0.95f, p.y + h * 0.15f), ImVec2(p.x + h * 0.95f, p.y + h * 0.85f),
                                           ImVec2(p.x + h * 1.5f, p.y + h * 0.5f), col_pc);
                 ImGui::TableNextColumn();
-                /* A line without code is dim, and a click on one with code shows
-                 * it in the Disassembler. */
+                /* A line without code is dim, and a click on one with code that
+                 * is loaded shows it in the Disassembler. */
                 char number[16];
                 std::snprintf(number, sizeof number, "%4d", line);
                 if (!has_code)
                     ImGui::TextDisabled("%s", number);
-                else if (ImGui::Selectable(number, false, ImGuiSelectableFlags_SpanAllColumns))
+                else if (ImGui::Selectable(number, false, ImGuiSelectableFlags_SpanAllColumns) &&
+                         overlays_visible(program_overlays(), code->second[0].overlay))
                 {
                     /* The line's code: to where another line's begins. */
-                    uint32_t end = code->second;
-                    for (program_where_t w; end < 0x10000 && end - code->second < 0x400; end++)
+                    const uint16_t first = code->second[0].addr;
+                    uint32_t end = first;
+                    for (program_where_t w; end < 0x10000 && end - first < 0x400; end++)
                     {
                         program_where((uint16_t)end, &w);
                         if (!w.file || shown != w.file || w.line != line)
                             break;
                     }
-                    select_set(SELECT_SOURCE, false, code->second, end - code->second);
+                    select_set(SELECT_SOURCE, false, first, end - first);
                 }
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(lines[(size_t)i].c_str());

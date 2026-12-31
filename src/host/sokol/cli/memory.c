@@ -16,11 +16,77 @@
 #include <stdio.h>
 #include <string.h>
 
+/* The overlay that a memory names by its path, or by the last names of it, as
+ * sound for dialect5.sound: then the one that is loaded now, or else the one
+ * in what is loaded now. Without one, OVERLAY_NONE and why. */
+static int memory_overlay(const overlays_t *ov, const char *name, size_t len, char *why, size_t why_size)
+{
+    /* How many there are, are loaded, and are in an overlay that is loaded
+     * or in none, and the last of each. */
+    int found = overlays_find(ov, name, len), count = 0, loaded = 0, near = 0, there = OVERLAY_NONE, by = OVERLAY_NONE;
+    if (found >= 0)
+        return found;
+    size_t at = (size_t)snprintf(why, why_size, "memory '%.*s' is ambiguous:", (int)len, name);
+    for (int i = 0; i < ov->count; i++)
+    {
+        const overlay_t *o = &ov->at[i];
+        const size_t size = strlen(o->name);
+        if (size <= len || o->name[size - len - 1] != '.' || memcmp(o->name + size - len, name, len))
+            continue;
+        count++;
+        found = i;
+        if (o->loaded)
+        {
+            loaded++;
+            there = i;
+        }
+        if (o->parent < 0 || ov->at[o->parent].loaded)
+        {
+            near++;
+            by = i;
+        }
+        if (at < why_size)
+            at += (size_t)snprintf(why + at, why_size - at, " %s", o->name);
+    }
+    if (count == 1)
+        return found;
+    if (loaded == 1)
+        return there;
+    if (!loaded && near == 1)
+        return by;
+    if (!count)
+        snprintf(why, why_size, "unknown memory '%.*s'", (int)len, name);
+    return OVERLAY_NONE;
+}
+
+static bool memory_is_xram(const char *name, size_t len)
+{
+    return len == 4 && !memcmp(name, "xram", 4);
+}
+
 value_status_t memory_lookup(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin)
+                             expr_origin_t *origin, const char *in, size_t in_len)
 {
     program_value_t found;
-    if (!program_look_up((program_form_t)form, name, len, &found, pool->why, sizeof pool->why))
+    const overlays_t *ov = program_overlays();
+    bool is = false;
+    /* Between the parentheses of an overlay a name is that overlay's first,
+     * and then one of those around it: LINNUM of dialect4.uint8(LINNUM). */
+    if (in_len && ov->count && !memory_is_xram(in, in_len))
+    {
+        char path[512];
+        program_look();
+        int o = memory_overlay(ov, in, in_len, pool->why, sizeof pool->why);
+        if (o < 0)
+            return VALUE_REFUSED;
+        for (; o >= 0 && !is; o = ov->at[o].parent)
+        {
+            const int size = snprintf(path, sizeof path, "%s.%.*s", ov->at[o].name, (int)len, name);
+            is = size < (int)sizeof path &&
+                 program_look_up((program_form_t)form, path, (size_t)size, &found, pool->why, sizeof pool->why);
+        }
+    }
+    if (!is && !program_look_up((program_form_t)form, name, len, &found, pool->why, sizeof pool->why))
         return VALUE_NAME;
     *out = value_number(found.value);
     if (found.address)
@@ -94,25 +160,27 @@ static value_status_t memory_resolve(value_pool_t *pool, const expr_place_t *pla
     const overlays_t *ov = program_overlays();
     if (ov->count)
         program_look();
-    *in_xram = place->space_len == 4 && !memcmp(place->space, "xram", 4);
+    *in_xram = memory_is_xram(place->space, place->space_len);
     int overlay = OVERLAY_NONE;
     if (place->space_len && !*in_xram)
     {
-        for (int i = 0; i < ov->count; i++)
-            if (strlen(ov->at[i].name) == place->space_len && !memcmp(ov->at[i].name, place->space, place->space_len))
-                overlay = i;
+        overlay = memory_overlay(ov, place->space, place->space_len, pool->why, sizeof pool->why);
         if (overlay < 0)
-            return value_fail(pool, VALUE_REFUSED, "unknown memory '%.*s'", (int)place->space_len, place->space);
+            return VALUE_REFUSED;
         *in_xram = ov->at[overlay].xram;
     }
     if (of->name && of->xram != *in_xram)
         return value_fail(pool, VALUE_REFUSED, *in_xram ? "'%.*s' is not in XRAM" : "'%.*s' is in XRAM", len, of->name);
-    if (overlay >= 0 && of->name && of->overlay != overlay)
+    /* A segment that overlays share is in the overlay around them, and in each
+     * of them where its addresses are. */
+    const bool shares = overlay >= 0 && of->overlay == ov->at[overlay].parent &&
+                        place->addr >= ov->at[overlay].start && place->addr < ov->at[overlay].end;
+    if (overlay >= 0 && of->name && !shares && !overlays_within(ov, of->overlay, overlay))
         return value_fail(pool, VALUE_REFUSED, "'%.*s' is not in overlay '%s'", len, of->name, ov->at[overlay].name);
-    if (overlay < 0 && of->name)
-        overlay = of->overlay;
     if (overlay >= 0 && !ov->at[overlay].loaded)
         return value_fail(pool, VALUE_REFUSED, "overlay '%s' is not loaded", ov->at[overlay].name);
+    if (of->name && of->overlay >= 0 && !ov->at[of->overlay].loaded)
+        return value_fail(pool, VALUE_REFUSED, "overlay '%s' is not loaded", ov->at[of->overlay].name);
     if (place->addr < 0 || place->addr > 0xFFFF)
         return value_fail(pool, VALUE_REFUSED, "address must be in range(0, 65536), not %" PRId64, place->addr);
     const int64_t end = place->addr + count * place->size;

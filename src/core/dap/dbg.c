@@ -252,11 +252,38 @@ dbg_bp_t *dbg_bp_find(int id)
     return NULL;
 }
 
+int dbg_bp_also(int id, uint16_t addr, int overlay)
+{
+    const dbg_bp_t *first = dbg_bp_find(id);
+    if (!first)
+        return 0;
+    dbg_bp_t bp = *first;
+    bp.addr = addr;
+    bp.overlay = overlay;
+    bp.of = id;
+    return dbg_bp_add(&bp);
+}
+
+/* Takes the other places of a breakpoint out of the table. */
+static void remove_also(int id)
+{
+    for (int i = g_count; i--;)
+        if (g_list[i]->of == id)
+        {
+            dbg_bp_t *bp = g_list[i];
+            take_out(bp);
+            discard(bp);
+        }
+}
+
 void dbg_bp_remove(int id)
 {
     dbg_bp_t *bp = dbg_bp_find(id);
     if (!bp)
         return;
+    if (bp->of && dbg_bp_find(bp->of))
+        bp = dbg_bp_find(bp->of);
+    remove_also(bp->id);
     take_out(bp);
     discard(bp);
 }
@@ -266,6 +293,7 @@ void dbg_bp_place(int id, bool placed, uint16_t addr, int overlay)
     dbg_bp_t *bp = dbg_bp_find(id);
     if (!bp)
         return;
+    remove_also(id);
     take_out(bp);
     bp->placed = placed;
     bp->addr = addr;
@@ -370,9 +398,10 @@ bool dbg_bp_click(uint16_t addr)
             editors = true;
         else
         {
+            /* Its other places go with it, so the table is read again. */
             dbg_bp_remove(bp->id);
             removed = true;
-            i--;
+            i = first_at(addr) - 1;
         }
     }
     if (removed)
@@ -398,6 +427,8 @@ int dbg_bp_window_add(int kind, uint16_t addr, int compare, int val)
     bp.width = kind == DBG_BP_WORD ? 2 : 1;
     return dbg_bp_add(&bp);
 }
+
+int dbg_bp_window_run(uint16_t addr, int overlay) { return window_run_add(addr, overlay); }
 
 bool dbg_bp_window_switch(int id, bool on)
 {
@@ -433,7 +464,10 @@ void dbg_remove_breakpoint(uint16_t a)
 {
     for (int i = first_at(a); i < g_count && g_list[i]->addr == a; i++)
         if (g_list[i]->kind == DBG_BP_RUN && g_list[i]->origin == DBG_BP_WINDOW)
-            dbg_bp_remove(g_list[i--]->id);
+        {
+            dbg_bp_remove(g_list[i]->id);
+            i = first_at(a) - 1;
+        }
 }
 
 void dbg_clear_breakpoints(void)

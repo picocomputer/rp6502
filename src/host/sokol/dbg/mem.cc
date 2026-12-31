@@ -6,7 +6,8 @@
  * The Memory and Memory Segments windows of the debug overlay. Memory is a hex
  * editor that knows the program: each byte has the color of its segment, a
  * name where one begins, and a tooltip of what the ELF file says about it.
- * Memory Segments draws where the segments are and lists them.
+ * Memory Segments draws where the segments are and lists them as a tree: what
+ * is in an overlay or a region is under it.
  */
 
 #include "imgui.h"
@@ -26,6 +27,7 @@ extern "C"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 enum { MEM_RAM, MEM_XRAM, MEM_XSTACK, MEM_COUNT };
@@ -51,7 +53,10 @@ static void mem_set(int mem, uint32_t a, uint8_t v)
     if (mem == MEM_RAM && a >= 0xFFE0)
         regs[a & 0x1F] = v;
     else if (mem == MEM_RAM)
+    {
+        overlays_wrote(program_overlays(), (uint16_t)a, v);
         sram[a] = v;
+    }
     else if (mem == MEM_XRAM)
         xram[a] = v;
     else
@@ -379,118 +384,308 @@ void mem_draw(const char *title, bool *open)
 
 /* ---- Memory Segments ---- */
 
+/* A row of the tree: a segment, a region or an overlay, and what is in it. */
+enum { SEG_SEGMENT, SEG_REGION, SEG_OVERLAY };
+struct seg_node
+{
+    int kind;
+    int index; /* in the sections, the regions or the overlays */
+    bool xram;
+    uint32_t start, end;
+    std::string name;  /* as what it is in has it */
+    std::string how;   /* how it is known that an overlay is there */
+    std::string waits; /* where its bytes are until the program loads them */
+    std::vector<int> in;
+    bool was = false; /* an overlay was there when it was last drawn */
+};
+static std::vector<dwarf_section_t> g_sections;
+static std::vector<seg_node> g_nodes;
+static std::vector<int> g_top;
+static unsigned g_tree_of = ~0u; /* the program that the tree is of */
+
+/* A name without the path of the overlay that it is seen from, or of one
+ * around that: dialect5.main is main inside dialect5. */
+static const char *seg_name_in(const overlays_t *ov, int overlay, const char *name)
+{
+    for (; overlay >= 0; overlay = ov->at[overlay].parent)
+    {
+        const size_t len = std::strlen(ov->at[overlay].name);
+        if (!std::strncmp(name, ov->at[overlay].name, len) && name[len] == '.')
+            return name + len + 1;
+    }
+    return name;
+}
+
+static std::string seg_waits(const overlays_t *ov, int overlay, const overlay_waits_t &w)
+{
+    if (w.kind == OVERLAY_WAITS_ASSET)
+        return std::string("in the asset ") + w.in;
+    /* A section of XRAM has no name of the source. */
+    char at[32];
+    std::snprintf(at, sizeof at, "in XRAM at $%04X", w.addr);
+    if (w.kind == OVERLAY_WAITS_SECTION)
+        return w.xram ? at : std::string("in ") + seg_name_in(ov, overlay, w.in);
+    return "";
+}
+
+static void seg_tree_make(const overlays_t *ov)
+{
+    g_sections.resize(256);
+    g_sections.resize((size_t)dwarf_line_sections(program_lines(), g_sections.data(), (int)g_sections.size()));
+    g_nodes.clear();
+    g_top.clear();
+    const int regions = ov->count; /* the rows of the overlays are first, then those of the regions */
+    std::vector<int> parent;
+    for (int i = 0; i < ov->count; i++)
+    {
+        const overlay_t &o = ov->at[i];
+        seg_node n = {SEG_OVERLAY, i, o.xram, o.start, o.end, o.last, "", seg_waits(ov, o.parent, o.waits), {}};
+        char text[160];
+        if (o.tested)
+        {
+            const char *name = program_name_in(o.parent, o.test_addr);
+            int at = name ? std::snprintf(text, sizeof text, "there while %s", name)
+                          : std::snprintf(text, sizeof text, "there while $%04X", o.test_addr);
+            if (o.equals)
+                std::snprintf(text + at, sizeof text - (size_t)at, " = %u", o.test_value);
+            n.how = text;
+        }
+        else if (o.with)
+            n.how = std::string("came with ") + seg_name_in(ov, o.parent, o.with);
+        else
+            n.how = "by its bytes";
+        g_nodes.push_back(n);
+        parent.push_back(o.region >= 0 ? regions + o.region : o.parent);
+    }
+    for (int i = 0; i < ov->nregions; i++)
+    {
+        const overlay_region_t &r = ov->regions[i];
+        g_nodes.push_back({SEG_REGION, i, r.xram, r.start, r.end, r.last, "", seg_waits(ov, r.overlay, r.waits), {}});
+        parent.push_back(r.overlay);
+    }
+    for (size_t i = 0; i < g_sections.size(); i++)
+    {
+        const dwarf_section_t &s = g_sections[i];
+        int region = -1;
+        for (int r = 0; s.region && r < ov->nregions; r++)
+            if (!std::strcmp(ov->regions[r].name, s.region))
+                region = r;
+        g_nodes.push_back({SEG_SEGMENT, (int)i, false, s.addr, s.addr + s.size, seg_name_in(ov, s.overlay, s.name), "", "", {}});
+        /* A segment of a region is under it, and one of an overlay in a region under that overlay. */
+        parent.push_back(region >= 0 && ov->regions[region].overlay == s.overlay ? regions + region : s.overlay);
+    }
+    for (size_t i = 0; i < g_nodes.size(); i++)
+        (parent[i] < 0 ? g_top : g_nodes[(size_t)parent[i]].in).push_back((int)i);
+    const auto by_address = [](int a, int b) {
+        const seg_node &x = g_nodes[(size_t)a], &y = g_nodes[(size_t)b];
+        return x.xram != y.xram ? y.xram : x.start != y.start ? x.start < y.start : a < b;
+    };
+    std::stable_sort(g_top.begin(), g_top.end(), by_address);
+    for (seg_node &n : g_nodes)
+        std::stable_sort(n.in.begin(), n.in.end(), by_address);
+}
+
+/* The segments of a row and of what is in it, on a bar from $0000 to $FFFF.
+ * One that is not in memory now is only an outline, or left out. */
+static void seg_bar(const overlays_t *ov, int at, ImVec2 p, float w, float h, bool there, bool outlines)
+{
+    const seg_node &n = g_nodes[(size_t)at];
+    there = there && (n.kind != SEG_OVERLAY || ov->at[n.index].loaded);
+    for (int in : n.in)
+        seg_bar(ov, in, p, w, h, there, outlines);
+    if (n.kind != SEG_SEGMENT || n.start == n.end || (!there && !outlines))
+        return;
+    const dwarf_section_t &s = g_sections[(size_t)n.index];
+    const float x0 = p.x + w * (float)n.start / 65536.0f;
+    const float x1 = std::max(x0 + 2.0f, p.x + w * (float)n.end / 65536.0f);
+    const ImVec2 lo(x0, p.y + (there ? 0 : 2)), hi(x1, p.y + h - (there ? 0 : 2));
+    /* Dim, and bright when what is chosen is in it. */
+    const float strength = there && select_has(false, s.addr, s.size) ? 1.0f : 0.4f;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    if (there)
+        dl->AddRectFilled(lo, hi, segment_color(s.name, strength));
+    else
+        dl->AddRect(lo, hi, segment_color(s.name, strength));
+    if (ImGui::IsMouseHoveringRect(lo, hi) && ImGui::IsWindowHovered())
+        ImGui::SetTooltip("%s  $%04X-$%04X  %u bytes%s", s.name, s.addr, (unsigned)(s.addr + s.size - 1), (unsigned)s.size,
+                          there ? "" : "  (not loaded)");
+}
+
+/* Whether an overlay of a region, or of what is in it, is there. */
+static bool seg_any_loaded(const overlays_t *ov, const seg_node &n, bool *has)
+{
+    for (int in : n.in)
+    {
+        const seg_node &k = g_nodes[(size_t)in];
+        if (k.kind != SEG_OVERLAY)
+            continue;
+        *has = true;
+        if (ov->at[k.index].loaded)
+            return true;
+    }
+    return false;
+}
+
+static void seg_row(const overlays_t *ov, int at, bool above)
+{
+    seg_node &n = g_nodes[(size_t)at];
+    const bool there = above && (n.kind != SEG_OVERLAY || ov->at[n.index].loaded);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::PushID(at);
+    if (!there)
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    /* An overlay opens when it comes and closes when it goes. */
+    if (n.kind == SEG_OVERLAY && there != n.was)
+        ImGui::SetNextItemOpen(there);
+    n.was = there;
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
+    if (n.in.empty())
+        flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (n.kind == SEG_REGION)
+        flags |= ImGuiTreeNodeFlags_DefaultOpen;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetTextLineHeight();
+    const bool segment = n.kind == SEG_SEGMENT;
+    char label[200];
+    std::snprintf(label, sizeof label, "%s%s", segment ? "   " : "", n.name.c_str());
+    const bool open = ImGui::TreeNodeEx(label, flags);
+    /* A click shows its memory. */
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen() && there && n.end > n.start)
+        select_set(SELECT_ANY, n.xram, (uint16_t)n.start, n.end - n.start);
+    if (n.kind != SEG_SEGMENT && ImGui::IsItemHovered())
+    {
+        const overlay_waits_t &w = n.kind == SEG_OVERLAY ? ov->at[n.index].waits : ov->regions[n.index].waits;
+        const char *path = n.kind == SEG_OVERLAY ? ov->at[n.index].name : ov->regions[n.index].name;
+        if (w.kind == OVERLAY_WAITS_UNKNOWN)
+            ImGui::SetTooltip("%s", path);
+        else if (w.xram)
+            ImGui::SetTooltip("%s\n%u bytes %s", path, (unsigned)w.count, n.waits.c_str());
+        else
+            ImGui::SetTooltip("%s\n%u bytes %s, from byte %u of it", path, (unsigned)w.count, n.waits.c_str(), (unsigned)w.offset);
+    }
+    if (segment)
+    {
+        const dwarf_section_t &s = g_sections[(size_t)n.index];
+        const float x = p.x + ImGui::GetTreeNodeToLabelSpacing();
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            ImVec2(x, p.y + h * 0.15f), ImVec2(x + h * 0.7f, p.y + h * 0.85f),
+            segment_color(s.name, there && s.size && select_has(false, s.addr, s.size) ? 1.0f : 0.4f));
+    }
+    ImGui::TableNextColumn();
+    ImGui::Text("$%04X", (unsigned)n.start);
+    ImGui::TableNextColumn();
+    if (n.end > n.start)
+        ImGui::Text("$%04X", (unsigned)(n.end - 1));
+    ImGui::TableNextColumn();
+    ImGui::Text("%u", (unsigned)(n.end - n.start));
+    ImGui::TableNextColumn();
+    bool has = false;
+    if (n.kind == SEG_OVERLAY)
+        ImGui::TextUnformatted(there ? "yes" : "no");
+    ImGui::TableNextColumn();
+    if (n.kind == SEG_REGION && !seg_any_loaded(ov, n, &has) && has && there)
+        ImGui::TextUnformatted("nothing is loaded");
+    if (n.kind == SEG_OVERLAY)
+    {
+        const overlay_t &o = ov->at[n.index];
+        const uint8_t byte = sram[o.test_addr];
+        /* One that its byte or its bytes tell of, and that is not there: the
+         * one that has its place. */
+        const int instead = (o.tested || o.with) && above && !there ? overlays_instead(ov, n.index) : OVERLAY_NONE;
+        if (o.tested && above && !there && !(o.equals ? byte == o.test_value : byte != 0))
+            ImGui::Text("%s, now %u", n.how.c_str(), byte);
+        else if (!o.tested && o.with && o.came == OVERLAY_CAME_GONE && above)
+            ImGui::Text("%s, and went", n.how.c_str());
+        else if (instead >= 0)
+            ImGui::Text("%s, %s is there", n.how.c_str(), ov->at[instead].last);
+        else
+            ImGui::TextUnformatted(n.how.c_str());
+    }
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(n.waits.c_str());
+    ImGui::TableNextColumn();
+    if (!n.xram)
+    {
+        const ImVec2 bar = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x;
+        if (n.kind == SEG_REGION)
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(bar.x + w * (float)n.start / 65536.0f, bar.y + h * 0.4f),
+                                                      ImVec2(bar.x + w * (float)n.end / 65536.0f, bar.y + h * 0.6f),
+                                                      ImGui::GetColorU32(ImGuiCol_FrameBg));
+        seg_bar(ov, at, bar, w, h, above, true);
+    }
+    if (!there)
+        ImGui::PopStyleColor();
+    if (open && !n.in.empty())
+    {
+        for (int in : n.in)
+            seg_row(ov, in, there);
+        ImGui::TreePop();
+    }
+    ImGui::PopID();
+}
+
 void mem_segments_draw(const char *title, bool *open)
 {
     if (!*open)
         return;
     const float em = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize(ImVec2(em * 44, em * 24), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(em * 66, em * 28), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(title, open))
     {
         ImGui::End();
         return;
     }
-    static std::vector<dwarf_section_t> sections;
+    const overlays_t *ov = program_overlays();
     static int wait;
     if (wait-- <= 0)
     {
-        /* What is loaded changes while the program runs. A look compares every
-         * overlay with memory, so it is a few times a second. */
+        /* What is loaded changes while the program runs. */
         wait = 15;
-        if (program_overlays()->count)
+        if (ov->count)
             program_look();
-        sections.resize(256);
-        sections.resize((size_t)dwarf_line_sections(program_lines(), sections.data(), (int)sections.size()));
-        std::stable_sort(sections.begin(), sections.end(), [](const dwarf_section_t &a, const dwarf_section_t &b) {
-            const char *ra = a.region ? a.region : "", *rb = b.region ? b.region : "";
-            const int c = std::strcmp(ra, rb);
-            return c ? c < 0 : a.addr < b.addr;
-        });
     }
-    const overlays_t *ov = program_overlays();
-    if (sections.empty())
+    if (g_tree_of != program_generation())
+    {
+        g_tree_of = program_generation();
+        seg_tree_make(ov);
+    }
+    if (g_sections.empty())
         ImGui::TextDisabled("The segments are known from the ELF file of a program, and this one has none.");
 
-    /* A bar for each region, from $0000 to $FFFF, with its segments. One that
-     * is in an overlay that is not loaded is only an outline. */
-    std::vector<const char *> regions;
-    for (const dwarf_section_t &s : sections)
+    /* What is in memory now, on one bar. */
+    if (!g_sections.empty())
     {
-        const char *r = s.region ? s.region : "";
-        if (std::none_of(regions.begin(), regions.end(), [&](const char *have) { return !std::strcmp(have, r); }))
-            regions.push_back(r);
-    }
-    const float label_w = em * 8, bar_h = ImGui::GetTextLineHeight();
-    const float bar_w = ImGui::GetContentRegionAvail().x - label_w;
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    for (const char *region : regions)
-    {
-        ImGui::TextUnformatted(region[0] ? region : "(anonymous)");
+        const float label_w = em * 4, bar_h = ImGui::GetTextLineHeight();
+        const float bar_w = ImGui::GetContentRegionAvail().x - label_w;
+        ImGui::TextUnformatted("now");
         ImGui::SameLine(label_w);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        dl->AddRectFilled(p, ImVec2(p.x + bar_w, p.y + bar_h), ImGui::GetColorU32(ImGuiCol_FrameBg));
-        for (const dwarf_section_t &s : sections)
-        {
-            if (std::strcmp(s.region ? s.region : "", region) || !s.size)
-                continue;
-            const bool loaded = overlays_visible(ov, s.overlay);
-            const float x0 = p.x + bar_w * (float)s.addr / 65536.0f;
-            const float x1 = std::max(x0 + 2.0f, p.x + bar_w * (float)(s.addr + s.size) / 65536.0f);
-            const ImVec2 lo(x0, p.y + (loaded ? 0 : 2)), hi(x1, p.y + bar_h - (loaded ? 0 : 2));
-            /* Dim, and bright when what is chosen is in it. */
-            const float strength = loaded && select_has(false, s.addr, s.size) ? 1.0f : 0.4f;
-            if (loaded)
-                dl->AddRectFilled(lo, hi, segment_color(s.name, strength));
-            else
-                dl->AddRect(lo, hi, segment_color(s.name, strength));
-            if (ImGui::IsMouseHoveringRect(lo, hi) && ImGui::IsWindowHovered())
-                ImGui::SetTooltip("%s  $%04X-$%04X  %u bytes%s", s.name, s.addr, (unsigned)(s.addr + s.size - 1), (unsigned)s.size,
-                                  loaded ? "" : "  (not loaded)");
-        }
+        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + bar_w, p.y + bar_h), ImGui::GetColorU32(ImGuiCol_FrameBg));
+        for (int at : g_top)
+            seg_bar(ov, at, p, bar_w, bar_h, true, false);
         ImGui::Dummy(ImVec2(bar_w, bar_h));
     }
 
-    if (!sections.empty() &&
-        ImGui::BeginTable("##segments", 6, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
+    if (!g_sections.empty() &&
+        ImGui::BeginTable("##segments", 8, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                                                ImGuiTableFlags_Hideable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Segment", ImGuiTableColumnFlags_NoHide, em * 9);
-        ImGui::TableSetupColumn("Region", 0, em * 7);
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_NoHide, em * 11);
         ImGui::TableSetupColumn("Start", 0, em * 3.5f);
         ImGui::TableSetupColumn("End", 0, em * 3.5f);
-        ImGui::TableSetupColumn("Bytes", 0, em * 4);
-        ImGui::TableSetupColumn("Overlay", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Bytes", 0, em * 3.5f);
+        ImGui::TableSetupColumn("There", 0, em * 3);
+        ImGui::TableSetupColumn("How that is known", 0, em * 19);
+        ImGui::TableSetupColumn("Its bytes wait", 0, em * 12);
+        ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
-        for (size_t i = 0; i < sections.size(); i++)
-        {
-            const dwarf_section_t &s = sections[i];
-            const bool loaded = overlays_visible(ov, s.overlay);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            const ImVec2 p = ImGui::GetCursorScreenPos();
-            const float h = ImGui::GetTextLineHeight();
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x, p.y + h * 0.15f), ImVec2(p.x + h * 0.7f, p.y + h * 0.85f),
-                                                      segment_color(s.name, loaded && s.size && select_has(false, s.addr, s.size) ? 1.0f : 0.4f));
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + h);
-            char name[160];
-            std::snprintf(name, sizeof name, "%s##%zu", s.name, i);
-            /* A click shows the segment's memory. */
-            if (ImGui::Selectable(name, false, ImGuiSelectableFlags_SpanAllColumns) && loaded)
-                select_set(SELECT_ANY, false, s.addr, s.size);
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(s.region ? s.region : "");
-            ImGui::TableNextColumn();
-            ImGui::Text("$%04X", s.addr);
-            ImGui::TableNextColumn();
-            if (s.size)
-                ImGui::Text("$%04X", (unsigned)(s.addr + s.size - 1));
-            ImGui::TableNextColumn();
-            ImGui::Text("%u", (unsigned)s.size);
-            ImGui::TableNextColumn();
-            if (s.overlay != OVERLAY_NONE)
-                ImGui::Text("%s%s", ov->at[s.overlay].name, loaded ? ", loaded" : "");
-        }
+        ImGui::PushID((int)g_tree_of);
+        for (int at : g_top)
+            seg_row(ov, at, true);
+        ImGui::PopID();
         ImGui::EndTable();
     }
     ImGui::End();

@@ -27,8 +27,10 @@ static bool same(const char *name, const char *text, size_t len)
 
 /* The same names as NAMES and REFUSED in expr_cases.py. */
 static value_status_t lookup(value_pool_t *p, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin)
+                             expr_origin_t *origin, const char *in, size_t in_len)
 {
+    (void)in;
+    (void)in_len;
     static const struct
     {
         expr_form_t form;

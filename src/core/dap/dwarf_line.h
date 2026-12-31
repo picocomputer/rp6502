@@ -46,9 +46,20 @@ int dwarf_line_dirs(const dwarf_line_t *dl, const char **dirs, int max);
 /* A line with no code binds forward to the next line that has some, so
  * bound_line reports the line actually bound. A whole-component path suffix
  * match wins over a basename-only one, which is what tells a/util.c from
- * b/util.c. overlay is the one that the line is in, loaded or not. */
+ * b/util.c. overlay is the one that the line is in, loaded or not: of a
+ * source that is in several, the one that is loaded now, else the first. */
 bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
                             uint16_t *addr, int *overlay, int *bound_line);
+
+/* Where a line that has code is in each overlay that has it, loaded or not,
+ * and in none: its lowest address there. The file is matched as above.
+ * Returns how many of addrs[] and overlays[] it set, up to max. */
+int dwarf_line_src_places(const dwarf_line_t *dl, const char *file, int line,
+                          uint16_t *addrs, int *overlays, int max);
+
+/* Each row of the line table that begins a line, loaded or not: i counts from
+ * 0, and false is past the last. A row that ends a run of code has no file. */
+bool dwarf_line_row(const dwarf_line_t *dl, size_t i, const char **file, int *line, uint16_t *addr, int *overlay);
 
 /* The last .symtab STT_FUNC symbol at or below addr, owned by dl, or NULL. It
  * is accepted when addr falls within the symbol's size, or when that size is

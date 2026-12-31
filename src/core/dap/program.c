@@ -218,7 +218,10 @@ static bool where_made(const char *name)
             (where.sections[i].region && !strcmp(name, where.sections[i].region)))
             return true;
     for (int i = 0; i < program.overlays.count; i++)
-        if (!strcmp(name, program.overlays.at[i].name) || !strcmp(name, program.overlays.at[i].region))
+        if (!strcmp(name, program.overlays.at[i].name))
+            return true;
+    for (int i = 0; i < program.overlays.nregions; i++)
+        if (!strcmp(name, program.overlays.regions[i].name))
             return true;
     return false;
 }
@@ -261,6 +264,47 @@ static void where_build(void)
         const dwarf_name_t **at = &where.at[name->value + (name->xram ? 0x10000 : 0)];
         if (!*at || where_rank(name) > where_rank(*at))
             *at = name;
+    }
+}
+
+/* The overlay with a block that a name is in, by its path, or OVERLAY_NONE. */
+static int where_block(const char *name)
+{
+    int block = OVERLAY_NONE;
+    size_t most = 0;
+    for (int i = 0; i < program.overlays.count; i++)
+    {
+        const size_t len = strlen(program.overlays.at[i].name);
+        if (len > most && !strncmp(name, program.overlays.at[i].name, len) && name[len] == '.')
+            block = i, most = len;
+    }
+    return block;
+}
+
+const char *program_name_in(int overlay, uint16_t addr)
+{
+    if (!where.built || where.opened != program_opened || where.loaded != where_loaded())
+        where_build();
+    int n;
+    const dwarf_name_t *names = dwarf_info_names(program.info, &n);
+    for (int scope = overlay;; scope = program.overlays.at[scope].parent)
+    {
+        const dwarf_name_t *best = NULL;
+        for (int i = 0; i < n; i++)
+        {
+            const dwarf_name_t *name = &names[i];
+            if (name->kind != DWARF_NAME_ADDRESS || !name->has_value || name->number || name->xram ||
+                name->value != addr || where_made(name->name))
+                continue;
+            if (where_block(name->name) != scope)
+                continue;
+            if (!best || where_rank(name) > where_rank(best))
+                best = name;
+        }
+        if (best)
+            return best->name + (scope < 0 ? 0 : strlen(program.overlays.at[scope].name) + 1);
+        if (scope < 0)
+            return NULL;
     }
 }
 
@@ -376,10 +420,13 @@ static const dwarf_name_t *names_of(const char *text, size_t len, int *count)
     return names + lo;
 }
 
+#define FOUND_MAX 64
+
 /* A name as a lookup reads it. size and count are 0 when it has none. */
 typedef struct
 {
     const dwarf_name_t *of;
+    int block; /* the overlay that it was found in by the last of its name, or OVERLAY_NONE */
     int64_t value;
     bool define;
     bool has_value;
@@ -390,7 +437,7 @@ typedef struct
 
 static found_t whole(const dwarf_name_t *n)
 {
-    found_t f = {.of = n, .value = n->value, .define = n->kind == DWARF_NAME_DEFINE,
+    found_t f = {.of = n, .block = OVERLAY_NONE, .value = n->value, .define = n->kind == DWARF_NAME_DEFINE,
                  .has_value = n->has_value};
     f.type = n->type;
     if (n->type)
@@ -425,7 +472,8 @@ static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, f
         {
             if (dot || len != 4 || memcmp(part, "size", 4) || !dwarf_type_size(type))
                 return false;
-            *out = (found_t){.of = n, .value = dwarf_type_size(type), .define = true, .has_value = true};
+            *out = (found_t){.of = n, .block = OVERLAY_NONE, .value = dwarf_type_size(type), .define = true,
+                             .has_value = true};
             return true;
         }
         type = next;
@@ -436,21 +484,19 @@ static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, f
     uint16_t addr = 0;
     const bool there = dwarf_place_at(&n->place, offset, dwarf_type_extent(type), &addr);
     *out = (found_t){
-        .of = n, .value = define ? offset : addr, .define = define, .has_value = define || there,
+        .of = n, .block = OVERLAY_NONE, .value = define ? offset : addr, .define = define, .has_value = define || there,
         .size = dwarf_type_size(type), .count = dwarf_type_count(type),
         .type = define ? NULL : type, .offset = offset};
     return true;
 }
 
-#define FOUND_MAX 64
-
-/* All that a name can mean, but not the structs, which are only for their parts
- * and then after a variable of the same name. */
-static int find(const char *name, size_t len, found_t *out)
+/* All that a whole name can mean, but not the structs, which are only for their
+ * parts and then after a variable of the same name. */
+static int find_whole(const char *name, size_t len, found_t *out, int max)
 {
     int n, kept = 0;
     const dwarf_name_t *names = names_of(name, len, &n);
-    for (int i = 0; i < n && kept < FOUND_MAX; i++)
+    for (int i = 0; i < n && kept < max; i++)
         if (names[i].kind != DWARF_NAME_TYPE)
             out[kept++] = whole(&names[i]);
     if (kept)
@@ -459,13 +505,52 @@ static int find(const char *name, size_t len, found_t *out)
     {
         names = names_of(name, (size_t)(dot - name), &n);
         for (int structs = 0; structs < 2 && !kept; structs++)
-            for (int i = 0; i < n && kept < FOUND_MAX; i++)
+            for (int i = 0; i < n && kept < max; i++)
                 if ((names[i].kind == DWARF_NAME_TYPE) == structs)
                     kept += part_of(&names[i], dot + 1, name + len, &out[kept]);
         if (n)
             return kept;
     }
     return 0;
+}
+
+/* All that a name can mean. A name is a path, as dialect5.LINNUM, and one that
+ * is not the whole of any is looked for in each overlay: LINNUM. */
+static int find(const char *name, size_t len, found_t *out)
+{
+    int kept = find_whole(name, len, out, FOUND_MAX);
+    char path[512];
+    if (kept)
+        return kept;
+    for (int i = 0; i < program.overlays.count; i++)
+    {
+        const int size = snprintf(path, sizeof path, "%s.%.*s", program.overlays.at[i].name, (int)len, name);
+        if (size >= (int)sizeof path)
+            continue;
+        const int more = find_whole(path, (size_t)size, out + kept, FOUND_MAX - kept);
+        for (int k = 0; k < more; k++)
+            out[kept++].block = i;
+    }
+    return kept;
+}
+
+/* Of the names that were found inside overlays, those of what is loaded now,
+ * when there are any. */
+static int find_loaded(found_t *found, int n)
+{
+    int kept = 0;
+    bool looked = false;
+    for (int i = 0; i < n; i++)
+    {
+        if (found[i].block < 0)
+            return n;
+        if (!looked)
+            program_look();
+        looked = true;
+        if (program.overlays.at[found[i].block].loaded)
+            found[kept++] = found[i];
+    }
+    return kept ? kept : n;
 }
 
 bool program_look_up(program_form_t form, const char *text, size_t len,
@@ -484,7 +569,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     int name_len = (int)(len - (size_t)(name - text));
 
     found_t found[FOUND_MAX];
-    int n = find(name, (size_t)name_len, found), kept = 0;
+    int n = find_loaded(found, find(name, (size_t)name_len, found)), kept = 0;
     if (path)
     {
         /* The names of the file, or those of the whole program, or the only one. */
@@ -558,6 +643,13 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
         for (int i = 0; i < kept && at < why_size; i++)
         {
             const char *p = found[i].of->path;
+            if (found[i].block >= 0)
+            {
+                at += (size_t)snprintf(why + at, why_size - at, "%s%s.%.*s", sep,
+                                       program.overlays.at[found[i].block].name, name_len, name);
+                sep = " ";
+                continue;
+            }
             if (!p || (last && !strcmp(last, p)))
                 continue;
             at += (size_t)snprintf(why + at, why_size - at, "%s%s/%.*s", sep, p, name_len, name);

@@ -35,6 +35,7 @@ class Program:
     def __init__(self):
         self.elf, self.dwarf, self.strings = Elf(), Dwarf(), Strings()
         self.symbols, self.rows, self.units, self.defines = [], [], {}, {}
+        self.overlays = []  # as Elf.add_overlays() takes them
 
     def unit(self, path):
         if path not in self.units:
@@ -62,6 +63,8 @@ class Program:
                     self.units[key] = self.dwarf.unit(source, ROOT, "rp6502.py", Dwarf.C89)
                 self.units[key].add("constant", name=name, const_value=value)
         self.dwarf.add_to(self.elf)
+        if self.overlays:
+            self.elf.add_overlays(self.overlays, self.strings)
         self.elf.add_memory(
             [(home, xram, names, (self.units[names[0]].at if names[0] else 0xFFFFFFFF, 0xFFFFFFFF))
              for home, xram, names in self.rows], self.strings)  # fmt: skip
@@ -175,15 +178,33 @@ def adventure():
     unit.add("variable", name="apart", type=point, location=split((2, 0x1940), (2, None)))
     # Two overlays that take turns, where castle has other bytes than cave. The
     # test pokes one or the other there.
+    level = dict(name="level", region=True, overlay=None, holder=None, start=0x4000, end=0x4020, xram=False)
+    p.overlays.append(level)
     for name, first in ("castle", 0x10), ("cave", 0x80):
         home = p.elf.add(name.upper(), bytes(range(first, first + 32)), flags=Elf.ALLOC | Elf.EXEC, addr=0x4000)
         p.rows.append((home, 0, (name, "level")))
+        p.overlays.append(dict(level, name=name, region=False, holder=0))
         p.units[name] = unit = p.dwarf.unit("levels.asm", ROOT, "rp6asm.py")
         door = {"castle": "door", "cave": "bats"}[name]
         unit.add("variable", name=door, type=unit.number(1), location=at(0x4008))
         if name == "castle":
             unit.add("variable", name="gate", type=unit.add("base_type", name="char", encoding=8, byte_size=1),
                      location=at(0x4008))  # fmt: skip
+            # A name of castle where the overlay inside it is, as one of a segment that overlays share.
+            unit.add("variable", name="castle.lobby", type=unit.number(1), location=at(0x4101))
+    # An overlay inside castle, which is looked for only while castle is loaded. What is in it has the path of
+    # castle before its name.
+    home = p.elf.add("castle.HALL", bytes(range(0x40, 0x48)), flags=Elf.ALLOC | Elf.EXEC, addr=0x4100)
+    p.rows.append((home, 0, ("castle.hall", None)))
+    p.overlays.append(dict(level, name="castle.hall", region=False, overlay=1, start=0x4100, end=0x4108))
+    p.units["castle.hall"] = unit = p.dwarf.unit("levels.asm", ROOT, "rp6asm.py")
+    unit.add("variable", name="castle.torch", type=unit.number(1), location=at(0x4102))
+    # The same in cave, with other bytes and its torch elsewhere.
+    home = p.elf.add("cave.HALL", bytes(range(0x60, 0x68)), flags=Elf.ALLOC | Elf.EXEC, addr=0x4100)
+    p.rows.append((home, 0, ("cave.hall", None)))
+    p.overlays.append(dict(level, name="cave.hall", region=False, overlay=2, start=0x4100, end=0x4108))
+    p.units["cave.hall"] = unit = p.dwarf.unit("levels.asm", ROOT, "rp6asm.py")
+    unit.add("variable", name="cave.torch", type=unit.number(1), location=at(0x4104))
     return p
 
 

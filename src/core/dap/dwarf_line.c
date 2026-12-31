@@ -711,13 +711,21 @@ int dwarf_line_dirs(const dwarf_line_t *dl, const char **dirs, int max)
     return n;
 }
 
+/* Of two rows of one line, the one in what is loaded now, then the lowest
+ * address: a source that is in two overlays has its lines in both. */
+static bool nearer(const dwarf_line_t *dl, const dl_row *r, uint32_t addr, int overlay)
+{
+    const bool is = overlays_visible(dl->ov, r->overlay), was = overlays_visible(dl->ov, overlay);
+    return is != was ? is : r->addr < addr;
+}
+
 bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
                             uint16_t *addr, int *overlay, int *bound_line)
 {
     if (!dl || !file)
         return false;
     /* Of the rows at or after the requested line, the lowest line and then the
-     * lowest address wins, so a breakpoint on a blank line binds forward to the
+     * one that nearer() prefers wins, so a breakpoint on a blank line binds forward to the
      * next line with code. A path suffix match is preferred because it tells two
      * files of the same name apart, and a basename match is accepted so that a
      * client's absolute path still binds to a build-relative DWARF path. */
@@ -733,12 +741,12 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
             continue;
         if (strcmp(base_name(r->file), want) != 0)
             continue;
-        if (!bfound || r->line < bline || (r->line == bline && r->addr < baddr))
+        if (!bfound || r->line < bline || (r->line == bline && nearer(dl, r, baddr, boverlay)))
         {
             bfound = true; bline = r->line; baddr = r->addr; boverlay = r->overlay;
         }
         if (path_suffix_match(r->file, file) &&
-            (!sfound || r->line < sline || (r->line == sline && r->addr < saddr)))
+            (!sfound || r->line < sline || (r->line == sline && nearer(dl, r, saddr, soverlay))))
         {
             sfound = true; sline = r->line; saddr = r->addr; soverlay = r->overlay;
         }
@@ -751,6 +759,51 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
         *overlay = sfound ? soverlay : boverlay;
     if (bound_line)
         *bound_line = sfound ? sline : bline;
+    return true;
+}
+
+int dwarf_line_src_places(const dwarf_line_t *dl, const char *file, int line,
+                          uint16_t *addrs, int *overlays, int max)
+{
+    if (!dl || !file)
+        return 0;
+    const char *want = base_name(file);
+    bool whole = false;
+    for (size_t i = 0; i < dl->nrows && !whole; i++)
+    {
+        const dl_row *r = &dl->rows[i];
+        whole = !r->end_seq && r->file && r->line == line && path_suffix_match(r->file, file);
+    }
+    /* The rows are in the order of their addresses, so the first of an
+     * overlay is its lowest. */
+    int n = 0;
+    for (size_t i = 0; i < dl->nrows && n < max; i++)
+    {
+        const dl_row *r = &dl->rows[i];
+        if (r->end_seq || !r->file || r->line != line)
+            continue;
+        if (whole ? !path_suffix_match(r->file, file) : strcmp(base_name(r->file), want) != 0)
+            continue;
+        int k = 0;
+        while (k < n && overlays[k] != r->overlay)
+            k++;
+        if (k < n)
+            continue;
+        addrs[n] = (uint16_t)r->addr;
+        overlays[n++] = r->overlay;
+    }
+    return n;
+}
+
+bool dwarf_line_row(const dwarf_line_t *dl, size_t i, const char **file, int *line, uint16_t *addr, int *overlay)
+{
+    if (!dl || i >= dl->nrows)
+        return false;
+    const dl_row *r = &dl->rows[i];
+    *file = r->end_seq ? NULL : r->file;
+    *line = r->line;
+    *addr = (uint16_t)r->addr;
+    *overlay = r->overlay;
     return true;
 }
 

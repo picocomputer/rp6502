@@ -96,6 +96,7 @@ typedef struct
     uint16_t addr;
     uint16_t width;    /* how many bytes from addr it watches */
     int overlay;       /* it is for the code of this overlay, or OVERLAY_NONE */
+    int of;            /* the id of the breakpoint that it is another place of, or 0 */
     int val;
     unsigned long hits; /* the times it was reached, or that its condition held */
     bool stopped;      /* it stopped the program, which has not gone on since */
@@ -109,8 +110,14 @@ typedef struct
 
 /* A copy of it joins the table, texts and all; id is ignored. Its id. */
 int dbg_bp_add(const dbg_bp_t *bp);
+/* Another place of a breakpoint on a line that is in several overlays: where
+ * that line runs in another one. It is in the table as a breakpoint with an
+ * id of its own, and stops as the first does. Its id. */
+int dbg_bp_also(int id, uint16_t addr, int overlay);
+/* With its other places, and from another place all of them. */
 void dbg_bp_remove(int id);
-/* Another program is there: where it is in that, or that it has no place. */
+/* Another program is there: where it is in that, or that it has no place. Its
+ * other places go. */
 void dbg_bp_place(int id, bool placed, uint16_t addr, int overlay);
 int dbg_bp_count(void);
 dbg_bp_t *dbg_bp_at(int i);
@@ -136,6 +143,8 @@ int dbg_bp_mark(uint16_t addr);
 bool dbg_bp_click(uint16_t addr);
 /* A breakpoint of the overlay. A second one where it runs is the first. Its id. */
 int dbg_bp_window_add(int kind, uint16_t addr, int compare, int val);
+/* The same where the code of one overlay of the program runs, loaded or not. */
+int dbg_bp_window_run(uint16_t addr, int overlay);
 /* False for a breakpoint of the editor, which stays as it is. */
 bool dbg_bp_window_switch(int id, bool on);
 bool dbg_bp_window_remove(int id);

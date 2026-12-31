@@ -1158,7 +1158,7 @@ class Elf:
     # What llvm-mos writes for a W65C02S.
     FLAGS = 0x3B
     SYMTAB, STRTAB, NOBITS = 2, 3, 8
-    MEMORY = 0x80006502  # of .mos.memory, a kind for the use of programs
+    MEMORY = 0x80006502  # of .rp6.memory, a kind for the use of programs
     WRITE, ALLOC, EXEC, ZEROPAGE = 1, 2, 4, 0x10000000
     ABSOLUTE = 0xFFF1  # the section of a symbol that is only a number
 
@@ -1249,7 +1249,7 @@ class Elf:
         self.add(".strtab", bytes(strings.data), kind=Elf.STRTAB)
 
     def add_memory(self, rows, strings):
-        """Adds .mos.memory, which says of each section what the ELF
+        """Adds .rp6.memory, which says of each section what the ELF
         standard has no place for. A row is six 32-bit words: the index of the
         section; its memory, 0 for RAM and 1 for XRAM; the names of the overlay
         and of the region that it is in, 0 without; and where the unit in .debug_info and the CIE in .debug_frame
@@ -1259,17 +1259,17 @@ class Elf:
             struct.pack("<6I", section, memory, *(strings.add(n) if n else 0 for n in names), *offsets)
             for section, memory, names, offsets in rows
         )
-        self.add(".mos.memory", data, kind=Elf.MEMORY, link=len(self.sections) + 2, align=4, entry=24)
+        self.add(".rp6.memory", data, kind=Elf.MEMORY, link=len(self.sections) + 2, align=4, entry=24)
 
     def add_overlays(self, rows, strings):
-        """Adds .mos.overlays, which says of each overlay and each region
-        of the program what .mos.memory, a row for each section, has no
+        """Adds .rp6.overlays, which says of each overlay and each region
+        of the program what .rp6.memory, a row for each section, has no
         place for. A record is thirteen 32-bit words, and one that is in
         another comes after it:
 
          0  what it is: 0 an overlay, 1 a region
          1  its name with those of the overlays around it, as dialect5.sound.
-            The rows of .mos.memory that name it have the same number here.
+            The rows of .rp6.memory that name it have the same number here.
          2  the record of the overlay that it is in, 0xFFFFFFFF without
          3  of an overlay, the record of the region that it is in, 0xFFFFFFFF
             without
@@ -1315,11 +1315,11 @@ class Elf:
             links = [0xFFFFFFFF if row[word] is None else row[word] for word in ("overlay", "holder")]
             data += struct.pack("<13I", row["region"], strings.add(row["name"]), *links, row["start"], row["end"], bits,
                                 at, value or 0, place, offset, count, strings.add(came) if came else 0)  # fmt: skip
-        self.add(".mos.overlays", data, kind=Elf.MEMORY, link=len(self.sections) + 3, info=len(rows), align=4, entry=52)
+        self.add(".rp6.overlays", data, kind=Elf.MEMORY, link=len(self.sections) + 3, info=len(rows), align=4, entry=52)
 
     def overlays(self):
-        """The records of .mos.overlays as add_overlays() takes them."""
-        table = self.section(".mos.overlays")
+        """The records of .rp6.overlays as add_overlays() takes them."""
+        table = self.section(".rp6.overlays")
         rows = []
         for kind, name, overlay, holder, start, end, bits, at, value, place, offset, count, came in struct.iter_unpack(
                 "<13I", table.data if table else b""):
@@ -1340,9 +1340,9 @@ class Elf:
         return rows
 
     def memory(self):
-        """The rows of .mos.memory, with the names of the overlay and of the
+        """The rows of .rp6.memory, with the names of the overlay and of the
         region as text or None."""
-        table = self.section(".mos.memory")
+        table = self.section(".rp6.memory")
         rows = []
         for home, memory, overlay, region, *places in struct.iter_unpack("<6I", table.data if table else b""):
             strings = self.sections[table.link].data

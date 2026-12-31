@@ -520,8 +520,12 @@ static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
 {
     const bool target = e->target;
     const expr_origin_t outer = e->origin;
+    const char *const in = e->in;
+    const size_t in_len = e->in_len;
     e->target = false;
     e->origin.name = NULL;
+    e->in = place.space;
+    e->in_len = place.space_len;
     value_t addr, count = value_none();
     expr_next(e); /* the ( */
     expr_next(e);
@@ -537,6 +541,8 @@ static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
     if (st == VALUE_OK)
         st = expr_closed(e, EXPR_T_CLOSE);
     e->origin = outer;
+    e->in = in;
+    e->in_len = in_len;
     if (st == VALUE_OK && !e->skip)
         st = value_as_number(e->pool, "address", &addr, &place.addr);
     if (st == VALUE_OK && !e->skip && place.is_list)
@@ -552,7 +558,7 @@ static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
 static value_status_t expr_program(expr_t *e, expr_form_t form, const char *name, size_t len, value_t *v)
 {
     expr_origin_t unused, *origin = e->origin.name ? &unused : &e->origin;
-    return e->skip ? VALUE_OK : e->host->lookup(e->pool, form, name, len, v, origin);
+    return e->skip ? VALUE_OK : e->host->lookup(e->pool, form, name, len, v, origin, e->in, e->in_len);
 }
 
 /* address(), define(), sizeof() and countof() take the text up to the ),

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include "core/dap/dbg.h"
 #include "core/dap/program.h"
 #include "core/sys/xram.h"
 #include "core/wdc/sram.h"
@@ -314,6 +315,324 @@ UTEST(program, a_moved_source_is_beside_the_elf_file)
     program_close();
     remove("program_moved.h");
     remove("program_moved.elf");
+}
+
+/* The program in two dialects, with nothing of it in memory. */
+static bool dialects_open(void)
+{
+    memset(sram, 0xEE, 0x10000);
+    return program_open_beside(TEST_DIALECTS);
+}
+
+static uint16_t address_of(const char *name)
+{
+    program_value_t value = {0};
+    char why[128];
+    program_look_up(PROGRAM_ADDRESS, name, strlen(name), &value, why, sizeof why);
+    return (uint16_t)value.value;
+}
+
+static void set(const char *name, uint8_t value)
+{
+    sram[address_of(name)] = value;
+}
+
+static bool loaded(const char *name)
+{
+    const overlays_t *ov = program_overlays();
+    program_look();
+    return ov->at[overlays_find(ov, name, strlen(name))].loaded;
+}
+
+/* catches: an overlay of a dialect that is not in memory is taken for loaded,
+ * as its bytes are the same in both dialects. */
+UTEST(overlays, one_inside_another_needs_it)
+{
+    ASSERT_TRUE(dialects_open());
+    put("dialect5.CHRGETZP");
+    ASSERT_FALSE(loaded("dialect5.CHRGETZP"));
+    ASSERT_FALSE(loaded("dialect4.CHRGETZP"));
+    set("dialect", 4);
+    ASSERT_TRUE(loaded("dialect4.CHRGETZP"));
+    ASSERT_FALSE(loaded("dialect5.CHRGETZP"));
+    set("dialect", 5);
+    ASSERT_TRUE(loaded("dialect5.CHRGETZP"));
+    ASSERT_FALSE(loaded("dialect4.CHRGETZP"));
+    program_close();
+}
+
+/* catches: an overlay with loaded= is told by its bytes, so that one whose code
+ * has not arrived yet, or was left in memory, is taken for the other, or is
+ * not there while its byte says that it is. */
+UTEST(overlays, the_byte_of_loaded_decides)
+{
+    ASSERT_TRUE(dialects_open());
+    /* Also against one that came with the program and still has its bytes. */
+    put("boot");
+    ASSERT_TRUE(loaded("boot"));
+    set("dialect", 5);
+    ASSERT_TRUE(loaded("dialect5"));
+    ASSERT_FALSE(loaded("boot"));
+    put("dialect5.modeA");
+    set("dialect5.g_mode", 2);
+    ASSERT_TRUE(loaded("dialect5.modeB"));
+    ASSERT_FALSE(loaded("dialect5.modeA"));
+    set("dialect5.g_mode", 0);
+    ASSERT_FALSE(loaded("dialect5.modeA"));
+    /* Without a value it is there while the byte is not zero. */
+    put("dialect5.sound");
+    set("dialect5.snd_in", 0);
+    ASSERT_FALSE(loaded("dialect5.sound"));
+    set("dialect5.snd_in", 7);
+    ASSERT_TRUE(loaded("dialect5.sound"));
+    program_close();
+}
+
+/* catches: two overlays at one place that one byte tells of are both loaded, or
+ * the first always is. */
+UTEST(overlays, two_with_one_test_are_told_by_their_bytes)
+{
+    ASSERT_TRUE(dialects_open());
+    set("dialect", 5);
+    set("dialect5.snd_in", 1);
+    put("dialect5.music");
+    ASSERT_TRUE(loaded("dialect5.music"));
+    ASSERT_FALSE(loaded("dialect5.sound"));
+    put("dialect5.sound");
+    ASSERT_TRUE(loaded("dialect5.sound"));
+    ASSERT_FALSE(loaded("dialect5.music"));
+    program_close();
+}
+
+/* catches: code that came with the program or with its dialect is never seen,
+ * or is seen again when the bytes that took its place happen to be like it,
+ * or stays gone when its dialect is loaded once more. */
+UTEST(overlays, what_came_with_a_place_goes_for_good)
+{
+    ASSERT_TRUE(dialects_open());
+    const overlays_t *ov = program_overlays();
+    ASSERT_FALSE(loaded("boot"));
+    put("boot");
+    ASSERT_TRUE(loaded("boot"));
+    const uint16_t boot = address_of("boot_run");
+    memset(sram + boot, 0, 6);
+    ASSERT_FALSE(loaded("boot"));
+    put("boot");
+    ASSERT_FALSE(loaded("boot"));
+
+    /* While the byte of the sound says that it has the place, the start-up
+     * code is not there, and it is when the byte no longer says so. */
+    set("dialect", 5);
+    put("dialect5");
+    put("dialect5.startup");
+    ASSERT_NE(sram[address_of("dialect5.snd_in")], 0);
+    ASSERT_FALSE(loaded("dialect5.startup"));
+    ASSERT_STREQ(ov->at[overlays_instead(ov, overlays_find(ov, "dialect5.startup", 16))].name, "dialect5.sound");
+    set("dialect5.snd_in", 0);
+    ASSERT_TRUE(loaded("dialect5.startup"));
+    ASSERT_FALSE(loaded("dialect5.sound"));
+    const uint16_t init = address_of("dialect5.init");
+    memset(sram + init, 0, 8);
+    ASSERT_FALSE(loaded("dialect5.startup"));
+    put("dialect5.startup");
+    ASSERT_FALSE(loaded("dialect5.startup"));
+    /* The other dialect, and then this one again with its start-up code. */
+    set("dialect", 4);
+    ASSERT_FALSE(loaded("dialect5.startup"));
+    set("dialect", 5);
+    ASSERT_TRUE(loaded("dialect5.startup"));
+
+    /* The same when each write is reported and nothing looks in between. */
+    memset(sram + init, 0, 8);
+    ASSERT_FALSE(loaded("dialect5.startup"));
+    const uint16_t dialect = address_of("dialect");
+    overlays_wrote(ov, dialect, sram[dialect] = 4);
+    overlays_wrote(ov, dialect, sram[dialect] = 5);
+    for (int i = 0; i < 8; i++)
+    {
+        const overlay_part_t *part = &ov->at[overlays_find(ov, "dialect5.startup", 16)].parts[0];
+        overlays_wrote(ov, (uint16_t)(init + i), sram[init + i] = part->bytes[i]);
+    }
+    ASSERT_TRUE(loaded("dialect5.startup"));
+
+    /* The 6502 is reset and the ROM loads again into the memory as it is:
+     * both come once more, the dialect's with its byte as it was. */
+    memset(sram + init, 0, 8);
+    ASSERT_FALSE(loaded("dialect5.startup"));
+    overlays_restart(ov);
+    put("dialect5.startup");
+    ASSERT_TRUE(loaded("dialect5.startup"));
+    set("dialect", 0);
+    put("boot");
+    ASSERT_TRUE(loaded("boot"));
+    program_close();
+}
+
+/* A copy of the program in two dialects with one number of its file another:
+ * of the header of a section (in_header), or of its bytes. */
+static bool dialects_damaged(const char *section, bool in_header, uint32_t at, uint32_t value)
+{
+    char path[1024];
+    snprintf(path, sizeof path, "%s", TEST_DIALECTS);
+    strcpy(strrchr(path, '.'), ".elf");
+    elf_image im;
+    if (!elf_open(path, &im))
+        return false;
+    for (int i = 0; i < elf_section_count(&im); i++)
+        if (!strcmp(elf_section_name(&im, i), section))
+        {
+            uint8_t *p = im.buf + (in_header ? im.e_shoff + (uint32_t)i * im.e_shentsize : elf_shdr_u32(&im, i, 16)) + at;
+            for (int k = 0; k < 4; k++)
+                p[k] = (uint8_t)(value >> (8 * k));
+        }
+    FILE *f = fopen("program_damaged.elf", "wb");
+    const bool written = f && fwrite(im.buf, 1, (size_t)im.size, f) == (size_t)im.size;
+    if (f)
+        fclose(f);
+    elf_close(&im);
+    return written;
+}
+
+/* catches: a file that was cut, or whose tables do not agree with each other,
+ * takes the emulator down when it is opened. */
+UTEST(overlays, a_damaged_file_is_opened)
+{
+    static const struct
+    {
+        const char *section;
+        bool in_header;
+        uint32_t at, value;
+    } damage[] = {
+        {".rp6.overlays", true, 20, 0},                   /* no records, and rows that name overlays */
+        {".rp6.overlays", true, 16, 0x7FFFFFF0},          /* records past the end of the file */
+        {".rp6.memory", true, 16, 0x7FFFFFF0},            /* and rows */
+        {".rp6.overlays", true, 24, 0x00FFFFFF},          /* names in a section that is not there */
+        {".rp6.overlays", false, 4, 0x7FFFFFF0},          /* a name past the end of the file */
+        {".rp6.overlays", false, 3 * 52 + 8, 0x7FFFFFF0}, /* in an overlay that is not there */
+        {".rp6.overlays", false, 52 + 8, 1},              /* in itself */
+        {".rp6.memory", false, 0, 0x00FFFFFF},            /* a section that is not there */
+    };
+    for (size_t i = 0; i < sizeof damage / sizeof *damage; i++)
+    {
+        ASSERT_TRUE(dialects_damaged(damage[i].section, damage[i].in_header, damage[i].at, damage[i].value));
+        memset(sram, 0xEE, 0x10000);
+        ASSERT_TRUE(program_open("program_damaged.elf"));
+        program_look();
+        program_close();
+    }
+    remove("program_damaged.elf");
+}
+
+/* catches: one overlay for each region, where a mode, the sound and a group are
+ * in one cache together. */
+UTEST(overlays, those_that_do_not_meet_are_there_together)
+{
+    ASSERT_TRUE(dialects_open());
+    set("dialect", 5);
+    set("dialect5.g_mode", 3);
+    set("dialect5.snd_in", 1);
+    set("dialect5.ov_on", 2);
+    put("dialect5.sound");
+    ASSERT_TRUE(loaded("dialect5.modeC"));
+    ASSERT_TRUE(loaded("dialect5.sound"));
+    ASSERT_TRUE(loaded("dialect5.groupB"));
+    ASSERT_FALSE(loaded("dialect5.modeA"));
+    ASSERT_FALSE(loaded("dialect5.groupA"));
+    ASSERT_FALSE(loaded("dialect5.music"));
+    /* The dialects take turns, and all that is in the other with it. */
+    ASSERT_FALSE(loaded("dialect4"));
+    ASSERT_FALSE(loaded("dialect4.modeC"));
+    program_close();
+}
+
+/* catches: a name of one dialect that means the other's, a name without its
+ * dialect that is not found or means the dialect that is not in memory, and an
+ * address or a line that leads to the other dialect's segment. */
+UTEST(overlays, a_name_is_a_path)
+{
+    ASSERT_TRUE(dialects_open());
+    const overlays_t *ov = program_overlays();
+    program_value_t five, four, bare;
+    char why[160];
+    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.LINNUM", 15, &five, why, sizeof why));
+    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect4.LINNUM", 15, &four, why, sizeof why));
+    ASSERT_NE(five.value, four.value);
+    ASSERT_STREQ(ov->at[five.overlay].name, "dialect5");
+    ASSERT_STREQ(ov->at[four.overlay].name, "dialect4");
+    ASSERT_FALSE(program_look_up(PROGRAM_ADDRESS, "LINNUM", 6, &bare, why, sizeof why));
+    ASSERT_STREQ(why, "symbol 'LINNUM' is ambiguous: dialect5.LINNUM dialect4.LINNUM");
+    ASSERT_TRUE(program_look_up(PROGRAM_DEFINE, "dialect4.DIALECT", 16, &bare, why, sizeof why));
+    ASSERT_EQ(bare.value, 4);
+
+    int line, bound, overlay;
+    const char *file;
+    uint16_t addr;
+    for (int d = 4; d <= 5; d++)
+    {
+        const program_value_t *in = d == 5 ? &five : &four;
+        set("dialect", (uint8_t)d);
+        put(d == 5 ? "dialect5" : "dialect4");
+        ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "LINNUM", 6, &bare, why, sizeof why));
+        ASSERT_EQ(bare.value, in->value);
+        ASSERT_EQ(bare.overlay, in->overlay);
+        ASSERT_TRUE(program_look_up(PROGRAM_DEFINE, "DIALECT", 7, &bare, why, sizeof why));
+        ASSERT_EQ(bare.value, d);
+        /* Both have a segment CODE, at other addresses. */
+        program_where_t w;
+        program_where((uint16_t)in->value, &w);
+        ASSERT_STREQ(w.section, d == 5 ? "dialect5.CODE" : "dialect4.CODE");
+        ASSERT_STREQ(w.label, d == 5 ? "dialect5.LINNUM" : "dialect4.LINNUM");
+        ASSERT_EQ(w.overlay, in->overlay);
+        program_where(address_of("dialect5.g_mode"), &w);
+        ASSERT_STREQ(w.section, d == 5 ? "dialect5.ZEROPAGE" : "dialect4.ZEROPAGE");
+        ASSERT_STREQ(w.label, d == 5 ? "dialect5.g_mode" : "dialect4.g_mode");
+        /* One line of the source is in both, and means the one in memory. */
+        ASSERT_TRUE(dwarf_line_addr_to_src(program_lines(), (uint16_t)in->value, &file, &line));
+        ASSERT_TRUE(dwarf_line_src_to_addr(program_lines(), file, line, &addr, &overlay, &bound));
+        ASSERT_EQ(addr, in->value);
+        ASSERT_EQ(overlay, in->overlay);
+        /* And it has a place in each. */
+        uint16_t addrs[4];
+        int overlays[4];
+        ASSERT_EQ(dwarf_line_src_places(program_lines(), file, line, addrs, overlays, 4), 2);
+        ASSERT_EQ(addrs[overlays[0] == five.overlay ? 0 : 1], five.value);
+        ASSERT_EQ(addrs[overlays[0] == four.overlay ? 0 : 1], four.value);
+    }
+    /* The name that a byte which tells of an overlay has where the overlay is. */
+    const overlay_t *mode = &ov->at[overlays_find(ov, "dialect4.modeA", 14)];
+    ASSERT_STREQ(program_name_in(mode->parent, mode->test_addr), "g_mode");
+    ASSERT_STREQ(program_name_in(four.overlay, (uint16_t)four.value), "LINNUM");
+    ASSERT_STREQ(program_name_in(five.overlay, (uint16_t)four.value), "boot_run");
+    program_close();
+}
+
+/* catches: a breakpoint on a line that both dialects have stops in one of them
+ * alone, and one of its two places stays when the breakpoint is taken away. */
+UTEST(overlays, a_breakpoint_on_a_line_of_two_is_in_both)
+{
+    ASSERT_TRUE(dialects_open());
+    program_value_t five, four;
+    char why[160];
+    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.LINNUM", 15, &five, why, sizeof why));
+    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect4.LINNUM", 15, &four, why, sizeof why));
+    for (int from_other = 0; from_other < 2; from_other++)
+    {
+        const dbg_bp_t bp = {.kind = DBG_BP_RUN, .origin = DBG_BP_SOURCE, .enabled = true, .placed = true,
+                             .addr = (uint16_t)five.value, .overlay = five.overlay};
+        const int id = dbg_bp_add(&bp);
+        const int other = dbg_bp_also(id, (uint16_t)four.value, four.overlay);
+        set("dialect", 4);
+        program_look();
+        ASSERT_EQ(dbg_bp_mark((uint16_t)four.value), DBG_MARK_EDITOR);
+        ASSERT_EQ(dbg_bp_mark((uint16_t)five.value), DBG_MARK_NONE);
+        set("dialect", 5);
+        program_look();
+        ASSERT_EQ(dbg_bp_mark((uint16_t)five.value), DBG_MARK_EDITOR);
+        ASSERT_EQ(dbg_bp_mark((uint16_t)four.value), DBG_MARK_NONE);
+        dbg_bp_remove(from_other ? other : id);
+        ASSERT_EQ(dbg_bp_count(), 0);
+    }
+    program_close();
 }
 
 UTEST_MAIN()

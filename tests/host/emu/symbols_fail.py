@@ -78,6 +78,7 @@ def shown(form, text):
 
 CASTLE = f"uint8($4000) = {[0x10 + i for i in range(32)]}"
 CAVE = f"uint8($4000) = {[0x80 + i for i in range(32)]}"
+HALL = f"uint8($4100) = {[0x40 + i for i in range(8)]}"
 
 # The lines to send, and the message the last one fails with.
 CASES = [
@@ -145,6 +146,20 @@ CASES = [
     ([CAVE, "castle.uint8($4008) = $18"], "overlay 'castle' is not loaded"),
     ([CASTLE, "expect castle.uint8(bats) == 1"], "'bats' is not in overlay 'castle'"),
     ([CASTLE, "expect castle.uint8(table) == 1"], "'table' is not in overlay 'castle'"),
+    # catches: an overlay inside one that is not loaded is taken for loaded by its bytes
+    ([CAVE, HALL, "expect uint8(castle.torch) == $42"], "overlay 'castle.hall' is not loaded"),
+    ([CASTLE, HALL, "expect uint8(castle.torch) == $42"], None),
+    ([CASTLE, HALL, "expect castle.hall.uint8(door) == 1"], "'door' is not in overlay 'castle.hall'"),
+    # catches: a name that both overlays have is ambiguous where its memory says which, and a name of an overlay
+    # inside is read while that is not loaded
+    ([CAVE, "expect castle.uint8(torch) == 1"], "overlay 'castle' is not loaded"),
+    ([CASTLE, "uint8($4100) = [0, 0, 0, 0, 0, 0, 0, 0]", "expect castle.uint8(torch) == 1"],
+     "overlay 'castle.hall' is not loaded"),
+    # The last name of an overlay alone means the one in what is loaded.
+    ([CASTLE, "uint8($4100) = 0", "expect hall.uint8($4100) == 1"], "overlay 'castle.hall' is not loaded"),
+    ([f"uint8($4000) = {[0] * 32}", "expect hall.uint8($4100) == 1"],
+     "memory 'hall' is ambiguous: castle.hall cave.hall"),
+    ([CASTLE, HALL, "expect attic.uint8(torch) == 1"], "unknown memory 'attic'"),
     (["run to tiles"], "'tiles' is in XRAM"),
     (["call $10000"], "address must be in range(0, 65536), not 65536"),
     ([CAVE, "call door"], "overlay 'castle' is not loaded"),

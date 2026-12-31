@@ -258,8 +258,10 @@ if(TARGET cppdap AND NOT WIN32)
 endif()
 
 rp6502_test_rom(overlays host/emu/overlays.asm)
-rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom
-    SOURCES test_program.c DEFS TEST_OVERLAYS="${OVERLAYS_ROM}")
+# Overlays inside overlays, with loaded= and with=, which overlays.asm has none of.
+rp6502_test_rom(dialects host/emu/dialects.asm)
+rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom
+    SOURCES test_program.c DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}")
 
 rp6502_add_test(dwarf_frame LIBS emu_core_test
     INCLUDES ${RP6502_VENDOR} ROM host/emu/dwtest.rp6502

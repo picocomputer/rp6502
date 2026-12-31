@@ -19,7 +19,7 @@
 /* For expr_host_t. A read has none of the actions that a read of the 6502 has, and
  * neither has a write. */
 value_status_t memory_lookup(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin);
+                             expr_origin_t *origin, const char *in, size_t in_len);
 value_status_t memory_read(value_pool_t *pool, const expr_place_t *place, value_t *out);
 value_status_t memory_write(value_pool_t *pool, const expr_place_t *place, const value_t *value);
 

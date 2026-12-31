@@ -1602,14 +1602,14 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
                          (self.at("dialect5.LINNUM"), self.at("dialect4.LINNUM")))
         self.assertEqual(self.elf.sections[symbols["dialect4.sound_on"].section].name, "dialect4.SSZ")
 
-    # catches: rows of .mos.memory that are not 24 bytes each, which the emulator reads so, and a table of
+    # catches: rows of .rp6.memory that are not 24 bytes each, which the emulator reads so, and a table of
     # overlays for a program that has none.
     def test_the_elf_file_without_a_block(self):
         elf = Elf(build(ElfFile.LEVELS).elf())
-        self.assertEqual((elf.section(".mos.memory").entry, len(elf.section(".mos.memory").data) % 24), (24, 0))
+        self.assertEqual((elf.section(".rp6.memory").entry, len(elf.section(".rp6.memory").data) % 24), (24, 0))
         self.assertEqual([(row["name"], row["region"], row["holder"]) for row in elf.overlays()], [
             ("level", True, None), ("castle", False, 0), ("cave", False, 0)])
-        self.assertIsNone(Elf(build("start: nop").elf()).section(".mos.overlays"))
+        self.assertIsNone(Elf(build("start: nop").elf()).section(".rp6.overlays"))
 
     def test_turns_and_overlaps(self):
         region = ".region w, at=$400, size=$100\n.segment O1\n .res 40\n.segment P1\n .res 220\n.asset \"x\", o, p\n"
@@ -3005,7 +3005,7 @@ bats:   rts
             "words": (go + 1, 6, "object"), "points": (go + 7, 6, "object"), "tiles": (2, 256, "object"), "keys": (0x4004, 1, "object")})
 
     def test_the_memory_table(self):
-        memory = self.elf.section(".mos.memory")
+        memory = self.elf.section(".rp6.memory")
         strings = self.elf.sections[memory.link].data
         rows = {}
         for home, xram, overlay, region, unit, _ in struct.iter_unpack("<6I", memory.data):

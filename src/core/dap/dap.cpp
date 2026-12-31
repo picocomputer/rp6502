@@ -232,7 +232,10 @@ void mem_write(addr_t a, uint8_t v)
     if (a & IN_XRAM)
         xram[a & 0xFFFF] = v;
     else
+    {
+        overlays_wrote(program_overlays(), (uint16_t)a, v);
         sram[a & 0xFFFF] = v;
+    }
 }
 /* Moves an address without leaving its memory. */
 addr_t mem_at(addr_t a, uint32_t offset) { return (a & IN_XRAM) | ((a + offset) & 0xFFFF); }
@@ -391,7 +394,7 @@ void send_stopped(int reason)
         {
             if (ids.empty())
                 why = origin_str(bp->origin);
-            ids.push_back(bp->id);
+            ids.push_back(bp->of ? bp->of : bp->id);
         }
     }
     if (ids.empty() && description.empty())
@@ -1848,7 +1851,7 @@ bool bp_stops(BpMeta &m, uint16_t pc)
 bool bp_filter(uint16_t pc)
 {
     dbg_bp_t *bp = dbg_bp_asked();
-    BpMeta *m = meta_of(bp->id);
+    BpMeta *m = meta_of(bp->of ? bp->of : bp->id);
     if (!m || m->plain())
         return true;
     program_look();
@@ -1896,6 +1899,13 @@ dap::Breakpoint bp_settle(Bp &bp, const std::string &path)
         meta_texts(bp.meta, e);
         bp.id = dbg_bp_add(&e);
     }
+    /* A line that is in several overlays stops in each of them. */
+    uint16_t addrs[16];
+    int overlays[16];
+    const int places = bp.line && placed ? dwarf_line_src_places(lines, path.c_str(), bound, addrs, overlays, 16) : 0;
+    for (int i = 0; i < places; i++)
+        if (overlays[i] != overlay)
+            dbg_bp_also(bp.id, dwarf_line_after_prologue(lines, addrs[i], overlays[i]), overlays[i]);
     dap::Breakpoint shown;
     shown.id = bp.id;
     shown.verified = placed;

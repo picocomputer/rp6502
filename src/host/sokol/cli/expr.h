@@ -67,9 +67,10 @@ typedef struct expr expr_t;
 typedef struct
 {
     /* The value of a name of the program. One in a memory sets the origin, which has no
-     * name before. */
+     * name before. in is the memory whose parentheses the name is between, as
+     * dialect5 of dialect5.uint8(name), and in_len is 0 for none. */
     value_status_t (*lookup)(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin);
+                             expr_origin_t *origin, const char *in, size_t in_len);
 
     /* Whether a name is one of the machine's, and its value unless out is NULL. */
     bool (*word)(value_pool_t *pool, const char *name, size_t len, value_t *out);
@@ -123,6 +124,8 @@ struct expr
     bool target; /* the place is wanted, not what is there */
     value_status_t refused; /* the first float */
     expr_origin_t origin;   /* of the value, outside of numbers in memory */
+    const char *in;         /* the memory whose parentheses are open */
+    size_t in_len;
 
     expr_target_t target_kind;
     expr_place_t place;
