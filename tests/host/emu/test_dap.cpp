@@ -535,6 +535,7 @@ UTEST(console, breakpoints_of_the_user_stay)
     goes.value = "1";
     c.send(goes);
     ASSERT_TEXT("ok", Client::answer(std::move(line)));
+    ASSERT_TEXT("breakpoint", c.stop().reason);
     ASSERT_TEXT("breakpoint ", c.happened());
 
     /* The step over a routine goes on after a line. */
