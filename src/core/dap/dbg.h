@@ -77,6 +77,10 @@ void dbg_report_stop(void);
  * where such a stop was, which has not been asked yet, can stop it. */
 void dbg_go_on(bool here);
 
+/* The machine goes on from the stop at its entry, where no breakpoint has been
+ * asked yet: one on the first instruction stops it there. */
+void dbg_leave_entry(void);
+
 /* cb runs once, before the machine goes on from where it is stopped. */
 void dbg_before_going(void (*cb)(void));
 

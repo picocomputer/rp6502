@@ -1730,6 +1730,8 @@ dest = $30
             (' .byte """a""", "", """"b" \\"""", r"""\\n"""', b'a"b" "\\n'),
             ('def f(t): return t.split()\n .byte f("""\n  ab (\n  c {}\n  """), 1', b"ab(c{}\1"),
             ('.macro m t\n .byte t\n.end\n m """a\nb"""\n nop', b"a\nb\xEA"),
+            # catches: a # inside a text of Python that hides the end of that text
+            ('def f(t):\n    """A # here."""\n    return t.split()\n .byte f("""\n  ab\n  """), 1', b"ab\1"),
         ):
             with self.subTest(text):
                 self.assertEqual(code(text), want)

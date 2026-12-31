@@ -298,6 +298,23 @@ struct Client
         ASSERT_STREQ(wanted.c_str(), was.c_str());   \
     } while (0)
 
+/* catches: a breakpoint on the first instruction that the program runs past, because
+ * the hold of the launch is at the same place. */
+UTEST(dap, a_breakpoint_on_the_first_instruction_stops)
+{
+    Client c;
+    ASSERT_TRUE(c.at("start:").verified);
+    c.configured();
+    dap::StoppedEvent ev = c.stop();
+    ASSERT_TEXT("breakpoint", ev.reason);
+    dap::StackTraceRequest r;
+    r.threadId = 1;
+    ASSERT_EQ(line_of("start:"), (int)c.send(r).stackFrames.at(0).line);
+    /* It goes on from there. */
+    c.at("main:");
+    ASSERT_TEXT("breakpoint", c.next().reason);
+}
+
 UTEST(dap, a_condition_with_an_error_stops_and_says_why_once)
 {
     Client c;

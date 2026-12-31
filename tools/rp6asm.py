@@ -2655,11 +2655,22 @@ class Parser:
             while True:
                 last = lines[i]
                 code = last
-                for m in PYTHON_PARTS.finditer(last):
-                    part = m[0]
+                at = 0
+                while True:
+                    # Inside a long text, only its end counts: a # there is text.
                     if quote:
-                        quote = None if part == quote else quote
-                    elif part in ('"""', "'''"):
+                        at = last.find(quote, at)
+                        if at < 0:
+                            break
+                        at += len(quote)
+                        quote = None
+                        continue
+                    m = PYTHON_PARTS.search(last, at)
+                    if not m:
+                        break
+                    part = m[0]
+                    at = m.end()
+                    if part in ('"""', "'''"):
                         quote = part
                     elif part[0] == "#":
                         code = last[: m.start()]

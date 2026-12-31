@@ -2773,7 +2773,7 @@ extern "C" void dap_pump(void)
         if (g_stop_on_entry)
             send_stopped(DBG_REASON_ENTRY);
         else
-            dbg_continue();
+            dbg_leave_entry();
     }
 
     /* A launched program that never reached its entry point: rom_load failed at the

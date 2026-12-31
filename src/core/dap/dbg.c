@@ -163,6 +163,13 @@ void dbg_go_on(bool here)
         enter_stop(DBG_REASON_BREAKPOINT, g_stop_pc);
 }
 
+void dbg_leave_entry(void)
+{
+    dbg_continue();
+    if (bp_stops(g_stop_pc))
+        enter_stop(DBG_REASON_BREAKPOINT, g_stop_pc);
+}
+
 void dbg_step(dbg_step_t kind)
 {
     if (!g_stopped)
