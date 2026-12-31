@@ -84,7 +84,7 @@ static bool ran(uint16_t a) { return g_ran[a >> 3] >> (a & 7) & 1; }
 
 /* The instructions that ran last, oldest overwritten first. One that ran again
  * and again with nothing between, as a branch to itself does while it waits,
- * is there once, with how many times. */
+ * is there once, with the cycles of all its times. */
 #define HISTORY 4096
 static struct
 {
@@ -778,13 +778,11 @@ void code_history_draw(const char *title, bool *open)
         const unsigned newest = g_history_at;
         static std::vector<uint64_t> ago;
         ago.resize(count);
-        uint64_t before = 0, most = 0, longest = 0;
+        uint64_t before = 0, longest = 0;
         for (unsigned i = 0; i < count; i++)
         {
             ago[i] = before;
             before += g_history[(newest - 1 - i) % HISTORY].times;
-            if (g_history[(newest - 1 - i) % HISTORY].times > most)
-                most = g_history[(newest - 1 - i) % HISTORY].times;
             if (g_history[(newest - 1 - i) % HISTORY].cycles > longest)
                 longest = g_history[(newest - 1 - i) % HISTORY].cycles;
         }
@@ -796,11 +794,7 @@ void code_history_draw(const char *title, bool *open)
         float want = ImGui::CalcTextSize(text).x;
         if (want > ago_w)
             ImGui::TableSetColumnWidth(0, ago_w = want);
-        if (most > 1)
-            std::snprintf(text, sizeof text, "0000 \xC3\x97%llu", (unsigned long long)most);
-        else
-            std::snprintf(text, sizeof text, "Address");
-        want = ImGui::CalcTextSize(text).x;
+        want = ImGui::CalcTextSize("Address").x;
         if (want > addr_w)
             ImGui::TableSetColumnWidth(1, addr_w = want);
         std::snprintf(text, sizeof text, "%llu", (unsigned long long)longest);
@@ -813,7 +807,6 @@ void code_history_draw(const char *title, bool *open)
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
             {
                 const uint16_t addr = g_history[(newest - 1 - (unsigned)i) % HISTORY].addr;
-                const uint64_t times = g_history[(newest - 1 - (unsigned)i) % HISTORY].times;
                 ImGui::TableNextRow();
                 ImGui::PushID(i);
                 ImGui::TableNextColumn();
@@ -824,10 +817,7 @@ void code_history_draw(const char *title, bool *open)
                     g_follow = false;
                 }
                 ImGui::TableNextColumn();
-                if (times > 1)
-                    ImGui::Text("%04X \xC3\x97%llu", addr, (unsigned long long)times);
-                else
-                    ImGui::Text("%04X", addr);
+                ImGui::Text("%04X", addr);
                 ImGui::TableNextColumn();
                 ImGui::Text("%llu", (unsigned long long)g_history[(newest - 1 - (unsigned)i) % HISTORY].cycles);
                 ImGui::TableNextColumn();
