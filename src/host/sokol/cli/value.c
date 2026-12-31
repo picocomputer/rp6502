@@ -242,7 +242,7 @@ value_status_t value_binary(value_pool_t *pool, value_op_t op, value_t *a, const
     case VALUE_MOD:
     {
         if (!y)
-            return value_fail(pool, VALUE_ZERO, "integer division or modulo by zero");
+            return value_fail(pool, VALUE_ZERO, "division by zero");
         /* Python rounds down where C rounds toward zero. */
         const uint64_t left = x % y;
         const bool differ = a->negative != b->negative, up = differ && left;

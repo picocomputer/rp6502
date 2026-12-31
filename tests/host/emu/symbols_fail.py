@@ -82,7 +82,7 @@ CAVE = f"uint8($4000) = {[0x80 + i for i in range(32)]}"
 # The lines to send, and the message the last one fails with.
 CASES = [
     (["xram.uint8(XRAM_PSGG) = $00"], "symbol 'XRAM_PSGG' is not defined"),
-    (["expect XRAM_PSG // 0"], "integer division or modulo by zero"),
+    (["expect XRAM_PSG // 0"], "division by zero"),
     (["expect XRAM_PSG +"], "expected a value after '+'"),
     (["keyboard.NOPE = 1"], "'keyboard' has no attribute 'NOPE'"),
     (["input NOPE"], "unknown key 'NOPE'"),

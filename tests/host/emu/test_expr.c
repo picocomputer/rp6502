@@ -267,7 +267,7 @@ UTEST(expr, says_what_is_wrong)
         {"\"ab", "unterminated string literal"},
         {"\"a\\q\"", "invalid escape sequence '\\q'"},
         {"\"\xFF\"", "'utf-8' codec can't decode byte 0xff"},
-        {"1 // 0", "integer division or modulo by zero"},
+        {"1 // 0", "division by zero"},
         {"1 << -1", "negative shift count"},
         {"1 << 64", "int too big to convert"},
         {"1 << True << None", "unsupported operand type(s) for <<: 'int' and 'NoneType'"},

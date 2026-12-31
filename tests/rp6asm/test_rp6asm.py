@@ -115,6 +115,13 @@ def full_errors(text):
     return []
 
 
+
+# Python's own words for it, which changed with 3.14.
+try:
+    1 // 0
+except ZeroDivisionError as error:
+    ZERO_DIVISION = str(error)
+
 class Instructions(unittest.TestCase):
     def test_every_opcode(self):
         cells = [c.strip() for row in MATRIX.strip().splitlines() for c in row.split(" | ")]
@@ -460,7 +467,7 @@ class Errors(unittest.TestCase):
             (" .byte 1 +", "1:10: expected a value after '+'"),
             (" .byte 5/2", "1:8: expected an integer, not 'float'"),
             (" .byte 0x1G", "1:8: invalid hexadecimal literal '0x1G'"),
-            (" .byte 1//0", "1:8: ZeroDivisionError: integer division or modulo by zero"),
+            (" .byte 1//0", f"1:8: ZeroDivisionError: {ZERO_DIVISION}"),
             (" .byte table(3)", "1:8: symbol 'table' is not defined"),
             (" .byt 5", "1:2: unknown directive '.byt'"),
             (" .org $200", "1:2: unknown directive '.org'"),
@@ -2152,7 +2159,7 @@ class ScriptErrors(unittest.TestCase):
             ("import nowhere\nfrom nowhere import f\n f 3\n lda #f(3)\n ldq", "1:1: ModuleNotFoundError: No module named 'nowhere'", "2:1: ModuleNotFoundError: No module named 'nowhere'", "5:2: unknown instruction 'ldq'"),
             (" nop\nexit()", "2:1: SystemExit: None"),
             ("s: nop\ne: .assert cycles(s, e) < 9", "2:12: TypeError: '<' not supported between instances of 'cycles' and 'int'"),
-            ("def f(): return 1//0\n" + " f\n" * 70, "1:1: ZeroDivisionError: integer division or modulo by zero"),
+            ("def f(): return 1//0\n" + " f\n" * 70, f"1:1: ZeroDivisionError: {ZERO_DIVISION}"),
             (".for i in [1, 2]\nl{3}: nop\n.end", "2:1: symbol 'l3' is already defined on this line"),
             (".for n in [1]\n.end\n lda n", "3:6: symbol 'n' is not defined"),
             ("v = 1\n.namespace s\n .byte v\nv = 2\n.end", "3:8: symbol 'v' is used before its definition on line 4"),
