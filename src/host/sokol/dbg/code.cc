@@ -785,7 +785,7 @@ void code_history_draw(const char *title, bool *open)
         if (want > ago_w)
             ImGui::TableSetColumnWidth(0, ago_w = want);
         if (most > 1)
-            std::snprintf(text, sizeof text, "0000 x%llu", (unsigned long long)most);
+            std::snprintf(text, sizeof text, "0000 \xC3\x97%llu", (unsigned long long)most);
         else
             std::snprintf(text, sizeof text, "Address");
         want = ImGui::CalcTextSize(text).x;
@@ -809,7 +809,7 @@ void code_history_draw(const char *title, bool *open)
                 }
                 ImGui::TableNextColumn();
                 if (times > 1)
-                    ImGui::Text("%04X x%llu", addr, (unsigned long long)times);
+                    ImGui::Text("%04X \xC3\x97%llu", addr, (unsigned long long)times);
                 else
                     ImGui::Text("%04X", addr);
                 ImGui::TableNextColumn();
