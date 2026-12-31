@@ -3103,7 +3103,7 @@ def exec_args():
         "--root",
         required=True,
         metavar="dir",
-        help="The project folder. The paths of the sources are from it.",
+        help="The project directory. The paths of the sources are from it.",
     )
     elf.add_argument(
         "--align",

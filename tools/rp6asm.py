@@ -7232,7 +7232,7 @@ def main(argv=None):
     parser.add_argument("-o", dest="out", metavar="FILE", help="the ROM to write; hello.rp6502 if not given")
     parser.add_argument("-D", dest="defines", metavar="NAME=value", type=define_argument,
                         action="append", default=[], help="define a constant")
-    parser.add_argument("-I", dest="folders", metavar="FOLDER", action="append", default=[],
+    parser.add_argument("-I", dest="folders", metavar="DIRECTORY", action="append", default=[],
                         help="look here too for files to .include or import")
     parser.add_argument("-l", dest="listing", action="store_true",
                         help="also write a listing, hello.lst: each line with its address and bytes, and the memory")
