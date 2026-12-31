@@ -1261,6 +1261,84 @@ class Elf:
         )
         self.add(".mos.memory", data, kind=Elf.MEMORY, link=len(self.sections) + 2, align=4, entry=24)
 
+    def add_overlays(self, rows, strings):
+        """Adds .mos.overlays, which says of each overlay and each region
+        of the program what .mos.memory, a row for each section, has no
+        place for. A record is thirteen 32-bit words, and one that is in
+        another comes after it:
+
+         0  what it is: 0 an overlay, 1 a region
+         1  its name with those of the overlays around it, as dialect5.sound.
+            The rows of .mos.memory that name it have the same number here.
+         2  the record of the overlay that it is in, 0xFFFFFFFF without
+         3  of an overlay, the record of the region that it is in, 0xFFFFFFFF
+            without
+         4  its first address
+         5  the address after its last
+         6  bits: 1 its addresses are in XRAM; 2 the ROM loads it with the
+            program, so it is there at the start; 4 words 7 and 8 say when it is
+            there; 8 that is while the byte equals word 8, and without this
+            bit while the byte is not zero; 16 its bytes wait in the asset of
+            word 9; 32 they wait in the section of word 9; 64 that section
+            is in XRAM; 128 it came with the place of word 12, and its bytes
+            are where the bytes of that are; 256 that place is a region, and
+            without this bit a segment
+         7  the address in RAM of the byte that tells whether it is there
+         8  the value of that byte
+         9  where its bytes wait until the program loads them: the name of an
+            asset, or the index of a section
+        10  where they begin in that
+        11  how many they are
+        12  the name of the segment or the region that it came with, written
+            as word 1 is: a segment's is the name of its section
+
+        Bit 2 is set if the overlay and every overlay around it came with
+        something, which then is always there.
+
+        A dict for each gives name, region (whether it is one), overlay and
+        holder (indexes or None), start, end, xram, and for some at_start,
+        loaded (the address, and the value or None), waits (the name or
+        the index, whether in XRAM or None for an asset, the offset and the
+        count) and with (the name, and whether it is a region). Call it
+        right before add_memory()."""
+        data = b""
+        for row in rows:
+            bits = row["xram"] | 2 * row.get("at_start", False)
+            at, value = row.get("loaded") or (0, None)
+            bits |= 4 * ("loaded" in row) | 8 * (value is not None)
+            place, xram, offset, count = row.get("waits") or (0, None, 0, 0)
+            if row.get("waits"):
+                bits |= 16 if xram is None else 32 | 64 * xram
+                place = strings.add(place) if xram is None else place
+            came, region = row.get("with") or (None, False)
+            bits |= 128 * (came is not None) | 256 * region
+            links = [0xFFFFFFFF if row[word] is None else row[word] for word in ("overlay", "holder")]
+            data += struct.pack("<13I", row["region"], strings.add(row["name"]), *links, row["start"], row["end"], bits,
+                                at, value or 0, place, offset, count, strings.add(came) if came else 0)  # fmt: skip
+        self.add(".mos.overlays", data, kind=Elf.MEMORY, link=len(self.sections) + 3, info=len(rows), align=4, entry=52)
+
+    def overlays(self):
+        """The records of .mos.overlays as add_overlays() takes them."""
+        table = self.section(".mos.overlays")
+        rows = []
+        for kind, name, overlay, holder, start, end, bits, at, value, place, offset, count, came in struct.iter_unpack(
+                "<13I", table.data if table else b""):
+            strings = self.sections[table.link].data
+            row = dict(name=Elf._string(strings, name), region=bool(kind), overlay=None if overlay == 0xFFFFFFFF else overlay,
+                       holder=None if holder == 0xFFFFFFFF else holder, start=start, end=end, xram=bool(bits & 1))  # fmt: skip
+            if not kind:
+                row["at_start"] = bool(bits & 2)
+            if bits & 4:
+                row["loaded"] = at, value if bits & 8 else None
+            if bits & 16:
+                row["waits"] = Elf._string(strings, place), None, offset, count
+            elif bits & 32:
+                row["waits"] = place, bool(bits & 64), offset, count
+            if bits & 128:
+                row["with"] = Elf._string(strings, came), bool(bits & 256)
+            rows.append(row)
+        return rows
+
     def memory(self):
         """The rows of .mos.memory, with the names of the overlay and of the
         region as text or None."""

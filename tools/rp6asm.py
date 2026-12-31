@@ -1470,7 +1470,6 @@ class Jump(Instruction):
         return bytes([code ^ 0x20, 3, OPCODES["jmp"]["n"][1]]) + target.to_bytes(2, "little")
 
 
-NO_BYTES = "region '{}' has no bytes"
 
 
 class Data(Item):
@@ -1503,7 +1502,7 @@ class Data(Item):
         if isinstance(value, (str, bytes)):
             return len(value)
         if isinstance(value, Place):
-            return value.data if self.unit == 1 else self.unit
+            return value.kept if self.unit == 1 else self.unit
         return sum(map(self.count, value))
 
     def uses(self):
@@ -1526,11 +1525,14 @@ class Data(Item):
             except UnicodeEncodeError as e:
                 raise AsmError(str(e), pos) from None
         elif self.unit == 1 and isinstance(value, Place):
-            if isinstance(value, Region):
-                raise AsmError(NO_BYTES.format(value.name), pos)
+            if not value.kept and (value.data or isinstance(value, Region)):
+                raise AsmError(f"{value.title} has no bytes", pos)
             if value.size and not value.data:
                 raise AsmError(f"{value.title} is bss and has no bytes", pos)
-            out += value.bytes
+            try:
+                out += value.bytes
+            except AsmError as e:
+                raise AsmError(e.text, pos) from None
         elif isinstance(value, (list, tuple, range)):
             for v in value:
                 self.put(out, v, pos)
@@ -1751,7 +1753,7 @@ class PlaceLine:
 
     def names(self):
         """The places that it names."""
-        return [self.given[word][0] for word in ("after", "in") if word in self.given] + [
+        return [self.given[word][0] for word in ("after", "in", "with") if word in self.given] + [
             *self.given.get("holds", ((),))[0]]
 
     def same(self, other):
@@ -1762,6 +1764,8 @@ class PlaceLine:
                 return old == new if type(old) is type(new) is int else text == now
             if word == "holds":
                 return [*old] == [*new]
+            if word == "loaded":
+                return text == now
             return old.keys() == new.keys() if word == "public" else old == new
 
         return self.given.keys() == other.given.keys() and all(map(same, self.given))
@@ -1774,9 +1778,12 @@ class Place(Symbol):
     has = "start", "end", "size"
     turns = False  # whether overlays take turns in it
     xram = False  # whether it is in extended RAM
+    free = False  # whether its parts lie where they say themselves
 
-    def __init__(self, name, where, scope, stream):
+    def __init__(self, name, where, scope, stream, block=None):
         self.given_name = name  # None for one of a * =
+        self.block = block  # the Overlay whose block its line is in, or None
+        self.path = f"{block.path}.{name}" if block and name else name  # its name from outside of every block
         self.where = where
         self.scope = scope
         self.stream = stream  # the one that its line is in
@@ -1794,13 +1801,15 @@ class Place(Symbol):
         self.needs = 0  # the size without what size= adds
         self.data = 0  # how many bytes it has; the rest of its size is bss
         self.users = []  # each .byte or .asset with those, and the Stream it is in or None
+        self.shared = []  # the other Overlays that a Segment is in as well, each of which has it at the same address
+        self.foreign = ()  # the ids of the Streams in its layout that another Overlay gives their place
 
     def __eq__(self, other):
         # The one of the last run is the same answer to a question.
-        return self is other or isinstance(other, Place) and self.given_name == other.given_name is not None
+        return self is other or isinstance(other, Place) and self.path == other.path is not None
 
     def __hash__(self):
-        return hash(self.given_name)
+        return hash(self.path)
 
     def __str__(self):
         return self.name
@@ -1830,7 +1839,7 @@ class Place(Symbol):
         """What a message calls it."""
         if self.xram and not self.given_name:
             return self.name.replace("the .xram", "'.xram'")
-        return f"{self.kind} '{self.name}'"
+        return f"{self.kind} '{self.path or self.name}'"
 
     @property
     def what(self):
@@ -1850,6 +1859,11 @@ class Place(Symbol):
         """What it lies in one piece with: for a Segment, what holds it."""
         return self
 
+    @property
+    def alone(self):
+        """Whether it lies where its own line says."""
+        return self.holder is None or self.holder.free
+
     def around(self):
         """This and what holds it."""
         place = self
@@ -1858,9 +1872,57 @@ class Place(Symbol):
             place = place.holder
 
     @property
+    def within(self):
+        """The Overlay that it is in, the innermost, or None. A segment that
+        overlays share is in what holds those: it is there with any of them."""
+        place = self.holder.holder if self.shared else self
+        return next((p for p in place.around() if isinstance(p, Overlay)), None)
+
+    def segments(self):
+        """Every Segment in it."""
+        for part in self.parts:
+            yield from part.segments()
+
+    def carried(self):
+        """The Segments that its name stands for after .byte and in an
+        .asset: its own, and those of the overlays in it that came with one
+        of its places. An overlay that is stored by itself is not among
+        them."""
+        found = {}
+        for part in self.parts:
+            if isinstance(part, Segment):
+                found[id(part)] = part
+            elif isinstance(self, Overlay):
+                inside = [part] if isinstance(part, Region) or part.came else []
+                inside += [o for o in part.parts if isinstance(o, Overlay) and o.came] if isinstance(part, Region) else []
+                found.update((id(s), s) for place in inside for s in place.carried())
+        return [*found.values()]
+
+    @property
+    def kept(self):
+        """How many bytes its name stands for."""
+        return sum(s.data for s in self.carried())
+
+    def keepers(self, holder=None):
+        """The places whose names stand for its bytes too: itself, and what
+        it is in, as far as carried() goes. holder is the one to go on in,
+        of a segment that overlays share."""
+        place, inner = self, None
+        while place:
+            if not (isinstance(place, Region) and isinstance(inner, Overlay)):
+                yield place
+            if isinstance(place, Overlay) and not place.came:
+                return
+            place, inner = inner is None and holder or place.holder, place
+
+    def lines_of(self):
+        """Every Stream whose bytes it stands for."""
+        return [stream for segment in self.carried() for stream in segment.layout]
+
+    @property
     def symbols(self):
         """What its place depends on."""
-        found = self.options.get("at"), self.options.get("end"), self.after, self.holder
+        found = self.options.get("at"), self.options.get("end"), self.after, None if self.alone else self.holder
         return [s for s in found if s is not None]
 
     def needed_for(self, member):
@@ -1888,11 +1950,18 @@ class Place(Symbol):
             return self.option("end") - self.size
         if self.after:
             return self.after.end
-        return self.holder.start if self.holder else self.start
+        return self.start if self.alone else self.holder.start
+
+    def fixed(self):
+        """The size that it was given: size=, or what lies between at= and
+        end=."""
+        if "at" in self.options and "end" in self.options:
+            return self.option("end") - self.option("at")
+        return self.option("size")
 
     def arrange(self):
         """Fills in the layout, once those of the parts are."""
-        self.layout = [stream for part in self.parts if not self.turns for stream in part.layout]
+        self.layout = [stream for part in self.parts for stream in part.layout]
 
     def measure(self):
         self.size = self.needs = sum(part.size for part in self.parts)
@@ -1900,7 +1969,14 @@ class Place(Symbol):
 
     @property
     def bytes(self):
-        return b"".join(part.bytes for part in self.parts)
+        """Those of the segments that it stands for, as they lie in memory.
+        An AsmError if they are not one run."""
+        found = sorted((s for s in self.carried() if s.data), key=lambda s: s.start)
+        for last, segment in zip(found, found[1:]):
+            if segment.start != last.end:
+                what = "gap" if segment.start > last.end else "overlap"
+                raise AsmError(f"{self.title} is not one run of bytes: {what} at ${min(segment.start, last.end):04X}")
+        return b"".join(segment.bytes for segment in found)
 
     @property
     def placed(self):
@@ -1915,14 +1991,14 @@ class Place(Symbol):
         """The address that it has to end at, or None. What begins in zero
         page stays there, unless it was given a size= or max=: the stack
         comes after it."""
-        low = self.given_name and not self.by_end and not self.holder and "size" not in self.options
+        low = self.given_name and not self.by_end and self.alone and not self.free and self.fixed() is None
         low = low and 0 <= self.start < 0x100
         return self.option("max", 0x100 if low else None)
 
     def left(self):
         """How many bytes it can still grow, or None if it has no limit but
         what lies next to it."""
-        limits = [self.option("size")]
+        limits = [self.fixed()]
         if self.by_end and "min" in self.options:
             limits.append(self.end - self.option("min"))
         if not self.by_end and self.limit() is not None:
@@ -1931,7 +2007,7 @@ class Place(Symbol):
 
     @property
     def by_end(self):
-        return "end" in self.options
+        return "end" in self.options and "at" not in self.options
 
     def contents(self):
         """The end of a message: what fills it."""
@@ -1950,21 +2026,40 @@ del name, side
 
 
 class Region(Place):
-    """An area of memory. Segments lie in it one after the other, and
-    overlays take turns in it."""
+    """An area of memory. Segments lie in it one after the other from its
+    start, and each overlay where its line says. Overlays that begin at one
+    address, or end at one, take turns."""
 
     kind = "region"
 
     @property
     def turns(self):
-        return bool(self.parts) and isinstance(self.parts[0], Overlay)
+        return any(isinstance(part, Overlay) for part in self.parts)
+
+    def arrange(self):
+        self.layout = [stream for part in self.parts if isinstance(part, Segment) for stream in part.layout]
 
     def measure(self):
-        super().measure()
-        if self.turns:
-            self.needs = self.size = max(part.size for part in self.parts)
+        overlays = [part for part in self.parts if isinstance(part, Overlay)]
+        self.data = sum(part.data for part in self.parts)
+        self.needs = self.size = max(
+            sum(part.size for part in self.parts if isinstance(part, Segment)), max((o.size for o in overlays), default=0))
         with contextlib.suppress(Exception):  # _check_place() reports it
-            self.size = self.option("size", self.needs)
+            fixed = self.fixed()
+            if fixed is not None:
+                self.size = fixed
+            elif not self.by_end:  # it reaches as far as an overlay that says its own place
+                ends = [o.end for o in overlays if o.size and (o.after or o.options.keys() & {"at", "align"})]
+                self.size = max([self.needs, *(end - self.start for end in ends)])
+
+    def room(self):
+        """The addresses that it may fill, or None if nothing limits it."""
+        left = self.left()
+        if left is None:
+            return None
+        if self.by_end:
+            return self.end - self.needs - left, self.end
+        return self.start, self.start + self.needs + left
 
 
 class Rest(Region):
@@ -1986,7 +2081,8 @@ class Rest(Region):
     def rooms(self):
         """The start and the end of each free room."""
         start = DEFAULT_ADDRESS
-        others = [p for p in self.places if p is p.root and p.size and not p.xram and p is not self and not self.follows(p)]
+        others = [p for p in self.places if p is p.root and p.size and not p.xram and not p.free and p is not self
+                  and not self.follows(p)]
         for place in sorted(others, key=lambda p: p.start):
             yield start, max(start, min(place.start, RAM_END))
             start = max(start, place.end)
@@ -2005,10 +2101,11 @@ class Reserved(Region):
     turns = True
     xram = True
 
-    def __init__(self, label, space):
+    def __init__(self, label, space, block):
         self.label = label
         self.space = space
-        super().__init__(label.name, label.where, None, label.stream)
+        super().__init__(label.name, label.where, None, label.stream, block=block)
+        self.holder = block
         self.options["at"] = label
 
     @property
@@ -2028,27 +2125,135 @@ class Reserved(Region):
 
 
 class Overlay(Place):
-    """Segments that are loaded together into a Region or a Reserved, by
-    the program."""
+    """What the program loads together. One in a Region or a Reserved is its
+    segments, one after the other. One in none is free: an overlay of the
+    whole machine, or of the block that its line is in. Its parts, which can
+    be regions and overlays too, lie where they say, and it reaches from the
+    lowest to the highest. The names of a block are in inner."""
 
     kind = "overlay"
     has = *Place.has, "data", "bss"
 
+    def __init__(self, *args, **more):
+        super().__init__(*args, **more)
+        self.inner = None  # the Scope of its block
+        self.places = {}  # the Places of its block, by name
+        self.came = None  # the Segment or Region of its with=, whose bytes its own travel with
+        self.at_start = False  # whether the ROM loads it with the program
+
+    @property
+    def free(self):
+        return not isinstance(self.holder, Region)
+
+    def spans(self):
+        """The parts of a free one that take up memory, or all of them."""
+        return [part for part in self.parts if part.size] or self.parts
+
+    @property
+    def start(self):
+        return min((part.start for part in self.spans()), default=self.lowest) if self.free else self.lowest
+
+    @start.setter
+    def start(self, value):
+        self.lowest = value
+
+    @property
+    def size(self):
+        return max((part.end for part in self.spans()), default=self.lowest) - self.start if self.free else self.length
+
+    @size.setter
+    def size(self, value):
+        self.length = value
+
     @property
     def bss(self):
+        if self.free:  # a segment that overlays share counts once
+            return sum(s.size - s.data for s in {id(s): s for s in self.segments()}.values())
         return self.size - self.data
 
     @property
     def by_end(self):
-        return super().by_end or self.holder is not None and self.holder.by_end
+        return super().by_end or not self.free and self.holder.by_end
+
+    @property
+    def placed(self):
+        return all(part.placed for part in self.parts) if self.free else super().placed
+
+    @property
+    def symbols(self):
+        return self.parts if self.free else super().symbols
+
+    def _member(self, name):
+        """After a dot, start, end and size of one that lies in parts are
+        those of the bytes that its name stands for, if it has some: where
+        the program loads them."""
+        found = [s for s in self.carried() if s.data] if self.free and name in Place.has else ()
+        if not found:
+            return super()._member(name)
+        start, end = min(s.start for s in found), max(s.end for s in found)
+        return {"start": start, "end": end, "size": end - start}[name]
+
+    @property
+    def outer(self):
+        """The Overlay that it is in, or None."""
+        return self.holder.within if self.holder else None
+
+    @property
+    def anchor(self):
+        """The end that its line holds in place, and the address of it.
+        Overlays of a region with the same one take turns."""
+        return ("end", self.end) if "end" in self.options else ("start", self.start)
+
+    def shares_with(self, other):
+        """Whether it takes turns with another overlay of its region. Two
+        whose lines say at most an end= do wherever they lie."""
+        plain = not (self.after or other.after or (self.options.keys() | other.options.keys()) & {"at", "align"})
+        return (plain or self.anchor == other.anchor) and not (self.at_start and other.at_start)
+
+    def leads_to(self):
+        if self.free:
+            return self.start
+        align = self.option("align", 1)
+        if "end" in self.options and align > 0:
+            return self.option("end") // align * align - self.size
+        start = super().leads_to()
+        return -(-start // align) * align if align > 0 else start
+
+    def arrange(self):
+        self.layout = [] if self.free else [stream for part in self.parts for stream in part.layout]
+        self.foreign = {id(stream) for part in self.parts if part.holder is not self for stream in part.layout}
+
+    def measure(self):
+        if self.free:
+            self.needs = self.size
+            self.data = sum(part.data for part in self.parts)
+        else:
+            super().measure()
 
     def limit(self):
         return self.holder.limit() if isinstance(self.holder, Reserved) and "max" not in self.options else super().limit()
 
+    def others(self):
+        """What lies in its region that it cannot share memory with."""
+        return [part for part in self.holder.parts if part.size and part is not self and not (
+            isinstance(part, Overlay) and part.shares_with(self))]
+
     def left(self):
-        room = self.holder.left()
-        limits = super().left(), None if room is None else self.holder.needs + room - self.needs
-        return min((n for n in limits if n is not None), default=None)
+        if self.free:
+            return super().left()
+        holder, others = self.holder, self.others()
+        room = holder.room()
+        if self.anchor[0] == "end":
+            limits = [self.start - part.end for part in others if part.end <= self.start]
+            if room:
+                limits.append(self.start - room[0])
+        else:
+            limits = [part.start - self.end for part in others if part.start >= self.end]
+            if room and holder.by_end and self.start == holder.start:  # the region grows down with it
+                limits.append(room[1] - room[0] - self.size)
+            elif room:
+                limits.append(room[1] - self.end)
+        return min((n for n in (super().left(), *limits) if n is not None), default=None)
 
 
 class Segment(Place):
@@ -2057,8 +2262,8 @@ class Segment(Place):
 
     kind = "segment"
 
-    def __init__(self, *args, xram=False):
-        super().__init__(*args)
+    def __init__(self, *args, xram=False, **more):
+        super().__init__(*args, **more)
         self.xram = xram
         self.streams = {}  # its lines, by their order
         self.is_bss = False  # whether it has no bytes
@@ -2070,15 +2275,22 @@ class Segment(Place):
 
     @property
     def loaded(self):
-        """Whether its bytes are there before the program starts."""
-        return not self.is_bss and not isinstance(self.holder, Overlay)
+        """Whether its bytes are there before the program starts. One that
+        overlays share is in the bytes of each."""
+        return not self.is_bss and not self.shared and (self.within is None or self.within.at_start)
 
     @property
     def root(self):
-        return self.holder or self
+        return self if self.alone else self.holder
+
+    def segments(self):
+        yield self
+
+    def carried(self):
+        return [self]
 
     def leads_to(self):
-        return self.layout[0].start if self.holder else super().leads_to()
+        return super().leads_to() if self.alone else self.layout[0].start
 
     def arrange(self):
         self.layout = [self.streams[order] for order in sorted(self.streams)]
@@ -2250,6 +2462,13 @@ def block(word):
 
 
 INNER = {".elif", ".else", ".end"}
+HOLDS = re.compile(r"\bholds\s*=", re.ASCII)
+
+
+def opens_overlay(word, text):
+    """Whether a line begins the block of an .overlay: one with no holds=."""
+    return word == ".overlay" and not HOLDS.search(text)
+
 
 # A lone ' is a slip or in a comment, so only one character goes between two.
 LONG = r'''"""(?:\\[\s\S]|(?!""")[^\\])*"""'''
@@ -2424,8 +2643,14 @@ class Parser:
             self.read(self.next - 1, strip_comment(self.lines[self.next - 1]))
         for word, statement, out in reversed(self.blocks):
             self.out = out
-            statement.method = "_fault"
-            statement.args = (f"'{word}' was never closed", None, True)
+            problem = f"'{word}' was never closed", None, True
+            if statement.method == "_overlay_block" and "{" not in statement.text:
+                try:
+                    read_overlay(statement.text)
+                except AsmError as e:  # its line is wrong, with or without an .end
+                    e = crowded(statement.text, e)
+                    problem = e.text, e.pos, True, statement.text
+            statement.method, statement.args = "_fault", problem
 
     def add(self, method, args, n, start, col=0, text=""):
         first = 0 if n else self.col
@@ -2509,7 +2734,7 @@ class Parser:
     @staticmethod
     def is_block(code):
         m = re.match(r"\s*(?:@?\w*:\s*)*(\.\w+)", code)
-        return m and (m[1].lower() in BLOCKS or m[1].lower() in INNER)
+        return m and (m[1].lower() in BLOCKS or m[1].lower() in INNER or opens_overlay(m[1].lower(), code))
 
     @staticmethod
     def bad_start(code):
@@ -2566,7 +2791,12 @@ class Parser:
         if text[-1:] == ":" and (word in BLOCKS or word in INNER):
             self.misplaced(invalid_syntax(":"), n, start)
             text = text[:-1].rstrip()
-        if word in DIRECTIVES:
+        if opens_overlay(word, text):
+            s = self.add("_overlay_block", None, n, start, col, text)
+            self.blocks.append([word, s, self.out])
+            self.out = []
+            s.args = text, self.out
+        elif word in DIRECTIVES:
             method, read = DIRECTIVES[word]
             try:
                 self.add(method, read(text), n, start, col, text)
@@ -2959,6 +3189,7 @@ def read_namespace(text):
 
 
 NAMES = re.compile(r"[A-Za-z_]\w*", re.ASCII)
+PATH = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)  # a place, which can be in the block of an overlay
 PLACE = re.compile(
     r"\s*(?:\(((?:\s*[A-Za-z_]\w*\s*,)*\s*(?:[A-Za-z_]\w*\s*)?)\)|([A-Za-z_]\w*))\s*", re.ASCII)
 
@@ -2978,10 +3209,26 @@ def read_names(text, pos, what):
     return found
 
 
-NUMBERS = "at", "end", "min", "max", "size"
+NUMBERS = "at", "end", "min", "max", "size", "align"
 FOR_SEGMENTS = "at", "after", "end", "in", "bss", "min", "max", "size", "public"
-FOR_OVERLAYS = "in", "holds", "end", "min", "max", "size", "public"
+FOR_OVERLAYS = "in", "holds", "with", "at", "after", "end", "align", "min", "max", "size", "public", "loaded"
 FOR_REGIONS = "at", "after", "end", "min", "max", "size", "holds"
+LOADED = re.compile(r"\s*(?:\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,(?=.*\S\s*\)\s*$)|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*$)", re.ASCII)
+
+
+def read_loaded(text, pos):
+    """What a loaded= says: the name of the byte that tells, the expression
+    for its address, and the one for the value that it has, or None for any
+    but zero."""
+    m = LOADED.match(text, pos)
+    if not m:
+        raise AsmError(misread(text[pos:], "loaded=", "a symbol"), SPACE.match(text, pos).end())
+    if m[2]:
+        return m[2], expression(tokenize(text, pos), len(text), "loaded="), None
+    close = text.rindex(")")
+    label = expression(tokenize(text[: m.end(1)], m.start(1)), m.end(1), "loaded=")
+    return m[1], label, expression(tokenize(text[:close], m.end()), close, ",")
+
 
 
 def read_place(text, word, options):
@@ -3005,12 +3252,15 @@ def read_place(text, word, options):
         value = True
         if name in ("holds", "public"):
             value = read_names(text[:end], k.end(), name)
-        elif name in ("in", "after"):
+        elif name in ("in", "after", "with"):
             value = shown
-            if not NAMES.fullmatch(value):
-                raise AsmError(misread(value, f"{name}=", "an overlay or region" if name == "in" else "a segment"), start)
+            if not PATH.fullmatch(value):
+                what = {"in": "an overlay or region", "after": "a segment", "with": "a segment or region"}[name]
+                raise AsmError(misread(value, f"{name}=", what), start)
         elif name in NUMBERS:
             value = expression(tokenize(text[:end], k.end()), end, f"{name}=")
+        elif name == "loaded":
+            value = read_loaded(text[:end], k.end())
         given[name] = value, start, shown
     return [m[1], given]
 
@@ -3030,7 +3280,7 @@ def read_region(text):
 @functools.lru_cache(None)
 def read_in(text):
     """The name of the segment of an .in, and its order or None."""
-    m = re.match(r"([A-Za-z_]\w*)\s*(?:,\s*order\s*=\s*(?=\S)|$)", text, re.ASCII)
+    m = re.match(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,\s*order\s*=\s*(?=\S)|$)", text, re.ASCII)
     if not m:
         raise AsmError(misread(text, ".in", "a segment"), 0)
     return m[1], expression(tokenize(text, m.end()), len(text)) if m.end() < len(text) else None
@@ -3661,7 +3911,8 @@ class Program:
         self._doubtful = []  # the Forks in those blocks that may give the program other names
         self._touched = []  # the macros and the Places that lines of the source name
         self._places = []  # every Segment, Overlay and Region
-        self._named = {}  # and those that have a name, by it
+        self._named = {}  # and those that have a name and are in no block, by it
+        self._block = None  # the Overlay whose block runs
         self._sizing = []  # all of them, each after those that its size needs
         self._streams = []
         self._scopes = []
@@ -3697,7 +3948,6 @@ class Program:
         self._running = True
         self.pieces = None  # (address, bytes) after build()
         self._files = {}  # and then the bytes of each asset, by its name
-        self._spans = []  # and the Places that fill the memory
         self._clock = {}  # what cycles() needs, by Segment, for the addresses of the moment
         self._printed = []  # what each print() got
         for name, value in self._defines.items():
@@ -3882,19 +4132,42 @@ class Program:
             self._streams.append(stream)
         return segment.streams[order]
 
-    def _place_of(self, name, kind=Segment):
-        """The Place of a name, which all of the program sees."""
-        place = self._named.get(name)
+    def _place_named(self, name, block):
+        """The Place that a name means in the block of an Overlay, or
+        outside of all with None: the one of the nearest block that has it.
+        After a dot comes the name of a place in the block of that one."""
+        name, *inner = name.split(".")
+        while block and name not in block.places:
+            block = block.block
+        place = block.places[name] if block else self._named.get(name)
+        for name in inner:  # a place of a block, named from outside of it
+            place = place.places.get(name) if isinstance(place, Overlay) else None
+        return place
+
+    def _place_of(self, name, kind=Segment, own=False):
+        """The Place of a name. Outside of a block all of the program sees
+        it. In a block it is the one of the nearest block that has the name,
+        or with own, for a line that says where it is, the one of this block.
+        A new one belongs to this block."""
+        block = self._block
+        place = block.places.get(name) if block and own else self._place_named(name, block)
+        if place is None and "." in name:  # only the block itself makes its places
+            raise AsmError(f"segment '{name}' is not defined", 0)
         if place is None:
-            place = self._named[name] = kind(name, self._where, self._scope, self._stream)
+            place = kind(name, self._where, self._scope, self._stream, block=block)
+            (block.places if block else self._named)[name] = place
             self._places.append(place)
-            scope, self._scope = self._scope, self._outermost
+            scope, self._scope = self._scope, block.inner if block else self._outermost
             self._define(name, place)
             self._scope = scope
         if type(place) is not kind:
             raise AsmError(f"{place.title} is already defined {place.where.seen_from(self._where)}")
         self._touched.append(place)
         return place
+
+    def _named_places(self):
+        """Every Place that the source gave a name, in a block or not."""
+        return [place for place in self._places if place.given_name]
 
     def _add(self, item):
         item.where = self._where
@@ -4104,6 +4377,12 @@ class Program:
             return
         self._check_python(name)
         names = self._names_for(name)
+        block = self._block
+        if block and names is block.inner.names and name in block.has and not isinstance(item, Place):
+            # After the overlay's name and a dot it would mean two things.
+            self._lost.add(name)
+            self._collision(name, f"cannot use attribute '{name}' of {block.title} as a symbol")
+            return
         if self._weak and name[0] != "@" and not isinstance(item, (Scope, Place)):
             if not self._weak.optional and self._gives_way(name, item):
                 return
@@ -4276,16 +4555,18 @@ class Program:
 
     def _file(self, file, up=None):
         """Assembles a file that was read. One with a .once is skipped where
-        its names can be seen already."""
+        its names can be seen already. The block of an overlay gets its own:
+        there the same lines can mean something else."""
         statements = parse(self._sources[file], file)
         body = [s for s in statements if s.method != "_once"]
         if len(body) < len(statements):
             path = os.path.realpath(file)
             scope = self._scope
+            edge = self._block and self._block.inner.names
             while scope:
                 if (path, id(scope.names)) in self._once_in:
                     return
-                scope = scope.parent
+                scope = None if scope.names is edge else scope.parent
             self._once_in.add((path, id(self._scope.names)))
         if not self._weak:
             names = id(self._scope.names)
@@ -4920,7 +5201,7 @@ class Program:
         if self._stream.xram:
             self._error("'.segment' inside '.xram'")
             self._lost.add(name)
-        segment = self._place_of(name)
+        segment = self._place_of(name, Segment, bool(given))
         if not segment.opened:  # an .in before it, in a library say, does not count for the order
             segment.opened = True
             self._places.remove(segment)
@@ -4971,7 +5252,17 @@ class Program:
         for word in NUMBERS:
             if word in given:
                 line.options[word] = self._later(given[word][0], None)
+        if "loaded" in given:
+            _, label, value = given["loaded"][0]
+            line.options["loaded"] = self._later(label, None)
+            if value is not None:
+                line.options["equals"] = self._later(value, None)
         places = [word for word in ("at", "after", "end") if word in given]
+        if isinstance(place, Region) and places == ["at", "end"]:
+            places = []  # it lies between the two
+            if "size" in given:
+                self._error("'size=' not allowed with 'at=' and 'end='", given["size"][1])
+                line.options.pop("size")
         for word in places[1:]:
             self._error(f"'{word}=' not allowed with '{places[0]}='", given[word][1])
             line.options.pop(word, None)
@@ -4984,17 +5275,46 @@ class Program:
     def region(self, name, given):
         """An area of memory, for segments or for overlays."""
         self._no_fields()
-        self._give(self._place_of(name, Region), given)
+        self._give(self._place_of(name, Region, True), given)
         if not {"at", "after", "end"} & given.keys():
             self._error(".region missing required argument: 'at', 'after' or 'end'")
 
     @directive(".overlay", read_overlay)
     @statement
     def overlay(self, name, given):
-        """Segments that the program loads together, to take turns in a
-        region with other overlays."""
+        """Segments that the program loads together: in a region, where it
+        can take turns with other overlays, or each where it says."""
         self._no_fields()
-        self._give(self._place_of(name, Overlay), given)
+        self._give(self._place_of(name, Overlay, True), given)
+
+    def _overlay_block(self, text, body):
+        """An overlay whose lines, up to the .end, say what is in it. The
+        segments, regions, overlays, labels and constants of those lines
+        are its own: from outside, each is a name after the overlay's and a
+        dot. One that is there already goes on."""
+        self._no_fields()
+        text, _, built = self._fill(text)
+        try:
+            name, given = read_overlay(text)
+        except AsmError:
+            self._lost.update(WORDS.findall(text))
+            self._incomplete = True  # its lines did not run
+            raise
+        self._where = Where(self._where.statement, self._where.up, None, built)
+        overlay = self._place_of(name, Overlay, True)
+        if not overlay.inner:
+            overlay.inner = self._scope.inner()
+            overlay.inner.outside = overlay.inner
+            overlay.inner.name, overlay.inner.where = name, self._where
+        self._give(overlay, given)  # which can name what is in the block
+        part = overlay.inner.inner(overlay.inner.env, overlay.inner.names)
+        part.range.outer, part.anonymous = self._scope.range, self._scope.anonymous
+        outer, stream, self._block = self._block, self._stream, overlay
+        try:
+            self._inside(part, body, self._where.up)
+        finally:
+            self._block = outer
+            self._back_to(stream)
 
     @directive(".asset")
     @statement
@@ -5182,6 +5502,8 @@ class Program:
     def _member(self, symbol, base, members, ref, scope):
         """What symbol.member stands for, or None."""
         for member in members:
+            if isinstance(symbol, Overlay) and symbol.inner and member not in symbol.has:
+                symbol = symbol.inner
             if isinstance(symbol, Scope):
                 found = symbol.member(member)
                 private = symbol.public is not None and member not in symbol.public
@@ -5249,18 +5571,18 @@ class Program:
     def _arrange(self):
         """Finds what is in each region and overlay, and what follows what,
         now that the source has run."""
-        named = {p.name: p for p in self._places if p.given_name}
         reserved = {}
         for holder in self._places:
             for name, pos in (holder.holds or {}).items():
-                if name in named:
-                    self._put(named[name], holder, pos, holder)
+                part = self._place_named(name, holder.block)
+                if part:
+                    self._put(part, holder, pos, holder)
                 elif not self._incomplete and name not in self._lost:
                     kind = "segment" if isinstance(holder, Overlay) else "segment or overlay"
                     self._error(f"{kind} '{name}' is not defined", pos, holder.where)
         for place in self._places:
             name, pos, _ = place.given.get("in", (None, 0, ""))
-            holder = named.get(name)
+            holder = self._place_named(name, place.block) if name else None
             if name and not holder and isinstance(place, Overlay):
                 holder = self._reserved(name, pos, place, reserved)
             if name and not holder:
@@ -5272,16 +5594,26 @@ class Program:
                             f"{place.holder.where.seen_from(place.where)}", pos, place.where)
             elif not holder or place.holder or place.name in self._lost:
                 pass
-            elif holder.holds is not None and not self._mixed(place, holder):
+            elif holder.holds is not None and not (isinstance(holder, Region) and isinstance(place, Overlay)):
                 self._lost.add(place.name)
                 self._error(f"{place.title} is not in the 'holds=' of {holder.title} "
                             f"{holder.where.seen_from(place.where)}", pos, place.where)
             else:
                 self._put(place, holder, pos, place)
-            self._find_after(place, named)
+            self._find_after(place)
+        for place in self._places:  # what else is in a block belongs to its overlay
+            if isinstance(place, Segment) and place.block and not place.opened and place.name not in self._lost:
+                self._lost.add(place.name)
+                if not self._incomplete:
+                    self._error(f"segment '{place.name}' is not defined", None, place.where)
+            if place.block and not place.holder and "in" not in place.given and place.name not in self._lost:
+                self._put(place, place.block, None, place)
         self._put_rest()
         for place in self._places:
-            if isinstance(place, Overlay):
+            if "with" in place.given and place.name not in self._lost:
+                self._find_with(place)
+        for place in self._places:
+            if isinstance(place, Overlay) and not place.free:
                 self._bss_last(place)
                 if isinstance(place.holder, Reserved):
                     place.xram = True
@@ -5290,7 +5622,18 @@ class Program:
                         for stream in part.streams.values():
                             stream.xram = True
         self._check_places()
-        self._sizing = [p for kind in (Segment, Overlay, Region) for p in self._places if isinstance(p, kind)]
+        self._sizing = []
+        seen = set()
+
+        def add(place):
+            if id(place) not in seen:
+                seen.add(id(place))
+                for part in place.parts:
+                    add(part)
+                self._sizing.append(place)
+
+        for place in self._places:
+            add(place)
         for place in self._sizing:
             place.arrange()
 
@@ -5333,34 +5676,41 @@ class Program:
         after = next((i for i in items[items.index(label) + 1 :] if not isinstance(i, Label)), None)
         if type(after) is not Space or after.loaded:
             return None
-        return known.setdefault(id(label), Reserved(label, after))
+        block = place.block  # the one that has the label
+        while block and block.inner.names.get(label.name) is not label:
+            block = block.block
+        if "." in name and not block:
+            block = self._place_named(name.rpartition(".")[0], place.block)
+        return known.setdefault(id(label), Reserved(label, after, block if isinstance(block, Overlay) else None))
 
     def _bss_last(self, overlay):
-        """Puts the bss segments of an overlay after the others, or reports
-        that its holds= has them in another order."""
-        ordered = sorted(overlay.parts, key=lambda part: part.is_bss)
-        if overlay.holds is not None and ordered != overlay.parts:
-            part = next(part for part in overlay.parts if part.is_bss)
-            self._error(f"bss {part.title} is not last in {overlay.title}", overlay.holds[part.name], overlay.where)
-        overlay.parts = ordered
-
-    @staticmethod
-    def _mixed(part, holder):
-        """Whether it is a segment among overlays, or an overlay among
-        segments."""
-        return bool(holder.parts) and type(holder.parts[0]) is not type(part)
+        """Puts the bss segments of an overlay after the others, so that its
+        bytes are one run, or reports that its holds= has one between them."""
+        if overlay.holds is None:
+            overlay.parts.sort(key=lambda part: part.is_bss)
+            return
+        kinds = [part.is_bss for part in overlay.parts]
+        first, last = (kinds.index(False), len(kinds) - kinds[::-1].index(False)) if False in kinds else (0, 0)
+        if True in kinds[first:last]:
+            part = overlay.parts[kinds.index(True, first)]
+            overlay.parts.sort(key=lambda part: part.is_bss)  # one message is enough
+            self._error(f"bss {part.title} is between segments with bytes in {overlay.title}", overlay.holds[part.name], overlay.where)
 
     def _put(self, part, holder, pos, by):
-        """Puts a segment or an overlay in what holds it. by is the one of
-        the two whose line says so."""
-        fits = isinstance(holder, Region) and not isinstance(part, Region) or (
-            isinstance(holder, Overlay) and isinstance(part, Segment))
+        """Puts a segment or an overlay in what holds it, or anything in the
+        overlay of its block, if that is in no region. by is the one of the
+        two whose line says so."""
+        fits = isinstance(holder, Region) and not isinstance(part, Region) or isinstance(holder, Overlay) and (
+            isinstance(part, Segment) or holder.free and part.block is holder)
+        if part.holder and by is holder and isinstance(part, Segment) and isinstance(holder, Overlay) and (
+                part.name in (part.holder.holds or ()) and isinstance(part.holder, Overlay)):
+            holder.parts.append(part)  # overlays that take turns can have it at one address
+            part.shared.append(holder)
+            return
         if part.holder:
             text = f"{part.title} is already in {part.holder.title}"
-        elif not fits:
+        elif not fits or holder in part.around():
             text = f"{part.title} cannot be in {holder.title}"
-        elif self._mixed(part, holder):
-            text = f"{part.title} cannot be in {holder.title} with {holder.parts[0].kind}s"
         else:
             part.holder = holder
             holder.parts.append(part)
@@ -5368,10 +5718,34 @@ class Program:
         self._lost |= {part.name, holder.name}
         self._error(text, pos, by.where)
 
-    def _find_after(self, place, named):
+    def _find_with(self, overlay):
+        """Finds the place that a with= names: a segment or a region that
+        is there whenever the overlay can be, so one beside it."""
+        name, pos, _ = overlay.given["with"]
+        place = self._place_named(name, overlay.block)
+        outer = overlay.outer
+        why = None
+        if place is None:
+            if name.split(".")[0] not in self._lost and not self._incomplete:
+                self._error(f"segment or region '{name}' is not defined", pos, overlay.where)
+            return
+        if isinstance(place, Overlay):
+            why = ""
+        elif isinstance(overlay.holder, Reserved):
+            why = ", which is in RAM"
+        elif isinstance(place, Segment) and place.is_bss:
+            why = ", which is bss"
+        elif place.within is not outer:
+            why = f", which is {f'in {place.within.title}' if place.within else f'not in {outer.title}'}"
+        if why is None:
+            overlay.came = place
+        else:
+            self._error(f"{overlay.title} cannot come with {place.title}{why}", pos, overlay.where)
+
+    def _find_after(self, place):
         """Finds the place that an after= names."""
         name, pos, _ = place.given.get("after", (None, 0, ""))
-        place.after = named.get(name)
+        place.after = self._place_named(name, place.block) if name else None
         if place.after or not name:
             return
         self._error(f"segment '{name}' is not defined", pos, place.where)
@@ -5389,18 +5763,26 @@ class Program:
             if self._incomplete or place.name in self._lost:
                 continue
             if isinstance(place, Segment):
-                if place.holder and own and not isinstance(place.holder, Rest):
+                if place.shared:
+                    for overlay in place.shared:
+                        if overlay.free or overlay.holder is not place.holder.holder:
+                            self._error(f"{place.title} is already in {place.holder.title}", overlay.holds[place.name], overlay.where)
+                elif place.holder and place.holder.free:
+                    if not own and place.holder.name not in self._lost:
+                        self._error(f"{place.title} has no address in {place.holder.title}", None, place.where)
+                elif place.holder and own and not isinstance(place.holder, Rest):
                     self._error(f"'{own[0]}=' not allowed for {place.title} in {place.holder.title}", place.position(own[0]), place.where)
-            elif isinstance(place, Overlay) and not place.holder:
-                self._error(f"{place.title} is not in a region", None, place.where)
             elif isinstance(place, Overlay) and not place.parts:
                 self._error(f"{place.title} has no segments",
                             None, place.where)
+            elif isinstance(place, Overlay) and place.free:
+                for word in (*own, *(["align"] if "align" in place.given else [])):
+                    self._error(f"'{word}=' not allowed for {place.title}, which is in no region", place.position(word), place.where)
 
     def _find_public(self):
         """Makes the public names of each place the ids of what they mean."""
         apart = {*self._weak_names, *((id(names), name) for names, name, _ in self._left)}
-        for segment in self._named.values():
+        for segment in self._named_places():
             if segment.public is None:
                 continue
             found = set()
@@ -5413,14 +5795,15 @@ class Program:
                     else:
                         found.add(id(symbol))
 
+            scope = getattr(segment, "inner", None) or segment.scope  # of a block, its own names
             for name, pos in segment.public.items():
                 try:
-                    symbol = self._find((UNSAFE, name, pos), segment.scope)[0]
+                    symbol = self._find((UNSAFE, name, pos), scope)[0]
                 except AsmError:
                     symbol = None
                 outside = isinstance(symbol, Label) and segment not in symbol.stream.segment.around()
                 if (symbol is None or outside) and any(
-                        (id(scope.names), name) in apart for scope in segment.scope.levels()):
+                        (id(level.names), name) in apart for level in scope.levels()):
                     continue  # it is not used, or the program has its own
                 if outside:
                     self._error(f"symbol '{name}' is in {symbol.stream.segment.title}, not in {segment.title}", pos, segment.where)
@@ -5700,7 +6083,9 @@ class Program:
                     take(place.lines[0].block)
                 for line in place.counting():
                     for name in line.names():
-                        follow(self._named.get(name))
+                        follow(self._place_named(name, place.block))
+                if place.block:
+                    follow(place.block)
         self._places = [p for p in self._places if id(p) in places or p.where is None]
 
     def _missing_part(self, block, use, i, reported):
@@ -5741,6 +6126,10 @@ class Program:
         for name in [name for name, place in self._named.items() if id(place) not in there]:
             del self._named[name]
             self._names.pop(name, None)
+        for block in self._places:
+            for name in [name for name, place in getattr(block, "places", {}).items() if id(place) not in there]:
+                del block.places[name]
+                block.inner.names.pop(name, None)
 
     def _bind(self, unknown, opened, reported):
         """Finds what the names in Uses mean in the end. reported has the
@@ -5898,6 +6287,8 @@ class Program:
         base, dot, member = name.rpartition(".")
         if dot and isinstance(self._symbol(base, use.scope), Scope):
             return f"namespace '{base}' has no attribute '{member}'"
+        if dot and isinstance(self._symbol(base, use.scope), Overlay):
+            return f"overlay '{base}' has no attribute '{member}'"
         name = name.split(".")[0]
         if taken(name):
             return f"cannot use {taken(name)} '{name}' as a value"
@@ -5908,7 +6299,8 @@ class Program:
         for other in self._scopes:
             if name in other.names:
                 place = other.names[name].where.seen_from(use.where)
-                inside = f" in namespace '{other.name}'" if other.name else ""
+                block = next((p for p in self._places if isinstance(p, Overlay) and p.inner is other), None)
+                inside = f" in {block.title}" if block else f" in namespace '{other.name}'" if other.name else ""
                 return f"symbol '{name}' is out of scope: defined {place}{inside}"
         return f"symbol '{name}' is not defined"
 
@@ -5979,9 +6371,9 @@ class Program:
             for value in item.values:
                 with contextlib.suppress(Exception):  # encode() reports it
                     for place in places_in(value.value):
-                        if isinstance(place, (Segment, Overlay)):
+                        if isinstance(place, Place):
                             place.users.append((item, stream))
-                            copies.get(stream, {}).update((part, (item, place)) for part in place.layout)
+                            copies.get(stream, {}).update((part, (item, place)) for part in place.lines_of())
         try:
             self._in_turn = [*graphlib.TopologicalSorter(copies).static_order()]
         except graphlib.CycleError as e:
@@ -6039,7 +6431,7 @@ class Program:
         moved = False
         addr = place.start
         for stream in place.layout:
-            if stream.start == addr and not stream.changed:
+            if stream.start == addr and not stream.changed or id(stream) in place.foreign:
                 addr += stream.size
                 continue
             stream.start, stream.changed = addr, False
@@ -6131,14 +6523,21 @@ class Program:
                 self._error(f"{what} too large by {bytes_of(needs - room)}{place.contents()}: {bytes_of(needs)}, limit {room}",
                             None, place.where)
             return end <= 0x10000
-        low, high, most = place.option("min"), place.limit(), place.option("size")
+        low, high, most = place.option("min"), place.limit(), place.fixed()
+        sized = "size" if "size" in place.options else "end"  # the word that gives most
         top = 0x10000 if place.xram or start >= 0xFF00 else 0xFF00  # where the registers begin
-        if not holder:
+        if place.alone and not place.free:
             low = low or 0
             high = top if high is None else min(high, top)
         if most is not None and most < 0:
-            self._error(f"negative size {brief(most)}", place.position("size"), place.where)
+            self._error(f"negative size {brief(most)}", place.position(sized), place.where)
             return False
+        if place.option("align", 1) < 1:
+            self._error(f"alignment must be in range(1, 65537), not {brief(place.option('align'))}", place.position("align"), place.where)
+            return False
+        own = [word for word in ("at", "after", "end", "align") if word in place.given]
+        room = holder.space.size if isinstance(holder, Reserved) else holder.size if type(holder) is Region else None
+        outside = isinstance(place, Overlay) and own and room is not None and not holder.start <= start <= end <= holder.start + room
         if isinstance(place, Segment) and (place.xram or start >= 0xFFFA) and start < 0x10000 < end:
             items = (i for s in place.layout for i in s.items)
             item = next((i for i in items if i.addr + i.size > 0x10000), place)
@@ -6148,15 +6547,16 @@ class Program:
         text = None
         over = 0
         if most is not None and needs > most:
-            word, over = "size", needs - most
+            word, over = sized, needs - most
             text = f"{bytes_of(needs)}, limit {most}"
         elif "at" in place.options and (start < 0 or start > 0xFFFF and end > 0x10000):
             self._error(f"address must be in range(0, 65536), not {brief(start)}",
                         place.position("min" if start < 0 else "max"), place.where)
             return False
-        elif "end" in place.options and holder and holder.size >= needs and not holder.start <= start <= end <= holder.end:
-            word = "end"
-            text = f"is not inside {holder.title}, ${holder.start:04X} to ${holder.end - 1:04X}"
+        elif "end" in place.options and holder and not place.alone and holder.size >= needs and not holder.start <= start <= end <= holder.end or (
+                outside and room >= needs):
+            word = "end" if "end" in place.options else own[0]
+            text = f"is not inside {holder.title}, ${holder.start:04X} to ${holder.start + (room or holder.size) - 1:04X}"
         elif low is not None and start < low:
             word, over = "min", low - start if place.by_end else 0
             text = f"starts at {f'${start:04X}' if start >= 0 else start}, limit ${low:04X}"
@@ -6177,6 +6577,7 @@ class Program:
 
     def _encode(self):
         """Makes the pieces: the runs of bytes that are loaded."""
+        self._find_stored()
         sound = all([self._encode_stream(stream) for stream in self._in_turn])
         assert sound or self.errors, "bytes are missing and no mistake was reported"
         loaded = []  # (address, bytes) for the ROM
@@ -6195,24 +6596,65 @@ class Program:
                             None, self._loaded_from(addr)[0].where)
         self._files = self._encode_assets()
         self._check_walls()
-        self._spans = [p for p in self._places if p.size and not p.holder]
+        self._check_loaded()
         if not self.errors:
             self._check_used()
             self._check_overlap()
         if self.errors:
             self.pieces = None
 
-    def _check_used(self):
-        """Reports the overlays with bytes that are in nothing."""
+    @staticmethod
+    def _own_data(overlay):
+        """The segments with bytes that are in an overlay and in no other
+        inside of it."""
+        if overlay.free:
+            return [s for s in overlay.segments() if s.data and s.within is overlay]
+        return [s for s in overlay.parts if s.data]
+
+    def _find_stored(self):
+        """Finds the overlays that the ROM loads with the program: those
+        that came with what is always there."""
         for overlay in self._places:
-            if not isinstance(overlay, Overlay) or overlay.users:
+            if isinstance(overlay, Overlay):
+                overlay.at_start = all(p.came for p in overlay.around() if isinstance(p, Overlay))
+
+    def _check_used(self):
+        """Reports the overlays with bytes that are in nothing, and that are
+        not loaded with the program, and those that are in two places."""
+        for overlay in self._places:
+            if not isinstance(overlay, Overlay):
                 continue
-            parts = [part for part in overlay.parts if part.data]
-            lost = [part for part in parts if not part.users]
+            if overlay.came and overlay.users:
+                item = overlay.users[0][0]
+                pos = next((v for v in item.values if overlay in places_in(v.value)), None)
+                self._error(f"{overlay.title} is already stored with {overlay.came.title}", pos, item.where)
+            if overlay.at_start:
+                continue
+            parts = self._own_data(overlay)
+            lost = [part for part in parts if not any(p.users for p in part.keepers(overlay))]
             if lost:
                 place = overlay if lost == parts else lost[0]
                 self._error(f"{place.title} is not in the ROM",
                             None, place.where)
+
+    def _check_loaded(self):
+        """Reports a loaded= that cannot tell whether its overlay is there."""
+        for overlay in self._places:
+            if "loaded" not in overlay.options or overlay.name in self._lost:
+                continue
+            name, pos = overlay.given["loaded"][0][0], overlay.position("loaded")
+            with self._reported(overlay):
+                value = overlay.options["loaded"]
+                for label in self._addresses(value):
+                    if isinstance(label, Label) and overlay in label.stream.segment.around():
+                        raise AsmError(f"symbol '{name}' is inside {overlay.title}", pos)
+                at = address(value.value, pos)
+                parts = [*overlay.segments()] if overlay.free else [overlay]
+                if not overlay.xram and any(part.start <= at < part.end for part in parts):  # its bytes go over that one
+                    raise AsmError(f"symbol '{name}' is inside {overlay.title}", pos)
+                equals = overlay.option("equals", 0)
+                if not 0 <= equals <= 0xFF:
+                    raise AsmError(f"byte must be in range(0, 256), not {brief(equals)}", overlay.options["equals"])
 
     def _loaded_from(self, addr):
         """The Item that is loaded at an address, which is $10000 up in
@@ -6229,8 +6671,9 @@ class Program:
         value has."""
         for symbol in self._addresses(value):
             place = symbol if isinstance(symbol, Place) else symbol.stream.segment
-            if isinstance(place.root, Overlay) or place.turns:
-                place, why = place.root, "is not loaded at the start"
+            waits = next((p for p in place.around() if isinstance(p, Overlay) and not p.at_start), None)
+            if waits or place.turns and not all(part.at_start for part in place.parts if isinstance(part, Overlay)):
+                place, why = waits or place, "is not loaded at the start"
             elif place.xram:
                 why = "is not in RAM"
             elif isinstance(place, Segment) and place.is_bss:
@@ -6312,21 +6755,55 @@ class Program:
                 return f"'.bss' in {segment.title}, which is not bss"
 
     def _check_overlap(self):
-        last = None
-        for place in sorted(self._spans, key=lambda p: (p.xram, p.start)):
-            if last and place.xram == last.xram and place.start < last.end:
-                # Blame the one that comes later in the source.
-                first, second = sorted((last, place), key=self._places.index)
-                by = min(place.end, last.end) - place.start
-                if first.after and first.after is not second and second in first.after.around():
-                    first, second = second, first
-                names = [next((f"'{i.name}'" for s in p.layout for i in s.items if p.xram and isinstance(i, Label) and i.name
-                               and i.name[0] != "@"), p.title) for p in (first, second)]
-                if first.kind == second.kind and (first.given_name or not first.xram):
-                    names[0] = f"'{first.name}'"
-                self._error(f"{names[1]} overlaps {names[0]} by {bytes_of(by)} at ${place.start:04X}", None, second.where)
-            if not last or place.xram != last.xram or place.end > last.end:
-                last = place
+        """Reports what lies where something else is. What lies where its
+        own line says can share memory only with what is in another free
+        overlay, since those take turns; and in a region, overlays that do
+        not begin or end together cannot share any, nor an overlay and a
+        segment. Two that the ROM loads never can."""
+        index = {id(place): i for i, place in enumerate(self._places)}
+
+        def together(a, b):
+            """Whether two that lie where they say are in memory at one time."""
+            a, b = a.holder, b.holder
+            return not a or not b or a in b.around() or b in a.around() or a.at_start and b.at_start
+
+        def report(last, place, whole=False):
+            # Blame the one that comes later in the source.
+            first, second = sorted((last, place), key=lambda p: index[id(p)])
+            at = max(place.start, last.start)
+            by = min(place.end, last.end) - at
+            if first.after and first.after is not second and second in first.after.around():
+                first, second = second, first
+            names = [next((f"'{i.name}'" for s in p.layout for i in s.items if p.xram and not isinstance(p, Overlay)
+                           and isinstance(i, Label) and i.name and i.name[0] != "@"), p.title) for p in (first, second)]
+            if first.kind == second.kind and (first.given_name or not first.xram) and not whole:
+                names[0] = f"'{first.path or first.name}'"
+            self._error(f"{names[1]} overlaps {names[0]} by {bytes_of(by)} at ${at:04X}", None, second.where)
+
+        lasting = []  # those that reach past the start of the next
+        for place in sorted((p for p in self._places if p.size and p.alone and not p.free), key=lambda p: (p.xram, p.start)):
+            lasting = [p for p in lasting if p.xram == place.xram and p.end > place.start]
+            other = next((p for p in lasting if together(p, place)), None)
+            if other:
+                report(other, place)
+            lasting.append(place)
+        for segment in self._places:
+            for overlay in segment.shared:
+                at = overlay.start + sum(part.size for part in overlay.parts[: overlay.parts.index(segment)])
+                if at != segment.start:
+                    self._error(f"{segment.title} is at ${segment.start:04X} in {segment.holder.title} and at ${at:04X} in "
+                                f"{overlay.title}", overlay.holds[segment.name], overlay.where)
+        reserved = {id(p.holder): p.holder for p in self._places if isinstance(p.holder, Reserved)}
+        for region in (*self._places, *reserved.values()):
+            if type(region) not in (Region, Reserved) or not region.turns:
+                continue
+            parts = sorted((p for p in region.parts if p.size), key=lambda p: p.start)
+            for i, place in enumerate(parts):
+                for other in parts[:i]:
+                    turns = isinstance(place, Overlay) and isinstance(other, Overlay) and place.shares_with(other)
+                    if other.end > place.start and not turns and Overlay in (type(place), type(other)):
+                        report(other, place, True)
+                        break
 
     # -- What a segment keeps private
 
@@ -6336,10 +6813,10 @@ class Program:
         extended RAM. A wall is the Place and the ids of what is public, or
         two times None for extended RAM."""
         homes = {id(item): [(None, None)] for stream in self._streams if stream.xram for item in stream.items}
-        for place in self._named.values():
+        for place in self._named_places():
             if place.public is not None:
                 wall = place, frozenset(place.public)
-                for stream in place.layout:
+                for stream in place.lines_of():
                     for item in stream.items:
                         homes.setdefault(id(item), []).append(wall)
         # The items, and what has no place in a segment: only an .assert can use anything.
@@ -6478,9 +6955,12 @@ class Program:
     def bytes(self, name):
         """The bytes of a segment or an overlay, as .byte has them."""
         self.build()
-        if isinstance(self._named[name], Region):
-            raise AsmError(NO_BYTES.format(name))
-        return self._named[name].bytes
+        place = self._symbol(name, self._outermost)
+        if not isinstance(place, Place):
+            raise KeyError(name)
+        if not place.kept and (place.data or isinstance(place, Region)):
+            raise AsmError(f"{place.title} has no bytes")
+        return place.bytes
 
     def assets(self):
         """The assets, in the order of the source: the bytes by the name."""
@@ -6586,7 +7066,8 @@ class Program:
     def memory(self):
         """What is where in memory, and the assets, as a text. After bytes
         comes left: by how much a segment can grow until a limit that it was
-        given. Extended RAM is shown label by label."""
+        given. What is in a region or an overlay follows it, further in.
+        Extended RAM is shown label by label."""
         self.build()
         rows = []
 
@@ -6605,25 +7086,32 @@ class Program:
             notes = [place.what] if not isinstance(place, Segment) else ["bss"] if place.is_bss else []
             if isinstance(place, Overlay):
                 notes.append(f"data {place.data} + bss {place.bss}")
+                if "loaded" in place.options:
+                    equals = place.option("equals")
+                    notes.append(f"there while {place.given['loaded'][0][0]}{'' if equals is None else f' = {equals}'}")
+                if place.came:
+                    notes.append(f"with {place.came.name}")
             also = "also " * (isinstance(place, Segment) and place.loaded)
             for item, stream in place.users:
                 where = f'the asset "{item.name.value}"' if not stream else "extended RAM" if stream.xram else stream.segment.name
                 notes.append(f"{also}in {where}")
             add(place.start, place.end, before + ", ".join([place.name, *notes]), place.left())
-            for part in place.parts:
-                if part.size:
-                    add_place(part, before + "  ")
+            parts = [part for part in place.parts if part.size or isinstance(part, Region) and place.free]
+            if place.free or place.turns:  # as they lie in memory, and not as the source has them
+                parts.sort(key=lambda part: part.start)
+            for part in parts:
+                add_place(part, before + "  ")
 
         def add_labels(place):
-            start, name, loaded = place.start, "(no label)", False
+            start, name, loaded, label = place.start, "(no label)", False, None
             loads = collections.defaultdict(list)  # the overlays that go in the .bss of a label
             for overlay in self._places:
                 if isinstance(overlay.holder, Reserved):
-                    loads[overlay.holder.name].append(overlay.name)
+                    loads[id(overlay.holder.label)].append(overlay.path)
 
             def add_label(end):
                 if start < end:
-                    add(start, end, ", ".join([name, *["bss"] * (not loaded)]) + "".join(f", for {n}" for n in loads[name]))
+                    add(start, end, ", ".join([name, *["bss"] * (not loaded)]) + "".join(f", for {n}" for n in loads[id(label)]))
 
             for item in (i for stream in place.layout for i in stream.items):
                 if isinstance(item, Align):
@@ -6631,10 +7119,10 @@ class Program:
                         continue
                     add_label(item.addr)
                     add(item.addr, item.addr + item.size, "(free)")
-                    start, name, loaded = item.addr + item.size, "(no label)", False
+                    start, name, loaded, label = item.addr + item.size, "(no label)", False, None
                 elif isinstance(item, Label) and item.name and item.name[0] != "@":
                     add_label(item.addr)
-                    start, name, loaded = item.addr, item.name, False
+                    start, name, loaded, label = item.addr, item.name, False, item
                 elif item.size:
                     loaded = loaded or not isinstance(item, Space) or item.loaded
             add_label(place.end)
@@ -6748,7 +7236,7 @@ class ElfWriter:
         self.homes = {}  # the index of the section of each Segment
         self.segments = [p for p in program._places if isinstance(p, Segment) and p.size]
         for segment in self.segments:
-            self.homes[segment] = self.elf.add(segment.name, **self.section(segment))
+            self.homes[segment] = self.elf.add(segment.path or segment.name, **self.section(segment))
         self.names = {}  # of each Label, by its id
         self.add_names(program._names, "")
         self.walk = StackWalk(self)
@@ -6768,10 +7256,10 @@ class ElfWriter:
             places = [0xFFFFFFFF] * 2
             if overlay in self.units and overlay:
                 places = self.units[overlay].at, frames.get(overlay, 0xFFFFFFFF)
-            holder = (overlay or segment).holder
-            named = holder and (overlay or isinstance(holder, Region) and not isinstance(holder, Rest))
-            names = overlay and overlay.name, holder.name if named else None
+            region = self.region(segment)
+            names = overlay and overlay.path, region and region.path
             rows.append((home, int(segment.xram), names, places))
+        self.add_overlays()
         self.elf.add_memory(rows, self.strings)
         self.elf.add_symbols(self.symbols, self.strings)
 
@@ -6795,7 +7283,80 @@ class ElfWriter:
     @staticmethod
     def overlay(place):
         """The Overlay that a place is in, or None."""
-        return next((p for p in place.around() if isinstance(p, Overlay)), None)
+        return place.within
+
+    @staticmethod
+    def region(place):
+        """The Region that a place is in, or None."""
+        return next((p for p in place.around() if isinstance(p, Region) and not isinstance(p, Rest)), None)
+
+    def add_overlays(self):
+        """Tells Elf.add_overlays() of each overlay and each region, those
+        that are in another after it."""
+        program = self.program
+        found = [p for p in program._places if isinstance(p, (Overlay, Region)) and not isinstance(p, Rest)]
+        found += {id(p.holder): p.holder for p in found if isinstance(p.holder, Reserved)}.values()
+        found.sort(key=lambda p: len([*p.around()]))
+        index = {id(place): i for i, place in enumerate(found)}
+        rows = []
+        for place in found:
+            outer = place.holder.within if place.holder else None
+            region = place.holder if isinstance(place, Overlay) and isinstance(place.holder, Region) else None
+            row = dict(
+                name=place.path, region=isinstance(place, Region), overlay=index.get(id(outer)), holder=index.get(id(region)),
+                start=place.start, end=place.limit() if isinstance(place, Reserved) else place.end, xram=place.xram)
+            if isinstance(place, Overlay):
+                row["at_start"] = place.at_start
+                if place.came:
+                    row["with"] = place.came.path, isinstance(place.came, Region)
+                if "loaded" in place.options:
+                    row["loaded"] = place.option("loaded"), place.option("equals")
+            if not isinstance(place, Reserved):
+                row["waits"] = self.waits(place)
+            rows.append(row)
+        if rows:
+            self.elf.add_overlays(rows, self.strings)
+
+    def waits(self, place):
+        """Where the program keeps the bytes of a place until it loads
+        them, if one .byte or .asset has all of them: the name of the asset
+        or the index of the section, with whether that is in XRAM or None for
+        an asset, where they begin in it, and how many they are. Else None."""
+        try:
+            first = min((s for s in place.carried() if s.data), key=lambda s: s.start, default=None)
+            size = len(place.bytes)
+        except AsmError:  # they are not one run
+            return None
+        for kept in place.keepers() if first else ():
+            if not kept.users:
+                continue
+            item, stream = kept.users[0]
+            before = sum(s.data for s in kept.carried() if s.start < first.start)
+            at = self.offset(item, kept) + before
+            if stream is None:
+                return item.name.value, None, at, size
+            if stream.segment not in self.homes:
+                return None
+            return self.homes[stream.segment], stream.xram, item.addr - stream.segment.start + at, size
+        return None
+
+    @staticmethod
+    def offset(item, place):
+        """Where the bytes of a place begin in those of a Data."""
+        at = 0
+
+        def find(value):
+            nonlocal at
+            value = plain(value)
+            if value is place:
+                return True
+            if isinstance(value, (list, tuple, range)):
+                return any(map(find, value))
+            at += item.count(value)
+            return False
+
+        any(find(v.value) for v in item.values)
+        return at
 
     def unit(self, overlay):
         """The unit for an Overlay, or for all that is in none."""
@@ -6918,7 +7479,9 @@ class ElfWriter:
                 if item.name == name:  # not another name for one that is there
                     self.add_names(item.names, f"{before}{name}.")
             elif isinstance(item, Place):
-                part = item.parts[0] if isinstance(item, Overlay) and item.parts else item
+                if isinstance(item, Overlay) and item.inner:
+                    self.add_names(item.inner.names, f"{before}{name}.")
+                part = next(item.segments(), item) if isinstance(item, Overlay) else item
                 home = self.homes.get(part, Elf.ABSOLUTE)
                 self.symbols.append(Elf.Symbol(before + name, item.start, item.size, None, home))
                 for part in item.has:
