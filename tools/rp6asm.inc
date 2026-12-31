@@ -70,7 +70,7 @@ RIA_ATTR_CLK_RUN_S          = $13   ; in seconds
 ;         .word   handler
 
 NMI_VECTOR      = $FFFA
-RESET_VECTOR    = $FFFC         ; where the program begins, if not at the label start
+RESET_VECTOR    = $FFFC         ; where the program begins: the label reset fills it in
 IRQ_VECTOR      = $FFFE         ; for brk too
 
 

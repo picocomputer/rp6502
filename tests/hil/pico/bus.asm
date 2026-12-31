@@ -42,7 +42,7 @@ equal:
 .end
 
 .segment CODE
-start:  lda     #1
+reset:  lda     #1
         sta     RIA_STEP0
         sta     RIA_STEP1
         ldx     #size(counters, counters_end)-1

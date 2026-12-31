@@ -22,7 +22,7 @@ ticks:  .byte 0
 PERIOD  = $FFFF                 ; about 8.2 ms at 8 MHz
 
         * = $0200
-start:  xreg    0, 0, 1, mouse
+reset:  xreg    0, 0, 1, mouse
         store   VIA_T1LL, <PERIOD
         store   VIA_T1LH, >PERIOD
         store   VIA_T1CL, <PERIOD

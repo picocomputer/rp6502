@@ -11,7 +11,7 @@ opl:    .bss    256
 bell:   .res 1                  ; the test sets it before the program starts
 
         * = $0300
-start:  xreg    0, 1, 1, opl
+reset:  xreg    0, 1, 1, opl
         opl_note
         lda     bell
         beq     quiet

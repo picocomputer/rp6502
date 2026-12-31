@@ -11,7 +11,7 @@ mode:   .bss 1                  ; what the program does in each turn
 vector: .bss 2
 
 .segment CODE, at=$0200
-start:  stz turns
+reset:  stz turns
         stz irqs
         stz mode
         lda #<irq

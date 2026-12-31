@@ -12,7 +12,7 @@ opl:    .bss    256
 blocks: .byte   2
 
         * = $0300
-start:  xreg    0, 1, 1, opl
+reset:  xreg    0, 1, 1, opl
         store   RIA_STEP0, 0    ; stays on the register
         store   RIA_ADDR0, <(opl+$40)
         store   RIA_ADDR0+1, >(opl+$40)

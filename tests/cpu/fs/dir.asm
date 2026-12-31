@@ -14,7 +14,7 @@ des:    .res 1
 entry:  .res f_stat_t
 
         * = $0400
-start:  f_opendir ""
+reset:  f_opendir ""
         sta     des
         stx     opendir
 

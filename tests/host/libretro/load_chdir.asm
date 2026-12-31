@@ -9,7 +9,7 @@ made:   .bss 1
 moved:  .bss 1
         .end
 
-start:  store   RIA_STEP0, 1
+reset:  store   RIA_STEP0, 1
         store   RIA_ADDR0, <made
         store   RIA_ADDR0+1, >made
         f_mkdir "SAVE:sub"

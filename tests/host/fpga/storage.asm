@@ -61,7 +61,7 @@ got:    .bss    HEAD
 entry:  .bss    f_stat_t
 
 .segment CODE
-start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         jsr     log_start
         jsr     tests_begin
 

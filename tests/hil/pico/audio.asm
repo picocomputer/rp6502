@@ -20,7 +20,7 @@ opl:    .bss    256
 pcm:    .bss    1
 
 .segment CODE
-start:  jsr     sounds_start
+reset:  jsr     sounds_start
         sta     pcm
         store   RIA_STEP0, 1
         store   RIA_STEP1, 0

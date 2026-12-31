@@ -32,7 +32,7 @@ UNITS   = 64
 .end
 
         * = $0200
-start:
+reset:
 .if CODE_PAGE
         ria_attr_set #CODE_PAGE, #RIA_ATTR_CODE_PAGE
 .end

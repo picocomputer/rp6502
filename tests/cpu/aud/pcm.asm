@@ -25,7 +25,7 @@ fd:     .res 1
 frame:  .res 1
 
         * = $0300
-start:  open_file "PCM:22050,16,1", #O_WRONLY
+reset:  open_file "PCM:22050,16,1", #O_WRONLY
         sta     fd
         store   place, <table
         store   place+1, >table

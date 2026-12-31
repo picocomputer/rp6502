@@ -10,7 +10,7 @@ NEW_YEAR = 1735732800                       ; 2025-01-01 12:00:00 UTC
 result: .bss 64
 .end
 
-start:  gmtime  #NEW_YEAR
+reset:  gmtime  #NEW_YEAR
         strftime "%Y-%m-%d %H:%M:%S"    ; of the tm that gmtime left on XSTACK
 
         tax

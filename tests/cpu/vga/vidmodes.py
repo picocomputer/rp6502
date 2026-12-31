@@ -45,7 +45,7 @@ HEAD = """
 .end
 
         * = $0200
-start:
+reset:
 """
 
 # Each ROM: its Program, and the canvas that it ends on.

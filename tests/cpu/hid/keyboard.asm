@@ -11,7 +11,7 @@ keyboard: .bss 32
 .end
 
         * = $0200
-start:  xreg    0, 0, 0, keyboard
+reset:  xreg    0, 0, 0, keyboard
         stz     RIA_STEP0
         store   RIA_ADDR0, <keyboard
         store   RIA_ADDR0+1, >keyboard

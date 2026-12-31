@@ -11,7 +11,7 @@ result: .res 4
 done:   .res 1
 
         * = $0300
-start:  xreg    0, 0, 2, LAST + 1
+reset:  xreg    0, 0, 2, LAST + 1
         sta     result
         stx     result+1
         xreg    0, 0, 2, LAST

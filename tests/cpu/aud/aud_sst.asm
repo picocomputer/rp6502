@@ -57,7 +57,7 @@ fd:     .res 1
 count:  .res 1
 
         * = $0300
-start:  xreg    0, 1, 0, psg
+reset:  xreg    0, 1, 0, psg
         poke    psg+0, $28      ; channel 0, a square wave of 440 Hz
         poke    psg+1, $05
         poke    psg+2, $80

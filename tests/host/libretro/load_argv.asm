@@ -8,7 +8,7 @@
 table:  .bss 256
         .end
 
-start:  argv
+reset:  argv
         store   RIA_STEP0, 1
         store   RIA_ADDR0, <table
         store   RIA_ADDR0+1, >table

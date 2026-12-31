@@ -180,7 +180,7 @@ def exec_of(path: raw):
     """)
 
 
-start:  ldx     #$FF
+reset:  ldx     #$FF
         txs
         jsr     log_start
         errno_opt #2

@@ -42,7 +42,7 @@ underruns: .res Answers
 
         * = $0300
 ; 300 writes to register $40, 4 cycles apart. The queue holds 256.
-start:  xreg    0, 1, 1, opl
+reset:  xreg    0, 1, 1, opl
         store   RIA_STEP0, 0    ; stays on the register
         store   RIA_ADDR0, <(opl+$40)
         store   RIA_ADDR0+1, >(opl+$40)

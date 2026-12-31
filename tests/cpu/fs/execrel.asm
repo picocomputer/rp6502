@@ -6,7 +6,7 @@
 LONG    = "z" * 255             ; the offset of what follows needs its high byte
 
         * = $0200
-start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 
 ; argv[0] of 256 bytes is one more than a path may hold, so exec fails and the
 ; program carries on.
@@ -35,7 +35,7 @@ def test_execrel(rom):
     y = Program()
     y.asm("""
         .include "test.inc"
-        start:  argv
+        reset:  argv
                 sta     $1000
                 stx     $1001
                 xstack_pop $1002

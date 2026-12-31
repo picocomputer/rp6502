@@ -12,7 +12,7 @@ PACED   = 0                     ; 1: at 1200 baud, so the words take several fra
 leave:  .res 1
 
         * = $0300
-start:
+reset:
 .if PACED
         say     "\x1b[;3*r"     ; DECSCS: the console's speed
 .end

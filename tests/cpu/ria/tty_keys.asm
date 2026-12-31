@@ -2,7 +2,7 @@
 
 .include "test.inc"
 
-start:  open_file "TTY:", #O_RDONLY
+reset:  open_file "TTY:", #O_RDONLY
         sta     fd
 
 poll:   read_xstack #8, fd      ; up to 8 bytes

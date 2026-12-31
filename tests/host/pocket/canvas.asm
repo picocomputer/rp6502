@@ -9,5 +9,5 @@ CANVAS = 4
 .end
 
         * = $0200
-start:  xreg    1, 0, 0, CANVAS
+reset:  xreg    1, 0, 0, CANVAS
         stp

@@ -10,7 +10,7 @@ gamepad: .bss PLAYERS * RECORD
         .end
 
         * = $0300
-start:  xreg    0, 0, 2, gamepad
+reset:  xreg    0, 0, 2, gamepad
         say     "\x18\x1bc\nPicocomputer 6502 Gamepad Tester\n"
 
 again:  say     "\x1b[H\x1b[3B"

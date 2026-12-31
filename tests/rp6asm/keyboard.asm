@@ -14,7 +14,7 @@ keyboard: .bss keyboard_t       ; the RIA keeps the keys here
 
         * = $0200
 
-start:  xreg 0, 0, 0, keyboard
+reset:  xreg 0, 0, 0, keyboard
         ldx #0
 @loop:  lda message,x
         beq @done

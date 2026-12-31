@@ -235,7 +235,7 @@ UTEST(program, an_address_means_what_is_loaded)
     ASSERT_STREQ(function_at(0x4000), "none");
     ASSERT_EQ(line_at(0x4000), 0);
     ASSERT_FALSE(dwarf_frame_has(program_frames(), 0x4000));
-    ASSERT_STREQ(function_at(0x0200), "start");
+    ASSERT_STREQ(function_at(0x0200), "reset");
 
     uint16_t door, bats;
     int in_castle, in_cave;
@@ -414,7 +414,7 @@ UTEST(overlays, what_came_with_a_place_goes_for_good)
     ASSERT_FALSE(loaded("boot"));
     put("boot");
     ASSERT_TRUE(loaded("boot"));
-    const uint16_t boot = address_of("boot_run");
+    const uint16_t boot = address_of("boot.boot_run");
     memset(sram + boot, 0, 6);
     ASSERT_FALSE(loaded("boot"));
     put("boot");
@@ -577,6 +577,9 @@ UTEST(overlays, a_name_is_a_path)
         ASSERT_EQ(bare.overlay, in->overlay);
         ASSERT_TRUE(program_look_up(PROGRAM_DEFINE, "DIALECT", 7, &bare, why, sizeof why));
         ASSERT_EQ(bare.value, d);
+        /* A name that only a group has, before the dialect reads the group. */
+        ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "ov_own", 6, &bare, why, sizeof why));
+        ASSERT_STREQ(ov->at[bare.overlay].name, d == 5 ? "dialect5.groupA" : "dialect4.groupA");
         /* Both have a segment CODE, at other addresses. */
         program_where_t w;
         program_where((uint16_t)in->value, &w);
@@ -602,7 +605,9 @@ UTEST(overlays, a_name_is_a_path)
     const overlay_t *mode = &ov->at[overlays_find(ov, "dialect4.modeA", 14)];
     ASSERT_STREQ(program_name_in(mode->parent, mode->test_addr), "g_mode");
     ASSERT_STREQ(program_name_in(four.overlay, (uint16_t)four.value), "LINNUM");
-    ASSERT_STREQ(program_name_in(five.overlay, (uint16_t)four.value), "boot_run");
+    /* Where the other dialect is, that address has no name: the boot code's is the boot code's own. */
+    ASSERT_TRUE(program_name_in(five.overlay, (uint16_t)four.value) == NULL);
+    ASSERT_STREQ(program_name_in(overlays_find(ov, "boot", 4), (uint16_t)four.value), "boot_run");
     program_close();
 }
 

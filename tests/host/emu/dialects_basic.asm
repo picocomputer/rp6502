@@ -4,9 +4,10 @@
 g_mode: .bss 1
 ov_on:  .bss 1
 snd_in: .bss 1
-.segment CHRCODE
+.in CHRGETZP.CHRCODE
 chrget: inc chrget + 5
         rts
+.end
 .segment LINEBUFS
 linbuf: .bss 80
 .segment HEADER
@@ -19,31 +20,40 @@ LINNUM: lda g_mode
 five:   nop
 .end
         rts
-.segment GVARS, bss
+.segment GVARS
 gvars:  .bss 4
 .for m in "ABC"
-.segment DRAW{m}
+.in mode{m}.DRAW
 draw{m}: .res 300 + 100 * "ABC".index(m), DIALECT
 .end
-.segment INIT
+.end
+.in startup.INIT
 init:   lda #DIALECT
         sta dialect
         stz snd_in
-.in INITFD
+.in startup.INITFD
         .byte CHRGETZP
 .end
         rts
-.segment INITFD
-.segment SSZ
+.end
+.in sound.SSZ
 sound_on: inc snd_in
         .res 700
-.segment SVZ, bss
+.end
+.in sound.SVZ
 voices: .bss 40
-.segment MSZ
+.end
+.in music.MSZ
 tune:   .res 600, $60 + DIALECT
+.end
+.overlay groupA
+.segment OV
+ov_own:                         ; a name that only the group has
+.end
 .for g in "AB"
-.segment OV{g}
+.in group{g}.OV
 ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
+.end
 .end
 .asset f"dialect-{DIALECT}", word(dialect{DIALECT}.start), dialect{DIALECT}
 .for m in "ABC"

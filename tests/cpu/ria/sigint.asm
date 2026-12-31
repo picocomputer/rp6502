@@ -13,9 +13,9 @@ go:     .res 1                  ; the script sets it
 
         * = $0300
 ; Read the latch until a Ctrl-C sets it, then once more.
-start:  ria_attr_get #RIA_ATTR_SIGINT
+reset:  ria_attr_get #RIA_ATTR_SIGINT
         cmp     #0
-        beq     start
+        beq     reset
         sta     latch
         ria_attr_get #RIA_ATTR_SIGINT
         sta     latch+1

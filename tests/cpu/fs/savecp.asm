@@ -15,7 +15,7 @@ text:   .res 2                  ; and what it read
 name:   .byte "SAVE:/", $9B, ".dat", 0
 
         * = $0300
-start:  ria_attr_set #850, #RIA_ATTR_CODE_PAGE
+reset:  ria_attr_set #850, #RIA_ATTR_CODE_PAGE
         open_file name, #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "hi"

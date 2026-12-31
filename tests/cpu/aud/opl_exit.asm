@@ -9,7 +9,7 @@ opl:    .bss    256
         .end
 
         * = $0300
-start:  xreg    0, 1, 1, opl
+reset:  xreg    0, 1, 1, opl
         opl_note
         ldy     #128
         jsr     delay

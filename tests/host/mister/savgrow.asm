@@ -32,7 +32,7 @@ B_BYTES = 20 * 1024
 .end
 
         * = $0200
-start:  fill    "A.TMP", A_BYTE, A_BYTES
+reset:  fill    "A.TMP", A_BYTE, A_BYTES
         remove  "A.TMP"
         jsr     check
         fill    "B.TMP", B_BYTE, B_BYTES

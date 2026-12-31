@@ -11,7 +11,7 @@ CHUNK   = 64
 .asset "song", [f"AAAA asset line {i:02d} AAAA\r\n" for i in range(24)]
 
         * = $0200
-start:  open_file "ROM:song", #O_RDONLY
+reset:  open_file "ROM:song", #O_RDONLY
         sta     fd
         cmp     #$FF
         bne     opened

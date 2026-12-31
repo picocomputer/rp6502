@@ -534,23 +534,35 @@ static int find(const char *name, size_t len, found_t *out)
     return kept;
 }
 
+/* Whether an overlay is inside one that is loaded now. */
+static bool in_loaded(int overlay)
+{
+    for (int up = program.overlays.at[overlay].parent; up >= 0; up = program.overlays.at[up].parent)
+        if (program.overlays.at[up].loaded)
+            return true;
+    return false;
+}
+
 /* Of the names that were found inside overlays, those of what is loaded now,
- * when there are any. */
+ * when there are any, else those of what is inside a loaded one: the group
+ * that the loaded dialect has not read yet. */
 static int find_loaded(found_t *found, int n)
 {
-    int kept = 0;
-    bool looked = false;
     for (int i = 0; i < n; i++)
-    {
         if (found[i].block < 0)
             return n;
-        if (!looked)
-            program_look();
-        looked = true;
-        if (program.overlays.at[found[i].block].loaded)
-            found[kept++] = found[i];
+    if (n)
+        program_look();
+    for (int inside = 0; inside < 2; inside++)
+    {
+        int kept = 0;
+        for (int i = 0; i < n; i++)
+            if (inside ? in_loaded(found[i].block) : program.overlays.at[found[i].block].loaded)
+                found[kept++] = found[i];
+        if (kept)
+            return kept;
     }
-    return kept ? kept : n;
+    return n;
 }
 
 bool program_look_up(program_form_t form, const char *text, size_t len,

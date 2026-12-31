@@ -7,7 +7,7 @@
 FURTHER = $2000
 
         * = $0200
-start:  open_file "twice.dat", #O_WRONLY | O_CREAT | O_TRUNC
+reset:  open_file "twice.dat", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "old!"
         write_xstack fd

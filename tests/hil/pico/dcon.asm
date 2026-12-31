@@ -4,7 +4,7 @@
 .include "test.inc"
 from texts import DCON_LINES, DCON_TEXT
 
-start:  ldy     #0              ; the number of the line
+reset:  ldy     #0              ; the number of the line
 line:   tya
         jsr     puthex
         ldx     #0

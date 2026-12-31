@@ -1900,9 +1900,10 @@ dap::Breakpoint bp_settle(Bp &bp, const std::string &path)
         bp.id = dbg_bp_add(&e);
     }
     /* A line that is in several overlays stops in each of them. */
-    uint16_t addrs[16];
-    int overlays[16];
-    const int places = bp.line && placed ? dwarf_line_src_places(lines, path.c_str(), bound, addrs, overlays, 16) : 0;
+    const int most = program_overlays()->count + 1;
+    std::vector<uint16_t> addrs(most);
+    std::vector<int> overlays(most);
+    const int places = bp.line && placed ? dwarf_line_src_places(lines, path.c_str(), bound, addrs.data(), overlays.data(), most) : 0;
     for (int i = 0; i < places; i++)
         if (overlays[i] != overlay)
             dbg_bp_also(bp.id, dwarf_line_after_prologue(lines, addrs[i], overlays[i]), overlays[i]);

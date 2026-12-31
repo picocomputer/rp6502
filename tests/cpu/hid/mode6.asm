@@ -80,7 +80,7 @@ pressed: .res 1
 canvas: .byte 1                 ; 320x240
 
         * = $0200
-start:  xreg    0, 0, 3, tablet
+reset:  xreg    0, 0, 3, tablet
         xreg    1, 0, 0, 1
         xreg    1, 0, 1, 6, shapes
         stz     RIA_STEP0

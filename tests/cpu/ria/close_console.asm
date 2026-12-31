@@ -10,7 +10,7 @@
 @good:
 .end
 
-start:  close_file #1
+reset:  close_file #1
         check   0
         xstack_push "lost\n"
         write_xstack #1

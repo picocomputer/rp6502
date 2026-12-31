@@ -19,7 +19,7 @@ contact: .bss Contact * 8
 .end
 
         * = $0200
-start:  xreg    0, 0, 3, control
+reset:  xreg    0, 0, 3, control
         halt
 
 def test_tablet(emu):

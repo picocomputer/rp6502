@@ -12,7 +12,7 @@ config: .byte 0, 0              ; does not repeat across or down
 .end
 
         * = $0200
-start:  xreg    1, 0, 0, 1              ; the 320x240 canvas
+reset:  xreg    1, 0, 0, 1              ; the 320x240 canvas
         xreg    1, 0, 1, 3, 0, config   ; mode 3 with 2 colors
         halt
 

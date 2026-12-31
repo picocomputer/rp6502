@@ -8,7 +8,7 @@ psg:    .bss    64
         .end
 
         * = $0300
-start:  xreg    0, 1, 0, psg
+reset:  xreg    0, 1, 0, psg
         poke    psg+0, <(440 * 3)       ; the frequency, in hertz times 3
         poke    psg+1, >(440 * 3)
         poke    psg+2, $80      ; the duty, half of each cycle

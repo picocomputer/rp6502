@@ -24,7 +24,7 @@ SYNC   = 0
 ptr:    .res 2
 
         * = $0200
-start:
+reset:
 .if STREAM == "forty"
         xreg    1, 0, 0, 1              ; the 40-column terminal
         xreg    1, 0, 1, 0, 0, 0, 0

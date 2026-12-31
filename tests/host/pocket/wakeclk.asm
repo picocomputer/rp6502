@@ -3,5 +3,5 @@
 
 .include "test.inc"
 
-start:  ria_attr_get #RIA_ATTR_CLK_RUN_MS
-        bra     start
+reset:  ria_attr_get #RIA_ATTR_CLK_RUN_MS
+        bra     reset

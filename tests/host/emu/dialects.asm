@@ -3,31 +3,56 @@
 ; in all the memory below, each with a cache where overlays come and go.
 .segment LOADER, end=$FF00                      ; always there
 dialect: .byte 0                                ; which dialect is in
-start:  jmp boot_run
-.overlay boot, holds=BOOT, with=LOADER          ; comes with the loader; just under it
+reset:  jmp boot.boot_run
+
+.overlay boot, with=LOADER                      ; comes with the loader; just under it
 .segment BOOT, end=LOADER.start
 boot_run: lda #5
         sta dialect
         rts
+.end
 
 .for D in (5, 4)
 .overlay dialect{D}, loaded=(dialect, D)
 DIALECT = D
 .segment ZEROPAGE, at=$0000, max=$E7, bss
 .region  zpcode, at=$E7, max=$0100
-.overlay CHRGETZP, in=zpcode, holds=CHRCODE
 .segment LINEBUFS, at=$0200, size=$0200, bss
 .region  frames, at=$0900, end=main.start       ; the cache
 .region  main, end=LOADER.start, holds=(HEADER, CODE)
-.for n, m in enumerate("ABC")
-.overlay mode{m}, in=frames, at=frames.start, holds=(GVARS, DRAW{m}), loaded=(g_mode, n + 1)
+
+.overlay CHRGETZP, in=zpcode                    ; start-up copies it there
+.segment CHRCODE
 .end
-.overlay startup, in=frames, end=main.start, holds=(INIT, INITFD), with=main
-.overlay sound, in=frames, end=main.start, holds=(SSZ, SVZ), loaded=snd_in
-.overlay music, in=frames, end=main.start, holds=MSZ, loaded=snd_in
-.for n, g in enumerate("AB")
-.overlay group{g}, in=frames, end=sound.start, align=256, holds=OV{g}, public=(), loaded=(ov_on, n + 1)
+
+; under main: the start-up code, and later the sound or the music
+.overlay startup, in=frames, end=main.start, with=main
+.segment INIT
+.segment INITFD
 .end
+.overlay sound, in=frames, end=main.start, loaded=snd_in
+.segment SSZ
+.segment SVZ, bss
+.end
+.overlay music, in=frames, end=main.start, loaded=snd_in
+.segment MSZ
+.end
+
+; under the sound: a group at a time
+.for n, g in enumerate("AB", 1)
+.overlay group{g}, in=frames, end=sound.start, align=256, public=(), loaded=(ov_on, n)
+.segment OV
+.end
+.end
+
+; at the bottom of the cache: a mode at a time, after the variables of any mode
+.segment GVARS, in=frames, bss
+.for n, m in enumerate("ABC", 1)
+.overlay mode{m}, in=frames, after=GVARS, loaded=(g_mode, n)
+.segment DRAW
+.end
+.end
+
 .include "dialects_basic.asm"                   ; the sources and the .asset lines
 .end
 .end

@@ -12,5 +12,5 @@ mouse:  .bss 5
 gamepads: .bss 4 * 10           ; ten bytes for each player
         .end
 
-start:  xreg    0, 0, 0, keyboard, mouse, gamepads
+reset:  xreg    0, 0, 0, keyboard, mouse, gamepads
         stp

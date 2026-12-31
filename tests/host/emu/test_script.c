@@ -332,8 +332,8 @@ UTEST(debugger, a_held_machine_is_held_again)
     ASSERT_STREQ(ASK("wait 0 within 3"), "!wait 0 timed out after 3 frames, got 0\n");
     ASSERT_TRUE(dbg_is_stopped());
     ASSERT_EQ(reported, 1);
-    ASSERT_STREQ(ASK("status.a = 3", "status.a", "status.pc = start", "status.pc == start"), "-\n3\n-\ntrue\n");
-    ASSERT_EQ(dbg_stop_pc(), address("start"));
+    ASSERT_STREQ(ASK("status.a = 3", "status.a", "status.pc = reset", "status.pc == reset"), "-\n3\n-\ntrue\n");
+    ASSERT_EQ(dbg_stop_pc(), address("reset"));
 }
 
 /* catches: a wait that goes on for ever where a breakpoint of the user stopped it. */

@@ -466,7 +466,7 @@ class Errors(unittest.TestCase):
             (" lda Message\nmessage: rts", "1:6: symbol 'Message' is not defined"),
             ("@a: nop\nb: jmp @a", "2:8: symbol '@a' is out of scope: defined on line 1"),
             (" jmp :-", "1:6: label ':-' is not defined"),
-            ("start ldx #0\n bra start", "1:1: expected ':' after 'start'"),
+            ("reset ldx #0\n bra reset", "1:1: expected ':' after 'reset'"),
             ("loop\n bra loop", "1:1: unknown instruction 'loop'"),
             ("a1: nop\na1: nop", "2:1: symbol 'a1' is already defined on line 1"),
             ("v = 1\nv = 2", "2:1: symbol 'v' is already defined on line 1"),
@@ -580,12 +580,12 @@ class Python(unittest.TestCase):
     def test_statements_are_methods(self):
         program = rp6asm.Program()
         program.org(0x300)
-        program.label("start")
+        program.label("reset")
         program.op("lda", "text,x")
         program.op("rts")
         program.label("text")
         program.byte("hi", [1, 2])
-        program.asm(" .word start")
+        program.asm(" .word reset")
         self.assertEqual(program.build().pieces, [(0x300, bytes.fromhex("BD0403 60 6869 0102 0003"))])
 
 
@@ -764,43 +764,66 @@ done:
 BASIC = """
 .segment ZEROPAGE, at=0, max=$E7, bss
 .region zpcode, at=$E7, max=$100
-.overlay chrget, in=zpcode, holds=CHRGET
+.overlay chrget, in=zpcode
+.segment CHRGET
+.end
 .segment LOWBSS, at=$0580, size=$80, bss
 .region image, end=$FE34                ; loaded by a program in another ROM file
-.overlay IMAGE, in=image, holds=(HEADER, VECTORS, CODE, EXTRA, KEYWORDS, BUFFERS)
+.overlay IMAGE, in=image
+.segment HEADER
+.segment VECTORS
+.segment CODE
+.segment EXTRA
+.segment KEYWORDS
 .segment BUFFERS, bss
+.end
 .region below, end=IMAGE.start          ; the start-up code, and after it the sound
-.overlay STARTUP, in=below, end=below.end, min=$0300, holds=(INIT, INITFD, INITCHR)
-.overlay SOUND, in=below, end=below.end, holds=(SSZ, SVZ)
-.segment SVZ, bss
+.overlay STARTUP, in=below, end=below.end, min=$0300
+.segment INIT
+.segment INITFD
 .segment INITCHR
 chrget_copy: .byte chrget
+.end
+.overlay SOUND, in=below, end=below.end
+.segment SSZ
+.segment SVZ, bss
+.end
 .region ovwin, end=SOUND.start, max=$8000
-.overlay TABLES, in=image, holds=(XMSG, XERR, FPX, XOV), public=() ; a file that the start-up code reads into extended RAM
+.overlay TABLES, in=image, public=()    ; a file that the start-up code reads into extended RAM
+.segment XMSG
+.segment XERR
+.segment FPX
+.segment XOV
+.end
 .asset "tables", word(tables), TABLES
 .xram
  * = $C400
 tables: .bss TABLES.size
 .end
 def in_xram(label): return tables + (label - TABLES.start)
-xerr = in_xram(XERR.start)
-fpx = in_xram(FPX.start)
-.segment XOV
+xerr = in_xram(TABLES.XERR.start)
+fpx = in_xram(TABLES.FPX.start)
 .for c in "ABCDE"
-.overlay o{c}, in=ovwin, holds=OV{c}, public=()
+.overlay o{c}, in=ovwin, public=()
+.segment OV{c}
+.end
+.in TABLES.XOV
 o{c}_copy: .byte o{c}
+.end
 .end
 .region gvars, at=$0900, holds=GVARS     ; the first variables of every mode
 .segment GVARS, bss
 .region modes, after=gvars
 .for c in "ABCDEFGHIJKL"
-.overlay MODE{c}, in=modes, holds=GS{c}
-.asset "mode{c}".format(c=c), GS{c}
+.overlay MODE{c}, in=modes
+.segment GS{c}
+.end
+.asset "mode{c}".format(c=c), MODE{c}
 .end
 .asset "image", STARTUP, IMAGE
 .asset "sound", SOUND
 .for name, length in SIZES
-.in {name}
+.in {where(name)}
 .if name in ("ZEROPAGE", "LOWBSS", "BUFFERS", "SVZ", "GVARS")
         .bss length
 .else
@@ -809,6 +832,17 @@ o{c}_copy: .byte o{c}
 .end
 .end
 """
+# The overlay of each segment that is in one.
+BLOCKS = dict(CHRGET="chrget", HEADER="IMAGE", VECTORS="IMAGE", CODE="IMAGE", EXTRA="IMAGE", KEYWORDS="IMAGE", BUFFERS="IMAGE",
+              INIT="STARTUP", INITFD="STARTUP", SSZ="SOUND", SVZ="SOUND", XMSG="TABLES", XERR="TABLES", FPX="TABLES",
+              **{"OV" + c: "o" + c for c in "ABCDE"}, **{"GS" + c: "MODE" + c for c in "ABCDEFGHIJKL"})
+
+
+def where(name):
+    """A segment of BASIC as the source names it from outside of its overlay."""
+    return f"{BLOCKS[name]}.{name}" if name in BLOCKS else name
+
+
 SIZES = dict(ZEROPAGE=0xE7, CHRGET=0x19, LOWBSS=0x80, HEADER=0x988, VECTORS=0x13D, EXTRA=0x2FA, KEYWORDS=0x291, SVZ=0x268,
              FPX=0x322, OVD=0x330, OVE=0x338, GVARS=0x9F)
 DIALECTS = {
@@ -826,12 +860,18 @@ DIALECTS = {
 
 PRIVATE = """
 .region w, at=$1000
-.overlay n, in=w, holds=N
-.overlay m, in=w, holds=(M, V), public=(go)
-.asset "o", n, m
-.segment V, bss
-v: .bss 2
+.overlay n, in=w
+.segment N
+.end
+.overlay m, in=w, public=(go)
 .segment M
+.segment V, bss
+.end
+.asset "o", n, m
+.in m.V
+v: .bss 2
+.end
+.in m.M
 go: nop
 .namespace sc
 in2: nop
@@ -844,8 +884,11 @@ H = *
 J = @k
  jmp mm
  sta v
+.end
+.overlay n
 .segment N
  {}
+.end
 """
 
 
@@ -854,7 +897,7 @@ class Placement(unittest.TestCase):
         """What says no place goes in the first free room from $0200 on, one
         after the other, and bss last."""
         for text, want in (
-            ("start: nop", {0x200: "ea"}), (".segment CODE\n nop", {0x200: "ea"}),
+            ("reset: nop", {0x200: "ea"}), (".segment CODE\n nop", {0x200: "ea"}),
             (" nop\n.segment B\n inx\n.segment V, bss\nv: .bss 2\n.segment C\n lda v", {0x200: "eae8ad0502"}),
             # A program at an address of its own keeps it, before or after.
             ("* = $200\n nop\n.segment B\n inx", {0x200: "ea", 0x201: "e8"}), (" inx\n* = $200\n nop", {0x201: "e8", 0x200: "ea"}),
@@ -863,8 +906,10 @@ class Placement(unittest.TestCase):
             # after= one of them stays behind it, and what follows moves on.
             (".segment B\n inx\n.segment C\n iny\n.segment D, after=B\n nop", {0x200: "e8eac8"}),
             (".segment B\n inx\n.segment H, at=B.end, bss\n .bss 5\n.segment B\n inx", {0x200: "e8e8"}),
-            # The order is that of the .segment lines. A library's .in does not count for it.
-            (".in L\n iny\n.end\n.segment B\n inx", {0x200: "e8c8"}),
+            # The order is that of the .segment lines. An .in before them does not count for it,
+            # and the assembler's own segment comes after the program's.
+            (".in L\n iny\n.end\n.segment B\n inx\n.segment L", {0x200: "e8c8"}),
+            (".in RP6ASM\n iny\n.end\n.segment B\n inx", {0x200: "e8c8"}),
             (".in L\n iny\n.end\n.segment B\n inx\n.segment L\n.segment C\n nop", {0x200: "e8c8ea"}),
             (".region r, at=$400\n.in L\n iny\n.end\n.segment B, in=r\n inx\n.segment L, in=r", {0x400: "e8c8"}),
         ):
@@ -888,21 +933,21 @@ $0301-$FEFF   64511          (free)
                 ".in zp\nw: .res 2\n.end\n rts\n.segment zp\n .byte 4")
         self.assertEqual(self.pieces(text), {0x300: "a510851160", 0x10: "03000004"})
         # The place can come last, and lines can go before or after the rest of a segment.
-        text = (".segment D, at=$8C\n.segment E, after=D\n * = $200\n.in D, order=1\n .byte 3\n.end\n.in D\n .byte 2\n.end\n.in D, order=-1\n .byte 1\n.end\n"
+        text = (".segment D, at=$8C\n.segment E, after=D\n * = $200\n.in D, order=last\n .byte 3\n.end\n.in D\n .byte 2\n.end\n.in D, order=first\n .byte 1\n.end\n"
                 ".in E\n .byte 4\n.end\n .byte D.start, E.start, E.size\n")
         self.assertEqual(self.pieces(text), {0x200: "8c8f01", 0x8C: "010203", 0x8F: "04"})
 
     def test_overlay_in_extended_ram(self):
-        text = (".xram\n * = $1000\nroom: .bss {}\nafter: .bss 1\n.end\n.overlay o, in=room, holds=(T)\n.asset \"o\", word(room), o\n"
-                ".segment T\n .byte 1, 2\nhello: {}\n.segment CODE, at=$0200\nstart: lda #<hello\n ldy #>hello\n {}\n")
+        text = (".xram\n * = $1000\nroom: .bss {}\nafter: .bss 1\n.end\n.overlay o, in=room\n.segment T\n .byte 1, 2\nhello: {}\n.end\n"
+                ".asset \"o\", word(room), o\n.segment CODE, at=$0200\nreset: lda #<o.hello\n ldy #>o.hello\n {}\n")
         program = build(text.format("o.size", ".byte 3", "rts"))
         self.assertEqual(program.pieces, [(0x200, bytes.fromhex("A902 A010 60"))])
         self.assertEqual(program.assets(), {"o": bytes.fromhex("0010 010203")})
         self.assertIn("room, bss, for o", program.memory())
         for words, wanted in (
                 (("2", ".byte 3", "rts"), "6:16: overlay 'o' is too large by 1 byte: 3 bytes, limit 2"),
-                (("o.size", "nop", "rts"), "10:8: instruction in '.xram'"),
-                (("o.size", ".byte 3", "lda hello"), "14:6: 'hello' is in XRAM")):
+                (("o.size", "nop", "rts"), "9:8: instruction in '.xram'"),
+                (("o.size", ".byte 3", "lda o.hello"), "15:6: 'o.hello' is in XRAM")):
             with self.subTest(words):
                 found = errors(text.format(*words))
                 self.assertEqual([f[: len(wanted)] for f in found], [wanted])
@@ -922,7 +967,7 @@ $0301-$FEFF   64511          (free)
 
     def test_one_after_the_other(self):
         text = (".segment A1, at=$0300\n nop\n.segment B, after=A1, bss\nb: .bss 5\n.segment D, after=r\n .byte 1\n"
-                ".region r, after=B\n.overlay e, in=r\n.end\n.overlay f, in=r\n.end\n.segment E, in=e\n .res 7\n.segment F, in=f\n .res 3\n"
+                ".region r, after=B\n.overlay e, in=r\n.segment E\n .res 7\n.end\n.overlay f, in=r\n.segment F\n .res 3\n.end\n"
                 ".asset \"e\", e, f\n.segment A1\n lda b\n")
         self.assertEqual(self.pieces(text), {0x300: "eaad0403", 0x310: "01"})
 
@@ -956,46 +1001,49 @@ $0301-$FEFF   64511          (free)
                 self.assertEqual(len(p.pieces), 2)  # what is bss is not loaded
         p = build(".region w, end=$4000, size=$100, holds=A1\n.segment A1\n nop\n.segment B, after=w\n nop")
         self.assertEqual(p.pieces, [(0x3F00, b"\xEA"), (0x4000, b"\xEA")])
-        self.assertEqual(errors(".region w, at=5, holds=(cave, cage)\n.overlay cage, holds=C\n.segment C"), ["1:25: segment or overlay 'cave' is not defined"])
+        self.assertEqual(errors(".region w, at=5, holds=(cave, cage)\n.overlay cage\n.segment C\n.end"), ["1:25: segment or overlay 'cave' is not defined"])
 
     def test_overlays(self):
-        text = (".region level, at=$4000, max=$6000{}\n.overlay castle{}\n.overlay cave{}\n.segment CVARS, bss{}\nplan: .bss 10\n"
-                ".segment CASTLE{}\ncastle_run: sta plan\n rts\n.segment CAVE{}\n nop\n * = $200\nstart: jsr castle_run\n.word cave.start, level.size\n"
+        """An overlay is the segments of its block, in a region by the overlay's line or by the region's holds=. Code
+        for it can be in the block, in a block of the same name further down, or in an .in from outside."""
+        text = (".region level, at=$4000, max=$6000{}\n.overlay castle{}\n.segment CASTLE\n.segment CVARS, bss\nplan: .bss 10\n{}.end\n"
+                ".overlay cave{}\n.segment CAVE\n nop\n.end\n{} * = $200\nreset: jsr castle.castle_run\n.word cave.start, level.size\n"
                 '.asset "all", castle, cave\n')
+        run = "castle_run: sta plan\n rts\n"
         for words in (
-            ("", ", in=level, holds=(CASTLE, CVARS)", ", in=level, holds=CAVE", "", "", ""),
-            (", holds=(castle, cave)", ", holds=(CASTLE, CVARS)", ", in=level\n.end", "", "", ", in=cave"),
-            ("", ", in=level\n.end", ", in=level\n.end", ", in=castle", ", in=castle", ", in=cave"),
+            ("", ", in=level", ".segment CASTLE\n" + run, ", in=level", ""),
+            (", holds=(castle, cave)", "", "", "", ".overlay castle\n.segment CASTLE\n" + run + ".end\n"),
+            ("", ", in=level", ".in CASTLE\n" + run + ".end\n", ", in=level", ""),
         ):
             with self.subTest(words):
                 p = build(text.format(*words))
                 self.assertEqual(p.rom().data.keys(), {*range(0x200, 0x207), 0xFFFC, 0xFFFD})
                 self.assertEqual(p.pieces, [(0x200, bytes.fromhex("200040 0040 0E00"))])
                 self.assertEqual(p.assets()["all"].hex(), "8d044060ea")  # nothing of what is bss
-        self.assertEqual((p.value("castle.size"), p.value("castle.end"), p.value("CVARS.start")), (14, 0x400E, 0x4004))
-        self.assertEqual((p.bytes("castle"), p.bytes("CASTLE"), p.bytes("CVARS")), (bytes.fromhex("8D044060"), bytes.fromhex("8D044060"), b""))
+        self.assertEqual((p.value("castle.size"), p.value("castle.end"), p.value("castle.CVARS.start")), (14, 0x400E, 0x4004))
+        self.assertEqual((p.bytes("castle"), p.bytes("castle.CASTLE"), p.bytes("castle.CVARS")), (bytes.fromhex("8D044060"), bytes.fromhex("8D044060"), b""))
         with self.assertRaisesRegex(rp6asm.AsmError, "region 'level' has no bytes"):
             p.bytes("level")
 
     def test_data_and_bss(self):
         """The two parts of the size of an overlay: what .byte and .asset give, and the rest."""
-        text = (".struct ball\nx1: .res 1\ny1: .res 2\n.end\n.word o.data, o.bss, o.size, O_DATA\nO_DATA = o.data\n.region r, at=$1001{size}\n.overlay o, in=r{size}\n.end\n"
-                ".segment V1, bss, in=o\nv1: .bss 3\n .align 8\n.segment C1, in=o\n nop\n{c1}.segment V2, in=o, bss\nv2: .bss ball * 2\n .align 16\n"
-                ".segment C2, in=o\n .byte 7\n{c2}.segment COPY, at=$3000\n.byte o\n.asset \"o\", o")
+        text = (".struct ball\nx1: .res 1\ny1: .res 2\n.end\n.word o.data, o.bss, o.size, O_DATA\nO_DATA = o.data\n.region r, at=$1001{size}\n.overlay o, in=r{size}\n"
+                ".segment C1\n nop\n{c1}.segment C2\n .byte 7\n{c2}.segment V1, bss\nv1: .bss 3\n .align 8\n.segment V2, bss\nv2: .bss ball * 2\n .align 16\n"
+                ".end\n.segment COPY, at=$3000\n.byte o\n.asset \"o\", o")
         for c1, c2, size, data, bss, v1 in (
             ("", "", "", 2, 13, 0x1003), ("", " .align 4\n", "", 3, 12, 0x1004), (" .align 8\n", " .align 8\n", ", size=$50", 15, 16, 0x1010),
         ):
             with self.subTest((c1, c2)):
                 p = build(text.format(c1=c1, c2=c2, size=size))
-                self.assertEqual((p.value("o.data"), p.value("o.bss"), p.value("o.size"), p.value("v1")), (data, bss, data + bss, v1))
-                self.assertEqual(p.value("v2.y1"), p.value("v2") + 1)
+                self.assertEqual((p.value("o.data"), p.value("o.bss"), p.value("o.size"), p.value("o.v1")), (data, bss, data + bss, v1))
+                self.assertEqual(p.value("o.v2.y1"), p.value("o.v2") + 1)
                 self.assertEqual(p.assets()["o"], p.bytes("o"))
                 self.assertEqual(dict(p.pieces), {
                     0x200: b"".join(n.to_bytes(2, "little") for n in (data, bss, data + bss, data)), 0x3000: p.assets()["o"]})
                 self.assertEqual(len(p.assets()["o"]), data)
                 self.assertEqual([(s.kind, s.value) for s in lines(p) if s.name in ("o.data", "o.bss")], [("define", data), ("define", bss)])
         # An overlay can have none of one of them, and only an overlay has them.
-        p = build(".region r, at=9\n.overlay o, in=r, holds=V\n.segment V, bss\n .bss 5\n * = $200\n.byte o.data, o.bss")
+        p = build(".region r, at=9\n.overlay o, in=r\n.segment V, bss\n .bss 5\n.end\n * = $200\n.byte o.data, o.bss")
         self.assertEqual(p.pieces, [(0x200, b"\0\5")])
 
     def test_a_bss_segment(self):
@@ -1006,15 +1054,15 @@ $0301-$FEFF   64511          (free)
 
     def test_bytes_of_a_segment(self):
         """They can go in any data, also in what comes first or is copied itself."""
-        text = (".byte outer, size(c, d)\n.region w, at=$1000\n.overlay inner, in=w, holds=I\n.overlay outer, in=w, holds=O\n"
-                ".segment O\nc: .byte [inner, 5], T\nd:\n.segment I\nb: .byte 1, <b, >b, size(b, e)\ne:\n.segment T, at=$3000\n .byte 7\n")
+        text = (".byte outer, size(outer.c, outer.d)\n.region w, at=$1000\n.overlay outer, in=w\n.segment O\nc: .byte [inner, 5], T\nd:\n.end\n"
+                ".overlay inner, in=w\n.segment I\nb: .byte 1, <b, >b, size(b, e)\ne:\n.end\n.segment T, at=$3000\n .byte 7\n")
         self.assertEqual(self.pieces(text), {0x200: "0100100405" "07" "06", 0x3000: "07"})
         # The size of a copy moves what follows, and that can change what is copied.
-        text = (" * = $F0\n.byte o\nv: .byte 1\n.region w, at=$1000\n.overlay o, in=w, holds=O\n.segment O\n lda v\n .res 14\n")
+        text = (" * = $F0\n.byte o\nv: .byte 1\n.region w, at=$1000\n.overlay o, in=w\n.segment O\n lda v\n .res 14\n.end\n")
         self.assertEqual(self.pieces(text), {0xF0: "ad0101" + "00" * 14 + "01"})
         for text, want in (
             (".segment A1, at=9\n nop\n .byte A1", "3:8: segment 'A1' contains its own bytes"),
-            (".region w, at=9\n.overlay o, in=w, holds=A1\n.segment A1\n .byte o", "4:8: overlay 'o' contains its own bytes"),
+            (".region w, at=9\n.overlay o, in=w\n.segment A1\n .byte o\n.end", "4:8: overlay 'o' contains its own bytes"),
             (".segment A1, at=9\n.byte B\n.segment B, at=$300\n.byte A1", "4:7: segment 'A1' contains its own bytes through 'B'"),
         ):
             with self.subTest(text):
@@ -1085,7 +1133,7 @@ $0301-$FEFF   64511          (free)
                 ".segment D, at=$1000")
         self.assertEqual(self.pieces(text), {0x200: "a201bd0010d002d0f960", 0x1000: "0560ea"})
         # tty_fd: the operand is the variable, and one routine sets all of them.
-        text = (".macro fd op\n {op} v: #0\n.in SET\n sta v\n.end\n.end\n.in SET, order=1\n rts\n.end\n"
+        text = (".macro fd op\n {op} v: #0\n.in SET\n sta v\n.end\n.end\n.in SET, order=last\n rts\n.end\n"
                 " fd lda\n fd cpy\n.segment SET, at=$1000")
         self.assertEqual(self.pieces(text), {0x200: "a900c000", 0x1000: "8d01028d030260"})
 
@@ -1094,12 +1142,12 @@ $0301-$FEFF   64511          (free)
             tables = {4: (0xC51C, 0xC7E3), 5: (0xC50B, 0xC7F0)}[dialect]
             sizes = {**SIZES, **sizes, **{"GS" + c: int(s, 16) for c, s in zip("ABCDEFGHIJKL", modes.split())}}
             with unittest.mock.patch.object(rp6asm.Program, "_begin", autospec=True, side_effect=rp6asm.Program._begin) as begin:
-                p = build(BASIC, SIZES=list(sizes.items()))
+                p = build(BASIC, SIZES=list(sizes.items()), where=where)
             self.assertEqual(begin.call_count, 1)
-            self.assertEqual({n: p.value(n + ".start") for n in starts}, starts)
-            self.assertEqual({n: p.value(n + ".size") for n in sizes}, sizes)
+            self.assertEqual({n: p.value(where(n) + ".start") for n in starts}, starts)
+            self.assertEqual({n: p.value(where(n) + ".size") for n in sizes}, sizes)
             self.assertEqual(p.value("ovwin.end"), p.value("SOUND.start"))
-            self.assertEqual(p.value("chrget_copy"), p.value("IMAGE.start") - 0x19)
+            self.assertEqual(p.value("STARTUP.chrget_copy"), p.value("IMAGE.start") - 0x19)
             self.assertEqual((p.value("xerr"), p.value("fpx")), tables)
             self.assertEqual(p.value("oE_copy") - p.value("oA_copy"), sum(sizes["OV" + c] for c in "ABCD"))
             files = {name: len(data) for name, data in p.assets().items()}
@@ -1112,8 +1160,15 @@ $0301-$FEFF   64511          (free)
     def test_banks(self):
         text = """
 .region bank, at=$8000, size=$2000
-.overlay art, in=bank, holds=ART, public=(draw)
-.overlay music, in=bank, holds=MUSIC, public=(play)
+.overlay art, in=bank, public=(draw)
+.segment ART
+ .res 300
+draw: bra *
+.end
+.overlay music, in=bank, public=(play)
+.segment MUSIC
+play: jmp play
+.end
 .xram
 art_copy: .byte art
 music_copy: .byte music
@@ -1125,14 +1180,9 @@ music_copy: .byte music
  jsr routine
 .end
 * = $0200
-start: farcall art_copy, draw
- farcall music_copy, play
+reset: farcall art_copy, art.draw
+ farcall music_copy, music.play
 load: rts
-.segment ART
- .res 300
-draw: bra *
-.segment MUSIC
-play: jmp play
 """
         p = build(text)
         self.assertEqual(p.bytes("music").hex(), "4c0080")
@@ -1143,7 +1193,7 @@ play: jmp play
         self.assertNotIn(0x8000, rom)
 
     def test_one_run_with_segments(self):
-        text = ".region a1, end=$1000, holds=(A1)\n.region b1, end=a1.start, holds=(B)\n lda b1.start\n"
+        text = ".region a1, end=$1000, holds=(A1)\n.region b1, end=a1.start, holds=(B)\n.segment A1\n.segment B\n * = $200\n lda b1.start\n"
         text += ".in A1\nl1: jeq l2\n .res 100\n.end\n.in B\n lda b1.size\n lda a1.size\nl2: jmp l1\n.end"
         with unittest.mock.patch.object(rp6asm.Program, "_begin", autospec=True, side_effect=rp6asm.Program._begin) as begin:
             p = build(text)
@@ -1156,7 +1206,7 @@ play: jmp play
             ("jmp go", None), ("jmp mm", "symbol 'mm' is private to 'm'"), ("lda #mn - mm", None), ("lda #size(mm, mn)", None),
             ("lda #<K", "symbol 'K' is private to 'm': it comes from 'mm'"), ("lda #>K", "symbol 'K' is private to 'm': it comes from 'mm'"),
             ("jmp unsafe(mm)", None), ("jmp unsafe(K)", None), (".assert mm > 5", None), ("jmp m.start", None), ("sta v", "symbol 'v' is private to 'm'"),
-            (".word mm - m.start, mm - go, M.start, w.end", None), ("jmp H", "symbol 'H' is private to 'm'"),
+            (".word mm - m.start, mm - go, m.M.start, w.end", None), ("jmp H", "symbol 'H' is private to 'm'"),
             ("jmp J", "symbol 'J' is private to 'm': it comes from '@k'"), ("jmp sc.in2", "symbol 'sc.in2' is private to 'm'"),
             ("jmp unsafe(sc.in2)", None), (".word [mm + i for i in range(2)]", "symbol 'mm' is private to 'm'"),
             ("n1 = mm\n .word n1 - mm", None), ("lda #cycles(mm, mn).max", None),
@@ -1164,9 +1214,10 @@ play: jmp play
             ("U = mm\nU2 = U+1\n jmp U2", "symbol 'U2' is private to 'm': it comes from 'mm'"),
             (".for i, r in enumerate((go, mm))\n .word r+i\n.end", "symbol 'mm' is private to 'm'"),
             ("T = [mm]\n.for r in T\n jmp r\n.end", "symbol 'mm' is private to 'm'"), (".for r in (K,)\n jmp r\n.end", "symbol 'K' is private to 'm': it comes from 'mm'"),
-            ("* = $FFFE\n .word mm", "symbol 'mm' is private to 'm'"), ("* = $FFFE\n .word unsafe(mm)", None), ("* = mm", "symbol 'mm' is private to 'm'"), ('.asset "a", word(mm)', "symbol 'mm' is private to 'm'"),
+            (".end\n* = $FFFE\n .word mm\n.overlay n", "symbol 'mm' is private to 'm'"), (".end\n* = $FFFE\n .word unsafe(mm)\n.overlay n", None),
+            (".end\n* = mm\n.overlay n", "symbol 'mm' is private to 'm'"), ('.asset "a", word(mm)', "symbol 'mm' is private to 'm'"),
             # One report, and not another for each use of the region.
-            (".segment o1, at=mm + $4000\n nop\n jmp o1.start", "symbol 'mm' is private to 'm'"),
+            (".end\n.segment o1, at=mm + $4000\n nop\n jmp o1.start\n.overlay n", "symbol 'mm' is private to 'm'"),
         ):
             with self.subTest(line):
                 found = [e.split(": ", 1)[1] for e in errors(PRIVATE.replace("{}", line))]
@@ -1202,7 +1253,7 @@ play: jmp play
             (".xram\n * = s1\ns1: .byte 1\n.end", "2:6: address of '.xram' at $0000 depends on itself through 's1'"),
             (".segment v, at=s2\ns1: nop\n.segment w, at=s1 + $100\ns2: nop\n .res 9", "1:1: address of segment 'v' never settles: it depends on itself", "3:1: address of segment 'w' never settles: it depends on itself"),
             (".segment v, at=$300 + s2 - s1, max=s1 + 9\ns1: nop\ns2: nop",),
-            (".segment v, at=$200\n nop\n .res 1\n.byte o\n.region w, after=v\n.overlay o, in=w, holds=O\n.segment O\n .byte 1\n .align 4\n .byte 2",
+            (".segment v, at=$200\n nop\n .res 1\n.byte o\n.region w, after=v\n.overlay o, in=w\n.segment O\n .byte 1\n .align 4\n .byte 2\n.end",
              "4:7: '.align' in overlay 'o' never settles: this copy moves it"),
             (".region zp, at=0, holds=ZEROPAGE\n.segment ZEROPAGE\n.segment B\n .bss 1",
              "4:2: '.bss' in segment 'B', which is not bss"),
@@ -1230,16 +1281,16 @@ play: jmp play
              "5:8: segment 'v' has no attribute 'load'", "6:8: segment 'v' has no attribute 'name'"),
             (".segment v, at=9\ngo: nop\n * = $300\ngo: nop",
              "4:1: symbol 'go' is already defined on line 2"),
-            (".region z1, at=$F0, max=$100, holds=(D, E)\n.in D\n .res 20\n.end\n.in E\n .byte 5\n.end",
+            (".region z1, at=$F0, max=$100, holds=(D, E)\n.segment D\n .res 20\n.segment E\n .byte 5\n",
              "1:25: region 'z1' is too large by 5 bytes (D 20, E 1): ends at $0104, limit $00FF"),
-            (".region z1, at=$F0, size=20, holds=(D, E)\n.in D\n .res 20\n.end\n.in E\n .byte 5\n.end",
+            (".region z1, at=$F0, size=20, holds=(D, E)\n.segment D\n .res 20\n.segment E\n .byte 5\n",
              "1:26: region 'z1' is too large by 1 byte (D 20, E 1): 21 bytes, limit 20"),
             (".region v, at=9, holds=(D)\n.segment D, size=4\n .res 5", "2:18: segment 'D' is too large by 1 byte: 5 bytes, limit 4"),
             (".segment v, at=9, size=4\n .res 5", "1:24: segment 'v' is too large by 1 byte: 5 bytes, limit 4"),
             (".segment v, end=$300, min=$2FF\n .res 5",
              "1:27: segment 'v' is too large by 4 bytes: starts at $02FB, limit $02FF"),
             (".segment v, end=3\n .res 5", "1:1: segment 'v' is too large by 2 bytes: starts at -2, limit $0000"),
-            (".region w, at=9, size=4\n.overlay v, in=w, holds=V\n.segment V\n .res 5\n.asset \"v\", v",
+            (".region w, at=9, size=4\n.overlay v, in=w\n.segment V\n .res 5\n.end\n.asset \"v\", v",
              "1:23: region 'w' is too large by 1 byte (largest overlay 'v'): 5 bytes, limit 4"),
             (".segment v\n .res $FD01", "1:1: program is too large by 1 byte: 64769 bytes, limit 64768"),
             (".segment v\n .res 60000\n.segment w\n .res 5000\n.segment x1, at=$300\n nop",
@@ -1256,32 +1307,64 @@ play: jmp play
             (".region v, at=5, holds=(A1, A1)\n.segment A1", "1:29: duplicate 'A1' in 'holds='"),
             (".segment v, at=5, holds=(A1)", "1:19: .segment got an unexpected keyword argument 'holds'"),
             (".overlay o", "1:1: '.overlay' was never closed"),
-            (".overlay o, holds=O\n.segment O\n nop", "2:1: segment 'O' has no address in overlay 'o'"),
+            (".overlay o\n.segment O\n nop\n.end", "2:1: segment 'o.O' has no address in overlay 'o'"),
             (".region w, at=5\n.overlay o, in=w\n.end\n nop", "2:1: overlay 'o' has no segments"),
-            (".overlay o, at=5, holds=O\n.segment O, at=9\n nop", "1:16: 'at=' not allowed for overlay 'o', which is in no region"),
+            (".overlay o, at=5\n.segment O, at=9\n nop\n.end", "1:16: 'at=' not allowed for overlay 'o', which is in no region"),
+            # catches: an overlay on one line with a holds=, or a segment that names its overlay with in=, taken for a place.
+            (".region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n nop", "2:19: .overlay got an unexpected keyword argument 'holds'"),
+            (".region w, at=5\n.overlay o, in=w\n.segment P\n.end\n.segment O, in=o\n nop", "5:16: overlay 'o' is not a region"),
+            # catches: lines of an overlay that go to the segment before its block; a segment of its own taken for
+            # the one of that name around it, or the other way.
+            (".segment C, at=5\n.region w, at=9\n.overlay o, in=w\n nop\nl:\nK = 1\n.segment O\n nop\n.end\n.asset \"o\", o",
+             "4:2: bytes before the first '.segment' of overlay 'o'", "5:1: bytes before the first '.segment' of overlay 'o'"),
+            (".region w, at=9\n.overlay o, in=w\n.segment O\n nop\n.end\n.overlay o\n nop\n.end\n.asset \"o\", o",
+             "7:2: bytes before the first '.segment' of overlay 'o'"),
+            (".segment C, at=5\n.region w, at=9\n.overlay o, in=w\n.segment O\n nop\n.segment C\n nop\n.end\n.asset \"o\", o",
+             "6:1: segment 'C' is already defined on line 1, outside overlay 'o'"),
+            # catches: the same when the overlay is written first; a '* =' in a block or an .in, whose bytes are in
+            # neither; a place named as an attribute of its overlay; a segment of an overlay in a region outside it.
+            (".region w, at=9\n.overlay o, in=w\n.segment C\n nop\n.end\n.segment C, at=5\n nop\n.asset \"o\", o",
+             "3:1: segment 'C' is already defined on line 6, outside overlay 'o'"),
+            (".region w, at=9\n.overlay o, in=w\n.segment O\n nop\n* = $300\n nop\n.end\n.asset \"o\", o", "5:1: '* =' inside overlay 'o'"),
+            (".segment v, at=5\n.in v\n* = 9\n nop\n.end", "3:1: '* =' inside '.in'"),
+            (".region w, at=9\n.overlay o, in=w\n.xram\n* = $200\n .byte 1\n.end\n.segment O\n nop\n.end\n.asset \"o\", o",),
+            (".overlay o\n.segment start, at=$400\n nop\n.end\n.asset \"o\", o", "2:1: cannot use attribute 'start' of overlay 'o' as a symbol"),
+            (".overlay o\n.segment S, at=$400\n nop\n.region end, at=$500\n.end\n.asset \"o\", o",
+             "4:1: cannot use attribute 'end' of overlay 'o' as a symbol"),
+            (".region w, at=9\n.region v, at=$20\n.overlay o, in=w\n.segment T\n nop\n.segment S, in=v\n nop\n.end\n.asset \"o\", o",
+             "6:16: 'in=' not allowed for segment 'o.S' in overlay 'o'"),
+            (".region v, at=$20\n.overlay o\n.segment T, at=$400\n nop\n.segment S, in=v\n nop\n.end\n.asset \"o\", o",
+             "5:16: region 'v' is not in overlay 'o'"),
+            # catches: a wrong name in the middle of a path, reported as the first one out of scope.
+            (".overlay o\n.segment S1, at=$400\n nop\n.end\n.namespace n\nk: rts\n.end\n jsr o.x.y\n jsr n.x.y\n jsr n.k.y\n.asset \"o\", o",
+             "8:6: overlay 'o' has no attribute 'x'", "9:6: namespace 'n' has no attribute 'x'", "10:6: symbol 'n.k' has no attribute 'y'"),
+            (".segment C, at=5\n.region w, at=9\n.overlay o, in=w\n.in C\n nop\n.end\n.segment O\n.in C\n nop\n.end\n nop\n.end\n.asset \"o\", o\n.assert C.size == 2",),
+            # catches: a second line that gives an overlay its place, of which one is ignored.
+            (".region w, at=9\n.overlay o\n.segment O\n nop\n.end\n.overlay o, in=w\n.end\n.overlay o\n.end\n.asset \"o\", o",),
+            (".region w, at=9\n.overlay o, in=w\n.segment O\n nop\n.end\n.overlay o, in=w\n.end\n.asset \"o\", o",
+             "6:1: overlay 'o' is already defined with arguments on line 2"),
             (".overlay o, order=1", "1:13: .overlay got an unexpected keyword argument 'order'"),
             (".overlay o, in=w, bss", "1:19: invalid syntax: 'bss'"),
             (".overlay o in=w", "1:10: invalid syntax: 'o in=w'"), (".overlay 5", "1:10: invalid syntax: '5'"),
-            (".xram\nroom: .bss 4\n.end\n.overlay o, in=room, holds=O\n.segment O\n .byte 1",
+            (".xram\nroom: .bss 4\n.end\n.overlay o, in=room\n.segment O\n .byte 1\n.end",
              "4:1: overlay 'o' is not in the ROM"),
-            (".region w, at=5\n.overlay o, in=w, holds=(O, P)\n.segment O\n nop\n.segment P\n nop\n.asset \"o\", O",
-             "5:1: segment 'P' is not in the ROM"),
+            (".region w, at=5\n.overlay o, in=w\n.segment O\n nop\n.segment P\n nop\n.end\n.asset \"o\", o.O",
+             "5:1: segment 'o.P' is not in the ROM"),
             (".region w, at=5\n.region x1, at=9, holds=w", "2:25: region 'w' cannot be in region 'x1'"),
             (".segment B, at=5\n.segment A1, in=B\n", "2:17: segment 'A1' cannot be in segment 'B'"),
-            (".region w, at=5\n.overlay o, in=w, holds=p\n.overlay p, in=w, holds=O\n.segment O\n.byte 1\n.asset \"p\", p",
-             "2:25: overlay 'p' cannot be in overlay 'o'"),
-            (".region w, at=5, holds=A1\n.overlay o, in=w, holds=O\n.segment O\n nop\n.segment A1\n nop\n.asset \"o\", o",
-             "5:1: segment 'A1' overlaps overlay 'o' by 1 byte at $0005"),
-            (".region w, at=5\n.overlay o, in=w, holds=C\n.overlay o, in=w, holds=D\n.segment C\n.segment D",
-             "3:1: overlay 'o' is already defined with other arguments on line 2"),
+            (".region w, at=5\n.overlay o, in=w\n.overlay p\n.segment O\n.byte 1\n.end\n.end\n.asset \"p\", o.p",
+             "3:1: overlay 'o.p' cannot be in overlay 'o'"),
+            (".region w, at=5, holds=A1\n.overlay o, in=w\n.segment O\n nop\n.end\n.segment A1\n nop\n.asset \"o\", o",
+             "6:1: segment 'A1' overlaps overlay 'o' by 1 byte at $0005"),
             (".region w, at=5, holds=\"CODE\"", "1:24: invalid syntax: '\"CODE\"'"),
             (".region w, at=$200, holds=(C, D)\n.segment C\n nop\n.segment D\n nop\n.segment v, after=C\n nop",
              "6:1: segment 'v' overlaps region 'w' by 1 byte at $0201"),
-            (".segment v, after=o\n nop\n.region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n nop\n"
-             ".overlay p, in=w, holds=P\n.segment P\n .res 2\n.asset \"o\", o, p",
+            (".segment v, after=o\n nop\n.region w, at=5\n.overlay o, in=w\n.segment O\n nop\n.end\n"
+             ".overlay p, in=w\n.segment P\n .res 2\n.end\n.asset \"o\", o, p",
              "1:1: segment 'v' overlaps region 'w' by 1 byte at $0006"),
             (".segment v, at=5, end=9\n nop", "1:23: 'end=' not allowed with 'at='"),
-            (".segment v, in=ww\n.region w, at=5", "1:16: overlay or region 'ww' is not defined"),
+            (".segment v, in=ww\n.region w, at=5", "1:16: region 'ww' is not defined"),
+            (".region w, at=5\n.overlay o, in=ww\n.segment O\n.end", "2:16: overlay or region 'ww' is not defined"),
             (".segment v, after=ww\n.segment w, at=5", "1:19: segment 'ww' is not defined"),
             (".region w\n", "1:1: .region missing required argument: 'at', 'after' or 'end'"),
             (".region w, at=5\n.segment w\n nop", "2:1: region 'w' is already defined on line 1"),
@@ -1304,19 +1387,21 @@ play: jmp play
             (".segment v, at=5, bss\n lda #1\nl: rts\n .bss 1\n rts", "2:2: instruction in bss segment 'v'", "5:2: "),
             (".segment v, at=5, bss\n .res 5\n .res 5, 1\n .res 0", "2:2: '.res' in bss segment 'v'"),
             (".segment v, at=5, bss\n .bss 5, 1", "2:10: .bss takes 1 argument but 2 were given"),
-            (".region w, at=5\n.overlay o, in=w, holds=(A1, V, W1, B)\n.segment A1\n nop\n.segment V, bss\n .bss 1\n.segment W1, bss\n.segment B\n nop\n.asset \"o\", o",
-             "2:30: bss segment 'V' is between segments with bytes in overlay 'o'"),
+            # The segments of an overlay lie as they are written, with the bss before or after its bytes.
+            (".region w, at=5\n.overlay o, in=w\n.segment A1\n nop\n.segment V, bss\n .bss 1\n.segment W1, bss\n.segment B\n nop\n.end\n.asset \"o\", o",
+             "5:1: bss segment 'o.V' is between segments with bytes in overlay 'o'"),
+            (".region w, at=5\n.overlay o, in=w\n.segment V, bss\n .bss 1\n.segment A1\n nop\n.segment B\n nop\n.end\n.asset \"o\", o\n.assert o.A1.start == 6",),
             (".segment v, at=5\n .byte v.data\n .byte w.bss\n.region w, at=9", "2:8: segment 'v' has no attribute 'data'",
              "3:8: region 'w' has no attribute 'bss'"),
             # What has no place is not also at a wrong one.
             (".region w, at=5, holds=(A1)\n.segment A1\n nop\n.segment B, in=w, bss\n .bss 944",
              "4:16: segment 'B' is not in the 'holds=' of region 'w' on line 1"),
             (".segment v, after=ww\n .res 944", "1:19: segment 'ww' is not defined"),
-            (".overlay o, holds=O\n.segment O\n .res 944", "2:1: segment 'O' has no address in overlay 'o'"),
+            (".overlay o\n.segment O\n .res 944\n.end", "2:1: segment 'o.O' has no address in overlay 'o'"),
             (".segment v, end=$300\n nop\n .res -* % 256\n rts",
              "3:7: size never settles: it depends on its address, and its address on its size, because segment 'v' is placed by its end"),
             (".segment v, at=$FFFE\n .res 5", "2:2: segment 'v' is too large by 3 bytes: ends at $10002, limit $FFFF"),
-            (".region w, at=5\n.overlay o, in=w, holds=O\n.segment O\n .res 5\n.segment v, at=$FFFC\n .byte o", "6:2: segment 'v' is too large by 1 byte: ends at $10000, limit $FFFF"),
+            (".region w, at=5\n.overlay o, in=w\n.segment O\n .res 5\n.end\n.segment v, at=$FFFC\n .byte o", "7:2: segment 'v' is too large by 1 byte: ends at $10000, limit $FFFF"),
             (".region w, at=$E000, size=$2000", "1:1: region 'w' is too large by 256 bytes: ends at $FFFF, limit $FEFF"),
             (".segment v, at=$FE00, max=$FFFF, bss\n .bss $180", "1:27: segment 'v' is too large by 128 bytes: ends at $FF7F, limit $FEFF"),
             (".segment v, at=$4000, max=$2000\n nop",
@@ -1330,8 +1415,8 @@ play: jmp play
              "5:1: segment 'x1' overlaps 'w' by 1 byte at $000A"),
             (".segment v, at=$300\n .res 40\n.segment w, at=$304\n nop\n.segment x1, at=$308\n nop",
              "3:1: segment 'w' overlaps 'v' by 1 byte at $0304", "5:1: segment 'x1' overlaps 'v' by 1 byte at $0308"),
-            (".region w, at=$400, size=4\n.overlay v, in=w, holds=V, end=$500\n.segment V\n nop\n.asset \"v\", V",
-             "2:32: overlay 'v' is not inside region 'w', $0400 to $0403"),
+            (".region w, at=$400, size=4\n.overlay v, in=w, end=$500\n.segment V\n nop\n.end\n.asset \"v\", v",
+             "2:23: overlay 'v' is not inside region 'w', $0400 to $0403"),
             (".segment v, at=5, space=xram", "1:19: .segment got an unexpected keyword argument 'space'"), (".segment v, in=5", "1:16: invalid syntax: '5'"),
             (".segment v, after=5", "1:19: invalid syntax: '5'"),
             (".region v, at=5, holds=(5)", "1:24: invalid syntax: '(5)'"),
@@ -1341,7 +1426,25 @@ play: jmp play
             (".segment v, at=5\np: nop\n.segment w, at=9\nq: nop\n .byte size(p, q), cycles(p, q).max",
              "5:8: size() arguments are in different segments: segment 'v' and segment 'w'"),
             ('.segment "v"', "1:10: invalid syntax: '\"v\"'"),
-            (".in v, order=w\nw: nop\n.end\n.segment v, at=5", "1:14: expected an integer, not a value that is not known yet"),
+            # catches: an order= that is a number, and a second first or last, which leaves it to the order of the source.
+            (".in v, order=w\nw: nop\n.end\n.segment v, at=5", "1:14: 'order=' must be 'first' or 'last', not 'w'"),
+            (".in v, order=1\n nop\n.end\n.segment v, at=5", "1:14: 'order=' must be 'first' or 'last', not '1'"),
+            (".in v, order=-1\n nop\n.end\n.segment v, at=5", "1:14: 'order=' must be 'first' or 'last', not '-1'"),
+            (".segment v, at=5\n.in v, order=last\n nop\n.end\n.in v, order=first\n nop\n.end\n.in v, order=last\n nop\n.end",
+             "8:1: segment 'v' already has an 'order=last' on line 2"),
+            (".segment v, at=5\n.for i in range(2)\n.in v, order=first\n nop\n.end\n.end", "3:1: segment 'v' already has an 'order=first' on line 3"),
+            # catches: a .segment in an .in, whose lines the .end takes back; and a segment that only an .in or
+            # an after= names, which a slip of the pen makes.
+            (".segment v, at=5\n.segment w, at=9\n.in v\n nop\n.segment w\n nop\n.end", "5:1: '.segment' inside '.in'"),
+            (".segment v, at=5\n.region r, at=9\n.in v\n.overlay o, in=r\n.segment O\n nop\n.end\n.end\n.asset \"o\", o",),
+            (".segment CODE, at=5\n.in CDOE\n nop\n.end", "2:1: segment 'CDOE' is not defined"),
+            # catches: an .in of what is no segment, reported as defined twice.
+            (".region w, at=5\n.in w\n nop\n.end", "2:1: region 'w' is not a segment"),
+            (".namespace n\n.end\n.in n\n nop\n.end", "3:1: namespace 'n' is not a segment"),
+            ("l: nop\n.in l\n nop\n.end", "2:1: symbol 'l' is not a segment"),
+            (".region w, at=9\n.overlay o, in=w\n.segment O\n nop\n.end\n.in o\n nop\n.end\n.asset \"o\", o", "6:1: overlay 'o' is not a segment"),
+            (".in RP6ASM\n nop\n.end",),
+            (".region r, at=5, holds=C\n.in C\n nop\n.end", "2:1: segment 'C' is not defined"),
             (".window w, at=5\n.segment v, in=w", "1:1: unknown directive '.window'"),
             (".segment v, at=5\n.byte store(v)", "2:7: symbol 'store' is not defined"),
             (".segment v, at=5\n.byte foo(v)", "2:7: symbol 'foo' is not defined"),
@@ -1358,31 +1461,33 @@ play: jmp play
                     self.assertTrue(f.startswith(w), f"{f!r}\nis not {w!r}")
 
     def test_cycles_in_a_region(self):
-        text = (" .byte cycles(b, e).max, cycles(a2.start, a2.end).max, size(b, e)\n.region w, at=$1000\n.asset \"x\", a1, a2\n"
-                ".overlay a1, in=w, holds=A1\n.overlay a2, in=w, holds=A2\n.segment A1\nb: nop\n nop\ne:\n.segment A2\n lda $1234\n")
+        text = (" .byte cycles(a1.b, a1.e).max, cycles(a2.start, a2.end).max, size(a1.b, a1.e)\n.region w, at=$1000\n.asset \"x\", a1, a2\n"
+                ".overlay a1, in=w\n.segment A1\nb: nop\n nop\ne:\n.end\n.overlay a2, in=w\n.segment A2\n lda $1234\n.end\n")
         self.assertEqual(self.pieces(text)[0x200], "040402")
 
     def test_where_it_begins(self):
-        level = ".region w, at=$1000\n.overlay o, in=w, holds=O\n.asset \"x\", o\n.segment O\n"
+        def level(body):
+            return ".region w, at=$1000\n.asset \"x\", o\n.overlay o, in=w\n.segment O\n" + body + ".end\n"
+
         for text, want in (
-            ("start: nop\n.xram\n .byte 1\n.end", None), (".region w, at=5, holds=C\n.segment C\n nop\nstart: nop", None),
-            (".region w, at=5, holds=C\n.segment C\n nop\nstart = w.start", None),
-            ("start = r1\nr1 = l1\n" + level + "l1: nop",
+            ("reset: nop\n.xram\n .byte 1\n.end", None), (".region w, at=5, holds=C\n.segment C\n nop\nreset: nop", None),
+            (".region w, at=5, holds=C\n.segment C\n nop\nreset = w.start", None),
+            ("reset = r1\nr1 = o.l1\n" + level("l1: nop\n"),
              "1:9: error: program starts in overlay 'o', which is not loaded at the start"),
-            (level + "start: nop", "5:1: error: program starts in overlay 'o', which is not loaded at the start"),
-            (level + " nop\n * = $200\nstart = O.start", "7:9: error: program starts in overlay 'o', which is not loaded at the start"),
-            (level + " nop\n * = $200\nstart = w.start", "7:9: error: program starts in region 'w', which is not loaded at the start"),
-            (" rts\nstart:", "2:1: error: nothing is loaded at 'start'"),
-            (".segment CODE, at=$FFF\n rts\nstart:\n" + level + " nop", "3:1: error: nothing is loaded at 'start'"),
-            (" rts\nstart:\n.segment V, at=$201, bss\n .bss 1", "2:1: error: nothing is loaded at 'start'"),
-            (" rts\nstart = $5000", None),
-            (" nop\n.segment x1, at=5, bss\nstart: .bss 1",
+            (level("reset: nop\n"), "5:1: error: program starts in overlay 'o', which is not loaded at the start"),
+            (level(" nop\n") + " * = $200\nreset = o.O.start", "8:9: error: program starts in overlay 'o', which is not loaded at the start"),
+            (level(" nop\n") + " * = $200\nreset = w.start", "8:9: error: program starts in region 'w', which is not loaded at the start"),
+            (" rts\nreset:", "2:1: error: nothing is loaded at 'reset'"),
+            (".segment CODE, at=$FFF\n rts\nreset:\n" + level(" nop\n"), "3:1: error: nothing is loaded at 'reset'"),
+            (" rts\nreset:\n.segment V, at=$201, bss\n .bss 1", "2:1: error: nothing is loaded at 'reset'"),
+            (" rts\nreset = $5000", None),
+            (" nop\n.segment x1, at=5, bss\nreset: .bss 1",
              "3:1: error: program starts in segment 'x1', which is bss"),
-            (".xram\nstart: .byte 1\n.end", "2:1: error: program starts in '.xram' at $0000, which is not in RAM"),
-            (level + "g: nop\n * = $FFFA\n .word 0, g, g", "7:2: error: program starts in overlay 'o', which is not loaded at the start"),
-            (level + "g: nop\n * = $FFFC\n .byte <g, >g", "7:2: error: program starts in overlay 'o', which is not loaded at the start"),
+            (".xram\nreset: .byte 1\n.end", "2:1: error: program starts in '.xram' at $0000, which is not in RAM"),
+            (level("g: nop\n") + " * = $FFFA\n .word 0, o.g, o.g", "8:2: error: program starts in overlay 'o', which is not loaded at the start"),
+            (level("g: nop\n") + " * = $FFFC\n .byte <o.g, >o.g", "8:2: error: program starts in overlay 'o', which is not loaded at the start"),
             # An interrupt can come after the program has loaded what it leads to.
-            ("g: nop\n" + level + "i: nop\n * = $FFFC\n .word g, i", None),
+            ("g: nop\n" + level("i: nop\n") + " * = $FFFC\n .word g, o.i", None),
         ):
             with self.subTest(text):
                 if want:
@@ -1402,28 +1507,42 @@ class Overlays(unittest.TestCase):
     MAP = """\
 .segment LOADER, end=$FF00
 dialect: .byte 0
-start:  jmp boot_run
-.overlay boot, holds=BOOT, with=LOADER
+reset:  jmp boot.boot_run
+.overlay boot, with=LOADER
 .segment BOOT, end=LOADER.start
 boot_run: lda #5
         sta dialect
         rts
+.end
 .for D in (5, 4)
 .overlay dialect{D}, loaded=(dialect, D)
 DIALECT = D
 .segment ZEROPAGE, at=$0000, max=$E7, bss
 .region  zpcode, at=$E7, max=$0100
-.overlay CHRGETZP, in=zpcode, holds=CHRCODE
 .segment LINEBUFS, at=$0200, size=$0200, bss
 .region  frames, at=$0900, end=main.start
 .region  main, end=LOADER.start, holds=(HEADER, CODE)
-.for n, m in enumerate("ABC")
-.overlay mode{m}, in=frames, at=frames.start, holds=(GVARS, DRAW{m}), loaded=(g_mode, n + 1)
+.overlay CHRGETZP, in=zpcode
+.segment CHRCODE
 .end
-.overlay startup, in=frames, end=main.start, holds=(INIT, INITFD), with=main
-.overlay sound, in=frames, end=main.start, holds=(SSZ, SVZ), loaded=snd_in
-.for n, g in enumerate("AB")
-.overlay group{g}, in=frames, end=sound.start, align=256, holds=OV{g}, public=(), loaded=(ov_on, n + 1)
+.overlay startup, in=frames, end=main.start, with=main
+.segment INIT
+.segment INITFD
+.end
+.overlay sound, in=frames, end=main.start, loaded=snd_in
+.segment SSZ
+.segment SVZ, bss
+.end
+.for n, g in enumerate("AB", 1)
+.overlay group{g}, in=frames, end=sound.start, align=256, public=(), loaded=(ov_on, n)
+.segment OV
+.end
+.end
+.segment GVARS, in=frames, bss
+.for n, m in enumerate("ABC", 1)
+.overlay mode{m}, in=frames, after=GVARS, loaded=(g_mode, n)
+.segment DRAW
+.end
 .end
 .include "basic.asm"
 .end
@@ -1435,9 +1554,10 @@ DIALECT = D
 g_mode: .bss 1
 ov_on:  .bss 1
 snd_in: .bss 1
-.segment CHRCODE
+.in CHRGETZP.CHRCODE
 chrget: inc chrget + 5
         rts
+.end
 .segment LINEBUFS
 linbuf: .bss 80
 .segment HEADER
@@ -1450,29 +1570,33 @@ LINNUM: lda g_mode
 five:   nop
 .end
         rts
-.segment GVARS, bss
+.segment GVARS
 gvars:  .bss 4
 .for m in "ABC"
-.segment DRAW{m}
+.in mode{m}.DRAW
 draw{m}: .res 300 + 100 * "ABC".index(m), DIALECT
 .end
-.segment INIT
+.end
+.in startup.INIT
 init:   lda #DIALECT
         sta dialect
         stz snd_in
-.in INITFD
+.in startup.INITFD
         .byte CHRGETZP
 .end
         rts
-.segment INITFD
-.segment SSZ
+.end
+.in sound.SSZ
 sound_on: inc snd_in
         .res 700
-.segment SVZ, bss
+.end
+.in sound.SVZ
 voices: .bss 40
+.end
 .for g in "AB"
-.segment OV{g}
+.in group{g}.OV
 ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
+.end
 .end
 .asset f"dialect-{DIALECT}", word(dialect{DIALECT}.start), dialect{DIALECT}
 .for m in "ABC"
@@ -1503,9 +1627,10 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
         self.assertEqual(self.at("dialect5.LINNUM"), self.at("dialect5.CODE.start"))
         self.assertEqual(self.at("dialect4.LINNUM"), self.at("dialect4.CODE.start"))
         self.assertEqual(self.at("dialect5.DIALECT") + self.at("dialect4.DIALECT"), 9)
-        # A label from outside of the blocks is one for both, and what an .in adds is in the block's own segment.
-        self.assertEqual(self.program.bytes("dialect4.INIT")[:5], bytes([0xA9, 4, 0x8D]) + self.at("dialect").to_bytes(2, "little"))
-        self.assertEqual(self.program.bytes("dialect4.INITFD"), self.program.bytes("dialect4.CHRGETZP"))
+        # A label from outside of the blocks is one for both, and what an .in adds is in the block's own segment,
+        # with its labels names of the block that the .in is written in.
+        self.assertEqual(self.program.bytes("dialect4.startup.INIT")[:5], bytes([0xA9, 4, 0x8D]) + self.at("dialect").to_bytes(2, "little"))
+        self.assertEqual(self.program.bytes("dialect4.startup.INITFD"), self.program.bytes("dialect4.CHRGETZP"))
 
     # catches: an overlay at the start of its region whatever its line says; one that an end= puts at the
     # end of the region; an align= that rounds up at an end; a region between at= and end= that is as
@@ -1515,8 +1640,8 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
             with self.subTest(d):
                 frames, main, sound = (self.at(d + name) for name in ("frames", "main", "sound"))
                 self.assertEqual((frames.start, frames.end, main.end), (0x0900, main.start, self.at("LOADER.start")))
-                self.assertEqual({self.at(f"{d}mode{m}.start") for m in "ABC"}, {frames.start})
-                self.assertEqual({self.at(f"{d}draw{m}") for m in "ABC"}, {frames.start + self.at(d + "GVARS.size")})
+                self.assertEqual({self.at(f"{d}mode{m}.start") for m in "ABC"}, {frames.start + self.at(d + "GVARS.size")})
+                self.assertEqual({self.at(f"{d}draw{m}") for m in "ABC"}, {self.at(d + "GVARS.end")})
                 self.assertEqual((self.at(d + "gvars"), self.at(d + "startup.end"), sound.end), (frames.start, main.start, main.start))
                 self.assertEqual({self.at(f"{d}group{g}.end") for g in "AB"}, {sound.start & 0xFF00})
                 self.assertNotEqual(self.at(d + "groupA.start"), self.at(d + "groupB.start"))
@@ -1538,7 +1663,7 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
             self.assertEqual(self.program.bytes(d), self.program.bytes(d + ".startup") + self.program.bytes(d + ".main"))
             self.assertEqual(asset, start.to_bytes(2, "little") + self.program.bytes(d))
             self.assertEqual(len(asset) - 2, self.at(d + ".main.end") - start)
-            self.assertEqual(self.program.assets()[f"mode-{d[-1]}b"], self.program.bytes(d + ".DRAWB"))
+            self.assertEqual(self.program.assets()[f"mode-{d[-1]}b"], self.program.bytes(d + ".modeB.DRAW"))
         self.assertIn("boot, an overlay, data 6 + bss 0, with LOADER", self.program.memory())
 
     # catches: a block's parts listed beside it, or in the order of the source, and a loaded= that the
@@ -1547,18 +1672,18 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
         rows = self.program.memory().split("\n")
         first = next(i for i, row in enumerate(rows) if "dialect4, an overlay" in row)
         tree = [re.sub(r"\S.*", lambda m: m[0].split(",")[0], row[29:]) for row in rows[first:]]
-        self.assertEqual(tree[:13], [
-            "dialect4", "  ZEROPAGE", "  zpcode", "    CHRGETZP", "      CHRCODE", "  LINEBUFS", "  frames", "    modeA", "      GVARS",
-            "      DRAWA", "    modeB", "      GVARS", "      DRAWB"])
-        self.assertEqual(tree[16:29], [
-            "    groupB", "      OVB", "    groupA", "      OVA", "    sound", "      SSZ", "      SVZ", "    startup", "      INIT",
+        self.assertEqual(tree[:14], [
+            "dialect4", "  ZEROPAGE", "  zpcode", "    CHRGETZP", "      CHRCODE", "  LINEBUFS", "  frames", "    GVARS", "    modeA",
+            "      DRAW", "    modeB", "      DRAW", "    modeC", "      DRAW"])
+        self.assertEqual(tree[14:27], [
+            "    groupB", "      OV", "    groupA", "      OV", "    sound", "      SSZ", "      SVZ", "    startup", "      INIT",
             "      INITFD", "  main", "    HEADER", "    CODE"])
-        self.assertEqual(tree[29:31], ["boot", "  BOOT"])
+        self.assertEqual(tree[27:29], ["boot", "  BOOT"])
         self.assertIn("dialect4, an overlay, data 2998 + bss 127, there while dialect = 4", rows[first])
         self.assertTrue(any("sound, an overlay, data 702 + bss 40, there while snd_in, in the asset" in row for row in rows))
 
     # catches: two overlays of one name taken for one; an overlay without its parent, its test or the
-    # place where its bytes wait; a segment that modes share shown only while the first of them is in.
+    # place where its bytes wait; a segment beside the modes of its region taken for a part of one.
     def test_the_elf_file(self):
         found = self.elf.overlays()
         index = {row["name"]: i for i, row in enumerate(found)}
@@ -1574,7 +1699,7 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
         self.assertEqual(found[index["dialect5.modeC"]]["loaded"], (self.at("dialect5.g_mode"), 3))
         self.assertEqual([row["name"] for row in found if row.get("at_start")], ["boot"])
         # Where the bytes wait: in an asset, after what comes before them there, or in a section.
-        sizes = {name: len(self.program.bytes("dialect4." + name)) for name in ("startup", "main", "groupA", "groupB", "DRAWA")}
+        sizes = {name: len(self.program.bytes("dialect4." + name)) for name in ("startup", "main", "groupA", "groupB", "modeA")}
         self.assertEqual(found[index["dialect4.startup"]]["waits"], ("dialect-4", None, 2, sizes["startup"]))
         self.assertEqual(dialect["waits"], ("dialect-4", None, 2, sizes["startup"] + sizes["main"]))
         # What each came with: a region of its block, or a segment that is always there.
@@ -1582,25 +1707,26 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
             "boot": ("LOADER", False), "dialect5.startup": ("dialect5.main", True), "dialect4.startup": ("dialect4.main", True)})
         self.assertEqual(found[index["dialect4.main"]]["waits"], ("dialect-4", None, 2 + sizes["startup"], sizes["main"]))
         self.assertEqual(found[index["dialect4.groupB"]]["waits"], ("groups-4", None, sizes["groupA"], sizes["groupB"]))
-        self.assertEqual(found[index["dialect4.modeA"]]["waits"], ("mode-4a", None, 0, sizes["DRAWA"]))
+        self.assertEqual(found[index["dialect4.modeA"]]["waits"], ("mode-4a", None, 0, sizes["modeA"]))
         section, xram, offset, count = found[index["dialect4.CHRGETZP"]]["waits"]
         kept = self.elf.sections[section]
-        self.assertEqual((kept.name, xram), ("dialect4.INITFD", False))
+        self.assertEqual((kept.name, xram), ("dialect4.startup.INITFD", False))
         self.assertEqual(kept.data[offset : offset + count], self.program.bytes("dialect4.CHRGETZP"))
         self.assertNotIn("waits", found[index["boot"]])
         # The rows of the sections name the same overlays and regions, and each overlay has a unit.
         rows = {self.elf.sections[row[0]].name: row[2:5] for row in self.elf.memory()}
         self.assertEqual(rows["dialect5.CODE"][:2], ("dialect5", "dialect5.main"))
-        self.assertEqual(rows["dialect4.SSZ"][:2], ("dialect4.sound", "dialect4.frames"))
+        self.assertEqual(rows["dialect4.sound.SSZ"][:2], ("dialect4.sound", "dialect4.frames"))
+        self.assertEqual(rows["dialect4.modeB.DRAW"][:2], ("dialect4.modeB", "dialect4.frames"))
         self.assertEqual(rows["dialect4.GVARS"][:2], ("dialect4", "dialect4.frames"))
-        self.assertEqual((rows["LOADER"][:2], rows["BOOT"][:2]), ((None, None), ("boot", None)))
+        self.assertEqual((rows["LOADER"][:2], rows["boot.BOOT"][:2]), ((None, None), ("boot", None)))
         units = {row[0]: row[2] for row in rows.values() if row[0]}
         self.assertEqual(len({*units.values()}), len(units))
         self.assertLessEqual(units.keys(), index.keys())
         symbols = {s.name: s for s in self.elf.symbols()}
         self.assertEqual((symbols["dialect5.LINNUM"].value, symbols["dialect4.LINNUM"].value),
                          (self.at("dialect5.LINNUM"), self.at("dialect4.LINNUM")))
-        self.assertEqual(self.elf.sections[symbols["dialect4.sound_on"].section].name, "dialect4.SSZ")
+        self.assertEqual(self.elf.sections[symbols["dialect4.sound_on"].section].name, "dialect4.sound.SSZ")
 
     # catches: rows of .rp6.memory that are not 24 bytes each, which the emulator reads so, and a table of
     # overlays for a program that has none.
@@ -1609,52 +1735,54 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
         self.assertEqual((elf.section(".rp6.memory").entry, len(elf.section(".rp6.memory").data) % 24), (24, 0))
         self.assertEqual([(row["name"], row["region"], row["holder"]) for row in elf.overlays()], [
             ("level", True, None), ("castle", False, 0), ("cave", False, 0)])
-        self.assertIsNone(Elf(build("start: nop").elf()).section(".rp6.overlays"))
+        self.assertIsNone(Elf(build("reset: nop").elf()).section(".rp6.overlays"))
 
     def test_turns_and_overlaps(self):
-        region = ".region w, at=$400, size=$100\n.segment O1\n .res 40\n.segment P1\n .res 220\n.asset \"x\", o, p\n"
-        wide = region.replace("$100", "$200")
+        def region(o, p, size="$100"):
+            """Two overlays of a region, with what their lines say after in=."""
+            return (f".region w, at=$400, size={size}\n.overlay o, in=w{o}\n.segment O1\n .res 40\n.end\n"
+                    f".overlay p, in=w{p}\n.segment P1\n .res 220\n.end\n.asset \"x\", o, p\n")
+
         for text, wanted in (
-            # catches: overlays that end together refused, or their starts compared; one rounded to the wrong side.
-            (region + ".overlay o, in=w, end=w.end, holds=O1\n.overlay p, in=w, end=w.end, holds=P1", None),
-            (wide + ".overlay o, in=w, at=$410, holds=O1\n.overlay p, in=w, after=o, align=16, holds=P1\n * = $200\n .byte <p.start", None),
-            # catches: overlays that cannot be in memory together, with no word about it.
-            (region + ".overlay o, in=w, at=w.start, holds=O1\n.overlay p, in=w, end=w.end, holds=P1",
-             "8:1: overlay 'p' overlaps overlay 'o' by 4 bytes at $0424"),
-            (region + ".overlay o, in=w, after=p, holds=O1\n.overlay p, in=w, at=$420, holds=P1",
-             "7:25: overlay 'o' is not inside region 'w', $0400 to $04FF"),
-            # catches: overlays whose lines say at most an end= refused: those take turns wherever they lie.
-            (region + ".overlay o, in=w, holds=O1\n.overlay p, in=w, end=w.end, holds=P1", None),
+            # catches: overlays that begin or end together refused, or their starts compared; one rounded to the wrong side.
+            (region("", ""), None), (region(", end=w.end", ", end=w.end"), None),
+            (region(", at=$410", ", after=o, align=16", "$200") + " * = $200\n .byte <p.start", None),
+            # catches: overlays that cannot be in memory together, with no word about it: also two whose
+            # lines say at most an end=, which one end of the region holds and the other end of it.
+            (region(", at=w.start", ", end=w.end"), "6:1: overlay 'p' overlaps overlay 'o' by 4 bytes at $0424"),
+            (region("", ", end=w.end"), "6:1: overlay 'p' overlaps overlay 'o' by 4 bytes at $0424"),
+            (region(", end=$4FF", ", end=w.end"), "6:1: overlay 'p' overlaps overlay 'o' by 40 bytes at $04D7"),
+            (region("", ", end=w.end", "$200"), None),
+            (region(", after=p", ", at=$420"), "2:25: overlay 'o' is not inside region 'w', $0400 to $04FF"),
             # catches: an overlay over a segment of its region.
-            (".region w, at=$400\n.segment S1, in=w\n .res 5\n.overlay o, in=w, holds=O1\n.segment O1\n nop\n.asset \"o\", o",
+            (".region w, at=$400\n.segment S1, in=w\n .res 5\n.overlay o, in=w\n.segment O1\n nop\n.end\n.asset \"o\", o",
              "4:1: overlay 'o' overlaps segment 'S1' by 1 byte at $0400"),
-            (".region w, at=$400\n.segment S1, in=w\n .res 5\n.overlay o, in=w, after=S1, align=8, holds=O1\n.segment O1\n nop\n.asset \"o\", o\n"
+            (".region w, at=$400\n.segment S1, in=w\n .res 5\n.overlay o, in=w, after=S1, align=8\n.segment O1\n nop\n.end\n.asset \"o\", o\n"
              " * = $200\n .byte <o.start, w.size", None),
+            # catches: overlays after the variables that all of them use, refused or put over those.
+            (".region w, at=$400\n.segment V1, in=w, bss\n .bss 4\n.overlay o, in=w, after=V1\n.segment O1\n nop\n.end\n"
+             ".overlay p, in=w, after=V1\n.segment P1\n .res 3\n.end\n.asset \"o\", o, p\n.assert o.start == $404 and p.start == $404 and w.size == 7", None),
             # catches: an overlay of the machine over what is always there; two that the ROM loads at one address.
             (".segment MAIN, at=$400\n .res 16\n.overlay o\n.segment S1, at=$408\n nop\n.end\n.asset \"o\", o",
              "4:1: segment 'o.S1' overlaps 'MAIN' by 1 byte at $0408"),
             (".overlay o\n.segment S1, at=$400\n nop\n.end\n.overlay p\n.segment S1, at=$400\n nop\n.end\n.asset \"o\", o, p", None),
-            (".segment MAIN, at=$300\n nop\n.overlay o, holds=O1, with=MAIN\n.segment O1, at=$400\n nop\n"
-             ".overlay p, holds=P1, with=MAIN\n.segment P1, at=$400\n nop", "7:1: segment 'P1' overlaps 'O1' by 1 byte at $0400"),
+            (".segment MAIN, at=$300\n nop\n.overlay o, with=MAIN\n.segment O1, at=$400\n nop\n.end\n"
+             ".overlay p, with=MAIN\n.segment P1, at=$400\n nop\n.end", "8:1: segment 'p.P1' overlaps 'o.O1' by 1 byte at $0400"),
             # catches: a block's parts over each other, as if they took turns too.
-            (".overlay o\n.segment S1, at=$400\n nop\n.overlay p, holds=P1\n.segment P1, at=$400\n nop\n.end\n.asset \"o\", o.S1, o.p",
-             "5:1: segment 'o.P1' overlaps 'o.S1' by 1 byte at $0400"),
-            # catches: a segment of several overlays that is not at one address in all.
-            (".region w, at=$400\n.overlay o, in=w, holds=(V1, O1)\n.overlay p, in=w, at=$410, holds=(V1, P1)\n.segment V1, bss\n .bss 4\n"
-             ".segment O1\n nop\n.segment P1\n nop\n.asset \"o\", o, p", "3:35: segment 'V1' is at $0400 in overlay 'o' and at $0410 in overlay 'p'"),
+            (".overlay o\n.segment S1, at=$400\n nop\n.overlay p\n.segment P1, at=$400\n nop\n.end\n.end\n.asset \"o\", o.S1, o.p",
+             "5:1: segment 'o.p.P1' overlaps 'o.S1' by 1 byte at $0400"),
             # catches: overlays in the room of a label of XRAM that lie over each other, or past its end.
-            (".xram\nwords: .bss 300\n.end\n.overlay o, in=words, holds=O1\n.overlay p, in=words, at=words + 39, holds=P1\n"
-             ".segment O1\n .res 40\n.segment P1\n .res 220\n.asset \"x\", o, p", "5:1: overlay 'p' overlaps overlay 'o' by 1 byte at $0027"),
-            (".xram\nwords: .bss 41\n.end\n.overlay o, in=words, at=words + 2, holds=O1\n.segment O1\n .res 40\n.asset \"x\", o",
+            (".xram\nwords: .bss 300\n.end\n.overlay o, in=words\n.segment O1\n .res 40\n.end\n.overlay p, in=words, at=words + 39\n"
+             ".segment P1\n .res 220\n.end\n.asset \"x\", o, p", "8:1: overlay 'p' overlaps overlay 'o' by 1 byte at $0027"),
+            (".xram\nwords: .bss 41\n.end\n.overlay o, in=words, at=words + 2\n.segment O1\n .res 40\n.end\n.asset \"x\", o",
              "4:26: overlay 'o' is not inside 'words' in XRAM, $0000 to $0028"),
         ):
             with self.subTest(text):
                 self.assertEqual(errors(text), [wanted] if wanted else [])
-        self.assertEqual(build(wide + ".overlay o, in=w, at=$410, holds=O1\n.overlay p, in=w, after=o, align=16, holds=P1\n * = $200\n .byte <p.start").pieces,
-                         [(0x200, b"\x40")])
-        text = ".region w, at=$400\n.segment S1, in=w\n .res 5\n.overlay o, in=w, {}holds=O1\n.segment O1\n nop\n.asset \"o\", o\n * = $200\n .byte <o.start, w.size"
-        self.assertEqual(build(text.format("after=S1, align=8, ")).pieces[1], (0x200, b"\x08\x09"))
-        self.assertEqual(build(text.replace("at=$400", "at=$400, size=$40").format("end=w.end, align=16, ")).pieces[1], (0x200, b"\x3F\x40"))
+        self.assertEqual(build(region(", at=$410", ", after=o, align=16", "$200") + " * = $200\n .byte <p.start").pieces, [(0x200, b"\x40")])
+        text = ".region w, at=$400\n.segment S1, in=w\n .res 5\n.overlay o, in=w{}\n.segment O1\n nop\n.end\n.asset \"o\", o\n * = $200\n .byte <o.start, w.size"
+        self.assertEqual(build(text.format(", after=S1, align=8")).pieces[1], (0x200, b"\x08\x09"))
+        self.assertEqual(build(text.replace("at=$400", "at=$400, size=$40").format(", end=w.end, align=16")).pieces[1], (0x200, b"\x3F\x40"))
 
     def test_block_messages(self):
         for text, *wanted in (
@@ -1665,21 +1793,21 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
             # catches: the bytes of parts that do not follow each other, joined as if they did.
             (".overlay o\n.segment S1, at=$400\n nop\n.segment S2, at=$410\n nop\n.end\n.asset \"o\", o",
              "7:13: overlay 'o' is not one run of bytes: gap at $0401"),
-            (".region w, at=$400\n.overlay o, in=w, holds=O1\n.overlay p, in=w, holds=P1\n.segment O1\n nop\n.segment P1\n nop\n * = $200\n .byte w",
-             "9:8: region 'w' has no bytes"),
+            (".region w, at=$400\n.overlay o, in=w\n.segment O1\n nop\n.end\n.overlay p, in=w\n.segment P1\n nop\n.end\n * = $200\n .byte w",
+             "11:8: region 'w' has no bytes"),
             (".region w, at=$400, holds=(S1, V1, S2)\n.segment S1\n nop\n.segment V1, bss\n .bss 2\n.segment S2\n nop\n.asset \"w\", w",
              "8:13: region 'w' is not one run of bytes: gap at $0401"),
             (".region w, at=$400, holds=V1\n.segment V1, bss\n .bss 2\n.asset \"w\", w", "4:13: region 'w' has no bytes"),
             # catches: a loaded= that can never say no, or that names nothing.
-            (".region w, at=$400\n.overlay o, in=w, holds=O1, loaded=flag\n.segment O1\nflag: .byte 1\n.asset \"o\", o",
-             "2:36: symbol 'flag' is inside overlay 'o'"),
-            (".region w, at=$400\n.overlay o, in=w, holds=O1, loaded=(flag, 3)\n.segment O1\n nop\n.asset \"o\", o",
-             "2:37: symbol 'flag' is not defined"),
-            (".region w, at=$400\n.overlay o, in=w, holds=O1, loaded=(flag, 300)\n.segment O1\n nop\n.asset \"o\", o\n * = $200\nflag: .byte 0",
-             "2:43: byte must be in range(0, 256), not 300"),
-            (".xram\nflag: .byte 0\n.end\n.region w, at=$400\n.overlay o, in=w, holds=O1, loaded=flag\n.segment O1\n nop\n.asset \"o\", o",
-             "5:36: 'flag' is in XRAM"),
-            (".overlay o, holds=O1, loaded=5", "1:30: invalid syntax: '5'"), (".overlay o, holds=O1, loaded=(f)", "1:30: invalid syntax: '(f)'"),
+            (".region w, at=$400\n.overlay o, in=w, loaded=o.flag\n.segment O1\nflag: .byte 1\n.end\n.asset \"o\", o",
+             "2:26: symbol 'o.flag' is inside overlay 'o'"),
+            (".region w, at=$400\n.overlay o, in=w, loaded=(flag, 3)\n.segment O1\n nop\n.end\n.asset \"o\", o",
+             "2:27: symbol 'flag' is not defined"),
+            (".region w, at=$400\n.overlay o, in=w, loaded=(flag, 300)\n.segment O1\n nop\n.end\n.asset \"o\", o\n * = $200\nflag: .byte 0",
+             "2:33: byte must be in range(0, 256), not 300"),
+            (".xram\nflag: .byte 0\n.end\n.region w, at=$400\n.overlay o, in=w, loaded=flag\n.segment O1\n nop\n.end\n.asset \"o\", o",
+             "5:26: 'flag' is in XRAM"),
+            (".overlay o, loaded=5\n.end", "1:20: invalid syntax: '5'"), (".overlay o, loaded=(f)\n.end", "1:20: invalid syntax: '(f)'"),
             # catches: a block that takes in the rest of the file.
             (".overlay o, loaded=flag\n.segment S1, at=$400\nflag: nop", "1:1: '.overlay' was never closed"),
             (".overlay 5\n.end", "1:10: invalid syntax: '5'"), (".overlay 5", "1:10: invalid syntax: '5'"),
@@ -1687,30 +1815,42 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
             (".overlay o\n.segment S1\n nop\n.end\n.asset \"o\", o", "2:1: segment 'o.S1' has no address in overlay 'o'"),
             (".overlay o, end=$400, align=4\n.segment S1, at=$400\n nop\n.end\n.asset \"o\", o",
              "1:17: 'end=' not allowed for overlay 'o', which is in no region", "1:29: 'align=' not allowed for overlay 'o', which is in no region"),
-            (".region w, at=$400\n.overlay o, in=w, align=0, holds=O1\n.segment O1\n nop", "2:25: alignment must be in range(1, 65537), not 0"),
+            (".region w, at=$400\n.overlay o, in=w, align=0\n.segment O1\n nop\n.end", "2:25: alignment must be in range(1, 65537), not 0"),
             (".overlay o, in=w\n.region w, at=$400\n.segment S1\n nop\n.end", "1:16: overlay or region 'w' is not defined"),
-            (".overlay o\n.region w, at=$400\n.end\n.segment S1, in=w\n nop", "4:17: overlay or region 'w' is not defined"),
-            (".overlay o\nv: .byte 1\n.segment S1, at=$400\n nop\n.end\n .byte o.w, v\n.asset \"o\", o",
-             "6:8: overlay 'o' has no attribute 'w'", "6:13: symbol 'v' is out of scope: defined on line 2 in overlay 'o'"),
+            (".overlay o\n.region w, at=$400\n.segment S2, at=$500\n.end\n.segment S1, in=w\n nop", "5:17: region 'w' is not defined"),
+            (".overlay o\n.segment S1, at=$400\nv: .byte 1\n.end\n .byte o.w, v\n.asset \"o\", o",
+             "5:8: overlay 'o' has no attribute 'w'", "5:13: symbol 'v' is out of scope: defined on line 3 in overlay 'o'"),
             # catches: bytes that are in no ROM, in a block of which others are, or in one inside it.
             (".overlay o\n.segment S1, at=$400\n nop\n.segment S2, at=$410\n nop\n.end\n.asset \"o\", o.S1", "4:1: segment 'o.S2' is not in the ROM"),
-            (".overlay o\n.segment S1, at=$400\n nop\n.overlay p, holds=P1\n.segment P1, at=$410\n nop\n.end\n.asset \"o\", o.S1",
+            (".overlay o\n.segment S1, at=$400\n nop\n.overlay p\n.segment P1, at=$410\n nop\n.end\n.end\n.asset \"o\", o.S1",
              "4:1: overlay 'o.p' is not in the ROM"),
             (".region w, at=$400, end=$410\n.segment S1, in=w\n .res 17", "1:25: region 'w' is too large by 1 byte: 17 bytes, limit 16"),
             (".region w, at=$400, end=$410, size=8\n.segment S1, in=w\n nop", "1:36: 'size=' not allowed with 'at=' and 'end='"),
             # catches: a byte that the overlay itself goes over, taken for one that tells whether it is there.
-            (".region w, at=$400\n.overlay o, in=w, holds=O1, loaded=flag\n.overlay p, in=w, holds=P1\n.segment O1\n nop\n.segment P1\n"
-             "flag: .byte 1\n.asset \"o\", o, p", "2:36: symbol 'flag' is inside overlay 'o'"),
+            (".region w, at=$400\n.overlay o, in=w, loaded=p.flag\n.segment O1\n nop\n.end\n.overlay p, in=w\n.segment P1\n"
+             "flag: .byte 1\n.end\n.asset \"o\", o, p", "2:26: symbol 'p.flag' is inside overlay 'o'"),
             # catches: a label of a block that its name and a dot never reach, because the overlay has that word.
             (".overlay o\n.segment S1, at=$400\nstart: nop\ndata = 7\n.namespace n\nend: nop\n.end\n.end\n.asset \"o\", o",
              "3:1: cannot use attribute 'start' of overlay 'o' as a symbol", "4:1: cannot use attribute 'data' of overlay 'o' as a symbol"),
-            # catches: a place of a block that the lines outside of it cannot name, or that they make.
-            (".overlay o\n.region w, at=$400\n.segment S1, at=$500\n nop\n.end\n.overlay p, in=o.w, holds=P1\n.segment P1\n nop\n"
-             ".segment S2, after=o.S1\n nop\n.in o.S1\n nop\n.end\n.asset \"o\", o, p\n.assert p.start == $400 and S2.start == $502",),
+            # catches: a place of a block that the lines outside of it cannot name, or that they make; a label
+            # of such lines that becomes a name of the block.
+            (".overlay o\n.region w, at=$400\n.segment S1, at=$500\n nop\n.end\n.overlay p, in=o.w\n.segment P1\n nop\n.end\n"
+             ".segment S2, after=o.S1\n nop\n.in o.S1\nmore: nop\n.end\n.asset \"o\", o, p\n.assert p.start == $400 and S2.start == $502 and more == $501",),
+            (".overlay o\n.segment S1, at=$400\n nop\n.end\n.in o.S1\nmore: nop\n.end\n.asset \"o\", o\n.assert o.more", "9:9: overlay 'o' has no attribute 'more'"),
             (".overlay o\n.segment S1, at=$400\n nop\n.end\n.in o.S2\n nop\n.end\n.asset \"o\", o", "5:5: segment 'o.S2' is not defined"),
         ):
             with self.subTest(text):
                 self.assertEqual(errors(text), [*wanted])
+        # catches: a constant of -D that a block sets too, of which the block's own wins without a word.
+        block = ".overlay o\n{}\n.segment S1, at=$400\n .byte V\n.end\n.asset \"o\", o"
+        with self.assertRaises(rp6asm.BuildError) as raised:
+            build(block.format("V = 5"), V=4)
+        self.assertEqual(str(raised.exception), "t.asm:2:1: error: symbol 'V' is already defined by -D")
+        self.assertEqual(build(block.format(""), V=4).assets(), {"o": b"\4"})
+        self.assertEqual(build(block.format("W = 5"), V=4).assets(), {"o": b"\4"})
+        # catches: a .weak constant of a block that hides the -D it gives way to.
+        self.assertEqual(build(block.format(".weak\nV = 5\n.end"), V=4).assets(), {"o": b"\4"})
+        self.assertEqual(build(block.format(".weak\nV = 5\n.end")).assets(), {"o": b"\5"})
 
     # catches: a file with .once that the program has already, left out of a block, whose segments
     # then stay empty; a block whose own line cannot name its label; the room of a label of XRAM in a
@@ -1718,15 +1858,15 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
     def test_a_block_has_its_own(self):
         with tempfile.TemporaryDirectory() as folder:
             with open(os.path.join(folder, "lib.asm"), "w") as f:
-                f.write(".once\n.segment S1\n .byte V\n")
+                f.write(".once\n.in LIB\n .byte V\n.end\n")
             program = rp6asm.Program(folder)
-            program.source("V = 1\n.segment S1, at=$300\n.include \"lib.asm\"\n.include \"lib.asm\"\n.for D in (5, 4)\n"
-                           ".overlay o{D}, loaded=(o{D}.flag, D)\nV = D\n.in S1\nflag: .byte 0\n.end\n.segment S1, at=$400\n"
-                           ".include \"lib.asm\"\n.include \"lib.asm\"\n.xram\nwords: .bss 1\n.end\n.overlay xo, in=words, holds=X1\n"
-                           ".segment X1\n .byte V\n.asset f\"o{D}\", o{D}, xo\n.end\n.end\n", "t.asm")
-            self.assertEqual((program.build().pieces, program.assets()), ([(0x300, b"\1\0\0")], {"o5": b"\5\5", "o4": b"\4\4"}))
+            program.source("V = 1\n.segment S1, at=$300\n.segment LIB, at=$380\n.include \"lib.asm\"\n.include \"lib.asm\"\n.for D in (5, 4)\n"
+                           ".overlay o{D}, loaded=(o{D}.flag, D)\nV = D\n.in S1\nflag: .byte 0\n.end\n.segment S2, at=$400\n .byte V\n"
+                           ".include \"lib.asm\"\n.include \"lib.asm\"\n.xram\nwords: .bss 1\n.end\n.overlay xo, in=words\n"
+                           ".segment X1\n .byte V\n.end\n.asset f\"o{D}\", o{D}, xo\n.end\n.end\n", "t.asm")
+            self.assertEqual((program.build().pieces, program.assets()), ([(0x300, b"\0\0"), (0x380, b"\1\5\4")], {"o5": b"\5\5", "o4": b"\4\4"}))
         found = {row["name"]: row for row in Elf(program.elf()).overlays()}
-        self.assertEqual([found[name]["loaded"] for name in ("o5", "o4")], [(0x301, 5), (0x302, 4)])
+        self.assertEqual([found[name]["loaded"] for name in ("o5", "o4")], [(0x300, 5), (0x301, 4)])
         index = [*found]
         self.assertEqual([(found[name]["overlay"], found[name]["holder"], found[name]["start"]) for name in ("o5.words", "o5.xo", "o4.xo")], [
             (index.index("o5"), None, 0), (index.index("o5"), index.index("o5.words"), 0), (index.index("o4"), index.index("o4.words"), 1)])
@@ -1737,7 +1877,7 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
     # block that the rest of the program sees.
     def test_a_block_in_a_region(self):
         program = build(".region w, at=$400\n.overlay o, in=w\nV = 3\n.segment S1\nl: .byte V\n.segment S2\n .byte 2\n.end\n"
-                        ".overlay p, in=w\n.end\n.segment P1, in=p\n .byte 9\n.asset \"o\", o, p\n * = $200\nstart: lda o.l\n .byte o.V, o.size")
+                        ".overlay p, in=w\n.segment P1\n .byte 9\n.end\n.asset \"o\", o, p\n * = $200\nreset: lda o.l\n .byte o.V, o.size")
         self.assertEqual((program.assets(), program.pieces), ({"o": b"\3\2\x09"}, [(0x200, b"\xAD\0\4\3\2")]))
         self.assertEqual(errors(".region w, at=$400\n.overlay o, in=w\n.segment S1, at=$500\n nop\n.end\n.asset \"o\", o"),
                          ["3:17: 'at=' not allowed for segment 'o.S1' in overlay 'o'"])
@@ -1746,59 +1886,54 @@ ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
     # an .asset has, loaded too; the bytes of a block without those of what came with its own.
     def test_what_comes_with_another(self):
         program = build(".segment MAIN, at=$300\n .byte 9\n.overlay outer, with=MAIN\n.segment M1, at=$400\nfirst: nop\n.overlay inner\n"
-                        ".segment N1, at=$410\n rts\n.end\n.end\n.asset \"i\", outer.inner\nstart = outer.first")
+                        ".segment N1, at=$410\n rts\n.end\n.end\n.asset \"i\", outer.inner\nreset = outer.first")
         self.assertEqual((program.pieces, program.assets()), ([(0x300, b"\x09"), (0x400, b"\xEA")], {"i": b"\x60"}))
         self.assertEqual(program.rom().data[0xFFFC], 0)
         found = {row["name"]: (row["at_start"], row.get("with")) for row in Elf(program.elf()).overlays()}
         self.assertEqual(found, {"outer": (True, ("MAIN", False)), "outer.inner": (False, None)})
         # What an .asset has as a whole, its parts wait in too, each after those below it.
-        text = ".overlay o\n.segment S1, at=$400\n .byte 1, 2\n.overlay p, holds=P1{}\n.segment P1, after=S1\n .byte 3\n.end\n.asset \"o\", 7, o{}"
+        text = ".overlay o\n.segment S1, at=$400\n .byte 1, 2\n.overlay p{}\n.segment P1, after=S1\n .byte 3\n.end\n.end\n.asset \"o\", 7, o{}"
         elf = Elf(build(text.format(", with=S1", "")).elf())
         self.assertEqual({row["name"]: row["waits"] for row in elf.overlays()}, {"o": ("o", None, 1, 3), "o.p": ("o", None, 3, 1)})
         self.assertEqual(build(text.format("", "\n.asset \"p\", o.p")).assets(), {"o": b"\7\1\2", "p": b"\3"})
         with self.assertRaisesRegex(rp6asm.BuildError, "3:1: error: program starts in overlay 'o', which is not loaded at the start"):
-            build(".overlay o, holds=O1\n.segment O1, at=$400\nstart: nop\n.asset \"o\", o").rom()
+            build(".overlay o\n.segment O1, at=$400\nreset: nop\n.end\n.asset \"o\", o").rom()
 
     def test_with_messages(self):
         region = ".region w, at=$400, size=16\n.segment M1, in=w\n .byte 1, 2\n"
         for text, *wanted in (
             # catches: an overlay that no .asset has, loaded with the program without a word.
-            (region + ".overlay o, in=w, end=w.end, holds=O1\n.segment O1\n nop", "4:1: overlay 'o' is not in the ROM"),
-            (".overlay o, holds=O1\n.segment O1, at=$400\nstart: nop", "1:1: overlay 'o' is not in the ROM"),
-            (region + ".overlay o, in=w, end=w.end, holds=O1, with=M1\n.segment O1\n nop",),
+            (region + ".overlay o, in=w, end=w.end\n.segment O1\n nop\n.end", "4:1: overlay 'o' is not in the ROM"),
+            (".overlay o\n.segment O1, at=$400\nreset: nop\n.end", "1:1: overlay 'o' is not in the ROM"),
+            (region + ".overlay o, in=w, end=w.end, with=M1\n.segment O1\n nop\n.end",),
             # catches: the bytes of a region with those of an overlay in it, which lie apart.
-            (region + ".overlay o, in=w, end=w.end, holds=O1\n.segment O1\n nop\n.asset \"w\", w\n.asset \"o\", o\n * = $200\n .byte w\n.assert * == $202",),
+            (region + ".overlay o, in=w, end=w.end\n.segment O1\n nop\n.end\n.asset \"w\", w\n.asset \"o\", o\n * = $200\n .byte w\n.assert * == $202",),
             # catches: an overlay whose bytes came with a block that the ROM does not have as a whole.
-            (".overlay o\n.segment S1, at=$400\n nop\n.overlay p, holds=P1, with=S1\n.segment P1, at=$410\n nop\n.end\n.asset \"o\", o.S1",
+            (".overlay o\n.segment S1, at=$400\n nop\n.overlay p, with=S1\n.segment P1, at=$410\n nop\n.end\n.end\n.asset \"o\", o.S1",
              "4:1: overlay 'o.p' is not in the ROM"),
-            (".overlay o\n.segment S1, at=$400\n nop\n.overlay p, holds=P1\n.segment P1, after=S1\n nop\n.end\n.asset \"o\", o",
+            (".overlay o\n.segment S1, at=$400\n nop\n.overlay p\n.segment P1, after=S1\n nop\n.end\n.end\n.asset \"o\", o",
              "4:1: overlay 'o.p' is not in the ROM"),
             # catches: bytes that the ROM has two times.
-            (region + ".overlay o, in=w, end=w.end, holds=O1, with=M1\n.segment O1\n nop\n.asset \"o\", 5, o",
-             "7:16: overlay 'o' is already stored with segment 'M1'"),
+            (region + ".overlay o, in=w, end=w.end, with=M1\n.segment O1\n nop\n.end\n.asset \"o\", 5, o",
+             "8:16: overlay 'o' is already stored with segment 'M1'"),
             # catches: an overlay that comes with what is not there when it can be.
-            (region + ".overlay o, in=w, end=w.end, holds=O1, with=p\n.overlay p, in=w, end=w.end, holds=P1\n.segment O1\n nop\n.segment P1\n"
-             " nop\n.asset \"p\", p", "4:45: overlay 'o' cannot come with overlay 'p'"),
-            (region + ".overlay o, in=w, end=w.end, holds=O1, with=P1\n.overlay p, in=w, end=w.end, holds=P1\n.segment O1\n nop\n.segment P1\n"
-             " nop\n.asset \"p\", p", "4:45: overlay 'o' cannot come with segment 'P1', which is in overlay 'p'"),
-            (".segment MAIN, at=$300\n nop\n.overlay o\n.segment S1, at=$400\n nop\n.overlay p, holds=P1, with=MAIN\n.segment P1, after=S1\n"
-             " nop\n.end\n.asset \"o\", o", "6:28: overlay 'o.p' cannot come with segment 'MAIN', which is not in overlay 'o'"),
-            (region + ".overlay o, in=w, end=w.end, holds=O1, with=V1\n.segment O1\n nop\n.segment V1, at=$500, bss\n .bss 1",
-             "4:45: overlay 'o' cannot come with segment 'V1', which is bss"),
-            (region + ".overlay o, in=w, end=w.end, holds=O1, with=M2\n.segment O1\n nop", "4:45: segment or region 'M2' is not defined"),
-            (".overlay o, holds=O1, with=5", "1:28: invalid syntax: '5'"),
+            (region + ".overlay o, in=w, end=w.end, with=p\n.segment O1\n nop\n.end\n.overlay p, in=w, end=w.end\n.segment P1\n"
+             " nop\n.end\n.asset \"p\", p", "4:35: overlay 'o' cannot come with overlay 'p'"),
+            (region + ".overlay o, in=w, end=w.end, with=p.P1\n.segment O1\n nop\n.end\n.overlay p, in=w, end=w.end\n.segment P1\n"
+             " nop\n.end\n.asset \"p\", p", "4:35: overlay 'o' cannot come with segment 'p.P1', which is in overlay 'p'"),
+            (".segment MAIN, at=$300\n nop\n.overlay o\n.segment S1, at=$400\n nop\n.overlay p, with=MAIN\n.segment P1, after=S1\n"
+             " nop\n.end\n.end\n.asset \"o\", o", "6:18: overlay 'o.p' cannot come with segment 'MAIN', which is not in overlay 'o'"),
+            (region + ".overlay o, in=w, end=w.end, with=V1\n.segment O1\n nop\n.end\n.segment V1, at=$500, bss\n .bss 1",
+             "4:35: overlay 'o' cannot come with segment 'V1', which is bss"),
+            (region + ".overlay o, in=w, end=w.end, with=M2\n.segment O1\n nop\n.end", "4:35: segment or region 'M2' is not defined"),
+            (".overlay o, with=5\n.end", "1:18: invalid syntax: '5'"),
             (".segment S1, with=M1", "1:14: .segment got an unexpected keyword argument 'with'"),
         ):
             with self.subTest(text):
                 self.assertEqual(errors(text), [*wanted])
         # catches: overlays with no bytes that take turns, taken for two that the ROM loads at one address.
-        program = build(region + ".overlay o, in=w, at=$408, holds=O1\n.overlay p, in=w, at=$408, holds=P1\n.segment O1, bss\n .bss 1\n.segment P1, bss\n .bss 2")
+        program = build(region + ".overlay o, in=w, at=$408\n.segment O1, bss\n .bss 1\n.end\n.overlay p, in=w, at=$408\n.segment P1, bss\n .bss 2\n.end")
         self.assertEqual((program.value("o.start"), program.value("p.start")), (0x408, 0x408))
-        # catches: a segment with bytes that overlays share, written to the ROM's memory once for each.
-        program = build(".region w, at=$600\n.overlay o, in=w, holds=(SH, O1)\n.overlay p, in=w, holds=(SH, P1)\n.segment O1\n .byte 3\n"
-                        ".segment P1\n .byte 5\n.segment SH\n .byte 1, 2\n.asset \"o\", o\n.asset \"p\", p")
-        self.assertEqual((program.assets(), program.rom().data.keys() & {0x600, 0x601}), ({"o": b"\1\2\3", "p": b"\1\2\5"}, set()))
-
 
 class Assets(unittest.TestCase):
     SEGMENT = "\n.segment r1, at=$3000\nin1: .byte 7, 8\n * = $200\n nop\n"
@@ -1806,25 +1941,26 @@ class Assets(unittest.TestCase):
     def test_parts(self):
         text = """
 .region w, end=$4000
-.overlay b1, in=w, holds=(B, V)
-.segment V, bss
- .bss 3
+.overlay b1, in=w
 .segment B
  .byte b1.size
-.overlay b2, in=w
+.segment V, bss
+ .bss 3
 .end
-.segment C, in=b2
+.overlay b2, in=w
+.segment C
  .byte b2.size
+.end
 .xram
  * = $20
  .byte b2
 .end
 .for n in range(2)
-.asset f"level{n}", n, word(later), [B, B]
+.asset f"level{n}", n, word(later), [b1.B, b1.B]
 .end
-.asset "whole", word(B.start, ), b1, b2, "text", b"\\xFF", <later
+.asset "whole", word(b1.B.start, ), b1, b2, "text", b"\\xFF", <later
 * = $0200
-start:
+reset:
 later: nop
 """
         p = build(text)
@@ -1836,7 +1972,7 @@ later: nop
         self.assertEqual(rom.data, {0x200: 0xEA, 0x10020: 1, 0xFFFC: 0, 0xFFFD: 2})
 
     def test_a_segment_in_an_asset_is_loaded_too(self):
-        p = build('start: nop\n.segment D, at=$300\n .byte 7\n.asset "d", D')
+        p = build('reset: nop\n.segment D, at=$300\n .byte 7\n.asset "d", D')
         self.assertEqual((p.assets(), p.rom().data[0x300]), ({"d": b"\7"}, 7))
 
     def test_a_loop_over_segments(self):
@@ -1853,7 +1989,7 @@ later: nop
             "1:1: segment, region or namespace is used before its definition"])
 
     def test_a_segment_in_a_text(self):
-        text = ('.macro m r\n .byte f"ROM:{r}"\n.end\n.for r in [b1]\n.asset f"{r}", r\n.end\nstart: m b1\n'
+        text = ('.macro m r\n .byte f"ROM:{r}"\n.end\n.for r in [b1]\n.asset f"{r}", r\n.end\nreset: m b1\n'
                 ".segment b1, at=$3000\n nop")
         p = build(text)
         self.assertEqual((p.assets(), dict(p.pieces)[0x200]), ({"b1": b"\xEA"}, b"ROM:b1"))
@@ -1866,13 +2002,14 @@ later: nop
         def vectors(text):
             rom = build(text).rom().data
             return bytes(rom.get(a, 0xEE) for a in range(0xFFFA, 0x10000)).hex()
-        text = "a1: nop\nstart: nop\nb1: nop\n"
+        text = "a1: nop\nreset: nop\nb1: nop\n"
+        mine = text.replace("reset", "main")  # for a program that writes the reset vector itself
         self.assertEqual(vectors(text), "eeee0102eeee")
-        self.assertEqual(vectors(text + " * = $FFFA\n .word b1, a1, b1"), "020200020202")
+        self.assertEqual(vectors(mine + " * = $FFFA\n .word b1, a1, b1"), "020200020202")
         with open(os.path.join(TOOLS, "rp6asm.inc")) as f:
-            text = f.read().replace(".once", "") + text
-        self.assertEqual(vectors(text + " * = IRQ_VECTOR\n .word b1"), "eeee01020202")
-        self.assertEqual(vectors(text + " * = NMI_VECTOR\n .word b1\n * = RESET_VECTOR\n .word a1"), "02020002eeee")
+            library = f.read().replace(".once", "")
+        self.assertEqual(vectors(library + text + " * = IRQ_VECTOR\n .word b1"), "eeee01020202")
+        self.assertEqual(vectors(library + mine + " * = NMI_VECTOR\n .word b1\n * = RESET_VECTOR\n .word a1"), "02020002eeee")
 
     def test_in_the_symbols(self):
         text = ".region w, at=$3000\n.segment v, in=w\n .res 5\n.struct P\nx: .res 2\ny: .res 1\n.end\n * = $200\np: .res P"
@@ -1891,14 +2028,16 @@ later: nop
 .segment zp, at=$10, max=$20
  .res 4
 .region w, end=$4000, min=$3000
-.overlay b1, in=w, holds=(B1, V1)
+.overlay b1, in=w
 .segment B1
  .res 5
 .segment V1, bss
  .bss 2
-.overlay b2, in=w, holds=B2
+.end
+.overlay b2, in=w
 .segment B2
  .res 9
+.end
 .xram
 keys: .bss 32
 one: .align 4
@@ -1957,21 +2096,21 @@ Assets        bytes
                   6          one
 """)
         # What is left of a region with size= is what each overlay can grow, and without a limit nothing says it.
-        text = (".region w, at=$4000{}\n.overlay b1, in=w, holds=B1\n.segment B1\n .res 32\n.overlay b2, in=w, holds=B2\n.segment B2\n .res 16\n"
+        text = (".region w, at=$4000{}\n.overlay b1, in=w\n.segment B1\n .res 32\n.end\n.overlay b2, in=w\n.segment B2\n .res 16\n.end\n"
                 ".asset \"a\", b1, b2")
         for limit, left in ((", size=$100", ["224", "224", "240"]), (", max=$4100", ["224", "224", "240"]), ("", ["", "", ""])):
             rows = [row for row in build(text.format(limit)).memory().splitlines() if ", a" in row]
             self.assertEqual([row[19:27].strip() for row in rows], left)
 
     def test_several_programs(self):
-        first = build(".asset \"help\", 1\nstart: nop")
-        second = build(" * = $5000\n rts\nstart: rts\n.asset \"b\", 2")
+        first = build(".asset \"help\", 1\nreset: nop")
+        second = build(" * = $5000\n rts\nreset: rts\n.asset \"b\", 2")
         rom = first.rom(second)
         self.assertEqual(rom.data, {0x200: 0xEA, 0x5000: 0x60, 0x5001: 0x60, 0xFFFC: 0, 0xFFFD: 2})
         self.assertEqual(rom.assets, [("help", b"\1"), ("b", b"\2")])
         for text, want in (
             (" nop", "t.asm:1:2: error: segment 'org_0200' overlaps another program in the ROM at $0200"),
-            (".segment b, at=$1FF\n nop\n rts\n * = $5002\nstart: nop",
+            (".segment b, at=$1FF\n nop\n rts\n * = $5002\nreset: nop",
              "t.asm:3:2: error: segment 'b' overlaps another program in the ROM at $0200"),
             ('.asset "HELP", 1', "t.asm:1:8: error: asset 'HELP' is already defined in another program in the ROM"),
             (" * = $FFFC\n .word 5", "t.asm:2:2: error: segment 'org_FFFC' overlaps another program in the ROM at $FFFC"),
@@ -2069,7 +2208,7 @@ b: .res 2
             (".struct P\nq: .res L\n.end\nL = l1\nl1:", "2:9: size of a field is used before its definition"),
             (".struct\n.end", "1:8: expected a struct after '.struct'"),
             (".struct P\nq: .res 1\n.end\nv: .res P\n lda v.w\n lda P\n lda P.w\nw: lda w.q",
-             "5:6: struct 'P' has no attribute 'w'", "6:6: expected an integer, not struct 'P'", "7:6: struct 'P' has no attribute 'w'", "8:8: 'int' object has no attribute 'q'"),
+             "5:6: struct 'P' has no attribute 'w'", "6:6: expected an integer, not struct 'P'", "7:6: struct 'P' has no attribute 'w'", "8:8: symbol 'w' has no attribute 'q'"),
             (" .res P\n.struct P\n.end", "1:7: struct 'P' is used before its definition"),
         ):
             with self.subTest(text):
@@ -2297,7 +2436,7 @@ class Arrays(unittest.TestCase):
         with open(os.path.join(HERE, "hello.asm"), "rb") as f:
             hello = f.read()
         for args in ('"AB", b"C\\0", k, 7', '["AB", (b"C\\0", k)], 7'):
-            self.assertEqual(code(f"start: .word {args}\n rts\nk:"), b"\x09\2\x0B\2\x09\2\7\0\x60" + b"ABC\0")
+            self.assertEqual(code(f"reset: .word {args}\n rts\nk:"), b"\x09\2\x0B\2\x09\2\7\0\x60" + b"ABC\0")
         self.assertEqual(code('t: .word [n + "\\0" for n in ["A", "B"]], [[1, 2], [3, 4]]'),
                          bytes.fromhex("0C02 0E02 0100 0200 0300 0400 4100 4200"))
         program = rp6asm.Program(HERE)
@@ -2370,10 +2509,10 @@ class Optional(unittest.TestCase):
 
     def test_only_what_is_used(self):
         library = "\n.optional\nshow: jsr put\n rts\n.end\n.optional\nput: sta $FFE1\n rts\n.end\n.optional\nclear: jmp clear\n.end"
-        self.assertEqual(code("start: jsr show" + library), bytes.fromhex("200302 200702 60 8DE1FF 60"))
-        self.assertEqual(code("start: jsr put" + library), bytes.fromhex("200302 8DE1FF 60"))
-        self.assertEqual(code("start: rts" + library), b"\x60")
-        self.assertEqual(code("start: rts\n.optional\np: jsr q\n.end\n.optional\nq: jsr p\n.end"), b"\x60")
+        self.assertEqual(code("reset: jsr show" + library), bytes.fromhex("200302 200702 60 8DE1FF 60"))
+        self.assertEqual(code("reset: jsr put" + library), bytes.fromhex("200302 8DE1FF 60"))
+        self.assertEqual(code("reset: rts" + library), b"\x60")
+        self.assertEqual(code("reset: rts\n.optional\np: jsr q\n.end\n.optional\nq: jsr p\n.end"), b"\x60")
 
     def test_what_is_a_use(self):
         for text, used in (
@@ -2385,7 +2524,7 @@ class Optional(unittest.TestCase):
             ("lda #cycles(f, f + 1).max", 1),
         ):
             with self.subTest(text):
-                program = build("start: nop\n" + text + self.F)
+                program = build("reset: nop\n" + text + self.F)
                 self.assertEqual("f" in names(program), used)
                 self.assertEqual(any(b"\xE8\x60" in data for _, data in program.pieces), used)
 
@@ -2393,24 +2532,24 @@ class Optional(unittest.TestCase):
         text = " .if e - s > 3\n jsr f\n .else\n jsr g\n .end\ns: .res {}\ne:" + self.F + "\n.optional\ng: iny\n rts\n.end"
         self.assertEqual(code(text.format(2)), bytes.fromhex("200502 0000 C860"))
         self.assertEqual(code(text.format(4)), bytes.fromhex("200702 00000000 E860"))
-        self.assertEqual(runs("start: jsr f" + self.F + "\n.optional\ng: jsr f\n.end")[0], 1)
+        self.assertEqual(runs("reset: jsr f" + self.F + "\n.optional\ng: jsr f\n.end")[0], 1)
 
     def test_a_condition_decides_what_it_defines(self):
         """The first guess leaves the name out, and then nothing uses the block."""
         for body, end, want in (
             (".if Q\nf: rts\n.end", "Q = 1", "200402 60 60"), ('.for i in range(Q)\n{"fg"[i]}: rts\n.end', "Q = 2", "200402 60 60 60"),
-            (".if e - start > 2\nf: rts\n.end", "e: nop", "200402 60 60 EA"), (".if Q\nf: rts\n.end", ".optional\nQ = 1\n.end", "200402 60 60"),
+            (".if e - reset > 2\nf: rts\n.end", "e: nop", "200402 60 60 EA"), (".if Q\nf: rts\n.end", ".optional\nQ = 1\n.end", "200402 60 60"),
             ("M = Q + 1\n.if M > 1\nf: rts\n.end", "Q = 1", "200402 60 60"),
             ("t: .res 3\nu: .byte 1\n.if u - t > 2\nf: rts\n.end", "", "200802 60 000000 01 60"),
         ):
             with self.subTest(body):
-                self.assertEqual(runs(f"start: jsr f\n rts\n.optional\n{body}\n.end\n{end}"), (2, bytes.fromhex(want)))
-        text = "f: iny\nstart: jsr n.g\n.namespace n\ng: jsr f\n.optional\n.if Q\nf: rts\n.end\n.end\n.end\nQ = 1"
+                self.assertEqual(runs(f"reset: jsr f\n rts\n.optional\n{body}\n.end\n{end}"), (2, bytes.fromhex(want)))
+        text = "f: iny\nreset: jsr n.g\n.namespace n\ng: jsr f\n.optional\n.if Q\nf: rts\n.end\n.end\n.end\nQ = 1"
         self.assertEqual(code(text), bytes.fromhex("C8 200402 200702 60"))
         # What makes no name, or no difference, is not worth a run, and its mistakes are nobody's.
-        self.assertEqual(runs("start: rts\n.optional\nf: rts\n.if Q\n nop\n.end\n.end\nQ = 1"), (1, b"\x60"))
-        self.assertEqual(runs("start: rts\n.optional\n.if nothing\nf: rts\n.end\n.end"), (1, b"\x60"))
-        self.assertEqual(errors("start: jsr no\n.optional\n.if Q\nf: jsr nothing\n .byte 999\n.end\n.end\nQ = 1"), ["1:12: symbol 'no' is not defined"])
+        self.assertEqual(runs("reset: rts\n.optional\nf: rts\n.if Q\n nop\n.end\n.end\nQ = 1"), (1, b"\x60"))
+        self.assertEqual(runs("reset: rts\n.optional\n.if nothing\nf: rts\n.end\n.end"), (1, b"\x60"))
+        self.assertEqual(errors("reset: jsr no\n.optional\n.if Q\nf: jsr nothing\n .byte 999\n.end\n.end\nQ = 1"), ["1:12: symbol 'no' is not defined"])
 
     def test_in_other_blocks(self):
         inner = ".optional\nf: jsr g\n.optional\ng: rts\n.end\n.end"
@@ -2443,8 +2582,8 @@ class Optional(unittest.TestCase):
         text = " nop\n.optional\n.segment V, at=$80\nv: .byte 1\n.end\n.optional\n.segment W, {}\nw: .byte 2\n.end\n.byte w - w"
         self.assertEqual(build(text.format("after=V")).pieces[-1][0], 0x81)
         self.assertEqual(len(build(text.format("after=V").replace("w - w", "0")).pieces), 1)
-        text = " jsr f1\n" + "".join(
-            f".optional\n.region r, at=$1000\n.overlay o{i}, in=r\n.end\n.segment S{i}, in=o{i}\nf{i}: rts\n.asset \"a{i}\", o{i}\n.end\n" for i in (1, 2))
+        text = " jsr o1.f1\n" + "".join(
+            f".optional\n.region r, at=$1000\n.overlay o{i}, in=r\n.segment S{i}\nf{i}: rts\n.end\n.asset \"a{i}\", o{i}\n.end\n" for i in (1, 2))
         program = build(text)
         self.assertEqual((program.pieces, program.assets()), ([(0x200, b"\x20\0\x10")], {"a1": b"\x60"}))
         # Only the lines that are in the program have to agree.
@@ -2488,13 +2627,13 @@ class Optional(unittest.TestCase):
 
 class Weak(unittest.TestCase):
     def test_labels(self):
-        text = "start: jsr put\n rts\n.weak\nput: sta $FFE1\n rts\n.end"
+        text = "reset: jsr put\n rts\n.weak\nput: sta $FFE1\n rts\n.end"
         self.assertEqual(code(text), bytes.fromhex("200402 60 8DE1FF 60"))
         self.assertEqual(code(text + "\nput = $F000"), bytes.fromhex("2000F0 60"))
         self.assertEqual(code("put = $F000\n" + text), bytes.fromhex("2000F0 60"))
         self.assertEqual(code(text, put=0xF000), bytes.fromhex("2000F0 60"))
         # It is in the program whether something uses it or not.
-        self.assertEqual(code("start: rts\n.weak\nf: inx\n rts\n.end"), bytes.fromhex("60 E8 60"))
+        self.assertEqual(code("reset: rts\n.weak\nf: inx\n rts\n.end"), bytes.fromhex("60 E8 60"))
         text = ".namespace s\np: jsr f\n.weak\nf: nop\n.end\n.end"
         self.assertEqual(code(text), bytes.fromhex("200302 EA"))
         self.assertEqual(code(text + "\n.namespace s\nf: rts\n.end"), bytes.fromhex("200302 60"))
@@ -2634,7 +2773,7 @@ class ScriptErrors(unittest.TestCase):
         self.assertRegex(error, r"^[12]:\d+: SyntaxError: ")
 
     def test_print_shows_in_the_last_run(self):
-        text = ("print('at', end1, f'{size(start, end1)}', sep='|')\nstart: nop\n.if end1 - start > 2\n nop\n.end\n nop\n nop\nend1:")
+        text = ("print('at', end1, f'{size(reset, end1)}', sep='|')\nreset: nop\n.if end1 - reset > 2\n nop\n.end\n nop\n nop\nend1:")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(runs(text)[0], 2)
             errors("print(zz, 5)")
@@ -2692,10 +2831,10 @@ class FromPython(unittest.TestCase):
     def test_names(self):
         p = rp6asm.Program()
         local = 5
-        p.asm("start: .byte local, TARGET, K", K=7)
+        p.asm("reset: .byte local, TARGET, K", K=7)
         draw(p, 1)
         draw(p, 2, 3)
-        p.asm(".if end - start > 3\n .byte 9\n.end\nend:")
+        p.asm(".if end - reset > 3\n .byte 9\n.end\nend:")
         self.assertEqual(p.build().pieces, [(0x200, bytes([5, 0x50, 7, 1, 0, 0x50, 2, 1, 0x50, 9]))])
 
     def test_a_function_of_the_script_is_a_macro(self):
@@ -2753,7 +2892,7 @@ class FromPython(unittest.TestCase):
 class Operations(unittest.TestCase):
     """The macros of rp6asm.inc for the operations of the RIA."""
 
-    HEAD = '.include "rp6asm.inc"\n.segment RP6ASM, at=$1000\nv = $20\n * = $0200\nstart: '
+    HEAD = '.include "rp6asm.inc"\n.segment RP6ASM, at=$1000\nv = $20\n * = $0200\nreset: '
 
     def test_numbers(self):
         """What goes on XSTACK and in the registers, with 0 for an stz."""
@@ -2805,13 +2944,13 @@ def mode():
         return f.mode
 import rp6502
  * = $0200
-start: time
+reset: time
  .byte time.op, mode()"""), bytes.fromhex("A93F 8DEFFF 20F1FF 3F") + b"r")
         for text in ("import time", "from os import remove"):
             self.assertRegex(errors('.include "rp6asm.inc"\n' + text)[0], r"^2:1: macro '(time|remove)' is already defined at ")
 
     def test_value(self):
-        program = build('.include "rp6asm.inc"\nstart: nop\ndef five(): return 5')
+        program = build('.include "rp6asm.inc"\nreset: nop\ndef five(): return 5')
         self.assertEqual(program.value("close_file").op, 0x15)
         self.assertEqual(program.value("five")(), 5)
 
@@ -2850,7 +2989,7 @@ start: time
         self.assertIn("too many bytes for XSTACK: limit 512", errors(self.HEAD + 'xstack_push "x" * 513')[0])
 
     def test_definitions(self):
-        program = build('.include "rp6asm.inc"\nstart: nop')
+        program = build('.include "rp6asm.inc"\nreset: nop')
         f_stat, mktime, uint8 = map(program.value, ("f_stat", "mktime", "uint8"))
         self.assertEqual((f_stat.params, f_stat.pop), ({"path": "string"}, program.value("f_stat_t")))
         self.assertEqual((mktime.params, mktime.pop), ({"tm": "push"}, program.value("int64")))
@@ -2871,7 +3010,7 @@ start: time
             line = 1 + f.read().split("\nclose_file ")[0].count("\n") + 1
         self.assertEqual(errors(self.HEAD + "nop\nclose_file: nop\n close_file #1"), [
             f"6:1: macro 'close_file' is already defined at {os.path.normpath(os.path.join(TOOLS, 'rp6asm.inc'))}:{line}"])
-        self.assertEqual(build('.include "rp6asm.inc"\nstart: close_file #1').memory().count("RP6ASM"), 0)
+        self.assertEqual(build('.include "rp6asm.inc"\nreset: close_file #1').memory().count("RP6ASM"), 0)
 
     def test_raw(self):
         """A function gets what it marks as raw as it was written."""
@@ -2880,7 +3019,7 @@ def show(one: raw, *rest: raw, last: raw = None):
     for r in (one, *rest, last):
         asm(".byte r.form, r.value")
 FIVE = 6
-start: show (FIVE), #FIVE+1, (1)+2, "a", last=#1
+reset: show (FIVE), #FIVE+1, (1)+2, "a", last=#1
 """)
         self.assertEqual(program.pieces[0][1], b"(\6#\7\3a#\1")
 
@@ -2950,8 +3089,6 @@ ball: .bss 2
 tiles: .bss 256
 .end
 .region level, at=$4000, max=$6000
-.overlay castle, in=level, holds=C1
-.overlay cave, in=level, holds=C2
 .segment CODE, at=$0200
 .struct Point
 x: .res 1
@@ -2961,25 +3098,33 @@ y: .res 2
         nop
         nop
 .end
-start:  jsr go
+reset:  jsr go
         twice
         .for i in range(60)
         lda words+i
         .end
-        jsr C1.start
+        jsr castle.C1.start
         rts
 go:     rts
 words:   .word 1, 2, 3
 points: .res Point * 2
 SPEED = -3
+.overlay castle, in=level
+.segment C1
+.end
+.overlay cave, in=level
+.segment C2
+.end
 .asset "castle", castle
 .asset "cave", cave
-.segment C1
+.in castle.C1
 door:   inc keys
         rts
 keys:   .byte 0
-.segment C2
+.end
+.in cave.C2
 bats:   rts
+.end
 """
 
     def setUp(self):
@@ -2991,17 +3136,17 @@ bats:   rts
         return self.elf.sections[self.symbols[name].section].name
 
     def test_sections_hold_the_bytes(self):
-        for name in "CODE", "C1", "C2":
+        for name in "CODE", "castle.C1", "cave.C2":
             self.assertEqual(self.elf.section(name).data, self.program.bytes(name))
 
     # catches: a label of one overlay, or of XRAM, taken for another at its address.
     def test_each_symbol_is_in_its_section(self):
-        self.assertEqual((self.home("door"), self.home("bats"), self.home("ball")), ("C1", "C2", "the .xram at $0000"))
+        self.assertEqual((self.home("door"), self.home("bats"), self.home("ball")), ("castle.C1", "cave.C2", "the .xram at $0000"))
         self.assertFalse(self.elf.section("the .xram at $0000").flags & Elf.ALLOC)
-        kinds = {n: self.symbols[n][1:4] for n in ("start", "go", "words", "points", "tiles", "keys")}
+        kinds = {n: self.symbols[n][1:4] for n in ("reset", "go", "words", "points", "tiles", "keys")}
         go = self.program.value("go")
         self.assertEqual(kinds, {
-            "start": (0x200, go - 0x200, "function"), "go": (go, self.program.value("words") - go + 12, "function"),
+            "reset": (0x200, go - 0x200, "function"), "go": (go, self.program.value("words") - go + 12, "function"),
             "words": (go + 1, 6, "object"), "points": (go + 7, 6, "object"), "tiles": (2, 256, "object"), "keys": (0x4004, 1, "object")})
 
     def test_the_memory_table(self):
@@ -3013,22 +3158,22 @@ bats:   rts
             rows[self.elf.sections[home].name] = (xram, *names, unit)
         self.assertEqual(rows["CODE"], (0, None, None, 0xFFFFFFFF))
         self.assertEqual(rows["the .xram at $0000"], (1, None, None, 0xFFFFFFFF))
-        self.assertEqual((rows["C1"][:3], rows["C2"][:3]), ((0, "castle", "level"), (0, "cave", "level")))
-        elf = Elf(build(".region main, at=$0200, holds=CODE\n.segment CODE\nstart: rts\n.segment T, at=$4000\n nop").elf())
+        self.assertEqual((rows["castle.C1"][:3], rows["cave.C2"][:3]), ((0, "castle", "level"), (0, "cave", "level")))
+        elf = Elf(build(".region main, at=$0200, holds=CODE\n.segment CODE\nreset: rts\n.segment T, at=$4000\n nop").elf())
         self.assertEqual({elf.sections[row[0]].name: row[2:4] for row in elf.memory()}, {"CODE": (None, "main"), "T": (None, None)})
         info = self.elf.section(".debug_info").data
-        for name, label in ("C1", b"door\0"), ("C2", b"bats\0"):
+        for name, label in ("castle.C1", b"door\0"), ("cave.C2", b"bats\0"):
             unit = rows[name][3]
             size = 4 + int.from_bytes(info[unit : unit + 4], "little")
             self.assertIn(label, info[unit : unit + size])
 
     # catches: a name that is lost, as no byte follows it in its segment.
     def test_a_label_in_an_empty_segment(self):
-        program = build("start: jsr heap\n rts\n.segment HEAP, at=$5000\nheap:")
+        program = build("reset: jsr heap\n rts\n.segment HEAP, at=$5000\nheap:")
         found = names(program)
         self.assertEqual((found.address("heap"), found.address("HEAP")), (0x5000, 0x5000))
         # A function without a size would have all the addresses after it.
-        self.assertEqual([s.name for s in Elf(program.elf()).symbols() if s.kind == "function"], ["start"])
+        self.assertEqual([s.name for s in Elf(program.elf()).symbols() if s.kind == "function"], ["reset"])
 
     # The oracle is the program itself. A line of a macro is the line that uses it.
     def test_every_instruction_has_its_line(self):
@@ -3075,7 +3220,7 @@ bats:   rts
                 if "decl_line" in die.attributes:
                     found[die.attributes["name"]] = files[die.attributes["decl_file"]], die.attributes["decl_line"]
         self.assertEqual(named, {"t.asm", "sub/a.asm", os.path.join(folder, "b.asm")})
-        for name in "start", "go", "words", "points", "SPEED", "ball", "tiles", "door", "keys", "bats", "more", "last", "ROOM", "spare":
+        for name in "reset", "go", "words", "points", "SPEED", "ball", "tiles", "door", "keys", "bats", "more", "last", "ROOM", "spare":
             file, line = found[name]
             self.assertRegex(texts[os.path.basename(file)].split("\n")[line - 1], rf"^{name}\s*[:=]")
 
@@ -3098,7 +3243,7 @@ class CallFrames(unittest.TestCase):
         self.assertEqual(found, expected)
 
     def test_pushes_and_branches(self):
-        self.check("""start: ldx #$FF
+        self.check("""reset: ldx #$FF
         txs             ; start
         jsr one         ; start
         rts
@@ -3119,7 +3264,7 @@ two:    php             ; call
 
     # catches: a stack that is made up where the program does not tell.
     def test_what_is_not_certain(self):
-        self.check("""start: jsr one
+        self.check("""reset: jsr one
         jsr two
         jsr three
         jsr four
@@ -3150,7 +3295,7 @@ four:   jsr two         ; call
 """)
 
     def test_an_interrupt_ends_in_rti(self):
-        self.check("""start: rts
+        self.check("""reset: rts
 irq:    pha             ; interrupt
         jsr ack         ; interrupt+1
         pla             ; interrupt+1
@@ -3160,7 +3305,7 @@ ack:    rts             ; call
 
     # catches: a routine taken for code that ria_exit goes on to.
     def test_nothing_follows_an_exit(self):
-        self.check("""start: jsr ack
+        self.check("""reset: jsr ack
         lda #$FF        ; start
         sta $FFEF       ; start
 irq:    pha             ; interrupt
@@ -3176,7 +3321,7 @@ two:    nop             ; unknown
 
     # catches: the store that all calls share taken for one that only exits.
     def test_a_store_that_exits_and_calls(self):
-        self.check("""start: lda #$14
+        self.check("""reset: lda #$14
         jsr call        ; start
         lda #-1         ; start
         sta $FFEF       ; start
@@ -3188,7 +3333,7 @@ call:   sta $FFEF       ; call
     # catches: a return by jmp (ret) taken for one that leaves S as it was,
     # or for one that moves it.
     def test_a_return_by_an_address_in_memory(self):
-        self.check("""start: jsr one
+        self.check("""reset: jsr one
         jsr two
         rts
 one:    jsr save        ; call
@@ -3223,26 +3368,50 @@ class Start(unittest.TestCase):
         return rom.data.get(0xFFFC, 0) | rom.data.get(0xFFFD, 0) << 8
 
     def test_reset_vector(self):
-        self.assertEqual(self.reset(" nop\nstart: nop"), 0x201)
+        self.assertEqual(self.reset(" nop\nreset: nop"), 0x201)
         self.assertEqual(self.reset(" nop\n * = $FFFC\n .word $1234"), 0x1234)
+        # catches: a label named start taken for where the program begins.
         self.assertEqual(self.reset("start: nop\nmain: nop\n * = $FFFC\n .word main"), 0x201)
+        self.assertFalse(build("start: nop").rom().has_reset_vector())
+        # It can be in a namespace or in an overlay that the ROM loads.
+        self.assertEqual(self.reset(" nop\n.namespace boot\nreset: nop\n.end"), 0x201)
+        self.assertEqual(self.reset(".segment L, at=$300\n nop\n.overlay o, with=L\n.segment B, at=$400\n nop\nreset: nop\n.end"), 0x401)
+
+    # catches: a second reset where its name does not clash, which leaves it to the order of the source
+    # where the program begins; a reset beside a vector that the source wrote, of which one is ignored.
+    def test_one_reset(self):
+        for text, want in (
+            ("reset: nop\n.namespace n\nreset: nop\n.end", "t.asm:3:1: error: symbol 'reset' is already defined on line 1"),
+            (".namespace n\nreset: nop\n.end\nreset = $300", "t.asm:4:1: error: symbol 'reset' is already defined on line 2"),
+            (".segment L, at=$300\nreset: nop\n.overlay o, with=L\n.segment B, at=$400\nreset: nop\n.end",
+             "t.asm:5:1: error: symbol 'reset' is already defined on line 2"),
+            (".macro m\nreset: nop\n.end\n m\n m", "t.asm:2:1: error: symbol 'reset' is already defined on line 2"),
+            ("reset: nop\nreset: nop", "t.asm:2:1: error: symbol 'reset' is already defined on line 1"),
+            ("reset: nop\n * = $FFFC\n .word reset", "t.asm:3:2: error: reset vector is already given by symbol 'reset' on line 1"),
+            ("reset: nop\n * = $FFFD\n .byte 2", "t.asm:3:2: error: reset vector is already given by symbol 'reset' on line 1"),
+            (" nop\n * = $FFFA\n .word 0, $200, 0", "t.asm:3:2: error: reset vector is already given by symbol 'reset' by -D"),
+        ):
+            with self.subTest(text), self.assertRaises(rp6asm.BuildError) as raised:
+                build(text, **({} if "reset" in text else {"reset": 0x200})).rom()
+            self.assertEqual(str(raised.exception).split("\n")[0], want)
+        self.assertEqual(self.reset(".weak\nreset: nop\n.end\n nop\nreset: nop"), 0x201)
 
     def test_nothing_to_start(self):
         for text, want in (
-            (" nop\nstart = 70000", "t.asm:2:9: error: invalid 'start': address must be in range(0, 65536), not 70000"),
-            (" nop\nstart = 'A' * 1.0", "t.asm:2:9: error: invalid 'start': expected an integer, not 'float'"),
+            (" nop\nreset = 70000", "t.asm:2:9: error: invalid 'reset': address must be in range(0, 65536), not 70000"),
+            (" nop\nreset = 'A' * 1.0", "t.asm:2:9: error: invalid 'reset': expected an integer, not 'float'"),
             (" nop\n * = $FFFD\n .byte 7", "t.asm:3:2: error: reset vector must be 2 bytes, not 1"),
         ):
             with self.subTest(text), self.assertRaises(rp6asm.BuildError) as raised:
                 build(text).rom()
             self.assertTrue(str(raised.exception).startswith(want), raised.exception)
         with self.assertRaises(rp6asm.BuildError):
-            build(" nop", start="x").rom()
+            build(" nop", reset="x").rom()
         self.assertFalse(build("main: nop").rom().has_reset_vector())
 
 
 class Command(unittest.TestCase):
-    START = "-D", "start=$0200"  # for a source where the label would be in the way
+    START = "-D", "reset=$0200"  # for a source where the label would be in the way
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -3263,11 +3432,11 @@ class Command(unittest.TestCase):
         return run.returncode, run.stdout, run.stderr
 
     def test_files(self):
-        status, out, err = self.run_command("\ufeffstart: lda #N\n", "-D", "N=$10", "-l", "-o", "q.rp6502")
+        status, out, err = self.run_command("\ufeffreset: lda #N\n", "-D", "N=$10", "-l", "-o", "q.rp6502")
         self.assertEqual((status, out, err), (0, "", ""))
         symbols = Symbols(os.path.join(self.dir.name, "q.elf"))
-        self.assertEqual((symbols.address("start"), symbols.define("N")), (0x200, 16))
-        self.assertEqual("".join(self.listing("q.lst")).split(), ["0200", "A9", "10", "2", "start:", "lda", "#N"])
+        self.assertEqual((symbols.address("reset"), symbols.define("N")), (0x200, 16))
+        self.assertEqual("".join(self.listing("q.lst")).split(), ["0200", "A9", "10", "2", "reset:", "lda", "#N"])
 
     def test_depfile(self):
         self.write("a #b.inc", " .byte file(\"d$.bin\")\n")
@@ -3292,6 +3461,21 @@ class Command(unittest.TestCase):
             0, "", "p.asm:1:6: warning: 'A' is the address $41, not a character\n"))
         self.assertTrue(os.path.exists(os.path.join(self.dir.name, "p.rp6502")))
 
+    # catches: a ROM that does nothing when it is loaded, with no word why; the same warning for a program
+    # that a test starts, or that Python assembles for another program to load.
+    def test_a_rom_with_no_reset(self):
+        status, out, err = self.run_command(" nop\n")
+        self.assertEqual((status, out, err), (0, "", "p.asm:1:1: warning: ROM cannot start: symbol 'reset' is not defined\n"))
+        self.assertTrue(os.path.isfile(os.path.join(self.dir.name, "p.rp6502")))
+        for source, args in ((" nop\n * = $FFFC\n .word $200\n", ()), ("reset: nop\n", ()), (" nop\n", self.START),
+                             (" nop\ndef test_it(rom): pass\n", ("--test",))):
+            with self.subTest(source):
+                self.assertEqual(self.run_command(source, *args), (0, "", ""))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            build(" nop").write(os.path.join(self.dir.name, "q.rp6502"))
+        self.assertEqual(err.getvalue(), "")
+
     def test_the_cycles_in_the_listing(self):
         self.run_command(".macro m\n lda $1201,x\n pha\n sta $20\n.end\nl: beq l\n m\n .byte 1, 2, 3, 4, 5", "-l", *self.START)
         self.assertEqual(self.listing()[5:], [
@@ -3309,7 +3493,7 @@ class Command(unittest.TestCase):
         self.write("inc/a.asm", '.include "b.asm"\n')
         self.write("inc/b.asm", " .byte k, double(k)\n")
         self.write("helper.py", "def double(n):\n    return n * 2\n")
-        source = 'from helper import double\nstart: nop\nk = 1\n.include "inc/a.asm"\nwarning("hm")\n'
+        source = 'from helper import double\nreset: nop\nk = 1\n.include "inc/a.asm"\nwarning("hm")\n'
         self.assertEqual(self.run_command(source, "-l"), (0, "", "p.asm:5:1: warning: hm\n"))
         self.assertEqual(self.listing()[3:], [
             ' ' * 30 + '.include "inc/a.asm"', ' ' * 30 + '.include "b.asm"',
@@ -3441,7 +3625,7 @@ def wave(a, b): return [b, a]
     @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")
     def test_the_include(self):
         """Our own file is found last, and xreg takes the shorter form."""
-        source = '.include "rp6asm.inc"\nstart: xreg {}\n * = $300\nl:\nk = $1000'
+        source = '.include "rp6asm.inc"\nreset: xreg {}\n * = $300\nl:\nk = $1000'
         call = "A901 8DEFFF 20F1FF"
 
         def one_by_one(pushed):
@@ -3472,7 +3656,7 @@ def wave(a, b): return [b, a]
                     self.assertEqual(len(found), 1, found)
                     self.assertTrue(found[0].startswith(f"2:{col}: {want}"), found)
         self.write("rp6asm.inc", "k = 5\n")
-        self.assertEqual(self.run_command('.include "rp6asm.inc"\nstart: lda #k'), (0, "", ""))
+        self.assertEqual(self.run_command('.include "rp6asm.inc"\nreset: lda #k'), (0, "", ""))
 
     def test_once(self):
         """A file with a .once goes in only where its names cannot be seen."""
@@ -3499,13 +3683,13 @@ def wave(a, b): return [b, a]
     def test_a_library(self):
         """Blocks in a file that is included, and what -D replaces."""
         self.write("lib.inc", ".once\n.weak\nRATE = 5\n.end\n.optional\nshow: lda #RATE\n rts\n.end\n.optional\ndec1: rts\n.end\n")
-        text = '.include "lib.inc"\n.include "lib.inc"\nstart: jsr show\n'
+        text = '.include "lib.inc"\n.include "lib.inc"\nreset: jsr show\n'
         for more, want in ("", "A905 60 200002"), ("RATE = 7", "A907 60 200002"):
             program = rp6asm.Program(self.dir.name)
             program.source(text + more, os.path.join(self.dir.name, "p.asm"))
             self.assertEqual(program.build().pieces[0][1], bytes.fromhex(want))
         for text, want in (
-            ('.segment CODE, at=$0200\nstart: jsr show\n.segment CAVE, at=$0300, public=()\n.include "lib.inc"\n',
+            ('.segment CODE, at=$0200\nreset: jsr show\n.segment CAVE, at=$0300, public=()\n.include "lib.inc"\n',
              "p.asm:2:12: error: symbol 'show' is private to 'CAVE': 'lib.inc' is included there\n"),
         ):
             self.assertEqual(self.run_command(text), (1, "", want))
@@ -3531,7 +3715,7 @@ def wave(a, b): return [b, a]
         self.assertEqual(self.listing(), [" " * 30 + '.include "a.inc"', "0200  EA           2           m"])
 
     def test_the_memory_option(self):
-        status, out, err = self.run_command("start: nop\n", "-m", "-l")
+        status, out, err = self.run_command("reset: nop\n", "-m", "-l")
         self.assertEqual((status, err, out.split()[:3]), (0, "", ["RAM", "bytes", "left"]))
         with open(os.path.join(self.dir.name, "p.lst")) as f:
             self.assertTrue(f.read().endswith("nop\n\n" + out))
@@ -3595,7 +3779,7 @@ def wave(a, b): return [b, a]
 
     def run_test(self, source, *args, emu=EMU):
         with unittest.mock.patch.dict(os.environ, {"RP6502_EMU": emu}):
-            return self.run_command("start: nop\nstop: bra stop\n" + source, "--test", *args)
+            return self.run_command("reset: nop\nstop: bra stop\n" + source, "--test", *args)
 
     def test_asserts(self):
         source = """
@@ -3609,7 +3793,7 @@ def checks():
         cases = (
             ("f(2) == 3", "2 == 3"), ("f(3) in [1, 2]", "3 in [1, 2]"), ("f('a') not in 'cat'", "'a' not in 'cat'"),
             ("f(0) is None", "0 is None"), ("f(3) < 3", "3 < 3"), ("1 < f(3) <= 2", "1 < 3 <= 2"),
-            ("1 < f(1) <= f(2)", "1 < 1"), ("f(0)", "0"), ("not f([5])", "not [5]"), ("start == 1", "512 == 1"),
+            ("1 < f(1) <= f(2)", "1 < 1"), ("f(0)", "0"), ("not f([5])", "not [5]"), ("reset == 1", "512 == 1"),
             ("{'{}': 1} == 1", "{'{}': 1} == 1"))
         for i, (check, _) in enumerate(cases):
             source += f"    def c{i}(): assert {check}\n    yield c{i}\n"
@@ -3698,7 +3882,7 @@ def test_a(emu):
     emu("uint8($400) = 2")
     one(emu("uint8($400)"))
 def test_b(rom):
-    with Emu(rom) as other: one(other("uint8(start)"))
+    with Emu(rom) as other: one(other("uint8(reset)"))
 def test_c(emu):
     emu("uint8(nope)")
 def test_d(emu):

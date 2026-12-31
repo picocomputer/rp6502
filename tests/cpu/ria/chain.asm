@@ -9,7 +9,7 @@ from rp6asm import Program
 CHILD = "child.rp6502"
 
         * = $0200
-start:  say     "launcher "
+reset:  say     "launcher "
         argv                    ; a table of four bytes and argv[0]
         ldx     #4
 table:  lda     RIA_XSTACK
@@ -52,7 +52,7 @@ def child(path):
     p.asm("""
         .include "test.inc"
 
-        start:  argv
+        reset:  argv
                 lda     RIA_XSTACK      ; where argv[0] is
                 lda     RIA_XSTACK
                 lda     RIA_XSTACK      ; where argv[1] is, 0 if there is none
@@ -79,7 +79,7 @@ def waiter(path):
     p.asm("""
         .include "test.inc"
 
-        start:  say     "waiting\\n"
+        reset:  say     "waiting\\n"
                 halt
         """)
     p.write(path)

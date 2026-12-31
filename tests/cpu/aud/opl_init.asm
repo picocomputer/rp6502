@@ -11,7 +11,7 @@ opl:    .bss    256
         * = $0300
 ; The page has 135 registers. The queue holds them and the eleven writes of
 ; the note.
-start:  xreg    0, 1, 1, opl
+reset:  xreg    0, 1, 1, opl
         store   RIA_ADDR0, <(opl+1)
         store   RIA_ADDR0+1, >opl
         lda     #0

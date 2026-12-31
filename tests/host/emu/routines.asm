@@ -4,8 +4,12 @@
 import json, rp6502, types
 
 .region level, at=$4000, max=$5000
-.overlay castle, in=level, holds=CASTLE
-.overlay cave, in=level, holds=CAVE
+.overlay castle, in=level
+.segment CASTLE
+.end
+.overlay cave, in=level
+.segment CAVE
+.end
 castle_copy: .byte castle
 cave_copy:   .byte cave
 
@@ -14,23 +18,25 @@ turns:  .bss 2
 deep:   .bss 1
 goes:   .bss 1
 
-.segment CASTLE
+.in castle.CASTLE
 draw:   ldx #100                ; 100 turns
 @more:  dex
         bne @more
         rts
         .byte "the walls of the castle are thick and cold"
+.end
 
-.segment CAVE
+.in cave.CAVE
 hum:    ldx #10
 @more:  nop
         dex
         bne @more
         rts
         .byte "the bats of the cave are asleep at this hour"
+.end
 
 .segment CODE, at=$0200
-start:  stz turns
+reset:  stz turns
         stz turns+1
         stz goes
         lda #$5A
@@ -136,8 +142,8 @@ def test_call_that_does_not_return(emu):
 def test_registers_of_the_6502(emu):
     emu("""
         run 1
-        status.pc = start
-        expect status.pc == start
+        status.pc = reset
+        expect status.pc == reset
         run to main
         status.a = 1
         status.x = 2
@@ -208,7 +214,7 @@ def test_profile_of_the_next_program(emu):
     """)
     rows = profile(emu)
     assert not [row for row in rows if row.function == "to_castle"], rows
-    assert [row.runs for row in rows if row.function == "start"][0] == 1, rows
+    assert [row.runs for row in rows if row.function == "reset"][0] == 1, rows
 
 ; catches: the cycles of one overlay counted for the other at its address.
 def test_profile(emu):
@@ -233,7 +239,7 @@ def test_profile(emu):
     assert cycles["cave", "hum"] == 2 + 10 * 7 - 1 + 6, cycles
     branch = [row for row in rows if row.overlay == "castle" and row.taken is not None]
     assert [(row.runs, row.taken) for row in branch] == [(300, 297)], branch
-    assert branch[0].line.endswith("routines.asm:20"), branch
+    assert branch[0].line.endswith("routines.asm:24"), branch
 
 ; catches: what an overlay runs before its first byte that is not in the other one,
 ; counted for the other one.

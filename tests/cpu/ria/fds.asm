@@ -18,7 +18,7 @@ from rp6asm import Program
 .end
 
         * = $0200
-start:  isatty  #1
+reset:  isatty  #1
         want    1
 
 ; An open file on SAVE: refuses an EXEC.
@@ -58,7 +58,7 @@ def fds_child(path):
         .include "test.inc"
 
         ; Exits with 0 when all six bytes were written.
-        start:  xstack_push "child\\n"
+        reset:  xstack_push "child\\n"
                 write_xstack #1
                 sec
                 sbc     #6

@@ -14,7 +14,7 @@ SET_TIME = 1735732800           ; 2025-01-01 12:00:00 UTC
 .end
 
         * = $0200
-start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         ria_attr_get #RIA_ATTR_CODE_PAGE
         keep    page
 

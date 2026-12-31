@@ -351,7 +351,7 @@ struct Client
         at("main:");
         configured();
         stop();
-        at("start:");
+        at("reset:");
         happened();
     }
 };
@@ -370,13 +370,13 @@ struct Client
 UTEST(dap, a_breakpoint_on_the_first_instruction_stops)
 {
     Client c;
-    ASSERT_TRUE(c.at("start:").verified);
+    ASSERT_TRUE(c.at("reset:").verified);
     c.configured();
     dap::StoppedEvent ev = c.stop();
     ASSERT_TEXT("breakpoint", ev.reason);
     dap::StackTraceRequest r;
     r.threadId = 1;
-    ASSERT_EQ(line_of("start:"), (int)c.send(r).stackFrames.at(0).line);
+    ASSERT_EQ(line_of("reset:"), (int)c.send(r).stackFrames.at(0).line);
     /* It goes on from there. */
     c.at("main:");
     ASSERT_TEXT("breakpoint", c.next().reason);
@@ -546,7 +546,7 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_window)
         ASSERT_TEXT("breakpoint of the emulator", ev.description.value(""));
         ASSERT_TEXT("", Client::ids(ev));
         ASSERT_TEXT("true", c.line("status.pc == second"));
-        c.at("start:"); /* the editor's is taken away */
+        c.at("reset:"); /* the editor's is taken away */
     }
     /* Switched off, it is still the one breakpoint there, and stops nothing. */
     c.window('o', second);
@@ -737,7 +737,7 @@ UTEST(console, breakpoints_of_the_user_stay)
     ASSERT_TEXT("breakpoint", c.stop().reason);
 
     /* The same where a line of a free program ends, which holds it once. */
-    c.at("start:");
+    c.at("reset:");
     c.go();
     c.happened();
     auto line = c.type("run to both within 100000");
@@ -752,7 +752,7 @@ UTEST(console, breakpoints_of_the_user_stay)
     ASSERT_TEXT("pause ", c.happened("pause "));
 
     /* The step over a routine goes on after a line. */
-    c.at("start:");
+    c.at("reset:");
     ASSERT_TEXT("ok", c.line("status.pc = to_castle"));
     c.happened();
     c.send(dap::StepOutRequest());
@@ -780,7 +780,7 @@ UTEST(console, a_program_that_exited)
     ASSERT_TEXT("exited", c.stop().reason);
     c.happened();
     /* It begins where start: was. */
-    const std::string start = std::to_string(c.at("start:").id.value(0));
+    const std::string start = std::to_string(c.at("reset:").id.value(0));
     ASSERT_TEXT("ok\nok\nok", c.line("load \"" TEST_STDIO "\"\ninput \"a\\n\"\nwait \"a\""));
     ASSERT_TEXT("> pause ", c.happened("> pause "));
     ASSERT_TEXT("ok", c.line("stop"));
@@ -791,11 +791,11 @@ UTEST(console, a_program_that_exited)
     ASSERT_TEXT("> exited > breakpoint ", c.happened("> exited > breakpoint "));
     {
         std::lock_guard<std::mutex> lk(c.mutex);
-        ASSERT_TEXT("changed " + start + " unverified: line " + std::to_string(line_of("start:")) + " has no code|changed " +
+        ASSERT_TEXT("changed " + start + " unverified: line " + std::to_string(line_of("reset:")) + " has no code|changed " +
                         start + "|",
                     c.changes);
     }
-    ASSERT_TEXT("true", c.line("status.pc == start"));
+    ASSERT_TEXT("true", c.line("status.pc == reset"));
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
     c.at("main:");

@@ -25,7 +25,7 @@ psg:    .bss    64
 .end
 
         * = $0300
-start:  tone
+reset:  tone
         poke    psg+3, $00
         poke    psg+4, $00
         poke    psg+5, $00

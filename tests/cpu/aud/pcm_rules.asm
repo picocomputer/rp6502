@@ -48,7 +48,7 @@ done:           .res 1
 .end
 
         * = $0300
-start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         open_file "PCM:48001,16,2", #O_WRONLY
         keep    open_48001
         keep_errno errno_48001

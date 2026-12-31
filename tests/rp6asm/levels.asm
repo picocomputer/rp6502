@@ -13,8 +13,6 @@ target: .bss 2
 fd:     .bss 1
 
 .region level, at=$4000, max=$6000      ; the levels take turns here
-.overlay castle, in=level, holds=CASTLE
-.overlay cave, in=level, holds=CAVE
 
         * = IRQ_VECTOR
         .word ignore
@@ -34,7 +32,7 @@ text_end:
 done:
 .end
 
-start:  enter "castle"
+reset:  enter "castle"
         enter "cave"
         stz RIA_A
         stz RIA_X
@@ -99,13 +97,17 @@ show:   ldy #0                  ; prints the text at target
 string: .byte text, 0
 .end
 
+.overlay castle, in=level
 .segment CASTLE
         say "A castle.\n"
         .res 300                ; more than one read
+.end
 
+.overlay cave, in=level
 .segment CAVE
         nop
         say "A cave.\n"
+.end
 
 .asset "castle", castle
 .asset "cave", cave

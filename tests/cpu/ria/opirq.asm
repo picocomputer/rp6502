@@ -86,7 +86,7 @@ vsync:  bit     flags
 done:   pla
         rti
 
-start:  lda     RIA_VSYNC
+reset:  lda     RIA_VSYNC
         sta     last
         ; The write clears what is pending, so the calls start after it.
         store   RIA_IRQ, SOURCES

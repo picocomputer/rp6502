@@ -108,7 +108,7 @@ right:
 .end
 
 .segment CODE
-start:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
+reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 .if AUDIO
         jsr     clear_silence
         jsr     sounds_start

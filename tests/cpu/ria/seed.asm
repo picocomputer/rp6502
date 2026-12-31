@@ -9,7 +9,7 @@ from pathlib import Path
 
 EXIT_CODE = 3
 
-start:  ria_attr_get #RIA_ATTR_LRAND
+reset:  ria_attr_get #RIA_ATTR_LRAND
         sta     got
         stx     got+1
         lda     RIA_SREG

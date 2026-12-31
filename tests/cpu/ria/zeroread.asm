@@ -8,7 +8,7 @@ done:   .res 1
 ret:    .res 2
 
         * = $0300
-start:  read_xstack #0, #0
+reset:  read_xstack #0, #0
         sta     ret
         stx     ret+1
         store   done, 1

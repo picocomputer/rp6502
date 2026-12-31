@@ -6,7 +6,7 @@
 import os, shutil
 
         * = $0200
-start:  say     "argv["
+reset:  say     "argv["
         argv
         tax                     ; how many bytes there are
         beq     done

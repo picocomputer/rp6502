@@ -24,7 +24,7 @@ number: .bss    1               ; of the op
 loops:  .bss    1               ; left to do
 
 .segment CODE
-start:
+reset:
 .if LOAD
         jsr     load
 .end
