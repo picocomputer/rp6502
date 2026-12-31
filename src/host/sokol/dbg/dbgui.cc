@@ -95,6 +95,8 @@ static ui_audio_t g_audio;
 static float g_audio_samples[AUD_VIZ_SAMPLES];
 static bool g_inited;
 static bool g_source_open = false;   /* our "Source" (code.cc) */
+static bool g_stack_open = false;    /* our "Call Stack" (vars.cc) */
+static bool g_vars_open = false;     /* our "Variables" (vars.cc) */
 static bool g_history_open = false;  /* our "Execution History" (code.cc) */
 static bool g_breaks_open = false;   /* our "Breakpoints" (code.cc) */
 static bool g_code_open = false;     /* our "Disassembler" (code.cc) */
@@ -469,6 +471,8 @@ static void dbgui_collect_settings(void)
     ui_dasm_save_settings(&g_dasm, &g_settings);
     ui_audio_save_settings(&g_audio, &g_settings);
     ui_settings_add(&g_settings, "Source", g_source_open);
+    ui_settings_add(&g_settings, "Call Stack", g_stack_open);
+    ui_settings_add(&g_settings, "Variables", g_vars_open);
     ui_settings_add(&g_settings, "Execution History", g_history_open);
     ui_settings_add(&g_settings, "Breakpoints", g_breaks_open);
     ui_settings_add(&g_settings, "Disassembler", g_code_open);
@@ -514,6 +518,8 @@ static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
     ui_dasm_load_settings(&g_dasm, &g_settings);
     ui_audio_load_settings(&g_audio, &g_settings);
     g_source_open = ui_settings_isopen(&g_settings, "Source");
+    g_stack_open = ui_settings_isopen(&g_settings, "Call Stack");
+    g_vars_open = ui_settings_isopen(&g_settings, "Variables");
     g_history_open = ui_settings_isopen(&g_settings, "Execution History");
     g_breaks_open = ui_settings_isopen(&g_settings, "Breakpoints");
     g_code_open = ui_settings_isopen(&g_settings, "Disassembler");
@@ -671,6 +677,8 @@ static void dbgui_draw_menu(void)
             ImGui::MenuItem("Source", nullptr, &g_source_open);
             ImGui::MenuItem("Disassembler", nullptr, &g_code_open);
             ImGui::MenuItem("Disassembly Browser", nullptr, &g_dasm.open);
+            ImGui::MenuItem("Call Stack", nullptr, &g_stack_open);
+            ImGui::MenuItem("Variables", nullptr, &g_vars_open);
             ImGui::MenuItem("Execution History", nullptr, &g_history_open);
             ImGui::Separator();
             ImGui::MenuItem("Breakpoints", nullptr, &g_breaks_open);
@@ -1193,6 +1201,8 @@ void dbgui_draw(void)
     g_step_keys = code_focused();
     sappimgui_draw();
     code_source_draw("Source", &g_source_open);
+    vars_stack_draw("Call Stack", &g_stack_open);
+    vars_draw("Variables", &g_vars_open);
     code_history_draw("Execution History", &g_history_open);
     code_breakpoints_draw("Breakpoints", &g_breaks_open);
     draw_credits();

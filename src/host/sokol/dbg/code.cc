@@ -13,6 +13,7 @@
 
 #include "imgui.h"
 
+#include "core/dap/dap_view.h"
 #include "host/sokol/dbg/code.h"
 #include "host/sokol/dbg/ops.h"
 
@@ -144,6 +145,15 @@ bool code_focused(void) { return g_focused; }
 void code_show(uint16_t addr) { g_show = addr; }
 
 /* ---- the source ---- */
+
+const char *code_base_name(const char *path)
+{
+    const char *slash = std::strrchr(path, '/');
+    const char *back = std::strrchr(path, '\\');
+    if (back > slash)
+        slash = back;
+    return slash ? slash + 1 : path;
+}
 
 static std::map<std::string, std::vector<std::string>> g_sources;
 /* By source file and line, where the line's code begins, among what is loaded. */
@@ -442,7 +452,7 @@ void code_where(uint16_t addr, char *out, size_t size)
         n += w.offset ? std::snprintf(out + n, size - (size_t)n, " %s+%u", w.base, (unsigned)w.offset)
                       : std::snprintf(out + n, size - (size_t)n, " %s", w.base);
     if (w.file && n < (int)size)
-        std::snprintf(out + n, size - (size_t)n, "  %s:%d", w.file, w.line);
+        std::snprintf(out + n, size - (size_t)n, "  %s:%d", code_base_name(w.file), w.line);
 }
 
 /* The rows follow the program: another one, another overlay, or an
@@ -517,7 +527,7 @@ void code_draw(const char *title, bool *open)
         dbg_step(DBG_STEP_LINE_OVER);
     ImGui::SameLine();
     if (button("Step Out", ImGuiKey_None, nullptr, stopped))
-        dbg_step_out(w65c02_s((w65c02_t *)cpu_chip()));
+        dap_view_step_out();
     ImGui::SameLine();
     ImGui::Checkbox("Follow", &g_follow);
     ImGui::SetItemTooltip("Keep the instruction that runs in view");
@@ -874,15 +884,6 @@ void code_breakpoints_draw(const char *title, bool *open)
 
 /* ---- Source ---- */
 
-static const char *base_name(const char *path)
-{
-    const char *slash = std::strrchr(path, '/');
-    const char *back = std::strrchr(path, '\\');
-    if (back > slash)
-        slash = back;
-    return slash ? slash + 1 : path;
-}
-
 void code_source_draw(const char *title, bool *open)
 {
     if (!*open)
@@ -920,11 +921,11 @@ void code_source_draw(const char *title, bool *open)
         shown = g_line_addr.empty() ? "" : g_line_addr.begin()->first;
 
     ImGui::SetNextItemWidth(em * 20);
-    if (ImGui::BeginCombo("##file", shown.empty() ? "" : base_name(shown.c_str())))
+    if (ImGui::BeginCombo("##file", shown.empty() ? "" : code_base_name(shown.c_str())))
     {
         for (const auto &file : g_line_addr)
         {
-            if (ImGui::Selectable(base_name(file.first.c_str()), file.first == shown))
+            if (ImGui::Selectable(code_base_name(file.first.c_str()), file.first == shown))
             {
                 shown = file.first;
                 follow = false;

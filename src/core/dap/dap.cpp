@@ -21,6 +21,8 @@
 #include "dap/protocol.h"
 #include "dap/session.h"
 
+#include "core/dap/dap_view.h"
+
 extern "C"
 {
 #include "core/str/oem.h"
@@ -638,11 +640,16 @@ struct VarNode
     const dtype_t *type;
 };
 std::vector<VarNode> g_varnodes; /* index i -> variablesReference 1000+i */
+/* The same for the debug overlay's windows (dap_view.h), apart from the
+ * editor's, and where var_ref puts a node: the editor's but while the overlay
+ * asks. */
+std::vector<VarNode> g_viewnodes;
+std::vector<VarNode> *g_nodes = &g_varnodes;
 
 int var_ref(const Where &w, const dtype_t *t)
 {
-    g_varnodes.push_back({w, t});
-    return 1000 + (int)g_varnodes.size() - 1;
+    g_nodes->push_back({w, t});
+    return 1000 + (int)g_nodes->size() - 1;
 }
 
 /* A call-stack frame, rebuilt each StackTrace: src_pc is the address whose source
@@ -733,10 +740,17 @@ bool scan_for_caller(dwarf_regs_t *regs)
     return false;
 }
 
+void unwind_into(std::vector<Frame> &g_frames);
+
 /* Fills g_frames, outward from the stopped instruction. A frame that llvm-mos or
  * rp6asm.py described is left exactly; only code without call frame information,
  * which is all of cc65's, is scanned. Caller holds the machine lock. */
 void unwind_stack()
+{
+    unwind_into(g_frames);
+}
+
+void unwind_into(std::vector<Frame> &g_frames)
 {
     dwarf_regs_t regs = {};
     regs.pc = regs.at = dbg_stop_pc();
@@ -1999,7 +2013,95 @@ private:
     std::atomic<bool> closed{false};
 };
 
+/* ---- the debug overlay's view (dap_view.h) ---- */
+
+std::vector<Frame> g_viewframes;
+
+std::vector<dap_view_var> view_vars(const std::vector<dap::Variable> &vars)
+{
+    std::vector<dap_view_var> out;
+    for (const dap::Variable &v : vars)
+    {
+        dap_view_var o;
+        o.name = v.name;
+        o.value = v.value;
+        o.type = v.type.value("");
+        o.parts = v.variablesReference >= 1000 ? (int)(v.variablesReference - 1000) : -1;
+        const std::string mem = v.memoryReference.value("");
+        o.has_addr = !mem.empty();
+        o.addr = o.has_addr ? (uint16_t)parse_addr(mem) : 0;
+        out.push_back(o);
+    }
+    return out;
+}
+
+/* While it lives, var_ref hands out the overlay's nodes. */
+struct view_nodes
+{
+    view_nodes() { g_nodes = &g_viewnodes; }
+    ~view_nodes() { g_nodes = &g_varnodes; }
+};
+
 } // namespace
+
+void dap_view_begin(void) { g_viewnodes.clear(); }
+
+std::vector<dap_view_frame> dap_view_frames(void)
+{
+    std::vector<dap_view_frame> out;
+    if (!dbg_is_stopped())
+    {
+        g_viewframes.clear();
+        return out;
+    }
+    unwind_into(g_viewframes);
+    for (const Frame &f : g_viewframes)
+        out.push_back({f.src_pc});
+    return out;
+}
+
+std::vector<dap_view_var> dap_view_locals(size_t frame)
+{
+    view_nodes nodes;
+    std::vector<dap::Variable> vars;
+    if (frame < g_viewframes.size())
+        for (const dwarf_var_t &v : locals_at(g_viewframes[frame].src_pc, g_viewframes[frame].base, g_viewframes[frame].base_ok))
+            vars.push_back(make_var(v.name, where_is(v), v.type));
+    return view_vars(vars);
+}
+
+std::vector<dap_view_var> dap_view_globals(void)
+{
+    view_nodes nodes;
+    std::vector<dap::Variable> vars;
+    int n;
+    const dwarf_var_t *globals = dwarf_info_globals(program_info(), &n);
+    for (int i = 0; i < n; i++)
+        if (visible(globals[i]))
+            vars.push_back(make_var(globals[i].name, where_is(globals[i]), globals[i].type));
+    return view_vars(vars);
+}
+
+std::vector<dap_view_var> dap_view_parts(int parts)
+{
+    view_nodes nodes;
+    if (parts < 0 || (size_t)parts >= g_viewnodes.size())
+        return {};
+    return view_vars(expand_node(g_viewnodes[(size_t)parts]));
+}
+
+void dap_view_step_out(void)
+{
+    dwarf_regs_t regs = {};
+    regs.at = dbg_stop_pc();
+    regs.s = (uint16_t)(0x100 | w65c02_s(cpu()));
+    /* As the editor's Step Out: what the function saved on the stack comes off
+     * it before it returns, so the depth alone does not tell when it did. */
+    if (dbg_is_stopped() && dwarf_frame_step(program_frames(), &regs, dap_readmem))
+        dbg_step_out((uint8_t)regs.s);
+    else
+        dbg_step(DBG_STEP_LINE_OUT);
+}
 
 extern "C" void dap_set_default_args(int argc, char **argv)
 {

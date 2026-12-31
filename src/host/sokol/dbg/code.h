@@ -28,6 +28,10 @@ void code_draw(const char *title, bool *open);
 void code_history_draw(const char *title, bool *open);
 void code_breakpoints_draw(const char *title, bool *open);
 
+/* The Call Stack and Variables windows (vars.cc). */
+void vars_stack_draw(const char *title, bool *open);
+void vars_draw(const char *title, bool *open);
+
 /* The Source window: a file of the program with the line that runs. */
 void code_source_draw(const char *title, bool *open);
 
@@ -37,6 +41,9 @@ bool code_focused(void);
 
 /* Brings an address into view. */
 void code_show(uint16_t addr);
+
+/* The file name of a path. */
+const char *code_base_name(const char *path);
 
 /* Where an address is in the program, in words: "$0205 main  src/main.c:12". */
 void code_where(uint16_t addr, char *out, size_t size);
