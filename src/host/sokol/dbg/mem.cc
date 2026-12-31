@@ -283,11 +283,13 @@ void mem_draw(const char *title, bool *open)
                     const ImVec2 lo(x - cw * 0.25f, p.y), hi(x + cw * 2.25f, p.y + ImGui::GetTextLineHeight());
                     /* The segment's color behind the byte, and a frame around the
                      * one that is chosen. */
-                    /* What is chosen in place of the segment's color, so it shows in any. */
-                    if (g_mem != MEM_XSTACK && select_has(g_mem == MEM_XRAM, a, 1))
+                    /* A segment's color is dim, and bright where it is chosen. What
+                     * is chosen in no segment has the color of a chosen row. */
+                    const bool chosen = g_mem != MEM_XSTACK && select_has(g_mem == MEM_XRAM, a, 1);
+                    if (w.section)
+                        dl->AddRectFilled(lo, hi, segment_color(w.section, chosen ? 0.65f : 0.11f));
+                    else if (chosen)
                         dl->AddRectFilled(lo, hi, ImGui::GetColorU32(ImGuiCol_HeaderActive));
-                    else if (w.section)
-                        dl->AddRectFilled(lo, hi, segment_color(w.section, 0.11f));
                     if ((int)a == g_at)
                         dl->AddRect(lo, hi, col_text);
                     char hex[4];
@@ -395,10 +397,12 @@ void mem_segments_draw(const char *title, bool *open)
             const float x0 = p.x + bar_w * (float)s.addr / 65536.0f;
             const float x1 = std::max(x0 + 2.0f, p.x + bar_w * (float)(s.addr + s.size) / 65536.0f);
             const ImVec2 lo(x0, p.y + (loaded ? 0 : 2)), hi(x1, p.y + bar_h - (loaded ? 0 : 2));
+            /* Dim, and bright when what is chosen is in it. */
+            const float strength = loaded && select_has(false, s.addr, s.size) ? 1.0f : 0.4f;
             if (loaded)
-                dl->AddRectFilled(lo, hi, segment_color(s.name, 0.9f));
+                dl->AddRectFilled(lo, hi, segment_color(s.name, strength));
             else
-                dl->AddRect(lo, hi, segment_color(s.name, 0.9f));
+                dl->AddRect(lo, hi, segment_color(s.name, strength));
             if (ImGui::IsMouseHoveringRect(lo, hi) && ImGui::IsWindowHovered())
                 ImGui::SetTooltip("%s  $%04X-$%04X  %u bytes%s", s.name, s.addr, (unsigned)(s.addr + s.size - 1), (unsigned)s.size,
                                   loaded ? "" : "  (not loaded)");
@@ -427,7 +431,7 @@ void mem_segments_draw(const char *title, bool *open)
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const float h = ImGui::GetTextLineHeight();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x, p.y + h * 0.15f), ImVec2(p.x + h * 0.7f, p.y + h * 0.85f),
-                                                      segment_color(s.name, loaded ? 0.9f : 0.3f));
+                                                      segment_color(s.name, loaded && s.size && select_has(false, s.addr, s.size) ? 1.0f : 0.4f));
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + h);
             char name[160];
             std::snprintf(name, sizeof name, "%s##%zu", s.name, i);
