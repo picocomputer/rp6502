@@ -15,6 +15,7 @@
 #include "core/dap/dwarf_info.h"
 #include "core/dap/dwarf_cursor.h"
 #include "core/dap/dwarf_elf.h"
+#include "core/dap/dwarf_line.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,6 +61,8 @@ enum
     DW_AT_upper_bound = 0x2f,
     DW_AT_count = 0x37,
     DW_AT_data_member_location = 0x38,
+    DW_AT_decl_file = 0x3a,
+    DW_AT_decl_line = 0x3b,
     DW_AT_declaration = 0x3c,
     DW_AT_encoding = 0x3e,
     DW_AT_frame_base = 0x40,
@@ -406,6 +409,8 @@ typedef struct
     bool has_const_value;
     bool xram;
     bool declaration;
+    uint32_t decl_file; /* a number of the file table of the unit's line program */
+    uint32_t decl_line; /* 0 for none */
     int unit;
     char *folder, *producer; /* of a compile unit */
     int piece, npieces;      /* where it is, from di->pieces[piece] */
@@ -1004,6 +1009,12 @@ static void parse_cu(cu_ctx *cu, const uint8_t *info, const uint8_t *cu_data,
             case DW_AT_declaration:
                 d.declaration = true;
                 break;
+            case DW_AT_decl_file:
+                d.decl_file = (v.kind == FV_I) ? (uint32_t)v.s : (uint32_t)v.u;
+                break;
+            case DW_AT_decl_line:
+                d.decl_line = (v.kind == FV_I) ? (uint32_t)v.s : (uint32_t)v.u;
+                break;
             case DW_AT_name:
                 if (v.kind == FV_STR) d.name = intern(di, v.str);
                 break;
@@ -1158,11 +1169,20 @@ static dwarf_place_t place_of(const dwarf_info_t *di, const die_t *d)
     return (dwarf_place_t){.pieces = di->pieces + d->piece, .count = d->npieces};
 }
 
+static const char *keep_path(void *user, const char *path)
+{
+    return intern(user, path);
+}
+
 /* The names of the units: their constants, variables, functions, labels and
  * structs. */
-static void collect_names(cu_ctx *cu)
+static void collect_names(cu_ctx *cu, const elf_image *im)
 {
     dwarf_info_t *di = cu->di;
+    /* The file table of the line program of one unit, read when the first name
+     * of the unit says where it is defined. */
+    const char *files[256];
+    int nfiles = 0, files_of = -1;
     const char *root = "";
     for (int i = 0; i < cu->ndies; i++)
         if (cu->dies[i].producer && !strcmp(cu->dies[i].producer, "rp6502.py") && cu->dies[i].folder)
@@ -1193,6 +1213,20 @@ static void collect_names(cu_ctx *cu)
         n->value = d->tag == DW_TAG_constant ? d->const_value : d->low_pc;
         n->has_value = !d->gone;
         n->function = d->tag == DW_TAG_subprogram;
+        if (d->decl_line && di->units[d->unit].has_lines)
+        {
+            if (files_of != d->unit)
+            {
+                nfiles = dwarf_line_files(im, di->units[d->unit].lines, files, 256, keep_path, di);
+                files_of = d->unit;
+            }
+            /* Version 5 numbers the files from 0, which is the unit's own. */
+            if (d->decl_file < (uint32_t)nfiles && files[d->decl_file])
+            {
+                n->file = files[d->decl_file];
+                n->line = (int)d->decl_line;
+            }
+        }
         if (d->tag == DW_TAG_variable)
             n->type = d->has_type ? build_type(cu, die_index_by_off(cu, d->type_ref), 0) : NULL;
         else if (type)
@@ -1467,7 +1501,7 @@ dwarf_info_t *dwarf_info_load(const elf_image *im, const overlays_t *ov)
     cu.memo = calloc((size_t)cu.ndies + 1, sizeof *cu.memo);
     if (cu.memo)
     {
-        collect_names(&cu);
+        collect_names(&cu, im);
         collect_functions(&cu);
     }
     free(cu.memo);

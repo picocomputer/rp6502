@@ -29,6 +29,14 @@ void dwarf_line_free(dwarf_line_t *dl);
 bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr,
                             const char **file, int *line);
 
+/* The files of the line table at an offset of .debug_line, which is what the
+ * DW_AT_stmt_list of a unit gives. files[n] is the one that the table numbers n,
+ * as a DW_AT_decl_file of that unit does, in the form that dwarf_line_addr_to_src
+ * gives it, or NULL. keep copies a path for the caller. Returns how many of
+ * files[] it set, up to max. */
+int dwarf_line_files(const elf_image *im, uint32_t offset, const char **files, int max,
+                     const char *(*keep)(void *user, const char *path), void *user);
+
 /* A line with no code binds forward to the next line that has some, so
  * bound_line reports the line actually bound. A whole-component path suffix
  * match wins over a basename-only one, which is what tells a/util.c from

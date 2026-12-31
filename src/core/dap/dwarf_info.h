@@ -83,6 +83,8 @@ typedef struct
     int overlay;
     uint32_t size; /* what the symbol table says, for a name without a type */
     const dtype_t *type;
+    const char *file; /* where the source defines it, as dwarf_line_addr_to_src names a file; NULL for unknown */
+    int line;         /* 1-based; 0 for unknown */
 } dwarf_name_t;
 
 /* All of them, sorted by name and path. */

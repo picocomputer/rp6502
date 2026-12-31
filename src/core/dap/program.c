@@ -197,6 +197,8 @@ void program_where_xram(uint16_t addr, program_where_t *out)
     {
         out->label = at[addr]->name;
         out->size = where_size(at[addr]);
+        out->decl_file = at[addr]->file;
+        out->decl_line = at[addr]->line;
     }
     for (uint32_t a = addr; addr - a < 0x400; a--)
     {
@@ -237,6 +239,8 @@ void program_where(uint16_t addr, program_where_t *out)
     {
         out->label = where.at[addr]->name;
         out->size = where_size(where.at[addr]);
+        out->decl_file = where.at[addr]->file;
+        out->decl_line = where.at[addr]->line;
     }
     /* The nearest symbol before it, when its size reaches or is not known and
      * it is in the same section. */

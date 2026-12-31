@@ -6743,6 +6743,7 @@ class ElfWriter:
         self.units = {}  # by the Overlay, or None
         self.strings = Strings()
         self.symbols = []
+        self.declared = []  # a unit, a Die of it and the Item or the Place that it describes
         self.homes = {}  # the index of the section of each Segment
         self.segments = [p for p in program._places if isinstance(p, Segment) and p.size]
         for segment in self.segments:
@@ -6757,6 +6758,7 @@ class ElfWriter:
         for segment in self.segments:
             if not segment.xram:
                 self.add_lines(segment)
+        self.add_declarations()
         frames = self.walk.add_frames()
         self.dwarf.add_to(self.elf)
         rows = []
@@ -6842,6 +6844,20 @@ class ElfWriter:
                 runs[-1][0].append(row)
             end = runs[-1][1] = item.addr + item.size
 
+    def add_declarations(self):
+        """Tells of each Die the file and the line that define it. The file
+        is a number in the files of the lines of its unit: 0 is the source of
+        the unit, the others follow as the lines come to them, and one that
+        has no instruction in the unit gets its number after those."""
+        names = {}  # the files of each unit, once one is added to them
+        for unit, die, item in self.declared:
+            if item.where:
+                file, line = self.line(item)
+                if file not in unit.files:
+                    unit.files.append(file)
+                    names[id(unit)] = unit.file_names()
+                die.attributes.update(decl_file=names[id(unit)].index(file), decl_line=line)
+
     def add_labels(self, segment):
         """The Labels with a name: a routine, a place in the code, or a
         variable with the bytes or the room that follow it, up to the next
@@ -6867,15 +6883,16 @@ class ElfWriter:
                 size, kind = 0, None
                 if id(label) in self.routines and after:
                     size, kind = min((r for r in routines if r > start), default=segment.end) - start, "function"
-                    unit.add("subprogram", name=name, external=True, low_pc=(Dwarf.ADDR, start), high_pc=(Dwarf.DATA4, size))
+                    die = unit.add("subprogram", name=name, external=True, low_pc=(Dwarf.ADDR, start), high_pc=(Dwarf.DATA4, size))
                 elif not after or label.offset or isinstance(after[0], Instruction):
-                    unit.add("label", name=name, low_pc=(Dwarf.ADDR, start), address_class=1 if segment.xram else None)
+                    die = unit.add("label", name=name, low_pc=(Dwarf.ADDR, start), address_class=1 if segment.xram else None)
                 else:
                     size, kind = struct._size if struct else sum(item.size for item in after), "object"
                     each = after[0].unit if isinstance(after[0], Data) else None
-                    unit.add("variable", name=name, external=True, type=self.type(unit, struct, size, each),
-                             location=b"\x03" + start.to_bytes(4, "little"),
-                             address_class=1 if segment.xram else None)  # fmt: skip
+                    die = unit.add("variable", name=name, external=True, type=self.type(unit, struct, size, each),
+                                   location=b"\x03" + start.to_bytes(4, "little"),
+                                   address_class=1 if segment.xram else None)  # fmt: skip
+                self.declared.append((unit, die, label))
                 self.symbols.append(Elf.Symbol(name, start, size, kind, self.homes.get(segment, Elf.ABSOLUTE)))
 
     def type(self, unit, struct, size, each=None):
@@ -6907,7 +6924,8 @@ class ElfWriter:
                     if part in ("start", "end"):
                         self.symbols.append(Elf.Symbol(f"{before}{name}.{part}", getattr(item, part), 0, None, home))
                     else:
-                        unit.add("constant", name=f"{before}{name}.{part}", const_value=getattr(item, part))
+                        die = unit.add("constant", name=f"{before}{name}.{part}", const_value=getattr(item, part))
+                        self.declared.append((unit, die, item))
             elif isinstance(item, Label):
                 self.names[id(item)] = before + name
             elif not isinstance(item, Macro):
@@ -6915,7 +6933,8 @@ class ElfWriter:
                 if isinstance(value, Struct):
                     self.type(unit, value, value._size)
                 elif isinstance(value, int) and -(1 << 63) <= value < 1 << 63:
-                    unit.add("constant", name=before + name, const_value=int(value))
+                    die = unit.add("constant", name=before + name, const_value=int(value))
+                    self.declared.append((unit, die, item))
 
 
 class StackWalk:

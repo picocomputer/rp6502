@@ -1370,7 +1370,15 @@ class Dwarf:
                              name=name, comp_dir=directory)  # fmt: skip
             self.types = {}
             self.lines = []
+            self.files = []  # those that define something, with code or without
             self.at = None  # where it is in .debug_info, once it is written
+
+        def file_names(self):
+            """The files of the line number program, each at its number:
+            first that of the unit, then those of the lines as they come,
+            then the others."""
+            used = (file for rows, _ in self.lines for _, file, _ in rows)
+            return [*dict.fromkeys(filter(None, [self.attributes.get("name"), *used, *self.files]))]
 
         def number(self, size, each=None):
             """The type of an unsigned number, or of an array of them for a
@@ -1511,8 +1519,7 @@ class Dwarf:
     @staticmethod
     def _lines(unit):
         """The line number program of a unit."""
-        used = (file for rows, _ in unit.lines for _, file, _ in rows)
-        files = [*dict.fromkeys(filter(None, [unit.attributes.get("name"), *used]))]
+        files = unit.file_names()
         number = {file: i for i, file in enumerate(files)}
         base, span, first = -5, 14, 13
         program = bytearray()
@@ -1792,7 +1799,7 @@ class Dwarf:
         abbrevs = elf.section(".debug_abbrev")
         abbrevs = abbrevs.size if abbrevs else 0
         for unit in self.units:
-            if unit.lines:
+            if unit.lines or unit.files:
                 unit.attributes["stmt_list"] = Dwarf.SEC_OFFSET, elf.append(".debug_line", self._lines(unit))
             # Twice, as a Die can refer to a later one.
             for _ in range(2):
@@ -1836,9 +1843,11 @@ class Cc65:
         self.sources = self.find_sources()
         self.units = {}  # by source
         self.strings, self.symbols = Strings(), []
+        self.declared = []  # a Die and the sym that it describes
         self.add_names()
         for source, runs in self.lines().items():
             self.unit(source).lines = runs
+        self.add_declarations()
 
     def write_to(self):
         """Adds what the units have, and returns the Elf."""
@@ -1908,6 +1917,32 @@ class Cc65:
         """The source that a sym or a csym is in."""
         return self.sources.get(int(self.records["scope"][int(record["scope"])]["mod"]))
 
+    def defined(self, sym):
+        """The path and the line that define a sym of assembly, or None. Of
+        C, cc65 tells only the line of the assembly that it made, and no
+        source of a library is here to show."""
+        source = self.source(sym)
+        if source and not source.endswith(".c"):
+            for id in self.ids(sym, "def"):
+                line = self.records["line"].get(id, {})
+                if line.get("type", "0") == "0" and int(line.get("line", 0)):
+                    return self.path(self.records["file"][int(line["file"])]), int(line["line"])
+        return None
+
+    def add_declarations(self):
+        """Tells of each Die the file and the line that define it. The file
+        is a number in the files of the lines of its unit, and one that has
+        no code gets its number after those."""
+        names = {}  # the files of each unit, once one is added to them
+        for die, sym in self.declared:
+            place = self.defined(sym)
+            if place:
+                unit = self.unit(self.source(sym))
+                if place[0] not in unit.files:
+                    unit.files.append(place[0])
+                    names[id(unit)] = unit.file_names()
+                die.attributes.update(decl_file=names[id(unit)].index(place[0]), decl_line=place[1])
+
     def lines(self):
         """The runs of code by source, as Dwarf.Unit has them. The lines of C
         count, and those of assembly in a module that has no C."""
@@ -1963,11 +1998,17 @@ class Cc65:
                 self.add_routine(c_name or name, value, size, routines[id], parts, labels)
             elif sym.get("type") == "lab" and self.elf.sections[home % 0xFFF1].flags & Elf.EXEC:
                 kind = "function" if c_name else None
+                if self.defined(sym):
+                    die = self.unit(self.source(sym)).add("label", name=c_name or name, low_pc=(Dwarf.ADDR, value))
+                    self.declared.append((die, sym))
             elif sym.get("type") == "lab" and c_name and re.match("[A-Za-z]", c_name):
                 kind = "object"
                 size = self.add_variable(c_name, value, size, seg, labels, sym)
             elif name == "c_sp":
                 self.symbols += [Elf.Symbol(f"__rc{i}", value + i, 0, None, Elf.ABSOLUTE) for i in (0, 1)]
+            elif sym.get("type") == "lab" and seg is not None and self.defined(sym):
+                # A place of assembly that C has no name for.
+                size = self.add_variable(name, value, size, seg, labels, sym)
             for text in (name, c_name):
                 if text:
                     self.strings.add(text)
@@ -1983,8 +2024,9 @@ class Cc65:
                 form = unit.add("structure_type", byte_size=size)  # nothing tells what is in it
             else:
                 form = unit.array(unit.number(size // count), count) if count else unit.number(size)
-            unit.add("variable", name=name, type=form, external=True,
-                     location=b"\x03" + value.to_bytes(4, "little"))  # fmt: skip
+            die = unit.add("variable", name=name, type=form, external=True,
+                           location=b"\x03" + value.to_bytes(4, "little"))  # fmt: skip
+            self.declared.append((die, sym))
         return size
 
     def room(self, value, seg, labels):
@@ -2002,6 +2044,7 @@ class Cc65:
         base = b"\x92\x80\x80\x0c" + Dwarf.sleb(room)
         die = unit.add("subprogram", name=name, external=True, low_pc=(Dwarf.ADDR, start),
                             high_pc=(Dwarf.DATA4, size), frame_base=base)  # fmt: skip
+        self.declared.append((die, self.records["sym"][int(scope["sym"])]))
         places = sorted({offset for _, offset in autos if offset is not None} | {0})
         for auto, offset in autos:
             # A parameter in a register has no place, and the leftmost one on
@@ -2073,6 +2116,7 @@ class Symbols(dict):
                 self.overlays[overlay] = region
                 owners[unit] = overlay
         units = Dwarf.read(elf)
+        labels = set()  # the names that cc65 has only a place for
         of = [u.attributes.get("comp_dir") for u in units if u.attributes.get("producer") == "rp6502.py"]
         for unit in units:
             folder, path = unit.attributes.get("comp_dir", ""), unit.attributes.get("name")
@@ -2087,6 +2131,8 @@ class Symbols(dict):
             gone = None if unit.attributes.get("producer") in ("rp6asm.py", "cc65") else 0
             for die in unit.children:
                 self._add_die(die, path, owners.get(unit.at), gone)
+                if die.tag == "label" and unit.attributes.get("producer") == "cc65":
+                    labels.add(die.attributes.get("name"))
         known = set(self.lines)
         for name, value, size, _, home in elf.symbols():
             # Link-time optimization gives a static that has the name of
@@ -2094,6 +2140,10 @@ class Symbols(dict):
             name = re.sub(r"\.\d+$", "", name)
             if name not in known:
                 self._add(Symbols.Line(name, "address", value, size or None, None, None, *homes.get(home, (None if home == Elf.ABSOLUTE else "ram", None))))
+            elif size and name in labels:
+                # Bytes among the code: the linker tells their size.
+                self.lines[name] = [line._replace(size=size) if line.value == value and line.size is None else line
+                                    for line in self.lines[name]]  # fmt: skip
 
     def _add(self, line):
         lines = self.lines.setdefault(line.name, [])

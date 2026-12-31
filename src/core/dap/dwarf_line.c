@@ -317,9 +317,10 @@ static void run_line_program(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit
     }
 }
 
-/* The directory strings point into the ELF image, so each full file path is
- * interned on dl before that image closes. */
-static void parse_v5_tables(dwarf_line_t *dl, dwarf_cur *c, const char **files,
+/* The directory strings point into the ELF image, so keep copies each full
+ * file path for the caller before that image closes. */
+static void parse_v5_tables(const char *(*keep)(void *user, const char *path), void *user,
+                            dwarf_cur *c, const char **files,
                             const uint8_t *lstr, uint32_t lstr_size,
                             const uint8_t *str, uint32_t str_size)
 {
@@ -373,8 +374,52 @@ static void parse_v5_tables(dwarf_line_t *dl, dwarf_cur *c, const char **files,
             snprintf(full, sizeof full, "%s", fp);
         else
             snprintf(full, sizeof full, "%s/%s", dirs[didx], fp);
-        if (fi < 256) files[fi] = intern(dl, full);
+        if (fi < 256) files[fi] = keep(user, full);
     }
+}
+
+/* What the header of a unit says before its tables of directories and files. */
+typedef struct
+{
+    const uint8_t *prog; /* the first byte of the line-number program */
+    uint8_t min_inst, default_is_stmt, line_range, opcode_base;
+    int8_t line_base;
+    uint8_t std_len[256];
+} line_header;
+
+/* Leaves c at the tables. False for a unit that is not read. */
+static bool read_header(dwarf_cur *c, const uint8_t *unit_end, line_header *h)
+{
+    uint16_t version = dwarf_u16(c);
+    if (version != 5) /* version 5 is what llvm-mos emits */
+        return false;
+
+    (void)dwarf_u8(c); /* address_size */
+    (void)dwarf_u8(c); /* segment_selector_size */
+    uint32_t header_len = dwarf_u32(c);
+    if (!c->ok || c->p > unit_end || header_len > (uint32_t)(unit_end - c->p))
+        return false;
+    /* header_length is measured from just past its own field, so it lands on the
+     * first byte of the line-number program. */
+    h->prog = c->p + header_len;
+
+    h->min_inst = dwarf_u8(c);
+    (void)dwarf_u8(c); /* maximum_operations_per_instruction */
+    h->default_is_stmt = dwarf_u8(c);
+    h->line_base = (int8_t)dwarf_u8(c);
+    h->line_range = dwarf_u8(c);
+    h->opcode_base = dwarf_u8(c);
+    if (!c->ok || h->min_inst == 0 || h->line_range == 0)
+        return false;
+    memset(h->std_len, 0, sizeof h->std_len);
+    for (int i = 1; i < h->opcode_base && i < 256; i++)
+        h->std_len[i] = dwarf_u8(c);
+    return true;
+}
+
+static const char *keep_in_dl(void *user, const char *path)
+{
+    return intern(user, path);
 }
 
 static void parse_unit(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit_end,
@@ -385,39 +430,16 @@ static void parse_unit(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit_end,
     for (int i = 0; i < 256; i++)
         files[i] = "";
 
-    uint16_t version = dwarf_u16(c);
-    if (version != 5) /* version 5 is what llvm-mos emits */
+    line_header h;
+    if (!read_header(c, unit_end, &h))
         return;
-
-    (void)dwarf_u8(c); /* address_size */
-    (void)dwarf_u8(c); /* segment_selector_size */
-    uint32_t header_len = dwarf_u32(c);
-    if (!c->ok || c->p > unit_end || header_len > (uint32_t)(unit_end - c->p))
-        return;
-    /* header_length is measured from just past its own field, so it lands on the
-     * first byte of the line-number program. */
-    const uint8_t *prog = c->p + header_len;
-
-    uint8_t min_inst = dwarf_u8(c);
-    (void)dwarf_u8(c); /* maximum_operations_per_instruction */
-    uint8_t default_is_stmt = dwarf_u8(c);
-    int8_t line_base = (int8_t)dwarf_u8(c);
-    uint8_t line_range = dwarf_u8(c);
-    uint8_t opcode_base = dwarf_u8(c);
-    if (!c->ok || min_inst == 0 || line_range == 0)
-        return;
-    uint8_t std_len[256];
-    memset(std_len, 0, sizeof std_len);
-    for (int i = 1; i < opcode_base && i < 256; i++)
-        std_len[i] = dwarf_u8(c);
-
-    parse_v5_tables(dl, c, files, lstr, lstr_size, str, str_size);
+    parse_v5_tables(keep_in_dl, dl, c, files, lstr, lstr_size, str, str_size);
     if (!c->ok)
         return;
 
-    c->p = prog;
-    run_line_program(dl, c, unit_end, files, min_inst, default_is_stmt,
-                     line_base, line_range, opcode_base, std_len);
+    c->p = h.prog;
+    run_line_program(dl, c, unit_end, files, h.min_inst, h.default_is_stmt,
+                     h.line_base, h.line_range, h.opcode_base, h.std_len);
 }
 
 static int row_cmp(const void *a, const void *b)
@@ -474,30 +496,71 @@ static void parse_symbols(dwarf_line_t *dl, const uint8_t *buf, long sz,
         qsort(dl->funcs, dl->nfuncs, sizeof(dl_func), func_cmp);
 }
 
+/* Where .debug_line and the two string tables of its paths are in the image.
+ * False without a line table. */
+static bool line_sections(const elf_image *im, uint32_t *dl_off, uint32_t *dl_size,
+                          const uint8_t **lstr, uint32_t *lstr_size,
+                          const uint8_t **dstr, uint32_t *dstr_size)
+{
+    uint32_t lstr_off = 0, dstr_off = 0;
+    *dl_off = *dl_size = *lstr_size = *dstr_size = 0;
+    elf_find_section(im, ".debug_line", dl_off, dl_size);
+    elf_find_section(im, ".debug_line_str", &lstr_off, lstr_size);
+    elf_find_section(im, ".debug_str", &dstr_off, dstr_size);
+    if (*dl_off == 0 || *dl_size == 0 || (uint64_t)*dl_off + *dl_size > (uint64_t)im->size)
+        return false;
+    /* A string table that runs past the end of the file would let a version 5
+     * path form read outside the image, so drop it and let those paths resolve
+     * to the empty string. */
+    if (lstr_off && (uint64_t)lstr_off + *lstr_size > (uint64_t)im->size)
+        lstr_off = *lstr_size = 0;
+    if (dstr_off && (uint64_t)dstr_off + *dstr_size > (uint64_t)im->size)
+        dstr_off = *dstr_size = 0;
+    *lstr = lstr_off ? im->buf + lstr_off : NULL;
+    *dstr = dstr_off ? im->buf + dstr_off : NULL;
+    return true;
+}
+
+int dwarf_line_files(const elf_image *im, uint32_t offset, const char **files, int max,
+                     const char *(*keep)(void *user, const char *path), void *user)
+{
+    uint32_t dl_off, dl_size, lstr_size, dstr_size;
+    const uint8_t *lstr, *dstr;
+    if (!line_sections(im, &dl_off, &dl_size, &lstr, &lstr_size, &dstr, &dstr_size) ||
+        offset >= dl_size || dl_size - offset < 4)
+        return 0;
+    dwarf_cur c = {im->buf + dl_off + offset, im->buf + dl_off + dl_size, true};
+    uint32_t unit_len = dwarf_u32(&c);
+    if (unit_len == 0 || unit_len == 0xffffffffu)
+        return 0;
+    if (unit_len < (uint32_t)(c.end - c.p))
+        c.end = c.p + unit_len;
+    const char *all[256];
+    for (int i = 0; i < 256; i++)
+        all[i] = NULL;
+    line_header h;
+    if (!read_header(&c, c.end, &h))
+        return 0;
+    parse_v5_tables(keep, user, &c, all, lstr, lstr_size, dstr, dstr_size);
+    int count = 0;
+    for (int i = 0; i < 256 && i < max; i++)
+        if ((files[i] = all[i]) != NULL)
+            count = i + 1;
+    return count;
+}
+
 dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
                               int (*owner)(void *user, uint32_t offset, bool *zero_is_gone), void *user)
 {
     /* The fields of a section header, by byte offset: name 0, type 4, flags 8,
      * addr 12, offset 16, size 20. */
-    uint32_t dl_off = 0, dl_size = 0;
+    uint32_t dl_off, dl_size, lstr_size, dstr_size;
     uint32_t sym_off = 0, sym_size = 0, str_off = 0, str_size = 0;
-    uint32_t lstr_off = 0, lstr_size = 0, dstr_off = 0, dstr_size = 0;
-    elf_find_section(im, ".debug_line", &dl_off, &dl_size);
-    elf_find_section(im, ".debug_line_str", &lstr_off, &lstr_size);
-    elf_find_section(im, ".debug_str", &dstr_off, &dstr_size);
+    const uint8_t *lstr, *dstr;
     elf_find_section(im, ".symtab", &sym_off, &sym_size);
     elf_find_section(im, ".strtab", &str_off, &str_size);
-    if (dl_off == 0 || dl_size == 0 || (uint64_t)dl_off + dl_size > (uint64_t)im->size)
+    if (!line_sections(im, &dl_off, &dl_size, &lstr, &lstr_size, &dstr, &dstr_size))
         return NULL;
-    /* A string table that runs past the end of the file would let a version 5
-     * path form read outside the image, so drop it and let those paths resolve
-     * to the empty string. */
-    if (lstr_off && (uint64_t)lstr_off + lstr_size > (uint64_t)im->size)
-        lstr_off = lstr_size = 0;
-    if (dstr_off && (uint64_t)dstr_off + dstr_size > (uint64_t)im->size)
-        dstr_off = dstr_size = 0;
-    const uint8_t *lstr = lstr_off ? im->buf + lstr_off : NULL;
-    const uint8_t *dstr = dstr_off ? im->buf + dstr_off : NULL;
 
     dwarf_line_t *dl = calloc(1, sizeof *dl);
     if (!dl)

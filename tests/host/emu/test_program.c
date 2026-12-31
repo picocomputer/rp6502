@@ -278,8 +278,9 @@ UTEST(program, an_address_means_what_is_loaded)
 
 UTEST_MAIN()
 
-/* catches: a window that names an address shows another symbol's name, or takes
- * the middle of an instruction for the start of a line of source */
+/* catches: a window that names an address shows another symbol's name, takes
+ * the middle of an instruction for the start of a line of source, or opens the
+ * wrong line of source for where a name is defined */
 UTEST(where, names_an_address)
 {
     ASSERT_TRUE(program_open(TEST_FIXTURE));
@@ -288,8 +289,11 @@ UTEST(where, names_an_address)
     ASSERT_STREQ("g_i8", w.label);
     ASSERT_FALSE(w.function);
     ASSERT_TRUE(w.file == NULL);
+    ASSERT_EQ(43, w.decl_line); /* dwtest.c line 43 defines g_i8 */
+    const char *defined_in = w.decl_file;
     program_where(0x0cb3, &w);
     ASSERT_TRUE(w.label == NULL);
+    ASSERT_TRUE(w.decl_file == NULL && w.decl_line == 0);
     ASSERT_STREQ("g_rect", w.base);
     ASSERT_EQ(1u, w.offset);
 
@@ -301,6 +305,10 @@ UTEST(where, names_an_address)
     ASSERT_TRUE(w.starts);
     ASSERT_TRUE(w.file != NULL && w.line > 0);
     ASSERT_TRUE(w.section != NULL);
+    ASSERT_EQ(109, w.decl_line); /* dwtest.c line 109 is main's heading */
+    /* A file has one name, whether an instruction or a definition leads to it. */
+    ASSERT_STREQ(w.file, w.decl_file);
+    ASSERT_STREQ(w.file, defined_in);
     program_where((uint16_t)(main_addr + 1), &w);
     ASSERT_TRUE(w.label == NULL);
     ASSERT_STREQ("main", w.base);

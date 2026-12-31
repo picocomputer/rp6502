@@ -2481,6 +2481,14 @@ start: show (FIVE), #FIVE+1, (1)+2, "a", last=#1
         self.assertEqual(program.pieces[0][1], b"(\6#\7\3a#\1")
 
 
+def line_files(data, at):
+    """The files of the program at a place of a .debug_line, and where its
+    code is. It knows only what rp6asm.py writes."""
+    code = at + 12 + int.from_bytes(data[at + 8 : at + 12], "little")
+    *_, files = data[at + 12 : code].partition(b"\2\1\x08\2\x0b")
+    return [name.decode() for name in files[1:-2].split(b"\0\0")], code
+
+
 def line_rows(data):
     """The (address, file, line) of each row of a .debug_line, with None for
     the file where a run ends. It knows only what rp6asm.py writes."""
@@ -2497,9 +2505,7 @@ def line_rows(data):
     at, rows = 0, []
     while at < len(data):
         end = at + 4 + int.from_bytes(data[at : at + 4], "little")
-        code = at + 12 + int.from_bytes(data[at + 8 : at + 12], "little")
-        *_, files = data[at + 12 : code].partition(b"\2\1\x08\2\x0b")
-        files = [name.decode() for name in files[1:-2].split(b"\0\0")]
+        files, code = line_files(data, at)
         at, addr, file, line = code, 0, 1, 1
         while at < end:
             op = data[at]
@@ -2622,6 +2628,30 @@ bats:   rts
             if not expected or expected[-1] != line:
                 expected.append(line)
         self.assertEqual([line for _, file, line in rows if file], expected)
+
+    # The oracle is the source: the line that a name is said to be defined on begins with it.
+    # catches: a name without the line that defines it (also in a file that makes no instruction), with that of
+    # another, or in the wrong file.
+    def test_every_name_has_the_line_that_defines_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            texts = {"t.asm": self.LEVELS + '.include "a.asm"\n.include "b.asm"\n',
+                     "a.asm": "SIZE = 4\nmore: nop\nlast: .byte SIZE\n",
+                     "b.asm": "ROOM = 2\nspare: .res ROOM\n"}  # fmt: skip
+            for name in "a.asm", "b.asm":
+                with open(os.path.join(folder, name), "w") as f:
+                    f.write(texts[name])
+            program = rp6asm.Program(folder)
+            program.source(texts["t.asm"], "t.asm")
+            elf = Elf(program.build().elf())
+        found = {}
+        for unit in Dwarf.read(elf):
+            files, _ = line_files(elf.section(".debug_line").data, unit.attributes["stmt_list"])
+            for die in unit.children:
+                if "decl_line" in die.attributes:
+                    found[die.attributes["name"]] = files[die.attributes["decl_file"]], die.attributes["decl_line"]
+        for name in "start", "go", "words", "points", "SPEED", "ball", "tiles", "door", "keys", "bats", "more", "last", "ROOM", "spare":
+            file, line = found[name]
+            self.assertRegex(texts[os.path.basename(file)].split("\n")[line - 1], rf"^{name}\s*[:=]")
 
 
 class CallFrames(unittest.TestCase):

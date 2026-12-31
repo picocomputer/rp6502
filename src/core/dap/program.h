@@ -58,6 +58,8 @@ typedef struct
     const char *file;   /* the source line of its instruction; NULL for none */
     int line;
     bool starts;        /* that line's first instruction is here */
+    const char *decl_file; /* the source line that defines label; NULL for unknown */
+    int decl_line;
     const char *section; /* NULL for none */
     int overlay;        /* OVERLAY_NONE when it is in none */
 } program_where_t;

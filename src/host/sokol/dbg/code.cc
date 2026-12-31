@@ -182,7 +182,9 @@ static struct
     unsigned serial;
     int from;
 } g_sel;
-/* The lines of source that made what is chosen, and the first of them. */
+/* The lines of source that made what is chosen, with the line that defines the
+ * name at its first address, and the first of them: a line of code, or else
+ * that definition. */
 static std::map<std::string, std::set<int>> g_sel_lines;
 static std::string g_sel_file;
 static int g_sel_line;
@@ -205,6 +207,30 @@ static void select_lines(void)
             g_sel_file = w.file;
             g_sel_line = w.line;
         }
+    }
+    if (!g_sel.has)
+        return;
+    /* The name that the first address is, or the variable that it is inside:
+     * an address with a line of its own is an instruction under a label. */
+    program_where_t w;
+    if (g_sel.xram)
+        program_where_xram((uint16_t)g_sel.addr, &w);
+    else
+        program_where((uint16_t)g_sel.addr, &w);
+    if (!w.label && w.base && !w.function && !w.file)
+    {
+        if (g_sel.xram)
+            program_where_xram((uint16_t)(g_sel.addr - w.offset), &w);
+        else
+            program_where((uint16_t)(g_sel.addr - w.offset), &w);
+    }
+    if (!w.decl_file)
+        return;
+    g_sel_lines[w.decl_file].insert(w.decl_line);
+    if (g_sel_file.empty())
+    {
+        g_sel_file = w.decl_file;
+        g_sel_line = w.decl_line;
     }
 }
 
@@ -258,7 +284,8 @@ const char *code_base_name(const char *path)
 }
 
 static std::map<std::string, std::vector<std::string>> g_sources;
-/* By source file and line, where the line's code begins, among what is loaded. */
+/* By source file and line, where the line's code begins, among what is loaded.
+ * A file that only defines names, such as one of variables, has no lines here. */
 static std::map<std::string, std::map<int, uint16_t>> g_line_addr;
 
 /* The lines of a source file, which is looked for as it is named, then from
@@ -367,6 +394,12 @@ static void make_rows(void)
         label[a] = (uint8_t)((w.label && !w.function && !w.file && w.size ? 1 : 0) | (w.label && std::strlen(w.label) > 6 ? 2 : 0));
     }
     (void)lines;
+    int names_count;
+    const dwarf_name_t *names = dwarf_info_names(program_info(), &names_count);
+    for (int i = 0; i < names_count; i++)
+        if (names[i].kind == DWARF_NAME_ADDRESS && names[i].has_value && names[i].file &&
+            overlays_visible(program_overlays(), names[i].overlay))
+            g_line_addr[names[i].file];
     /* The registers: each on a row of its own, and the instructions among them. */
     for (const auto &r : ria_names)
         if (r.addr >= 0xFFE0)
