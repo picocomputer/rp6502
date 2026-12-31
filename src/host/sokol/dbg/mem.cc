@@ -32,6 +32,7 @@ static const char *const mem_names[] = {"RAM", "XRAM", "XSTACK"};
 static int g_mem;        /* which memory shows */
 static int g_at = -1;    /* the byte that is chosen */
 static int g_show = -1;  /* an address to scroll to */
+static int g_show_end;   /* and the last byte that should be in view with it */
 static bool g_high;      /* the next digit typed is the low one */
 
 static uint32_t mem_size(int mem) { return mem == MEM_XSTACK ? XSTACK_SIZE : 0x10000; }
@@ -83,7 +84,7 @@ static ImU32 segment_color(const char *name, float alpha)
 void mem_show(bool xram_, uint16_t addr)
 {
     g_mem = xram_ ? MEM_XRAM : MEM_RAM;
-    g_at = g_show = addr;
+    g_at = g_show = g_show_end = addr;
     g_high = false;
 }
 
@@ -112,16 +113,32 @@ void mem_draw(const char *title, bool *open)
         why[0] = 0;
         if (program_look_up(PROGRAM_ADDRESS, go, std::strlen(go), &value, why, sizeof why) && value.address)
         {
-            mem_show(value.xram, (uint16_t)value.value);
+            select_set(SELECT_ANY, value.xram, (uint16_t)value.value, value.size);
             go[0] = why[0] = 0;
         }
         else if (!*end && hex < mem_size(g_mem))
         {
-            g_at = g_show = (int)hex;
+            g_at = g_show = g_show_end = (int)hex;
+            if (g_mem != MEM_XSTACK)
+                select_set(SELECT_MEMORY, g_mem == MEM_XRAM, (uint16_t)hex, 1);
             go[0] = why[0] = 0;
         }
         else if (!why[0])
             std::snprintf(why, sizeof why, "'%s' is no address", go);
+    }
+    /* What was chosen in another window comes into view, in its memory. */
+    static unsigned chosen;
+    if (chosen != select_serial())
+    {
+        bool in_xram;
+        uint16_t addr;
+        uint32_t bytes;
+        chosen = select_serial();
+        if (select_get(&in_xram, &addr, &bytes) && select_from() != SELECT_MEMORY)
+        {
+            mem_show(in_xram, addr);
+            g_show_end = (int)(addr + bytes - 1);
+        }
     }
     const uint32_t size = mem_size(g_mem);
     if (g_at >= (int)size)
@@ -168,8 +185,10 @@ void mem_draw(const char *title, bool *open)
         if (move && g_at + move >= 0 && g_at + move < (int)size)
         {
             g_at += move;
-            g_show = g_at;
+            g_show = g_show_end = g_at;
             g_high = false;
+            if (g_mem != MEM_XSTACK)
+                select_set(SELECT_MEMORY, g_mem == MEM_XRAM, (uint16_t)g_at, 1);
         }
     }
 
@@ -200,9 +219,13 @@ void mem_draw(const char *title, bool *open)
         const float row_h = ImGui::GetTextLineHeightWithSpacing();
         if (g_show >= 0)
         {
+            /* The whole range, or as much of it as the window holds. */
             const float y = (float)(g_show / 16) * row_h;
             const float top = ImGui::GetScrollY(), tall = ImGui::GetWindowHeight();
-            if (y < top || y > top + tall - row_h * 3)
+            float y_end = (float)(g_show_end / 16) * row_h;
+            if (y_end > y + tall * 0.6f)
+                y_end = y + tall * 0.6f;
+            if (y < top || y_end > top + tall - row_h * 3)
                 ImGui::SetScrollY(y - tall / 3 > 0 ? y - tall / 3 : 0);
             g_show = -1;
         }
@@ -237,7 +260,10 @@ void mem_draw(const char *title, bool *open)
                     const ImVec2 lo(x - cw * 0.25f, p.y), hi(x + cw * 2.25f, p.y + ImGui::GetTextLineHeight());
                     /* The segment's color behind the byte, and a frame around the
                      * one that is chosen. */
-                    if (w.section)
+                    /* What is chosen in place of the segment's color, so it shows in any. */
+                    if (g_mem != MEM_XSTACK && select_has(g_mem == MEM_XRAM, a, 1))
+                        dl->AddRectFilled(lo, hi, ImGui::GetColorU32(ImGuiCol_HeaderActive));
+                    else if (w.section)
                         dl->AddRectFilled(lo, hi, segment_color(w.section, 0.22f));
                     if ((int)a == g_at)
                         dl->AddRect(lo, hi, col_text);
@@ -251,6 +277,8 @@ void mem_draw(const char *title, bool *open)
                         {
                             g_at = (int)a;
                             g_high = false;
+                            if (g_mem != MEM_XSTACK)
+                                select_set(SELECT_MEMORY, g_mem == MEM_XRAM, (uint16_t)a, 1);
                         }
                         if (ImGui::BeginTooltip())
                         {
@@ -268,8 +296,6 @@ void mem_draw(const char *title, bool *open)
                                 ImGui::Text("%s:%d", code_base_name(w.file), w.line);
                             ImGui::EndTooltip();
                         }
-                        if (g_mem == MEM_RAM && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                            code_show((uint16_t)a);
                     }
                     text[i] = v >= 32 && v < 127 ? (char)v : '.';
                     if (w.label && names_n < (int)sizeof names - 1)
@@ -385,7 +411,7 @@ void mem_segments_draw(const char *title, bool *open)
             std::snprintf(name, sizeof name, "%s##%zu", s.name, i);
             /* A click shows the segment's memory. */
             if (ImGui::Selectable(name, false, ImGuiSelectableFlags_SpanAllColumns) && loaded)
-                mem_show(false, s.addr);
+                select_set(SELECT_ANY, false, s.addr, s.size);
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(s.region ? s.region : "");
             ImGui::TableNextColumn();

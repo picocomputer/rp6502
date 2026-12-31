@@ -37,6 +37,7 @@ extern "C"
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -69,7 +70,6 @@ static unsigned g_made_for = (unsigned)-1;
 static int g_wait;
 static bool g_follow = true;
 static int g_show = -1;     /* an address to scroll to */
-static int g_cursor = -1;   /* the address of the row that was clicked */
 static bool g_focused;
 
 /* A byte as the 6502 reads it: the RIA's registers, where the program's own
@@ -173,7 +173,78 @@ void code_tick(uint64_t pins)
 
 bool code_focused(void) { return g_focused; }
 
-void code_show(uint16_t addr) { g_show = addr; }
+/* ---- the place that is chosen ---- */
+
+static struct
+{
+    bool has, xram;
+    uint32_t addr, size;
+    unsigned serial;
+    int from;
+} g_sel;
+/* The lines of source that made what is chosen, and the first of them. */
+static std::map<std::string, std::set<int>> g_sel_lines;
+static std::string g_sel_file;
+static int g_sel_line;
+
+/* The lines of what is chosen, as memory is now. */
+static void select_lines(void)
+{
+    g_sel_lines.clear();
+    g_sel_file.clear();
+    g_sel_line = 0;
+    for (uint32_t a = g_sel.addr; g_sel.has && !g_sel.xram && a < g_sel.addr + g_sel.size; a++)
+    {
+        program_where_t w;
+        program_where((uint16_t)a, &w);
+        if (!w.file)
+            continue;
+        g_sel_lines[w.file].insert(w.line);
+        if (g_sel_file.empty())
+        {
+            g_sel_file = w.file;
+            g_sel_line = w.line;
+        }
+    }
+}
+
+void select_set(int from, bool xram, uint16_t addr, uint32_t size)
+{
+    g_sel.has = true;
+    g_sel.xram = xram;
+    g_sel.addr = addr;
+    g_sel.size = size ? size : 1;
+    if (g_sel.addr + g_sel.size > 0x10000)
+        g_sel.size = 0x10000 - g_sel.addr;
+    g_sel.from = from;
+    g_sel.serial++;
+    select_lines();
+}
+
+bool select_has(bool xram, uint32_t addr, uint32_t size)
+{
+    return g_sel.has && g_sel.xram == xram && addr < g_sel.addr + g_sel.size && g_sel.addr < addr + (size ? size : 1);
+}
+
+bool select_has_op(uint16_t addr)
+{
+    const op_t *op = &ops[peek(addr)];
+    return select_has(false, addr, op->name[0] ? op_size[op->mode] : 1);
+}
+
+bool select_get(bool *xram, uint16_t *addr, uint32_t *size)
+{
+    *xram = g_sel.xram;
+    *addr = (uint16_t)g_sel.addr;
+    *size = g_sel.size;
+    return g_sel.has;
+}
+
+unsigned select_serial(void) { return g_sel.serial; }
+int select_from(void) { return g_sel.from; }
+unsigned select_color(void) { return ImGui::GetColorU32(ImGuiCol_Header, 0.5f); }
+
+void code_show(uint16_t addr) { select_set(SELECT_ANY, false, addr, 1); }
 
 /* ---- the source ---- */
 
@@ -542,8 +613,12 @@ static void refresh(void)
     uint32_t overlays_are = 0;
     for (int i = 0; i < program_overlays()->count; i++)
         overlays_are = overlays_are * 2 + program_overlays()->at[i].loaded;
-    if (g_rows.empty() || g_made_for != program_generation() || g_ran_more || overlays_are != overlays_were)
+    /* What is chosen has other lines in another program or another overlay. */
+    const bool other = g_made_for != program_generation() || overlays_are != overlays_were;
+    if (g_rows.empty() || other || g_ran_more)
         make_rows();
+    if (other)
+        select_lines();
     overlays_were = overlays_are;
 }
 
@@ -613,13 +688,30 @@ void code_draw(const char *title, bool *open)
         uint16_t addr;
         if (typed_address(go, &addr, why, sizeof why))
         {
-            g_show = g_cursor = addr;
-            g_follow = false;
+            select_set(SELECT_ANY, false, addr, 1);
             go[0] = 0;
         }
     }
     if (why[0])
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
+
+    /* What was chosen in another window comes into view, and the program is no
+     * longer followed away from it. */
+    static unsigned chosen;
+    static int drawn;
+    const bool shown_before = ImGui::GetFrameCount() - drawn <= 1;
+    drawn = ImGui::GetFrameCount();
+    if (chosen != g_sel.serial)
+    {
+        chosen = g_sel.serial;
+        /* A window that was not in sight when the choice was made keeps
+         * following the program, if it was. */
+        if (g_sel.has && !g_sel.xram && g_sel.from != SELECT_CODE && (shown_before || !g_follow))
+        {
+            g_show = (int)g_sel.addr;
+            g_follow = false;
+        }
+    }
 
     /* Stopping anew brings the place into view. */
     static bool was_stopped;
@@ -631,12 +723,15 @@ void code_draw(const char *title, bool *open)
     was_stopped = stopped;
     was_pc = pc;
 
-    if (g_focused && g_cursor >= 0 && ImGui::IsKeyPressed(ImGuiKey_F9, false))
+    if (g_focused && g_sel.has && !g_sel.xram && !g_rows.empty() && ImGui::IsKeyPressed(ImGuiKey_F9, false))
     {
-        if (dbg_has_breakpoint((uint16_t)g_cursor))
-            dbg_remove_breakpoint((uint16_t)g_cursor);
-        else
-            dbg_add_breakpoint((uint16_t)g_cursor);
+        /* At the instruction that holds what is chosen, which can be one of its
+         * later bytes, and not at data. */
+        const Row &row = g_rows[(size_t)g_row_of[g_sel.addr]];
+        if (row.kind == ROW_CODE && dbg_has_breakpoint(row.addr))
+            dbg_remove_breakpoint(row.addr);
+        else if (row.kind == ROW_CODE)
+            dbg_add_breakpoint(row.addr);
     }
 
     const ImU32 col_dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
@@ -676,8 +771,8 @@ void code_draw(const char *title, bool *open)
                 const bool has_bp = row.kind == ROW_CODE && dbg_has_breakpoint(row.addr);
                 if (at_pc)
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
-                else if (row.kind != ROW_SOURCE && row.kind != ROW_LABEL && (int)row.addr == g_cursor)
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_Header, 0.5f));
+                else if (row.kind != ROW_SOURCE && row.kind != ROW_LABEL && select_has(false, row.addr, row.size))
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
 
                 /* The mark: a breakpoint's dot and the arrow of the instruction
                  * that runs. A click sets and clears the breakpoint. */
@@ -727,7 +822,7 @@ void code_draw(const char *title, bool *open)
                 ImGui::TableNextColumn();
                 std::snprintf(text, sizeof text, "%04X", row.addr);
                 if (ImGui::Selectable(text, false, ImGuiSelectableFlags_SpanAllColumns))
-                    g_cursor = row.addr;
+                    select_set(SELECT_CODE, false, row.addr, row.size);
                 ImGui::TableNextColumn();
                 int n = 0;
                 for (int b = 0; b < row.size; b++)
@@ -811,11 +906,10 @@ void code_history_draw(const char *title, bool *open)
                 ImGui::PushID(i);
                 ImGui::TableNextColumn();
                 std::snprintf(text, sizeof text, "%llu", (unsigned long long)ago[(size_t)i]);
+                if (select_has_op(addr))
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
                 if (ImGui::Selectable(text, false, ImGuiSelectableFlags_SpanAllColumns))
-                {
-                    g_show = g_cursor = addr;
-                    g_follow = false;
-                }
+                    select_set(SELECT_ANY, false, addr, 1);
                 ImGui::TableNextColumn();
                 ImGui::Text("%04X", addr);
                 ImGui::TableNextColumn();
@@ -928,11 +1022,10 @@ void code_breakpoints_draw(const char *title, bool *open)
             ImGui::TextUnformatted("it runs");
             ImGui::TableNextColumn();
             code_where(armed[i], text, sizeof text);
+            if (select_has_op(armed[i]))
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
             if (ImGui::Selectable(text))
-            {
-                g_show = g_cursor = armed[i];
-                g_follow = false;
-            }
+                select_set(SELECT_ANY, false, armed[i], 1);
             ImGui::TableNextColumn();
             if (ImGui::SmallButton("Remove"))
                 dbg_remove_breakpoint(armed[i]);
@@ -963,11 +1056,10 @@ void code_breakpoints_draw(const char *title, bool *open)
             if (bp.kind <= BP_WORD)
             {
                 code_where(bp.addr, text, sizeof text);
-                if (ImGui::Selectable(text) && bp.kind == BP_RUN)
-                {
-                    g_show = g_cursor = bp.addr;
-                    g_follow = false;
-                }
+                if (!bp.hit && (bp.kind == BP_RUN ? select_has_op(bp.addr) : select_has(false, bp.addr, bp.kind == BP_WORD ? 2 : 1)))
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
+                if (ImGui::Selectable(text))
+                    select_set(SELECT_ANY, false, bp.addr, bp.kind == BP_WORD ? 2 : 1);
             }
             ImGui::TableNextColumn();
             if (ImGui::SmallButton("Remove"))
@@ -1014,6 +1106,22 @@ void code_source_draw(const char *title, bool *open)
     }
     was_file = at.file ? at.file : "";
     was_line = at.line;
+    /* What was chosen in another window comes into view, and the program is no
+     * longer followed away from it. */
+    static unsigned chosen;
+    static int drawn;
+    const bool shown_before = ImGui::GetFrameCount() - drawn <= 1;
+    drawn = ImGui::GetFrameCount();
+    if (chosen != g_sel.serial)
+    {
+        chosen = g_sel.serial;
+        if (g_sel.from != SELECT_SOURCE && !g_sel_file.empty() && (shown_before || !follow))
+        {
+            shown = g_sel_file;
+            scroll_to = g_sel_line;
+            follow = false;
+        }
+    }
     if (shown.empty() && !g_line_addr.empty())
         shown = g_line_addr.begin()->first;
     if (!shown.empty() && !g_line_addr.count(shown) && g_made_for == program_generation() && !g_rows.empty())
@@ -1074,6 +1182,13 @@ void code_source_draw(const char *title, bool *open)
                 ImGui::PushID(i);
                 if (here)
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
+                else
+                {
+                    /* Looked up for each row: a click on a row above made another choice. */
+                    const auto chosen_lines = g_sel_lines.find(shown);
+                    if (chosen_lines != g_sel_lines.end() && chosen_lines->second.count(line))
+                        ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
+                }
                 ImGui::TableNextColumn();
                 const ImVec2 p = ImGui::GetCursorScreenPos();
                 const float h = ImGui::GetTextLineHeight();
@@ -1105,8 +1220,15 @@ void code_source_draw(const char *title, bool *open)
                     ImGui::TextDisabled("%s", number);
                 else if (ImGui::Selectable(number, false, ImGuiSelectableFlags_SpanAllColumns))
                 {
-                    g_show = g_cursor = code->second;
-                    g_follow = false;
+                    /* The line's code: to where another line's begins. */
+                    uint32_t end = code->second;
+                    for (program_where_t w; end < 0x10000 && end - code->second < 0x400; end++)
+                    {
+                        program_where((uint16_t)end, &w);
+                        if (!w.file || shown != w.file || w.line != line)
+                            break;
+                    }
+                    select_set(SELECT_SOURCE, false, code->second, end - code->second);
                 }
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(lines[(size_t)i].c_str());

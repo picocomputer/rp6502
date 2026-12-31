@@ -51,7 +51,26 @@ void code_source_draw(const char *title, bool *open);
  * its own then. */
 bool code_focused(void);
 
-/* Brings an address into view. */
+/* The place that is chosen: a range of RAM or of XRAM that a click in any
+ * window sets, and that every window that has it lights, apart from the mark
+ * of the instruction that runs, and brings into view. from is the window that
+ * was clicked, which stays where it is. */
+enum
+{
+    SELECT_ANY,    /* every window shows it */
+    SELECT_CODE,   /* the Disassembler was clicked */
+    SELECT_SOURCE, /* Source */
+    SELECT_MEMORY, /* Memory */
+};
+void select_set(int from, bool xram, uint16_t addr, uint32_t size);
+bool select_has(bool xram, uint32_t addr, uint32_t size); /* it overlaps these bytes */
+bool select_has_op(uint16_t addr);                        /* it overlaps the instruction there */
+bool select_get(bool *xram, uint16_t *addr, uint32_t *size);              /* false when nothing is chosen */
+unsigned select_serial(void);                             /* another number after each select_set */
+int select_from(void);
+unsigned select_color(void); /* of its rows, an ImU32 */
+
+/* Chooses an address, from a window that has no place of its own for it. */
 void code_show(uint16_t addr);
 
 /* The file name of a path. */

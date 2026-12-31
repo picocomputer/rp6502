@@ -25,7 +25,9 @@ struct dap_view_var
     std::string name, value, type;
     int parts;     /* for dap_view_parts; -1 when it has none */
     bool has_addr; /* it is in memory, at addr */
+    bool xram;     /* and that memory is XRAM */
     uint16_t addr;
+    uint32_t size; /* its bytes; 0 when they are not known */
 };
 
 /* Forgets the parts numbers that were given out. The overlay calls it once a

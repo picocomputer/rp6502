@@ -128,6 +128,11 @@ void prof_draw(const char *title, bool *open)
                 std::snprintf(text, sizeof text, "%s  in %s###%d %u", f->name.c_str(), ov->at[f->overlay].name, f->overlay, f->addr);
             else
                 std::snprintf(text, sizeof text, "%s###%d %u", f->name.c_str(), f->overlay, f->addr);
+            bool chosen = false;
+            for (const prof_row_t &row : f->rows)
+                chosen = chosen || ((row.overlay == OVERLAY_NONE || overlays_visible(ov, row.overlay)) && select_has_op(row.addr));
+            if (chosen)
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
             const bool is_open = ImGui::TreeNodeEx(text, ImGuiTreeNodeFlags_SpanAllColumns);
             ImGui::TableNextColumn();
             if (f->calls)
@@ -151,8 +156,10 @@ void prof_draw(const char *title, bool *open)
                 const size_t n = std::strlen(text);
                 code_source_text(row.addr, text + n, sizeof text - n);
                 ImGui::PushID(row.addr);
+                if ((row.overlay == OVERLAY_NONE || overlays_visible(ov, row.overlay)) && select_has_op(row.addr))
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
                 if (ImGui::Selectable(text, false, ImGuiSelectableFlags_SpanAllColumns))
-                    code_show(row.addr);
+                    select_set(SELECT_ANY, false, row.addr, 1);
                 ImGui::PopID();
                 ImGui::TableNextColumn();
                 if (row.branch)

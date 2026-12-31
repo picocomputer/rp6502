@@ -63,7 +63,7 @@ void vars_stack_draw(const char *title, bool *open)
             if (ImGui::Selectable(text, i == g_frame, ImGuiSelectableFlags_SpanAllColumns))
             {
                 g_frame = i;
-                code_show(frames[i].at);
+                select_set(SELECT_ANY, false, frames[i].at, 1);
             }
             ImGui::TableNextColumn();
             if (w.file)
@@ -98,11 +98,16 @@ static void draw_vars(const std::vector<dap_view_var> &vars, const ImGuiTextFilt
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAllColumns;
         if (v.parts < 0)
             flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_Bullet;
+        else /* the arrow opens it, and a click on its name chooses it */
+            flags |= ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
+        const uint32_t bytes = v.size ? v.size : 1;
+        if (v.has_addr && select_has(v.xram, v.addr, bytes))
+            ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
         const bool is_open = ImGui::TreeNodeEx(v.name.c_str(), flags);
-        if (v.has_addr && ImGui::IsItemClicked() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            code_show(v.addr);
+        if (v.has_addr && ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+            select_set(SELECT_ANY, v.xram, v.addr, bytes);
         if (v.has_addr)
-            ImGui::SetItemTooltip("$%04X", v.addr);
+            ImGui::SetItemTooltip(v.xram ? "XRAM $%04X" : "$%04X", v.addr);
         Seen &seen = g_seen[ImGui::GetItemID()];
         const double now = ImGui::GetTime();
         if (seen.value != v.value)

@@ -645,6 +645,7 @@ std::vector<VarNode> g_varnodes; /* index i -> variablesReference 1000+i */
  * asks. */
 std::vector<VarNode> g_viewnodes;
 std::vector<VarNode> *g_nodes = &g_varnodes;
+std::vector<uint32_t> g_viewsizes; /* the bytes of each variable made for the overlay, in order */
 
 int var_ref(const Where &w, const dtype_t *t)
 {
@@ -925,6 +926,8 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     dap::Variable v;
     v.name = name;
     v.variablesReference = 0;
+    if (g_nodes == &g_viewnodes)
+        g_viewsizes.push_back(t ? dwarf_type_extent(t) : (uint32_t)((width == 1 || width == 4) ? width : 2));
     if (t) v.type = dwarf_type_name(t);
     if (!where.addr_ok)
     {
@@ -2023,6 +2026,8 @@ std::vector<dap_view_var> view_vars(const std::vector<dap::Variable> &vars)
     for (const dap::Variable &v : vars)
     {
         dap_view_var o;
+        /* What make_var made has its size; a row that says how many more has none. */
+        o.size = out.size() < g_viewsizes.size() ? g_viewsizes[out.size()] : 0;
         o.name = v.name;
         o.value = v.value;
         o.type = v.type.value("");
@@ -2030,6 +2035,7 @@ std::vector<dap_view_var> view_vars(const std::vector<dap::Variable> &vars)
         const std::string mem = v.memoryReference.value("");
         o.has_addr = !mem.empty();
         o.addr = o.has_addr ? (uint16_t)parse_addr(mem) : 0;
+        o.xram = o.has_addr && (parse_addr(mem) & IN_XRAM);
         out.push_back(o);
     }
     return out;
@@ -2038,7 +2044,11 @@ std::vector<dap_view_var> view_vars(const std::vector<dap::Variable> &vars)
 /* While it lives, var_ref hands out the overlay's nodes. */
 struct view_nodes
 {
-    view_nodes() { g_nodes = &g_viewnodes; }
+    view_nodes()
+    {
+        g_nodes = &g_viewnodes;
+        g_viewsizes.clear();
+    }
     ~view_nodes() { g_nodes = &g_varnodes; }
 };
 
