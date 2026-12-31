@@ -94,6 +94,16 @@ void dbg_remove_breakpoint(uint16_t a) { g_bp[a >> 3] &= (uint8_t)~(1u << (a & 7
 void dbg_clear_breakpoints(void) { memset(g_bp, 0, sizeof g_bp); }
 bool dbg_has_breakpoint(uint16_t a) { return bp_test(a); }
 
+int dbg_breakpoints(uint16_t *out, int max)
+{
+    int n = 0;
+    for (unsigned i = 0; i < sizeof g_bp; i++)
+        for (int bit = 0; g_bp[i] && bit < 8; bit++)
+            if ((g_bp[i] >> bit & 1) && n < max)
+                out[n++] = (uint16_t)(i << 3 | bit);
+    return n;
+}
+
 bool dbg_is_stopped(void) { return g_stopped; }
 int dbg_stop_reason(void) { return g_stop_reason; }
 uint16_t dbg_stop_pc(void) { return g_stop_pc; }

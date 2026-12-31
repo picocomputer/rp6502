@@ -494,7 +494,9 @@ int entry_run(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt)
         .window_title = "Picocomputer 6502",
         .enable_dragndrop = true,
         .enable_clipboard = true,
-        .clipboard_size = 65536,
+        .clipboard_size = APP_CLIPBOARD_SIZE,
+        /* Nothing here draws with depth. */
+        .depth_format = SAPP_PIXELFORMAT_NONE,
         .logger.func = app_log,
 #ifdef SOKOL_GLES3
         /* GLES 3.0 is all the drawing here needs. On Linux sokol would ask

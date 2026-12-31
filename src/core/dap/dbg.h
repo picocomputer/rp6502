@@ -57,6 +57,8 @@ void dbg_clear_breakpoints(void);
 void dbg_add_breakpoint(uint16_t addr);
 void dbg_remove_breakpoint(uint16_t addr);
 bool dbg_has_breakpoint(uint16_t addr);
+/* The addresses with a breakpoint, in rising order: how many were written. */
+int dbg_breakpoints(uint16_t *out, int max);
 
 /* Runs after a breakpoint address matches; returning false keeps the machine
  * running, which is how a condition, a hit count, or a logpoint is expressed.

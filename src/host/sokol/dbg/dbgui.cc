@@ -92,14 +92,17 @@ static ui_audio_t g_audio;
 static float g_audio_samples[AUD_VIZ_SAMPLES];
 static bool g_inited;
 static bool g_control_open = false;  /* the native "Debug Control" window */
+static bool g_step_keys;             /* a window with the step keys has the focus */
 static bool g_credits_open = false;  /* the native "Credits" about box */
 static bool g_rom_help_open = false; /* the loaded ROM's "help" asset viewer */
 static float g_menu_h;              /* main-menu-bar height in ImGui points (see dbgui_menu_height) */
 
-/* UI scale. Native ProggyClean is DBGUI_FONT_BASE px; the Options menu offers these
- * multipliers, applied as style.FontSizeBase = base * scale each frame (font, in
- * dbgui_new_frame) and via style.ScaleAllSizes (widget spacing/padding/rounding,
- * rebuilt from g_style_base on change). Persisted via the [RP6502UI][Scale] ini section. */
+/* UI scale. The font is DBGUI_FONT_BASE px at 1.0x; the Options menu offers these
+ * multipliers, applied as style.FontScaleMain each frame (font, in dbgui_new_frame)
+ * and via style.ScaleAllSizes (widget spacing/padding/rounding, rebuilt from
+ * g_style_base on change). ProggyClean, a bitmap, is sharp only at whole multiples,
+ * so the scales between them take ProggyForever, the same letters as outlines.
+ * Persisted via the [RP6502UI][Look] ini section. */
 static const float DBGUI_FONT_BASE = 13.0f;
 static const struct
 {
@@ -110,11 +113,14 @@ static const struct
     {1.75f, "1.75x"}, {2.0f, "2.0x"}, {2.5f, "2.5x"},
 };
 static float g_ui_scale = 1.0f;
+static ImFont *g_font_bitmap, *g_font_vector;
 /* Pristine (unscaled) style captured in dbgui_init; dbgui_apply_ui_scale re-derives the
  * scaled sizes from it so repeated changes don't accumulate ScaleAllSizes' truncation. */
 static ImGuiStyle g_style_base;
 static bool g_style_base_valid = false;
-static int g_theme = 0; /* Options > Theme: 0=Dark 1=Light 2=Classic (session-only) */
+static int g_theme = 0;      /* Options > Theme: 0=Dark 1=Light 2=Classic */
+static float g_alpha = 1.0f; /* Options > UI Alpha */
+static float g_bg_alpha;     /* Options > BG Alpha; 0 is the theme's own */
 
 /* Rebuild the widget metrics (spacing/padding/rounding/...) from the pristine base at
  * g_ui_scale, preserving the live theme colors + alpha. ScaleAllSizes truncates every
@@ -135,18 +141,45 @@ static void dbgui_apply_ui_scale(void)
     style.Alpha = alpha;
 }
 
-/* Select the UI scale, snapping to one of the offered multipliers; mark the ini dirty
- * so the choice survives a restart (a style change alone doesn't dirty ImGui). */
-static void dbgui_set_ui_scale(float scale)
+/* Select the UI scale, snapping to one of the offered multipliers. True when it
+ * changed, and the caller then marks the ini dirty so the choice survives a
+ * restart (a style change alone doesn't dirty ImGui). */
+static bool dbgui_set_ui_scale(float scale)
 {
     for (auto &e : DBGUI_UI_SCALES)
         if (fabsf(e.scale - scale) < 0.01f && g_ui_scale != e.scale)
         {
             g_ui_scale = e.scale;
             dbgui_apply_ui_scale();
-            ImGui::GetIO().WantSaveIniSettings = true;
-            return;
+            return true;
         }
+    return false;
+}
+
+/* The theme's colors, then the two alphas of the Options menu over them. */
+static void dbgui_apply_theme(void)
+{
+    if (g_theme == 1)
+        ImGui::StyleColorsLight();
+    else if (g_theme == 2)
+        ImGui::StyleColorsClassic();
+    else
+        ImGui::StyleColorsDark();
+    ImGuiStyle &style = ImGui::GetStyle();
+    style.Alpha = g_alpha;
+    if (g_bg_alpha > 0.0f)
+        style.Colors[ImGuiCol_WindowBg].w = g_bg_alpha;
+}
+
+/* A text that can be selected and copied, which fills the rest of the window. */
+static void dbgui_text_block(const char *id, const char *text)
+{
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+    ImGui::InputTextMultiline(id, const_cast<char *>(text), std::strlen(text) + 1, ImVec2(-FLT_MIN, -FLT_MIN),
+                              ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 }
 
 /* Credits masthead: 64x64 icon + RP6502-EMU title (integer-scaled bitmap font). */
@@ -291,58 +324,108 @@ static void memedit_write(int layer, uint16_t addr, uint8_t data, void *user)
     }
 }
 
-/* The native control window: run state + step/continue/pause + breakpoints, all
- * driving dbg.c (the same engine VS Code drives over DAP). */
+/* Where an address is in the program: "$0205 main  src/main.c:12", with what
+ * of it is known. */
+static void dbgui_where(uint16_t addr, char *out, size_t size)
+{
+    const char *func = dwarf_line_addr_to_func(program_lines(), addr);
+    const char *file;
+    int line;
+    int n = std::snprintf(out, size, "$%04X", addr);
+    if (func && n < (int)size)
+        n += std::snprintf(out + n, size - (size_t)n, " %s", func);
+    if (dwarf_line_addr_to_src(program_lines(), addr, &file, &line) && n < (int)size)
+        std::snprintf(out + n, size - (size_t)n, "  %s:%d", file, line);
+}
+
+/* The native control window: where the program is, step/continue/pause and the
+ * breakpoints, all driving dbg.c (the same engine VS Code drives over DAP). Its
+ * keys are the Disassembler's, and like those they act only while this window
+ * has the focus: every other key is the program's. */
 static void draw_control(void)
 {
     if (!g_control_open)
         return;
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 28, ImGui::GetFontSize() * 16), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Debug Control", &g_control_open))
     {
-        const bool stopped = dbg_is_stopped();
-        if (!sys_running())
-            ImGui::Text("exited (code %d)", proc_get_exit_code()); /* no CPU to step/pause */
-        else if (stopped)
-            ImGui::Text("STOPPED at $%04X", dbg_stop_pc());
+        char where[160];
+        const bool running = sys_running();
+        const bool stopped = running && dbg_is_stopped();
+        if (!running)
+            ImGui::Text("Exited with code %d", proc_get_exit_code()); /* no CPU to step/pause */
         else
-            ImGui::TextUnformatted("running");
-
-        if (stopped)
         {
-            if (ImGui::Button("Continue"))
-                dbg_continue();
-            ImGui::SameLine();
-            if (ImGui::Button("Step Into"))
-                dbg_step(DBG_STEP_INSTR);
-            ImGui::SameLine();
-            if (ImGui::Button("Step Over"))
-                dbg_step(DBG_STEP_LINE_OVER);
+            dbgui_where(stopped ? dbg_stop_pc() : g_dbg.dbg.cur_op_pc, where, sizeof where);
+            ImGui::Text("%s %s", stopped ? "Paused at" : "Running at", where);
         }
-        else if (sys_running() && ImGui::Button("Pause"))
+
+        const bool focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        g_step_keys = g_step_keys || focus;
+        auto button = [&](const char *label, ImGuiKey key, const char *key_name, bool enabled) {
+            ImGui::BeginDisabled(!enabled);
+            bool hit = ImGui::Button(label);
+            ImGui::SetItemTooltip("%s", key_name);
+            ImGui::EndDisabled();
+            return enabled && (hit || (focus && ImGui::IsKeyPressed(key, key != ImGuiKey_F5 && key != ImGuiKey_F6)));
+        };
+        if (button("Continue", ImGuiKey_F5, "F5", stopped))
+            dbg_continue();
+        ImGui::SameLine();
+        if (button("Pause", ImGuiKey_F6, "F6", running && !stopped))
             dbg_request_pause();
-
-        ImGui::Separator();
-        static char bpbuf[8] = "";
-        ImGui::SetNextItemWidth(80);
-        ImGui::InputText("hex", bpbuf, sizeof bpbuf, ImGuiInputTextFlags_CharsHexadecimal);
-        unsigned a = 0;
         ImGui::SameLine();
-        if (ImGui::Button("Add BP") && std::sscanf(bpbuf, "%x", &a) == 1)
-            dbg_add_breakpoint((uint16_t)a);
+        if (button("Step Into", ImGuiKey_F11, "F11", stopped))
+            dbg_step(DBG_STEP_INSTR);
         ImGui::SameLine();
-        if (ImGui::Button("Del BP") && std::sscanf(bpbuf, "%x", &a) == 1)
-            dbg_remove_breakpoint((uint16_t)a);
+        if (button("Step Over", ImGuiKey_F10, "F10", stopped))
+            dbg_step(DBG_STEP_LINE_OVER);
 
-        ImGui::TextUnformatted("Breakpoints:");
-        bool first_bp = true;
-        for (int addr = 0; addr <= 0xFFFF; addr++)
-            if (dbg_has_breakpoint((uint16_t)addr))
+        ImGui::SeparatorText("Breakpoints");
+        static char text[64];
+        static char why[128];
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+        bool add = ImGui::InputTextWithHint("##at", "name or hex address", text, sizeof text,
+                                            ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        add = ImGui::Button("Add") || add;
+        if (add && text[0])
+        {
+            program_value_t value;
+            char *end;
+            unsigned long hex = std::strtoul(text[0] == '$' ? text + 1 : text, &end, 16);
+            why[0] = 0;
+            if (program_look_up(PROGRAM_ADDRESS, text, std::strlen(text), &value, why, sizeof why) &&
+                value.address && !value.xram)
+                dbg_add_breakpoint((uint16_t)value.value), text[0] = why[0] = 0;
+            else if (!*end && hex <= 0xFFFF)
+                dbg_add_breakpoint((uint16_t)hex), text[0] = why[0] = 0;
+            else if (!why[0])
+                std::snprintf(why, sizeof why, "'%s' is no address", text);
+        }
+        if (why[0])
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
+
+        static uint16_t at[256];
+        int count = dbg_breakpoints(at, 256);
+        if (count && ImGui::BeginTable("##breakpoints", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY))
+        {
+            ImGui::TableSetupColumn("where", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("remove", ImGuiTableColumnFlags_WidthFixed);
+            for (int i = 0; i < count; i++)
             {
-                if (!first_bp)
-                    ImGui::SameLine();
-                first_bp = false;
-                ImGui::Text("$%04X", addr);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                dbgui_where(at[i], where, sizeof where);
+                ImGui::TextUnformatted(where);
+                ImGui::TableNextColumn();
+                ImGui::PushID(i);
+                if (ImGui::SmallButton("Remove"))
+                    dbg_remove_breakpoint(at[i]);
+                ImGui::PopID();
             }
+            ImGui::EndTable();
+        }
     }
     ImGui::End();
 }
@@ -352,20 +435,20 @@ static void draw_credits(void)
 {
     if (!g_credits_open)
         return;
-    ImGui::SetNextWindowSize(ImVec2(620, 420), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(620 * g_ui_scale, 420 * g_ui_scale), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Credits", &g_credits_open))
     {
         const float icon = 64.0f * g_ui_scale;
         ImGui::Image(g_credits_icon_texid, ImVec2(icon, icon));
         ImGui::SameLine();
         /* Title tracks the UI scale so it stays balanced with the (also scaled) icon. */
-        ImGui::PushFont(nullptr, DBGUI_FONT_BASE * CREDITS_TITLE_SCALE * g_ui_scale);
+        ImGui::PushFont(nullptr, DBGUI_FONT_BASE * CREDITS_TITLE_SCALE);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (icon - ImGui::GetTextLineHeight()) * 0.5f);
         ImGui::TextUnformatted("RP6502-EMU");
         ImGui::PopFont();
         ImGui::TextUnformatted(version_string());
         ImGui::Spacing();
-        ImGui::TextUnformatted(EMU_CREDITS);
+        dbgui_text_block("##credits", EMU_CREDITS);
     }
     ImGui::End();
 }
@@ -386,12 +469,10 @@ static void draw_rom_help(void)
     }
     if (!g_rom_help_open)
         return;
-    ImGui::SetNextWindowSize(ImVec2(560, 480), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(560 * g_ui_scale, 480 * g_ui_scale), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("ROM Help", &g_rom_help_open))
     {
-        ImGui::PushTextWrapPos(0.0f); /* wrap at the window's right edge */
-        ImGui::TextUnformatted(have_help ? help : "This ROM has no help.");
-        ImGui::PopTextWrapPos();
+        dbgui_text_block("##help", have_help ? help : "This ROM has no help.");
     }
     ImGui::End();
 }
@@ -544,24 +625,35 @@ static void chips_ini_writeall(ImGuiContext *, ImGuiSettingsHandler *handler, Im
     }
 }
 
-/* [RP6502UI][Scale] handler: persists the menu's UI scale choice. "Font" is the legacy
- * subsection name (pre "scale everything"), still read so an old dbgui.ini migrates. */
+/* [RP6502UI][Look] handler: the Options menu's UI scale, theme and alphas. "Scale"
+ * and "Font" are the section's older names, still read so an old dbgui.ini migrates. */
 static void rp6502ui_ini_clear(ImGuiContext *, ImGuiSettingsHandler *) {}
 static void *rp6502ui_ini_readopen(ImGuiContext *, ImGuiSettingsHandler *, const char *name)
 {
-    return (std::strcmp(name, "Scale") == 0 || std::strcmp(name, "Font") == 0)
+    return (std::strcmp(name, "Look") == 0 || std::strcmp(name, "Scale") == 0 || std::strcmp(name, "Font") == 0)
                ? (void *)1
                : nullptr; /* non-null: read lines */
 }
 static void rp6502ui_ini_readline(ImGuiContext *, ImGuiSettingsHandler *, void *, const char *line)
 {
-    float scale = 0.0f;
-    if (std::sscanf(line, "Scale=%f", &scale) == 1)
-        dbgui_set_ui_scale(scale); /* snaps to / ignores an out-of-set value */
+    float f = 0.0f;
+    int i = 0;
+    if (std::sscanf(line, "Scale=%f", &f) == 1)
+        dbgui_set_ui_scale(f); /* snaps to / ignores an out-of-set value */
+    else if (std::sscanf(line, "Theme=%d", &i) == 1 && i >= 0 && i <= 2)
+        g_theme = i;
+    else if (std::sscanf(line, "Alpha=%f", &f) == 1 && f >= 0.1f && f <= 1.0f)
+        g_alpha = f;
+    else if (std::sscanf(line, "BgAlpha=%f", &f) == 1 && f >= 0.1f && f <= 1.0f)
+        g_bg_alpha = f;
 }
+static void rp6502ui_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *) { dbgui_apply_theme(); }
 static void rp6502ui_ini_writeall(ImGuiContext *, ImGuiSettingsHandler *handler, ImGuiTextBuffer *buf)
 {
-    buf->appendf("[%s][Scale]\nScale=%g\n\n", handler->TypeName, g_ui_scale);
+    buf->appendf("[%s][Look]\nScale=%g\nTheme=%d\nAlpha=%g\n", handler->TypeName, g_ui_scale, g_theme, g_alpha);
+    if (g_bg_alpha > 0.0f)
+        buf->appendf("BgAlpha=%g\n", g_bg_alpha);
+    buf->append("\n");
 }
 
 /* The [RP6502][PICO] block and the dummy [Window][Manager] entry ride in
@@ -607,6 +699,7 @@ static void dbgui_register_settings_handlers(void)
     ui_h.ClearAllFn = rp6502ui_ini_clear;
     ui_h.ReadOpenFn = rp6502ui_ini_readopen;
     ui_h.ReadLineFn = rp6502ui_ini_readline;
+    ui_h.ApplyAllFn = rp6502ui_ini_applyall;
     ui_h.WriteAllFn = rp6502ui_ini_writeall;
     ImGui::AddSettingsHandler(&ui_h);
 
@@ -699,31 +792,35 @@ static void dbgui_draw_menu(void)
             if (ImGui::BeginMenu("UI Scale"))
             {
                 for (auto &e : DBGUI_UI_SCALES)
-                    if (ImGui::MenuItem(e.label, nullptr, g_ui_scale == e.scale))
-                        dbgui_set_ui_scale(e.scale);
+                    if (ImGui::MenuItem(e.label, nullptr, g_ui_scale == e.scale) && dbgui_set_ui_scale(e.scale))
+                        ImGui::MarkIniSettingsDirty();
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Theme"))
             {
-                if (ImGui::MenuItem("Dark", nullptr, g_theme == 0))
-                {
-                    g_theme = 0;
-                    ImGui::StyleColorsDark();
-                }
-                if (ImGui::MenuItem("Light", nullptr, g_theme == 1))
-                {
-                    g_theme = 1;
-                    ImGui::StyleColorsLight();
-                }
-                if (ImGui::MenuItem("Classic", nullptr, g_theme == 2))
-                {
-                    g_theme = 2;
-                    ImGui::StyleColorsClassic();
-                }
+                static const char *const themes[] = {"Dark", "Light", "Classic"};
+                for (int i = 0; i < 3; i++)
+                    if (ImGui::MenuItem(themes[i], nullptr, g_theme == i))
+                    {
+                        g_theme = i;
+                        dbgui_apply_theme();
+                        ImGui::MarkIniSettingsDirty();
+                    }
                 ImGui::EndMenu();
             }
-            ImGui::SliderFloat("UI Alpha", &ImGui::GetStyle().Alpha, 0.1f, 1.0f);
-            ImGui::SliderFloat("BG Alpha", &ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w, 0.1f, 1.0f);
+            /* The sliders act as they move, and are saved when let go. */
+            float bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w;
+            if (ImGui::SliderFloat("UI Alpha", &g_alpha, 0.1f, 1.0f))
+                dbgui_apply_theme();
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                ImGui::MarkIniSettingsDirty();
+            if (ImGui::SliderFloat("BG Alpha", &bg, 0.1f, 1.0f))
+            {
+                g_bg_alpha = bg;
+                dbgui_apply_theme();
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                ImGui::MarkIniSettingsDirty();
             ImGui::Separator();
             ImGui::MenuItem("ROM Help", nullptr, &g_rom_help_open);
             ImGui::MenuItem("Credits", nullptr, &g_credits_open);
@@ -735,8 +832,12 @@ static void dbgui_draw_menu(void)
         char stats[24];
         std::snprintf(stats, sizeof stats, "%.1f ms  %.1f FPS", ms, fps);
         float pad = ImGui::GetStyle().ItemSpacing.x + ImGui::GetFontSize() * 0.5f;
-        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats).x - pad);
-        ImGui::TextUnformatted(stats);
+        float at = ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats).x - pad;
+        if (at > ImGui::GetCursorPosX()) /* not over the menus of a narrow window */
+        {
+            ImGui::SameLine(at);
+            ImGui::TextUnformatted(stats);
+        }
         ImGui::EndMainMenuBar();
     }
 }
@@ -862,7 +963,8 @@ void dbgui_init(float display_scale)
      * each frame, and app_frame renders the overlay at a dpi_scale of 1.0, so
      * at a whole-multiple UI scale each glyph texel lands on one framebuffer
      * pixel. */
-    ImGui::GetIO().Fonts->AddFontDefaultBitmap();
+    g_font_bitmap = ImGui::GetIO().Fonts->AddFontDefaultBitmap();
+    g_font_vector = ImGui::GetIO().Fonts->AddFontDefaultVector();
 
     /* Static icon for the Credits masthead: pixels at creation, unlike the
      * ui_dbg heatmap in tex_create, which is written again each update. */
@@ -1034,7 +1136,9 @@ void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale)
 {
     /* Set before simgui_new_frame: ImGui::NewFrame latches style.FontSizeBase for
      * the whole frame (UpdateFontsNewFrame), so this applies without a frame lag. */
-    ImGui::GetStyle().FontSizeBase = DBGUI_FONT_BASE * g_ui_scale;
+    ImGui::GetStyle().FontSizeBase = DBGUI_FONT_BASE;
+    ImGui::GetStyle().FontScaleMain = g_ui_scale;
+    ImGui::GetIO().FontDefault = g_ui_scale == floorf(g_ui_scale) ? g_font_bitmap : g_font_vector;
     simgui_frame_desc_t fd{};
     fd.width = width;
     fd.height = height;
@@ -1172,7 +1276,8 @@ void dbgui_draw(void)
      * sizes the canvas to that central node, so docked panels take space beside the
      * screen rather than over it. */
     ImGuiID dockspace_id = ImGui::DockSpaceOverViewport(
-        0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+        0, ImGui::GetMainViewport(),
+        ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
     if (const ImGuiDockNode *central = ImGui::DockBuilderGetCentralNode(dockspace_id))
     {
         const float s = ImGui::GetIO().DisplayFramebufferScale.x; /* points -> fb px */
@@ -1184,6 +1289,13 @@ void dbgui_draw(void)
     }
     else
         g_canvas_valid = false;
+    /* The step keys are the debugger's while one of the two windows that act on
+     * them has the focus, and the program's otherwise. */
+    {
+        const ImGuiWindow *dis = ImGui::FindWindowByName(g_dbg.ui.title);
+        const ImGuiWindow *nav = GImGui->NavWindow;
+        g_step_keys = dis && nav && nav->RootWindow == dis->RootWindow;
+    }
     draw_control();
     draw_credits();
     draw_rom_help();
@@ -1368,6 +1480,16 @@ bool dbgui_handle_event(const void *evp)
     {
     case SAPP_EVENTTYPE_KEY_DOWN:
     case SAPP_EVENTTYPE_KEY_UP:
+        if (g_step_keys)
+            switch (e->key_code)
+            {
+            case SAPP_KEYCODE_F5: case SAPP_KEYCODE_F6: case SAPP_KEYCODE_F8:
+            case SAPP_KEYCODE_F9: case SAPP_KEYCODE_F10: case SAPP_KEYCODE_F11:
+                return true;
+            default:
+                break;
+            }
+        return io.WantCaptureKeyboard;
     case SAPP_EVENTTYPE_CHAR:
     case SAPP_EVENTTYPE_CLIPBOARD_PASTED:
         return io.WantCaptureKeyboard;

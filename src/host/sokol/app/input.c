@@ -7,6 +7,7 @@
 
 #include "host/sokol/app/input.h"
 
+#include "host/sokol/app/app.h"
 #include "host/sokol/app/gfx.h"
 #include "host/sokol/app/entry.h"
 #include "core/hid/keyboard.h"
@@ -145,6 +146,13 @@ static void input_paste_clipboard(void)
 {
     input_too_big = false;
     const char *text = sapp_get_clipboard_string();
+#ifdef __APPLE__
+    /* sokol reports a clipboard that does not fit on Windows and X11, and on
+     * macOS cuts it to the buffer without a word. One that fills the buffer
+     * is taken for cut, so it pastes nothing there too. */
+    if (strlen(text) >= APP_CLIPBOARD_SIZE - 1)
+        input_too_big = true;
+#endif
     evq_text_to_machine(EVQ_PASTE, input_too_big ? "" : text);
 }
 #endif

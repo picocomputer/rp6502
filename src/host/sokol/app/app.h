@@ -12,6 +12,9 @@
 
 struct sapp_event;
 
+/* The longest text the desktop's clipboard hands over, with its end. */
+#define APP_CLIPBOARD_SIZE 65536
+
 /* Seed the application from the launch options and report the window's initial
  * size in pixels: the canvas aspect at the requested scale plus the debugger's
  * menu strip, or the size the last debug session was left at when the debugger
