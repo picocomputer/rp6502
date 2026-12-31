@@ -101,7 +101,8 @@ static struct
 
     script_wait_t wait; /* NULL for a line that needs no frame */
     uint64_t budget, elapsed; /* in frames */
-    bool held; /* for a debugger: hold the machine when the line is done, as before it */
+    bool held; /* for a debugger: hold the machine when the line is done. As it was before
+                * the line, but always after a command that is there to run the program. */
     bool went; /* the line let the machine run */
     bool holding; /* it is done, and the machine has to be held again */
     bool paused; /* the user wants a pause */
@@ -341,6 +342,13 @@ static value_status_t script_wait_true(bool *done)
     value_t v;
     value_clear(&script.pool);
     const value_status_t status = script_holds(done, &v);
+    /* At the first look: a mistake holds nothing, and the user can let it go later. A
+     * free machine ran while the line was read. */
+    if (status == VALUE_OK && !script.went)
+    {
+        script.held = true;
+        script.went = *done && !dbg_is_stopped();
+    }
     if (status != VALUE_OK || *done || script_waits())
         return status;
     script_timed_out();
@@ -377,8 +385,10 @@ static value_status_t script_run(void)
 {
     if (!expr_keyword(&script.e, "to"))
     {
+        const value_status_t status = script_frames(1, UINT32_MAX, &script.budget);
         script.wait = script_wait_frames;
-        return script_frames(1, UINT32_MAX, &script.budget);
+        script.held |= status == VALUE_OK;
+        return status;
     }
     value_t v;
     int overlay;
@@ -424,14 +434,19 @@ static value_status_t script_call(void)
     for (int i = 0; i < 3 && status == VALUE_OK && expr_more(&script.e); i++)
     {
         int64_t number = 0;
+        const char *start = script.e.s;
+        if (expr_keyword(&script.e, "within"))
+        {
+            script.e.s = start;
+            break;
+        }
         status = expr_read(&script.e, NULL, &v);
         if (status == VALUE_OK)
             status = value_in_range(pool, names[i], &v, 0, 255, &number);
         registers[i] = (int)number;
     }
-    script.timed_len = (size_t)(script.e.s - script.line);
     if (status == VALUE_OK)
-        status = expr_end(&script.e);
+        status = script_within();
     if (status != VALUE_OK)
         return status;
     program_look();
@@ -439,7 +454,6 @@ static value_status_t script_call(void)
         return value_fail(pool, VALUE_REFUSED, "overlay '%s' is not loaded", program_overlays()->at[overlay].name);
     if (!sys_running())
         return value_fail(pool, VALUE_REFUSED, "the program is not running");
-    script.budget = SCRIPT_WAIT_FRAMES;
     script.wait = script_wait_call;
     script.went = script.held = true;
     hold_call(script.addr, registers);
@@ -731,6 +745,7 @@ static value_status_t script_wav(void)
     if (status != VALUE_OK)
         return status;
     script.wait = script_wait_wav;
+    script.held = true;
     /* What nothing has played is of frames before. */
     if (script_is_open() && !wav_played())
         script_sound();

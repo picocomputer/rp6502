@@ -259,25 +259,46 @@ UTEST(debugger, a_free_machine_goes_on)
                               "uint8(deep)", NULL}, 1, &frames);
     ASSERT_STREQ(answers, "3\ntrue\n-\n-\n\"a\\n\"\n!symbol 'nope' is not defined\n-\n9\n");
     ASSERT_EQ(frames, 0ul);
-    ask((const char *const[]){"run 3", "status.running", "expect 0", "wait 1", NULL}, 10, &frames);
-    ASSERT_STREQ(answers, "-\ntrue\n!expected 0, got 0\n-\n");
-    ASSERT_EQ(frames, 3ul);
-    ASSERT_STREQ(ASK("status.a = 5", "wait 0 within 2"), "-\n!wait 0 timed out after 2 frames, got 0\n");
+    ASSERT_STREQ(ASK("status.a = 5", "status.running", "expect 0", "run nope", "wait nope", "wait -\"a\"", "input \"a\""),
+                 "-\ntrue\n!expected 0, got 0\n!symbol 'nope' is not defined\n!symbol 'nope' is not defined\n"
+                 "!bad operand type for unary -: 'str'\n-\n");
     ASSERT_FALSE(dbg_is_stopped());
     ASSERT_EQ(reported, 0);
     const unsigned long before = vga_frame_count();
     turn();
     turn();
     ASSERT_EQ(vga_frame_count() - before, 2ul);
-    /* But for these two, which hold it where they end. */
-    ASSERT_STREQ(ASK("run to second", "status.pc == second"), "-\ntrue\n");
-    ASSERT_TRUE(dbg_is_stopped());
-    ASSERT_EQ(reported, 1);
-    dbg_continue();
-    turn();
-    ASSERT_STREQ(ASK("call twice 4", "status.a"), "-\n8\n");
-    ASSERT_TRUE(dbg_is_stopped());
-    ASSERT_EQ(reported, 2);
+}
+
+/* catches: a line that is there to run the program, and lets it get away before anyone
+ * can look at it. */
+UTEST(debugger, what_runs_a_free_machine_holds_it)
+{
+    static const struct
+    {
+        const char *line, *look, *want;
+    } cases[] = {
+        {"run 3", "1", "-\n1\n"},
+        {"run to second", "status.pc == second", "-\ntrue\n"},
+        {"call twice 4", "status.a", "-\n8\n"},
+        {"call twice 4 within 9", "status.a", "-\n8\n"},
+        {"call forever within 2", "1", "!call forever timed out after 2 frames at $"},
+        {"wait 1", "1", "-\n1\n"},
+        {"wait 0 within 2", "1", "!wait 0 timed out after 2 frames, got 0\n1\n"},
+        {"wav \"" TEST_SCRATCH "/held.wav\" 2", "1", "-\n1\n"},
+    };
+    ASSERT_TRUE(session(false));
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)
+    {
+        ASSERT_FALSE(dbg_is_stopped());
+        reported = 0;
+        const char *got = ASK(cases[i].line, cases[i].look);
+        ASSERT_STRNEQ(got, cases[i].want, strlen(cases[i].want));
+        ASSERT_TRUE(dbg_is_stopped());
+        ASSERT_EQ(reported, 1);
+        dbg_continue();
+        turn();
+    }
 }
 
 UTEST(debugger, a_held_machine_is_held_again)

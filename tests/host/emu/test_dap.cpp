@@ -483,17 +483,15 @@ UTEST(console, a_free_program_goes_on)
     Client c;
     c.at_main();
     c.go();
-    ASSERT_TEXT("ok", c.line("run 3"));
     ASSERT_TEXT("ok", c.line("status.a = 1"));
     ASSERT_TEXT("ok", c.line("status.pc = second"));
-    ASSERT_TEXT("!wait 0 timed out after 2 frames, got 0", c.line("wait 0 within 2"));
     ASSERT_TEXT("", c.happened());
     c.pause();
     ASSERT_TEXT("pause", c.stop().reason);
 }
 
 /* catches: a result that is gone before anyone can look at it. */
-UTEST(console, run_to_and_call_hold_a_free_program)
+UTEST(console, what_runs_a_free_program_holds_it)
 {
     Client c;
     c.at_main();
@@ -507,6 +505,12 @@ UTEST(console, run_to_and_call_hold_a_free_program)
     ASSERT_TEXT("pause ", c.happened());
     c.go();
     ASSERT_TEXT("!call forever timed out after 600 frames at $", c.line("call forever").substr(0, 45));
+    ASSERT_TEXT("pause ", c.happened());
+    c.go();
+    ASSERT_TEXT("ok", c.line("run 3"));
+    ASSERT_TEXT("pause ", c.happened());
+    c.go();
+    ASSERT_TEXT("ok", c.line("wait 1"));
     ASSERT_TEXT("pause ", c.happened());
 }
 
@@ -625,11 +629,11 @@ UTEST(console, a_program_that_exited)
     c.happened();
     /* It begins where start: was. */
     ASSERT_TEXT("ok\nok\nok", c.line("load \"" TEST_STDIO "\"\ninput \"a\\n\"\nwait \"a\""));
-    ASSERT_TEXT("> ", c.happened());
+    ASSERT_TEXT("> pause ", c.happened());
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
     ASSERT_TEXT("ok", c.line("load \"" TEST_FIXTURE "\""));
-    ASSERT_TEXT("exited > ", c.happened());
+    ASSERT_TEXT("> exited > ", c.happened());
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
     c.at("main:");
