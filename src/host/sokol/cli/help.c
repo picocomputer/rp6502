@@ -39,7 +39,7 @@ static const char help_commands[] =
     "run frames                      - Run for that many frames.\n"
     "run to address (within frames)  - Run until the 6502 gets to the address.\n"
     "call address (a) (x) (y)        - Run a routine until it returns.\n"
-    "pause                           - Pause the program.\n"
+    "pause                           - Pause the program, in your editor.\n"
     "continue                        - Continue the program after a pause.\n"
     "input \"text\"|key ...            - Type into the console.\n"
     "peek memory                     - Read memory the way the 6502 does.\n"
@@ -154,7 +154,7 @@ static const struct
      "  pause\n"
      "  run 1\n"
      "  continue\n"},
-    {" input ",
+    {" input eof ",
      "Usage:\n"
      "  input \"<text>\"|<key> ... (within <frames>)\n"
      "\n"
@@ -248,7 +248,7 @@ static const struct
      "  profile start\n"
      "  run 600\n"
      "  profile stop \"game.json\"\n"},
-    {" name names address define sizeof countof ",
+    {" name names symbol symbols address define sizeof countof ",
      "A symbol of your program. The symbol of a variable or a function is an address. By itself on a line, it shows everything that is known about it.\n"
      "\n"
      "  <name>            The address, or the number of a constant.\n"
