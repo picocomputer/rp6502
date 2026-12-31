@@ -148,6 +148,12 @@ void os_console_init(void)
                                               : fd == 1 ? stdout
                                                         : stderr) == NULL)
                 break;
+    /* A file or a pipe gets the bytes that the program writes, with no \r put
+     * before each \n. */
+    if (!os_console_is_terminal())
+        _setmode(1, _O_BINARY);
+    if (!os_console_stderr_is_terminal())
+        _setmode(2, _O_BINARY);
     atexit(con_restore);
 }
 

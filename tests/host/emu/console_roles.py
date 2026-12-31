@@ -16,11 +16,11 @@ import pty
 import re
 import select
 import subprocess
+import sys
 import termios
 import time
 
 import rp6502
-from rp6502_rom import main
 
 QUERIES = (b"\x1b[6n", b"\x1b[999;999H", b"\x1b[>c", b" q")
 
@@ -109,4 +109,4 @@ TESTS = {
     "console_headless_pipe": test_console_headless_pipe,
     "console_window": test_console_window,
 }
-main(globals())
+TESTS[sys.argv.pop(1)]()

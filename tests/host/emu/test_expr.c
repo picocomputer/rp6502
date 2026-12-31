@@ -13,80 +13,374 @@
 
 UTEST_MAIN();
 
-static const char *const expr_names[] = {
-    "ok", "bad", "unknown", "ambiguous", "zero",
-    "overflow", "shift", "float", "divide", "refused",
+/* By value_status_t. */
+static const char *const statuses[] = {
+    "ok", "syntax", "name", "type", "index", "key", "range", "zero", "overflow", "float", "refused",
 };
 
+static value_pool_t pool;
+
+static bool same(const char *name, const char *text, size_t len)
+{
+    return strlen(name) == len && !memcmp(name, text, len);
+}
+
 /* The same names as NAMES and REFUSED in expr_cases.py. */
-static expr_status_t lookup(expr_form_t form, const char *name, size_t len,
-                            int64_t *value)
+static value_status_t lookup(value_pool_t *p, expr_form_t form, const char *name, size_t len, value_t *out,
+                             expr_origin_t *origin)
 {
     static const struct
     {
         expr_form_t form;
         const char *name;
-        expr_status_t status;
+        value_status_t status;
         int64_t value;
     } names[] = {
-        {EXPR_NAME, "a", EXPR_OK, 7},
-        {EXPR_NAME, "b", EXPR_OK, -3},
-        {EXPR_NAME, "p.q", EXPR_OK, 0x1234},
-        {EXPR_NAME, "INT64_MAX", EXPR_OK, INT64_MAX},
-        {EXPR_NAME, "INT64_MIN", EXPR_OK, INT64_MIN},
-        {EXPR_ADDRESS, "a", EXPR_OK, 7},
-        {EXPR_DEFINE, "b", EXPR_OK, -3},
-        {EXPR_SIZEOF, "t", EXPR_OK, 12},
-        {EXPR_COUNTOF, "t", EXPR_OK, 6},
-        {EXPR_SIZEOF, "src/m.c/t", EXPR_OK, 12},
-        {EXPR_COUNTOF, "src/m.c/t", EXPR_OK, 6},
-        {EXPR_DEFINE, "src/m.c/p.q", EXPR_OK, 0x1234},
-        {EXPR_ADDRESS, "b", EXPR_REFUSED, 0},
-        {EXPR_DEFINE, "a", EXPR_REFUSED, 0},
-        {EXPR_SIZEOF, "b", EXPR_REFUSED, 0},
-        {EXPR_COUNTOF, "a", EXPR_REFUSED, 0},
+        {EXPR_NAME, "a", VALUE_OK, 7},
+        {EXPR_NAME, "b", VALUE_OK, -3},
+        {EXPR_NAME, "p.q", VALUE_OK, 0x1234},
+        {EXPR_NAME, "INT64_MAX", VALUE_OK, INT64_MAX},
+        {EXPR_NAME, "INT64_MIN", VALUE_OK, INT64_MIN},
+        {EXPR_ADDRESS, "a", VALUE_OK, 7},
+        {EXPR_DEFINE, "b", VALUE_OK, -3},
+        {EXPR_SIZEOF, "t", VALUE_OK, 12},
+        {EXPR_COUNTOF, "t", VALUE_OK, 6},
+        {EXPR_SIZEOF, "src/m.c/t", VALUE_OK, 12},
+        {EXPR_COUNTOF, "src/m.c/t", VALUE_OK, 6},
+        {EXPR_DEFINE, "src/m.c/p.q", VALUE_OK, 0x1234},
+        {EXPR_ADDRESS, "b", VALUE_REFUSED, 0},
+        {EXPR_DEFINE, "a", VALUE_REFUSED, 0},
+        {EXPR_SIZEOF, "b", VALUE_REFUSED, 0},
+        {EXPR_COUNTOF, "a", VALUE_REFUSED, 0},
     };
     for (size_t i = 0; i < sizeof names / sizeof *names; i++)
-        if (names[i].form == form && strlen(names[i].name) == len &&
-            !memcmp(names[i].name, name, len))
+        if (names[i].form == form && same(names[i].name, name, len))
         {
-            *value = names[i].value;
-            return names[i].status;
+            *out = value_number(names[i].value);
+            *origin = (expr_origin_t){.name = name, .len = len};
+            return names[i].status == VALUE_OK ? VALUE_OK : value_fail(p, names[i].status, "no such value");
         }
-    return EXPR_UNKNOWN;
+    return value_fail(p, VALUE_NAME, "unknown name");
 }
 
-static bool same(const char *want, expr_status_t st, int64_t v)
+/* The same as WORDS in expr_cases.py. */
+static bool word(value_pool_t *p, const char *name, size_t len, value_t *out)
 {
-    if (!strncmp(want, "int:", 4))
-        return st == EXPR_OK && v == strtoll(want + 4, NULL, 10);
-    return st != EXPR_OK && !strcmp(want, expr_names[st]);
+    const bool one = same("keys", name, len);
+    if (!one && !same("pads", name, len))
+        return false;
+    if (!out)
+        return true;
+    value_t *n = value_alloc(p, 6 * sizeof *n), *at = value_alloc(p, 2 * sizeof *at);
+    for (int i = 0; i < 4; i++)
+        n[i] = value_number(i + 1);
+    at[0] = value_list(n, 2);
+    at[1] = value_list(n + 2, 2);
+    value_entry_t *keys = value_alloc(p, 6 * sizeof *keys), *none = value_alloc(p, 2 * sizeof *none);
+    keys[0] = (value_entry_t){"a", 4, value_bool(true)};
+    keys[1] = (value_entry_t){"b", 5, value_bool(false)};
+    keys[2] = (value_entry_t){"1", -1, value_number(7)};
+    keys[3] = (value_entry_t){"word", -1, value_string("caf\xC3\xA9")};
+    keys[4] = (value_entry_t){"at", -1, value_list(at, 2)};
+    keys[5] = (value_entry_t){"none", -1, value_none()};
+    none[0] = (value_entry_t){"a", -1, value_number(0)};
+    none[1] = (value_entry_t){"b", -1, value_number(0)};
+    value_t *pads = value_alloc(p, 2 * sizeof *pads);
+    pads[0] = value_hash("keys", keys, 6, true);
+    pads[1] = value_hash("pad", none, 2, true);
+    *out = one ? pads[0] : value_list(pads, 2);
+    return true;
+}
+
+static char wrote[256];
+
+static value_t at_address(uint64_t addr, const expr_place_t *place)
+{
+    uint8_t data[8];
+    for (int i = 0; i < 8; i++)
+        data[i] = (uint8_t)(addr >> (8 * i));
+    return value_from_memory(data, place->size, place->is_signed);
+}
+
+/* A memory where each number is its address, cut to its size. */
+static value_status_t number(value_pool_t *p, const expr_place_t *place, value_t *out)
+{
+    if (place->space_len && !same("xram", place->space, place->space_len))
+        return value_fail(p, VALUE_REFUSED, "unknown memory");
+    value_t *list = value_alloc(p, (size_t)place->count * sizeof *list);
+    for (int64_t i = 0; i < place->count; i++)
+        list[i] = at_address((uint64_t)(place->addr + i * place->size), place);
+    *out = place->is_list ? value_list(list, (size_t)place->count) : at_address((uint64_t)place->addr, place);
+    return VALUE_OK;
+}
+
+static value_status_t write_number(value_pool_t *p, const expr_place_t *place, const value_t *value)
+{
+    const int len = place->origin.name ? (int)place->origin.len : 0;
+    snprintf(wrote, sizeof wrote, "%.*s:%.*s:%c%d:%lld:%d=%s", (int)place->space_len, place->space, len,
+             len ? place->origin.name : "",
+             place->is_signed ? 'i' : 'u', place->size, (long long)place->addr,
+             place->is_list ? (int)place->count : -1, value_json(p, value));
+    return VALUE_OK;
+}
+
+static value_status_t set(value_pool_t *p, const expr_part_t *part, const value_t *value)
+{
+    const value_t keys = value_list(part->keys, (size_t)part->count);
+    snprintf(wrote, sizeof wrote, "%.*s%s=%s", (int)part->len, part->name, value_json(p, &keys), value_json(p, value));
+    return VALUE_OK;
+}
+
+static bool crc(const char *name, size_t len, uint32_t *out)
+{
+    if (out)
+        *out = 1234;
+    return same("screenshot", name, len);
+}
+
+static const char *match;
+static void found(const char *end) { match = end; }
+
+static const expr_host_t host = {lookup, word, number, write_number, set, crc, found};
+
+static void start(expr_t *e, const char *text)
+{
+    value_clear(&pool);
+    expr_start(e, &host, &pool, text, strlen(text));
 }
 
 UTEST(expr, matches_python)
 {
-    FILE *file = fopen(TEST_FIXTURE, "r");
+    FILE *file = fopen(TEST_FIXTURE, "rb");
     ASSERT_TRUE(file != NULL);
     char line[4096];
     int cases = 0, wrong = 0;
     while (fgets(line, sizeof line, file))
     {
-        line[strcspn(line, "\r\n")] = 0;
-        char *text = strchr(line, ' ');
+        line[strcspn(line, "\n")] = 0;
+        char *text = strchr(line, '\t');
         ASSERT_TRUE(text != NULL);
         *text++ = 0;
-        int64_t v;
-        expr_status_t st = expr_eval(text, strlen(text), lookup, &v);
+        expr_t e;
+        value_t v;
+        start(&e, text);
+        const value_status_t st = expr_read(&e, "", &v);
+        const char *got = st == VALUE_OK ? value_json(&pool, &v) : statuses[st];
         cases++;
-        if (same(line, st, v))
+        if (!strcmp(line, got) && (st == VALUE_OK || pool.why[0] != 0))
             continue;
         wrong++;
-        if (st != EXPR_OK)
-            printf("%s: want %s, got %s\n", text, line, expr_names[st]);
-        else
-            printf("%s: want %s, got int:%lld\n", text, line, (long long)v);
+        printf("%s: want %s, got %s\n", text, line, got);
     }
     fclose(file);
     EXPECT_EQ(wrong, 0);
     EXPECT_GE(cases, 20000);
+}
+
+/* What an assignment writes, or why it fails. */
+static const char *assign(const char *text)
+{
+    expr_t e;
+    value_t v;
+    bool assigned;
+    start(&e, text);
+    wrote[0] = 0;
+    if (expr_statement(&e, &assigned, &v) != VALUE_OK)
+        return pool.why;
+    return assigned ? wrote : value_json(&pool, &v);
+}
+
+UTEST(expr, assigns)
+{
+    ASSERT_STREQ(assign("uint8(a) = 5"), ":a:u1:7:-1=5");
+    ASSERT_STREQ(assign("xram.int16(1 + a - b + b, 2) = [1, b]"), "xram:a:i2:8:2=[1, -3]");
+    ASSERT_STREQ(assign("uint8(7) += 1"), "::u1:7:-1=8");
+    ASSERT_STREQ(assign("uint8(uint8(7)) <<= uint8(2)"), "::u1:7:-1=28");
+    ASSERT_STREQ(assign("uint8(7)//=2"), "::u1:7:-1=3");
+    /* catches: a name of the value, or of an address in the address, taken for the memory of
+     * what is assigned to. */
+    ASSERT_STREQ(assign("uint16(7) += a"), "::u2:7:-1=14");
+    ASSERT_STREQ(assign("uint8(uint8(a) + 1, a) = a"), "::u1:8:7=7");
+    ASSERT_STREQ(assign("uint8(uint8(a) + p.q) = 1"), ":p.q:u1:4667:-1=1");
+    ASSERT_STREQ(assign("keys=\"x\""), "keys[]=\"x\"");
+    ASSERT_STREQ(assign("keys.a = 1 == 1"), "keys[\"a\"]=true");
+    ASSERT_STREQ(assign("(pads[a - 7][\"a\"]) = []"), "pads[0, \"a\"]=[]");
+    ASSERT_STREQ(assign("pads[0][\"1\"] -= 9"), "pads[0, \"1\"]=-2");
+    ASSERT_STREQ(assign("pads[1].a ^= 0xFF"), "pads[1, \"a\"]=255");
+    ASSERT_STREQ(assign("uint8(a) == 7"), "true");
+
+    ASSERT_STREQ(assign("a = 5"), "cannot assign to 'a'");
+    ASSERT_STREQ(assign("uint8(a) + 1 = 5"), "cannot assign to 'uint8(a) + 1'");
+    ASSERT_STREQ(assign("uint8(a, 2)[0] = 5"), "cannot assign to 'uint8(a, 2)[0]'");
+    ASSERT_STREQ(assign("keys.word[0:1] = 5"), "cannot assign to 'keys.word[0:1]'");
+    ASSERT_STREQ(assign("not keys = 5"), "cannot assign to 'not keys'");
+    ASSERT_STREQ(assign("\"x\" = 5"), "cannot assign to '\"x\"'");
+    ASSERT_STREQ(assign("uint8(a) ="), "expected a value after '='");
+    ASSERT_STREQ(assign("uint8(a) = 5 = 6"), "invalid syntax: '='");
+    ASSERT_STREQ(assign("uint8(a) = 5 6"), "invalid syntax: '6'");
+    ASSERT_STREQ(assign("uint8(nope) = "), "expected a value after '='");
+    ASSERT_STREQ(assign("uint8(a) /= 5"), "invalid syntax: '='");
+    ASSERT_STREQ(assign("uint8(a) **= 5"), "invalid syntax: '='");
+    ASSERT_STREQ(assign("uint8(a) = 1.5"), "expected an integer, not 'float'");
+    ASSERT_STREQ(assign("uint8(a, 2) += 1"), "unsupported operand type(s) for +: 'list' and 'int'");
+}
+
+/* catches: a mistake later in the line that is reported after something that fails when
+ * it is worked out. */
+UTEST(expr, says_what_is_wrong)
+{
+    static const struct
+    {
+        const char *text, *why;
+    } cases[] = {
+        {"nope = 3", "cannot assign to 'nope'"},
+        {"1 // 0 +", "expected a value after '+'"},
+        {"uint8(a", "'(' was never closed"},
+        {"[1, 2", "'[' was never closed"},
+        {"keys[1", "'[' was never closed"},
+        {"sizeof(t", "'(' was never closed"},
+        {"1 // 0 @", "invalid syntax: '@'"},
+        {"1 \xE2\x82\xAC", "invalid character '\xE2\x82\xAC' (U+20AC)"},
+        {"0x + 1", "invalid hexadecimal literal '0x'"},
+        {"'ab'", "expected a character, but string of length 2 found"},
+        {"''", "expected a character, but string of length 0 found"},
+        {"'\\q'", "invalid escape sequence '\\q'"},
+        {"'\xC3\xA9'", "invalid character '\xC3\xA9' (U+00E9)"},
+        {"'\\'", "unterminated string literal"},
+        {"'a", "unterminated string literal"},
+        {"0b", "invalid binary literal '0b'"},
+        {"1_", "invalid decimal literal '1_'"},
+        {"010", "leading zeros in decimal integer literals are not permitted: '010'"},
+        {"1 \xC2\xA0", "invalid non-printable character U+00A0"},
+        {"", "missing required argument"},
+        {"not", "expected a value after 'not'"},
+        {"keys.", "expected an attribute after '.'"},
+        {"(", "'(' was never closed"},
+        {"uint8(a,", "'(' was never closed"},
+        {"[1,", "'[' was never closed"},
+        {"keys[1:", "'[' was never closed"},
+        {"1)", "unmatched ')'"},
+        {")", "unmatched ')'"},
+        {"(1]", "closing parenthesis ']' does not match opening parenthesis '('"},
+        {"1 < \"a\"", "'<' not supported between instances of 'int' and 'str'"},
+        {"0 ** -1", "0.0 cannot be raised to a negative power"},
+        {"\"ab", "unterminated string literal"},
+        {"\"a\\q\"", "invalid escape sequence '\\q'"},
+        {"\"\xFF\"", "'utf-8' codec can't decode byte 0xff"},
+        {"1 // 0", "division by zero"},
+        {"1 << -1", "negative shift count"},
+        {"1 << 64", "int too big to convert"},
+        {"1 << True << None", "unsupported operand type(s) for <<: 'int' and 'NoneType'"},
+        {"\"a\" + \"b\"", "unsupported operand type(s) for +: 'str' and 'str'"},
+        {"-[1]", "bad operand type for unary -: 'list'"},
+        {"1 in 5", "argument of type 'int' is not iterable"},
+        {"1 in \"5\"", "'in <string>' requires string as left operand, not int"},
+        {"5[0]", "'int' object is not subscriptable"},
+        {"5 .a", "'int' object has no attribute 'a'"},
+        {"[1][None]", "list indices must be integers or slices, not NoneType"},
+        {"[1][-2]", "list index out of range"},
+        {"[1][::0]", "slice step cannot be zero"},
+        {"keys.nope", "'keys' has no attribute 'nope'"},
+        {"pads[0][99]", "'keys' has no key 99"},
+        {"crc(256)", "byte must be in range(0, 256), not 256"},
+        {"crc(None)", "expected an integer, not 'NoneType'"},
+        {"uint8(\"a\")", "expected an integer, not 'str'"},
+        {"uint8(1, -1)", "count must be in range(0, 65537), not -1"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)
+        ASSERT_STREQ(assign(cases[i].text), cases[i].why);
+}
+
+/* A command takes its parts one after the other. */
+UTEST(expr, reads_the_parts_of_a_line)
+{
+    expr_t e;
+    value_t v;
+    expr_place_t place;
+    start(&e, "uint8(a, 2) [1, 2] within a + 1");
+    ASSERT_EQ(expr_place(&e, &place), VALUE_OK);
+    ASSERT_EQ(place.addr, 7);
+    ASSERT_EQ(place.count, 2);
+    ASSERT_EQ(expr_read(&e, "within", &v), VALUE_OK);
+    ASSERT_STREQ(value_json(&pool, &v), "[1, 2]");
+    ASSERT_FALSE(expr_keyword(&e, "with"));
+    ASSERT_TRUE(expr_keyword(&e, "within"));
+    ASSERT_EQ(expr_read(&e, "", &v), VALUE_OK);
+    ASSERT_STREQ(value_json(&pool, &v), "8");
+    ASSERT_EQ(expr_end(&e), VALUE_OK);
+
+    start(&e, "a (1) -2");
+    ASSERT_EQ(expr_read(&e, NULL, &v), VALUE_OK);
+    ASSERT_EQ(e.only, EXPR_ONLY_NAME);
+    ASSERT_EQ(expr_read(&e, NULL, &v), VALUE_OK);
+    ASSERT_STREQ(value_json(&pool, &v), "-1");
+    ASSERT_FALSE(expr_more(&e));
+
+    start(&e, "uint8(a)[0] 5");
+    ASSERT_EQ(expr_place(&e, &place), VALUE_OK);
+    ASSERT_EQ(expr_read(&e, "", &v), VALUE_SYNTAX);
+    start(&e, "keys 5");
+    ASSERT_EQ(expr_place(&e, &place), VALUE_SYNTAX);
+    ASSERT_STREQ(pool.why, "expected memory, not 'keys'");
+}
+
+UTEST(expr, knows_a_name_or_a_text_alone)
+{
+    static const struct
+    {
+        const char *text;
+        expr_only_t only;
+    } cases[] = {
+        {"a", EXPR_ONLY_NAME}, {"(a)", EXPR_ONLY_NAME}, {"p.q", EXPR_ONLY_NAME}, {"keys", EXPR_ONLY_NAME},
+        {"\"x\"", EXPR_ONLY_TEXT}, {"-a", EXPR_MORE}, {"a + b", EXPR_MORE}, {"0 or a", EXPR_MORE},
+        {"[a]", EXPR_MORE}, {"uint8(a)", EXPR_MORE}, {"address(a)", EXPR_MORE}, {"\"x\"[0]", EXPR_MORE},
+        {"keys.a", EXPR_MORE}, {"\"x\" == \"x\"", EXPR_MORE}, {"not a", EXPR_MORE}, {"crc(\"x\")", EXPR_MORE},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)
+    {
+        expr_t e;
+        value_t v;
+        start(&e, cases[i].text);
+        ASSERT_EQ(expr_read(&e, "", &v), VALUE_OK);
+        ASSERT_EQ(e.only, cases[i].only);
+    }
+}
+
+UTEST(expr, tells_where_a_match_ends)
+{
+    expr_t e;
+    value_t v;
+    const char *text = "\"b\" in \"abc\"";
+    match = NULL;
+    start(&e, text);
+    ASSERT_EQ(expr_read(&e, "", &v), VALUE_OK);
+    ASSERT_TRUE(match != NULL && *match == 'c');
+    match = NULL;
+    start(&e, "\"b\" not in \"abc\" or \"x\" in \"abc\"");
+    ASSERT_EQ(expr_read(&e, "", &v), VALUE_OK);
+    ASSERT_TRUE(match == NULL);
+}
+
+UTEST(expr, ends_at_a_comment)
+{
+    static const struct
+    {
+        const char *line, *rest;
+    } cases[] = {
+        {"# all", "# all"}, {"a # b", "# b"}, {"a#b", ""}, {"a '#' # b", "# b"}, {"\"# \\\" # \" # b", "# b"},
+        {"' #", "#"}, {"'\"' # \"", "# \""}, {"\" # b", ""},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)
+        ASSERT_STREQ(cases[i].line + expr_length(cases[i].line, strlen(cases[i].line)), cases[i].rest);
+}
+
+UTEST(value, is_cut_short_in_a_message)
+{
+    char text[301];
+    memset(text, 'x', 300);
+    text[300] = 0;
+    const value_t v = value_string(text);
+    const char *shown = value_shown(&pool, &v);
+    ASSERT_EQ(strlen(shown), 103u);
+    ASSERT_STREQ(shown + 100, "...");
 }

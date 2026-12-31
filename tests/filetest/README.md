@@ -6,8 +6,8 @@ starts it on a machine, reads what it prints, and judges each line
 against `expect.py`. Together they are an integration test of the whole
 file path, from the 6502 to the host's filesystem.
 
-- `filetest.py` writes the ROM with the assembler of `tests/lib`, so no
-  6502 toolchain is needed. Every build tree has it in `roms/`.
+- `filetest.asm` is the ROM, for `tools/rp6asm.py`. Every build tree has it in
+  `roms/`. `tests/lib/expect.inc` has `test` and `expect`.
 - `expect.py` holds what each machine and drive does differently from
   the reference, a FatFs volume such as `SAVE:`, each with its reason.
 - `run.py` is the one runner, with a mode for each way to reach a

@@ -133,6 +133,7 @@ if(RP6502_SOFT_CPU)
     rp6502_add_machine_test(pocket FIRMWARE JOBS 4
         TOP tb_pocket
         SOURCES test_pocket.cpp test_pfile.cpp test_psleep.cpp
+        LIBS rp6502_bench_sym
         RTL ${POCKET_STACK}
         DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
             STORAGE_ROM="${STORAGE_ROM}" ARGV_ROM="${ARGV_ROM}"
@@ -141,8 +142,8 @@ if(RP6502_SOFT_CPU)
             WAKECLK_ROM="${WAKECLK_ROM}"
             CANVAS4_ROM="${CANVAS4_ROM}" CANVAS6_ROM="${CANVAS6_ROM}"
             INPUTMAP_ROM="${INPUTMAP_ROM}" TWICE_ROM="${TWICE_ROM}"
-        DEPENDS rp6502_test_corpus storage_roms argv_roms file_roms aud_roms
-            sleepfile_roms wakeclk_roms canvas_roms inputmap_roms twice_roms)
+        DEPENDS rp6502_test_corpus storage_rom argv_rom file_rom aud_sst_rom
+            sleepcp_rom wakeclk_rom canvas4_rom canvas6_rom inputmap_rom twice_rom)
 endif()
 
 # Every static and global of the Pocket's own units, its firmware glue's

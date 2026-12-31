@@ -256,12 +256,16 @@ bool proc_exited(void)
     return !sys_running() && !com_ending();
 }
 
-#if RP6502_HAS_EXEC
 bool proc_exec_inflight(void)
 {
+#if RP6502_HAS_EXEC
     return queued;
+#else
+    return false;
+#endif
 }
 
+#if RP6502_HAS_EXEC
 void proc_exec_task(void)
 {
     if (!queued)

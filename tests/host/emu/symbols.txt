@@ -1,75 +1,133 @@
-# This script uses names from a hand-written adventure.sym beside a copy of
-# adventure, and it writes numbers as expressions. Spaces separate arguments,
-# so an expression with spaces must be in parentheses.
+# This script uses the names of symbols_elf.py, in the ELF file beside a copy of
+# adventure, and it writes numbers as expressions.
 
-# adventure.sym also has a symbol named stdout, but after wait the word
-# stdout without parentheses means the output stream.
-wait stdout "Would you like instructions?"
-expect-not "NOPE"
+# The program also has a variable named stdout, but the word stdout means the
+# output stream, and address(stdout) the variable.
+wait "Would you like instructions?" in stdout
+expect "NOPE" not in stdout
+expect address(stdout) == $1400
 
-poke xram:SPOT $A5
-peek xram:$1000 $A5
-poke xram:draw.image+1 7
-peek xram:draw.image+1 (3 + 4)
-poke xram:(SPOT + 2) $09
-peek xram:$1002 9
+xram.uint8(SPOT) = $A5
+expect xram.uint8($1000) == $A5
+xram.uint8(draw.image+1) = 7
+expect xram.uint8(draw.image+1) == 3 + 4
+xram.uint8(SPOT + 2) = $09
+expect xram.uint8($1002) == 9
 
-let base = SPOT + 4  # NOPE in a comment is never looked up
-let base=base+1
-let half = 7 // 2
-poke xram:base $5A
-peek xram:$1005 $5A
-
-pad (1 - 1) connect
-pad 0 press start
-tablet touch 10,(NEG + 30)
-press HID_A
-release HID_A
-press (4)
-release (4)
+pad[1 - 1].connected = 1
+pad[0].start = 1
+tablet.touch = [[10, NEG + 30]]
+expect tablet.touch == [[10, 10]]
+keyboard[HID_A] = 1
+keyboard[HID_A] = 0
 
 # Each expression below tests an edge case. The script pokes the result and
-# reads it back, and each peek value is the answer that Python gives.
-poke xram:SPOT ((-1 << 63) == INT64_MIN) (INT64_MIN % -1) ((-2) ** 63 == INT64_MIN) (2 ** 62 >> 61) (-7 // 2 & 255) (7 % -2 & 255) (-1 >> 100 & 255) (~INT64_MIN == INT64_MAX)
-peek xram:SPOT 1 0 1 2 $FC $FF $FF 1
-poke xram:SPOT (1 < 2 < 3) (0 and 1 // 0) (1 or NOPE) (2 or 3 and 0) (not 5) (2 ** 53 + 1 == 2 ** 53) (7 // -2 == -4) (half == 3)
-peek xram:SPOT 1 0 1 2 0 0 1 1
-poke xram:SPOT 0x_FF (1_000 % 256) ($FF_FF & 255) 0b1010 0o17 0X1F 0B11 00
-peek xram:SPOT $FF $E8 $FF 10 15 $1F 3 0
+# reads it back, and each value of the check is the answer that Python gives.
+poke xram.uint8(SPOT) [(-1 << 63) == INT64_MIN, INT64_MIN % -1, (-2) ** 63 == INT64_MIN, 2 ** 62 >> 61, -7 // 2 & 255, 7 % -2 & 255, -1 >> 100 & 255, ~INT64_MIN == INT64_MAX]
+expect xram.uint8(SPOT, 8) == [1, 0, 1, 2, $FC, $FF, $FF, 1]
+xram.uint8(SPOT) = [1 < 2 < 3, 0 and 1 // 0, 1 or NOPE, 2 or 3 and 0, not 5, 2 ** 53 + 1 == 2 ** 53, 7 // -2 == -4, 7 // 2 == 3]
+expect xram.uint8(SPOT, 8) == [1, 0, 1, 2, 0, 0, 1, 1]
+xram.uint8(SPOT) = [0x_FF, 1_000 % 256, $FF_FF & 255, 0b1010, 0o17, 0X1F, 0B11, 00]
+expect xram.uint8(SPOT, 8) == [$FF, $E8, $FF, 10, 15, $1F, 3, 0]
 
 # address(), define(), sizeof() and countof() each read one kind of value.
 # The text in the parentheses is a name, or a source file's path, a / and
 # the name. A path picks the file's own line, and a name with no line of
 # its own in the file is the one of the whole program.
-poke xram:SPOT sizeof(table) countof(table) sizeof(src/sound.c/hit) countof(src/sound.c/hit) sizeof(src/game.c/hit) define(src/shop.c/LEVELS) define(src/upgrades.c/LEVELS) sizeof(events)
-peek xram:SPOT 14 7 8 8 1 3 5 1
-poke xram:SPOT (address(table) == $1500) (define(both) == $10) (address(both) == $1600) sizeof(gone) countof( gone ) (sizeof (src/main.c/table) == 14) (define(src/any.c/XRAM_PSG) == XRAM_PSG) (address(src/x.c/stdout) == stdout)
-peek xram:SPOT 1 1 1 6 3 1 1 1
-poke xram:define(SPOT)+1 (sizeof(stdout) + countof(both))
-peek xram:$1001 4
+expect [sizeof(table), countof(table), sizeof(src/sound.c/hit), countof(src/sound.c/hit)] == [14, 7, 8, 8]
+expect [sizeof(src/game.c/hit), define(src/shop.c/LEVELS), define(src/upgrades.c/LEVELS), sizeof(events)] == [1, 3, 5, 1]
+expect address(table) == $1500 and define(both) == $10 and address(both) == $1600
+expect [sizeof(gone), countof( gone ), sizeof (src/main.c/table)] == [6, 3, 14]
+expect define(src/any.c/XRAM_PSG) == XRAM_PSG and address(src/x.c/stdout) == $1400
+xram.uint8(define(SPOT)+1) = sizeof(stdout) + countof(both)
+expect xram.uint8($1001) == 4
 
-# A stopped machine runs nothing, so its RAM is safe to poke.
-sys stop
-poke SPOT ((1 + 2) * 3)
-peek SPOT 9
-poke SPOT (INT64_MIN == -9223372036854775807 - 1)
-peek SPOT 1
-poke (stdout) $42
-wait (stdout) $42
+# A stopped machine runs nothing, so its RAM is safe to write.
+stop
+uint8(SPOT) = (1 + 2) * 3
+expect uint8(SPOT) == 9
+expect INT64_MIN == -9223372036854775807 - 1
+uint8(address(stdout)) = $42
+wait uint8(address(stdout)) == $42
+wait uint8(address(stdout)) == $42 within 5
 
-# Loading the other ROM replaces the names with those from other.sym. The
-# script variables do not change.
+# Each size, with and without a sign.
+uint8(table) = [1, 255, 254]
+expect uint8(table, 3) == [1, 255, 254]
+expect int8(table, 3) == [1, -1, -2]
+int16(table) = [437, -437]
+uint16(table + 4) = $FFFF
+expect int16(table, 3) == [437, -437, -1]
+expect uint8(table, 6) == [$B5, $01, $4B, $FE, $FF, $FF]
+expect uint16(table) == 437 and int16(table + 2) == -437 and uint16(table + 4) == 65535
+int32(address(both), 2) = [-100000, -1]
+expect int32(address(both)) == -100000
+expect uint32(address(both) + 4) == 4294967295
+expect not int32(address(both) + 4) > 0
+xram.uint16(tiles) = [500, 501]
+expect xram.uint16(tiles + 2) == 501
+expect uint8(table) == $B5
+uint24(table) = [$123456, $FFFFFF]
+expect uint8(table, 6) == [$56, $34, $12, $FF, $FF, $FF] and int24(table, 2) == [$123456, -1]
+int40(table) = -2
+expect uint40(table) == $FFFFFFFFFE and uint48(table) == $FFFFFFFFFFFE and int56(table) & $FFFFFFFFFF == $FFFFFFFFFE
+uint64(table) = 0xFFFF_FFFF_FFFF_FFFF
+expect uint64(table) == 2 ** 63 + (2 ** 63 - 1) and int64(table) == -1
+uint8(table) = [1, 2, 3]
+uint8(table + 1) += 40
+expect uint8(table, 3) == [1, 42, 3]
+
+# The bytes of a CRC are those of the memory.
+uint16(table) = [$3231, $3433]
+expect crc(uint16(table, 2)) == crc("1234") == crc(uint8(table, 4)) == crc(['1', '2', '3', '4'])
+
+# The address of a number can be a number in memory, as a pointer is.
+uint16(table) = tiles
+expect xram.uint16(uint16(table)) == 500
+uint16($1500) = [tiles, bats]
+xram.uint16($1000) = table
+poke uint16($1504) tiles
+expect uint16(table, 3) == [tiles, bats, tiles] and xram.uint16(SPOT) == table
+
+# The parts of a struct.
+uint8(dude.lives) = 3
+int16(dude.at.x) = [-10, 20]
+expect int16(dude.at.y) == 20 and int16(dude + dude_t.at.x) == -10
+expect dude_t.size == 5
+
+# A variable that has the name of its struct, and a struct that has the name
+# of a routine.
+expect player.y == $1822 and address(src/game.c/player.x) == $1820 and player.size == 4
+expect blip == $1840 and address(blip) == $1840
+
+# The parts of a struct that the compiler took apart are each in their place.
+expect hero.x == $1850 and hero.y == $1860 and hero.l == $1855 and hero.size == 5
+expect foe.x == $1870 and foe.l == $1875 and team.y == $1892 and sizeof(foe.y) == 2
+expect row == $1880 and row.l == $1884 and tail.y == $18A2 and merged == $18C4
+expect sizeof(speed) == 2 and gone.size == 6 and countof(hits) == 4
+
+# A bit field is at the first byte that has bits of it, and the members of a
+# union without a name are those of the struct.
+expect bits.f == $18D1 and bits.g == $18D2 and bits_t.g == 2 and sizeof(bits.g) == 2
+expect bits.w == $18D4 and bits_t.c == 4 and countof(bits.c) == 2
+expect far.g == $18E2 and far.c == $18F0
+
+# What is in an overlay is there while that is loaded, and it is loaded while
+# most of its bytes are in memory: here one of them is another.
+uint8($4000) = [16, 17, 18, 19, 20, 21, 22, 23, 99, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
+expect uint8(door) == 99
+expect castle.uint8(door) == 99 and castle.uint8($4009) == 25
+uint8($4000) = [128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159]
+expect cave.uint8(bats) == 136
+
+# Loading the other ROM replaces the names with its own.
 load "../symbols/other.rp6502"
-poke xram:SPOT $77
-peek xram:$2000 $77
-poke xram:base $33
-peek xram:$1005 $33
+xram.uint8(SPOT) = $77
+expect xram.uint8($2000) == $77
 wait "Would you like instructions?"
 
-# old.sym is from older tools, with a name and a value on each line. Its
-# names work by themselves.
-sys stop
-load "../symbols/old.rp6502"
-poke xram:SPOT $66 (NEG + 21)
-peek xram:$3000 $66 1
-wait "Would you like instructions?"
+# The 6502 stands where it was asked to, until a command waits again. A name of a
+# command is a name in parentheses.
+run to $FFF1
+expect status.pc == $FFF1 and status.sp > 0 and status.a >= 0
+run 2

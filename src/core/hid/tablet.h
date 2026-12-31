@@ -146,6 +146,9 @@ void tablet_report(int slot, uint8_t const *report, size_t size);
  * draws it over the canvas. */
 void tablet_host_contacts(const tablet_contact_t *at, int n, bool host_cursor);
 
+/* A contact as a program with the block mapped finds it. */
+tablet_contact_t tablet_contact(int i);
+
 /* One hovering pointer, and nothing on the canvas. */
 static inline void tablet_host_pointer(int x, int y, uint8_t buttons, bool host_cursor)
 {

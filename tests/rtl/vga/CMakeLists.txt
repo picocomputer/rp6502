@@ -17,7 +17,7 @@ rp6502_add_machine_test(vidregs FIRMWARE MACHINE pocket JOBS 2
     DEFS ROMS_DIR="${RP6502_TEST_CORPUS}"
         CODEPAGE_BOOT_ROM="${CODEPAGE_BOOT_ROM}"
         CODEPAGE_KEPT_ROM="${CODEPAGE_KEPT_ROM}"
-    DEPENDS rp6502_test_corpus codepage_roms)
+    DEPENDS rp6502_test_corpus codepage_boot_rom codepage_kept_rom)
 if(TARGET test_vidregs)
     target_link_libraries(test_vidregs PRIVATE emu_core_test)
 endif()

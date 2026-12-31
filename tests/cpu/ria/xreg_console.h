@@ -9,7 +9,7 @@
 
 #include <cstdint>
 
-/* What xreg.py's xreg ROM prints. A result is four bytes, or two where
+/* What xreg.asm prints. A result is four bytes, or two where
  * only the errno is printed. The LRAND comparison prints one byte. GMTIME's
  * struct tm is the 18 bytes before the last two results:
  * 0 s, 0 min, hour 12, day 1, month 0, year 125, Wednesday, day 0 of the

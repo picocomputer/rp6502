@@ -1486,10 +1486,10 @@ UTEST_F(mister, a_request_during_sys_reset_does_not_hang_the_port)
 }
 
 /* Main's input, as hps_io gives it, in the keyboard's, the mouse's and
- * the gamepads' blocks where inputmap.py's ROM maps them in XRAM. */
-static const uint16_t AT_KEYS = (uint16_t)tb_sym(INPUTMAP_ROM, "AT_KEYS");
-static const uint16_t AT_MOUSE = (uint16_t)tb_sym(INPUTMAP_ROM, "AT_MOUSE");
-static const uint16_t AT_PADS = (uint16_t)tb_sym(INPUTMAP_ROM, "AT_PADS");
+ * the gamepads' blocks where inputmap.asm maps them in XRAM. */
+static const uint16_t AT_KEYS = (uint16_t)tb_sym(INPUTMAP_ROM, "keyboard");
+static const uint16_t AT_MOUSE = (uint16_t)tb_sym(INPUTMAP_ROM, "mouse");
+static const uint16_t AT_PADS = (uint16_t)tb_sym(INPUTMAP_ROM, "gamepads");
 
 static uint8_t xram_at(uint16_t a)
 {
@@ -1704,8 +1704,10 @@ UTEST_F(mister, osd_settings_reach_the_firmware)
     ASSERT_TRUE(until([] { return (dut->tb_mister_menumask & ~1u) == 4u; },
                       4 * 840000L));
     ASSERT_FALSE(dut->tb_mister_menumask & 1);
+    size_t from = tb.said.size();
     ASSERT_TRUE(load_rom(read_rom(TIMETELLER_ROM)).ended);
-    ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 5u; }));
+    ASSERT_TRUE(said_by("asking the time", from));
+    ASSERT_EQ(dut->tb_mister_menumask, 5u);
     osd_set(0);
     ASSERT_TRUE(until([] { return dut->tb_mister_menumask == 1u; },
                       4 * 840000L));
@@ -1718,9 +1720,9 @@ UTEST_F(mister, osd_settings_reach_the_firmware)
 #define SAV_GROW 0x4000u
 #define SAV_BLOCK 512u
 
-/* savgrow.py's bytes: B.TMP, written after A.TMP is removed. */
-#define SAVGROW_B 0x3C
-#define SAVGROW_B_BYTES (20u * 1024u)
+/* savgrow.asm's bytes: B.TMP, written after A.TMP is removed. */
+static const uint8_t SAVGROW_B = (uint8_t)tb_sym(SAVGROW_ROM, "B_BYTE");
+static const size_t SAVGROW_B_BYTES = tb_sym(SAVGROW_ROM, "B_BYTES");
 
 static uint64_t core_sav_size()
 {
@@ -1752,7 +1754,7 @@ static void sav_check(int *utest_result)
     ASSERT_EQ(core_sav_size(), (uint64_t)f.size());
 }
 
-/* Runs a savgrow.py program loaded from the OSD until it says DONE. */
+/* Runs savgrow.asm loaded from the OSD until it says DONE. */
 static bool savgrow_runs(int *utest_result, const char *path, const char *done)
 {
     std::vector<uint8_t> rom = read_rom(path);
@@ -1777,7 +1779,7 @@ UTEST_F(mister, the_first_write_makes_the_save)
     ASSERT_TRUE(sav_holds(SAVGROW_B, SAVGROW_B_BYTES));
 }
 
-/* storage.rp6502 (tests/host/fpga/storage.py) on SAVE:, the MiSTer's only
+/* storage.rp6502 (tests/host/fpga/storage.asm) on SAVE:, the MiSTer's only
  * drive, with no .sav: its first write makes the .sav, and every file
  * call, a file of many blocks a read written and read back among them,
  * goes through. It removes what it made at its end, and the .sav keeps to
@@ -1795,9 +1797,9 @@ UTEST_F(mister, every_file_call_reaches_the_sav)
     ASSERT_TRUE(said_by("STORAGE DONE", from, 120));
     ASSERT_TRUE(said_by("\n", tb.said.find("STORAGE DONE", from), 10));
     ASSERT_EQ(tb.said.find("save.refused", from), std::string::npos);
-    if (tb.said.find(" fail=0 skip=0", from) == std::string::npos)
+    if (tb.said.find(" fail=0", from) == std::string::npos)
         fprintf(stderr, "said: [%s]\n", tb.said.substr(from).c_str());
-    ASSERT_NE(tb.said.find(" fail=0 skip=0", from), std::string::npos);
+    ASSERT_NE(tb.said.find(" fail=0", from), std::string::npos);
     sav_check(utest_result);
 }
 

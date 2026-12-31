@@ -2,12 +2,15 @@
 # Copyright (c) 2026 Rumbledethumps
 #
 # SPDX-License-Identifier: BSD-3-Clause
+"""Writes the video corpus: a ROM for each line of fixtures.txt. Each one
+fills XRAM, sets a canvas and its modes, and stops."""
 
 import argparse
+import sys
 from pathlib import Path
 
 import build
-from rp6502_asm import Asm
+from rp6asm import Program
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--out", type=Path, required=True,
@@ -17,116 +20,167 @@ ap.add_argument("--table", type=Path, required=True,
                      "its frame and how the tests read it")
 ap.add_argument("--emit-manifest", type=Path,
                 help="one line per ROM: name width height, then the table's")
-ARGS = ap.parse_args()
-OUT = ARGS.out
-OUT.mkdir(parents=True, exist_ok=True)
 
+TESTS = Path(__file__).resolve().parents[2]
 CANVAS_SIZE = {0: (640, 480), 1: (320, 240), 2: (320, 180),
                3: (640, 480), 4: (640, 360), 5: (320, 200), 6: (640, 400)}
-MANIFEST = []
+
+# Every ROM begins with this. A palette or a font of $FFFF is the built-in one.
+HEAD = """
+.include "test.inc"
+
+.macro mode1_config left, top, columns, rows, cells, palette=$FFFF, font=$FFFF, x_wrap=0, y_wrap=0
+        .byte   x_wrap, y_wrap
+        .word   left, top, columns, rows, cells, palette, font
+.end
+
+.macro mode2_config left, top, columns, rows, cells, tiles, palette=$FFFF, x_wrap=0, y_wrap=0
+        .byte   x_wrap, y_wrap
+        .word   left, top, columns, rows, cells, palette, tiles
+.end
+
+.macro mode3_config left, top, width, height, pixels, palette=$FFFF, x_wrap=0, y_wrap=0
+        .byte   x_wrap, y_wrap
+        .word   left, top, width, height, pixels, palette
+.end
+
+        * = $0200
+start:
+"""
+
+# Each ROM: its Program, and the canvas that it ends on.
+ROMS = {}
 
 
-def note(name, canvas):
-    MANIFEST.append((name, *CANVAS_SIZE[canvas]))
-
-
-def say(p, text):
-    for ch in text.encode("latin-1"):
-        wait = p.local("say")
-        p.lda_imm(ch)
-        p.symbol(wait)
-        p.bit_abs(0xFFE0)
-        p.bpl(wait)
-        p.sta_abs(0xFFE1)
-
-
-def prog(canvas, progs, speak=None, stop=True):
-    p = Asm()
-    if speak:
-        say(p, speak)
-    p.xreg(1, 0, 0, canvas)
-    for words in progs:
-        p.xreg(1, 0, 1, *words)
-    if stop:
-        p.stp()
+def rom(name, canvas, text=None, ends_on=None):
+    """Begins a ROM, which prints text if given, then sets its canvas. What a
+    caller adds goes after this, and main() adds the stp that ends it."""
+    p = Program(TESTS / "lib")
+    ROMS[name] = p, canvas if ends_on is None else ends_on
+    p.asm(HEAD)
+    if text:
+        p.asm("        say     text")
+    if canvas is not None:
+        p.asm("        xreg    1, 0, 0, canvas")
     return p
 
 
-def rom(name, canvas, progs, xram_chunks, speak=None):
-    p = prog(canvas, progs, speak)
-    for addr, data in xram_chunks:
-        p.rom.add_binary_data(data, 0x10000 + addr)
-    note(name, canvas)
-    p.write(OUT / f"{name}.rp6502")
+def ramp(count, step=13, first=7):
+    """Bytes for a picture: each is step more than the one before."""
+    return bytes((first + i * step) & 0xFF for i in range(count))
 
 
-def le16(*vals):
-    b = bytearray()
-    for v in vals:
-        b.extend(((v & 0xFFFF) & 0xFF, (v & 0xFFFF) >> 8))
-    return b
+def words(count, step=13, first=5):
+    """Words for a picture, the same way."""
+    return [(first + i * step) & 0xFFFF for i in range(count)]
 
 
-def mode3(name, canvas, attr, bpp, w, h, x, y, xram_pal,
+# Bit 5 of a color is the alpha bit, and makes the color opaque when set.
+OPAQUE = 0x0020
+
+
+def palette(count, step=2657, first=0):
+    """Opaque colors."""
+    return [(OPAQUE | (first + i * step)) & 0xFFFF for i in range(count)]
+
+
+def letters(count):
+    return [ord("A") + i % 60 for i in range(count)]
+
+
+def text_cells(count, k=0):
+    """8 bpp cells of mode 1: a character, its foreground and background."""
+    return bytes(b for i, letter in enumerate(letters(count))
+                 for b in (letter, (i * 5 + 1 + k) & 0xFF, (i * 11 + 2 + k) & 0xFF))
+
+
+def bitmap_size(w, h, bpp):
+    return (w * bpp + 7) // 8 * h
+
+
+def bitmap(p, left, top, w, h, attr=3, bpp=8):
+    """A bitmap on plane 0 for sprites to be drawn over."""
+    p.asm("""
+        xreg    1, 0, 1, 3, attr, $01A0, 0, 0, 0
+    .xram
+        * = $01A0
+        mode3_config left, top, w, h, $2000
+        * = $2000
+        .byte   ramp(bitmap_size(w, h, bpp))
+    .end
+    """)
+
+
+def mode3(name, canvas, attr, bpp, w, h, left, top, xram_pal,
           x_wrap=False, y_wrap=False, config_ptr=0x0100, pal_ptr=0x0200,
           data_ptr=0x0800, data=None):
     if not xram_pal:
         pal_ptr = 0xFFFF
-    cfg = bytearray((1 if x_wrap else 0, 1 if y_wrap else 0)) \
-        + le16(x, y, w, h, data_ptr, pal_ptr)
-    bm = data if data is not None else bytes(
-        (i * 13 + 7) & 0xFF for i in range(((w * bpp + 7) // 8) * h))
-    chunks = [(config_ptr, cfg), (data_ptr, bm)]
-    if xram_pal:
-        chunks.append((pal_ptr, le16(*((0x0020 | (i * 2657))
-                                       for i in range(1 << bpp)))))
-    rom(name, canvas, [(3, attr, config_ptr, 0, 0, 0)], chunks)
+    if data is None:
+        data = ramp(bitmap_size(w, h, bpp))
+    rom(name, canvas).asm("""
+        xreg    1, 0, 1, 3, attr, config_ptr, 0, 0, 0
+    .xram
+        * = config_ptr
+        mode3_config left, top, w, h, data_ptr, pal_ptr, int(x_wrap), int(y_wrap)
+        * = data_ptr
+        .byte   data
+    .if xram_pal
+        * = pal_ptr
+        .word   palette(1 << bpp)
+    .end
+    .end
+    """)
 
 
-def mode1(name, canvas, attr, wchars, hchars, x, y, xram_pal, xram_font,
+def mode1(name, canvas, attr, wchars, hchars, left, top, xram_pal, xram_font,
           x_wrap=False, y_wrap=False, pal_ptr=0x0200, config_ptr=0x0100):
     fmt = attr & 7
-    fh = 16 if attr & 8 else 8
+    font_height = 16 if attr & 8 else 8
+    colors = {0: 2, 1: 16, 2: 16, 3: 256}.get(fmt)
     if not xram_pal:
         pal_ptr = 0xFFFF
     font_ptr = 0x4000 if xram_font else 0xFFFF
-    data_ptr = 0x0800
-    cfg = bytearray((1 if x_wrap else 0, 1 if y_wrap else 0)) \
-        + le16(x, y, wchars, hchars, data_ptr, pal_ptr, font_ptr)
-    cells = bytearray()
-    for i in range(wchars * hchars):
-        glyph = ord("A") + i % 60
-        if fmt == 0:
-            cells.append(glyph)
-        elif fmt in (1, 2):
-            cells.extend((glyph, (i * 3 + 1) & 0xFF))
-        elif fmt == 3:
-            cells.extend((glyph, (i * 5 + 1) & 0xFF, (i * 11 + 2) & 0xFF))
-        else:
-            cells.append(glyph)
-            cells.append(i & 0xFF)  # VGA ignores the attributes byte.
-            cells += le16(0x0020 | (i * 3141), 0x0020 | (i * 2718 + 9))
-    chunks = [(config_ptr, cfg), (data_ptr, cells)]
-    if xram_pal:
-        entries = 2 if fmt == 0 else (256 if fmt == 3 else 16)
-        chunks.append((pal_ptr, le16(*((0x0020 | (i * 2657 + 5))
-                                       for i in range(entries)))))
-    if xram_font:
-        chunks.append((0x4000, bytes((i * 7 + 3) & 0xFF
-                                     for i in range(256 * fh))))
-    rom(name, canvas, [(1, attr, config_ptr, 0, 0, 0)], chunks)
+    rom(name, canvas).asm("""
+        xreg    1, 0, 1, 1, attr, config_ptr, 0, 0, 0
+    .xram
+        * = config_ptr
+        mode1_config left, top, wchars, hchars, $0800, pal_ptr, font_ptr, int(x_wrap), int(y_wrap)
+        * = $0800
+    .if fmt == 0                    ; 1 bpp
+        .byte   letters(wchars * hchars)
+    .elif fmt <= 2                  ; 4 bpp
+      .for i, letter in enumerate(letters(wchars * hchars))
+        .byte   letter, (i * 3 + 1) & $FF
+      .end
+    .elif fmt == 3                  ; 8 bpp
+        .byte   text_cells(wchars * hchars)
+    .else                           ; 16 bpp
+      .for i, letter in enumerate(letters(wchars * hchars))
+        .byte   letter, i & $FF     ; VGA ignores the attributes byte
+        .word   (OPAQUE | i * 3141) & $FFFF, (OPAQUE | i * 2718 + 9) & $FFFF
+      .end
+    .end
+    .if xram_pal
+        * = pal_ptr
+        .word   palette(colors, first=5)
+    .end
+    .if xram_font
+        * = font_ptr
+        .byte   ramp(256 * font_height, 7, 3)
+    .end
+    .end
+    """)
 
 
 MODE2_TILES = 6
-
-
-def mode2_map(wt, ht):
-    return bytes((i * 5 + 2) % MODE2_TILES for i in range(wt * ht))
-
-
 MODE2_CUSTOM = 0x1000
 MODE2_HDBL = 0x2000
 MODE2_VDBL = 0x4000
+
+
+def mode2_map(columns, rows):
+    return bytes((i * 5 + 2) % MODE2_TILES for i in range(columns * rows))
 
 
 def mode2_size(w, h):
@@ -136,75 +190,100 @@ def mode2_size(w, h):
 def mode2_tiles(attr):
     bpp = 1 << (attr & 3)
     if attr & MODE2_CUSTOM:
-        w = ((attr >> 4 & 15) + 1) * 4
-        h = ((attr >> 8 & 15) + 1) * 4
-        mem_size = (w * bpp + 7) // 8 * h
+        size = bitmap_size(((attr >> 4 & 15) + 1) * 4, ((attr >> 8 & 15) + 1) * 4, bpp)
     else:
-        tile_size = 16 if attr & 8 else 8
-        mem_size = tile_size * bpp // 8 * tile_size
-    return bytes((t // mem_size * 31 + t % mem_size * 7 + 3) & 0xFF
-                 for t in range(MODE2_TILES * mem_size))
+        side = 16 if attr & 8 else 8
+        size = bitmap_size(side, side, bpp)
+    return b"".join(ramp(size, 7, t * 31 + 3) for t in range(MODE2_TILES))
 
 
-def mode2(name, canvas, attr, wt, ht, x, y, x_wrap, y_wrap, xram_pal,
+def mode2(name, canvas, attr, wt, ht, left, top, x_wrap, y_wrap, xram_pal,
           pal_ptr=0x0200, tile_ptr=0x4000):
     bpp = 1 << (attr & 3)
     if not xram_pal:
         pal_ptr = 0xFFFF
-    data_ptr = 0x0800
-    cfg = bytearray((1 if x_wrap else 0, 1 if y_wrap else 0)) \
-        + le16(x, y, wt, ht, data_ptr, pal_ptr, tile_ptr)
     tiles = mode2_tiles(attr)
-    chunks = [(0x0100, cfg), (data_ptr, mode2_map(wt, ht))]
-    # A tile set may run off the end of XRAM. The tiles that do are never
-    # read, so only the part that fits is written.
-    head = min(len(tiles), 0x10000 - tile_ptr)
-    chunks.append((tile_ptr, tiles[:head]))
-    if head < len(tiles):
-        chunks.append((0, tiles[head:]))
-    if xram_pal:
-        chunks.append((pal_ptr, le16(*((0x0020 | (i * 2657))
-                                      for i in range(1 << bpp)))))
-    rom(name, canvas, [(2, attr, 0x0100, 0, 0, 0)], chunks)
+    # A tile set may run off the end of XRAM. The rest of it is at $0000,
+    # where a renderer that wraps around would find it.
+    fits = 0x10000 - tile_ptr
+    rom(name, canvas).asm("""
+        xreg    1, 0, 1, 2, attr, $0100, 0, 0, 0
+    .xram
+        * = $0100
+        mode2_config left, top, wt, ht, $0800, tile_ptr, pal_ptr, int(x_wrap), int(y_wrap)
+        * = $0800
+        .byte   mode2_map(wt, ht)
+        * = tile_ptr
+        .byte   tiles[:fits]
+    .if tiles[fits:]
+        * = $0000
+        .byte   tiles[fits:]
+    .end
+    .if xram_pal
+        * = pal_ptr
+        .word   palette(1 << bpp)
+    .end
+    .end
+    """)
 
 
-def mode5(name, canvas, attr, plane, sprites, n_pals=1,
-          extra_progs=(), extra_chunks=(), desc_ptr=0x0100):
+# The images and the palettes of the mode 5 sprites. The palettes are clear of
+# the descriptors at $0100: eight bytes a sprite in mode5, ten in mode5c,
+# which reach $0400 after 76 sprites.
+MODE5_IMAGES = 0x4000
+MODE5_PALETTES = 0x0400
+
+
+def mode5_image(im, w, h, bpp):
+    return ramp(bitmap_size(w, h, bpp), 13, im * 47 + 5)
+
+
+def mode5_palette(pn, count=256):
+    """Color 0 is clear, and the others are opaque."""
+    return [0] + palette(count, first=pn * 97)[1:]
+
+
+def mode5_palette_ptr(ps):
+    """A sprite's palette is None for the built-in one, a palette number,
+    "odd" or "half" for the first one from its second byte or its second
+    color, or ("at", pointer)."""
+    if isinstance(ps, tuple):
+        return ps[1]
+    if isinstance(ps, int):
+        return MODE5_PALETTES + ps * 0x400
+    return {None: 0xFFFF, "odd": MODE5_PALETTES + 1, "half": MODE5_PALETTES + 2}[ps]
+
+
+def mode5(name, canvas, attr, plane, sprites, n_pals=1, before=None,
+          desc_ptr=0x0100):
+    """before is a function that adds other modes to the ROM first."""
     bpp = 1 << (attr & 3)
-    size = 8 << ((attr >> 3) & 7)
-    dsize = size * (size * bpp // 8)
-    img_base = 0x4000
-    # The palettes start at $0400, clear of the descriptors at $0100: eight
-    # bytes a sprite here, ten in mode5c, which reach $0400 after 76 sprites.
-    pal_base = 0x0400
-    cfg = bytearray()
-    for x, y, im, ps in sprites:
-        if ps is None:
-            pptr = 0xFFFF
-        elif ps == "odd":
-            pptr = pal_base + 1
-        elif ps == "half":
-            pptr = pal_base + 2
-        else:
-            pptr = pal_base + ps * 0x400
-        cfg += le16(x, y, img_base + im * dsize, pptr)
-    chunks = [(desc_ptr, cfg)]
-    for im in range(max(s[2] for s in sprites) + 1):
-        chunks.append((img_base + im * dsize,
-                       bytes((im * 47 + t * 13 + 5) & 0xFF
-                             for t in range(dsize))))
-    # A palette is followed by one more transparent entry, which a sprite
-    # whose palette starts a halfword in reads as its last color. XRAM
-    # holds whatever the last ROM left there, so it is written here.
-    for pn in range(n_pals):
-        chunks.append((pal_base + pn * 0x400,
-                       le16(0, *((0x0020 | ((i * 2657 + pn * 97) & 0xFFFF))
-                                 for i in range(1, 1 << bpp)), 0)))
-    chunks += list(extra_chunks)
-    rom(name, canvas,
-        list(extra_progs)
-        + [(5, attr, desc_ptr, len(sprites), plane, 0, 0)],
-        chunks)
+    side = 8 << ((attr >> 3) & 7)
+    size = bitmap_size(side, side, bpp)
+    n_images = max(im for left, top, im, ps in sprites) + 1
+    p = rom(name, canvas)
+    if before:
+        before(p)
+    p.asm("""
+        xreg    1, 0, 1, 5, attr, desc_ptr, len(sprites), plane, 0, 0
+    .xram
+        * = desc_ptr
+    .for left, top, im, ps in sprites
+        .word   left, top, MODE5_IMAGES + im * size, mode5_palette_ptr(ps)
+    .end
+        * = MODE5_IMAGES
+    .for im in range(n_images)
+        .byte   mode5_image(im, side, side, bpp)
+    .end
+    ; A palette is followed by one more transparent entry, which a sprite
+    ; whose palette starts a halfword in reads as its last color. XRAM
+    ; holds whatever the last ROM left there, so it is written here.
+    .for pn in range(n_pals)
+        * = MODE5_PALETTES + pn * $400
+        .word   mode5_palette(pn, 1 << bpp), 0
+    .end
+    .end
+    """)
 
 
 MODE5_HFLIP = 0x10
@@ -214,62 +293,46 @@ MODE5_VDBL = 0x80
 MODE5_ALL4 = MODE5_HFLIP | MODE5_VFLIP | MODE5_HDBL | MODE5_VDBL
 
 
-def mode5c_image(im, w, h, bpp):
-    return bytes((im * 47 + t * 13 + 5) & 0xFF
-                 for t in range((w * bpp + 7) // 8 * h))
-
-
-def mode5c_palette(pn):
-    return le16(0, *((0x0020 | ((i * 2657 + pn * 97) & 0xFFFF))
-                     for i in range(1, 256)))
-
-
-def mode5c(name, canvas, plane, images, sprites, n_pals=1, extra_progs=(),
-           extra_chunks=(), desc_ptr=0x0100, attr=0x38, img_base=0x4000,
-           pal_base=0x0400, data=()):
-    # An image is (w, h, bpp) at the next free byte from img_base, or
-    # (w, h, bpp, addr). A sprite's palette is None for the builtin one,
-    # "odd" for a halfword pointer, a palette number, or ("at", pointer).
-    # data maps an image number to its bytes in place of the formula.
-    data = dict(data)
-    assert desc_ptr >= 0x0800 or desc_ptr + 10 * len(sprites) <= pal_base
-    chunks = []
-    iptrs = []
-    dims = []
-    at = img_base
-    for im, spec in enumerate(images):
-        w, h, bpp = spec[:3]
-        addr = spec[3] if len(spec) > 3 else at
-        img = data[im] if im in data else mode5c_image(im, w, h, bpp)
-        assert len(img) == (w * bpp + 7) // 8 * h
-        if addr + len(img) <= 0x10000:
-            chunks.append((addr, img))
-        if len(spec) == 3:
-            at += len(img)
-        iptrs.append(addr)
-        dims.append((w, h, bpp))
-    cfg = bytearray()
-    for x, y, im, ps, opt in sprites:
-        if ps is None:
-            pptr = 0xFFFF
-        elif ps == "odd":
-            pptr = pal_base + 1
-        elif isinstance(ps, tuple):
-            pptr = ps[1]
-        else:
-            pptr = pal_base + ps * 0x400
-        w, h, bpp = dims[im]
-        cfg += le16(x, y, iptrs[im], pptr)
-        cfg += bytes((((h // 4 - 1) << 4) | (w // 4 - 1),
-                      opt | (bpp.bit_length() - 1)))
-    chunks.insert(0, (desc_ptr, cfg))
-    for pn in range(n_pals):
-        chunks.append((pal_base + pn * 0x400, mode5c_palette(pn)))
-    chunks += list(extra_chunks)
-    rom(name, canvas,
-        list(extra_progs)
-        + [(5, attr, desc_ptr, len(sprites), plane, 0, 0)],
-        chunks)
+def mode5c(name, canvas, plane, images, sprites, n_pals=1, before=None,
+           after=None, desc_ptr=0x0100, data=()):
+    """Custom sprites. An image is (w, h, bpp) at the next free byte, or
+    (w, h, bpp, addr). data has the bytes of the images in place of the
+    formula. before and after are functions that add to the ROM."""
+    assert desc_ptr >= 0x0800 or desc_ptr + 10 * len(sprites) <= MODE5_PALETTES
+    placed = []
+    at = MODE5_IMAGES
+    for im, (w, h, bpp, *given) in enumerate(images):
+        pixels = data[im] if data else mode5_image(im, w, h, bpp)
+        assert len(pixels) == bitmap_size(w, h, bpp)
+        placed.append((w, h, bpp, *(given or [at]), pixels))
+        if not given:
+            at += len(pixels)
+    p = rom(name, canvas)
+    if before:
+        before(p)
+    p.asm("""
+        xreg    1, 0, 1, 5, $38, desc_ptr, len(sprites), plane, 0, 0
+    .xram
+        * = desc_ptr
+    .for left, top, im, ps, opt in sprites
+      w, h, bpp, addr, pixels = placed[im]
+        .word   left, top, addr, mode5_palette_ptr(ps)
+        .byte   (h // 4 - 1) << 4 | w // 4 - 1, opt | bpp.bit_length() - 1
+    .end
+    .for w, h, bpp, addr, pixels in placed
+      .if addr + len(pixels) <= $10000
+        * = addr
+        .byte   pixels
+      .end
+    .end
+    .for pn in range(n_pals)
+        * = MODE5_PALETTES + pn * $400
+        .word   mode5_palette(pn)
+    .end
+    .end
+    """)
+    if after:
+        after(p)
 
 
 def img_rows(img, w, h, bpp):
@@ -315,18 +378,18 @@ def img_vdbl(rows):
 
 
 def mode5c_pair(name, canvas, plane, images, sprites, **kw):
-    # <name> draws with the sprites' flags, and <name>_ref draws the same
-    # picture from images transformed here, with the flags clear.
+    """<name> draws with the sprites' flags, and <name>_ref draws the same
+    picture from images transformed here, with the flags clear."""
     mode5c(name, canvas, plane, images, sprites, **kw)
     ref_images = []
     ref_sprites = []
-    data = {}
+    data = []
     made = {}
     for x, y, im, ps, opt in sprites:
         flags = opt & 0xF0
         if (im, flags) not in made:
-            w, h, bpp = images[im][:3]
-            rows = img_rows(mode5c_image(im, w, h, bpp), w, h, bpp)
+            w, h, bpp = images[im]
+            rows = img_rows(mode5_image(im, w, h, bpp), w, h, bpp)
             if flags & MODE5_HFLIP:
                 rows = img_hflip(rows)
             if flags & MODE5_VFLIP:
@@ -336,111 +399,134 @@ def mode5c_pair(name, canvas, plane, images, sprites, **kw):
             if flags & MODE5_VDBL:
                 rows = img_vdbl(rows)
             made[(im, flags)] = len(ref_images)
-            data[len(ref_images)] = img_pack(rows, bpp)
+            data.append(img_pack(rows, bpp))
             ref_images.append((len(rows[0]), len(rows), bpp))
         ref_sprites.append((x, y, made[(im, flags)], ps, opt & 0x0F))
     mode5c(name + "_ref", canvas, plane, ref_images, ref_sprites,
            data=data, **kw)
 
 
-def mode4(name, canvas, plane, log_size, sprites,
-          extra_progs=(), extra_chunks=(), img_base=0x6000):
-    # Each image is followed by a 32-bit metadata word per row, which is read
-    # only for a sprite whose descriptor has a nonzero metadata byte. Even rows
-    # hold a span from texel 2 up to but not including texel size - 2, and a
-    # texel in it is drawn only when its alpha bit is set. Odd rows hold a
-    # span of the whole row and set bit 31, so the row's texels are drawn
-    # without the alpha test.
-    size = 1 << log_size
-    stride = size * size * 2 + size * 4
-    # The images start at $6000 because these fixtures place mode 3 bitmaps
-    # of up to 15,000 bytes at $2000, and the largest ends past $4000.
-    cfg = bytearray()
-    for x, y, im, meta in sprites:
-        cfg += le16(x, y, img_base + im * stride)
-        cfg += bytes((log_size, 1 if meta else 0))
-    chunks = [(0x0100, cfg)]
-    for im in range(max(s[2] for s in sprites) + 1):
-        img = le16(*(((im * 47 + t * 13 + 5) & 0xFFFF)
-                     for t in range(size * size)))
-        meta = bytearray()
-        for r in range(size):
-            if r & 1:
-                word = (1 << 31) | size
-            else:
-                word = (2 << 16) | (size - 2)
-            meta += word.to_bytes(4, "little")
-        chunks.append((img_base + im * stride, img + meta))
-    chunks += list(extra_chunks)
-    rom(name, canvas,
-        list(extra_progs) + [(4, 0, 0x0100, len(sprites), plane, 0, 0)],
-        chunks)
+def mode4_meta(side):
+    """The metadata after an image, a 32-bit word for each row, which is read
+    only for a sprite whose descriptor has a nonzero metadata byte. Even rows
+    hold a span from texel 2 up to but not including texel side - 2, and a
+    texel in it is drawn only when its alpha bit is set. Odd rows hold a span
+    of the whole row and set bit 31, so the row's texels are drawn without
+    the alpha test."""
+    return [1 << 31 | side if row & 1 else 2 << 16 | side - 2 for row in range(side)]
 
 
-def mode4a(name, canvas, plane, log_size, sprites,
-           extra_progs=(), extra_chunks=(), img_base=0x6000):
-    # A transform is the six signed 8.8 fixed-point matrix words in the
-    # order a00, a01, b0, a10, a11, b1.
-    size = 1 << log_size
-    stride = size * size * 2
-    # The images start at $6000 because one of these fixtures places a
-    # 12,000-byte mode 3 bitmap at $2000, which ends past $4000.
-    cfg = bytearray()
-    for tr, x, y, im in sprites:
-        cfg += le16(*tr)
-        cfg += le16(x, y, img_base + im * stride)
-        cfg += bytes((log_size, 0))
-    chunks = [(0x0100, cfg)]
-    for im in range(max(s[3] for s in sprites) + 1):
-        chunks.append((img_base + im * stride,
-                       le16(*(((im * 47 + t * 13 + 5) & 0xFFFF)
-                              for t in range(size * size)))))
-    chunks += list(extra_chunks)
-    rom(name, canvas,
-        list(extra_progs) + [(4, 1, 0x0100, len(sprites), plane, 0, 0)],
-        chunks)
+# The images of the mode 4 sprites are at $6000, past the bitmap at $2000 that
+# some of these ROMs draw them over, which has up to 15,000 bytes.
 
 
-def composite(name):
-    # Bit 5 of a color is the alpha bit and makes the color opaque when set,
-    # so the plane 2 cells have opaque foregrounds and transparent
-    # backgrounds.
-    cfg3 = bytearray((0, 0)) + le16(10, 20, 200, 100, 0x0800, 0xFFFF)
-    bm = bytes((i * 13 + 7) & 0xFF for i in range(200 * 100))
-    cfg2 = bytearray((0, 0)) + le16(60, 50, 20, 8, 0x6000, 0xFFFF, 0x6100)
-    tmap = bytes((i * 3 + 1) % 4 for i in range(20 * 8))
-    tiles = bytes((t * 37 + 5) & 0xFF for t in range(4 * 8))
-    cfg1 = bytearray((0, 0)) + le16(80, 60, 10, 3, 0x6800, 0xFFFF, 0xFFFF)
-    cells = bytearray()
-    for i in range(30):
-        cells.append(ord("A") + i % 60)
-        cells.append(i & 0xFF)  # VGA ignores the attributes byte.
-        cells += le16(0x0020 | (i * 3141), (i * 2718 + 9) & 0xFFDF)
-    rom(name, 1,
-        [(3, 3, 0x0100, 0, 0, 0), (2, 0, 0x0110, 1, 0, 0),
-         (1, 12, 0x0120, 2, 0, 0)],
-        [(0x0100, cfg3), (0x0110, cfg2), (0x0120, cfg1),
-         (0x0800, bm), (0x6000, tmap), (0x6100, tiles), (0x6800, cells)])
+def mode4(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
+    side = 1 << log_size
+    size = side * side * 2 + side * 4
+    n_images = max(im for left, top, im, meta in sprites) + 1
+    p = rom(name, canvas)
+    if before:
+        before(p)
+    p.asm("""
+        xreg    1, 0, 1, 4, 0, $0100, len(sprites), plane, 0, 0
+    .xram
+        * = $0100
+    .for left, top, im, meta in sprites
+        .word   left, top, images + im * size
+        .byte   log_size, int(meta)
+    .end
+        * = images
+    .for im in range(n_images)
+        .word   words(side * side, first=im * 47 + 5)
+        .dword  mode4_meta(side)
+    .end
+    .end
+    """)
 
 
-def bands(name):
-    cfg2 = bytearray((0, 0)) + le16(-5, 0, 20, 14, 0x0600, 0xFFFF, 0x4000)
-    cfg3 = bytearray((0, 0)) + le16(60, 60, 160, 72, 0x8000, 0xFFFF)
-    cfg1 = bytearray((0, 0)) + le16(40, 100, 24, 10, 0x0800, 0xFFFF, 0xFFFF)
-    cfg4 = bytearray((0, 0)) + le16(170, 136, 8, 5, 0x0B00, 0xFFFF, 0x5000)
-    cells = bytearray()
-    for i in range(24 * 10):
-        cells.extend((ord("A") + i % 60, (i * 5 + 1) & 0xFF,
-                      (i * 11 + 2) & 0xFF))
-    rom(name, 1,
-        [(2, 8, 0x0100, 0, 0, 224), (3, 3, 0x0110, 0, 64, 128),
-         (1, 3, 0x0120, 1, 112, 176), (2, 10, 0x0130, 2, 144, 208)],
-        [(0x0100, cfg2), (0x0110, cfg3), (0x0120, cfg1), (0x0130, cfg4),
-         (0x0600, mode2_map(20, 14)), (0x0800, cells),
-         (0x0B00, mode2_map(8, 5)),
-         (0x4000, mode2_tiles(8)), (0x5000, mode2_tiles(10)),
-         (0x8000, bytes((i * 13 + 7) & 0xFF for i in range(160 * 72)))])
+def mode4a(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
+    """Affine sprites. A transform is six signed 8.8 fixed-point numbers, in
+    the order a00, a01, b0, a10, a11, b1."""
+    side = 1 << log_size
+    size = side * side * 2
+    n_images = max(im for transform, left, top, im in sprites) + 1
+    p = rom(name, canvas)
+    if before:
+        before(p)
+    p.asm("""
+        xreg    1, 0, 1, 4, 1, $0100, len(sprites), plane, 0, 0
+    .xram
+        * = $0100
+    .for transform, left, top, im in sprites
+        .word   transform, left, top, images + im * size
+        .byte   log_size, 0
+    .end
+        * = images
+    .for im in range(n_images)
+        .word   words(side * side, first=im * 47 + 5)
+    .end
+    .end
+    """)
 
+
+IDENTITY = 0x100, 0, 0, 0, 0x100, 0
+
+
+# The plane 2 cells have opaque foregrounds and transparent backgrounds.
+rom("mode2_composite", 1).asm("""
+        xreg    1, 0, 1, 3, 3, $0100, 0, 0, 0
+        xreg    1, 0, 1, 2, 0, $0110, 1, 0, 0
+        xreg    1, 0, 1, 1, 12, $0120, 2, 0, 0
+.xram
+        * = $0100
+        mode3_config 10, 20, 200, 100, $0800
+        * = $0110
+        mode2_config 60, 50, 20, 8, $6000, $6100
+        * = $0120
+        mode1_config 80, 60, 10, 3, $6800
+        * = $0800
+        .byte   ramp(200 * 100)
+        * = $6000
+        .byte   [(i * 3 + 1) % 4 for i in range(20 * 8)]
+        * = $6100
+        .byte   ramp(4 * 8, 37, 5)
+        * = $6800
+.for i, letter in enumerate(letters(10 * 3))
+        .byte   letter, i           ; VGA ignores the attributes byte
+        .word   (OPAQUE | i * 3141) & $FFFF, (i * 2718 + 9) & $FFFF & ~OPAQUE
+.end
+.end
+""")
+
+# Four layers, each on a band of scanlines, some of which overlap.
+rom("prog_bands", 1).asm("""
+        xreg    1, 0, 1, 2, 8, $0100, 0, 0, 224
+        xreg    1, 0, 1, 3, 3, $0110, 0, 64, 128
+        xreg    1, 0, 1, 1, 3, $0120, 1, 112, 176
+        xreg    1, 0, 1, 2, 10, $0130, 2, 144, 208
+.xram
+        * = $0100
+        mode2_config -5, 0, 20, 14, $0600, $4000
+        * = $0110
+        mode3_config 60, 60, 160, 72, $8000
+        * = $0120
+        mode1_config 40, 100, 24, 10, $0800
+        * = $0130
+        mode2_config 170, 136, 8, 5, $0B00, $5000
+        * = $0600
+        .byte   mode2_map(20, 14)
+        * = $0800
+        .byte   text_cells(24 * 10)
+        * = $0B00
+        .byte   mode2_map(8, 5)
+        * = $4000
+        .byte   mode2_tiles(8)
+        * = $5000
+        .byte   mode2_tiles(10)
+        * = $8000
+        .byte   ramp(160 * 72)
+.end
+""")
 
 mode3("mode3_8bpp", 3, 3, 8, 64, 64, 10, 20, True)
 mode3("mode3_1bpp", 1, 0, 1, 64, 48, 5, 7, False)
@@ -477,9 +563,6 @@ mode2("mode2_8bpp16wrap", 2, 0x00B, 12, 8, 60, 20, True, True, True)
 mode2("mode2_16trim", 1, 0x359, 10, 6, 4, 2, False, False, True,
       pal_ptr=0x0206)
 mode2("mode2_trimx8", 2, 0x013, 20, 8, 100, 50, False, False, True)
-# A tile pointer high enough that the last tiles are addressed past the end of
-# XRAM. Those tiles are not drawn, in the renderer and in mode2.sv alike, and
-# the renderer never reads past the array.
 # Custom sizes. Rows that fill whole bytes take the byte walk; 20 pixels at
 # 1bpp and 4 at 1bpp end part way into a byte. The doubled ones start at odd
 # columns, so a doubled pixel is cut in half at the left edge.
@@ -505,11 +588,11 @@ mode2("mode2_hdbl_trim8bpp", 1, MODE2_HDBL | 0x033, 12, 10, 11, 3,
       False, False, True)
 mode2("mode2_hdbl_c4_1bpp", 2, MODE2_HDBL | mode2_size(4, 8), 30, 15, -1, 0,
       False, True, False)
+# A tile pointer high enough that the last tiles are addressed past the end of
+# XRAM. Those tiles are not drawn, in the renderer and in mode2.sv alike, and
+# the renderer never reads past the array.
 mode2("mode2_tileoob", 1, 0x002, 20, 10, 5, 5, False, False, True,
       tile_ptr=0xFF80)
-
-composite("mode2_composite")
-bands("prog_bands")
 
 mode5("mode5_8x8", 1, 3, 0, [
     (10, 20, 0, 0), (14, 24, 1, 0),
@@ -520,20 +603,26 @@ mode5("mode5_8x8", 1, 3, 0, [
 ])
 mode5("mode5_16x16", 1, 9, 0, [
     (30, 40, 0, 0), (60, 50, 1, "half"), (90, 60, 0, 0),
-], extra_progs=[(3, 3, 0x01A0, 0, 0, 0)],
-    extra_chunks=[
-        (0x01A0, bytearray((0, 0)) + le16(20, 30, 80, 60, 0x2000, 0xFFFF)),
-        (0x2000, bytes((i * 13 + 7) & 0xFF for i in range(80 * 60))),
-])
+], before=lambda p: bitmap(p, 20, 30, 80, 60))
+
+
+def text_above(p):
+    """Text on plane 2, over the sprites."""
+    p.asm("""
+        xreg    1, 0, 1, 1, 0, $01A0, 2, 0, 0
+    .xram
+        * = $01A0
+        mode1_config 250, 100, 12, 4, $2000
+        * = $2000
+        .byte   letters(12 * 4)
+    .end
+    """)
+
+
 mode5("mode5_32x32", 3, 18, 0, [
     (50, 50, 0, 0), (300, 120, 1, 1), (620, 200, 0, 0),
 ], n_pals=2,
-    extra_progs=[(1, 0, 0x01A0, 2, 0, 0)],
-    extra_chunks=[
-        (0x01A0, bytearray((0, 0))
-         + le16(250, 100, 12, 4, 0x2000, 0xFFFF, 0xFFFF)),
-        (0x2000, bytes(ord("A") + i % 60 for i in range(12 * 4))),
-])
+    before=text_above)
 mode5("mode5_64x64", 2, 27, 1, [(-20, 100, 0, 0), (280, 150, 0, 0)])
 # Sprites across the bottom of a 320x200 canvas: half of one below it, a
 # single row of one on row 199, one wholly below it, and one that loses only
@@ -550,109 +639,111 @@ mode4("mode4_8", 1, 0, 3, [
 ])
 mode4("mode4_meta16", 1, 0, 4, [
     (30, 40, 0, True), (70, 60, 1, True), (-6, 90, 0, True),
-], extra_progs=[(3, 3, 0x01A0, 0, 0, 0)],
-    extra_chunks=[
-        (0x01A0, bytearray((0, 0)) + le16(20, 30, 80, 60, 0x2000, 0xFFFF)),
-        (0x2000, bytes((i * 13 + 7) & 0xFF for i in range(80 * 60))),
-])
+], before=lambda p: bitmap(p, 20, 30, 80, 60))
 mode4("mode4_32", 3, 1, 5, [
     (100, 80, 0, True), (620, 300, 1, False),
-], extra_progs=[(3, 2, 0x01A0, 0, 0, 0)],
-    extra_chunks=[
-        (0x01A0, bytearray((0, 0)) + le16(60, 40, 200, 150, 0x2000, 0xFFFF)),
-        (0x2000, bytes((i * 13 + 7) & 0xFF
-                       for i in range((200 * 4 + 7) // 8 * 150))),
-])
+], before=lambda p: bitmap(p, 60, 40, 200, 150, attr=2, bpp=4))
 # A pair for test_modes' affine_identity_matches_plain. The identity matrix
 # maps the sprite onto the image 1:1, so the affine blit has to land every
 # texel where the plain blit does. Both generators build image 0 from the
 # same formula, and the plain sprite reads no metadata.
 mode4a("mode4a_same", 1, 0, 4, [
-    ((0x100, 0, 0, 0, 0x100, 0), 40, 50, 0),
+    (IDENTITY, 40, 50, 0),
 ])
 mode4("mode4_same", 1, 0, 4, [
     (40, 50, 0, False),
 ])
 mode4a("mode4a_rot", 1, 0, 5, [
-    ((0x0DD, 0x080, 0x300, -0x080 & 0xFFFF, 0x0DD, 0x200), 60, 60, 0),
+    ((0x0DD, 0x080, 0x300, -0x080, 0x0DD, 0x200), 60, 60, 0),
     ((0x080, 0, 0, 0, 0x080, 0), 150, 80, 1),
     ((0x200, 0, 0x300, 0, 0x200, 0x300), 240, 100, 0),
 ])
-def stress(name):
-    cfg3 = bytearray((0, 1)) + le16(0, 0, 640, 24, 0x8000, 0xFFFF)
-    bm = bytes((i * 13 + 7) & 0xFF for i in range(640 * 24))
-    m4c = bytearray()
-    for i in range(6):
-        m4c += le16(i * 100, 20 + i, 0x4000) + bytes((6, 0))
-    m5c = bytearray()
-    for i in range(4):
-        m5c += le16(50 + i * 150, 30 + i * 8, 0x6000, 0x0200)
-    cfg1 = bytearray((0, 0)) + le16(250, 100, 12, 4, 0x0300, 0xFFFF,
-                                    0xFFFF)
-    cells = bytes(ord("A") + i % 60 for i in range(48))
-    rom(name, 3,
-        [(3, 3, 0x01A0, 0, 0, 0),
-         (4, 0, 0x0100, 6, 0, 0, 0),
-         (5, 18, 0x0140, 4, 1, 0, 0),
-         (1, 0, 0x01C0, 2, 0, 0)],
-        [(0x0100, m4c), (0x0140, m5c), (0x01A0, cfg3), (0x01C0, cfg1),
-         (0x0200, le16(0, *((0x0020 | (i * 2657))
-                            for i in range(1, 16)))),
-         (0x0300, cells),
-         (0x4000, le16(*(((t * 13 + 5) & 0xFFFF)
-                         for t in range(64 * 64)))),
-         (0x6000, bytes((t * 7 + 3) & 0xFF for t in range(512))),
-         (0x8000, bm)])
-
-
 mode4a("mode4a_clip", 3, 0, 4, [
-    ((0x100, 0, 0, 0, 0x100, 0), -7, 30, 0),
-    ((0x100, 0, 0, 0, 0x100, 0), 630, 90, 1),
-], extra_progs=[(3, 3, 0x01A0, 0, 0, 0)],
-    extra_chunks=[
-        (0x01A0, bytearray((0, 0)) + le16(10, 20, 120, 100, 0x2000, 0xFFFF)),
-        (0x2000, bytes((i * 13 + 7) & 0xFF for i in range(120 * 100))),
-])
+    (IDENTITY, -7, 30, 0),
+    (IDENTITY, 630, 90, 1),
+], before=lambda p: bitmap(p, 10, 20, 120, 100))
 mode4("mode4_odd", 1, 0, 3, [
     (20, 30, 0, False), (120, 60, 1, True), (-4, 150, 0, True),
-], img_base=0x6001)
+], images=0x6001)
 mode4a("mode4a_odd", 1, 0, 4, [
-    ((0x0DD, 0x080, 0x300, -0x080 & 0xFFFF, 0x0DD, 0x200), 60, 60, 0),
-    ((0x100, 0, 0, 0, 0x100, 0), 180, 90, 1),
-], img_base=0x6001)
+    ((0x0DD, 0x080, 0x300, -0x080, 0x0DD, 0x200), 60, 60, 0),
+    (IDENTITY, 180, 90, 1),
+], images=0x6001)
 
-stress("sprite_stress")
+rom("sprite_stress", 3).asm("""
+        xreg    1, 0, 1, 3, 3, $01A0, 0, 0, 0
+        xreg    1, 0, 1, 4, 0, $0100, 6, 0, 0, 0
+        xreg    1, 0, 1, 5, 18, $0140, 4, 1, 0, 0
+        xreg    1, 0, 1, 1, 0, $01C0, 2, 0, 0
+.xram
+        * = $0100
+.for i in range(6)                  ; mode 4, 64x64
+        .word   i * 100, 20 + i, $4000
+        .byte   6, 0
+.end
+        * = $0140
+.for i in range(4)                  ; mode 5, 32x32 at 4 bpp
+        .word   50 + i * 150, 30 + i * 8, $6000, $0200
+.end
+        * = $01A0
+        mode3_config 0, 0, 640, 24, $8000, y_wrap=1
+        * = $01C0
+        mode1_config 250, 100, 12, 4, $0300
+        * = $0200
+        .word   mode5_palette(0, 16)
+        * = $0300
+        .byte   letters(12 * 4)
+        * = $4000
+        .word   words(64 * 64)
+        * = $6000
+        .byte   ramp(512, 7, 3)
+        * = $8000
+        .byte   ramp(640 * 24)
+.end
+""")
 
 mode5("mode5_1bpp128", 1, 32, 0, [
     (10, 40, 0, 0), (200, -30, 0, 0), (-60, 100, 0, None),
 ], desc_ptr=0x0102)
 mode5("mode5_4bpp256", 3, 42, 0, [(30, -60, 0, 0)])
 
-d = bytearray()
-d += le16(5, 5, 0x1000) + bytes((0, 0))
-d += le16(6, 6, 0x1000) + bytes((0, 0))
-d += le16(7, 7, 0x1000) + bytes((0, 0))
-d += le16(100, 30, 0x4000) + bytes((7, 1))
-d += le16(0, 239, 0x2000) + bytes((16, 0))
-m7 = le16(*(((t * 13 + 5) & 0xFFFF) for t in range(128 * 128)))
-m7meta = bytearray()
-for r in range(128):
-    m7meta += (((1 << 31) | 128) if r & 1
-               else ((2 << 16) | 126)).to_bytes(4, "little")
-rom("mode4_sizes", 1, [(4, 0, 0x0102, 5, 0, 0, 0)],
-    [(0x0102, d),
-     (0x1000, le16(0x1234 | 0x20, 0x0FF5)),
-     (0x2000, le16(*(((t * 11 + 9) & 0xFFFF) for t in range(640)))),
-     (0x4000, m7 + m7meta)])
-
-d = bytearray()
-d += le16(0x100, 0, 0, 0, 0x100, 0) + le16(30, 40, 0x1000)     + bytes((3, 0))
-d += le16(0x0DD, 0x080, 0, -0x080 & 0xFFFF, 0x0DD, 0x2000) \
-    + le16(170, 100, 0x8000) + bytes((7, 0))
-rom("mode4a_sizes", 1, [(4, 1, 0x0102, 2, 0, 0, 0)],
-    [(0x0102, d),
-     (0x1000, le16(*(((t * 13 + 5) & 0xFFFF) for t in range(64)))),
-     (0x8000, le16(*(((t * 5 + 11) & 0xFFFF) for t in range(16384))))])
+# Mode 4 sprites of several sizes: three of one texel, a 128x128 with metadata,
+# and a size too large to draw.
+rom("mode4_sizes", 1).asm("""
+        xreg    1, 0, 1, 4, 0, $0102, 5, 0, 0, 0
+.xram
+        * = $0102
+.for i in range(3)
+        .word   5 + i, 5 + i, $1000
+        .byte   0, 0
+.end
+        .word   100, 30, $4000
+        .byte   7, 1
+        .word   0, 239, $2000
+        .byte   16, 0
+        * = $1000
+        .word   $1234 | OPAQUE, $0FF5
+        * = $2000
+        .word   words(640, 11, 9)
+        * = $4000
+        .word   words(128 * 128)
+        .dword  mode4_meta(128)
+.end
+""")
+rom("mode4a_sizes", 1).asm("""
+        xreg    1, 0, 1, 4, 1, $0102, 2, 0, 0, 0
+.xram
+        * = $0102
+        .word   IDENTITY, 30, 40, $1000
+        .byte   3, 0
+        .word   $0DD, $080, 0, -$080, $0DD, $2000, 170, 100, $8000
+        .byte   7, 0
+        * = $1000
+        .word   words(8 * 8)
+        * = $8000
+        .word   words(128 * 128, 5, 11)
+.end
+""")
 
 mode5("sprite_overrun", 1, 27, 0,
       [(i * 3, 40, 0, 0) for i in range(100)], desc_ptr=0x0800)
@@ -664,8 +755,8 @@ mode5("sprite_overrun", 1, 27, 0,
 # would overrun the two lines a 320 wide row has.
 mode5("mode5_on32", 1, 17, 0, [(30, 40, 0, 0)])
 mode4a("mode4a_offrow", 1, 0, 4,
-       [((0x100, 0, 0, 0, 0x100, 0), i * 3, -100, 0) for i in range(500)]
-       + [((0x100, 0, 0, 0, 0x100, 0), 30, 40, 0)])
+       [(IDENTITY, i * 3, -100, 0) for i in range(500)]
+       + [(IDENTITY, 30, 40, 0)])
 mode5("mode5_offrow", 1, 9, 0,
       [(i * 3, -100, 0, 0) for i in range(200)] + [(30, 40, 0, 0)],
       desc_ptr=0x0800)
@@ -722,11 +813,7 @@ mode5c_pair("mode5c_clip640", 3, 0, [(8, 8, 4)], [
     (636, 72, 0, 0, MODE5_HDBL | MODE5_HFLIP),
     (633, 88, 0, 0, MODE5_HDBL | MODE5_HFLIP),
     (625, 104, 0, 0, MODE5_HDBL | MODE5_HFLIP),
-], extra_progs=[(3, 3, 0x01A0, 0, 0, 0)],
-    extra_chunks=[
-        (0x01A0, bytearray((0, 0)) + le16(560, 20, 80, 100, 0x2000, 0xFFFF)),
-        (0x2000, bytes((i * 13 + 7) & 0xFF for i in range(80 * 100))),
-])
+], before=lambda p: bitmap(p, 560, 20, 80, 100))
 
 MODE5C_HALF = [
     (10, 10, 0, 0, MODE5_HFLIP), (40, 10, 1, 0, MODE5_VFLIP),
@@ -742,11 +829,22 @@ mode5c("mode5c_half_even", 1, 0, [(12, 8, 1), (16, 24, 2), (24, 16, 4),
 # Palette pointers at the limit for each depth: $FE00 is the last in range
 # for 8 bpp, $FFE0 for 4 bpp and $FFFC for 1 bpp. The 8 bpp palette at $FE00
 # runs to $FFFF, so the 4 bpp palette at $FFC0 and the image at $FFF0 sit
-# inside it and are what its words there read as. The image at $FFF2 is one
-# byte past the end of XRAM and draws nothing.
-pal8 = mode5c_palette(3)
-pal4 = le16(0, *((0x0020 | ((i * 2657 + 4 * 97) & 0xFFFF))
-                 for i in range(1, 16)))
+# inside it and are what its words there read as. The image at $FFF2 ends
+# two bytes past the end of XRAM and draws nothing.
+def end_palettes(p):
+    pal8 = mode5_palette(3)
+    p.asm("""
+    .xram
+        * = $FE00
+        .word   pal8[:224]
+        * = $FFC0
+        .word   mode5_palette(4, 16)
+        * = $FFE0
+        .word   pal8[240:248]
+    .end
+    """)
+
+
 mode5c("mode5c_pal", 1, 0,
        [(8, 8, 8), (8, 8, 4), (4, 4, 1), (4, 4, 8, 0xFFF0), (4, 4, 8, 0xFFF2)],
        [(10, 10, 0, ("at", 0xFE00), 0), (30, 10, 0, ("at", 0xFE02), 0),
@@ -755,8 +853,7 @@ mode5c("mode5c_pal", 1, 0,
         (110, 10, 2, None, 0), (120, 10, 2, ("at", 0xFFFC), 0),
         (130, 10, 2, ("at", 0xFFFE), 0),
         (150, 10, 3, 0, 0), (160, 10, 4, 0, 0)],
-       extra_chunks=[(0xFE00, pal8[:0x1C0]), (0xFFC0, pal4),
-                     (0xFFE0, pal8[0x1E0:0x1F0])])
+       after=end_palettes)
 
 mode5c("mode5c_size", 1, 0,
        [(4, 4, 1), (4, 4, 8), (8, 8, 4), (64, 64, 1), (64, 64, 8),
@@ -773,13 +870,23 @@ mode5c("mode5c_same", 1, 0, [(16, 16, 4), (16, 16, 4)],
        [(40, 50, 0, 0, 0), (-6, 90, 1, 0, 0), (310, 120, 0, None, 0)])
 
 # A fixed list on plane 0 and a custom list on plane 1 over the same rows.
+def fixed_below(p):
+    p.asm("""
+        xreg    1, 0, 1, 5, 27, $0200, 2, 0, 0, 0
+    .xram
+        * = $0200
+        .word   10, 40, $8000, MODE5_PALETTES
+        .word   220, 40, $8000, MODE5_PALETTES
+        * = $8000
+        .byte   mode5_image(2, 64, 64, 8)
+    .end
+    """)
+
+
 mode5c("mode5c_planes", 1, 1, [(32, 32, 4), (16, 16, 8)],
        [(100, 50, 0, 0, MODE5_HFLIP),
         (150, 60, 1, 0, MODE5_HDBL | MODE5_VDBL)],
-       extra_progs=[(5, 27, 0x0200, 2, 0, 0, 0)],
-       extra_chunks=[(0x0200, le16(10, 40, 0x8000, 0x0400)
-                      + le16(220, 40, 0x8000, 0x0400)),
-                     (0x8000, mode5c_image(2, 64, 64, 8))])
+       before=fixed_below)
 
 
 def mode5c_full(name, desc_ptr):
@@ -814,31 +921,29 @@ MODE0_SAY = ("\33[0m\33[2J\33[H\33[?25l"
              "\33[43;34m opaque \33[0m done")
 
 
-def mode0mix(name, canvas, plane, begin, end):
-    cfg = bytearray((0, 0)) + le16(20, 10, 200, 150, 0x0800, 0xFFFF)
-    rom(name, canvas,
-        [(3, 3, 0x0100, 0, 0, 0), (0, plane, begin, end)],
-        [(0x0100, cfg),
-         (0x0800, bytes((i * 13 + 7) & 0xFF for i in range(200 * 150)))],
-        speak=MODE0_SAY)
+def mode0_over_bitmap(name, canvas, begin=0, end=0, ends_on=None):
+    p = rom(name, canvas, MODE0_SAY, ends_on)
+    p.asm("""
+        xreg    1, 0, 1, 3, 3, $0100, 0, 0, 0
+    .xram
+        * = $0100
+        mode3_config 20, 10, 200, 150, $0800
+        * = $0800
+        .byte   ramp(200 * 150)
+    .end
+    """)
+    if ends_on is None:
+        p.asm("        xreg    1, 0, 1, 0, 1, begin, end")
+    else:
+        p.asm("        xreg    1, 0, 0, ends_on")
 
 
-mode0mix("mode0_overlay", 3, 1, 32, 464)
-mode0mix("mode0_win360", 4, 1, 0, 0)
-mode0mix("mode0_win240", 1, 1, 0, 0)
-mode0mix("mode0_win200", 5, 1, 0, 0)
-
-p = prog(4, [(3, 3, 0x0100, 0, 0, 0)], speak=MODE0_SAY, stop=False)
-p.xreg(1, 0, 0, 0)
-p.stp()
-cfg = bytearray((0, 0)) + le16(20, 10, 200, 150, 0x0800, 0xFFFF)
-p.rom.add_binary_data(cfg, 0x10000 + 0x0100)
-p.rom.add_binary_data(bytes((i * 13 + 7) & 0xFF for i in range(200 * 150)),
-                      0x10000 + 0x0800)
-# The manifest records canvas 0 because the program ends on the console
-# canvas, and a suite captures the canvas the program ends on.
-note("mode0_return", 0)
-p.write(OUT / "mode0_return.rp6502")
+mode0_over_bitmap("mode0_overlay", 3, 32, 464)
+mode0_over_bitmap("mode0_win360", 4)
+mode0_over_bitmap("mode0_win240", 1)
+mode0_over_bitmap("mode0_win200", 5)
+# A program that goes back to the console, canvas 0, without its bitmap.
+mode0_over_bitmap("mode0_return", 4, ends_on=0)
 
 # A session on the console: lines that scroll the screen, a region scroll
 # inside DECSTBM margins, which permutes the rows, colors and attributes,
@@ -855,11 +960,7 @@ SESSION = ("\33[0m\33[2J\33[H\33[?25l"
            "\33[18;1H\33[7mreverse\33[0m \33[4munderline\33[0m plain"
            "\33[?1049h\33[2J\33[HALT SCREEN\33[?1049l"
            "\33[20;5H\33[2 q\33[?25h")
-p = Asm()
-say(p, SESSION)
-p.stp()
-note("mode0_session", 0)
-p.write(OUT / "mode0_session.rp6502")
+rom("mode0_session", None, SESSION, ends_on=0)
 
 # Double-size lines and the reverse screen, with a steady cursor on them,
 # since a blinking one would make the frame depend on when it is captured.
@@ -873,7 +974,7 @@ MODE0_SIZES = ("\33[0m\33[2J\33[H"
 
 
 def mode0text(name, canvas, text):
-    rom(name, canvas, [(0, 0, 0, 0)], [], speak=text)
+    rom(name, canvas, text).asm("        xreg    1, 0, 1, 0, 0, 0, 0")
 
 
 mode0text("mode0_dbl640", 3, MODE0_SIZES + "\33[1;3H\33[2 q")
@@ -893,21 +994,18 @@ def mode0smooth_text(width):
 
 
 def mode0smooth(name, canvas, width, scroll):
-    p = prog(canvas, [(0, 0, 0, 0)], stop=False)
-    say(p, mode0smooth_text(width))
-    frame, tick = p.local("frame"), p.local("tick")
-    p.ldx_imm(24)
-    p.symbol(frame)
-    p.lda_abs(0xFFE3)
-    p.symbol(tick)
-    p.cmp_abs(0xFFE3)
-    p.beq(tick)
-    p.dex()
-    p.bne(frame)
-    say(p, scroll)
-    p.stp()
-    note(name, canvas)
-    p.write(OUT / f"{name}.rp6502")
+    rom(name, canvas).asm("""
+        xreg    1, 0, 1, 0, 0, 0, 0
+        say     mode0smooth_text(width)
+        ldx     #24
+    frame:                          ; waits 24 frames
+        lda     RIA_VSYNC
+    :   cmp     RIA_VSYNC
+        beq     :-
+        dex
+        bne     frame
+        say     scroll
+    """)
 
 
 mode0smooth("mode0_smooth_up640", 3, 80, "\33[20;1H\n\n")
@@ -950,55 +1048,86 @@ mode0text("mode0_lines640", 3, MODE0_LINES + "\33[2;2H\33[2 q")
 mode0text("mode0_lines320", 1, MODE0_LINES + "\33[1;8H\33[4 q")
 
 # Three full-width 8bpp fills with XRAM palettes, the heaviest serial fill a
-# 640-wide line can ask for: 128 palette words and 640 pixels apiece.
-cfg_a = bytearray((0, 0)) + le16(0, 0, 640, 16, 0x1000, 0x0200)
-cfg_b = bytearray((0, 0)) + le16(0, 0, 640, 16, 0x3800, 0x0400)
-cfg_c = bytearray((0, 0)) + le16(0, 0, 640, 16, 0x6000, 0x0600)
-rom("fill_three640", 3,
-    [(3, 3, 0x0100, 0, 0, 0), (3, 3, 0x0140, 1, 0, 0),
-     (3, 3, 0x0180, 2, 0, 0)],
-    [(0x0100, cfg_a), (0x0140, cfg_b), (0x0180, cfg_c),
-     (0x1000, bytes((i * 13 + 7) & 0xFF for i in range(640 * 16))),
-     (0x3800, bytes((i * 11 + 3) & 0xFF for i in range(640 * 16))),
-     (0x6000, bytes((i * 7 + 1) & 0xFF for i in range(640 * 16))),
-     (0x0200, le16(*((0x0020 | (i * 2657)) for i in range(256)))),
-     (0x0400, le16(*(((i & 1) << 5 | (i * 1031 + 5)) for i in range(256)))),
-     (0x0600, le16(*(((i >> 1 & 1) << 5 | (i * 733 + 9))
-                     for i in range(256))))])
+# 640-wide line can ask for: 128 palette words and 640 pixels apiece. The
+# colors of the upper two planes are part opaque and part clear.
+EVERY_OTHER = [(i & 1) << 5 | (i * 1031 + 5) & 0xFFFF for i in range(256)]
+EVERY_PAIR = [(i >> 1 & 1) << 5 | (i * 733 + 9) & 0xFFFF for i in range(256)]
+rom("fill_three640", 3).asm("""
+.for plane in range(3)
+        xreg    1, 0, 1, 3, 3, $0100 + plane * $40, plane, 0, 0
+.end
+.xram
+        * = $0100
+        mode3_config 0, 0, 640, 16, $1000, $0200
+        * = $0140
+        mode3_config 0, 0, 640, 16, $3800, $0400
+        * = $0180
+        mode3_config 0, 0, 640, 16, $6000, $0600
+        * = $0200
+        .word   palette(256)
+        * = $0400
+        .word   EVERY_OTHER
+        * = $0600
+        .word   EVERY_PAIR
+        * = $1000
+        .byte   ramp(640 * 16, 13, 7)
+        * = $3800
+        .byte   ramp(640 * 16, 11, 3)
+        * = $6000
+        .byte   ramp(640 * 16, 7, 1)
+.end
+""")
 
 # Three 80-column 8bpp text planes with XRAM palettes, every cell of every
 # plane on the line: the fill the pico's three-plane test runs.
-def text_cells(w, h, k):
-    cells = bytearray()
-    for i in range(w * h):
-        cells.extend((ord("A") + i % 60, (i * 5 + 1 + k) & 0xFF,
-                      (i * 11 + 2 + k) & 0xFF))
-    return cells
-cfg_a = bytearray((0, 0)) + le16(0, 0, 80, 4, 0x1000, 0x0200, 0xFFFF)
-cfg_b = bytearray((0, 0)) + le16(0, 0, 80, 4, 0x1400, 0x0400, 0xFFFF)
-cfg_c = bytearray((0, 0)) + le16(0, 0, 80, 4, 0x1800, 0x0600, 0xFFFF)
-rom("text_three640", 3,
-    [(1, 3, 0x0100, 0, 0, 0), (1, 3, 0x0140, 1, 0, 0),
-     (1, 3, 0x0180, 2, 0, 0)],
-    [(0x0100, cfg_a), (0x0140, cfg_b), (0x0180, cfg_c),
-     (0x1000, text_cells(80, 4, 0)), (0x1400, text_cells(80, 4, 7)),
-     (0x1800, text_cells(80, 4, 13)),
-     (0x0200, le16(*((0x0020 | (i * 2657 + 5)) for i in range(256)))),
-     (0x0400, le16(*(((i & 1) << 5 | (i * 1031 + 5)) for i in range(256)))),
-     (0x0600, le16(*(((i >> 1 & 1) << 5 | (i * 733 + 9))
-                     for i in range(256))))])
+rom("text_three640", 3).asm("""
+.for plane in range(3)
+        xreg    1, 0, 1, 1, 3, $0100 + plane * $40, plane, 0, 0
+.end
+.xram
+        * = $0100
+        mode1_config 0, 0, 80, 4, $1000, $0200
+        * = $0140
+        mode1_config 0, 0, 80, 4, $1400, $0400
+        * = $0180
+        mode1_config 0, 0, 80, 4, $1800, $0600
+        * = $0200
+        .word   palette(256, first=5)
+        * = $0400
+        .word   EVERY_OTHER
+        * = $0600
+        .word   EVERY_PAIR
+        * = $1000
+        .byte   text_cells(80 * 4)
+        * = $1400
+        .byte   text_cells(80 * 4, 7)
+        * = $1800
+        .byte   text_cells(80 * 4, 13)
+.end
+""")
 
 # The console over two of those text planes, which wrap so they are on
 # every line: all three take glyphs from the one font store.
-cfg_a = bytearray((0, 1)) + le16(0, 0, 80, 4, 0x1000, 0x0200, 0xFFFF)
-cfg_b = bytearray((0, 1)) + le16(0, 0, 80, 4, 0x1400, 0x0400, 0xFFFF)
 rom("text_term640", 3,
-    [(1, 3, 0x0100, 0, 0, 0), (1, 3, 0x0140, 1, 0, 0), (0, 2, 0, 0)],
-    [(0x0100, cfg_a), (0x0140, cfg_b),
-     (0x1000, text_cells(80, 4, 0)), (0x1400, text_cells(80, 4, 7)),
-     (0x0200, le16(*((0x0020 | (i * 2657 + 5)) for i in range(256)))),
-     (0x0400, le16(*(((i & 1) << 5 | (i * 1031 + 5)) for i in range(256))))],
-    speak=MODE0_LINES + "\33[?25l\33[5;1H\33[4:3;58;5;10m" + "0123456789" * 8)
+    MODE0_LINES + "\33[?25l\33[5;1H\33[4:3;58;5;10m" + "0123456789" * 8).asm("""
+        xreg    1, 0, 1, 1, 3, $0100, 0, 0, 0
+        xreg    1, 0, 1, 1, 3, $0140, 1, 0, 0
+        xreg    1, 0, 1, 0, 2, 0, 0
+.xram
+        * = $0100
+        mode1_config 0, 0, 80, 4, $1000, $0200, y_wrap=1
+        * = $0140
+        mode1_config 0, 0, 80, 4, $1400, $0400, y_wrap=1
+        * = $0200
+        .word   palette(256, first=5)
+        * = $0400
+        .word   EVERY_OTHER
+        * = $1000
+        .byte   text_cells(80 * 4)
+        * = $1400
+        .byte   text_cells(80 * 4, 7)
+.end
+""")
 
 # Sixteen-bit pixels at an odd byte, so every other pixel straddles a word,
 # and a wrap every 32 pixels, so each segment ends on a straddle and the
@@ -1029,7 +1158,7 @@ def bits_reversed(data, bpp):
 def mode3_pair(name, canvas, attr, bpp, w, h, x, y, xram_pal, **kw):
     # <name> draws a bitmap doubled by its attributes, and <name>_ref draws
     # the same picture from a bitmap doubled here, with the bits clear.
-    bm = bytes((i * 13 + 7) & 0xFF for i in range(((w * bpp + 7) // 8) * h))
+    bm = ramp(bitmap_size(w, h, bpp))
     mode3(name, canvas, attr, bpp, w, h, x, y, xram_pal, data=bm, **kw)
     rev = bool(attr & MODE3_REVERSE) and bpp < 8
     rows = img_rows(bits_reversed(bm, bpp) if rev else bm, w, h, bpp)
@@ -1060,217 +1189,250 @@ mode3_pair("mode3_dbl_16bpp", 2, MODE3_HDBL | MODE3_VDBL | 4, 16, 31, 16,
            -5, 50, False, x_wrap=True)
 
 
-def nothing_draws(name):
-    """Layers that draw nothing, each in a band of scanlines of one plane, and
-    one band between them that draws, so the picture is not blank.
+# Layers that draw nothing, each in a band of 12 scanlines of one plane, and
+# one band between them that draws, so the picture is not blank.
+#
+# Layers that do not wrap, placed wholly off the canvas: off the left means
+# a column past the right of the layer, which once left a negative run:
+# mode 2 at 4 or 8 bpp looped forever, mode 3 at 16 bpp copied 128 KB, and
+# the others cleared as many pixels as the layer was off the left, so
+# -30000 ran far past the line. Off the right at an odd column once wrote
+# two pixels past the line at 4 bpp. The trimmed map is 28 wide, so -29 is
+# off the left only when the trim is counted. A layer whose window ends
+# above its band leaves the band's lines below its bottom.
+#
+# Sizes that do not fit: a height of 0 or a width that overflows to 0 once
+# divided in the wrap, which faulted on x86 and hung the Pico. A width over
+# 32767 pixels went negative and ran off the line, even for a mode 2 tile
+# set past the end of XRAM. A negative count of rows once wrapped the fit
+# check of mode 1 to 64 bytes and read megabytes past XRAM. A width that
+# fits an int16_t only undoubled draws nothing doubled.
+rom("modes_nothing_draws", 1).asm("""
+.macro layer band, mode, attr, x_wrap, y_wrap, left, top, width, height, *pointers
+        xreg    1, 0, 1, mode, attr, $0100 + band * $20, 0, band * 12, (band + 1) * 12
+    .xram
+        * = $0100 + band * $20
+        mode{mode}_config left, top, width, height, *pointers, x_wrap=x_wrap, y_wrap=y_wrap
+    .end
+.end
 
-    Layers that do not wrap, placed wholly off the canvas: off the left means
-    a column past the right of the layer, which once left a negative run:
-    mode 2 at 4 or 8 bpp looped forever, mode 3 at 16 bpp copied 128 KB, and
-    the others cleared as many pixels as the layer was off the left, so
-    -30000 ran far past the line. Off the right at an odd column once wrote
-    two pixels past the line at 4 bpp. The trimmed map is 28 wide, so -29 is
-    off the left only when the trim is counted. A layer whose window ends
-    above its band leaves the band's lines below its bottom.
+PIXELS = $0800                      ; the cells, maps and bitmaps too
+TILES  = $4000
 
-    Sizes that do not fit: a height of 0 or a width that overflows to 0 once
-    divided in the wrap, which faulted on x86 and hung the Pico. A width over
-    32767 pixels went negative and ran off the line, even for a mode 2 tile
-    set past the end of XRAM. A negative count of rows once wrapped the fit
-    check of mode 1 to 64 bytes and read megabytes past XRAM. A width that
-    fits an int16_t only undoubled draws nothing doubled."""
-    data, tiles, nofont = 0x0800, 0x4000, 0xFFFF
+        layer   0, 3, 0, 0, 0, -30000, 0 * 12, 32, 16, PIXELS
+        layer   1, 3, 4, 0, 0, -33, 1 * 12, 32, 16, PIXELS
+        layer   2, 3, 2, 0, 0, 321, 2 * 12, 32, 16, PIXELS
+        layer   3, 1, 0, 0, 0, -30000, 3 * 12, 4, 2, PIXELS
+        layer   4, 2, $002, 0, 0, -40, 4 * 12, 4, 2, PIXELS, TILES
+        layer   5, 2, $003, 0, 0, -40, 5 * 12, 4, 2, PIXELS, TILES
+        layer   6, 2, $012, 0, 0, -29, 6 * 12, 4, 2, PIXELS, TILES
+        layer   7, 3, 0, 0, 0, 10, 7 * 12 - 40, 32, 16, PIXELS
+        layer   8, 3, 3, 0, 0, 10, 8 * 12, 64, 12, PIXELS     ; draws
+        layer   9, 1, 0, 0, 1, 0, 0, 4, 0, PIXELS
+        layer   10, 1, 0, 1, 0, 0, 0, 8192, 1, PIXELS
+        layer   11, 1, 0, 0, 0, 0, 0, 4096, 2, PIXELS
+        layer   12, 1, 4, 0, 0, 0, 0, 21848, -32764, PIXELS
+        layer   13, 2, $000, 0, 1, 0, 0, 4, 0, PIXELS, TILES
+        layer   14, 2, $000, 1, 0, 0, 0, 8192, 1, PIXELS, TILES
+        layer   15, 2, $000, 0, 0, 0, 0, 5000, 1, PIXELS, $FFF0
+        layer   16, 3, 3, 0, 1, 0, 0, 32, 0, PIXELS
+        layer   17, 3, MODE3_HDBL, 1, 0, 0, 0, 20000, 1, PIXELS
 
-    def m1(xw, yw, x, y, w, h):
-        return bytearray((xw, yw)) + le16(x, y, w, h, data, 0xFFFF, nofont)
-
-    def m2(xw, yw, x, y, w, h, tile_ptr=tiles):
-        return bytearray((xw, yw)) + le16(x, y, w, h, data, 0xFFFF, tile_ptr)
-
-    def m3(xw, yw, x, y, w, h):
-        return bytearray((xw, yw)) + le16(x, y, w, h, data, 0xFFFF)
-
-    band = 12
-    layers = [
-        lambda y: (3, 0, m3(0, 0, -30000, y, 32, 16)),
-        lambda y: (3, 4, m3(0, 0, -33, y, 32, 16)),
-        lambda y: (3, 2, m3(0, 0, 321, y, 32, 16)),
-        lambda y: (1, 0, m1(0, 0, -30000, y, 4, 2)),
-        lambda y: (2, 0x002, m2(0, 0, -40, y, 4, 2)),
-        lambda y: (2, 0x003, m2(0, 0, -40, y, 4, 2)),
-        lambda y: (2, 0x012, m2(0, 0, -29, y, 4, 2)),
-        lambda y: (3, 0, m3(0, 0, 10, y - 40, 32, 16)),
-        lambda y: (3, 3, m3(0, 0, 10, y, 64, band)),  # draws
-        lambda y: (1, 0, m1(0, 1, 0, 0, 4, 0)),
-        lambda y: (1, 0, m1(1, 0, 0, 0, 8192, 1)),
-        lambda y: (1, 0, m1(0, 0, 0, 0, 4096, 2)),
-        lambda y: (1, 4, m1(0, 0, 0, 0, 21848, -32764)),
-        lambda y: (2, 0x000, m2(0, 1, 0, 0, 4, 0)),
-        lambda y: (2, 0x000, m2(1, 0, 0, 0, 8192, 1)),
-        lambda y: (2, 0x000, m2(0, 0, 0, 0, 5000, 1, tile_ptr=0xFFF0)),
-        lambda y: (3, 3, m3(0, 1, 0, 0, 32, 0)),
-        lambda y: (3, MODE3_HDBL | 0, m3(1, 0, 0, 0, 20000, 1)),
-    ]
-    progs, chunks = [], []
-    for i, layer in enumerate(layers):
-        mode, attr, cfg = layer(i * band)
-        at = 0x0100 + i * 0x20
-        progs.append((mode, attr, at, 0, i * band, (i + 1) * band))
-        chunks.append((at, cfg))
-    chunks += [(data, bytes((i * 13 + 7) & 0xFF for i in range(0x3800))),
-               (tiles, bytes((i * 7 + 3) & 0xFF for i in range(0x1000))),
-               (0xFFF0, bytes((i * 5 + 1) & 0xFF for i in range(0x10)))]
-    rom(name, 1, progs, chunks)
-
-
-nothing_draws("modes_nothing_draws")
+.xram
+        * = PIXELS
+        .byte   ramp($3800)
+        * = TILES
+        .byte   ramp($1000, 7, 3)
+        * = $FFF0
+        .byte   ramp($10, 5, 1)
+.end
+""")
 
 # Two 16bpp bitmaps on one line whose data pointers differ in byte parity. A
 # 16bpp bitmap at an odd byte is the only fill whose words start part way into
 # a pixel, so this is the only way one plane can leave a bit phase behind for
 # the next plane to inherit.
-cfg_odd = bytearray((0, 1)) + le16(0, 0, 640, 16, 0x0801, 0xFFFF)
-cfg_even = bytearray((0, 1)) + le16(0, 0, 640, 16, 0x8000, 0xFFFF)
-rom("mode3_16parity", 3,
-    [(3, 4, 0x0100, 0, 0, 0), (3, 4, 0x0180, 1, 0, 0)],
-    [(0x0100, cfg_odd), (0x0180, cfg_even),
-     (0x0801, bytes((i * 13 + 7) & 0xFF for i in range(640 * 16 * 2))),
-     (0x8000, bytes((i * 11 + 3) & 0xFF for i in range(640 * 16 * 2)))])
+rom("mode3_16parity", 3).asm("""
+        xreg    1, 0, 1, 3, 4, $0100, 0, 0, 0
+        xreg    1, 0, 1, 3, 4, $0180, 1, 0, 0
+.xram
+        * = $0100
+        mode3_config 0, 0, 640, 16, $0801, y_wrap=1
+        * = $0180
+        mode3_config 0, 0, 640, 16, $8000, y_wrap=1
+        * = $0801
+        .byte   ramp(640 * 16 * 2, 13, 7)
+        * = $8000
+        .byte   ramp(640 * 16 * 2, 11, 3)
+.end
+""")
 
 # Three full-width 16bpp bitmaps on one line, the most expensive fill a 640
 # wide canvas can be asked for: every pixel is its own halfword, so a pair of
 # them is a whole word and the line leans on XRAM as hard as it can.
-cfg16 = [bytearray((0, 1)) + le16(0, 0, 640, 8, base, 0xFFFF)
-         for base in (0x1000, 0x4000, 0x7000)]
-rom("fill_three640_16bpp", 3,
-    [(3, 4, 0x0100, 0, 0, 0), (3, 4, 0x0140, 1, 0, 0),
-     (3, 4, 0x0180, 2, 0, 0)],
-    [(0x0100, cfg16[0]), (0x0140, cfg16[1]), (0x0180, cfg16[2]),
-     (0x1000, bytes((i * 13 + 7) & 0xFF for i in range(640 * 8 * 2))),
-     (0x4000, bytes((i * 11 + 3) & 0xFF for i in range(640 * 8 * 2))),
-     (0x7000, bytes((i * 7 + 1) & 0xFF for i in range(640 * 8 * 2)))])
+FILL_16BPP = """
+.for plane in range(3)
+        xreg    1, 0, 1, 3, 4, $0100 + plane * $40, plane, 0, 0
+.end
+.xram
+.for plane in range(3)
+        * = $0100 + plane * $40
+        mode3_config 0, 0, 640, 8, $1000 + plane * $3000, y_wrap=1
+.end
+        * = $1000
+        .byte   ramp(640 * 8 * 2, 13, 7)
+        * = $4000
+        .byte   ramp(640 * 8 * 2, 11, 3)
+        * = $7000
+        .byte   ramp(640 * 8 * 2, 7, 1)
+.end
+"""
+rom("fill_three640_16bpp", 3).asm(FILL_16BPP)
 
 # The same three 16bpp planes with a stack of sprites over them. Fill and
 # sprites are separate engines, but they read through the same XRAM port, and
 # a 16bpp fill is the one that wants a word every clock, so this is where the
 # port itself is the limit rather than either engine.
-spr = bytearray()
-for i in range(16):
-    spr += le16(i * 38, 100, 0xA000 + (i % 4) * 576) + bytes((4, 0))
-spr_img = []
-for im in range(4):
-    img = le16(*(((im * 47 + t * 13 + 5) & 0xFFFF) for t in range(16 * 16)))
-    meta = bytearray()
-    for r in range(16):
-        meta += ((1 << 31) | 16 if r & 1
-                 else (2 << 16) | 14).to_bytes(4, "little")
-    spr_img.append((0xA000 + im * 576, img + meta))
-rom("fill_three640_16bpp_spr", 3,
-    [(3, 4, 0x0100, 0, 0, 0), (3, 4, 0x0140, 1, 0, 0),
-     (3, 4, 0x0180, 2, 0, 0), (4, 0, 0x0200, 16, 2, 0, 0)],
-    [(0x0100, cfg16[0]), (0x0140, cfg16[1]), (0x0180, cfg16[2]),
-     (0x0200, spr),
-     (0x1000, bytes((i * 13 + 7) & 0xFF for i in range(640 * 8 * 2))),
-     (0x4000, bytes((i * 11 + 3) & 0xFF for i in range(640 * 8 * 2))),
-     (0x7000, bytes((i * 7 + 1) & 0xFF for i in range(640 * 8 * 2)))]
-    + spr_img)
+rom("fill_three640_16bpp_spr", 3).asm(FILL_16BPP + """
+        xreg    1, 0, 1, 4, 0, $0200, 16, 2, 0, 0
+.xram
+        * = $0200
+.for i in range(16)
+        .word   i * 38, 100, images + i % 4 * size(images, second)
+        .byte   4, 0
+.end
+        * = $A000
+images: .word   words(16 * 16, first=5)
+        .dword  mode4_meta(16)
+second:
+.for im in range(1, 4)
+        .word   words(16 * 16, first=im * 47 + 5)
+        .dword  mode4_meta(16)
+.end
+.end
+""")
 
 # Mode 6, the pointer, over a 4 bpp bitmap the pointer is drawn across. The
-# program maps the tablet at $FF10 and asks for a shape in its control
-# byte; the test puts the pointer on the canvas. With CONFIG the shape is
-# the program's own, the sprite before it in its array; without, the
-# system's.
-MODE6_TABLET = 0xFF10
+# program maps the tablet and asks for a shape in its control byte; the test
+# puts the pointer on the canvas. With sprites, the address of an array, the
+# shape is the program's own, the sprite before it in the array; without,
+# the system's.
 
 
-def mode6(name, canvas, shape, config=None, chunks=()):
-    p = Asm()
-    p.xreg(1, 0, 0, canvas)
-    p.xreg(1, 0, 1, 3, 2, 0x0100, 0, 0, 0)
-    p.xreg(0, 0, 3, MODE6_TABLET)
-    p.poke(MODE6_TABLET, shape)
-    if config is not None:
-        p.xreg(1, 0, 1, 6, config)
-    p.stp()
-    for addr, data in [(0x0100, bytearray((0, 0)) + le16(0, 0, 160, 120, 0x2000, 0xFFFF)),
-                       (0x2000, MODE6_CHECKS)] + list(chunks):
-        p.rom.add_binary_data(data, 0x10000 + addr)
-    note(name, canvas)
-    p.write(OUT / f"{name}.rp6502")
-
-
-def mode6_rows(rows):
+def picture(rows):
     """4 bits a pixel from rows of hex digits, the left pixel high."""
-    return bytes(int(r[i:i + 2], 16) for r in rows for i in range(0, len(r), 2))
+    return bytes.fromhex("".join(rows.split()))
 
 
-# The bitmap: 160x120 of blue and grey squares 8 pixels across, the
-# built-in palette's 4 and 8.
-MODE6_CHECKS = bytes(0x44 if ((t % 80) // 4 + (t // 80) // 8) % 2 else 0x88
-                     for t in range(80 * 120))
+# The bitmap: 160x120 of blue and grey squares 8 pixels across, the built-in
+# palette's 4 and 8.
+MODE6_CHECKS = bytes(0x44 if (column // 4 + row // 8) % 2 else 0x88
+                     for row in range(120) for column in range(80))
 
-# The program's pointers. A 16x16 at 4 bpp in its own palette, 0 clear, 1
-# white, 2 red and 3 green: a white frame, clear inside, with a red pixel
-# at 3,2, its hot spot, and a green block in its top right corner that
-# shows which way up it is. The same doubled, its hot spot 8,8 in the
-# middle of the pixels drawn. And an 8x8 at 8 bpp in the built-in palette,
-# its top row and left column red, 9, flipped both ways, so they show at
-# the bottom and the right, its hot spot 7,7 the bottom right corner drawn.
-MODE6_IMG4 = mode6_rows([
-    "1111111111111111",
-    "1000000000003331",
-    "1002000000003331",
-    "1000000000003331",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1000000000000001",
-    "1111111111111111"])
-MODE6_IMG8 = bytes(9 if r == 0 or c == 0 else 0 for r in range(8) for c in range(8))
-MODE6_PAL4 = le16(0, 0xFFFF, 0x003F, 0x07E0, *([0x0020] * 12))
+# The program's pointer: a white frame, clear inside, with a red pixel at 3,2,
+# its hot spot, and a green block in its top right corner that shows which way
+# up it is.
+MODE6_FRAME = picture("""
+    1111111111111111
+    1000000000003331
+    1002000000003331
+    1000000000003331
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1000000000000001
+    1111111111111111
+""")
 
 
-def mode6_sprites():
-    return bytearray(le16(3, 2, 0xE100, 0xE200) + bytes((0x33, 0x02))
-                     + le16(8, 8, 0xE100, 0xE200) + bytes((0x33, 0xC2))
-                     + le16(7, 7, 0xE180, 0xFFFF) + bytes((0x11, 0x33)))
+def mode6(name, canvas, shape, sprites=None):
+    rom(name, canvas).asm("""
+        xreg    1, 0, 1, 3, 2, $0100, 0, 0, 0
+        xreg    0, 0, 3, tablet
+        store   RIA_ADDR0, <tablet
+        store   RIA_ADDR0+1, >tablet
+        store   RIA_RW0, shape
+    .if sprites
+        xreg    1, 0, 1, 6, sprites
+    .end
+    .xram
+        * = $0100
+        mode3_config 0, 0, 160, 120, $2000
+        * = $2000
+        .byte   MODE6_CHECKS
+    .if sprites
+        * = sprites
+    ; 16x16 at 4 bpp, its hot spot 3,2.
+        .word   3, 2, frame, colors
+        .byte   $33, 2
+    ; The same doubled, its hot spot in the middle of the pixels drawn.
+        .word   8, 8, frame, colors
+        .byte   $33, 2 | MODE5_HDBL | MODE5_VDBL
+      .if sprites + 30 <= $10000
+    ; 8x8 at 8 bpp, flipped both ways, so its red edges show at the bottom and
+    ; the right. Its hot spot is the bottom right corner drawn.
+        .word   7, 7, corner, $FFFF
+        .byte   $11, 3 | MODE5_HFLIP | MODE5_VFLIP
+      .end
+        * = $E100
+    frame:
+        .byte   MODE6_FRAME
+        * = $E180                   ; its top row and left column are red
+    corner:
+        .byte   [9 if row == 0 or column == 0 else 0 for row in range(8) for column in range(8)]
+        * = $E200
+    colors:                         ; clear, white, red, green
+        .word   0, $FFFF, $003F, $07E0, [OPAQUE] * 12
+    .end
+        * = $FF10
+    tablet:
+    .end
+    """)
 
 
-MODE6_DATA = [(0xE100, MODE6_IMG4), (0xE180, MODE6_IMG8), (0xE200, MODE6_PAL4)]
-mode6("mode6_custom", 1, 1, 0xE000, [(0xE000, mode6_sprites())] + MODE6_DATA)
-mode6("mode6_custom_dbl", 1, 2, 0xE000, [(0xE000, mode6_sprites())] + MODE6_DATA)
-mode6("mode6_custom_flip", 1, 3, 0xE000, [(0xE000, mode6_sprites())] + MODE6_DATA)
+mode6("mode6_custom", 1, 1, 0xE000)
+mode6("mode6_custom_dbl", 1, 2, 0xE000)
+mode6("mode6_custom_flip", 1, 3, 0xE000)
 # The array ends at the last byte of XRAM: its second sprite, at $FFF6,
 # is the last there is room for.
-mode6("mode6_custom_end", 1, 2, 0xFFEC,
-      [(0xFFEC, mode6_sprites()[:20])] + MODE6_DATA)
+mode6("mode6_custom_end", 1, 2, 0xFFEC)
 # One past it, at $10000, draws nothing.
-mode6("mode6_custom_past", 1, 3, 0xFFEC,
-      [(0xFFEC, mode6_sprites()[:20])] + MODE6_DATA)
+mode6("mode6_custom_past", 1, 3, 0xFFEC)
 # The system's shapes, at each canvas width's size.
 mode6("mode6_system320", 1, 4)
 mode6("mode6_system640", 3, 9)
 
-# The table names every ROM written here and no other, so no fixture is
-# made that no test reads.
-TABLE = {}
-for line in ARGS.table.read_text().splitlines():
-    if line.strip() and not line.startswith("#"):
-        name, *rest = line.split()
-        TABLE[name] = " ".join(rest)
-made = {n for n, _, _ in MANIFEST}
-unread = sorted(made - set(TABLE))
-unmade = sorted(set(TABLE) - made)
-if unread or unmade:
-    raise SystemExit(f"vidmodes: {ARGS.table.name} lacks {unread}, "
-                     f"and names no ROM for {unmade}")
-if ARGS.emit_manifest:
-    build.write_text(ARGS.emit_manifest, "".join(
-        f"{n} {w} {h} {TABLE[n]}\n" for n, w, h in sorted(MANIFEST)))
+
+def main():
+    args = ap.parse_args()
+    # The table names every ROM written here and no other, so no fixture is
+    # made that no test reads.
+    table = {}
+    for line in args.table.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, *rest = line.split()
+            table[name] = " ".join(rest)
+    unread = sorted(set(ROMS) - set(table))
+    unmade = sorted(set(table) - set(ROMS))
+    if unread or unmade:
+        sys.exit(f"vidmodes: {args.table.name} lacks {unread}, "
+                 f"and names no ROM for {unmade}")
+    args.out.mkdir(parents=True, exist_ok=True)
+    manifest = []
+    for name, (p, canvas) in sorted(ROMS.items()):
+        p.asm("        stp")
+        p.write(args.out / f"{name}.rp6502")
+        width, height = CANVAS_SIZE[canvas]
+        manifest.append(f"{name} {width} {height} {table[name]}\n")
+    if args.emit_manifest:
+        build.write_text(args.emit_manifest, "".join(manifest))
+
+
+main()

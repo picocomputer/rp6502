@@ -78,7 +78,8 @@ if(NOT TARGET rp6502_test_corpus)
             --emit-manifest ${RP6502_TEST_CORPUS}/manifest.txt
         COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/roms.stamp
         DEPENDS ${RP6502_CORPUS_GEN} ${RP6502_TESTS_DIR}/cpu/vga/fixtures.txt
-            ${RP6502_PYTHON_LIBS}
+            ${RP6502_TEST_LIB}/test.inc ${RP6502_ROOT}/tools/rp6asm.inc
+            ${RP6502_ROOT}/tools/rp6asm.py ${RP6502_PYTHON_LIBS}
         COMMENT "Generating the video-mode ROM corpus"
         VERBATIM)
     add_custom_target(rp6502_test_corpus DEPENDS ${CMAKE_BINARY_DIR}/roms.stamp)
@@ -91,70 +92,77 @@ if(NOT TARGET rp6502_test_roms)
     add_dependencies(rp6502_test_roms rp6502_test_corpus)
 endif()
 
-# rp6502_test_roms(<target> <file> <rom>...)
-# Adds <target>, which runs the test file <file>, a path from tests/. The file
-# writes each ROM <rom> and its .sym file into the ROM folder. The function
-# sets <ROM>_ROM to the path of each ROM.
-function(rp6502_test_roms target file)
-    set(outputs)
-    foreach(name IN LISTS ARGN)
-        set(path ${RP6502_TEST_ROM_DIR}/${name}.rp6502)
-        list(APPEND outputs ${path} ${RP6502_TEST_ROM_DIR}/${name}.sym)
-        string(TOUPPER "${name}" var)
-        string(MAKE_C_IDENTIFIER "${var}" var)
-        set(${var}_ROM ${path} PARENT_SCOPE)
+# rp6502_test_rom(<rom> <file> [<name>=<value>...])
+# Assembles <file>, a path from tests/, into <rom>.rp6502 of the ROM folder,
+# with its ELF file, for a test that takes a ROM. (An .asm test needs none:
+# rp6502_add_script_test assembles it itself.) The values replace constants of
+# the source. Sets <ROM>_ROM to the path, and adds the target <rom>_rom.
+function(rp6502_test_rom name file)
+    set(defines)
+    foreach(define IN LISTS ARGN)
+        list(APPEND defines -D "${define}")
     endforeach()
-    add_custom_command(OUTPUT ${outputs}
-        COMMAND ${RP6502_PYTHON} ${RP6502_TESTS_DIR}/${file}
-            --emit ${RP6502_TEST_ROM_DIR}
-        DEPENDS ${RP6502_TESTS_DIR}/${file} ${RP6502_PYTHON_LIBS}
-        COMMENT "Assembling the ROMs of ${file}"
+    set(out ${RP6502_TEST_ROM_DIR}/${name})
+    file(MAKE_DIRECTORY ${RP6502_TEST_ROM_DIR})
+    add_custom_command(OUTPUT ${out}.rp6502
+        BYPRODUCTS ${out}.elf ${out}.lst
+        COMMAND ${RP6502_PYTHON} ${RP6502_ROOT}/tools/rp6asm.py
+            ${RP6502_TESTS_DIR}/${file} -o ${out}.rp6502 -l
+            --depfile ${out}.d -I ${RP6502_TEST_LIB} ${defines}
+        DEPENDS ${RP6502_TESTS_DIR}/${file} ${RP6502_ROOT}/tools/rp6asm.py
+            ${RP6502_ROOT}/tools/rp6502.py
+        DEPFILE ${out}.d
+        COMMENT "Assembling ${file}"
         VERBATIM)
-    add_custom_target(${target} DEPENDS ${outputs})
-    add_dependencies(rp6502_test_roms ${target})
+    add_custom_target(${name}_rom DEPENDS ${out}.rp6502)
+    add_dependencies(rp6502_test_roms ${name}_rom)
+    string(TOUPPER "${name}" var)
+    string(MAKE_C_IDENTIFIER "${var}" var)
+    set(${var}_ROM ${out}.rp6502 PARENT_SCOPE)
 endfunction()
 
-rp6502_test_roms(aud_roms cpu/aud/aud.py
-    psg psg_pre opl opl_exit opl_init opl_spread opl_flat aud_counts bel_off
-    opl_bel pcm pcm_rules pcm_order aud_sst)
-rp6502_test_roms(dir_roms cpu/fs/dir.py dir)
-rp6502_test_roms(execrel_roms cpu/fs/execrel.py execrel)
-rp6502_test_roms(file_roms cpu/fs/file.py file)
-rp6502_test_roms(filetest_roms filetest/filetest.py filetest)
-rp6502_test_roms(savedrive_roms cpu/fs/savedrive.py savequiet savewrite saveread
-    savecp)
-rp6502_test_roms(gamepad_roms cpu/hid/gamepad.py gamepad gamepad_bounds)
-rp6502_test_roms(keyboard_roms cpu/hid/keyboard.py keyboard)
-rp6502_test_roms(pointer_roms cpu/hid/pointer.py mouse tablet console
-    console_paced)
-rp6502_test_roms(argv_roms cpu/ria/argv.py argv)
-rp6502_test_roms(chain_roms cpu/ria/chain.py launcher child waiter waitlaunch)
-rp6502_test_roms(clk_roms cpu/ria/clk.py clk)
-rp6502_test_roms(seed_roms cpu/ria/seed.py seed)
-rp6502_test_roms(fds_roms cpu/ria/fds.py fds fds_child)
-rp6502_test_roms(sigint_roms cpu/ria/sigint.py sigint)
-rp6502_test_roms(stdio_roms cpu/ria/stdio.py stdio tty_pipe)
-rp6502_test_roms(strftime_roms cpu/ria/strftime.py strftime)
-rp6502_test_roms(tty_keys_roms cpu/ria/tty_keys.py tty_keys)
-rp6502_test_roms(smooth_roms cpu/term/smooth.py
-    smooth_full smooth_box smooth_snow smooth_split smooth_forty)
-rp6502_test_roms(zeroread_roms cpu/ria/zeroread.py zeroread)
-rp6502_test_roms(xreg_roms cpu/ria/xreg.py xreg exitop)
-rp6502_test_roms(opirq_roms cpu/ria/opirq.py opirq)
-rp6502_test_roms(codepage_roms rtl/vga/codepage.py
-    codepage_boot codepage_kept)
-rp6502_test_roms(storage_roms host/fpga/storage.py storage)
-rp6502_test_roms(inputmap_roms host/fpga/inputmap.py inputmap)
-rp6502_test_roms(probe_roms host/pocket/probe.py probe)
-rp6502_test_roms(wakeclk_roms host/pocket/wakeclk.py wakeclk)
-rp6502_test_roms(canvas_roms host/pocket/canvas.py canvas4 canvas6)
-rp6502_test_roms(twice_roms host/pocket/twice.py twice)
-rp6502_test_roms(sleepasset_roms host/pocket/sleepasset.py sleepasset)
-rp6502_test_roms(sleepfile_roms host/pocket/sleepfile.py sleepfile sleepcp)
-rp6502_test_roms(load_roms host/libretro/load.py
-    load_argv load_save load_exec load_chdir)
-rp6502_test_roms(savgrow_roms host/mister/savgrow.py savgrow)
-rp6502_test_roms(timeteller_roms host/mister/timeteller.py timeteller)
+rp6502_test_rom(gamepad cpu/hid/gamepad.asm)
+rp6502_test_rom(psg cpu/aud/psg.asm)
+rp6502_test_rom(opl cpu/aud/opl.asm)
+rp6502_test_rom(opl_exit cpu/aud/opl_exit.asm)
+rp6502_test_rom(opl_init cpu/aud/opl_init.asm)
+rp6502_test_rom(opl_spread cpu/aud/opl_spread.asm)
+rp6502_test_rom(opl_flat cpu/aud/opl_flat.asm)
+rp6502_test_rom(aud_counts cpu/aud/aud_counts.asm)
+rp6502_test_rom(pcm_rules cpu/aud/pcm_rules.asm)
+rp6502_test_rom(pcm_order cpu/aud/pcm_order.asm)
+rp6502_test_rom(aud_sst cpu/aud/aud_sst.asm)
+rp6502_test_rom(file cpu/fs/file.asm)
+rp6502_test_rom(filetest filetest/filetest.asm)
+rp6502_test_rom(keyboard cpu/hid/keyboard.asm)
+rp6502_test_rom(mouse cpu/hid/mouse.asm)
+rp6502_test_rom(tablet cpu/hid/tablet.asm)
+rp6502_test_rom(console cpu/hid/console.asm)
+rp6502_test_rom(console_paced cpu/hid/console.asm PACED=1)
+rp6502_test_rom(argv cpu/ria/argv.asm)
+rp6502_test_rom(stdio cpu/ria/stdio.asm)
+rp6502_test_rom(strftime cpu/ria/strftime.asm)
+rp6502_test_rom(xreg cpu/ria/xreg.asm)
+rp6502_test_rom(exitop cpu/ria/exitop.asm)
+rp6502_test_rom(opirq cpu/ria/opirq.asm)
+rp6502_test_rom(codepage_boot rtl/vga/codepage.asm)
+rp6502_test_rom(codepage_kept rtl/vga/codepage.asm KEPT=1)
+rp6502_test_rom(storage host/fpga/storage.asm)
+rp6502_test_rom(inputmap host/fpga/inputmap.asm)
+rp6502_test_rom(probe host/pocket/probe.asm)
+rp6502_test_rom(wakeclk host/pocket/wakeclk.asm)
+rp6502_test_rom(canvas4 host/pocket/canvas.asm CANVAS=4)
+rp6502_test_rom(canvas6 host/pocket/canvas.asm CANVAS=6)
+rp6502_test_rom(twice host/pocket/twice.asm)
+rp6502_test_rom(sleepasset host/pocket/sleepasset.asm)
+rp6502_test_rom(sleepfile host/pocket/sleepfile.asm)
+rp6502_test_rom(sleepcp host/pocket/sleepfile.asm CODE_PAGE=850)
+rp6502_test_rom(load_argv host/libretro/load_argv.asm)
+rp6502_test_rom(load_save host/libretro/load_save.asm)
+rp6502_test_rom(load_exec host/libretro/load_exec.asm)
+rp6502_test_rom(load_chdir host/libretro/load_chdir.asm)
+rp6502_test_rom(savgrow host/mister/savgrow.asm)
+rp6502_test_rom(timeteller host/mister/timeteller.asm)
 
 # The emulator's machine as a test links it, with no LTO (emu.cmake).
 if(TARGET emu_core)
@@ -182,6 +190,15 @@ foreach(_lib rp6502_bench rp6502_bench_host rp6502_bench_log rp6502_bench_shard)
     target_include_directories(${_lib} PRIVATE ${RP6502_BENCH} ${RP6502_SRC})
     rp6502_log_definitions(${_lib} PRIVATE)
 endforeach()
+
+# tb_sym.h, the addresses in a test's ROM, for a test that asks for one.
+add_library(rp6502_bench_sym STATIC EXCLUDE_FROM_ALL ${RP6502_BENCH}/tb_sym.c
+    ${RP6502_SRC}/core/dap/overlay.c ${RP6502_SRC}/core/dap/dwarf_info.c
+    ${RP6502_SRC}/core/dap/dwarf_cursor.c ${RP6502_SRC}/core/dap/dwarf_elf.c)
+target_include_directories(rp6502_bench_sym PUBLIC ${RP6502_BENCH} PRIVATE ${RP6502_SRC})
+if(COMMAND rp6502_msvc_dialect)
+    rp6502_msvc_dialect(rp6502_bench_sym)
+endif()
 
 # The machine under test, tests/bench/mut.h, as the emulator's machine:
 # the sokol tree's suites, and tb_vga in the rtl tree, whose oracle is the
@@ -215,7 +232,8 @@ file(CONFIGURE OUTPUT ${RP6502_BENCH_GEN}/filetest_judge.h
 
 # rp6502_add_script_test(NAME <name> COMMAND <file> [<arg>...]
 #                        [NO_SAVE_FILE])
-# Adds the test script.<name>. A .py <file> runs its test <name>, and any
+# Adds the test script.<name>. An .asm <file> is a program with its tests
+# (rp6asm.py --test), and it or a .py <file> runs its test <name>. Any
 # other <file> is an emulator script. Each <arg> goes to the emulator. The
 # test runs as the SDK's rp6502_test() runs one (tools/rp6502.cmake): in a
 # folder of its own, under that folder's lock, with --save-file save.sav
@@ -237,7 +255,7 @@ function(rp6502_add_script_test)
     if(NOT IS_ABSOLUTE ${file})
         set(file ${CMAKE_CURRENT_LIST_DIR}/${file})
     endif()
-    # A relative path in a script's shot command or in a program's file calls
+    # A relative path in a script or in a program's file calls
     # resolves against the working directory, so each script test gets its own
     # directory and tests run by ctest --parallel do not overwrite each other's
     # files. The same directory holds the test's save.sav, SAVE:'s volume for
@@ -253,7 +271,13 @@ function(rp6502_add_script_test)
     file(RELATIVE_PATH _dir ${RP6502_TESTS_DIR} ${CMAKE_CURRENT_LIST_DIR})
     string(REPLACE "/" "." _dir "${_dir}")
 
-    if(file MATCHES "\\.py$")
+    if(file MATCHES "\\.asm$")
+        add_test(NAME script.${S_NAME}
+            COMMAND ${_run} ${CMAKE_COMMAND} -E env
+                RP6502_EMU=$<TARGET_FILE:rp6502-emu>
+                ${RP6502_PYTHON} ${RP6502_ROOT}/tools/rp6asm.py ${file}
+                --test ${S_NAME} -I ${RP6502_TEST_LIB} ${_save} ${args})
+    elseif(file MATCHES "\\.py$")
         add_test(NAME script.${S_NAME}
             COMMAND ${_run} ${CMAKE_COMMAND} -E env
                 RP6502_EMU=$<TARGET_FILE:rp6502-emu>

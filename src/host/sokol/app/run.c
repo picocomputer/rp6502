@@ -5,10 +5,13 @@
  */
 
 #include "host/sokol/app/run.h"
+#include "host/sokol/app/clip.h"
 #include "host/sokol/app/entry.h"
 #include "host/sokol/app/pace.h"
 #include "host/sokol/app/evq_machine.h"
 #include "host/sokol/app/evq.h"
+#include "host/sokol/cli/devices.h"
+#include "host/sokol/cli/script.h"
 #include "core/aud/mix.h"
 #include "core/dap/dbg.h"
 #include "core/sys/proc.h"
@@ -226,7 +229,11 @@ static void run_bench(void)
 static bool run_one(void)
 {
     const uint64_t t0 = os_mono_ns();
+    if (script_is_open())
+        script_task();
     const bool whole = vga_run_frame();
+    if (whole && script_is_open())
+        script_frame();
     if (whole)
     {
         const bool last = run.exit_on_halt && proc_exited() && !machine_menu_up();
@@ -499,6 +506,8 @@ void run_setup(void)
     run_window_wake = os_wake_new();
     evq_set_wake(run_wake);
 #endif
+    machine_set_tap(devices_tap);
+    script_set_clipboard(clip_last);
 #ifdef EMU_WITH_DEBUGGER
     dap_set_host(run_lock, run_unlock, run_wake);
 #endif

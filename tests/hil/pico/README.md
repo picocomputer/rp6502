@@ -27,8 +27,8 @@ pico` runs it on the same console, with the same `-c`, `-d` and `-k`.
   (src/host/pico/check.cfg), so a RIA build never lands on the VGA.
 - `--runs 2` runs the tests twice. Compare two builds with two runs of each
   on the same drive.
-- `--emit dir` writes the ROMs. The tests assemble them from `roms.py` with
-  the assembler of the test suite.
+- `--emit dir` writes the ROMs. The tests assemble them, as `roms.py` lists them, with
+  `tools/rp6asm.py`.
 
 ## The rig
 

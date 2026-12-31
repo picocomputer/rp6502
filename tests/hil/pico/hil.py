@@ -20,6 +20,8 @@ import rig
 import roms
 from irq_rom import irq_result
 import screen
+import terminal
+import texts
 
 import build
 
@@ -254,15 +256,15 @@ def tput_run(r, name):
             rows += bool(re.fullmatch(r" *\d+ +\d+ +\d+ +\(\d+ ms, \d+ ms\)", line))
     if line is None:
         b.stop()
-    for name in (rom.name, roms.TPUT_FILE):
+    for name in (rom.name, texts.TPUT_FILE):
         try:
             b.command(f"UNLINK {name}")
         except RuntimeError:
             pass
     if end:
         raise Fail(end)
-    if rows != len(roms.TPUT_SIZES):
-        raise Fail(f"{rows} of {len(roms.TPUT_SIZES)} block sizes")
+    if rows != len(texts.TPUT_SIZES):
+        raise Fail(f"{rows} of {len(texts.TPUT_SIZES)} block sizes")
     if w.rows is not None:
         check_load(w.rows)
 
@@ -314,11 +316,12 @@ def term_run(r, name):
                 b.stop()
                 break
             if line.startswith("?op"):
-                bad.append(roms.TERM_OPS[int(line[4:], 16)][:24])
+                bad.append(terminal.TERM_OPS[int(line[4:], 16)][:24])
             if line.endswith("done"):
                 end = None
                 break
-        print(f"{len(roms.TERM_OPS) * roms.TERM_LOOPS} probes in "
+        loops = roms.program("term").value("TERM_LOOPS")
+        print(f"{len(terminal.TERM_OPS) * loops} probes in "
               f"{time.monotonic() - t0:.1f} s", flush=True)
         if vga:
             late, overrun = vga.faults()
@@ -359,7 +362,7 @@ def test_sizes(r):
     b.stop()
     if end:
         raise Fail(end)
-    want = [a.replace(b"{h}", h) for _, _, a in roms.SIZE_STEPS]
+    want = [a.replace(b"{h}", h) for a in terminal.SIZE_ANSWERS]
     bad = [f"{i}: {g!r} for {w!r}" for i, (g, w) in enumerate(zip(got, want)) if g != w]
     if len(got) != len(want):
         bad.append(f"{len(got)} answers of {len(want)}")
@@ -586,7 +589,7 @@ def test_audio(r):
     b = r.board
     b.run_in_ram(r.rom("hil-audio"))
     time.sleep(2)
-    with Watch(r.probe, roms.AUDIO_LOOPS) as w:
+    with Watch(r.probe, roms.program("audio").value("AUDIO_LOOPS")) as w:
         time.sleep(r.args.seconds)
     b.stop()
     loops = sum((w.rows[i + 1]["xram"] - w.rows[i]["xram"]) & 0xFF
@@ -603,7 +606,7 @@ def test_bus(r):
     b.run_in_ram(r.rom("hil-bus"))
     time.sleep(r.args.seconds)
     b.stop()
-    v = b.peek(0x10000 + roms.BUS_COUNTERS, 5)
+    v = b.peek(0x10000 + roms.program("bus").value("BUS_COUNTERS"), 5)
     loops, errors = v[0] | v[1] << 8 | v[2] << 16, v[3] | v[4] << 8
     print(f"{loops} loops in {r.args.seconds} s, {errors} errors")
     if errors or not loops:
@@ -709,9 +712,9 @@ def test_wide(r):
         b.stop()
     print("the capture has the picture {:+g} pixels right and {:+g} down of true, "
           "and {} rows".format(*s.offset, len(s.text)), flush=True)
-    bad = [f"row {y + 1} reads {s.line(y)!r}" for y in range(roms.WIDE_ROWS)
-           if s.line(y) != roms.wide_line(y + 1)]
-    if len(s.text) != roms.WIDE_ROWS or bad:
+    bad = [f"row {y + 1} reads {s.line(y)!r}" for y in range(texts.WIDE_ROWS)
+           if s.line(y) != texts.wide_line(y + 1)]
+    if len(s.text) != texts.WIDE_ROWS or bad:
         raise Fail("; ".join(bad[:3]) or f"{len(s.text)} rows")
 
 
@@ -728,7 +731,7 @@ def test_dcon(r):
     if not isinstance(dev, build.dcon.Device):
         raise Fail("needs -d probe or probe:SERIAL")
     rom = r.rom("hil-dcon")
-    want = roms.dcon_output().encode("ascii")
+    want = texts.dcon_output().encode("ascii")
     rp = build.rp6502.ROM()
     rp.add_rom_file(str(rom))
 

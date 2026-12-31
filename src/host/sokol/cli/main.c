@@ -26,6 +26,7 @@
 #include "osal/console.h"
 #include "core/aud/mix.h"
 #include "core/dap/dbg.h"
+#include "core/dap/program.h"
 #include "host/sokol/cli/png.h"
 #include "core/sys/random.h"
 #include "host/host.h"
@@ -97,7 +98,7 @@ static int run_dap(const cli_options *o)
 
 
 /* host_seed returns the first seed of the program's RNG: --seed's, or one
- * chosen once from the OS. A script's seed command restarts the RNG from a
+ * chosen once from the OS. A script's status.seed restarts the RNG from a
  * seed of its own. */
 static uint32_t run_seed;
 static bool run_seed_taken;
@@ -387,9 +388,11 @@ int main(int argc, char **argv)
      * 8 MHz, so it is turned on only where one was asked for. */
     if (o.dap || o.debug)
         dbg_set_active(true);
+    if (o.debug)
+        program_open_beside(o.rom);
 
     /* Armed before the machine starts so the script's first check sees the
-     * program's first output. The script's names come from the .sym file
+     * program's first output. The script's names come from the ELF file
      * beside the booted ROM. */
     if (o.script && !script_load(o.script, o.rom))
         return 1;
@@ -456,11 +459,8 @@ int main(int argc, char **argv)
         while (script_running())
         {
             script_task();
-            if (script_running())
-            {
-                vga_run_frame();
-                script_listen();
-            }
+            if (script_running() && vga_run_frame())
+                script_frame();
         }
         if (script_exit_code() || !(o.screenshot || o.crc))
         {

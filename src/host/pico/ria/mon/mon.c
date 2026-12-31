@@ -25,6 +25,7 @@
 #include "core/com/tio.h"
 #include "ria/sys/resb.h"
 #include "ria/sys/ria.h"
+#include "ria/sys/vga.h"
 #include "ria/usb/usb.h"
 #include "machine.h"
 #include <fatfs/ff.h>
@@ -712,8 +713,11 @@ bool HOST_IN_RAM_FUNC mon_busy(void)
 void HOST_IN_RAM_FUNC mon_task(void)
 {
     // The monitor must never print while 6502 is running, nor before a
-    // session's end or the line editor's last reply, which go out first.
-    if (!sys_active() && resb_held() && !com_ending() && !rln_replying())
+    // session's end or the line editor's last reply, which go out first. It
+    // waits for the VGA's DISPLAY too, which resets the terminal: one sent
+    // with half an escape sequence printed leaves the rest to print as text.
+    if (!sys_active() && resb_held() && !com_ending() && !rln_replying() &&
+        vga_ask_ready())
         mon_step();
 }
 

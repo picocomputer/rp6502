@@ -14,7 +14,6 @@ import subprocess
 import sys
 
 import rp6502
-from rp6502_rom import main
 
 
 def argv(*words):
@@ -96,13 +95,13 @@ def test_options():
     for option in ("--frames", "--fra", "--list-options"):
         argv()
         want(raises(lambda: rp6502.parse_args(parser(option)), rp6502.ScriptError),
-             f"{option} is reserved for the emulator", option)
+             f"conflicting option string: {option}", option)
 
     # A shortened option is the same option for the check of Emu() and the
     # arguments of the test.
     argv("--fr", "10")
     want(raises(lambda: rp6502.Emu.command("--frames", "3"), rp6502.ScriptError),
-         "--frames is in Emu() and in the arguments of the test", "a repeat")
+         "Emu() got multiple values for argument '--frames'", "a repeat")
 
     # A --save-file in Emu() replaces the test's, in either form and
     # shortened.
@@ -117,14 +116,14 @@ def test_options():
     p = argparse.ArgumentParser()
     p.add_subparsers().add_parser("go").add_argument("--frames")
     want(raises(lambda: rp6502.parse_args(p), rp6502.ScriptError),
-         "--frames is reserved for the emulator", "a subparser's option")
+         "conflicting option string: --frames", "a subparser's option")
 
     # Python, as the emulator, has no --list-options, so it is too old for
     # the tools.
     os.environ["RP6502_EMU"] = sys.executable
     try:
         argv("a.rp6502")
-        old = f"{sys.executable} is too old for these tools: update the emulator"
+        old = f"emulator '{sys.executable}' is too old for these tools"
         want(raises(lambda: rp6502.parse_args(parser("--miss")), rp6502.ScriptError),
              old, "parse_args of an older emulator")
         want(raises(lambda: rp6502.Emu.command(), rp6502.ScriptError),
@@ -143,8 +142,8 @@ def test_options_run():
     args = rp6502.parse_args(p)
     assert args.miss == 5, args
     with rp6502.Emu() as e:
-        memseed = e.status()["MEMSEED"]
-    assert memseed == 1234, f"MEMSEED={memseed}"
+        memseed = e("status.memseed")
+    assert memseed == 1234, memseed
 
 
 def test_both():
@@ -154,4 +153,4 @@ def test_both():
 
 
 TESTS = {"options": test_both}
-main(globals())
+TESTS[sys.argv.pop(1)]()

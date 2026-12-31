@@ -1409,6 +1409,27 @@ UTEST(keyboard, a_held_chord_acts_once)
     ASSERT_FALSE(sys_active());
 }
 
+/* A break ends the launcher's chain: the child stops and nothing starts. */
+UTEST(proc, a_break_leaves_the_launcher_stopped)
+{
+    sys_run();
+    sys_commit();
+    arg_clear();
+    arg_append("launcher.rp6502");
+    proc_run();
+    proc_set_launcher(true);
+    arg_clear();
+    arg_append("child.rp6502");
+    proc_run();
+
+    proc_break();
+    sys_commit();
+    ASSERT_FALSE(proc_has_launcher());
+    ASSERT_FALSE(sys_active());
+    ASSERT_FALSE(proc_exec_inflight());
+    proc_chain_reset();
+}
+
 /* What vtmouse_encode writes, against xterm's EditorButton: the form, the
  * event, the button, the VTKEY_ modifiers, the cell and the pixel. In a
  * wanted string "\1" stands for a NUL. */

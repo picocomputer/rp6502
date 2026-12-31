@@ -173,7 +173,7 @@ UTEST(load, reset_settles_where_a_fresh_load_does)
     fe.unload_game();
 }
 
-/* A ROM of load.py. */
+/* A ROM of a load_*.asm. */
 static std::vector<uint8_t> load_rom(const char *path)
 {
     std::vector<uint8_t> rom;
@@ -181,17 +181,14 @@ static std::vector<uint8_t> load_rom(const char *path)
     return rom;
 }
 
-/* Where load.py's ROMs leave what they found in XRAM. */
-static const uint16_t XRAM_OUT = (uint16_t)tb_sym(LOAD_ARGV_ROM, "XRAM_OUT");
-
 /* load_argv copies the argv block, an offset table and then argv[0], to
- * XRAM_OUT. */
+ * XRAM. */
 static std::string argv0_in_xram()
 {
     const uint8_t *xram = (const uint8_t *)fe.get_memory_data(RETRO_MEMORY_VIDEO_RAM);
     if (!xram)
         return "";
-    const uint8_t *argv = xram + XRAM_OUT;
+    const uint8_t *argv = xram + tb_sym(LOAD_ARGV_ROM, "table");
     unsigned at = argv[0] | (argv[1] << 8);
     if (at >= 0x100)
         return "";
@@ -282,9 +279,8 @@ static uint8_t xram_at(uint16_t addr)
 }
 
 /* A game player plays the one program it loaded, so EXEC fails and the
- * program goes on, though the program load_exec names (load.py's
- * EXEC_TARGET) is right beside it. A file that is not a program does not
- * load. */
+ * program goes on, though the program load_exec names is right beside
+ * it. A file that is not a program does not load. */
 UTEST(load, exec_is_refused)
 {
     ASSERT_TRUE(write_rom("exec_target.rp6502", load_rom(LOAD_ARGV_ROM)) != NULL);
@@ -292,8 +288,8 @@ UTEST(load, exec_is_refused)
     ASSERT_TRUE(launcher != NULL);
     ASSERT_TRUE(fe_load(launcher));
     fe_run(30);
-    ASSERT_EQ(xram_at(XRAM_OUT), (uint8_t)0xEE);
-    ASSERT_EQ(xram_at(XRAM_OUT + 1), (uint8_t)0x77);
+    ASSERT_EQ(xram_at(tb_sym(LOAD_EXEC_ROM, "before")), (uint8_t)0xEE);
+    ASSERT_EQ(xram_at(tb_sym(LOAD_EXEC_ROM, "after")), (uint8_t)0x77);
     fe.unload_game();
 
     std::filesystem::path gone = unnamed_dir() / "gone.rp6502";
@@ -320,8 +316,8 @@ UTEST(load, a_chdir_leaves_the_frontends_working_directory_alone)
     fe_save_dir(saves.string().c_str());
     ASSERT_TRUE(fe_load(path));
     fe_run(10);
-    ASSERT_EQ(xram_at(XRAM_OUT), (uint8_t)0);
-    ASSERT_EQ(xram_at(XRAM_OUT + 1), (uint8_t)0);
+    ASSERT_EQ(xram_at(tb_sym(LOAD_CHDIR_ROM, "made")), (uint8_t)0);
+    ASSERT_EQ(xram_at(tb_sym(LOAD_CHDIR_ROM, "moved")), (uint8_t)0);
     ASSERT_TRUE(std::filesystem::current_path() == here);
     fe.reset();
     fe_run(10);

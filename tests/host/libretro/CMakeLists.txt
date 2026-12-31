@@ -13,12 +13,13 @@ rp6502_add_test(abi
 
 rp6502_add_test(load
     SOURCES test_load.cpp
-    LIBS ${CMAKE_DL_LIBS}
+    LIBS ${CMAKE_DL_LIBS} rp6502_bench_sym
     INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
     DEFS ${RP6502_RETRO_DEFS}
         LOAD_ARGV_ROM="${LOAD_ARGV_ROM}" LOAD_SAVE_ROM="${LOAD_SAVE_ROM}"
         LOAD_EXEC_ROM="${LOAD_EXEC_ROM}" LOAD_CHDIR_ROM="${LOAD_CHDIR_ROM}"
-    DEPENDS rp6502_libretro load_roms)
+    DEPENDS rp6502_libretro
+        load_argv_rom load_save_rom load_exec_rom load_chdir_rom)
 
 rp6502_add_test(run
     SOURCES test_run.c
@@ -27,7 +28,7 @@ rp6502_add_test(run
     DEFS ${RP6502_RETRO_DEFS} ROMS_DIR="${RP6502_TEST_CORPUS}"
         AUD_ROM_OPL="${OPL_ROM}"
         AUD_ROM_PSG="${PSG_ROM}"
-    DEPENDS rp6502_libretro aud_roms rp6502_test_corpus)
+    DEPENDS rp6502_libretro opl_rom psg_rom rp6502_test_corpus)
 
 rp6502_add_test(input
     SOURCES test_input.c
@@ -37,7 +38,8 @@ rp6502_add_test(input
         KEYBOARD_ROM="${KEYBOARD_ROM}"
         GAMEPAD_ROM="${GAMEPAD_ROM}"
         MOUSE_ROM="${MOUSE_ROM}" TABLET_ROM="${TABLET_ROM}"
-    DEPENDS rp6502_libretro keyboard_roms gamepad_roms pointer_roms)
+    DEPENDS rp6502_libretro keyboard_rom gamepad_rom mouse_rom
+        tablet_rom)
 
 rp6502_add_test(options
     SOURCES test_options.c
@@ -45,7 +47,7 @@ rp6502_add_test(options
     INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
     DEFS ${RP6502_RETRO_DEFS} ROMS_DIR="${RP6502_TEST_CORPUS}"
         GAMEPAD_ROM="${GAMEPAD_ROM}"
-    DEPENDS rp6502_libretro gamepad_roms rp6502_test_corpus)
+    DEPENDS rp6502_libretro gamepad_rom rp6502_test_corpus)
 
 rp6502_add_test(pointer
     SOURCES test_pointer.c
@@ -54,7 +56,8 @@ rp6502_add_test(pointer
     DEFS ${RP6502_RETRO_DEFS}
         MOUSE_ROM="${MOUSE_ROM}" TABLET_ROM="${TABLET_ROM}"
         CONSOLE_ROM="${CONSOLE_ROM}" CONSOLE_PACED_ROM="${CONSOLE_PACED_ROM}"
-    DEPENDS rp6502_libretro pointer_roms)
+    DEPENDS rp6502_libretro mouse_rom tablet_rom console_rom
+        console_paced_rom)
 
 execute_process(COMMAND ${Python3_EXECUTABLE} -c "import yaml"
     RESULT_VARIABLE _have_yaml OUTPUT_QUIET ERROR_QUIET)
@@ -73,4 +76,4 @@ rp6502_add_test(state
     INCLUDES ${RP6502_BENCH} ${RP6502_LIBRETRO_INCLUDE}
     DEFS ${RP6502_RETRO_DEFS} ADVENTURE_ROM="${ADVENTURE_ROM}"
         AUD_ROM_PSG="${PSG_ROM}"
-    DEPENDS rp6502_libretro aud_roms)
+    DEPENDS rp6502_libretro psg_rom)

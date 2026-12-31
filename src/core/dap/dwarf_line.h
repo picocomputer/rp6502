@@ -4,19 +4,24 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * A reader for the .debug_line section of an llvm-mos ELF. It understands only
- * 32-bit DWARF5, which is what the llvm-mos debug fork emits. The addresses in
+ * 32-bit DWARF5, which is what llvm-mos emits. The addresses in
  * the table are 6502 load addresses, so they compare directly against the PC.
  */
 
 #ifndef _CORE_DAP_DWARF_LINE_H_
 #define _CORE_DAP_DWARF_LINE_H_
 
+#include "core/dap/overlay.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 typedef struct dwarf_line dwarf_line_t;
 
-dwarf_line_t *dwarf_line_load(const char *elf_path);
+/* ov tells what is in which overlay, and stays with the caller. An address means
+ * what is loaded there now. owner gives the overlay of the line table at an
+ * offset of .debug_line, and whether address 0 there means code that is gone. */
+dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
+                              int (*owner)(void *user, uint32_t offset, bool *zero_is_gone), void *user);
 void dwarf_line_free(dwarf_line_t *dl);
 
 /* The file is the DWARF directory entry joined to the file name, so it is
@@ -27,16 +32,24 @@ bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr,
 /* A line with no code binds forward to the next line that has some, so
  * bound_line reports the line actually bound. A whole-component path suffix
  * match wins over a basename-only one, which is what tells a/util.c from
- * b/util.c. */
+ * b/util.c. overlay is the one that the line is in, loaded or not. */
 bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
-                            uint16_t *addr, int *bound_line);
+                            uint16_t *addr, int *overlay, int *bound_line);
 
 /* The last .symtab STT_FUNC symbol at or below addr, owned by dl, or NULL. It
  * is accepted when addr falls within the symbol's size, or when that size is
  * zero, because zero means unknown rather than empty. */
 const char *dwarf_line_addr_to_func(const dwarf_line_t *dl, uint16_t addr);
 
-bool dwarf_line_func_addr(const dwarf_line_t *dl, const char *name, uint16_t *addr);
+bool dwarf_line_func_addr(const dwarf_line_t *dl, const char *name, uint16_t *addr, int *overlay);
+
+/* The same two for what is in one overlay, or in none, loaded or not. */
+bool dwarf_line_src_in(const dwarf_line_t *dl, uint16_t addr, int overlay, const char **file, int *line);
+const char *dwarf_line_func_in(const dwarf_line_t *dl, uint16_t addr, int overlay);
+
+/* Where the body of the function at addr begins, when llvm-mos says so: its
+ * locals are there only then. addr itself for anything else. */
+uint16_t dwarf_line_after_prologue(const dwarf_line_t *dl, uint16_t addr, int overlay);
 
 /* An allocatable ELF section, for the memory map view. */
 typedef struct
@@ -44,6 +57,8 @@ typedef struct
     const char *name; /* owned by dl */
     uint16_t addr;
     uint32_t size;
+    int overlay;
+    const char *region; /* owned by dl; NULL for none */
 } dwarf_section_t;
 
 int dwarf_line_sections(const dwarf_line_t *dl, dwarf_section_t *out, int max);

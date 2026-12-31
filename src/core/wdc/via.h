@@ -29,7 +29,9 @@ void *via_chip(void); /* m6522_t* */
 uint8_t via_reg_peek(uint16_t addr);
 void via_reg_poke(uint16_t addr, uint8_t data);
 
-/* A write as the 6502 makes it, without the cycle a bus tick would add. */
+/* A read and a write as the 6502 makes them, without the cycle a bus tick would
+ * add. */
+uint8_t via_reg_read(uint16_t addr);
 void via_reg_write(uint16_t addr, uint8_t data);
 
 extern const sst_table_t via_sst;

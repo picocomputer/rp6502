@@ -136,6 +136,7 @@ if(RP6502_SOFT_CPU)
     rp6502_add_machine_test(mister FIRMWARE HOST mister JOBS 4
         TOP tb_mister
         SOURCES test_mister.cpp
+        LIBS rp6502_bench_sym
         RTL ${RP6502_ASSETS}/mister_version_pkg.sv
             ${RP6502_MISTER_CORE}/mister_uart.sv
             ${RP6502_MISTER_CORE}/mister_video.sv
@@ -149,7 +150,7 @@ if(RP6502_SOFT_CPU)
             SLEEPFILE_ROM="${SLEEPFILE_ROM}" SLEEPASSET_ROM="${SLEEPASSET_ROM}"
             SW_BIN_DCON="${SW_BIN_MISTER_DCON}"
             INPUTMAP_ROM="${INPUTMAP_ROM}" TIMETELLER_ROM="${TIMETELLER_ROM}"
-        DEPENDS rp6502_test_corpus argv_roms savgrow_roms storage_roms
-            sleepfile_roms sleepasset_roms rp6502_gen_c sw_bin_mister_dcon
-            inputmap_roms timeteller_roms)
+        DEPENDS rp6502_test_corpus argv_rom savgrow_rom storage_rom
+            sleepfile_rom sleepasset_rom rp6502_gen_c sw_bin_mister_dcon
+            inputmap_rom timeteller_rom)
 endif()

@@ -129,8 +129,18 @@ void gamepad_hid_set(int player, gamepad_button_t button, bool down);
 void gamepad_host_report(int player, uint8_t dpad, uint8_t button0, uint8_t button1,
                          int lx, int ly, int rx, int ry, int lt, int rt);
 
+/* A player's report as a program with the block mapped finds it. */
+typedef struct
+{
+    uint8_t dpad, button0, button1; /* dpad with the GAMEPAD_FEAT_ bits */
+    int8_t lx, ly, rx, ry;
+    uint8_t lt, rt;
+} gamepad_state_t;
+gamepad_state_t gamepad_state(int player);
+
 void gamepad_button_apply(gamepad_button_t button, bool down,
                           uint8_t *dpad, uint8_t *button0, uint8_t *button1);
+bool gamepad_button_down(gamepad_button_t button, const gamepad_state_t *state);
 
 // A device whose vendor and product ids give it a type labels its own face
 // buttons and ignores button_type.

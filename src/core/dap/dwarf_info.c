@@ -26,6 +26,7 @@ enum
     DW_TAG_enumeration_type = 0x04,
     DW_TAG_formal_parameter = 0x05,
     DW_TAG_lexical_block = 0x0b,
+    DW_TAG_label = 0x0a,
     DW_TAG_member = 0x0d,
     DW_TAG_pointer_type = 0x0f,
     DW_TAG_compile_unit = 0x11,
@@ -35,6 +36,7 @@ enum
     DW_TAG_union_type = 0x17,
     DW_TAG_base_type = 0x24,
     DW_TAG_const_type = 0x26,
+    DW_TAG_constant = 0x27,
     DW_TAG_enumerator = 0x28,
     DW_TAG_subprogram = 0x2e,
     DW_TAG_subrange_type = 0x21,
@@ -46,16 +48,23 @@ enum
 {
     DW_AT_name = 0x03,
     DW_AT_byte_size = 0x0b,
+    DW_AT_bit_size = 0x0d,
+    DW_AT_stmt_list = 0x10,
     DW_AT_low_pc = 0x11,
     DW_AT_high_pc = 0x12,
     DW_AT_location = 0x02,
+    DW_AT_comp_dir = 0x1b,
     DW_AT_const_value = 0x1c,
+    DW_AT_producer = 0x25,
+    DW_AT_address_class = 0x33,
     DW_AT_upper_bound = 0x2f,
     DW_AT_count = 0x37,
     DW_AT_data_member_location = 0x38,
+    DW_AT_declaration = 0x3c,
     DW_AT_encoding = 0x3e,
     DW_AT_frame_base = 0x40,
     DW_AT_type = 0x49,
+    DW_AT_data_bit_offset = 0x6b,
 };
 enum
 {
@@ -107,16 +116,38 @@ enum
 enum
 {
     DW_OP_addr = 0x03,
+    DW_OP_const1u = 0x08,
+    DW_OP_const1s = 0x09,
+    DW_OP_const2u = 0x0a,
+    DW_OP_const2s = 0x0b,
+    DW_OP_const4u = 0x0c,
+    DW_OP_const4s = 0x0d,
+    DW_OP_const8u = 0x0e,
+    DW_OP_const8s = 0x0f,
+    DW_OP_constu = 0x10,
+    DW_OP_consts = 0x11,
+    DW_OP_pick = 0x15,
     DW_OP_plus_uconst = 0x23,
-    DW_OP_reg0 = 0x50,
-    DW_OP_reg31 = 0x6f,
+    DW_OP_bra = 0x28,
+    DW_OP_skip = 0x2f,
+    DW_OP_breg0 = 0x70,
+    DW_OP_breg31 = 0x8f,
     DW_OP_regx = 0x90,
     DW_OP_fbreg = 0x91,
+    DW_OP_bregx = 0x92,
+    DW_OP_piece = 0x93,
+    DW_OP_deref_size = 0x94,
+    DW_OP_xderef_size = 0x95,
+    DW_OP_bit_piece = 0x9d,
+    DW_OP_implicit_value = 0x9e,
     DW_OP_addrx = 0xa1,
+    DW_OP_constx = 0xa2,
+    DW_OP_entry_value = 0xa3,
+    DW_OP_convert = 0xa8,
+    DW_OP_reinterpret = 0xa9,
 };
 /* The DWARF register numbers llvm-mos gives its 16-bit pointer registers, from
- * MOSRegisterInfo.td. RS0, the first of them, is the soft stack pointer that
- * serves as the frame base. */
+ * MOSRegisterInfo.td. RS0, the first of them, is the soft stack pointer. */
 enum
 {
     DW_MOS_RS0 = 0x30000,
@@ -131,6 +162,8 @@ struct dtype
     char *name;
     struct dtype *inner; /* the pointee of a pointer or the element of an array */
     uint32_t count;
+    uint32_t dims[DWARF_DIMENSIONS]; /* 0 for one that has no count */
+    int ndims;
     struct dmember
     {
         char *name;
@@ -144,23 +177,29 @@ struct dtype
         int64_t value;
     } *enums;
     int nenums;
+    /* A bit field has a copy of its type, with these. */
+    uint8_t bits, bit_at;
+};
+
+struct dwarf_piece
+{
+    uint32_t offset, size; /* in the variable */
+    enum
+    {
+        PIECE_NOWHERE,
+        PIECE_ADDRESS,
+        PIECE_FRAME, /* addr is an offset from the frame base */
+    } at;
+    uint16_t addr;
 };
 
 typedef struct
 {
     char *name;
-    uint16_t addr;
     struct dtype *type;
-    bool addr_ok;
-} gvar_t;
-
-typedef struct
-{
-    char *name;
-    struct dtype *type;
-    uint8_t *loc;
-    uint32_t loc_len;
+    dwarf_place_t place;
     uint32_t lo, hi; /* the scope's PC range: an enclosing block, else the function */
+    bool parameter;
 } lvar_t;
 
 typedef struct
@@ -170,13 +209,8 @@ typedef struct
     uint32_t fb_len;
     lvar_t *locals;
     int nlocals;
+    int overlay;
 } func_t;
-
-typedef struct
-{
-    char *name;
-    uint16_t addr;
-} sym_t;
 
 struct dwarf_info
 {
@@ -184,12 +218,23 @@ struct dwarf_info
     size_t nstrs;
     struct dtype **types; /* every dtype allocated, so that free can find them all */
     size_t ntypes;
-    gvar_t *globals;
+    const overlays_t *ov;
+    dwarf_var_t *globals;
     int nglobals;
+    dwarf_name_t *names;
+    int nnames;
+    struct unit
+    {
+        uint32_t lines; /* where its lines are in .debug_line */
+        bool has_lines;
+        bool zero_is_gone; /* lld gives address 0 to what it drops, and nothing of C is there */
+        int overlay;
+    } *units;
+    int nunits;
+    struct dwarf_piece *pieces; /* of all variables */
+    int npieces;
     func_t *funcs;
     int nfuncs;
-    sym_t *syms; /* STT_OBJECT, the fallback for a global with no location */
-    int nsyms;
     /* The zero-page address the linker gave each imaginary register, taken from
      * its absolute __rcN symbol. rc_addr[n] holds only when rc_known[n]. */
     uint16_t rc_addr[256];
@@ -221,7 +266,7 @@ static int64_t sleb_raw(const uint8_t *p, const uint8_t *end)
     while (p < end)
     {
         b = *p++;
-        v |= (int64_t)(b & 0x7f) << shift;
+        v |= (int64_t)((uint64_t)(b & 0x7f) << shift);
         shift += 7;
         if (!(b & 0x80)) break;
         /* Shifting a 64-bit value by 64 or more is undefined, so a malformed
@@ -229,7 +274,7 @@ static int64_t sleb_raw(const uint8_t *p, const uint8_t *end)
         if (shift > 63) break;
     }
     if (shift < 64 && (b & 0x40))
-        v |= -((int64_t)1 << shift);
+        v |= (int64_t)(~(uint64_t)0 << shift);
     return v;
 }
 
@@ -339,10 +384,9 @@ typedef struct
     uint16_t tag;
     int parent;
     char *name;
+    const char *alias; /* of a struct, a union or an enum: its typedef */
     uint32_t type_ref; /* an absolute .debug_info offset, 0 if none */
     bool has_type;
-    const uint8_t *loc;
-    uint32_t loc_len;
     const uint8_t *fb;
     uint32_t fb_len;
     uint32_t low_pc;
@@ -350,20 +394,29 @@ typedef struct
     uint32_t high_pc;
     bool has_high;
     bool high_is_addr;
+    bool gone; /* code that the linker dropped */
     uint32_t byte_size;
     bool has_byte_size;
     int encoding;
     uint64_t count;
     bool has_count;
     uint32_t member_off;
+    uint8_t bits, bit_at; /* of a bit field */
     int64_t const_value;
     bool has_const_value;
+    bool xram;
+    bool declaration;
+    int unit;
+    char *folder, *producer; /* of a compile unit */
+    int piece, npieces;      /* where it is, from di->pieces[piece] */
 } die_t;
 
+/* The DIEs of all units, as link-time optimization makes one unit refer to the
+ * types of another. */
 typedef struct
 {
     die_t *dies;
-    int ndies;
+    int ndies, room;
     struct dtype **memo; /* the type built for each DIE, NULL until it is built */
     dwarf_info_t *di;
 } cu_ctx;
@@ -544,35 +597,128 @@ static void read_form(dwarf_cur *c, uint16_t form, int64_t implicit, const read_
     }
 }
 
-/* The two static location expressions llvm-mos emits are DW_OP_addr with
- * addr_size bytes and DW_OP_addrx with a ULEB index, either one optionally
- * followed by DW_OP_plus_uconst. The four-byte MOS address is truncated to
- * sixteen bits because the rp6502 is unbanked. */
-static bool resolve_static_loc(const uint8_t *loc, uint32_t len, const read_ctx *rc, uint16_t *out)
+/* Steps over an operation and its operands. */
+static const uint8_t *skip_op(const uint8_t *p, const uint8_t *end, int addr_size)
 {
-    if (!loc || len < 1)
-        return false;
-    const uint8_t *end = loc + len;
-    const uint8_t *p;
-    uint32_t addr;
-    if (loc[0] == DW_OP_addr)
+    uint8_t op = *p++;
+    uint64_t n = 0;
+    switch (op)
     {
-        addr = 0;
-        for (uint32_t k = 0; 1 + k < len && k < 4; k++)
-            addr |= (uint32_t)loc[1 + k] << (8 * k);
-        p = loc + 1 + rc->addr_size;
+    case DW_OP_addr: n = (uint64_t)addr_size; break;
+    case DW_OP_const1u: case DW_OP_const1s: case DW_OP_pick:
+    case DW_OP_deref_size: case DW_OP_xderef_size: n = 1; break;
+    case DW_OP_const2u: case DW_OP_const2s: case DW_OP_bra: case DW_OP_skip: n = 2; break;
+    case DW_OP_const4u: case DW_OP_const4s: n = 4; break;
+    case DW_OP_const8u: case DW_OP_const8s: n = 8; break;
+    case DW_OP_bregx: case DW_OP_bit_piece:
+        uleb_raw(p, end, &p);
+        uleb_raw(p, end, &p);
+        break;
+    case DW_OP_implicit_value: case DW_OP_entry_value: n = uleb_raw(p, end, &p); break;
+    case DW_OP_constu: case DW_OP_consts: case DW_OP_plus_uconst: case DW_OP_regx: case DW_OP_fbreg:
+    case DW_OP_piece: case DW_OP_addrx: case DW_OP_constx: case DW_OP_convert: case DW_OP_reinterpret:
+        uleb_raw(p, end, &p);
+        break;
+    default:
+        if (op >= DW_OP_breg0 && op <= DW_OP_breg31)
+            uleb_raw(p, end, &p);
+        break;
     }
-    else if (loc[0] == DW_OP_addrx)
+    return n < (uint64_t)(end - p) ? p + n : end;
+}
+
+/* Reads a location into di->pieces and returns how many there are. One without
+ * DW_OP_piece is a single piece of any size. 0 when nothing of it is left. */
+static int read_place(dwarf_info_t *di, const uint8_t *p, uint32_t len, const read_ctx *rc, bool zero_is_gone)
+{
+    const uint8_t *end = p + len;
+    const int first = di->npieces;
+    uint32_t offset = 0;
+    bool left = false;
+    while (p < end)
     {
-        uint64_t idx = uleb_raw(loc + 1, end, &p);
-        addr = resolve_addrx(rc, idx);
+        struct dwarf_piece piece = {.offset = offset, .size = UINT32_MAX, .at = PIECE_NOWHERE};
+        uint32_t addr = 0;
+        bool gone = *p == DW_OP_piece;
+        if (*p == DW_OP_addr || *p == DW_OP_addrx)
+        {
+            const uint8_t *next = skip_op(p, end, rc->addr_size);
+            if (*p == DW_OP_addrx)
+                addr = resolve_addrx(rc, uleb_raw(p + 1, end, NULL));
+            else
+                for (int k = 0; p + 1 + k < next && k < 4; k++)
+                    addr |= (uint32_t)p[1 + k] << (8 * k);
+            gone = !addr && zero_is_gone;
+            piece.at = gone ? PIECE_NOWHERE : PIECE_ADDRESS;
+            p = next;
+        }
+        else if (*p == DW_OP_fbreg)
+        {
+            addr = (uint32_t)sleb_raw(p + 1, end);
+            piece.at = PIECE_FRAME;
+            p = skip_op(p, end, rc->addr_size);
+        }
+        if (piece.at != PIECE_NOWHERE && p < end && *p == DW_OP_plus_uconst)
+        {
+            addr += (uint32_t)uleb_raw(p + 1, end, NULL);
+            p = skip_op(p, end, rc->addr_size);
+        }
+        /* With more operations it is a value that they compute. */
+        for (; p < end && *p != DW_OP_piece; p = skip_op(p, end, rc->addr_size))
+            piece.at = PIECE_NOWHERE;
+        if (p < end)
+        {
+            piece.size = (uint32_t)uleb_raw(p + 1, end, &p);
+            offset += piece.size;
+        }
+        piece.addr = (uint16_t)addr;
+        left = left || !gone;
+        if (di->npieces % 256 == 0)
+        {
+            struct dwarf_piece *pieces = realloc(di->pieces, (size_t)(di->npieces + 256) * sizeof *pieces);
+            if (!pieces)
+                break;
+            di->pieces = pieces;
+        }
+        di->pieces[di->npieces++] = piece;
     }
-    else
-        return false;
-    if (p < end && *p == DW_OP_plus_uconst)
-        addr += (uint32_t)uleb_raw(p + 1, end, NULL);
-    *out = (uint16_t)addr;
-    return true;
+    if (!left)
+        di->npieces = first;
+    return di->npieces - first;
+}
+
+bool dwarf_place_at(const dwarf_place_t *p, uint32_t offset, uint32_t size, uint16_t *addr)
+{
+    int i = 0;
+    while (i < p->count && offset - p->pieces[i].offset >= p->pieces[i].size)
+        i++;
+    uint32_t have = 0;
+    uint16_t next = 0;
+    for (; i < p->count; i++)
+    {
+        const struct dwarf_piece *at = &p->pieces[i];
+        const uint32_t skip = have ? 0 : offset - at->offset;
+        const uint16_t here = (uint16_t)(at->addr + skip + (at->at == PIECE_FRAME ? p->base : 0));
+        if (at->at == PIECE_NOWHERE || (have && here != next))
+            return false;
+        if (!have)
+            *addr = here;
+        have += at->size - skip;
+        next = (uint16_t)(here + at->size - skip);
+        if (have >= size)
+            return true;
+    }
+    return false;
+}
+
+/* The same for all of a variable. */
+static bool whole_place(const dwarf_place_t *p, const struct dtype *type, uint16_t *addr)
+{
+    const struct dwarf_piece *last = p->count ? &p->pieces[p->count - 1] : NULL;
+    uint32_t size = type ? type->size : 0;
+    if (last && last->size != UINT32_MAX && last->offset + last->size > size)
+        size = last->offset + last->size;
+    return dwarf_place_at(p, 0, size, addr);
 }
 
 static int die_index_by_off(const cu_ctx *cu, uint32_t off)
@@ -600,21 +746,56 @@ static struct dtype *void_type(dwarf_info_t *di)
 
 static struct dtype *build_type(cu_ctx *cu, int idx, int depth);
 
-static uint32_t array_count(cu_ctx *cu, int arr_idx)
+/* A multi-dimensional array is one DIE with a subrange child per dimension, so the
+ * element count is the product of them all. */
+static void array_dimensions(cu_ctx *cu, int arr_idx, struct dtype *t)
 {
-    /* A multi-dimensional array is one DIE with a subrange child per dimension,
-     * so the element count is the product of them all. */
-    uint32_t total = 0;
-    for (int i = 0; i < cu->ndies; i++)
+    uint64_t total = 0;
+    for (int i = arr_idx + 1; i < cu->ndies && cu->dies[i].parent >= arr_idx; i++)
     {
-        if (cu->dies[i].parent != arr_idx) continue;
-        if (cu->dies[i].tag != DW_TAG_subrange_type) continue;
-        uint32_t m = (cu->dies[i].has_count ? (uint32_t)cu->dies[i].count : 0);
-        if (!m) m = 1;
-        uint64_t prod = total ? (uint64_t)total * m : m;
-        total = prod > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)prod;
+        if (cu->dies[i].parent != arr_idx || cu->dies[i].tag != DW_TAG_subrange_type)
+            continue;
+        const uint32_t m = cu->dies[i].has_count ? (uint32_t)cu->dies[i].count : 0;
+        if (t->ndims < DWARF_DIMENSIONS)
+            t->dims[t->ndims++] = m;
+        else
+            t->dims[DWARF_DIMENSIONS - 1] *= m;
+        total = (total ? total : 1) * (m ? m : 1);
+        if (total > 0xFFFFFFFFu)
+            total = 0xFFFFFFFFu;
     }
-    return total; /* zero only when the DIE has no subrange child at all */
+    t->count = (uint32_t)total; /* zero only when the DIE has no subrange child at all */
+}
+
+/* The type of a member that has only some bits. */
+static struct dtype *bit_field(dwarf_info_t *di, const struct dtype *of, const die_t *d)
+{
+    struct dtype *t = new_dtype(di);
+    if (!t) return NULL;
+    *t = *of;
+    t->bits = d->bits;
+    t->bit_at = d->bit_at;
+    char buf[160];
+    snprintf(buf, sizeof buf, "%s : %d", of->name, d->bits);
+    t->name = intern(di, buf);
+    return t;
+}
+
+static bool is_alias(const die_t *d)
+{
+    return d->tag == DW_TAG_typedef || d->tag == DW_TAG_const_type ||
+           d->tag == DW_TAG_volatile_type || d->tag == DW_TAG_restrict_type;
+}
+
+/* The name of a struct, a union or an enum. */
+static char *tag_name(dwarf_info_t *di, const char *tag, const die_t *d)
+{
+    char buf[160];
+    if (d->alias && !d->name)
+        snprintf(buf, sizeof buf, "%s", d->alias);
+    else
+        snprintf(buf, sizeof buf, "%s %s", tag, d->name ? d->name : "");
+    return intern(di, buf);
 }
 
 static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
@@ -632,15 +813,21 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
 
     /* A typedef or a qualifier maps straight through to the type underneath,
      * whose kind and members are what formatting a value needs. The name of the
-     * typedef is lost. */
-    if (d->tag == DW_TAG_typedef || d->tag == DW_TAG_const_type ||
-        d->tag == DW_TAG_volatile_type || d->tag == DW_TAG_restrict_type)
+     * typedef is lost, but for a struct, a union or an enum that has no other. */
+    if (is_alias(d))
     {
-        cu->memo[idx] = void_type(di); /* a placeholder, so a cycle terminates */
-        struct dtype *under = d->has_type ? build_type(cu, die_index_by_off(cu, d->type_ref), depth + 1)
-                                          : void_type(di);
-        cu->memo[idx] = under;
-        return under;
+        const char *name = NULL;
+        int under = idx;
+        for (int i = 0; i < 256 && under >= 0 && is_alias(&cu->dies[under]); i++)
+        {
+            if (cu->dies[under].tag == DW_TAG_typedef)
+                name = cu->dies[under].name;
+            under = cu->dies[under].has_type ? die_index_by_off(cu, cu->dies[under].type_ref) : -1;
+        }
+        if (under >= 0 && !cu->dies[under].name)
+            cu->dies[under].alias = name;
+        return cu->memo[idx] = under >= 0 && !is_alias(&cu->dies[under]) ? build_type(cu, under, depth + 1)
+                                                                         : void_type(di);
     }
 
     struct dtype *t = new_dtype(di);
@@ -670,7 +857,7 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
     {
         t->kind = DW_KIND_ARRAY;
         t->inner = d->has_type ? build_type(cu, die_index_by_off(cu, d->type_ref), depth + 1) : NULL;
-        t->count = array_count(cu, idx);
+        array_dimensions(cu, idx, t);
         uint64_t asz = (uint64_t)(t->inner ? t->inner->size : 0) * t->count;
         t->size = asz > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)asz;
         const char *et = t->inner && t->inner->name ? t->inner->name : "?";
@@ -688,10 +875,8 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
         bool uni = d->tag == DW_TAG_union_type;
         t->kind = uni ? DW_KIND_UNION : DW_KIND_STRUCT;
         t->size = d->has_byte_size ? d->byte_size : 0;
-        char buf[160];
-        snprintf(buf, sizeof buf, "%s %s", uni ? "union" : "struct", d->name ? d->name : "");
-        t->name = intern(di, buf);
-        for (int i = 0; i < cu->ndies; i++)
+        t->name = tag_name(di, uni ? "union" : "struct", d);
+        for (int i = idx + 1; i < cu->ndies && cu->dies[i].parent >= idx; i++)
         {
             if (cu->dies[i].parent != idx || cu->dies[i].tag != DW_TAG_member)
                 continue;
@@ -702,6 +887,8 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
             t->members[t->nmembers].offset = cu->dies[i].member_off;
             t->members[t->nmembers].type =
                 cu->dies[i].has_type ? build_type(cu, die_index_by_off(cu, cu->dies[i].type_ref), depth + 1) : NULL;
+            if (cu->dies[i].bits && t->members[t->nmembers].type)
+                t->members[t->nmembers].type = bit_field(di, t->members[t->nmembers].type, &cu->dies[i]);
             t->nmembers++;
         }
         break;
@@ -710,10 +897,8 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
     {
         t->kind = DW_KIND_ENUM;
         t->size = d->has_byte_size ? d->byte_size : 2;
-        char buf[160];
-        snprintf(buf, sizeof buf, "enum %s", d->name ? d->name : "");
-        t->name = intern(di, buf);
-        for (int i = 0; i < cu->ndies; i++)
+        t->name = tag_name(di, "enum", d);
+        for (int i = idx + 1; i < cu->ndies && cu->dies[i].parent >= idx; i++)
         {
             if (cu->dies[i].parent != idx || cu->dies[i].tag != DW_TAG_enumerator)
                 continue;
@@ -739,13 +924,17 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
     return t;
 }
 
-static void parse_cu(dwarf_info_t *di, const uint8_t *info,
-                     const uint8_t *cu_data, const uint8_t *cu_end,
-                     const abbrev_tab *ab, read_ctx rc)
+static void parse_cu(cu_ctx *cu, const uint8_t *info, const uint8_t *cu_data,
+                     const uint8_t *cu_end, const abbrev_tab *ab, read_ctx rc)
 {
-    cu_ctx cu;
-    memset(&cu, 0, sizeof cu);
-    cu.di = di;
+    dwarf_info_t *di = cu->di;
+    struct unit *units = realloc(di->units, (size_t)(di->nunits + 1) * sizeof *units);
+    if (!units)
+        return;
+    di->units = units;
+    memset(&units[di->nunits++], 0, sizeof *units);
+    uint32_t lines = 0;
+    bool has_lines = false;
 
     dwarf_cur c = {cu_data, cu_end, true};
     int stack[64];
@@ -781,6 +970,8 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
         d.off = off;
         d.tag = a->tag;
         d.parent = current_parent;
+        const uint8_t *loc = NULL;
+        uint32_t loc_len = 0;
 
         for (int i = 0; i < a->nattrs && c.ok; i++)
         {
@@ -800,6 +991,19 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
             case DW_AT_addr_base:
                 rc.addr_base = (uint32_t)v.u;
                 break;
+            case DW_AT_stmt_list:
+                lines = (uint32_t)v.u;
+                has_lines = true;
+                break;
+            case DW_AT_comp_dir:
+                if (v.kind == FV_STR) d.folder = intern(di, v.str);
+                break;
+            case DW_AT_producer:
+                if (v.kind == FV_STR && d.tag == DW_TAG_compile_unit) d.producer = intern(di, v.str);
+                break;
+            case DW_AT_declaration:
+                d.declaration = true;
+                break;
             case DW_AT_name:
                 if (v.kind == FV_STR) d.name = intern(di, v.str);
                 break;
@@ -808,7 +1012,7 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
                 d.has_type = true;
                 break;
             case DW_AT_location:
-                if (v.kind == FV_BLOCK) { d.loc = v.block; d.loc_len = v.blen; }
+                if (v.kind == FV_BLOCK) { loc = v.block; loc_len = v.blen; }
                 break;
             case DW_AT_frame_base:
                 if (v.kind == FV_BLOCK) { d.fb = v.block; d.fb_len = v.blen; }
@@ -851,6 +1055,19 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
                 else
                     d.member_off = (v.kind == FV_I) ? (uint32_t)v.s : (uint32_t)v.u;
                 break;
+            case DW_AT_data_bit_offset:
+            {
+                uint64_t at = v.kind == FV_I ? (uint64_t)v.s : v.u;
+                d.member_off = (uint32_t)(at / 8);
+                d.bit_at = (uint8_t)(at % 8);
+                break;
+            }
+            case DW_AT_bit_size:
+                d.bits = (uint8_t)(v.kind == FV_I ? v.s : (int64_t)v.u);
+                break;
+            case DW_AT_address_class:
+                d.xram = v.u == 1; /* rp6asm.py marks a variable in XRAM so */
+                break;
             case DW_AT_const_value:
                 d.const_value = (v.kind == FV_I) ? v.s : (int64_t)v.u;
                 d.has_const_value = true;
@@ -862,12 +1079,28 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
         if (!c.ok)
             break;
 
-        die_t *nd = realloc(cu.dies, (cu.ndies + 1) * sizeof(die_t));
-        if (!nd) break;
-        cu.dies = nd;
-        cu.dies[cu.ndies] = d;
-        int idx = cu.ndies;
-        cu.ndies++;
+        d.unit = di->nunits - 1;
+        if (d.tag == DW_TAG_compile_unit)
+        {
+            struct unit *u = &di->units[d.unit];
+            u->overlay = overlays_of_unit(di->ov, rc.cu_off);
+            u->has_lines = has_lines;
+            u->lines = lines;
+            u->zero_is_gone = d.producer && strstr(d.producer, "clang");
+        }
+        d.gone = d.has_low && !d.low_pc && di->units[d.unit].zero_is_gone;
+        d.piece = di->npieces;
+        d.npieces = loc ? read_place(di, loc, loc_len, &rc, di->units[d.unit].zero_is_gone) : 0;
+        if (cu->ndies == cu->room)
+        {
+            die_t *nd = realloc(cu->dies, (size_t)(cu->room * 2 + 256) * sizeof(die_t));
+            if (!nd) break;
+            cu->dies = nd;
+            cu->room = cu->room * 2 + 256;
+        }
+        cu->dies[cu->ndies] = d;
+        int idx = cu->ndies;
+        cu->ndies++;
 
         if (a->has_children)
         {
@@ -878,57 +1111,120 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
         }
     }
 
-    if (cu.ndies == 0)
-        return;
+}
 
-    cu.memo = calloc(cu.ndies, sizeof(struct dtype *));
-    if (!cu.memo) { free(cu.dies); return; }
+/* The path of a source from the project folder, or NULL for one that is the whole
+ * program. The folder is what rp6502.py put in its units, or else the unit's. */
+static char *source_path(dwarf_info_t *di, const die_t *unit, const char *root)
+{
+    if (!unit->name || (unit->producer && !strcmp(unit->producer, "rp6asm.py")))
+        return NULL;
+    const char *folder = unit->folder ? unit->folder : "";
+    bool whole = unit->name[0] == '/' || (unit->name[0] && unit->name[1] == ':');
+    size_t size = strlen(folder) + strlen(unit->name) + 2;
+    char *path = malloc(size);
+    if (!path)
+        return NULL;
+    snprintf(path, size, "%s%s%s", whole ? "" : folder, whole ? "" : "/", unit->name);
+    for (char *c = path; *c; c++)
+        if (*c == '\\')
+            *c = '/';
+    size_t n = strlen(root);
+    const char *from = path;
+    if (!strncmp(path, root, n) && path[n] == '/')
+        from = path + n + 1;
+    char *kept = intern(di, from);
+    free(path);
+    return kept;
+}
 
-    int cu_root = -1;
-    for (int i = 0; i < cu.ndies; i++)
-        if (cu.dies[i].tag == DW_TAG_compile_unit) { cu_root = i; break; }
-
-    for (int i = 0; i < cu.ndies; i++)
+static dwarf_name_t *add_name(dwarf_info_t *di)
+{
+    if (di->nnames % 256 == 0)
     {
-        die_t *d = &cu.dies[i];
-        if (d->tag != DW_TAG_variable || d->parent != cu_root || !d->name)
-            continue;
-        gvar_t g;
-        memset(&g, 0, sizeof g);
-        g.name = d->name;
-        g.type = d->has_type ? build_type(&cu, die_index_by_off(&cu, d->type_ref), 0) : NULL;
-        uint16_t gabs;
-        if (resolve_static_loc(d->loc, d->loc_len, &rc, &gabs))
-        {
-            g.addr = gabs;
-            g.addr_ok = true;
-        }
-        else
-        {
-            /* A DW_TAG_variable with no DW_AT_location: an extern
-             * declaration, or a tentative definition the compiler left
-             * unplaced. Its address comes from .symtab instead. */
-            for (int s = 0; s < di->nsyms; s++)
-                if (strcmp(di->syms[s].name, d->name) == 0)
-                {
-                    g.addr = di->syms[s].addr;
-                    g.addr_ok = true;
-                    break;
-                }
-        }
-        gvar_t *ng = realloc(di->globals, (di->nglobals + 1) * sizeof(gvar_t));
-        if (!ng) break;
-        di->globals = ng;
-        di->globals[di->nglobals++] = g;
+        dwarf_name_t *names = realloc(di->names, (size_t)(di->nnames + 256) * sizeof *names);
+        if (!names)
+            return NULL;
+        di->names = names;
     }
+    dwarf_name_t *n = &di->names[di->nnames++];
+    memset(n, 0, sizeof *n);
+    n->overlay = OVERLAY_NONE;
+    return n;
+}
 
-    for (int i = 0; i < cu.ndies; i++)
+static dwarf_place_t place_of(const dwarf_info_t *di, const die_t *d)
+{
+    return (dwarf_place_t){.pieces = di->pieces + d->piece, .count = d->npieces};
+}
+
+/* The names of the units: their constants, variables, functions, labels and
+ * structs. */
+static void collect_names(cu_ctx *cu)
+{
+    dwarf_info_t *di = cu->di;
+    const char *root = "";
+    for (int i = 0; i < cu->ndies; i++)
+        if (cu->dies[i].producer && !strcmp(cu->dies[i].producer, "rp6502.py") && cu->dies[i].folder)
+            root = cu->dies[i].folder;
+    const char *path = NULL;
+    for (int i = 0; i < cu->ndies; i++)
     {
-        die_t *sp = &cu.dies[i];
-        if (sp->tag != DW_TAG_subprogram || !sp->has_low || !sp->has_high)
+        die_t *d = &cu->dies[i];
+        if (d->tag == DW_TAG_compile_unit)
+        {
+            path = source_path(di, d, *root || !d->folder ? root : d->folder);
+            continue;
+        }
+        if (d->parent < 0 || cu->dies[d->parent].tag != DW_TAG_compile_unit || !d->name || d->declaration)
+            continue;
+        bool type = d->tag == DW_TAG_structure_type || d->tag == DW_TAG_typedef;
+        bool code = (d->tag == DW_TAG_subprogram || d->tag == DW_TAG_label) && d->has_low;
+        if (d->tag != DW_TAG_constant && d->tag != DW_TAG_variable && !type && !code)
+            continue;
+        dwarf_name_t *n = add_name(di);
+        if (!n)
+            return;
+        n->name = d->name;
+        n->path = path;
+        n->overlay = di->units[d->unit].overlay;
+        n->kind = type ? DWARF_NAME_TYPE : d->tag == DW_TAG_constant ? DWARF_NAME_DEFINE : DWARF_NAME_ADDRESS;
+        n->xram = d->xram;
+        n->value = d->tag == DW_TAG_constant ? d->const_value : d->low_pc;
+        n->has_value = !d->gone;
+        n->function = d->tag == DW_TAG_subprogram;
+        if (d->tag == DW_TAG_variable)
+            n->type = d->has_type ? build_type(cu, die_index_by_off(cu, d->type_ref), 0) : NULL;
+        else if (type)
+            n->type = build_type(cu, i, 0);
+        if (d->tag != DW_TAG_variable)
+            continue;
+        uint16_t addr = 0;
+        n->place = place_of(di, d);
+        n->has_value = whole_place(&n->place, n->type, &addr);
+        n->value = addr;
+        dwarf_var_t *globals = di->nglobals % 256 ? di->globals
+            : realloc(di->globals, (size_t)(di->nglobals + 256) * sizeof *globals);
+        if (!globals)
+            return;
+        di->globals = globals;
+        globals[di->nglobals++] = (dwarf_var_t){
+            .name = d->name, .addr = addr, .type = n->type,
+            .addr_ok = n->has_value, .place = n->place, .xram = d->xram, .overlay = n->overlay};
+    }
+}
+
+static void collect_functions(cu_ctx *cu)
+{
+    dwarf_info_t *di = cu->di;
+    for (int i = 0; i < cu->ndies; i++)
+    {
+        die_t *sp = &cu->dies[i];
+        if (sp->tag != DW_TAG_subprogram || !sp->has_low || !sp->has_high || sp->gone)
             continue;
         func_t fn;
         memset(&fn, 0, sizeof fn);
+        fn.overlay = di->units[sp->unit].overlay;
         fn.lo = sp->low_pc;
         fn.hi = sp->high_is_addr ? sp->high_pc : sp->low_pc + sp->high_pc;
         if (sp->fb && sp->fb_len)
@@ -936,32 +1232,23 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
             fn.fb = malloc(sp->fb_len);
             if (fn.fb) { memcpy(fn.fb, sp->fb, sp->fb_len); fn.fb_len = sp->fb_len; }
         }
-        for (int j = 0; j < cu.ndies; j++)
+        for (int j = i + 1; j < cu->ndies && cu->dies[j].parent >= i; j++)
         {
-            die_t *v = &cu.dies[j];
+            die_t *v = &cu->dies[j];
             if (v->tag != DW_TAG_variable && v->tag != DW_TAG_formal_parameter)
                 continue;
-            if (!v->name || !v->loc || !v->loc_len)
-                continue;
-            int p = v->parent;
-            bool desc = false;
-            while (p >= 0)
-            {
-                if (p == i) { desc = true; break; }
-                p = cu.dies[p].parent;
-            }
-            if (!desc)
+            if (!v->name)
                 continue;
             /* The scope is the nearest enclosing DIE that carries a PC range,
              * and the function itself when no block does. */
             uint32_t lo = fn.lo, hi = fn.hi;
-            for (int q = v->parent; q >= 0; q = cu.dies[q].parent)
+            for (int q = v->parent; q >= 0; q = cu->dies[q].parent)
             {
-                if (cu.dies[q].has_low && cu.dies[q].has_high)
+                if (cu->dies[q].has_low && cu->dies[q].has_high)
                 {
-                    lo = cu.dies[q].low_pc;
-                    hi = cu.dies[q].high_is_addr ? cu.dies[q].high_pc
-                                                 : cu.dies[q].low_pc + cu.dies[q].high_pc;
+                    lo = cu->dies[q].low_pc;
+                    hi = cu->dies[q].high_is_addr ? cu->dies[q].high_pc
+                                                 : cu->dies[q].low_pc + cu->dies[q].high_pc;
                     break;
                 }
                 if (q == i) break;
@@ -969,31 +1256,13 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
             lvar_t lv;
             memset(&lv, 0, sizeof lv);
             lv.name = v->name;
-            lv.type = v->has_type ? build_type(&cu, die_index_by_off(&cu, v->type_ref), 0) : NULL;
-            /* An addrx location has to become an absolute DW_OP_addr here,
-             * while this unit's .debug_addr slice is still known; a query has no
-             * unit context to resolve it with. */
-            uint16_t sabs;
-            if (v->loc[0] == DW_OP_addrx && resolve_static_loc(v->loc, v->loc_len, &rc, &sabs))
-            {
-                lv.loc = malloc(3);
-                if (!lv.loc) continue;
-                lv.loc[0] = DW_OP_addr;
-                lv.loc[1] = (uint8_t)(sabs & 0xff);
-                lv.loc[2] = (uint8_t)(sabs >> 8);
-                lv.loc_len = 3;
-            }
-            else
-            {
-                lv.loc = malloc(v->loc_len);
-                if (!lv.loc) continue;
-                memcpy(lv.loc, v->loc, v->loc_len);
-                lv.loc_len = v->loc_len;
-            }
+            lv.type = v->has_type ? build_type(cu, die_index_by_off(cu, v->type_ref), 0) : NULL;
+            lv.place = place_of(di, v);
+            lv.parameter = v->tag == DW_TAG_formal_parameter;
             lv.lo = lo;
             lv.hi = hi;
             lvar_t *nl = realloc(fn.locals, (fn.nlocals + 1) * sizeof(lvar_t));
-            if (!nl) { free(lv.loc); break; }
+            if (!nl) break;
             fn.locals = nl;
             fn.locals[fn.nlocals++] = lv;
         }
@@ -1003,105 +1272,145 @@ static void parse_cu(dwarf_info_t *di, const uint8_t *info,
         di->funcs[di->nfuncs++] = fn;
     }
 
-    free(cu.memo);
-    free(cu.dies);
 }
 
-static void parse_objects(dwarf_info_t *di, const uint8_t *buf, long sz,
-                          uint32_t sym_off, uint32_t sym_size,
-                          uint32_t str_off, uint32_t str_size)
+static int name_cmp(const void *a, const void *b)
 {
-    if (!sym_off || !str_off) return;
-    if ((uint64_t)sym_off + sym_size > (uint64_t)sz ||
-        (uint64_t)str_off + str_size > (uint64_t)sz)
-        return;
-    const char *strtab = (const char *)(buf + str_off);
-    for (uint32_t o = 0; o + 16 <= sym_size; o += 16)
+    const dwarf_name_t *x = a, *y = b;
+    int c = strcmp(x->name, y->name);
+    if (!c)
+        c = strcmp(x->path ? x->path : "", y->path ? y->path : "");
+    if (!c)
+        c = (int)x->kind - (int)y->kind;
+    return c ? c : (x->value > y->value) - (x->value < y->value);
+}
+
+static bool same_name(const dwarf_name_t *a, const dwarf_name_t *b)
+{
+    return !name_cmp(a, b) && a->has_value == b->has_value && a->type == b->type && a->overlay == b->overlay;
+}
+
+/* Whether a unit has the name for more than a struct. */
+static bool has_name(const dwarf_name_t *names, int n, const char *name)
+{
+    int lo = 0, hi = n;
+    while (lo < hi)
     {
-        const uint8_t *s = buf + sym_off + o;
-        uint32_t st_name = s[0] | (s[1] << 8) | (s[2] << 16) | ((uint32_t)s[3] << 24);
-        uint32_t st_value = s[4] | (s[5] << 8) | (s[6] << 16) | ((uint32_t)s[7] << 24);
-        uint8_t st_info = s[12];
-        if (st_name >= str_size)
-            continue;
-        const char *nm = strtab + st_name;
-        if (!nm[0])
-            continue;
-        /* The absolute __rcN symbols, of whatever type, give the zero-page
-         * address of each imaginary register. The 16-bit register RSn is the
-         * pair rc[2n] and rc[2n+1]. */
-        if (nm[0] == '_' && nm[1] == '_' && nm[2] == 'r' && nm[3] == 'c' && nm[4])
-        {
-            char *endp;
-            long n = strtol(nm + 4, &endp, 10);
-            if (*endp == 0 && n >= 0 && n < 256)
-            {
-                di->rc_addr[n] = (uint16_t)st_value;
-                di->rc_known[n] = true;
-            }
-            continue;
-        }
-        if ((st_info & 0xf) != 1 /*STT_OBJECT*/)
-            continue;
-        sym_t *ns = realloc(di->syms, (di->nsyms + 1) * sizeof(sym_t));
-        if (!ns) break;
-        di->syms = ns;
-        di->syms[di->nsyms].name = intern(di, nm);
-        di->syms[di->nsyms].addr = (uint16_t)st_value;
-        di->nsyms++;
+        int mid = (lo + hi) / 2;
+        if (strcmp(names[mid].name, name) < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
     }
+    while (lo < n && !strcmp(names[lo].name, name))
+        if (names[lo++].kind != DWARF_NAME_TYPE)
+            return true;
+    return false;
 }
 
-dwarf_info_t *dwarf_info_load(const char *elf_path)
+/* The symbol table has the names that no unit does, such as those of a library,
+ * and where the imaginary registers are. */
+static void collect_symbols(dwarf_info_t *di, const elf_image *im)
 {
-    elf_image im;
-    if (!elf_open(elf_path, &im))
-        return NULL;
+    uint32_t at = 0, size = 0, strings = 0, strings_size = 0;
+    elf_find_section(im, ".symtab", &at, &size);
+    elf_find_section(im, ".strtab", &strings, &strings_size);
+    if (!at || !strings || (uint64_t)at + size > (uint64_t)im->size ||
+        (uint64_t)strings + strings_size > (uint64_t)im->size)
+        return;
+    int known = di->nnames;
+    if (known)
+        qsort(di->names, (size_t)known, sizeof *di->names, name_cmp);
+    for (uint32_t o = 0; o + 16 <= size; o += 16)
+    {
+        const uint8_t *s = im->buf + at + o;
+        uint32_t name = s[0] | (s[1] << 8) | (s[2] << 16) | ((uint32_t)s[3] << 24);
+        uint32_t value = s[4] | (s[5] << 8) | (s[6] << 16) | ((uint32_t)s[7] << 24);
+        uint32_t room = s[8] | (s[9] << 8) | (s[10] << 16) | ((uint32_t)s[11] << 24);
+        int kind = s[12] & 0xf, home = s[14] | (s[15] << 8);
+        if (!name || name >= strings_size || kind == 3 /* STT_SECTION */ || kind == 4 /* STT_FILE */)
+            continue;
+        const char *text = (const char *)im->buf + strings + name;
+        /* The absolute __rcN symbols give the zero-page address of each
+         * imaginary register. The 16-bit register RSn is the pair rc[2n] and
+         * rc[2n+1]. */
+        char *end;
+        long n = !strncmp(text, "__rc", 4) && text[4] ? strtol(text + 4, &end, 10) : -1;
+        if (n >= 0 && n < 256 && !*end)
+        {
+            di->rc_addr[n] = (uint16_t)value;
+            di->rc_known[n] = true;
+        }
+        /* Link-time optimization gives a static that has the name of another a
+         * number, as in hit.6. No name of C has a dot. */
+        char *base = intern(di, text);
+        char *dot = strrchr(base, '.');
+        if (dot && dot[1] && strspn(dot + 1, "0123456789") == strlen(dot + 1))
+            *dot = 0;
+        if (has_name(di->names, known, base))
+            continue;
+        dwarf_name_t *add = add_name(di);
+        if (!add)
+            return;
+        add->name = base;
+        add->kind = DWARF_NAME_ADDRESS;
+        add->value = value;
+        add->has_value = true;
+        add->number = home == 0xFFF1 /* SHN_ABS */;
+        add->size = room;
+        add->function = kind == 2 /* STT_FUNC */;
+        add->overlay = overlays_of_section(di->ov, home);
+        add->xram = home < di->ov->nsections && di->ov->xram[home];
+    }
+    qsort(di->names, (size_t)di->nnames, sizeof *di->names, name_cmp);
+    int kept = 0;
+    for (int i = 0; i < di->nnames; i++)
+        if (!kept || !same_name(&di->names[kept - 1], &di->names[i]))
+            di->names[kept++] = di->names[i];
+    di->nnames = kept;
+}
 
+dwarf_info_t *dwarf_info_load(const elf_image *im, const overlays_t *ov)
+{
     uint32_t info_off = 0, info_size = 0, abbrev_off = 0, abbrev_size = 0;
     uint32_t str_off = 0, str_size = 0, lstr_off = 0, lstr_size = 0;
     uint32_t soff_off = 0, soff_size = 0, addr_off = 0, addr_size_sec = 0;
-    uint32_t sym_off = 0, sym_size = 0, symstr_off = 0, symstr_size = 0;
-    elf_find_section(&im, ".debug_info", &info_off, &info_size);
-    elf_find_section(&im, ".debug_abbrev", &abbrev_off, &abbrev_size);
-    elf_find_section(&im, ".debug_str", &str_off, &str_size);
-    elf_find_section(&im, ".debug_line_str", &lstr_off, &lstr_size);
-    elf_find_section(&im, ".debug_str_offsets", &soff_off, &soff_size);
-    elf_find_section(&im, ".debug_addr", &addr_off, &addr_size_sec);
-    elf_find_section(&im, ".symtab", &sym_off, &sym_size);
-    elf_find_section(&im, ".strtab", &symstr_off, &symstr_size);
+    elf_find_section(im, ".debug_info", &info_off, &info_size);
+    elf_find_section(im, ".debug_abbrev", &abbrev_off, &abbrev_size);
+    elf_find_section(im, ".debug_str", &str_off, &str_size);
+    elf_find_section(im, ".debug_line_str", &lstr_off, &lstr_size);
+    elf_find_section(im, ".debug_str_offsets", &soff_off, &soff_size);
+    elf_find_section(im, ".debug_addr", &addr_off, &addr_size_sec);
     if (!info_off || !info_size || !abbrev_off ||
-        (uint64_t)info_off + info_size > (uint64_t)im.size ||
-        (uint64_t)abbrev_off + abbrev_size > (uint64_t)im.size)
-    {
-        elf_close(&im);
-        return NULL;
-    }
+        (uint64_t)info_off + info_size > (uint64_t)im->size ||
+        (uint64_t)abbrev_off + abbrev_size > (uint64_t)im->size)
+        info_off = info_size = 0;
     /* read_form bounds a strp or line_strp offset against the section size
      * alone, so a section that runs past the end of the file would let one read
      * outside the image. Dropping such a section makes those forms resolve to
      * the empty string instead. */
-    if (str_off && (uint64_t)str_off + str_size > (uint64_t)im.size)
+    if (str_off && (uint64_t)str_off + str_size > (uint64_t)im->size)
         str_off = str_size = 0;
-    if (lstr_off && (uint64_t)lstr_off + lstr_size > (uint64_t)im.size)
+    if (lstr_off && (uint64_t)lstr_off + lstr_size > (uint64_t)im->size)
         lstr_off = lstr_size = 0;
-    if (soff_off && (uint64_t)soff_off + soff_size > (uint64_t)im.size)
+    if (soff_off && (uint64_t)soff_off + soff_size > (uint64_t)im->size)
         soff_off = soff_size = 0;
-    if (addr_off && (uint64_t)addr_off + addr_size_sec > (uint64_t)im.size)
+    if (addr_off && (uint64_t)addr_off + addr_size_sec > (uint64_t)im->size)
         addr_off = addr_size_sec = 0;
 
     dwarf_info_t *di = calloc(1, sizeof *di);
-    if (!di) { elf_close(&im); return NULL; }
+    if (!di)
+        return NULL;
+    di->ov = ov;
+    cu_ctx cu = {.di = di};
 
-    parse_objects(di, im.buf, im.size, sym_off, sym_size, symstr_off, symstr_size);
-
-    const char *dstr = str_off ? (const char *)(im.buf + str_off) : "";
-    const char *dlstr = lstr_off ? (const char *)(im.buf + lstr_off) : NULL;
-    const uint8_t *soff = soff_off ? im.buf + soff_off : NULL;
-    const uint8_t *daddr = addr_off ? im.buf + addr_off : NULL;
-    const uint8_t *info = im.buf + info_off;
+    const char *dstr = str_off ? (const char *)(im->buf + str_off) : "";
+    const char *dlstr = lstr_off ? (const char *)(im->buf + lstr_off) : NULL;
+    const uint8_t *soff = soff_off ? im->buf + soff_off : NULL;
+    const uint8_t *daddr = addr_off ? im->buf + addr_off : NULL;
+    const uint8_t *info = im->buf + info_off;
     const uint8_t *info_end = info + info_size;
-    const uint8_t *ab_base = im.buf + abbrev_off;
+    const uint8_t *ab_base = im->buf + abbrev_off;
     const uint8_t *ab_end = ab_base + abbrev_size;
 
     dwarf_cur c = {info, info_end, true};
@@ -1116,7 +1425,7 @@ dwarf_info_t *dwarf_info_load(const char *elf_path)
         if (unit_end > info_end) unit_end = info_end;
 
         uint16_t version = dwarf_u16(&c);
-        if (version != 5) /* version 5 is what the llvm-mos debug fork emits */
+        if (version != 5) /* version 5 is what llvm-mos emits */
         {
             c.p = unit_end;
             continue;
@@ -1149,15 +1458,22 @@ dwarf_info_t *dwarf_info_load(const char *elf_path)
          * section header. */
         rc.str_offsets_base = 8;
         rc.addr_base = 8;
-        parse_cu(di, info, c.p, unit_end, &ab, rc);
+        parse_cu(&cu, info, c.p, unit_end, &ab, rc);
         abbrev_free(&ab);
 
         c.p = unit_end;
     }
 
-    elf_close(&im);
-
-    if (di->nglobals == 0 && di->nfuncs == 0)
+    cu.memo = calloc((size_t)cu.ndies + 1, sizeof *cu.memo);
+    if (cu.memo)
+    {
+        collect_names(&cu);
+        collect_functions(&cu);
+    }
+    free(cu.memo);
+    free(cu.dies);
+    collect_symbols(di, im);
+    if (!di->nnames)
     {
         dwarf_info_free(di);
         return NULL;
@@ -1174,7 +1490,8 @@ void dwarf_info_free(dwarf_info_t *di)
     for (size_t i = 0; i < di->ntypes; i++)
     {
         free(di->types[i]->members);
-        free(di->types[i]->enums);
+        if (!di->types[i]->bits)
+            free(di->types[i]->enums);
         free(di->types[i]);
     }
     free(di->types);
@@ -1182,78 +1499,76 @@ void dwarf_info_free(dwarf_info_t *di)
     for (int i = 0; i < di->nfuncs; i++)
     {
         free(di->funcs[i].fb);
-        for (int j = 0; j < di->funcs[i].nlocals; j++)
-            free(di->funcs[i].locals[j].loc);
         free(di->funcs[i].locals);
     }
     free(di->funcs);
-    free(di->syms);
+    free(di->names);
+    free(di->units);
+    free(di->pieces);
     free(di);
 }
 
-int dwarf_info_globals(const dwarf_info_t *di, dwarf_var_t *out, int max)
+const dwarf_var_t *dwarf_info_globals(const dwarf_info_t *di, int *count)
 {
-    if (!di) return 0;
-    int n = 0;
-    for (int i = 0; i < di->nglobals && n < max; i++)
-    {
-        out[n].name = di->globals[i].name;
-        out[n].addr = di->globals[i].addr;
-        out[n].type = di->globals[i].type;
-        out[n].addr_ok = di->globals[i].addr_ok;
-        n++;
-    }
-    return n;
+    *count = di ? di->nglobals : 0;
+    return di ? di->globals : NULL;
 }
 
-/* llvm-mos writes DW_AT_frame_base as DW_OP_regx RSn; the short forms
- * DW_OP_reg0 through DW_OP_reg31 are also accepted and all read as RS0. RSn is
- * the zero-page pair rc[2n] and rc[2n+1], whose address comes from the linker's
- * __rc(2n) symbol, or from 2n itself when the symbol is absent. */
-static bool frame_base_value(const dwarf_info_t *di, const func_t *fn,
-                             uint8_t (*readmem)(uint16_t), uint16_t *out)
+const dwarf_name_t *dwarf_info_names(const dwarf_info_t *di, int *count)
 {
-    if (!fn->fb || fn->fb_len < 1)
-        return false;
-    uint8_t op = fn->fb[0];
-    int rs = -1; /* the n of RSn */
-    if (op == DW_OP_regx)
-    {
-        uint64_t reg = uleb_raw(fn->fb + 1, fn->fb + fn->fb_len, NULL);
-        if (reg >= DW_MOS_RS0 && reg < DW_MOS_RS0 + DW_MOS_IMAG_MAX)
-            rs = (int)(reg - DW_MOS_RS0);
-    }
-    else if (op >= DW_OP_reg0 && op <= DW_OP_reg31)
-    {
-        rs = 0;
-    }
-    if (rs < 0)
-        return false;
-    int rc = rs * 2;
-    uint32_t zp = (rc < 256 && di->rc_known[rc]) ? di->rc_addr[rc] : (uint32_t)rc;
-    if (zp > 0xFE)
-        return false;
-    *out = (uint16_t)(readmem((uint16_t)zp) | (readmem((uint16_t)(zp + 1)) << 8));
-    return true;
+    *count = di ? di->nnames : 0;
+    return di ? di->names : NULL;
+}
+
+int dwarf_info_line_owner(const dwarf_info_t *di, uint32_t lines, bool *zero_is_gone)
+{
+    for (int i = 0; di && i < di->nunits; i++)
+        if (di->units[i].has_lines && di->units[i].lines == lines)
+        {
+            *zero_is_gone = di->units[i].zero_is_gone;
+            return di->units[i].overlay;
+        }
+    *zero_is_gone = false;
+    return OVERLAY_NONE;
 }
 
 static const func_t *find_func(const dwarf_info_t *di, uint16_t pc)
 {
     for (int i = 0; i < di->nfuncs; i++)
-        if (pc >= di->funcs[i].lo && pc < di->funcs[i].hi)
+        if (pc >= di->funcs[i].lo && pc < di->funcs[i].hi && overlays_visible(di->ov, di->funcs[i].overlay))
             return &di->funcs[i];
     return NULL;
 }
 
-bool dwarf_info_frame_base(const dwarf_info_t *di, uint16_t pc,
-                           uint8_t (*readmem)(uint16_t addr), uint16_t *out)
+int dwarf_info_frame_reg(const dwarf_info_t *di, uint16_t pc, int32_t *offset)
 {
-    if (!di || !readmem)
-        return false;
-    const func_t *fn = find_func(di, pc);
-    if (!fn)
-        return false;
-    return frame_base_value(di, fn, readmem, out);
+    const func_t *fn = di ? find_func(di, pc) : NULL;
+    *offset = 0;
+    if (!fn || !fn->fb || fn->fb_len < 2 || (fn->fb[0] != DW_OP_regx && fn->fb[0] != DW_OP_bregx))
+        return -1;
+    const uint8_t *end = fn->fb + fn->fb_len, *p;
+    uint64_t reg = uleb_raw(fn->fb + 1, end, &p);
+    if (fn->fb[0] == DW_OP_bregx)
+        *offset = (int32_t)sleb_raw(p, end);
+    if (reg < DW_MOS_RS0 || reg >= DW_MOS_RS0 + DW_MOS_IMAG_MAX)
+        return -1;
+    return (int)(reg - DW_MOS_RS0);
+}
+
+bool dwarf_info_no_parameters(const dwarf_info_t *di, uint16_t pc)
+{
+    const func_t *fn = di ? find_func(di, pc) : NULL;
+    for (int i = 0; fn && i < fn->nlocals; i++)
+        if (fn->locals[i].parameter)
+            return false;
+    return fn != NULL;
+}
+
+uint16_t dwarf_info_rs(const dwarf_info_t *di, int n, uint8_t (*readmem)(uint16_t addr))
+{
+    int rc = n * 2;
+    uint16_t zp = (di && di->rc_known[rc]) ? (uint16_t)di->rc_addr[rc] : (uint16_t)rc;
+    return (uint16_t)(readmem(zp) | (readmem((uint16_t)(zp + 1)) << 8));
 }
 
 int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
@@ -1275,25 +1590,14 @@ int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
         r.name = v->name;
         r.type = v->type;
         r.addr = 0;
-        r.addr_ok = false;
-        if (v->loc_len >= 1)
-        {
-            uint8_t op = v->loc[0];
-            if (op == DW_OP_addr && v->loc_len >= 2) /* the opcode plus at least one address byte */
-            {
-                uint32_t a = 0;
-                for (uint32_t k = 0; k + 1 <= v->loc_len - 1 && k < 4; k++)
-                    a |= (uint32_t)v->loc[1 + k] << (8 * k);
-                r.addr = (uint16_t)a;
-                r.addr_ok = true;
-            }
-            else if (op == DW_OP_fbreg && base_ok)
-            {
-                int64_t off = sleb_raw(v->loc + 1, v->loc + v->loc_len);
-                r.addr = (uint16_t)((int32_t)frame_base + (int32_t)off);
-                r.addr_ok = true;
-            }
-        }
+        r.xram = false;
+        r.overlay = fn->overlay;
+        r.place = v->place;
+        r.place.base = frame_base;
+        for (int k = 0; !base_ok && k < r.place.count; k++)
+            if (r.place.pieces[k].at == PIECE_FRAME)
+                r.place.count = 0;
+        r.addr_ok = whole_place(&r.place, v->type, &r.addr);
         out[n++] = r;
     }
     return n;
@@ -1301,6 +1605,15 @@ int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
 
 dw_kind_t dwarf_type_kind(const dtype_t *t) { return t ? (dw_kind_t)t->kind : DW_KIND_UNKNOWN; }
 uint32_t dwarf_type_size(const dtype_t *t) { return t ? t->size : 0; }
+uint32_t dwarf_type_extent(const dtype_t *t)
+{
+    return t && t->bits ? (uint32_t)(t->bit_at + t->bits + 7) / 8 : dwarf_type_size(t);
+}
+int dwarf_type_bits(const dtype_t *t, int *at)
+{
+    *at = t ? t->bit_at : 0;
+    return t ? t->bits : 0;
+}
 const char *dwarf_type_name(const dtype_t *t) { return t && t->name ? t->name : "?"; }
 int dwarf_type_encoding(const dtype_t *t) { return t ? t->encoding : 0; }
 
@@ -1311,6 +1624,13 @@ const dtype_t *dwarf_type_element(const dtype_t *t, uint32_t *count)
     if (!t) return NULL;
     if (count) *count = t->count;
     return t->inner;
+}
+
+uint32_t dwarf_type_count(const dtype_t *t) { return t && t->kind == DW_KIND_ARRAY ? t->dims[0] : 0; }
+int dwarf_type_dimensions(const dtype_t *t, const uint32_t **dims)
+{
+    *dims = t->dims;
+    return t->ndims;
 }
 
 int dwarf_type_member_count(const dtype_t *t) { return t ? t->nmembers : 0; }
@@ -1324,6 +1644,25 @@ bool dwarf_type_member(const dtype_t *t, int i, const char **name,
     if (offset) *offset = t->members[i].offset;
     if (type) *type = t->members[i].type;
     return true;
+}
+
+bool dwarf_type_find(const dtype_t *t, const char *name, size_t len,
+                     uint32_t *offset, const dtype_t **type)
+{
+    for (int i = 0; t && i < t->nmembers; i++)
+    {
+        const struct dmember *m = &t->members[i];
+        *offset = m->offset;
+        *type = m->type;
+        if (!strncmp(m->name, name, len) && !m->name[len])
+            return true;
+        if (!m->name[0] && dwarf_type_find(m->type, name, len, offset, type))
+        {
+            *offset += m->offset;
+            return true;
+        }
+    }
+    return false;
 }
 
 const char *dwarf_type_enum_name(const dtype_t *t, int64_t value)

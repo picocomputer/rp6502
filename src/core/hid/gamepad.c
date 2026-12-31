@@ -704,6 +704,24 @@ void gamepad_button_apply(gamepad_button_t button, bool down,
         *target &= (uint8_t)~mask;
 }
 
+bool gamepad_button_down(gamepad_button_t button, const gamepad_state_t *state)
+{
+    int field;
+    uint8_t mask;
+    if (!gamepad_button_loc(button, &field, &mask))
+        return false;
+    return (field == 0 ? state->dpad : field == 1 ? state->button0 : state->button1) & mask;
+}
+
+gamepad_state_t gamepad_state(int player)
+{
+    const gamepad_xram_t *report = &gamepad_reports[player];
+    return (gamepad_state_t){
+        .dpad = report->dpad, .button0 = report->button0, .button1 = report->button1,
+        .lx = report->lx, .ly = report->ly, .rx = report->rx, .ry = report->ry,
+        .lt = report->lt, .rt = report->rt};
+}
+
 void HOST_IN_RAM_FUNC gamepad_connect(int player, bool connected, uint8_t type, bool sticks)
 {
     if (player < 0 || player >= GAMEPAD_PLAYERS)
