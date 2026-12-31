@@ -159,6 +159,7 @@ help commands expressions
 expect wait run call pause continue input peek poke load start stop state screenshot wav profile
 name uint8 xram stdout stderr console clipboard status keyboard pad mouse tablet crc
 """.split()
+COMMANDS = HELP[3 : HELP.index("name")]
 
 
 def test_help():
@@ -169,6 +170,10 @@ def test_help():
             assert word in lists and emu(f"help {word}") == emu(f"? {word}") != emu("help"), word
         for line in lists.split("\n"):
             assert not re.match(r".{32}- ", line) or len(line) < 80, line
+        for word in HELP[3:]:
+            text = emu(f"help {word}")
+            assert text.startswith("Usage:\n  ") == (word in COMMANDS) and "\nExamples:\n  " in text, word
+            assert all(len(line) < 80 for line in text.split("\n") if line[:1] == " "), word
         for bits in range(8, 65, 8):
             assert emu(f"? uint{bits}") == emu(f"help int{bits}") == emu("help xram")
         assert emu("help pad[0].a") == emu("help pad") and emu("help run to main") == emu("help run")

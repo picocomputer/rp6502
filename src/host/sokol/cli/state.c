@@ -6,6 +6,7 @@
 
 #include "host/sokol/cli/state.h"
 
+#include "core/api/std.h"
 #include "core/hid/keyboard.h"
 #include "core/sys/sst.h"
 #include "osal/fs.h"
@@ -24,7 +25,7 @@ bool state_save_file(const char *path, const char **why)
         return false;
     }
     fs_std_settle();
-    const char *bad = sst_save(buf, len, 0);
+    const char *bad = std_sst_refused() ? "the program has a file open for writing" : sst_save(buf, len, 0);
     if (bad)
     {
         free(buf);
