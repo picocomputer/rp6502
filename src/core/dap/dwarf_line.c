@@ -39,6 +39,14 @@ typedef struct
     const char *region;
 } dl_section;
 
+/* The rows or the symbols of each overlay, which a lookup among what is loaded
+ * goes through in place of every one below an address. */
+typedef struct
+{
+    uint32_t *index; /* their numbers, by overlay and then rising */
+    uint32_t *first; /* where those of an overlay begin in index: of none at [0], of overlay i at [i + 1] */
+} dl_group;
+
 struct dwarf_line
 {
     dl_row *rows;
@@ -47,6 +55,7 @@ struct dwarf_line
     size_t nstrs;
     dl_func *funcs; /* sorted by address, which dwarf_line_addr_to_func binary-searches */
     size_t nfuncs;
+    dl_group row_group, func_group;
     dl_section *sections;
     int nsections;
     const char *dirs[64]; /* the directories that file names were joined to */
@@ -484,6 +493,27 @@ static int func_cmp(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+static int row_overlay(const dwarf_line_t *dl, size_t i) { return dl->rows[i].overlay; }
+static int func_overlay(const dwarf_line_t *dl, size_t i) { return dl->funcs[i].overlay; }
+
+/* Sorts the numbers 0 to n - 1 by the overlay of each, and keeps their order
+ * within one. */
+static void group(const dwarf_line_t *dl, dl_group *g, size_t n, int (*overlay)(const dwarf_line_t *dl, size_t i))
+{
+    const size_t groups = (size_t)dl->ov->count + 1;
+    g->index = malloc(n * sizeof *g->index);
+    g->first = calloc(groups + 1, sizeof *g->first);
+    for (size_t i = 0; i < n; i++)
+        g->first[overlay(dl, i) + 2]++;
+    for (size_t o = 1; o <= groups; o++)
+        g->first[o] += g->first[o - 1];
+    for (size_t i = 0; i < n; i++)
+        g->index[g->first[overlay(dl, i) + 1]++] = (uint32_t)i;
+    for (size_t o = groups; o > 0; o--)
+        g->first[o] = g->first[o - 1];
+    g->first[0] = 0;
+}
+
 static void parse_symbols(dwarf_line_t *dl, const uint8_t *buf, long sz,
                           uint32_t sym_off, uint32_t sym_size,
                           uint32_t str_off, uint32_t str_size)
@@ -631,6 +661,8 @@ dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
         return NULL;
     }
     qsort(dl->rows, dl->nrows, sizeof(dl_row), row_cmp);
+    group(dl, &dl->row_group, dl->nrows, row_overlay);
+    group(dl, &dl->func_group, dl->nfuncs, func_overlay);
     return dl;
 }
 
@@ -643,6 +675,10 @@ void dwarf_line_free(dwarf_line_t *dl)
     free(dl->strs);
     free(dl->rows);
     free(dl->funcs);
+    free(dl->row_group.index);
+    free(dl->row_group.first);
+    free(dl->func_group.index);
+    free(dl->func_group.first);
     free(dl->sections);
     free(dl);
 }
@@ -671,6 +707,36 @@ static bool wanted(const dwarf_line_t *dl, int in, int overlay)
     return in == ANY_LOADED ? overlays_visible(dl->ov, overlay) : overlay == in;
 }
 
+/* The last row or symbol that is wanted, at best or below it, or -1. */
+static size_t last_wanted(const dwarf_line_t *dl, const dl_group *g, int in, size_t best, int overlay_of_best)
+{
+    if (best == (size_t)-1 || wanted(dl, in, overlay_of_best))
+        return best;
+    size_t last = (size_t)-1;
+    for (int o = in == ANY_LOADED ? OVERLAY_NONE : in; o < dl->ov->count; o++)
+    {
+        if (wanted(dl, in, o))
+        {
+            /* The last of this overlay that is below best. */
+            size_t lo = g->first[o + 1], hi = g->first[o + 2];
+            const size_t none = lo;
+            while (lo < hi)
+            {
+                const size_t mid = (lo + hi) / 2;
+                if (g->index[mid] < best)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            if (lo > none && (last == (size_t)-1 || g->index[lo - 1] > last))
+                last = g->index[lo - 1];
+        }
+        if (in != ANY_LOADED)
+            break;
+    }
+    return last;
+}
+
 static bool addr_to_src(const dwarf_line_t *dl, uint16_t addr, int in, const char **file, int *line)
 {
     if (!dl || dl->nrows == 0)
@@ -689,8 +755,7 @@ static bool addr_to_src(const dwarf_line_t *dl, uint16_t addr, int in, const cha
         else
             hi = mid;
     }
-    while (best != (size_t)-1 && !wanted(dl, in, dl->rows[best].overlay))
-        best--;
+    best = last_wanted(dl, &dl->row_group, in, best, best == (size_t)-1 ? OVERLAY_NONE : dl->rows[best].overlay);
     if (best == (size_t)-1)
         return false;
     const dl_row *r = &dl->rows[best];
@@ -867,8 +932,7 @@ static const char *addr_to_func(const dwarf_line_t *dl, uint16_t addr, int in)
         else
             hi = mid;
     }
-    while (best != (size_t)-1 && !wanted(dl, in, dl->funcs[best].overlay))
-        best--;
+    best = last_wanted(dl, &dl->func_group, in, best, best == (size_t)-1 ? OVERLAY_NONE : dl->funcs[best].overlay);
     if (best == (size_t)-1)
         return NULL;
     const dl_func *fn = &dl->funcs[best];

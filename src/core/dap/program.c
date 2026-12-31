@@ -35,6 +35,7 @@ static struct
     const dwarf_name_t **at; /* by address of RAM, then of XRAM */
     dwarf_section_t sections[WHERE_SECTIONS];
     int nsections;
+    int16_t section_at[0x10000]; /* the section that an address of RAM is in now, or -1 */
     unsigned opened;
     uint32_t loaded;
     bool built;
@@ -259,6 +260,14 @@ static void where_build(void)
         return;
     memset(where.at, 0, 0x20000 * sizeof *where.at);
     where.nsections = dwarf_line_sections(program.lines, where.sections, WHERE_SECTIONS);
+    memset(where.section_at, -1, sizeof where.section_at);
+    for (int i = 0; i < where.nsections; i++)
+    {
+        const dwarf_section_t *s = &where.sections[i];
+        if (overlays_visible(&program.overlays, s->overlay))
+            for (uint32_t a = s->addr; a < 0x10000 && a - s->addr < s->size; a++)
+                where.section_at[a] = (int16_t)i;
+    }
     int n;
     const dwarf_name_t *names = dwarf_info_names(program.info, &n);
     for (int i = 0; i < n; i++)
@@ -359,15 +368,12 @@ void program_where(uint16_t addr, program_where_t *out)
     if (!where.built)
         return;
     uint16_t low = 0;
-    for (int i = 0; i < where.nsections; i++)
+    if (where.section_at[addr] >= 0)
     {
-        const dwarf_section_t *s = &where.sections[i];
-        if (addr >= s->addr && addr - s->addr < s->size && overlays_visible(&program.overlays, s->overlay))
-        {
-            out->section = s->name;
-            out->overlay = s->overlay;
-            low = s->addr;
-        }
+        const dwarf_section_t *s = &where.sections[where.section_at[addr]];
+        out->section = s->name;
+        out->overlay = s->overlay;
+        low = s->addr;
     }
     if (where.at[addr])
     {

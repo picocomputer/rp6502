@@ -57,8 +57,7 @@ struct Row
     bool known; /* an instruction that ran, or that a line of source made */
     bool whole; /* the source line is this one instruction, and is shown for it */
     bool named; /* its name is in the row above */
-    const char *file;
-    int line;
+    const char *text; /* the line of source that it is, or that is shown for it */
 };
 
 static std::vector<Row> g_rows;
@@ -91,6 +90,48 @@ static void ran_in_this_program(void)
         return;
     g_ran_in = program_generation();
     std::memset(g_ran, 0, sizeof g_ran);
+}
+
+/* A number that is another one after another program was opened or another
+ * overlay was loaded: until then an address has the same names and the same
+ * line of source. Never 0. */
+static unsigned names_now(void)
+{
+    static unsigned names, generation = (unsigned)-1;
+    static std::vector<bool> loaded;
+    const overlays_t *ov = program_overlays();
+    bool same = generation == program_generation() && loaded.size() == (size_t)ov->count;
+    for (int i = 0; same && i < ov->count; i++)
+        same = loaded[(size_t)i] == ov->at[i].loaded;
+    if (!same)
+    {
+        generation = program_generation();
+        loaded.resize((size_t)ov->count);
+        for (int i = 0; i < ov->count; i++)
+            loaded[(size_t)i] = ov->at[i].loaded;
+        names++;
+    }
+    return names;
+}
+
+/* program_where, asked once for an address while the names are the same. */
+static program_where_t where(uint16_t addr)
+{
+    static struct
+    {
+        unsigned names;
+        uint16_t addr;
+        program_where_t w;
+    } asked[256];
+    auto &a = asked[addr & 255];
+    const unsigned names = names_now();
+    if (a.names != names || a.addr != addr)
+    {
+        program_where(addr, &a.w);
+        a.names = names;
+        a.addr = addr;
+    }
+    return a.w;
 }
 
 /* The instructions that ran last, oldest overwritten first. One that ran again
@@ -345,8 +386,7 @@ static const struct { uint16_t addr; uint8_t size; const char *name; } ria_names
 /* The name of an address: the program's, or a register's. */
 static const char *label_of(uint16_t addr)
 {
-    program_where_t w;
-    program_where(addr, &w);
+    const program_where_t w = where(addr);
     if (w.label)
         return w.label;
     for (const auto &r : ria_names)
@@ -362,29 +402,31 @@ static bool ends_flow(uint8_t opcode)
            opcode == 0x80 || opcode == 0xDB;
 }
 
-static void make_rows(void)
+/* What the program says of each address, read while the names are the same. */
+static struct
 {
-    ran_in_this_program();
-    g_rows.clear();
-    g_row_of.assign(0x10000, 0);
-    g_sources.clear();
-    g_changed.clear();
+    const char *file; /* the source line of its instruction; NULL for none */
+    int line;
+    bool starts;   /* that line's first instruction is here */
+    uint8_t label; /* 1: a name with a size that is no function is there: data, 2: a name too long for its row, which has seven columns for it and its colon */
+    bool vacant;   /* overlays take turns there and none is loaded: bytes of no part of the program */
+} g_about[0x10000];
+static unsigned g_about_names; /* the names_now() that it was read in */
+
+static void read_program(void)
+{
     g_line_addr.clear();
-    static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
-    static uint8_t label[0x10000]; /* 1: a name with a size that is no function is there: data, 2: a name too long for its row, which has seven columns for it and its colon */
-    static bool vacant[0x10000];   /* overlays take turns there and none is loaded: bytes of no part of the program */
     const dwarf_line_t *lines = program_lines();
     const overlays_t *ov = program_overlays();
     for (uint32_t a = 0; a < 0x10000; a++)
     {
         program_where_t w;
         program_where((uint16_t)a, &w);
-        vacant[a] = overlays_vacant(ov, (uint16_t)a);
-        /* What ran there was of an overlay that is gone. */
-        if (vacant[a])
-            g_ran[a >> 3] &= (uint8_t)~(1u << (a & 7));
-        start[a] = (uint8_t)((w.starts ? 1 : 0) | (ran((uint16_t)a) ? 2 : 0));
-        label[a] = (uint8_t)((w.label && !w.function && !w.file && w.size ? 1 : 0) | (w.label && std::strlen(w.label) > 6 ? 2 : 0));
+        g_about[a].file = w.file;
+        g_about[a].line = w.line;
+        g_about[a].starts = w.starts;
+        g_about[a].label = (uint8_t)((w.label && !w.function && !w.file && w.size ? 1 : 0) | (w.label && std::strlen(w.label) > 6 ? 2 : 0));
+        g_about[a].vacant = overlays_vacant(ov, (uint16_t)a);
     }
     /* The lines of every overlay, loaded or not, so that a breakpoint can be
      * where the code is yet to come: the lowest address of a line in each,
@@ -412,19 +454,50 @@ static void make_rows(void)
     /* The registers: each on a row of its own, and the instructions among them. */
     for (const auto &r : ria_names)
         if (r.addr >= 0xFFE0)
-            label[r.addr] = (uint8_t)(1 | (std::strlen(r.name) > 6 ? 2 : 0));
+            g_about[r.addr].label = (uint8_t)(1 | (std::strlen(r.name) > 6 ? 2 : 0));
     for (uint32_t a : {0xFFF1u, 0xFFF3u, 0xFFF5u, 0xFFF7u})
+        g_about[a].label &= (uint8_t)~1;
+    g_about[0xFFF2].label = g_about[0xFFF4].label = g_about[0xFFF6].label = 0; /* operands of those */
+}
+
+static void make_rows(void)
+{
+    ran_in_this_program();
+    const unsigned names = names_now();
+    if (g_about_names != names)
     {
-        start[a] |= 1;
-        label[a] &= (uint8_t)~1;
+        read_program();
+        g_about_names = names;
     }
-    label[0xFFF2] = label[0xFFF4] = label[0xFFF6] = 0; /* operands of those */
+    /* A file of the program before, one that changed and one that was not
+     * found are read again. */
+    g_changed.clear();
+    if (g_made_for != program_generation())
+        g_sources.clear();
+    for (auto file = g_sources.begin(); file != g_sources.end();)
+        if (file->second.empty() || source_changed(file->first.c_str()))
+            file = g_sources.erase(file);
+        else
+            file++;
+    g_rows.clear();
+    g_row_of.assign(0x10000, 0);
+    static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
+    for (uint32_t a = 0; a < 0x10000; a++)
+    {
+        /* What ran there was of an overlay that is gone. */
+        if (g_about[a].vacant)
+            g_ran[a >> 3] &= (uint8_t)~(1u << (a & 7));
+        start[a] = (uint8_t)((g_about[a].starts ? 1 : 0) | (ran((uint16_t)a) ? 2 : 0));
+    }
+    for (uint32_t a : {0xFFF1u, 0xFFF3u, 0xFFF5u, 0xFFF7u})
+        start[a] |= 1; /* the instructions among the registers */
     bool code = false;
     const char *last_file = nullptr;
     int last_line = 0;
     for (uint32_t a = 0; a < 0x10000;)
     {
-        if (((label[a] & 1) && !start[a]) || vacant[a])
+        const uint8_t label = g_about[a].label;
+        if (((label & 1) && !start[a]) || g_about[a].vacant)
             code = false;
         if (start[a] || code)
         {
@@ -434,31 +507,31 @@ static void make_rows(void)
              * one, nor one that reaches into bytes of nothing. */
             bool fits = a + size <= 0x10000;
             for (uint32_t i = 1; fits && i < size; i++)
-                fits = !start[a + i] && !vacant[a + i];
+                fits = !start[a + i] && !g_about[a + i].vacant;
             if (fits && (start[a] || op->name[0]))
             {
-                Row row = {(uint16_t)a, (uint8_t)size, ROW_CODE, start[a] != 0, false, false, nullptr, 0};
-                program_where_t w;
-                program_where((uint16_t)a, &w);
-                if (w.file && w.starts && (w.file != last_file || w.line != last_line))
+                Row row = {(uint16_t)a, (uint8_t)size, ROW_CODE, start[a] != 0, false, false, nullptr};
+                const char *const file = g_about[a].file;
+                const int line = g_about[a].line;
+                if (file && g_about[a].starts && (file != last_file || line != last_line))
                 {
-                    last_file = w.file;
-                    last_line = w.line;
+                    last_file = file;
+                    last_line = line;
                     /* A line of assembly is shown for its instruction when it made
                      * only that one: the next line begins right after it. */
-                    program_where_t next;
-                    program_where((uint16_t)(a + size), &next);
-                    const bool only = a + size > 0xFFFF || !next.file || next.starts;
-                    if (is_assembly(w.file) && only && source_line(w.file, w.line))
+                    const bool only = a + size > 0xFFFF || !g_about[a + size].file || g_about[a + size].starts;
+                    const char *const text = source_line(file, line);
+                    if (text && is_assembly(file) && only)
+                    {
                         row.whole = true;
-                    else if (source_line(w.file, w.line))
-                        g_rows.push_back({(uint16_t)a, 0, ROW_SOURCE, true, false, false, w.file, w.line});
-                    row.file = w.file;
-                    row.line = w.line;
+                        row.text = text;
+                    }
+                    else if (text)
+                        g_rows.push_back({(uint16_t)a, 0, ROW_SOURCE, true, false, false, text});
                 }
-                if ((label[a] & 2) && !row.whole)
+                if ((label & 2) && !row.whole)
                 {
-                    g_rows.push_back({(uint16_t)a, 0, ROW_LABEL, true, false, false, nullptr, 0});
+                    g_rows.push_back({(uint16_t)a, 0, ROW_LABEL, true, false, false, nullptr});
                     row.named = true;
                 }
                 for (uint32_t i = 0; i < size; i++)
@@ -472,13 +545,13 @@ static void make_rows(void)
         }
         /* Data: to the next name, the next instruction or the eighth byte. */
         uint32_t size = 1;
-        while (size < 8 && a + size < 0x10000 && !start[a + size] && !label[a + size])
+        while (size < 8 && a + size < 0x10000 && !start[a + size] && !g_about[a + size].label)
             size++;
-        if (label[a] & 2)
-            g_rows.push_back({(uint16_t)a, 0, ROW_LABEL, false, false, false, nullptr, 0});
+        if (label & 2)
+            g_rows.push_back({(uint16_t)a, 0, ROW_LABEL, false, false, false, nullptr});
         for (uint32_t i = 0; i < size; i++)
             g_row_of[a + i] = (int)g_rows.size();
-        g_rows.push_back({(uint16_t)a, (uint8_t)size, ROW_DATA, false, false, (label[a] & 2) != 0, nullptr, 0});
+        g_rows.push_back({(uint16_t)a, (uint8_t)size, ROW_DATA, false, false, (label & 2) != 0, nullptr});
         a += size;
     }
     g_ran_more = false;
@@ -491,8 +564,7 @@ static void make_rows(void)
  * or the number. */
 static int name_of(uint16_t addr, bool zp, char *out, size_t size)
 {
-    program_where_t w;
-    program_where(addr, &w);
+    const program_where_t w = where(addr);
     if (w.label)
         return std::snprintf(out, size, "%s", w.label);
     if (w.base && !w.function)
@@ -545,11 +617,43 @@ static void instruction(uint16_t addr, char *out, size_t size)
 }
 
 /* The source column of a row that has no line of source to show: the name of
- * the address, as a label, and the instruction or the bytes. */
-static void written(const Row &row, char *out, size_t size)
+ * the address, as a label, and the instruction or the bytes; or the name alone
+ * on its own row. Written once while the bytes and the names are the same. */
+static const char *written(const Row &row)
 {
-    program_where_t w;
-    program_where(row.addr, &w);
+    static struct
+    {
+        unsigned names;
+        uint16_t addr;
+        uint8_t kind, count;
+        bool named;
+        uint8_t bytes[8];
+        char text[256];
+    } made[1024];
+    /* The bytes that the text says: an instruction's are its opcode and two
+     * more, as instruction() reads them. */
+    const uint8_t count = row.kind == ROW_CODE ? 3 : row.size;
+    uint8_t bytes[8];
+    for (int i = 0; i < count; i++)
+        bytes[i] = peek((uint16_t)(row.addr + i));
+    /* A name's own row and the row that it names are not at the same place. */
+    auto &m = made[(row.addr ^ (row.kind == ROW_LABEL ? 512 : 0)) & 1023];
+    const unsigned names = names_now();
+    if (m.names == names && m.addr == row.addr && m.kind == row.kind && m.count == count && m.named == row.named &&
+        !std::memcmp(m.bytes, bytes, count))
+        return m.text;
+    m.names = names;
+    m.addr = row.addr;
+    m.kind = row.kind;
+    m.count = count;
+    m.named = row.named;
+    std::memcpy(m.bytes, bytes, count);
+    const char *label = label_of(row.addr);
+    if (row.kind == ROW_LABEL)
+    {
+        std::snprintf(m.text, sizeof m.text, "%s:", label ? label : "");
+        return m.text;
+    }
     char text[128];
     if (row.kind == ROW_CODE)
         instruction(row.addr, text, sizeof text);
@@ -559,40 +663,34 @@ static void written(const Row &row, char *out, size_t size)
         int n = 0;
         text[n++] = '|';
         for (int i = 0; i < row.size; i++)
-        {
-            const uint8_t c = peek((uint16_t)(row.addr + i));
-            text[n++] = c >= 32 && c < 127 ? (char)c : '.';
-        }
+            text[n++] = bytes[i] >= 32 && bytes[i] < 127 ? (char)bytes[i] : '.';
         text[n++] = '|';
         text[n] = 0;
     }
-    const char *label = label_of(row.addr);
     if (label && !row.named)
     {
         char name[80];
         std::snprintf(name, sizeof name, "%s:", label);
-        std::snprintf(out, size, "%-7s %s", name, text);
+        std::snprintf(m.text, sizeof m.text, "%-7s %s", name, text);
     }
     else
-        std::snprintf(out, size, "        %s", text);
+        std::snprintf(m.text, sizeof m.text, "        %s", text);
+    return m.text;
 }
 
 /* The source column of the instruction at addr, as the Disassembler has it. */
-static const char *source_of(uint16_t addr, char *text, size_t size)
+static const char *source_of(uint16_t addr)
 {
     if (g_rows.empty())
         return "";
     const Row &row = g_rows[(size_t)g_row_of[addr]];
-    const char *line = row.whole && row.addr == addr ? source_line(row.file, row.line) : nullptr;
-    if (line)
-        return line;
+    if (row.whole && row.addr == addr)
+        return row.text;
     Row at = row;
     if (row.addr != addr || row.kind != ROW_CODE)
-        at = {addr, 1, ROW_CODE, false, false, false, nullptr, 0};
-    written(at, text, size);
-    return text;
+        at = {addr, 1, ROW_CODE, false, false, false, nullptr};
+    return written(at);
 }
-
 
 static void refresh(void);
 
@@ -612,10 +710,9 @@ bool code_op_at(uint16_t addr, uint16_t *start, uint32_t *size)
 
 void code_source_text(uint16_t addr, char *out, size_t size)
 {
-    char text[256];
     if (g_rows.empty())
         refresh();
-    const char *line = source_of(addr, text, sizeof text);
+    const char *line = source_of(addr);
     /* Without what a label's column leaves blank. */
     while (*line == ' ')
         line++;
@@ -654,8 +751,7 @@ static bool typed_address(const char *text, uint16_t *addr, int *overlay, uint32
 /* Where the program is, in words: "$0205 main  src/main.c:12". */
 void code_where(uint16_t addr, char *out, size_t size)
 {
-    program_where_t w;
-    program_where(addr, &w);
+    const program_where_t w = where(addr);
     int n = std::snprintf(out, size, "$%04X", addr);
     if (w.base && n < (int)size)
         n += w.offset ? std::snprintf(out + n, size - (size_t)n, " %s+%u", w.base, (unsigned)w.offset)
@@ -749,8 +845,7 @@ static void stopped_by(char *out, size_t size)
             continue;
         char what[128];
         dbg_bp_what(bp, what, sizeof what);
-        program_where_t w;
-        program_where(bp->addr, &w);
+        const program_where_t w = where(bp->addr);
         if (bp->kind == DBG_BP_RUN)
             std::snprintf(out, size, " (breakpoint%s)", bp->origin == DBG_BP_WINDOW ? "" : " of the editor");
         else if (bp->kind == DBG_BP_IRQ || bp->kind == DBG_BP_NMI)
@@ -931,9 +1026,8 @@ void code_draw(const char *title, bool *open)
 
                 if (row.kind == ROW_LABEL)
                 {
-                    const char *name = label_of(row.addr);
                     ImGui::TableSetColumnIndex(4);
-                    ImGui::Text("%s:", name ? name : "");
+                    ImGui::TextUnformatted(written(row));
                     ImGui::PopID();
                     continue;
                 }
@@ -941,8 +1035,7 @@ void code_draw(const char *title, bool *open)
                 {
                     ImGui::TableSetColumnIndex(4);
                     ImGui::PushStyleColor(ImGuiCol_Text, col_source);
-                    const char *line = source_line(row.file, row.line);
-                    ImGui::TextUnformatted(line ? line : "");
+                    ImGui::TextUnformatted(row.text);
                     ImGui::PopStyleColor();
                     ImGui::PopID();
                     continue;
@@ -963,13 +1056,7 @@ void code_draw(const char *title, bool *open)
                 if (row.kind == ROW_CODE && ops[peek(row.addr)].name[0])
                     ImGui::Text("%d%s", ops[peek(row.addr)].cycles, ops[peek(row.addr)].more ? "+" : "");
                 ImGui::TableNextColumn();
-                const char *line = row.whole ? source_line(row.file, row.line) : nullptr;
-                if (!line)
-                {
-                    written(row, text, sizeof text);
-                    line = text;
-                }
-                ImGui::TextUnformatted(line);
+                ImGui::TextUnformatted(row.whole ? row.text : written(row));
                 if (dim)
                     ImGui::PopStyleColor();
                 ImGui::PopID();
@@ -1003,14 +1090,25 @@ void code_history_draw(const char *title, bool *open)
         const unsigned count = g_history_at < HISTORY ? g_history_at : HISTORY;
         const unsigned newest = g_history_at;
         static std::vector<uint64_t> ago;
-        ago.resize(count);
-        uint64_t before = 0, longest = 0;
-        for (unsigned i = 0; i < count; i++)
+        static uint64_t before, longest;
+        /* Counted again after a cycle: each one is one more of the newest
+         * instruction, or brings another. */
+        static unsigned counted_at;
+        static uint64_t counted_cycles;
+        const uint64_t cycles = count ? g_history[(newest - 1) % HISTORY].cycles : 0;
+        if (counted_at != newest || counted_cycles != cycles)
         {
-            ago[i] = before;
-            before += g_history[(newest - 1 - i) % HISTORY].times;
-            if (g_history[(newest - 1 - i) % HISTORY].cycles > longest)
-                longest = g_history[(newest - 1 - i) % HISTORY].cycles;
+            counted_at = newest;
+            counted_cycles = cycles;
+            ago.resize(count);
+            before = longest = 0;
+            for (unsigned i = 0; i < count; i++)
+            {
+                ago[i] = before;
+                before += g_history[(newest - 1 - i) % HISTORY].times;
+                if (g_history[(newest - 1 - i) % HISTORY].cycles > longest)
+                    longest = g_history[(newest - 1 - i) % HISTORY].cycles;
+            }
         }
         /* The two columns of numbers grow with them, and are the user's to
          * make narrow again. */
@@ -1046,7 +1144,7 @@ void code_history_draw(const char *title, bool *open)
                 ImGui::TableNextColumn();
                 ImGui::Text("%llu", (unsigned long long)g_history[(newest - 1 - (unsigned)i) % HISTORY].cycles);
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(source_of(addr, text, sizeof text));
+                ImGui::TextUnformatted(source_of(addr));
                 ImGui::PopID();
             }
         ImGui::EndTable();
@@ -1252,8 +1350,7 @@ void code_source_draw(const char *title, bool *open)
     const bool running = sys_running();
     const bool stopped = running && dbg_is_stopped();
     const uint16_t pc = stopped ? dbg_stop_pc() : g_pc;
-    program_where_t at;
-    program_where(pc, &at);
+    const program_where_t at = where(pc);
     /* The file and the line of the instruction that runs come into view when
      * they change. */
     if (follow && running && at.file && (was_file != at.file || was_line != at.line))
@@ -1313,30 +1410,51 @@ void code_source_draw(const char *title, bool *open)
     const std::map<int, std::vector<Place>> &addrs = g_line_addr.count(shown) ? g_line_addr[shown] : none;
     const ImU32 col_pc = ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 1.0f));
     /* The breakpoints on the code of each line of the file, wherever in the
-     * line and in whichever overlay, loaded or not: its mark, and their ids. */
-    std::map<int, int> marks;
-    std::set<std::pair<int, int>> marked;
+     * line and in whichever overlay, loaded or not: its mark, and their ids.
+     * Their lines are looked up again when one of them, the file or the names
+     * are other than they were. */
+    static std::map<int, int> marks;
+    static std::set<std::pair<int, int>> marked;
+    struct Marked
+    {
+        int id, overlay, mark;
+        uint16_t addr;
+        bool operator==(const Marked &o) const { return id == o.id && overlay == o.overlay && mark == o.mark && addr == o.addr; }
+    };
+    static std::vector<Marked> marked_for, now;
+    static std::string marked_in;
+    static unsigned marked_names;
+    now.clear();
     for (int i = 0; i < dbg_bp_count(); i++)
     {
         const dbg_bp_t *bp = dbg_bp_at(i);
-        if (bp->kind != DBG_BP_RUN || !bp->placed)
-            continue;
-        const char *file = nullptr;
-        int line = 0;
-        if (bp->overlay < 0)
+        if (bp->kind == DBG_BP_RUN && bp->placed)
+            now.push_back({bp->id, bp->overlay, !dbg_bp_removable(bp) ? DBG_MARK_EDITOR : bp->enabled ? DBG_MARK_ON : DBG_MARK_OFF, bp->addr});
+    }
+    if (now != marked_for || marked_in != shown || marked_names != names_now())
+    {
+        marked_for = now;
+        marked_in = shown;
+        marked_names = names_now();
+        marks.clear();
+        marked.clear();
+        for (const Marked &bp : now)
         {
-            program_where_t w;
-            program_where(bp->addr, &w);
-            file = w.file;
-            line = w.line;
+            const char *file = nullptr;
+            int line = 0;
+            if (bp.overlay < 0)
+            {
+                const program_where_t w = where(bp.addr);
+                file = w.file;
+                line = w.line;
+            }
+            else if (!dwarf_line_src_in(program_lines(), bp.addr, bp.overlay, &file, &line))
+                file = nullptr;
+            if (!file || shown != file)
+                continue;
+            marks[line] = std::max(marks[line], bp.mark);
+            marked.emplace(line, bp.id);
         }
-        else if (!dwarf_line_src_in(program_lines(), bp->addr, bp->overlay, &file, &line))
-            file = nullptr;
-        if (!file || shown != file)
-            continue;
-        const int mark = !dbg_bp_removable(bp) ? DBG_MARK_EDITOR : bp->enabled ? DBG_MARK_ON : DBG_MARK_OFF;
-        marks[line] = std::max(marks[line], mark);
-        marked.emplace(line, bp->id);
     }
     if (!lines.empty() &&
         ImGui::BeginTable("##source", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
@@ -1353,6 +1471,7 @@ void code_source_draw(const char *title, bool *open)
                 ImGui::SetScrollY(y - tall / 3 > 0 ? y - tall / 3 : 0);
             scroll_to = -1;
         }
+        const int line_here = running && at.file && shown == at.file ? at.line : 0; /* the line that runs, when it is of this file */
         ImGuiListClipper clipper;
         clipper.Begin((int)lines.size(), row_h);
         while (clipper.Step())
@@ -1361,7 +1480,7 @@ void code_source_draw(const char *title, bool *open)
                 const int line = i + 1;
                 const auto code = addrs.find(line);
                 const bool has_code = code != addrs.end();
-                const bool here = running && at.file && shown == at.file && at.line == line;
+                const bool here = line == line_here;
                 ImGui::TableNextRow(0, row_h);
                 ImGui::PushID(i);
                 if (here)

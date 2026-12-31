@@ -11,6 +11,7 @@
 #ifndef _CORE_DAP_DAP_VIEW_H_
 #define _CORE_DAP_DAP_VIEW_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -28,7 +29,11 @@ struct dap_view_var
     bool xram;     /* and that memory is XRAM */
     uint16_t addr;
     uint32_t size; /* its bytes; 0 when they are not known */
+    bool loaded;   /* false for a global of an overlay that is not in memory, which has nothing else */
 };
+
+/* For count: all of them from first on. */
+constexpr size_t DAP_VIEW_ALL = (size_t)-1;
 
 /* Forgets the parts numbers that were given out. The overlay calls it once a
  * frame, before it asks for anything. */
@@ -37,12 +42,14 @@ void dap_view_begin(void);
 /* The frames of the stopped program, innermost first. */
 std::vector<dap_view_frame> dap_view_frames(void);
 
-/* The variables of a frame, by its index in dap_view_frames, and the globals. */
-std::vector<dap_view_var> dap_view_locals(size_t frame);
-std::vector<dap_view_var> dap_view_globals(void);
+/* The variables of a frame, by its index in dap_view_frames, and the globals
+ * of the program, loaded or not: count of them from the one numbered first,
+ * in an order that stays, and fewer where they end. */
+std::vector<dap_view_var> dap_view_locals(size_t frame, size_t first, size_t count);
+std::vector<dap_view_var> dap_view_globals(size_t first, size_t count);
 
-/* The members, the elements or the target of one that has parts. */
-std::vector<dap_view_var> dap_view_parts(int parts);
+/* The same of the members, the elements or the target of one that has parts. */
+std::vector<dap_view_var> dap_view_parts(int parts, size_t first, size_t count);
 
 /* Runs the stopped program until the function it is in returns. */
 void dap_view_step_out(void);

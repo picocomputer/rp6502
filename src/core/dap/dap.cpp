@@ -1053,7 +1053,9 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     return v;
 }
 
-std::vector<dap::Variable> expand_node(VarNode n)
+/* The parts of a node: count of them from the one numbered first, and all of
+ * them without the two. */
+std::vector<dap::Variable> expand_node(VarNode n, size_t first = 0, size_t count = SIZE_MAX)
 {
     std::vector<dap::Variable> out;
     const dtype_t *t = n.type;
@@ -1067,13 +1069,13 @@ std::vector<dap::Variable> expand_node(VarNode n)
         uint32_t es = e ? dwarf_type_size(e) : 1;
         if (!es) es = 1;
         uint32_t lim = c > 256 ? 256 : c;
-        for (uint32_t i = 0; i < lim; i++)
+        for (size_t i = first; i < lim && i - first < count; i++)
         {
             char nm[24];
-            snprintf(nm, sizeof nm, "[%u]", i);
-            out.push_back(make_var(nm, part_of(n.where, i * es, e), e));
+            snprintf(nm, sizeof nm, "[%u]", (unsigned)i);
+            out.push_back(make_var(nm, part_of(n.where, (uint32_t)i * es, e), e));
         }
-        if (c > lim)
+        if (c > lim && first <= lim && lim - first < count)
         {
             dap::Variable more;
             more.name = "...";
@@ -1089,18 +1091,24 @@ std::vector<dap::Variable> expand_node(VarNode n)
     case DW_KIND_UNION:
     {
         int m = dwarf_type_member_count(t);
+        size_t at = 0; /* the number of the next one */
         for (int i = 0; i < m; i++)
         {
             const char *nm;
             uint32_t off;
             const dtype_t *mt;
-            if (dwarf_type_member(t, i, &nm, &off, &mt))
+            if (!dwarf_type_member(t, i, &nm, &off, &mt))
+                continue;
+            if (at >= first && at - first < count)
                 out.push_back(make_var(nm ? nm : "", part_of(n.where, off, mt), mt));
+            at++;
         }
         break;
     }
     case DW_KIND_POINTER:
     {
+        if (first)
+            break;
         Where tgt;
         tgt.addr = (uint16_t)mem_le(n.where.addr, 2);
         out.push_back(make_var("*", tgt, dwarf_type_pointee(t)));
@@ -2230,25 +2238,21 @@ private:
 
 std::vector<Frame> g_viewframes;
 
-std::vector<dap_view_var> view_vars(const std::vector<dap::Variable> &vars)
+/* What make_var made, which has size bytes. */
+dap_view_var view_var(const dap::Variable &v, uint32_t size)
 {
-    std::vector<dap_view_var> out;
-    for (const dap::Variable &v : vars)
-    {
-        dap_view_var o;
-        /* What make_var made has its size; a row that says how many more has none. */
-        o.size = out.size() < g_viewsizes.size() ? g_viewsizes[out.size()] : 0;
-        o.name = v.name;
-        o.value = v.value;
-        o.type = v.type.value("");
-        o.parts = v.variablesReference >= 1000 ? (int)(v.variablesReference - 1000) : -1;
-        const std::string mem = v.memoryReference.value("");
-        o.has_addr = !mem.empty();
-        o.addr = o.has_addr ? (uint16_t)parse_addr(mem) : 0;
-        o.xram = o.has_addr && (parse_addr(mem) & IN_XRAM);
-        out.push_back(o);
-    }
-    return out;
+    dap_view_var o;
+    o.size = size;
+    o.loaded = true;
+    o.name = v.name;
+    o.value = v.value;
+    o.type = v.type.value("");
+    o.parts = v.variablesReference >= 1000 ? (int)(v.variablesReference - 1000) : -1;
+    const std::string mem = v.memoryReference.value("");
+    o.has_addr = !mem.empty();
+    o.addr = o.has_addr ? (uint16_t)parse_addr(mem) : 0;
+    o.xram = o.has_addr && (parse_addr(mem) & IN_XRAM);
+    return o;
 }
 
 /* While it lives, var_ref hands out the overlay's nodes. */
@@ -2280,34 +2284,53 @@ std::vector<dap_view_frame> dap_view_frames(void)
     return out;
 }
 
-std::vector<dap_view_var> dap_view_locals(size_t frame)
+std::vector<dap_view_var> dap_view_locals(size_t frame, size_t first, size_t count)
 {
     view_nodes nodes;
-    std::vector<dap::Variable> vars;
-    if (frame < g_viewframes.size())
-        for (const dwarf_var_t &v : locals_at(g_viewframes[frame].src_pc, g_viewframes[frame].base, g_viewframes[frame].base_ok))
-            vars.push_back(make_var(v.name, where_is(v), v.type));
-    return view_vars(vars);
+    std::vector<dap_view_var> out;
+    if (frame >= g_viewframes.size())
+        return out;
+    const std::vector<dwarf_var_t> found = locals_at(g_viewframes[frame].src_pc, g_viewframes[frame].base, g_viewframes[frame].base_ok);
+    for (size_t i = first; i < found.size() && i - first < count; i++)
+    {
+        const dap::Variable v = make_var(found[i].name, where_is(found[i]), found[i].type);
+        out.push_back(view_var(v, g_viewsizes.back()));
+    }
+    return out;
 }
 
-std::vector<dap_view_var> dap_view_globals(void)
+std::vector<dap_view_var> dap_view_globals(size_t first, size_t count)
 {
     view_nodes nodes;
-    std::vector<dap::Variable> vars;
+    std::vector<dap_view_var> out;
     int n;
     const dwarf_var_t *globals = dwarf_info_globals(program_info(), &n);
-    for (int i = 0; i < n; i++)
+    for (size_t i = first; i < (size_t)n && i - first < count; i++)
+    {
         if (visible(globals[i]))
-            vars.push_back(make_var(globals[i].name, where_is(globals[i]), globals[i].type));
-    return view_vars(vars);
+        {
+            const dap::Variable v = make_var(globals[i].name, where_is(globals[i]), globals[i].type);
+            out.push_back(view_var(v, g_viewsizes.back()));
+            continue;
+        }
+        out.emplace_back();
+        out.back().parts = -1;
+        out.back().loaded = false;
+    }
+    return out;
 }
 
-std::vector<dap_view_var> dap_view_parts(int parts)
+std::vector<dap_view_var> dap_view_parts(int parts, size_t first, size_t count)
 {
     view_nodes nodes;
+    std::vector<dap_view_var> out;
     if (parts < 0 || (size_t)parts >= g_viewnodes.size())
-        return {};
-    return view_vars(expand_node(g_viewnodes[(size_t)parts]));
+        return out;
+    const std::vector<dap::Variable> vars = expand_node(g_viewnodes[(size_t)parts], first, count);
+    /* What make_var made has its size; a row that says how many more has none. */
+    for (size_t i = 0; i < vars.size(); i++)
+        out.push_back(view_var(vars[i], i < g_viewsizes.size() ? g_viewsizes[i] : 0));
+    return out;
 }
 
 void dap_view_step_out(void)

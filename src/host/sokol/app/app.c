@@ -44,6 +44,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef __linux__
+#include <EGL/egl.h>
+#include <X11/Xlib.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 static struct
 {
@@ -489,6 +496,34 @@ void app_prepare(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt,
     gfx_prepare(scale, have_scale, out_w, out_h);
 }
 
+#ifdef __linux__
+/* Under WSL the GPU is reached through Mesa's D3D12 driver, which Mesa takes
+ * only when GALLIUM_DRIVER names it, and draws in software otherwise. EGL
+ * does not start at all with a driver that is not installed, so a child
+ * starts it first, with the driver named and no window, on a display that it
+ * opened as the window's is, and the name is set here only when that worked.
+ * The child's warnings are the ones EGL gives again when the window starts
+ * it. A driver that the user chose stays as it is. */
+static void app_wsl_gpu(void)
+{
+    if (getenv("GALLIUM_DRIVER") || getenv("MESA_LOADER_DRIVER_OVERRIDE") || getenv("LIBGL_ALWAYS_SOFTWARE") ||
+        access("/dev/dxg", F_OK))
+        return;
+    const pid_t pid = fork();
+    if (pid == 0)
+    {
+        setenv("GALLIUM_DRIVER", "d3d12", 1);
+        dup2(open("/dev/null", O_WRONLY), STDERR_FILENO);
+        Display *x11 = XOpenDisplay(NULL);
+        const EGLDisplay display = x11 ? eglGetDisplay((EGLNativeDisplayType)x11) : EGL_NO_DISPLAY;
+        _exit(display != EGL_NO_DISPLAY && eglInitialize(display, NULL, NULL) ? 0 : 1);
+    }
+    int status;
+    if (pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status))
+        setenv("GALLIUM_DRIVER", "d3d12", 1);
+}
+#endif
+
 #ifndef __EMSCRIPTEN__
 /* Every desktop's window. high_dpi asks for a backbuffer at the display's own
  * resolution, where without it the compositor stretches one at the logical
@@ -498,6 +533,9 @@ int entry_run(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt)
 {
     int win_w, win_h;
     app_prepare(fb, scale, have_scale, exit_on_halt, &win_w, &win_h);
+#ifdef __linux__
+    app_wsl_gpu();
+#endif
     sapp_run(&(sapp_desc){
         .init_cb = app_init,
         .frame_cb = app_frame,
