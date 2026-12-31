@@ -1749,7 +1749,9 @@ msg:    .byte "dialect", DIALECT
         self.assertEqual(self.at("boot.end"), self.at("LOADER.start"))
 
     # catches: an overlay that came with what is always there, left out of the ROM; a block that has
-    # the bytes of the overlays in it that are stored by themselves, or not those that came with its own.
+    # the bytes of the overlays in it that are stored by themselves, or not those that came with its own;
+    # a block whose .data or .bss counts the overlays that take turns in it, so that .data is not what
+    # its asset holds.
     def test_what_the_rom_loads(self):
         boot, loader = self.at("boot"), self.at("LOADER")
         self.assertEqual(self.program.rom().data.keys(), {*range(boot.start, loader.end), 0xFFFC, 0xFFFD})
@@ -1760,6 +1762,9 @@ msg:    .byte "dialect", DIALECT
             self.assertEqual(asset, start.to_bytes(2, "little") + self.program.bytes(d))
             self.assertEqual(len(asset) - 2, self.at(d + ".main.end") - start)
             self.assertEqual(self.program.assets()[f"mode-{d[-1]}b"], self.program.bytes(d + ".modeB.DRAW"))
+            data, bss = len(self.program.bytes(d)), sum(self.at(f"{d}.{name}.size") for name in ("ZEROPAGE", "LINEBUFS", "GVARS"))
+            self.assertEqual((self.at(d + ".data"), self.at(d + ".bss")), (data, bss))
+            self.assertIn(f"{d}, an overlay, data {data} + bss {bss}, there while dialect = {d[-1]}", self.program.memory())
         self.assertIn("boot, an overlay, data 6 + bss 0, with LOADER", self.program.memory())
 
     # catches: a block's parts listed beside it, or in the order of the source, and a loaded= that the
@@ -1780,11 +1785,11 @@ msg:    .byte "dialect", DIALECT
         self.assertEqual([row[29:].split(",")[0] for row in rows[xram + 1 : xram + 8]], [
             "(free)", "xr_tab", "  dialect5.tables", "    XMSG", "  dialect4.tables", "    XMSG", "(free)"])
         self.assertEqual(rows[xram + 2][:27], "$C400-$C407       8    5880")
-        self.assertIn("dialect4, an overlay, data 2998 + bss 127, there while dialect = 4", rows[first])
         self.assertTrue(any("sound, an overlay, data 702 + bss 40, there while snd_in, in the asset" in row for row in rows))
 
     # catches: two overlays of one name taken for one; an overlay without its parent, its test or the
-    # place where its bytes wait; a segment beside the modes of its region taken for a part of one.
+    # place where its bytes wait; a segment beside the modes of its region taken for a part of one; a
+    # block whose names after a dot are other numbers in the ELF file than in the source.
     def test_the_elf_file(self):
         found = self.elf.overlays()
         index = {row["name"]: i for i, row in enumerate(found)}
@@ -1843,6 +1848,10 @@ msg:    .byte "dialect", DIALECT
         self.assertEqual((symbols["dialect5.LINNUM"].value, symbols["dialect4.LINNUM"].value),
                          (self.at("dialect5.LINNUM"), self.at("dialect4.LINNUM")))
         self.assertEqual(self.elf.sections[symbols["dialect4.sound_on"].section].name, "dialect4.sound.SSZ")
+        # What a debugger reads after a dot is what the source gets there.
+        names = Symbols(self.elf)
+        self.assertEqual([names["dialect4." + word] for word in ("start", "end", "data", "bss")],
+                         [self.at("dialect4." + word) for word in ("start", "end", "data", "bss")])
 
     # catches: rows of .rp6.memory that are not 24 bytes each, which the emulator reads so, and a table of
     # overlays for a program that has none.

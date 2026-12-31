@@ -127,6 +127,7 @@ static int g_theme = 0;      /* Options > Theme: 0=Dark 1=Light 2=Classic */
 static float g_alpha = 1.0f; /* Options > UI Alpha */
 static float g_bg_alpha;     /* Options > BG Alpha; 0 is the theme's own */
 static bool g_laid_out;      /* the windows were given their first places */
+static bool g_ini_windows;   /* the layout file named a window in [Chips] */
 
 /* Rebuild the widget metrics (spacing/padding/rounding/...) from the pristine base at
  * g_ui_scale, preserving the live theme colors + alpha. ScaleAllSizes truncates every
@@ -457,6 +458,7 @@ static int g_chips_cur_slot = -1;
 static void chips_ini_clear(ImGuiContext *, ImGuiSettingsHandler *) { ui_settings_init(&g_settings); }
 static void *chips_ini_readopen(ImGuiContext *, ImGuiSettingsHandler *, const char *name)
 {
+    g_ini_windows = true;
     g_chips_cur_slot = ui_settings_add(&g_settings, name, false) ? g_settings.num_slots - 1 : -1;
     return (void *)&g_settings; /* any non-null: this section has lines to read */
 }
@@ -1006,7 +1008,9 @@ void dbgui_draw(void)
         ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
     /* Once, for a layout file that has never had them: the places the windows
      * of the program take when they are first opened, beside and below the
-     * screen and not over it. From then on they are where the user leaves them. */
+     * screen and not over it. From then on they are where the user leaves them.
+     * Where the file says nothing of which windows are open, as when there is
+     * no file, the windows that show a program are open. */
     if (!g_laid_out)
     {
         g_laid_out = true;
@@ -1025,6 +1029,9 @@ void dbgui_draw(void)
             for (const char *name : {"Memory", "Memory Segments", "Profiler", "Execution History"})
                 ImGui::DockBuilderDockWindow(name, below);
             ImGui::DockBuilderFinish(dockspace_id);
+            if (!g_ini_windows)
+                g_code_open = g_source_open = g_vars_open = g_stack_open = g_breaks_open = g_mem_open = g_segments_open =
+                    true;
         }
     }
     if (const ImGuiDockNode *central = ImGui::DockBuilderGetCentralNode(dockspace_id))

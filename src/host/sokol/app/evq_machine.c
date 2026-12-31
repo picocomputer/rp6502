@@ -6,6 +6,8 @@
 
 #include "host/sokol/app/evq_machine.h"
 #include "core/com/com.h"
+#include "core/dap/dbg.h"
+#include "core/dap/program.h"
 #include "core/sys/event.h"
 #include "core/rom/nodrive.h"
 #include "core/rom/rom.h"
@@ -124,6 +126,14 @@ bool machine_boot_rom(const char *path)
     /* proc_boot only requests the machine, and a caller outside a driver pass
      * carries the request out itself. */
     sys_commit();
+    /* The debugger knows this program from the ELF file beside it, and without
+     * one knows nothing: not what it knew of the program before. Where that
+     * one was stopped is no place of this one, which runs. */
+    if (dbg_is_active())
+    {
+        program_open_beside(path);
+        dbg_continue();
+    }
     return true;
 }
 

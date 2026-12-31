@@ -133,6 +133,9 @@ dbg_bp_t *dbg_bp_at(int i);
 dbg_bp_t *dbg_bp_find(int id); /* NULL when there is none */
 /* Whether the code it is for is in memory, as of the last look. */
 bool dbg_bp_loaded(const dbg_bp_t *bp);
+/* Of a breakpoint and its other places, the one that counts now: the first
+ * that has a place in what is loaded, or the breakpoint itself when none has. */
+const dbg_bp_t *dbg_bp_now(const dbg_bp_t *bp);
 /* It is the editor's from now on, with its other places. */
 void dbg_bp_give(int id, int origin, const char *name);
 /* What the editor asks of it now. */
@@ -150,13 +153,14 @@ typedef struct
     bool (*removed)(int id);
 } dbg_editor_t;
 void dbg_set_editor(const dbg_editor_t *editor);
+bool dbg_has_editor(void); /* whether one was set */
 /* Whether the overlay can take it away: its own, and one of the editor's on a
  * line, a function or data while the editor can be told. */
 bool dbg_bp_removable(const dbg_bp_t *bp);
 
-/* Another program was opened: a breakpoint of the overlay that was made from
- * a symbol or a line of the source goes where that is now, or has no place.
- * One made from an address stays there. */
+/* Another program was opened, or none: a breakpoint of the overlay that was
+ * made from a symbol or a line of the source goes where that is now, in each
+ * overlay that has it, or has no place. One made from an address stays there. */
 void dbg_program_opened(void);
 /* What it stops on, in words: "it runs and i == 2", "byte == $05". */
 void dbg_bp_what(const dbg_bp_t *bp, char *out, size_t size);
@@ -176,19 +180,22 @@ int dbg_bp_mark(uint16_t addr);
  * the editor has an instruction breakpoint there. */
 bool dbg_bp_click(uint16_t addr);
 /* A breakpoint that the overlay makes, and its id. from is the symbol that
- * addr was typed as, or NULL for an address. One where an instruction runs is
- * the one that the overlay has there already, and the editor is asked to take
- * it. */
-int dbg_bp_window_add(int kind, uint16_t addr, int compare, int val, const char *from);
-/* The same where the code of one overlay of the program runs, loaded or not. */
-int dbg_bp_window_run(uint16_t addr, int overlay, const char *from);
+ * addr was typed as, with the overlay of the program that the symbol is in or
+ * OVERLAY_NONE, or NULL for an address. One on a symbol of an overlay counts
+ * while that overlay is loaded, and one on a symbol that overlays which take
+ * turns have is in each of them (program_places). One where an instruction
+ * runs is the one that the overlay has there already, and the editor is asked
+ * to take it. */
+int dbg_bp_window_add(int kind, uint16_t addr, int overlay, int compare, int val, const char *from);
 /* One on a read or a write of width bytes from addr, which are those of one
- * overlay of the program, or of none with OVERLAY_NONE. */
+ * overlay of the program, or of none with OVERLAY_NONE: from and overlay as
+ * above. */
 int dbg_bp_window_access(uint16_t addr, int overlay, uint16_t width, bool read, bool write, const char *from);
 /* One on the first instruction of a line of the source, in each overlay that
  * has the line. 0 for a line without code. */
 int dbg_bp_window_line(const char *file, int line);
-/* False for a breakpoint of the editor, which has no switch. */
+/* With its other places. False for a breakpoint of the editor, which has no
+ * switch. */
 bool dbg_bp_window_switch(int id, bool on);
 /* With its other places. False for one that stays: dbg_bp_removable. */
 bool dbg_bp_window_remove(int id);

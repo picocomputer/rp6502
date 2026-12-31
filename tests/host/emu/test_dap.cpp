@@ -77,7 +77,7 @@ void clicked(const Click &click)
     if (click.what == 'c')
         dbg_bp_click(click.addr);
     else if (click.what == 'b')
-        dbg_bp_window_add(DBG_BP_BYTE, click.addr, DBG_BP_EQ, click.val, NULL);
+        dbg_bp_window_add(DBG_BP_BYTE, click.addr, OVERLAY_NONE, DBG_BP_EQ, click.val, NULL);
     else if (click.what == 'w')
         dbg_bp_window_access(click.addr, OVERLAY_NONE, 1, false, true, NULL);
     else if (click.what == 'x')

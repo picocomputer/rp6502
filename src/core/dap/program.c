@@ -81,17 +81,20 @@ bool program_open(const char *elf_path)
 {
     program_close();
     elf_image im;
-    if (!elf_open(elf_path, &im))
-        return false;
-    overlays_load(&program.overlays, &im);
-    program.info = dwarf_info_load(&im, &program.overlays);
-    program.lines = dwarf_line_load(&im, &program.overlays, line_owner, program.info);
-    program.frames = dwarf_frame_load(&im, &program.overlays);
-    elf_close(&im);
-    program.path = strdup(elf_path);
-    prof_program();
+    const bool ok = elf_open(elf_path, &im);
+    if (ok)
+    {
+        overlays_load(&program.overlays, &im);
+        program.info = dwarf_info_load(&im, &program.overlays);
+        program.lines = dwarf_line_load(&im, &program.overlays, line_owner, program.info);
+        program.frames = dwarf_frame_load(&im, &program.overlays);
+        elf_close(&im);
+        program.path = strdup(elf_path);
+        prof_program();
+    }
+    /* Without a file, what was made from a symbol or a line has no place. */
     dbg_program_opened();
-    return true;
+    return ok;
 }
 
 bool program_open_beside(const char *rom_path)
@@ -192,6 +195,11 @@ bool program_source_changed(const char *file)
 void program_look(void)
 {
     overlays_look(&program.overlays, sram, (const uint8_t *)xram);
+}
+
+void program_look_reported(void)
+{
+    overlays_look_reported(&program.overlays, sram, (const uint8_t *)xram);
 }
 
 void program_look_at(uint16_t pc)
@@ -672,4 +680,40 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
         }
     }
     return false;
+}
+
+int program_places(const char *text, size_t len, program_place_t *out, int max, char *why, size_t why_size)
+{
+    found_t found[FOUND_MAX];
+    const int n = memchr(text, '/', len) ? 0 : find(text, len, found);
+    bool turns = n > 1;
+    for (int i = 0; i < n && turns; i++)
+    {
+        const dwarf_name_t *name = found[i].of;
+        turns = found[i].block >= 0 && name->overlay >= 0 && found[i].has_value && !found[i].define &&
+                !name->number && !name->xram;
+        for (int k = 0; k < i && turns; k++)
+            turns = overlays_take_turns(&program.overlays, found[k].of->overlay, name->overlay);
+    }
+    why[0] = 0;
+    if (!turns)
+    {
+        program_value_t value;
+        if (!max || !program_look_up(PROGRAM_ADDRESS, text, len, &value, why, why_size) || !value.address || value.xram)
+            return 0;
+        out[0] = (program_place_t){(uint16_t)value.value, value.overlay, value.size ? value.size : 1};
+        return 1;
+    }
+    /* First what is loaded, then what is inside a loaded one: the group that
+     * the loaded dialect has not read yet. */
+    program_look();
+    int kept = 0;
+    for (int rank = 2; rank >= 0; rank--)
+        for (int i = 0; i < n && kept < max; i++)
+        {
+            const int overlay = found[i].of->overlay;
+            if ((program.overlays.at[overlay].loaded ? 2 : in_loaded(overlay)) == rank)
+                out[kept++] = (program_place_t){(uint16_t)found[i].value, overlay, found[i].size ? found[i].size : 1};
+        }
+    return kept;
 }

@@ -2160,8 +2160,18 @@ class Overlay(Place):
         self.length = value
 
     @property
+    def loads(self):
+        """How many bytes the program reads to load it: of one that lies in
+        parts, those that its name stands for, so without the overlays in it
+        that are loaded by themselves."""
+        return self.kept if self.free else self.data
+
+    @property
     def bss(self):
-        return sum(s.size - s.data for s in self.segments()) if self.free else self.size - self.data
+        """How many bytes of it are in memory and are not loaded: of one
+        that lies in parts, without the overlays that are loaded by
+        themselves, as for loads."""
+        return sum(s.size - s.data for s in self.carried()) if self.free else self.size - self.data
 
     @property
     def by_end(self):
@@ -2176,9 +2186,11 @@ class Overlay(Place):
         return self.parts if self.free else super().symbols
 
     def _member(self, name):
-        """After a dot, start, end and size of one that lies in parts are
-        those of the bytes that its name stands for, if it has some: where
-        the program loads them."""
+        """After a dot, data is how many bytes the program loads. Start,
+        end and size of one that lies in parts are those of the bytes that
+        its name stands for, if it has some: where the program loads them."""
+        if name == "data":
+            return self.loads
         found = [s for s in self.carried() if s.data] if self.free and name in Place.has else ()
         if not found:
             return super()._member(name)
@@ -7180,7 +7192,7 @@ class Program:
             its whole name."""
             notes = [place.what] if not isinstance(place, Segment) else ["bss"] if place.is_bss else []
             if isinstance(place, Overlay):
-                notes.append(f"data {place.data} + bss {place.bss}")
+                notes.append(f"data {place.loads} + bss {place.bss}")
                 if "loaded" in place.options:
                     value = place.option("is")
                     notes.append(f"there while {place.given['loaded'][0][0]}{'' if value is None else f' = {value}'}")
@@ -7588,9 +7600,9 @@ class ElfWriter:
                 self.symbols.append(Elf.Symbol(before + name, item.start, item.size, None, home))
                 for part in item.has:
                     if part in ("start", "end"):
-                        self.symbols.append(Elf.Symbol(f"{before}{name}.{part}", getattr(item, part), 0, None, home))
+                        self.symbols.append(Elf.Symbol(f"{before}{name}.{part}", item._member(part), 0, None, home))
                     else:
-                        die = unit.add("constant", name=f"{before}{name}.{part}", const_value=getattr(item, part))
+                        die = unit.add("constant", name=f"{before}{name}.{part}", const_value=item._member(part))
                         self.declared.append((unit, die, item))
             elif isinstance(item, Label):
                 self.names[id(item)] = before + name

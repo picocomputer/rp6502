@@ -64,6 +64,7 @@ struct Row
 static std::vector<Row> g_rows;
 static std::vector<int> g_row_of; /* by address, its row */
 static uint8_t g_ran[0x2000];     /* by address, a bit for an instruction that began there */
+static unsigned g_ran_in;         /* the program_generation() that those ran in */
 static bool g_ran_more;           /* since the rows were made */
 static uint16_t g_pc;             /* of the instruction that runs */
 static unsigned g_made_for = (unsigned)-1;
@@ -81,6 +82,16 @@ static uint8_t peek(uint32_t a)
 }
 
 static bool ran(uint16_t a) { return g_ran[a >> 3] >> (a & 7) & 1; }
+
+/* Where an instruction began in the program before is no instruction of this
+ * one: asked before one is added, and before they are read. */
+static void ran_in_this_program(void)
+{
+    if (g_ran_in == program_generation())
+        return;
+    g_ran_in = program_generation();
+    std::memset(g_ran, 0, sizeof g_ran);
+}
 
 /* The instructions that ran last, oldest overwritten first. One that ran again
  * and again with nothing between, as a branch to itself does while it waits,
@@ -127,6 +138,7 @@ void code_tick(uint64_t pins)
         g_history[g_history_at++ % HISTORY].times = 1;
     }
     g_history[(g_history_at - 1) % HISTORY].cycles++; /* the cycle that fetched it */
+    ran_in_this_program();
     if (!ran(g_pc))
     {
         g_ran[g_pc >> 3] |= (uint8_t)(1u << (g_pc & 7));
@@ -352,6 +364,7 @@ static bool ends_flow(uint8_t opcode)
 
 static void make_rows(void)
 {
+    ran_in_this_program();
     g_rows.clear();
     g_row_of.assign(0x10000, 0);
     g_sources.clear();
@@ -359,18 +372,23 @@ static void make_rows(void)
     g_line_addr.clear();
     static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
     static uint8_t label[0x10000]; /* 1: a name with a size that is no function is there: data, 2: a name too long for its row, which has seven columns for it and its colon */
+    static bool vacant[0x10000];   /* overlays take turns there and none is loaded: bytes of no part of the program */
     const dwarf_line_t *lines = program_lines();
+    const overlays_t *ov = program_overlays();
     for (uint32_t a = 0; a < 0x10000; a++)
     {
         program_where_t w;
         program_where((uint16_t)a, &w);
+        vacant[a] = overlays_vacant(ov, (uint16_t)a);
+        /* What ran there was of an overlay that is gone. */
+        if (vacant[a])
+            g_ran[a >> 3] &= (uint8_t)~(1u << (a & 7));
         start[a] = (uint8_t)((w.starts ? 1 : 0) | (ran((uint16_t)a) ? 2 : 0));
         label[a] = (uint8_t)((w.label && !w.function && !w.file && w.size ? 1 : 0) | (w.label && std::strlen(w.label) > 6 ? 2 : 0));
     }
     /* The lines of every overlay, loaded or not, so that a breakpoint can be
      * where the code is yet to come: the lowest address of a line in each,
      * and first the one that is loaded now. */
-    const overlays_t *ov = program_overlays();
     const char *file;
     int line, overlay;
     uint16_t addr;
@@ -406,16 +424,17 @@ static void make_rows(void)
     int last_line = 0;
     for (uint32_t a = 0; a < 0x10000;)
     {
-        if ((label[a] & 1) && !start[a])
+        if (((label[a] & 1) && !start[a]) || vacant[a])
             code = false;
         if (start[a] || code)
         {
             const op_t *op = &ops[peek(a)];
             uint32_t size = op->name[0] ? op_size[op->mode] : 1;
-            /* An instruction that the next known one begins inside of is not one. */
+            /* An instruction that the next known one begins inside of is not
+             * one, nor one that reaches into bytes of nothing. */
             bool fits = a + size <= 0x10000;
             for (uint32_t i = 1; fits && i < size; i++)
-                fits = !start[a + i];
+                fits = !start[a + i] && !vacant[a + i];
             if (fits && (start[a] || op->name[0]))
             {
                 Row row = {(uint16_t)a, (uint8_t)size, ROW_CODE, start[a] != 0, false, false, nullptr, 0};
@@ -604,21 +623,21 @@ void code_source_text(uint16_t addr, char *out, size_t size)
 }
 
 /* A symbol or a hex address that was typed, as an address, and the overlay
- * that a symbol is in and its size, 0 for an address. On a failure why says
- * why. */
+ * that a symbol is in and its size, 0 for an address. A symbol of overlays
+ * that take turns is where the one that is loaded has it. On a failure why
+ * says why. */
 static bool typed_address(const char *text, uint16_t *addr, int *overlay, uint32_t *size, char *why, size_t why_size)
 {
-    program_value_t value;
+    program_place_t place;
     char *end;
     unsigned long hex = std::strtoul(text[0] == '$' ? text + 1 : text, &end, 16);
-    why[0] = 0;
     *overlay = OVERLAY_NONE;
     *size = 0;
-    if (program_look_up(PROGRAM_ADDRESS, text, std::strlen(text), &value, why, why_size) && value.address && !value.xram)
+    if (program_places(text, std::strlen(text), &place, 1, why, why_size))
     {
-        *addr = (uint16_t)value.value;
-        *overlay = value.overlay;
-        *size = value.size ? value.size : 1;
+        *addr = place.addr;
+        *overlay = place.overlay;
+        *size = place.size;
     }
     else if (text[0] && !*end && hex <= 0xFFFF)
         *addr = (uint16_t)hex;
@@ -666,16 +685,23 @@ static void refresh(void)
         program_look();
     /* What is chosen has other lines in another program or another overlay. */
     static std::vector<bool> loaded_were;
+    static std::vector<uint32_t> arrived_were;
     bool other = g_made_for != program_generation();
     if (other)
+    {
         loaded_were.clear();
+        arrived_were.clear();
+    }
     loaded_were.resize((size_t)ov->count);
+    arrived_were.resize((size_t)ov->count);
     for (int i = 0; i < ov->count; i++)
     {
+        /* One that went and came back since the last look arrived again. */
         const overlay_t *o = &ov->at[i];
-        if (o->loaded == loaded_were[(size_t)i])
+        if (o->loaded == loaded_were[(size_t)i] && o->arrived == arrived_were[(size_t)i])
             continue;
         loaded_were[(size_t)i] = o->loaded;
+        arrived_were[(size_t)i] = o->arrived;
         other = true;
         /* The instructions that ran where it is are not those of what is
          * there now. */
@@ -1035,7 +1061,7 @@ void code_breakpoints_draw(const char *title, bool *open)
     if (!*open)
         return;
     const float em = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize(ImVec2(em * 38, em * 18), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(em * 54, em * 18), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(title, open))
     {
         ImGui::End();
@@ -1084,13 +1110,12 @@ void code_breakpoints_draw(const char *title, bool *open)
             /* One that was typed as a symbol goes with the symbol when the
              * program is built again. */
             const char *from = size ? at : nullptr;
-            /* A symbol of an overlay means the code of that one, loaded or not. */
-            if (is == DBG_BP_RUN && overlay >= 0)
-                dbg_bp_window_run(addr, overlay, from);
-            else if (is == DBG_BP_ACCESS)
+            /* A symbol of an overlay means the code or the bytes of that one,
+             * loaded or not. */
+            if (is == DBG_BP_ACCESS)
                 dbg_bp_window_access(addr, overlay, (uint16_t)std::min<uint32_t>(size, 256), kind == BP_KIND_READ, kind != BP_KIND_READ, from);
             else
-                dbg_bp_window_add(is, addr, cond, (int)v, from);
+                dbg_bp_window_add(is, addr, overlay, cond, (int)v, from);
             at[0] = val[0] = 0;
         }
     }
@@ -1099,14 +1124,15 @@ void code_breakpoints_draw(const char *title, bool *open)
 
     /* Every breakpoint there is: the table of dbg.c, and whose each is. One
      * of the editor has no switch, which the editor could not show, and goes
-     * from the editor too when it is removed here. */
+     * from the editor too when it is removed here. One that is in several
+     * overlays has one row, for its place in what is loaded now. */
     if (ImGui::BeginTable("##breakpoints", 6,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_NoResize, em * 2.0f);
-        ImGui::TableSetupColumn("Stops when", 0, em * 22.0f);
+        ImGui::TableSetupColumn("Stops when", 0, em * 12.0f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Hits", 0, em * 3.0f);
         ImGui::TableSetupColumn("Whose", 0, em * 4.5f);
@@ -1118,12 +1144,23 @@ void code_breakpoints_draw(const char *title, bool *open)
         for (int i = 0; i < dbg_bp_count(); i++)
         {
             const dbg_bp_t *bp = dbg_bp_at(i);
+            if (bp->of && dbg_bp_find(bp->of))
+                continue;
+            const dbg_bp_t *now = dbg_bp_now(bp);
+            bool stopped = false;
+            unsigned long hits = 0;
+            for (int k = 0; k < dbg_bp_count(); k++)
+                if (dbg_bp_at(k) == bp || dbg_bp_at(k)->of == bp->id)
+                {
+                    stopped = stopped || dbg_bp_at(k)->stopped;
+                    hits += dbg_bp_at(k)->hits;
+                }
             const bool ours = bp->origin == DBG_BP_WINDOW;
             const bool has_addr = bp->kind != DBG_BP_IRQ && bp->kind != DBG_BP_NMI;
             const bool code = bp->kind == DBG_BP_RUN;
             ImGui::TableNextRow();
             ImGui::PushID(bp->id);
-            if (bp->stopped)
+            if (stopped)
                 ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
             ImGui::TableNextColumn();
             bool on = bp->enabled && bp->placed;
@@ -1134,6 +1171,8 @@ void code_breakpoints_draw(const char *title, bool *open)
                 change_to = on;
             }
             ImGui::EndDisabled();
+            if (!ours && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("A breakpoint of the editor, which switches it");
             ImGui::TableNextColumn();
             dbg_bp_what(bp, text, sizeof text);
             ImGui::TextUnformatted(text);
@@ -1146,29 +1185,33 @@ void code_breakpoints_draw(const char *title, bool *open)
                 if (bp->origin == DBG_BP_FUNCTION && bp->name)
                     std::snprintf(text, sizeof text, "function %s", bp->name);
                 else
-                    code_where(bp->addr, text, sizeof text);
-                if (!dbg_bp_loaded(bp))
+                    code_where(now->addr, text, sizeof text);
+                if (!dbg_bp_loaded(now))
                 {
                     /* What is at the address now is not what it is for. */
                     const overlays_t *ov = program_overlays();
-                    const size_t n = (size_t)std::snprintf(text, sizeof text, "$%04X", bp->addr);
-                    if (ov && bp->overlay < ov->count)
-                        std::snprintf(text + n, sizeof text - n, "  overlay '%s' is not loaded", ov->at[bp->overlay].name);
+                    const size_t n = (size_t)std::snprintf(text, sizeof text, "$%04X", now->addr);
+                    if (ov && now->overlay < ov->count)
+                        std::snprintf(text + n, sizeof text - n, "  overlay '%s' is not loaded", ov->at[now->overlay].name);
                     else
                         std::snprintf(text + n, sizeof text - n, "  its overlay is not in this program");
                 }
-                if (!bp->stopped && (code ? select_has_op(bp->addr) : select_has(false, bp->addr, bp->width ? bp->width : 1)))
+                if (!stopped && (code ? select_has_op(now->addr) : select_has(false, now->addr, now->width ? now->width : 1)))
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
                 if (ImGui::Selectable(text))
-                    select_set(SELECT_ANY, false, bp->addr, code || !bp->width ? 1 : bp->width);
+                    select_set(SELECT_ANY, false, now->addr, code || !now->width ? 1 : now->width);
+                ImGui::SetItemTooltip("%s", text);
             }
             ImGui::TableNextColumn();
-            if (bp->hits)
-                ImGui::Text("%lu", bp->hits);
+            if (hits)
+                ImGui::Text("%lu", hits);
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(ours ? "emulator" : "editor");
             if (ours)
-                ImGui::SetItemTooltip("The editor does not show it");
+            {
+                if (dbg_has_editor())
+                    ImGui::SetItemTooltip("The editor does not show it");
+            }
             else if (dbg_bp_removable(bp))
                 ImGui::SetItemTooltip("The editor shows it too, and changes it");
             else

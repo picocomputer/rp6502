@@ -230,6 +230,10 @@ static bool value_is(const dbg_bp_t *bp)
     }
 }
 
+/* The same of one on a symbol of an overlay, which is its byte only while
+ * that overlay is loaded. */
+static bool holds(const dbg_bp_t *bp) { return dbg_bp_loaded(bp) && value_is(bp); }
+
 int dbg_bp_add(const dbg_bp_t *from)
 {
     dbg_bp_t *bp = malloc(sizeof *bp);
@@ -243,7 +247,7 @@ int dbg_bp_add(const dbg_bp_t *from)
     bp->hits = 0;
     bp->stopped = bp->due = false;
     /* What is so already does not stop it. */
-    bp->was = (bp->kind == DBG_BP_BYTE || bp->kind == DBG_BP_WORD) && value_is(bp);
+    bp->was = (bp->kind == DBG_BP_BYTE || bp->kind == DBG_BP_WORD) && holds(bp);
     put_in(bp);
     return bp->id;
 }
@@ -349,6 +353,16 @@ bool dbg_bp_loaded(const dbg_bp_t *bp)
     return bp->overlay < 0 || (ov && bp->overlay < ov->count && ov->at[bp->overlay].loaded);
 }
 
+const dbg_bp_t *dbg_bp_now(const dbg_bp_t *bp)
+{
+    for (int i = 0; i < g_count; i++)
+        if ((g_list[i] == bp || g_list[i]->of == bp->id) && g_list[i]->placed && dbg_bp_loaded(g_list[i]))
+            return g_list[i];
+    return bp;
+}
+
+bool dbg_has_editor(void) { return g_editor.made != NULL; }
+
 void dbg_bp_what(const dbg_bp_t *bp, char *out, size_t size)
 {
     const char *const compares[] = {"==", "!=", ">", "<", ">=", "<="};
@@ -428,6 +442,21 @@ static int window_run_add(uint16_t addr, int overlay, const char *from)
     return dbg_bp_add(&bp);
 }
 
+/* One that was made from a symbol which overlays that take turns have is in
+ * each of them: its other places join it. */
+enum { PLACES = 64 };
+static int in_each(int id)
+{
+    const dbg_bp_t *bp = dbg_bp_find(id);
+    program_place_t places[PLACES];
+    char why[128];
+    const int count = bp->name ? program_places(bp->name, strlen(bp->name), places, PLACES, why, sizeof why) : 0;
+    for (int k = 0; count > 1 && k < count; k++)
+        if (places[k].overlay != bp->overlay)
+            dbg_bp_also(id, places[k].addr, places[k].overlay);
+    return id;
+}
+
 /* The same, and a new one is offered to the editor. Where the editor has one
  * of a line on that instruction already, that is the one. */
 static int window_run(uint16_t addr, int overlay, const char *from)
@@ -436,7 +465,7 @@ static int window_run(uint16_t addr, int overlay, const char *from)
         if (g_list[i]->kind == DBG_BP_RUN && g_list[i]->origin == DBG_BP_SOURCE && g_list[i]->overlay == overlay)
             return g_list[i]->of ? g_list[i]->of : g_list[i]->id;
     const int id = window_run_add(addr, overlay, from);
-    return id < 0 ? -id : offered(id);
+    return id < 0 ? -id : offered(in_each(id));
 }
 
 /* The overlay whose code is at an address now. */
@@ -485,24 +514,22 @@ bool dbg_bp_click(uint16_t addr)
     return true;
 }
 
-int dbg_bp_window_add(int kind, uint16_t addr, int compare, int val, const char *from)
+int dbg_bp_window_add(int kind, uint16_t addr, int overlay, int compare, int val, const char *from)
 {
     if (kind == DBG_BP_RUN)
-        return window_run(addr, overlay_at(addr), from);
+        return window_run(addr, from ? overlay : overlay_at(addr), from);
     dbg_bp_t bp = {0};
     bp.kind = (uint8_t)kind;
     bp.origin = DBG_BP_WINDOW;
     bp.enabled = bp.placed = true;
     bp.addr = addr;
-    bp.overlay = OVERLAY_NONE;
+    bp.overlay = overlay;
     bp.compare = (uint8_t)compare;
     bp.val = val;
     bp.width = kind == DBG_BP_WORD ? 2 : 1;
     bp.name = (char *)from;
-    return dbg_bp_add(&bp);
+    return in_each(dbg_bp_add(&bp));
 }
-
-int dbg_bp_window_run(uint16_t addr, int overlay, const char *from) { return window_run(addr, overlay, from); }
 
 int dbg_bp_window_access(uint16_t addr, int overlay, uint16_t width, bool read, bool write, const char *from)
 {
@@ -516,11 +543,10 @@ int dbg_bp_window_access(uint16_t addr, int overlay, uint16_t width, bool read, 
     bp.read = read;
     bp.write = write;
     bp.name = (char *)from;
-    return dbg_bp_add(&bp);
+    return in_each(dbg_bp_add(&bp));
 }
 
 /* The places of a line of the source, up to as many as fit, and how many. */
-enum { PLACES = 64 };
 static int line_places(const char *file, int line, uint16_t *addrs, int *overlays)
 {
     return dwarf_line_src_places(program_lines(), file, line, addrs, overlays, PLACES);
@@ -555,13 +581,20 @@ int dbg_bp_window_line(const char *file, int line)
 
 bool dbg_bp_window_switch(int id, bool on)
 {
-    dbg_bp_t *bp = dbg_bp_find(id);
-    if (!bp || bp->origin != DBG_BP_WINDOW)
+    const dbg_bp_t *first = dbg_bp_find(id);
+    if (!first || first->origin != DBG_BP_WINDOW)
         return false;
-    count(bp, -1);
-    bp->enabled = on;
-    count(bp, 1);
-    index_address(bp->addr);
+    if (first->of)
+        id = first->of;
+    for (int i = 0; i < g_count; i++)
+        if (g_list[i]->id == id || g_list[i]->of == id)
+        {
+            dbg_bp_t *bp = g_list[i];
+            count(bp, -1);
+            bp->enabled = on;
+            count(bp, 1);
+            index_address(bp->addr);
+        }
     return true;
 }
 
@@ -585,14 +618,14 @@ void dbg_program_opened(void)
                 dbg_bp_also(id, addrs[k], overlays[k]);
             continue;
         }
-        program_value_t v;
+        program_place_t places[PLACES];
         char why[128];
-        const bool placed = program_look_up(PROGRAM_ADDRESS, bp->name, strlen(bp->name), &v, why, sizeof why) &&
-                            v.address && !v.xram;
-        dbg_bp_place(id, placed, placed ? (uint16_t)v.value : bp->addr,
-                     placed && (bp->kind == DBG_BP_RUN || bp->kind == DBG_BP_ACCESS) ? v.overlay : OVERLAY_NONE);
+        const int count = program_places(bp->name, strlen(bp->name), places, PLACES, why, sizeof why);
+        dbg_bp_place(id, count > 0, count ? places[0].addr : bp->addr, count ? places[0].overlay : OVERLAY_NONE);
+        for (int k = 1; k < count; k++)
+            dbg_bp_also(id, places[k].addr, places[k].overlay);
         /* What is so already does not stop it. */
-        bp->was = (bp->kind == DBG_BP_BYTE || bp->kind == DBG_BP_WORD) && value_is(bp);
+        bp->was = (bp->kind == DBG_BP_BYTE || bp->kind == DBG_BP_WORD) && holds(bp);
     }
 }
 
@@ -730,14 +763,22 @@ static bool bp_stops(uint16_t pc)
 }
 
 /* The breakpoints on a value, before each instruction: one stops when its
- * value comes to be so, and not for as long as it stays so. */
+ * value comes to be so, and not for as long as it stays so. For one on a
+ * symbol of an overlay that is while the overlay is loaded, as the writes
+ * that were reported tell. */
 static void look_at_values(void)
 {
+    bool looked = false;
     for (int i = 0; i < g_on_memory_count; i++)
         if (g_on_memory[i]->kind != DBG_BP_ACCESS)
         {
             dbg_bp_t *bp = g_on_memory[i];
-            const bool is = value_is(bp);
+            if (bp->overlay != OVERLAY_NONE && !looked)
+            {
+                program_look_reported();
+                looked = true;
+            }
+            const bool is = holds(bp);
             if (is && !bp->was && bp->enabled)
                 bp->due = g_due = true;
             bp->was = is;

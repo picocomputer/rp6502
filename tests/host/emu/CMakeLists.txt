@@ -245,8 +245,6 @@ rp6502_add_test(input LIBS emu_core_test
     SOURCES test_input.c ${RP6502_SRC}/host/sokol/app/input.c ${EVQ_SOURCES}
     INCLUDES ${RP6502_VENDOR})
 
-rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM})
-
 # An executable of its own because the emulator serves the Debug Adapter Protocol
 # only from a window. Its machine is a fork.
 if(TARGET cppdap AND NOT WIN32)
@@ -262,6 +260,12 @@ rp6502_test_rom(overlays host/emu/overlays.asm)
 rp6502_test_rom(dialects host/emu/dialects.asm)
 rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom
     SOURCES test_program.c DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}")
+
+# With the machine's end of the event queue, which boots a ROM that the window
+# opens, and two ROMs that have an ELF file beside them.
+rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM} DEPENDS overlays_rom dialects_rom
+    SOURCES test_dbg.c ${EVQ_SOURCES}
+    DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}")
 
 rp6502_add_test(dwarf_frame LIBS emu_core_test
     INCLUDES ${RP6502_VENDOR} ROM host/emu/dwtest.rp6502

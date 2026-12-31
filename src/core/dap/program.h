@@ -24,7 +24,9 @@
 #include <stdint.h>
 
 /* Opens the ELF file, or the one beside a ROM: the same path with .elf. False
- * when there is none, and then nothing is known. What was open is closed. */
+ * when there is none, and then nothing is known. What was open is closed, and
+ * the breakpoints go where the program that is open now has them
+ * (dbg_program_opened). */
 bool program_open(const char *elf_path);
 bool program_open_beside(const char *rom_path);
 void program_close(void);
@@ -42,6 +44,10 @@ const overlays_t *program_overlays(void);
  * runs at pc, and costs little when nothing changed. */
 void program_look(void);
 void program_look_at(uint16_t pc);
+
+/* The same from the writes that the machine reported alone, for what is asked
+ * before each instruction. */
+void program_look_reported(void);
 
 /* The path of the ELF file that is open, or NULL. */
 const char *program_path(void);
@@ -119,5 +125,21 @@ typedef struct
  * a failure why says why, with the words of Symbols in rp6502.py. */
 bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size);
+
+/* Where a name is in RAM. */
+typedef struct
+{
+    uint16_t addr;
+    int overlay;   /* OVERLAY_NONE when it is in none */
+    uint32_t size; /* 1 when it is not known */
+} program_place_t;
+
+/* The places in RAM that a name means. A name without a path that only
+ * overlays which take turns have is in each of them, loaded or not, and where
+ * it is in the ones that are loaded comes first: ov_on of both dialects. Any
+ * other name has the one place that program_look_up gives it. Returns how many
+ * of out[] it set, up to max. 0 for what is no address of RAM, with why from
+ * program_look_up, which is empty for a name that is something else. */
+int program_places(const char *text, size_t len, program_place_t *out, int max, char *why, size_t why_size);
 
 #endif /* _CORE_DAP_PROGRAM_H_ */

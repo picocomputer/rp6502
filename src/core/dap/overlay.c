@@ -479,6 +479,27 @@ void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram)
         look(ov, ram, xram, true);
 }
 
+void overlays_look_reported(overlays_t *ov, const uint8_t *ram, const uint8_t *xram)
+{
+    if (ov->seen)
+        look(ov, ram, xram, false);
+}
+
+bool overlays_take_turns(const overlays_t *ov, int a, int b)
+{
+    /* The overlay around each, or itself, that is in what the other's is in. */
+    while (ov->at[a].depth > ov->at[b].depth)
+        a = ov->at[a].parent;
+    while (ov->at[b].depth > ov->at[a].depth)
+        b = ov->at[b].parent;
+    while (ov->at[a].parent != ov->at[b].parent)
+    {
+        a = ov->at[a].parent;
+        b = ov->at[b].parent;
+    }
+    return a != b && meets(&ov->at[a], &ov->at[b]);
+}
+
 int overlays_instead(const overlays_t *ov, int overlay)
 {
     for (int i = 0; i < ov->count; i++)
@@ -508,6 +529,11 @@ int overlays_at(const overlays_t *ov, uint16_t addr)
         if (ov->at[i].loaded && overlay_covers(&ov->at[i], addr))
             return i;
     return OVERLAY_NONE;
+}
+
+bool overlays_vacant(const overlays_t *ov, uint16_t addr)
+{
+    return overlays_shared(ov, addr) && overlays_at(ov, addr) == OVERLAY_NONE;
 }
 
 void overlays_look_at(overlays_t *ov, uint16_t pc, const uint8_t *ram, const uint8_t *xram)

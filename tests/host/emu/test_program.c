@@ -226,13 +226,17 @@ static int line_at(uint16_t addr)
     return dwarf_line_addr_to_src(program_lines(), addr, &file, &line) ? line : 0;
 }
 
-/* catches: an address that means the code of an overlay that is not loaded. */
+/* catches: an address that means the code of an overlay that is not loaded,
+ * and bytes that a longer overlay left behind taken for a part of the program. */
 UTEST(program, an_address_means_what_is_loaded)
 {
     ASSERT_TRUE(program_open_beside(TEST_OVERLAYS));
-    ASSERT_EQ(program_overlays()->count, 2);
+    const overlays_t *ov = program_overlays();
+    ASSERT_EQ(ov->count, 2);
     memset(sram, 0xEE, 0x10000);
     program_look();
+    ASSERT_TRUE(overlays_vacant(ov, 0x4000));
+    ASSERT_FALSE(overlays_vacant(ov, 0x0200));
     ASSERT_STREQ(function_at(0x4000), "none");
     ASSERT_EQ(line_at(0x4000), 0);
     ASSERT_FALSE(dwarf_frame_has(program_frames(), 0x4000));
@@ -251,6 +255,10 @@ UTEST(program, an_address_means_what_is_loaded)
 
     put("castle");
     program_look();
+    const uint16_t castle_last = (uint16_t)(door + ov->at[in_castle].size - 1);
+    ASSERT_GT(ov->at[in_castle].size, ov->at[in_cave].size);
+    ASSERT_FALSE(overlays_vacant(ov, door));
+    ASSERT_FALSE(overlays_vacant(ov, castle_last));
     const int first = line_at(door);
     ASSERT_GT(first, 0);
     ASSERT_STREQ(function_at((uint16_t)(door + 12)), "open_door");
@@ -276,6 +284,9 @@ UTEST(program, an_address_means_what_is_loaded)
     program_look_at(bats);
     ASSERT_NE(line_at(bats), first);
     ASSERT_NE(line_at(bats), 0);
+    /* What the castle left after the end of the cave is of neither. */
+    ASSERT_FALSE(overlays_vacant(ov, bats));
+    ASSERT_TRUE(overlays_vacant(ov, castle_last));
     program_close();
 }
 
@@ -723,8 +734,8 @@ UTEST(overlays, a_breakpoint_on_a_line_of_two_is_in_both)
     const int on_line = dbg_bp_window_line(source, line);
     ASSERT_EQ(dbg_bp_count(), 2);
     const uint16_t reset = address_of("reset");
-    const int on_symbol = dbg_bp_window_add(DBG_BP_BYTE, reset, DBG_BP_EQ, 1, "reset");
-    const int on_address = dbg_bp_window_add(DBG_BP_BYTE, reset, DBG_BP_EQ, 1, NULL);
+    const int on_symbol = dbg_bp_window_add(DBG_BP_BYTE, reset, OVERLAY_NONE, DBG_BP_EQ, 1, "reset");
+    const int on_address = dbg_bp_window_add(DBG_BP_BYTE, reset, OVERLAY_NONE, DBG_BP_EQ, 1, NULL);
     ASSERT_TRUE(program_open_beside(TEST_OVERLAYS));
     ASSERT_NE(address_of("reset"), reset);
     ASSERT_FALSE(dbg_bp_find(on_line)->placed);
@@ -741,6 +752,90 @@ UTEST(overlays, a_breakpoint_on_a_line_of_two_is_in_both)
     ASSERT_EQ(dbg_bp_mark((uint16_t)four.value), DBG_MARK_ON);
     ASSERT_TRUE(dbg_bp_window_remove(on_line));
     ASSERT_EQ(dbg_bp_mark((uint16_t)four.value), DBG_MARK_NONE);
+    dbg_clear_breakpoints();
+    program_close();
+}
+
+/* catches: a breakpoint on a symbol that both dialects have is only in the
+ * dialect that was loaded when it was made; its row shows the place in the
+ * dialect that is gone; its switch leaves the other place on; one on the value
+ * of a byte of a dialect stops for the byte that the other dialect has there. */
+UTEST(overlays, a_breakpoint_on_a_symbol_of_two_is_in_both)
+{
+    ASSERT_TRUE(dialects_open());
+    program_value_t five, four;
+    program_place_t places[4];
+    char why[160];
+    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.LINNUM", 15, &five, why, sizeof why));
+    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect4.LINNUM", 15, &four, why, sizeof why));
+    /* With neither dialect loaded the name alone is still both places. */
+    ASSERT_EQ(program_places("LINNUM", 6, places, 4, why, sizeof why), 2);
+    set("dialect", 4);
+    ASSERT_EQ(program_places("LINNUM", 6, places, 4, why, sizeof why), 2);
+    ASSERT_EQ(places[0].addr, four.value);
+    ASSERT_EQ(places[0].overlay, four.overlay);
+    ASSERT_EQ(places[1].addr, five.value);
+    ASSERT_EQ(places[1].overlay, five.overlay);
+    /* A group of each dialect takes turns with the other's, as the dialects do. */
+    ASSERT_EQ(program_places("ov_own", 6, places, 4, why, sizeof why), 2);
+    ASSERT_STREQ(program_overlays()->at[places[0].overlay].name, "dialect4.groupA");
+    /* A path is one place, and so is what is in no overlay. */
+    ASSERT_EQ(program_places("dialect5.LINNUM", 15, places, 4, why, sizeof why), 1);
+    ASSERT_EQ(places[0].overlay, five.overlay);
+    ASSERT_EQ(program_places("reset", 5, places, 4, why, sizeof why), 1);
+    ASSERT_EQ(places[0].overlay, OVERLAY_NONE);
+    ASSERT_EQ(program_places("no_such", 7, places, 4, why, sizeof why), 0);
+    ASSERT_STREQ(why, "symbol 'no_such' is not defined");
+
+    const int run = dbg_bp_window_add(DBG_BP_RUN, (uint16_t)four.value, four.overlay, 0, 0, "LINNUM");
+    ASSERT_EQ(dbg_bp_count(), 2);
+    for (int again = 0; again < 2; again++)
+    {
+        set("dialect", 4);
+        program_look();
+        ASSERT_EQ(dbg_bp_now(dbg_bp_find(run))->addr, four.value);
+        ASSERT_EQ(dbg_bp_mark((uint16_t)four.value), DBG_MARK_ON);
+        ASSERT_EQ(dbg_bp_mark((uint16_t)five.value), DBG_MARK_NONE);
+        set("dialect", 5);
+        program_look();
+        ASSERT_EQ(dbg_bp_now(dbg_bp_find(run))->addr, five.value);
+        ASSERT_EQ(dbg_bp_mark((uint16_t)five.value), DBG_MARK_ON);
+        ASSERT_TRUE(dbg_at_instruction((uint16_t)five.value, 0xFF, true));
+        dbg_continue();
+        ASSERT_TRUE(dbg_bp_window_switch(run, false));
+        ASSERT_EQ(dbg_bp_mark((uint16_t)five.value), DBG_MARK_OFF);
+        ASSERT_FALSE(dbg_at_instruction((uint16_t)five.value, 0xFF, true));
+        ASSERT_TRUE(dbg_bp_window_switch(run, true));
+        /* Opened again, it is in both again. */
+        ASSERT_TRUE(dialects_open());
+        ASSERT_EQ(dbg_bp_count(), 2);
+    }
+    ASSERT_TRUE(dbg_bp_window_remove(run));
+    ASSERT_EQ(dbg_bp_count(), 0);
+
+    /* One on a value is for the byte of its dialect. */
+    program_value_t on;
+    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.ov_on", 14, &on, why, sizeof why));
+    const uint16_t idle = address_of("reset");
+    sram[on.value] = 0;
+    const int byte = dbg_bp_window_add(DBG_BP_BYTE, (uint16_t)on.value, on.overlay, DBG_BP_EQ, 2, "dialect5.ov_on");
+    ASSERT_EQ(dbg_bp_count(), 1);
+    set("dialect", 4);
+    program_look();
+    ASSERT_FALSE(dbg_bp_loaded(dbg_bp_now(dbg_bp_find(byte))));
+    sram[on.value] = 2;
+    ASSERT_FALSE(dbg_at_instruction(idle, 0xFF, true));
+    sram[on.value] = 0;
+    set("dialect", 5);
+    program_look();
+    ASSERT_FALSE(dbg_at_instruction(idle, 0xFF, true));
+    sram[on.value] = 2;
+    ASSERT_TRUE(dbg_at_instruction(idle, 0xFF, true));
+    dbg_continue();
+    /* A name that both have is in both for a value too. */
+    ASSERT_TRUE(dbg_bp_window_remove(byte));
+    dbg_bp_window_add(DBG_BP_BYTE, (uint16_t)on.value, on.overlay, DBG_BP_EQ, 2, "ov_on");
+    ASSERT_EQ(dbg_bp_count(), 2);
     dbg_clear_breakpoints();
     program_close();
 }

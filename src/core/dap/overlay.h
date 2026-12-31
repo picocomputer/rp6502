@@ -241,9 +241,22 @@ bool overlays_within(const overlays_t *ov, int overlay, int outer);
  * that tells of one. */
 void overlays_look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram);
 
+/* The same from the writes that were reported alone, and without XRAM. It
+ * costs nothing when none of them changed such a byte. */
+void overlays_look_reported(overlays_t *ov, const uint8_t *ram, const uint8_t *xram);
+
+/* Whether two overlays cannot both be there, themselves or because of the
+ * overlays around them: the two dialects, and a group of one dialect and a
+ * group of the other. */
+bool overlays_take_turns(const overlays_t *ov, int a, int b);
+
 /* The overlay that is loaded at an address of RAM, or OVERLAY_NONE. */
 int overlays_at(const overlays_t *ov, uint16_t addr);
 bool overlay_covers(const overlay_t *o, uint16_t addr);
+
+/* Whether an address of RAM is where overlays have their bytes and the bytes
+ * of none that is loaded are: what is there now is of no part of the program. */
+bool overlays_vacant(const overlays_t *ov, uint16_t addr);
 
 /* The same, for code that runs at pc. It does not look at XRAM. */
 void overlays_look_at(overlays_t *ov, uint16_t pc, const uint8_t *ram, const uint8_t *xram);

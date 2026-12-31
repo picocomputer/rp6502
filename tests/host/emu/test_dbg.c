@@ -5,6 +5,8 @@
  */
 
 #include "core/dap/dbg.h"
+#include "core/dap/program.h"
+#include "host/sokol/app/evq_machine.h"
 #include "core/sys/sys.h"
 #include "core/wdc/sram.h"
 #include "host/host.h"
@@ -294,6 +296,38 @@ UTEST(dbg, continue_runs_to_exit)
     ASSERT_FALSE(sys_running());
     ASSERT_FALSE(dbg_is_stopped());
 
+    disarm();
+}
+
+/* catches: a ROM that the window opens, or that is dropped on it, runs under
+ * the names of the program before it, with a breakpoint on a symbol where
+ * that program had the symbol, or is held where that program was stopped. */
+UTEST(dbg, an_opened_rom_brings_its_own_program)
+{
+    ASSERT_TRUE(load());
+    dbg_clear_breakpoints();
+    dbg_set_active(true);
+    ASSERT_TRUE(program_open_beside(TEST_OVERLAYS));
+    program_place_t was, is;
+    char why[128];
+    ASSERT_EQ(program_places("reset", 5, &was, 1, why, sizeof why), 1);
+    const int id = dbg_bp_window_add(DBG_BP_BYTE, was.addr, was.overlay, DBG_BP_EQ, 0, "reset");
+    dbg_request_pause();
+    emu_frames(1);
+    ASSERT_TRUE(dbg_is_stopped());
+    ASSERT_TRUE(machine_boot_rom(TEST_DIALECTS));
+    ASSERT_FALSE(dbg_is_stopped());
+    ASSERT_TRUE(program_path() && strstr(program_path(), "dialects.elf"));
+    ASSERT_EQ(program_places("reset", 5, &is, 1, why, sizeof why), 1);
+    ASSERT_NE(is.addr, was.addr);
+    ASSERT_EQ(dbg_bp_find(id)->addr, is.addr);
+    /* A ROM with no ELF file beside it has no names. */
+    ASSERT_TRUE(machine_boot_rom(TEST_FIXTURE));
+    ASSERT_TRUE(program_path() == NULL);
+    ASSERT_FALSE(dbg_bp_find(id)->placed);
+    ASSERT_TRUE(machine_boot_rom(TEST_DIALECTS));
+    ASSERT_TRUE(dbg_bp_find(id)->placed);
+    program_close();
     disarm();
 }
 
