@@ -262,7 +262,7 @@ static void make_rows(void)
     g_sources.clear();
     g_line_addr.clear();
     static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
-    static uint8_t label[0x10000]; /* 1: a name with a size that is no function is there: data, 2: a name too long for its row */
+    static uint8_t label[0x10000]; /* 1: a name with a size that is no function is there: data, 2: a name too long for its row, which has seven columns for it and its colon */
     const dwarf_line_t *lines = program_lines();
     for (uint32_t a = 0; a < 0x10000; a++)
     {
@@ -271,13 +271,13 @@ static void make_rows(void)
         start[a] = (uint8_t)((w.starts ? 1 : 0) | (ran((uint16_t)a) ? 2 : 0));
         if (w.starts && w.file)
             g_line_addr[w.file].emplace(w.line, (uint16_t)a); /* the lowest address stays */
-        label[a] = (uint8_t)((w.label && !w.function && !w.file && w.size ? 1 : 0) | (w.label && std::strlen(w.label) > 7 ? 2 : 0));
+        label[a] = (uint8_t)((w.label && !w.function && !w.file && w.size ? 1 : 0) | (w.label && std::strlen(w.label) > 6 ? 2 : 0));
     }
     (void)lines;
     /* The registers: each on a row of its own, and the instructions among them. */
     for (const auto &r : ria_names)
         if (r.addr >= 0xFFE0)
-            label[r.addr] = (uint8_t)(1 | (std::strlen(r.name) > 7 ? 2 : 0));
+            label[r.addr] = (uint8_t)(1 | (std::strlen(r.name) > 6 ? 2 : 0));
     for (uint32_t a : {0xFFF1u, 0xFFF3u, 0xFFF5u, 0xFFF7u})
     {
         start[a] |= 1;
