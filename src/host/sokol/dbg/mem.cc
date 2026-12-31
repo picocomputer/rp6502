@@ -12,6 +12,7 @@
 #include "imgui.h"
 
 #include "host/sokol/dbg/code.h"
+#include "host/sokol/dbg/ops.h"
 
 extern "C"
 {
@@ -79,6 +80,25 @@ static ImU32 segment_color(const char *name, float alpha)
     float r, g, b;
     ImGui::ColorConvertHSVtoRGB((float)(h % 360) / 360.0f, 0.45f, 0.80f, r, g, b);
     return ImGui::GetColorU32(ImVec4(r, g, b, alpha));
+}
+
+/* What a byte of an instruction is to it, by the opcode and how far in it is. */
+static const char *op_role(uint8_t opcode, uint32_t at)
+{
+    const op_t *op = &ops[opcode];
+    if (!op->name[0])
+        return "";
+    if (!at)
+        return "opcode of ";
+    switch (op->mode)
+    {
+    case OP_IMM: return "value of ";
+    case OP_REL: return "branch offset of ";
+    case OP_ZPREL: return at == 1 ? "ZP address of " : "branch offset of ";
+    case OP_ABS: case OP_ABSX: case OP_ABSY: case OP_JIND: case OP_JINDX:
+        return at == 1 ? "low byte of " : "high byte of ";
+    default: return "ZP address of ";
+    }
 }
 
 /* A byte of this window was clicked or moved to: it is chosen, with the rest
@@ -166,13 +186,33 @@ void mem_draw(const char *title, bool *open)
         uint32_t op_size;
         if (g_mem == MEM_RAM && code_op_at((uint16_t)g_at, &op, &op_size))
         {
-            /* A byte of an instruction: the instruction and its line. */
-            char text[200];
-            code_source_text(op, text, sizeof text);
+            /* A byte of an instruction: what it is to it, the instruction and
+             * its line. */
+            char line[200], text[200];
+            code_source_text(op, line, sizeof line);
+            /* The instruction alone: without a label before it or a comment
+             * after it, and with one space where the source has several. */
+            const char *from = line;
+            for (const char *p = line; *p && *p != ';' && *p != '"' && *p != '\''; p++)
+                if (*p == ':' && (p[1] == ' ' || !p[1]))
+                    from = p + 1;
+            size_t n = 0;
+            for (bool quoted = false; *from && (quoted || *from != ';') && n < sizeof text - 1; from++)
+            {
+                if (*from == '"')
+                    quoted = !quoted;
+                if (*from == ' ' && !quoted && (!n || text[n - 1] == ' '))
+                    continue;
+                text[n++] = *from;
+            }
+            while (n && text[n - 1] == ' ')
+                n--;
+            text[n] = 0;
+            const char *role = op_role(mem_get(MEM_RAM, op), (uint32_t)g_at - op);
             if (w.file)
-                ImGui::Text("$%04X = $%02X %u   %s   %s:%d", g_at, v, v, text, code_base_name(w.file), w.line);
+                ImGui::Text("$%04X = $%02X %u   %s%s   %s:%d", g_at, v, v, role, text, code_base_name(w.file), w.line);
             else
-                ImGui::Text("$%04X = $%02X %u   %s", g_at, v, v, text);
+                ImGui::Text("$%04X = $%02X %u   %s%s", g_at, v, v, role, text);
         }
         else if (w.base && w.offset)
             ImGui::Text("$%04X %s+%u  = $%02X %u", g_at, w.base, (unsigned)w.offset, v, v);
