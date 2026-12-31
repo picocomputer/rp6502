@@ -32,6 +32,7 @@ extern "C"
 
 #include "chips/chips/w65c02.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -89,6 +90,7 @@ static struct
 {
     uint16_t addr;
     uint64_t times;
+    uint64_t cycles; /* that it took, all its times together */
 } g_history[HISTORY];
 static unsigned g_history_at; /* how many there were in all; the newest is at this less one */
 
@@ -135,15 +137,22 @@ void code_tick(uint64_t pins)
             dbg_request_break();
         }
     if (!(pins & W65C02_SYNC))
+    {
+        /* Another cycle of the instruction that runs. */
+        if (g_history_at)
+            g_history[(g_history_at - 1) % HISTORY].cycles++;
         return;
+    }
     g_pc = (uint16_t)(pins & 0xFFFF);
     if (g_history_at && g_history[(g_history_at - 1) % HISTORY].addr == g_pc)
         g_history[(g_history_at - 1) % HISTORY].times++;
     else
     {
         g_history[g_history_at % HISTORY].addr = g_pc;
+        g_history[g_history_at % HISTORY].cycles = 0;
         g_history[g_history_at++ % HISTORY].times = 1;
     }
+    g_history[(g_history_at - 1) % HISTORY].cycles++; /* the cycle that fetched it */
     for (Bp &bp : g_bps)
         if (bp.kind == BP_BYTE || bp.kind == BP_WORD)
         {
@@ -754,13 +763,14 @@ void code_history_draw(const char *title, bool *open)
     ImGui::SetNextWindowSize(ImVec2(em * 34, em * 24), ImGuiCond_FirstUseEver);
     refresh();
     if (ImGui::Begin(title, open) &&
-        ImGui::BeginTable("##history", 3,
+        ImGui::BeginTable("##history", 4,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable |
                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Ago");
         ImGui::TableSetupColumn("Address");
+        ImGui::TableSetupColumn("Cycles");
         ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide);
         ImGui::TableHeadersRow();
         /* The newest first, each with how many instructions ago it began. */
@@ -768,19 +778,21 @@ void code_history_draw(const char *title, bool *open)
         const unsigned newest = g_history_at;
         static std::vector<uint64_t> ago;
         ago.resize(count);
-        uint64_t before = 0, most = 0;
+        uint64_t before = 0, most = 0, longest = 0;
         for (unsigned i = 0; i < count; i++)
         {
             ago[i] = before;
             before += g_history[(newest - 1 - i) % HISTORY].times;
             if (g_history[(newest - 1 - i) % HISTORY].times > most)
                 most = g_history[(newest - 1 - i) % HISTORY].times;
+            if (g_history[(newest - 1 - i) % HISTORY].cycles > longest)
+                longest = g_history[(newest - 1 - i) % HISTORY].cycles;
         }
         /* The two columns of numbers grow with them, and are the user's to
          * make narrow again. */
         char text[256];
         std::snprintf(text, sizeof text, "%llu", (unsigned long long)before);
-        static float ago_w, addr_w;
+        static float ago_w, addr_w, cycles_w;
         float want = ImGui::CalcTextSize(text).x;
         if (want > ago_w)
             ImGui::TableSetColumnWidth(0, ago_w = want);
@@ -791,6 +803,10 @@ void code_history_draw(const char *title, bool *open)
         want = ImGui::CalcTextSize(text).x;
         if (want > addr_w)
             ImGui::TableSetColumnWidth(1, addr_w = want);
+        std::snprintf(text, sizeof text, "%llu", (unsigned long long)longest);
+        want = std::max(ImGui::CalcTextSize(text).x, ImGui::CalcTextSize("Cycles").x);
+        if (want > cycles_w)
+            ImGui::TableSetColumnWidth(2, cycles_w = want);
         ImGuiListClipper clipper;
         clipper.Begin((int)count);
         while (clipper.Step())
@@ -812,6 +828,8 @@ void code_history_draw(const char *title, bool *open)
                     ImGui::Text("%04X \xC3\x97%llu", addr, (unsigned long long)times);
                 else
                     ImGui::Text("%04X", addr);
+                ImGui::TableNextColumn();
+                ImGui::Text("%llu", (unsigned long long)g_history[(newest - 1 - (unsigned)i) % HISTORY].cycles);
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(source_of(addr, text, sizeof text));
                 ImGui::PopID();
