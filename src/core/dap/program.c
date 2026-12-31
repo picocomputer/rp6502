@@ -30,7 +30,7 @@ static struct
 #define WHERE_SECTIONS 256
 static struct
 {
-    const dwarf_name_t **at; /* by address */
+    const dwarf_name_t **at; /* by address of RAM, then of XRAM */
     dwarf_section_t sections[WHERE_SECTIONS];
     int nsections;
     unsigned opened;
@@ -143,6 +143,13 @@ static bool where_made(const char *name)
     return false;
 }
 
+/* The bytes of a name: what the symbol table says, or its type. 0 when it is
+ * not known. */
+static uint32_t where_size(const dwarf_name_t *name)
+{
+    return name->size ? name->size : name->type ? dwarf_type_size(name->type) : 0;
+}
+
 static int where_rank(const dwarf_name_t *name)
 {
     return name->function ? 4 : name->type ? 3 : name->size ? 2 : name->name[0] != '_';
@@ -151,29 +158,59 @@ static int where_rank(const dwarf_name_t *name)
 static void where_build(void)
 {
     if (!where.at)
-        where.at = malloc(0x10000 * sizeof *where.at);
+        where.at = malloc(0x20000 * sizeof *where.at);
     where.built = where.at != NULL;
     where.opened = program_opened;
     where.loaded = where_loaded();
     if (!where.built)
         return;
-    memset(where.at, 0, 0x10000 * sizeof *where.at);
+    memset(where.at, 0, 0x20000 * sizeof *where.at);
     where.nsections = dwarf_line_sections(program.lines, where.sections, WHERE_SECTIONS);
     int n;
     const dwarf_name_t *names = dwarf_info_names(program.info, &n);
     for (int i = 0; i < n; i++)
     {
         const dwarf_name_t *name = &names[i];
-        if (name->kind != DWARF_NAME_ADDRESS || !name->has_value || name->number || name->xram ||
+        if (name->kind != DWARF_NAME_ADDRESS || !name->has_value || name->number ||
             name->value < 0 || name->value > 0xFFFF || !overlays_visible(&program.overlays, name->overlay) ||
             where_made(name->name))
             continue;
         /* Of two names for an address, the one the source has: a function,
          * then a variable, then what has a size, and last a name of the
          * linker's, such as __data_start. */
-        const dwarf_name_t **at = &where.at[name->value];
+        const dwarf_name_t **at = &where.at[name->value + (name->xram ? 0x10000 : 0)];
         if (!*at || where_rank(name) > where_rank(*at))
             *at = name;
+    }
+}
+
+void program_where_xram(uint16_t addr, program_where_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->overlay = OVERLAY_NONE;
+    if (!where.built || where.opened != program_opened || where.loaded != where_loaded())
+        where_build();
+    if (!where.built)
+        return;
+    const dwarf_name_t **at = where.at + 0x10000;
+    if (at[addr])
+    {
+        out->label = at[addr]->name;
+        out->size = where_size(at[addr]);
+    }
+    for (uint32_t a = addr; addr - a < 0x400; a--)
+    {
+        if (at[a])
+        {
+            if (!where_size(at[a]) || addr - a < where_size(at[a]))
+            {
+                out->base = at[a]->name;
+                out->offset = addr - a;
+            }
+            break;
+        }
+        if (!a)
+            break;
     }
 }
 
@@ -199,7 +236,7 @@ void program_where(uint16_t addr, program_where_t *out)
     if (where.at[addr])
     {
         out->label = where.at[addr]->name;
-        out->size = where.at[addr]->size;
+        out->size = where_size(where.at[addr]);
     }
     /* The nearest symbol before it, when its size reaches or is not known and
      * it is in the same section. */
@@ -208,7 +245,7 @@ void program_where(uint16_t addr, program_where_t *out)
         const dwarf_name_t *name = where.at[a];
         if (name)
         {
-            if (!name->size || addr - a < name->size)
+            if (!where_size(name) || addr - a < where_size(name))
             {
                 out->base = name->name;
                 out->offset = addr - a;

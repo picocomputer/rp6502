@@ -63,6 +63,9 @@ typedef struct
 } program_where_t;
 void program_where(uint16_t addr, program_where_t *out);
 
+/* The same for an address of XRAM, where there are only the names. */
+void program_where_xram(uint16_t addr, program_where_t *out);
+
 /* What a name is asked for. */
 typedef enum
 {

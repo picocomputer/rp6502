@@ -28,6 +28,12 @@ void code_draw(const char *title, bool *open);
 void code_history_draw(const char *title, bool *open);
 void code_breakpoints_draw(const char *title, bool *open);
 
+/* The Memory and Memory Segments windows (mem.cc), and a byte of RAM or XRAM
+ * brought into view in Memory. */
+void mem_draw(const char *title, bool *open);
+void mem_segments_draw(const char *title, bool *open);
+void mem_show(bool xram, uint16_t addr);
+
 /* The Call Stack and Variables windows (vars.cc). */
 void vars_stack_draw(const char *title, bool *open);
 void vars_draw(const char *title, bool *open);

@@ -66,8 +66,6 @@ extern "C"
 #include "chips/ui/ui_util.h"
 #include "chips/ui/ui_settings.h"
 #include "chips/ui/ui_chip.h"
-#include "chips/ui/ui_memedit.h"
-#include "chips/ui/ui_memmap.h"
 #include "chips/ui/ui_audio.h"
 #define CHIPS_UTIL_IMPL        /* emit w65c02dasm_op (the disassembler ui_dbg calls) */
 #include "chips/util/w65c02dasm.h"   /* WDC 65C02 disassembler */
@@ -87,8 +85,8 @@ static ui_dbg_t g_dbg;
 static std::string g_clipboard_in;
 static ui_w65c02_t g_cpuwin;
 static ui_m6522_t g_viawin;
-static ui_memedit_t g_memedit;
-static ui_memmap_t g_memmap;
+static bool g_mem_open = false;      /* our "Memory" (mem.cc) */
+static bool g_segments_open = false; /* our "Memory Segments" (mem.cc) */
 static ui_ria_t g_ria;
 static ui_dasm_t g_dasm;
 static ui_audio_t g_audio;
@@ -295,44 +293,6 @@ static uint8_t mem_read(int layer, uint16_t addr, void *user)
     return mem_peek(addr);
 }
 
-/* ui_memedit callbacks. Layer 0 is RAM ($0000-$FFEF of the 6502 space; the RIA
- * register file lives in it at $FFE0); layer 1 is XRAM, which the system maps at $10000-$1FFFF (its
- * own 64KB bank — the 6502 reaches it only through the RIA's RW0/RW1 windows);
- * layer 2 is the 512-byte RIA xstack ($000-$1FF, a top-down LIFO). dbgui_draw
- * scopes the window's max_addr to 512 while that layer is selected, so the editor
- * only addresses $000-$1FF there; the bound below is a defensive guard. */
-static uint8_t memedit_read(int layer, uint16_t addr, void *user)
-{
-    (void)user;
-    switch (layer)
-    {
-    case 1:
-        return xram[addr];
-    case 2:
-        return addr < XSTACK_SIZE ? xstack[addr] : 0;
-    default:
-        return mem_peek(addr);
-    }
-}
-
-static void memedit_write(int layer, uint16_t addr, uint8_t data, void *user)
-{
-    (void)user;
-    switch (layer)
-    {
-    case 1:
-        xram[addr] = data;
-        break;
-    case 2:
-        if (addr < XSTACK_SIZE)
-            xstack[addr] = data;
-        break;
-    default:
-        mem_poke(addr, data);
-        break;
-    }
-}
-
 /* Third-party credits, the same text --credits prints. */
 static void draw_credits(void)
 {
@@ -465,8 +425,8 @@ static void dbgui_collect_settings(void)
     ui_dbg_save_settings(&g_dbg, &g_settings);
     ui_w65c02_save_settings(&g_cpuwin, &g_settings);
     ui_m6522_save_settings(&g_viawin, &g_settings);
-    ui_memedit_save_settings(&g_memedit, &g_settings);
-    ui_memmap_save_settings(&g_memmap, &g_settings);
+    ui_settings_add(&g_settings, "Memory", g_mem_open);
+    ui_settings_add(&g_settings, "Memory Segments", g_segments_open);
     ui_ria_save_settings(&g_ria, &g_settings);
     ui_dasm_save_settings(&g_dasm, &g_settings);
     ui_audio_save_settings(&g_audio, &g_settings);
@@ -512,8 +472,8 @@ static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
     ui_dbg_load_settings(&g_dbg, &g_settings);
     ui_w65c02_load_settings(&g_cpuwin, &g_settings);
     ui_m6522_load_settings(&g_viawin, &g_settings);
-    ui_memedit_load_settings(&g_memedit, &g_settings);
-    ui_memmap_load_settings(&g_memmap, &g_settings);
+    g_mem_open = ui_settings_isopen(&g_settings, "Memory");
+    g_segments_open = ui_settings_isopen(&g_settings, "Memory Segments");
     ui_ria_load_settings(&g_ria, &g_settings);
     ui_dasm_load_settings(&g_dasm, &g_settings);
     ui_audio_load_settings(&g_audio, &g_settings);
@@ -684,9 +644,9 @@ static void dbgui_draw_menu(void)
             ImGui::MenuItem("Breakpoints", nullptr, &g_breaks_open);
             ImGui::MenuItem("Stopwatch", nullptr, &g_dbg.ui.stopwatch.open);
             ImGui::Separator();
-            ImGui::MenuItem("Memory", nullptr, &g_memedit.open);
+            ImGui::MenuItem("Memory", nullptr, &g_mem_open);
             ImGui::MenuItem("Memory Heatmap", nullptr, &g_dbg.ui.heatmap.open);
-            ImGui::MenuItem("Memory Segments", nullptr, &g_memmap.open);
+            ImGui::MenuItem("Memory Segments", nullptr, &g_segments_open);
             ImGui::EndMenu();
         }
         /* Our own Options (replaces vendor ui_util_options_menu, whose trailing
@@ -771,89 +731,6 @@ static void dbgui_draw_menu(void)
         }
         ImGui::EndMainMenuBar();
     }
-}
-
-/* The memory map: the sections in no region, a layer for each region of
- * sections, then one for each region where overlays take turns, with the one that is loaded lit. ui_memmap holds
- * UI_MEMMAP_MAX_REGIONS bands a layer, so a program with more sections gets
- * another layer. */
-static unsigned g_memmap_gen = (unsigned)-1; /* force the first build */
-static void dbgui_build_memmap(void)
-{
-    static std::vector<dwarf_section_t> sections;
-    ui_memmap_reset(&g_memmap);
-    g_memmap_gen = program_generation();
-    sections.resize(256);
-    sections.resize((size_t)dwarf_line_sections(program_lines(), sections.data(), (int)sections.size()));
-    /* What is in no region, then each region that holds segments. */
-    std::vector<const char *> rows{nullptr};
-    for (const dwarf_section_t &s : sections)
-        if (s.overlay == OVERLAY_NONE && s.region &&
-            std::none_of(rows.begin(), rows.end(), [&](const char *r) { return r && !strcmp(r, s.region); }))
-            rows.push_back(s.region);
-    int bands;
-    for (const char *row : rows)
-    {
-        bands = UI_MEMMAP_MAX_REGIONS;
-        for (const dwarf_section_t &s : sections)
-        {
-            if (s.overlay != OVERLAY_NONE || (row && s.region ? strcmp(row, s.region) != 0 : row != s.region))
-                continue;
-            if (bands == UI_MEMMAP_MAX_REGIONS)
-            {
-                if (g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
-                    return;
-                ui_memmap_layer(&g_memmap, row ? row : "(anonymous)");
-                bands = 0;
-            }
-            ui_memmap_region(&g_memmap, s.name, s.addr, (int)std::min(s.size, (uint32_t)0x10000), true);
-            bands++;
-        }
-    }
-    const overlays_t *ov = program_overlays();
-    for (int i = 0; i < ov->count; i++)
-    {
-        bool first = !ov->at[i].xram;
-        for (int j = 0; j < i; j++)
-            first = first && strcmp(ov->at[j].region, ov->at[i].region);
-        if (!first || g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
-            continue;
-        ui_memmap_layer(&g_memmap, ov->at[i].region);
-        /* A band covers those before it, so the loaded one comes last. */
-        bands = 0;
-        for (int pass = 0; pass < 2; pass++)
-            for (int j = i; j < ov->count && bands < UI_MEMMAP_MAX_REGIONS - 1 + pass; j++)
-            {
-                if (ov->at[j].loaded != (pass == 1) || strcmp(ov->at[j].region, ov->at[i].region))
-                    continue;
-                uint32_t low = 0x10000, high = 0;
-                for (const dwarf_section_t &s : sections)
-                    if (s.overlay == j)
-                    {
-                        low = std::min(low, (uint32_t)s.addr);
-                        high = std::max(high, s.addr + s.size);
-                    }
-                if (low >= high)
-                    continue;
-                ui_memmap_region(&g_memmap, ov->at[j].name, (uint16_t)low, (int)(high - low), pass == 1);
-                bands++;
-            }
-    }
-}
-
-/* What is loaded changes while the program runs. A look compares every overlay
- * with memory, so it is a few times a second, and only for an open window. */
-static void dbgui_follow_memmap(void)
-{
-    static int wait;
-    if (g_memmap.open && program_overlays()->count && !wait--)
-    {
-        wait = 15;
-        program_look();
-        dbgui_build_memmap();
-    }
-    if (program_generation() != g_memmap_gen)
-        dbgui_build_memmap();
 }
 
 void dbgui_init(float display_scale)
@@ -986,35 +863,6 @@ void dbgui_init(float display_scale)
     rd.y = 30;
     ui_ria_init(&g_ria, &rd);
 
-    /* Memory editor: three layers (the 6502 space, the XRAM bank, and the RIA
-     * xstack). The layer names carry the system address ranges, since the editor
-     * itself addresses each layer 0..max_addr-1 (its read/write callbacks are
-     * 16-bit). */
-    ui_memedit_desc_t med{};
-    med.title = "Memory";
-    med.layers[0] = "RAM";
-    med.layers[1] = "XRAM";
-    med.layers[2] = "XSTACK";
-    med.read_cb = memedit_read;
-    med.write_cb = memedit_write;
-    med.max_addr = 0x10000;
-    med.x = 430;
-    med.y = 30;
-    med.h = 200;
-    med.open = false;
-    ui_memedit_init(&g_memedit, &med);
-
-    /* Memory Segments: the sections of the program and its overlays, one band each,
-     * from program.h. dbgui_build_memmap fills it; dbgui_draw rebuilds it
-     * when another program is there, or another overlay. */
-    ui_memmap_desc_t mmd{};
-    mmd.title = "Memory Segments";
-    mmd.x = 430;
-    mmd.y = 250;
-    mmd.open = false;
-    ui_memmap_init(&g_memmap, &mmd);
-    dbgui_build_memmap();
-
     /* Free-browsing disassembler, decoupled from the CPU PC (the Disassembler
      * window follows execution; this one navigates anywhere, following jumps). */
     ui_dasm_desc_t dsd{};
@@ -1056,8 +904,6 @@ void dbgui_discard(void)
     dbgui_layout_save();        /* final flush of geometry + open flags */
     ui_audio_discard(&g_audio);
     ui_dasm_discard(&g_dasm);
-    ui_memmap_discard(&g_memmap);
-    ui_memedit_discard(&g_memedit);
     ui_ria_discard(&g_ria);
     ui_m6522_discard(&g_viawin);
     ui_w65c02_discard(&g_cpuwin);
@@ -1173,9 +1019,6 @@ void dbgui_draw(void)
     }
     prev_stopped = stopped;
 
-    /* Refresh the memory-map segments if the DAP launch loaded a new program. */
-    dbgui_follow_memmap();
-
     dbgui_draw_menu();
     /* Host dockspace over the main viewport; PassthruCentralNode leaves the empty
      * center transparent so the emulated canvas shows through it. The window layer
@@ -1227,15 +1070,8 @@ void dbgui_draw(void)
 
     ui_w65c02_draw(&g_cpuwin);
     ui_m6522_draw(&g_viawin);
-    /* The hex editor shares one max_addr across all layers; scope each: XSTACK
-     * (layer 2) to its 512 bytes, RAM (layer 0) to $0000-$FFEF, else XRAM's full
-     * 64KB bank. CurLayer was chosen last frame and also keys the read/write
-     * callbacks, so the window size and the layer's data switch together. */
-    g_memedit.max_addr = (g_memedit.ed->CurLayer == 2)   ? XSTACK_SIZE
-                         : (g_memedit.ed->CurLayer == 0) ? 0xFFF0 /* RAM: $0000-$FFEF */
-                                                         : 0x10000;
-    ui_memedit_draw(&g_memedit);
-    ui_memmap_draw(&g_memmap);
+    mem_draw("Memory", &g_mem_open);
+    mem_segments_draw("Memory Segments", &g_segments_open);
     ui_dasm_draw(&g_dasm);
     ui_audio_draw(&g_audio, g_audio.open ? aud_viz_take(g_audio_samples) : 0);
 }
