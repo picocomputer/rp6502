@@ -37,6 +37,10 @@ void mem_show(bool xram, uint16_t addr);
 /* The Profiler window (prof.cc). */
 void prof_draw(const char *title, bool *open);
 
+/* The instruction that a byte of RAM is part of, as the Disassembler has it:
+ * where it begins and its bytes. False for data. */
+bool code_op_at(uint16_t addr, uint16_t *start, uint32_t *size);
+
 /* The source column of the Disassembler for the instruction at addr. */
 void code_source_text(uint16_t addr, char *out, size_t size);
 

@@ -77,8 +77,21 @@ static ImU32 segment_color(const char *name, float alpha)
     for (const char *p = name; *p; p++)
         h = (h ^ (uint8_t)*p) * 16777619u;
     float r, g, b;
-    ImGui::ColorConvertHSVtoRGB((float)(h % 360) / 360.0f, 0.55f, 0.95f, r, g, b);
+    ImGui::ColorConvertHSVtoRGB((float)(h % 360) / 360.0f, 0.45f, 0.80f, r, g, b);
     return ImGui::GetColorU32(ImVec4(r, g, b, alpha));
+}
+
+/* A byte of this window was clicked or moved to: it is chosen, with the rest
+ * of its instruction when it is part of one. */
+static void mem_choose(uint32_t a)
+{
+    uint16_t start = (uint16_t)a;
+    uint32_t bytes = 1;
+    if (g_mem == MEM_XSTACK)
+        return;
+    if (g_mem == MEM_RAM)
+        code_op_at((uint16_t)a, &start, &bytes);
+    select_set(SELECT_MEMORY, g_mem == MEM_XRAM, start, bytes);
 }
 
 void mem_show(bool xram_, uint16_t addr)
@@ -119,8 +132,7 @@ void mem_draw(const char *title, bool *open)
         else if (!*end && hex < mem_size(g_mem))
         {
             g_at = g_show = g_show_end = (int)hex;
-            if (g_mem != MEM_XSTACK)
-                select_set(SELECT_MEMORY, g_mem == MEM_XRAM, (uint16_t)hex, 1);
+            mem_choose((uint32_t)hex);
             go[0] = why[0] = 0;
         }
         else if (!why[0])
@@ -150,7 +162,19 @@ void mem_draw(const char *title, bool *open)
         mem_where(g_mem, (uint32_t)g_at, &w);
         const uint8_t v = mem_get(g_mem, (uint32_t)g_at);
         ImGui::SameLine();
-        if (w.base && w.offset)
+        uint16_t op;
+        uint32_t op_size;
+        if (g_mem == MEM_RAM && code_op_at((uint16_t)g_at, &op, &op_size))
+        {
+            /* A byte of an instruction: the instruction and its line. */
+            char text[200];
+            code_source_text(op, text, sizeof text);
+            if (w.file)
+                ImGui::Text("$%04X = $%02X %u   %s   %s:%d", g_at, v, v, text, code_base_name(w.file), w.line);
+            else
+                ImGui::Text("$%04X = $%02X %u   %s", g_at, v, v, text);
+        }
+        else if (w.base && w.offset)
             ImGui::Text("$%04X %s+%u  = $%02X %u", g_at, w.base, (unsigned)w.offset, v, v);
         else if (w.base)
             ImGui::Text("$%04X %s  = $%02X %u", g_at, w.base, v, v);
@@ -187,8 +211,7 @@ void mem_draw(const char *title, bool *open)
             g_at += move;
             g_show = g_show_end = g_at;
             g_high = false;
-            if (g_mem != MEM_XSTACK)
-                select_set(SELECT_MEMORY, g_mem == MEM_XRAM, (uint16_t)g_at, 1);
+            mem_choose((uint32_t)g_at);
         }
     }
 
@@ -264,7 +287,7 @@ void mem_draw(const char *title, bool *open)
                     if (g_mem != MEM_XSTACK && select_has(g_mem == MEM_XRAM, a, 1))
                         dl->AddRectFilled(lo, hi, ImGui::GetColorU32(ImGuiCol_HeaderActive));
                     else if (w.section)
-                        dl->AddRectFilled(lo, hi, segment_color(w.section, 0.22f));
+                        dl->AddRectFilled(lo, hi, segment_color(w.section, 0.11f));
                     if ((int)a == g_at)
                         dl->AddRect(lo, hi, col_text);
                     char hex[4];
@@ -277,8 +300,7 @@ void mem_draw(const char *title, bool *open)
                         {
                             g_at = (int)a;
                             g_high = false;
-                            if (g_mem != MEM_XSTACK)
-                                select_set(SELECT_MEMORY, g_mem == MEM_XRAM, (uint16_t)a, 1);
+                            mem_choose(a);
                         }
                         if (ImGui::BeginTooltip())
                         {

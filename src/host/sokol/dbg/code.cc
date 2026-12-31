@@ -550,7 +550,22 @@ static const char *source_of(uint16_t addr, char *text, size_t size)
     return text;
 }
 
+
 static void refresh(void);
+
+bool code_op_at(uint16_t addr, uint16_t *start, uint32_t *size)
+{
+    if (g_rows.empty())
+        refresh();
+    if (g_rows.empty())
+        return false;
+    const Row &row = g_rows[(size_t)g_row_of[addr]];
+    if (row.kind != ROW_CODE || !row.known)
+        return false;
+    *start = row.addr;
+    *size = row.size;
+    return true;
+}
 
 void code_source_text(uint16_t addr, char *out, size_t size)
 {
