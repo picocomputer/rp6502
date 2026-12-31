@@ -146,6 +146,8 @@ void code_show(uint16_t addr) { g_show = addr; }
 /* ---- the source ---- */
 
 static std::map<std::string, std::vector<std::string>> g_sources;
+/* By source file and line, where the line's code begins, among what is loaded. */
+static std::map<std::string, std::map<int, uint16_t>> g_line_addr;
 
 /* The lines of a source file, which is looked for as it is named, then from
  * the directory of the ELF file and those above it. Empty when it is not
@@ -214,6 +216,7 @@ static void make_rows(void)
     g_rows.clear();
     g_row_of.assign(0x10000, 0);
     g_sources.clear();
+    g_line_addr.clear();
     static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
     static uint8_t label[0x10000]; /* 1: a name of data is there, 2: a name too long for its row */
     const dwarf_line_t *lines = program_lines();
@@ -222,6 +225,8 @@ static void make_rows(void)
         program_where_t w;
         program_where((uint16_t)a, &w);
         start[a] = (uint8_t)((w.starts ? 1 : 0) | (ran((uint16_t)a) ? 2 : 0));
+        if (w.starts && w.file)
+            g_line_addr[w.file].emplace(w.line, (uint16_t)a); /* the lowest address stays */
         label[a] = (uint8_t)((w.label && !w.function && !w.file ? 1 : 0) | (w.label && std::strlen(w.label) > 7 ? 2 : 0));
     }
     (void)lines;
@@ -440,6 +445,25 @@ void code_where(uint16_t addr, char *out, size_t size)
         std::snprintf(out + n, size - (size_t)n, "  %s:%d", w.file, w.line);
 }
 
+/* The rows follow the program: another one, another overlay, or an
+ * instruction that ran where none was known. A look compares every overlay
+ * with memory, so it is a few times a second. */
+static void refresh(void)
+{
+    if (g_wait-- > 0)
+        return;
+    g_wait = 20;
+    if (program_overlays()->count)
+        program_look();
+    static uint32_t overlays_were;
+    uint32_t overlays_are = 0;
+    for (int i = 0; i < program_overlays()->count; i++)
+        overlays_are = overlays_are * 2 + program_overlays()->at[i].loaded;
+    if (g_rows.empty() || g_made_for != program_generation() || g_ran_more || overlays_are != overlays_were)
+        make_rows();
+    overlays_were = overlays_are;
+}
+
 /* ---- the window ---- */
 
 static bool button(const char *label, ImGuiKey key, const char *key_name, bool enabled)
@@ -467,23 +491,7 @@ void code_draw(const char *title, bool *open)
     }
     g_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
-    /* The rows follow the program: another one, another overlay, or an
-     * instruction that ran where none was known. */
-    if (g_wait-- <= 0)
-    {
-        g_wait = 20;
-        if (program_overlays()->count)
-            program_look();
-        program_where_t probe;
-        static uint32_t overlays_were;
-        uint32_t overlays_are = 0;
-        for (int i = 0; i < program_overlays()->count; i++)
-            overlays_are = overlays_are * 2 + program_overlays()->at[i].loaded;
-        program_where(0, &probe);
-        if (g_rows.empty() || g_made_for != program_generation() || g_ran_more || overlays_are != overlays_were)
-            make_rows();
-        overlays_were = overlays_are;
-    }
+    refresh();
 
     const bool running = sys_running();
     const bool stopped = running && dbg_is_stopped();
@@ -671,6 +679,7 @@ void code_history_draw(const char *title, bool *open)
         return;
     const float em = ImGui::GetFontSize();
     ImGui::SetNextWindowSize(ImVec2(em * 34, em * 24), ImGuiCond_FirstUseEver);
+    refresh();
     if (ImGui::Begin(title, open) &&
         ImGui::BeginTable("##history", 3,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable |
@@ -858,6 +867,151 @@ void code_breakpoints_draw(const char *title, bool *open)
             if (gone)
                 g_bps.erase(g_bps.begin() + (long)i--);
         }
+        ImGui::EndTable();
+    }
+    ImGui::End();
+}
+
+/* ---- Source ---- */
+
+static const char *base_name(const char *path)
+{
+    const char *slash = std::strrchr(path, '/');
+    const char *back = std::strrchr(path, '\\');
+    if (back > slash)
+        slash = back;
+    return slash ? slash + 1 : path;
+}
+
+void code_source_draw(const char *title, bool *open)
+{
+    if (!*open)
+        return;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(em * 46, em * 30), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(title, open))
+    {
+        ImGui::End();
+        return;
+    }
+    refresh();
+    static std::string shown;
+    static bool follow = true;
+    static int scroll_to = -1;
+    static int was_line;
+    static std::string was_file;
+    const bool running = sys_running();
+    const bool stopped = running && dbg_is_stopped();
+    const uint16_t pc = stopped ? dbg_stop_pc() : g_pc;
+    program_where_t at;
+    program_where(pc, &at);
+    /* The file and the line of the instruction that runs come into view when
+     * they change. */
+    if (follow && running && at.file && (was_file != at.file || was_line != at.line))
+    {
+        shown = at.file;
+        scroll_to = at.line;
+    }
+    was_file = at.file ? at.file : "";
+    was_line = at.line;
+    if (shown.empty() && !g_line_addr.empty())
+        shown = g_line_addr.begin()->first;
+    if (!shown.empty() && !g_line_addr.count(shown) && g_made_for == program_generation() && !g_rows.empty())
+        shown = g_line_addr.empty() ? "" : g_line_addr.begin()->first;
+
+    ImGui::SetNextItemWidth(em * 20);
+    if (ImGui::BeginCombo("##file", shown.empty() ? "" : base_name(shown.c_str())))
+    {
+        for (const auto &file : g_line_addr)
+        {
+            if (ImGui::Selectable(base_name(file.first.c_str()), file.first == shown))
+            {
+                shown = file.first;
+                follow = false;
+            }
+            ImGui::SetItemTooltip("%s", file.first.c_str());
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Follow", &follow);
+    ImGui::SetItemTooltip("Show the line that runs");
+    if (g_line_addr.empty())
+        ImGui::TextDisabled("The source is known from the ELF file of a program, and this one has none.");
+    const std::vector<std::string> empty;
+    const std::vector<std::string> &lines = shown.empty() ? empty : source_lines(shown.c_str());
+    if (!shown.empty() && lines.empty())
+        ImGui::TextDisabled("%s is not found", shown.c_str());
+    const std::map<int, uint16_t> none;
+    const std::map<int, uint16_t> &addrs = g_line_addr.count(shown) ? g_line_addr[shown] : none;
+    const ImU32 col_pc = ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 1.0f));
+    const ImU32 col_bp = ImGui::GetColorU32(ImVec4(0.9f, 0.2f, 0.2f, 1.0f));
+    if (!lines.empty() &&
+        ImGui::BeginTable("##source", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
+    {
+        ImGui::TableSetupColumn("##mark", 0, em * 1.6f);
+        ImGui::TableSetupColumn("##line", 0, em * 3.0f);
+        ImGui::TableSetupColumn("##text", ImGuiTableColumnFlags_WidthStretch);
+        const float row_h = ImGui::GetTextLineHeightWithSpacing();
+        if (scroll_to > 0)
+        {
+            const float y = (float)(scroll_to - 1) * row_h;
+            const float top = ImGui::GetScrollY(), tall = ImGui::GetWindowHeight();
+            if (y < top || y > top + tall - row_h * 3)
+                ImGui::SetScrollY(y - tall / 3 > 0 ? y - tall / 3 : 0);
+            scroll_to = -1;
+        }
+        ImGuiListClipper clipper;
+        clipper.Begin((int)lines.size(), row_h);
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+            {
+                const int line = i + 1;
+                const auto code = addrs.find(line);
+                const bool has_code = code != addrs.end();
+                const bool here = running && at.file && shown == at.file && at.line == line;
+                ImGui::TableNextRow(0, row_h);
+                ImGui::PushID(i);
+                if (here)
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
+                ImGui::TableNextColumn();
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float h = ImGui::GetTextLineHeight();
+                ImDrawList *dl = ImGui::GetWindowDrawList();
+                if (has_code)
+                {
+                    const bool has_bp = dbg_has_breakpoint(code->second);
+                    if (ImGui::InvisibleButton("##bp", ImVec2(em * 1.6f, h)))
+                    {
+                        if (has_bp)
+                            dbg_remove_breakpoint(code->second);
+                        else
+                            dbg_add_breakpoint(code->second);
+                    }
+                    if (has_bp)
+                        dl->AddCircleFilled(ImVec2(p.x + h * 0.45f, p.y + h * 0.5f), h * 0.36f, col_bp);
+                    else if (ImGui::IsItemHovered())
+                        dl->AddCircle(ImVec2(p.x + h * 0.45f, p.y + h * 0.5f), h * 0.36f, col_bp);
+                }
+                if (here)
+                    dl->AddTriangleFilled(ImVec2(p.x + h * 0.95f, p.y + h * 0.15f), ImVec2(p.x + h * 0.95f, p.y + h * 0.85f),
+                                          ImVec2(p.x + h * 1.5f, p.y + h * 0.5f), col_pc);
+                ImGui::TableNextColumn();
+                /* A line without code is dim, and a click on one with code shows
+                 * it in the Disassembler. */
+                char number[16];
+                std::snprintf(number, sizeof number, "%4d", line);
+                if (!has_code)
+                    ImGui::TextDisabled("%s", number);
+                else if (ImGui::Selectable(number, false, ImGuiSelectableFlags_SpanAllColumns))
+                {
+                    g_show = g_cursor = code->second;
+                    g_follow = false;
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(lines[(size_t)i].c_str());
+                ImGui::PopID();
+            }
         ImGui::EndTable();
     }
     ImGui::End();

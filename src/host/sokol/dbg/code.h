@@ -28,6 +28,9 @@ void code_draw(const char *title, bool *open);
 void code_history_draw(const char *title, bool *open);
 void code_breakpoints_draw(const char *title, bool *open);
 
+/* The Source window: a file of the program with the line that runs. */
+void code_source_draw(const char *title, bool *open);
+
 /* Whether the window had the focus when it was last drawn: the step keys are
  * its own then. */
 bool code_focused(void);
