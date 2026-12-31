@@ -9,6 +9,7 @@ import contextlib
 import io
 import os
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -160,6 +161,24 @@ class Instructions(unittest.TestCase):
         for opcode, cell in enumerate(TIMES.split()):
             want = None if cell == "-" else (int(cell[0]), int(cell[0]) + len(cell) - 1)
             self.assertEqual(rp6asm.CYCLES.get(opcode), want, f"${opcode:02X}")
+
+    def test_the_disassemblers_table(self):
+        # catches: the emulator's Disassembler writes an instruction, or counts its
+        # cycles, as the assembler does not
+        written = {
+            "IMP": "", "IMM": " #$12", "ZP": " $12", "ZPX": " $12,x", "ZPY": " $12,y", "ABS": " $1234",
+            "ABSX": " $1234,x", "ABSY": " $1234,y", "INDX": " ($12,x)", "INDY": " ($12),y", "IND": " ($12)",
+            "JIND": " ($1234)", "JINDX": " ($1234,x)", "REL": " *", "ZPREL": " $12,*",
+        }  # fmt: skip
+        with open(os.path.join(HERE, "..", "..", "src", "host", "sokol", "dbg", "ops.h")) as f:
+            rows = re.findall(r'\{"(\w*)", OP_(\w+), (\d), (true|false)\},', f.read())
+        self.assertEqual(len(rows), 256)
+        cells = [c.strip() for row in MATRIX.strip().splitlines() for c in row.split(" | ")]
+        for opcode, (name, mode, cycles, more) in enumerate(rows):
+            with self.subTest(f"${opcode:02X}"):
+                self.assertEqual(name + written[mode] if name else "-", cells[opcode])
+                times = rp6asm.CYCLES.get(opcode)
+                self.assertEqual((int(cycles), more == "true"), (times.min, times.max > times.min) if times else (0, False))
 
     def test_spellings(self):
         self.assertEqual(code(" LDA #1\n ASL A\n asl\n Inc a"), bytes.fromhex("A901 0A 0A 1A"))

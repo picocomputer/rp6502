@@ -277,3 +277,36 @@ UTEST(program, an_address_means_what_is_loaded)
 }
 
 UTEST_MAIN()
+
+/* catches: a window that names an address shows another symbol's name, or takes
+ * the middle of an instruction for the start of a line of source */
+UTEST(where, names_an_address)
+{
+    ASSERT_TRUE(program_open(TEST_FIXTURE));
+    program_where_t w;
+    program_where(0x0ca4, &w);
+    ASSERT_STREQ("g_i8", w.label);
+    ASSERT_FALSE(w.function);
+    ASSERT_TRUE(w.file == NULL);
+    program_where(0x0cb3, &w);
+    ASSERT_TRUE(w.label == NULL);
+    ASSERT_STREQ("g_rect", w.base);
+    ASSERT_EQ(1u, w.offset);
+
+    uint16_t main_addr;
+    ASSERT_TRUE(dwarf_line_func_addr(program_lines(), "main", &main_addr, NULL));
+    program_where(main_addr, &w);
+    ASSERT_STREQ("main", w.label);
+    ASSERT_TRUE(w.function);
+    ASSERT_TRUE(w.starts);
+    ASSERT_TRUE(w.file != NULL && w.line > 0);
+    ASSERT_TRUE(w.section != NULL);
+    program_where((uint16_t)(main_addr + 1), &w);
+    ASSERT_TRUE(w.label == NULL);
+    ASSERT_STREQ("main", w.base);
+    ASSERT_EQ(1u, w.offset);
+    ASSERT_FALSE(w.starts);
+    program_close();
+    program_where(0x0ca4, &w);
+    ASSERT_TRUE(w.label == NULL && w.base == NULL && w.file == NULL);
+}

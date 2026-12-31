@@ -4,15 +4,15 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * On-screen machine debugger overlay, shown only in debug mode (--debug/--dap).
- * Hosts floooh/chips ui_dbg (disassembly), a forked ui_m6502 (CPU; our ui_w65c02.h,
- * with the 6510 I/O-port panel removed) and ui_m6522 (VIA) as VIEWS, plus small native
- * windows (run/step/breakpoints, RIA) that drive the one engine in dbg.c. Layout
- * persistence lives in dbgui_layout.cc. The DAP adapter drives the same dbg.c, so VS Code and
- * this overlay stay consistent. We never let ui_dbg drive the CPU: ui_dbg_tick
- * runs every cycle (heatmap/history/PC plus its breakpoint engine, the only
- * evaluator of the non-EXEC types), but a trap only files a break request with
- * dbg.c, which gates the CPU; we reflect its stop-state into ui_dbg for display.
- * We never set ui_dbg's step_mode, so it never self-steps.
+ * The Disassembler, Execution History and Breakpoints windows are ours (code.cc),
+ * as are the RIA's (ui_ria.h) and the small native ones here. The rest are
+ * floooh/chips views: a forked ui_m6502 (CPU; our ui_w65c02.h), ui_m6522 (VIA),
+ * the memory editor and map, and of ui_dbg its heatmap and stopwatch. All of
+ * them drive or read the one engine in dbg.c, which the DAP adapter drives too,
+ * so VS Code and this overlay stay consistent. ui_dbg never drives the CPU:
+ * ui_dbg_tick runs every cycle for its heatmap and stopwatch, we reflect dbg.c's
+ * stop-state into it, and we never set its step_mode, so it never self-steps.
+ * Layout persistence lives in dbgui_layout.cc.
  */
 
 #include "imgui.h"
@@ -94,7 +94,8 @@ static ui_dasm_t g_dasm;
 static ui_audio_t g_audio;
 static float g_audio_samples[AUD_VIZ_SAMPLES];
 static bool g_inited;
-static bool g_control_open = false;  /* the native "Debug Control" window */
+static bool g_history_open = false;  /* our "Execution History" (code.cc) */
+static bool g_breaks_open = false;   /* our "Breakpoints" (code.cc) */
 static bool g_code_open = false;     /* our "Disassembler" (code.cc) */
 static bool g_open_asked;            /* File > Open ROM, for after the machine's lock */
 static bool g_step_keys;             /* a window with the step keys has the focus */
@@ -329,112 +330,6 @@ static void memedit_write(int layer, uint16_t addr, uint8_t data, void *user)
     }
 }
 
-/* Where an address is in the program: "$0205 main  src/main.c:12", with what
- * of it is known. */
-static void dbgui_where(uint16_t addr, char *out, size_t size)
-{
-    const char *func = dwarf_line_addr_to_func(program_lines(), addr);
-    const char *file;
-    int line;
-    int n = std::snprintf(out, size, "$%04X", addr);
-    if (func && n < (int)size)
-        n += std::snprintf(out + n, size - (size_t)n, " %s", func);
-    if (dwarf_line_addr_to_src(program_lines(), addr, &file, &line) && n < (int)size)
-        std::snprintf(out + n, size - (size_t)n, "  %s:%d", file, line);
-}
-
-/* The native control window: where the program is, step/continue/pause and the
- * breakpoints, all driving dbg.c (the same engine VS Code drives over DAP). Its
- * keys are the Disassembler's, and like those they act only while this window
- * has the focus: every other key is the program's. */
-static void draw_control(void)
-{
-    if (!g_control_open)
-        return;
-    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 28, ImGui::GetFontSize() * 16), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Debug Control", &g_control_open))
-    {
-        char where[160];
-        const bool running = sys_running();
-        const bool stopped = running && dbg_is_stopped();
-        if (!running)
-            ImGui::Text("Exited with code %d", proc_get_exit_code()); /* no CPU to step/pause */
-        else
-        {
-            dbgui_where(stopped ? dbg_stop_pc() : g_dbg.dbg.cur_op_pc, where, sizeof where);
-            ImGui::Text("%s %s", stopped ? "Paused at" : "Running at", where);
-        }
-
-        const bool focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-        g_step_keys = g_step_keys || focus;
-        auto button = [&](const char *label, ImGuiKey key, const char *key_name, bool enabled) {
-            ImGui::BeginDisabled(!enabled);
-            bool hit = ImGui::Button(label);
-            ImGui::SetItemTooltip("%s", key_name);
-            ImGui::EndDisabled();
-            return enabled && (hit || (focus && ImGui::IsKeyPressed(key, key != ImGuiKey_F5 && key != ImGuiKey_F6)));
-        };
-        if (button("Continue", ImGuiKey_F5, "F5", stopped))
-            dbg_continue();
-        ImGui::SameLine();
-        if (button("Pause", ImGuiKey_F6, "F6", running && !stopped))
-            dbg_request_pause();
-        ImGui::SameLine();
-        if (button("Step Into", ImGuiKey_F11, "F11", stopped))
-            dbg_step(DBG_STEP_INSTR);
-        ImGui::SameLine();
-        if (button("Step Over", ImGuiKey_F10, "F10", stopped))
-            dbg_step(DBG_STEP_LINE_OVER);
-
-        ImGui::SeparatorText("Breakpoints");
-        static char text[64];
-        static char why[128];
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-        bool add = ImGui::InputTextWithHint("##at", "name or hex address", text, sizeof text,
-                                            ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::SameLine();
-        add = ImGui::Button("Add") || add;
-        if (add && text[0])
-        {
-            program_value_t value;
-            char *end;
-            unsigned long hex = std::strtoul(text[0] == '$' ? text + 1 : text, &end, 16);
-            why[0] = 0;
-            if (program_look_up(PROGRAM_ADDRESS, text, std::strlen(text), &value, why, sizeof why) &&
-                value.address && !value.xram)
-                dbg_add_breakpoint((uint16_t)value.value), text[0] = why[0] = 0;
-            else if (!*end && hex <= 0xFFFF)
-                dbg_add_breakpoint((uint16_t)hex), text[0] = why[0] = 0;
-            else if (!why[0])
-                std::snprintf(why, sizeof why, "'%s' is no address", text);
-        }
-        if (why[0])
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
-
-        static uint16_t at[256];
-        int count = dbg_breakpoints(at, 256);
-        if (count && ImGui::BeginTable("##breakpoints", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY))
-        {
-            ImGui::TableSetupColumn("where", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("remove", ImGuiTableColumnFlags_WidthFixed);
-            for (int i = 0; i < count; i++)
-            {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                dbgui_where(at[i], where, sizeof where);
-                ImGui::TextUnformatted(where);
-                ImGui::TableNextColumn();
-                ImGui::PushID(i);
-                if (ImGui::SmallButton("Remove"))
-                    dbg_remove_breakpoint(at[i]);
-                ImGui::PopID();
-            }
-            ImGui::EndTable();
-        }
-    }
-    ImGui::End();
-}
-
 /* Third-party credits, the same text --credits prints. */
 static void draw_credits(void)
 {
@@ -572,7 +467,8 @@ static void dbgui_collect_settings(void)
     ui_ria_save_settings(&g_ria, &g_settings);
     ui_dasm_save_settings(&g_dasm, &g_settings);
     ui_audio_save_settings(&g_audio, &g_settings);
-    ui_settings_add(&g_settings, "Debug Control", g_control_open);
+    ui_settings_add(&g_settings, "Execution History", g_history_open);
+    ui_settings_add(&g_settings, "Breakpoints", g_breaks_open);
     ui_settings_add(&g_settings, "Disassembler", g_code_open);
     ui_settings_add(&g_settings, "Credits", g_credits_open);
     ui_settings_add(&g_settings, "ROM Help", g_rom_help_open);
@@ -615,7 +511,8 @@ static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
     ui_ria_load_settings(&g_ria, &g_settings);
     ui_dasm_load_settings(&g_dasm, &g_settings);
     ui_audio_load_settings(&g_audio, &g_settings);
-    g_control_open = ui_settings_isopen(&g_settings, "Debug Control");
+    g_history_open = ui_settings_isopen(&g_settings, "Execution History");
+    g_breaks_open = ui_settings_isopen(&g_settings, "Breakpoints");
     g_code_open = ui_settings_isopen(&g_settings, "Disassembler");
     g_credits_open = ui_settings_isopen(&g_settings, "Credits");
     g_rom_help_open = ui_settings_isopen(&g_settings, "ROM Help");
@@ -768,13 +665,11 @@ static void dbgui_draw_menu(void)
         }
         if (ImGui::BeginMenu("Debug"))
         {
-            ImGui::MenuItem("Debug Control", nullptr, &g_control_open);
-            ImGui::Separator();
             ImGui::MenuItem("Disassembler", nullptr, &g_code_open);
             ImGui::MenuItem("Disassembly Browser", nullptr, &g_dasm.open);
-            ImGui::MenuItem("Execution History", nullptr, &g_dbg.ui.history.open);
+            ImGui::MenuItem("Execution History", nullptr, &g_history_open);
             ImGui::Separator();
-            ImGui::MenuItem("Breakpoints", nullptr, &g_dbg.ui.breakpoints.open);
+            ImGui::MenuItem("Breakpoints", nullptr, &g_breaks_open);
             ImGui::MenuItem("Stopwatch", nullptr, &g_dbg.ui.stopwatch.open);
             ImGui::Separator();
             ImGui::MenuItem("Memory", nullptr, &g_memedit.open);
@@ -1046,6 +941,10 @@ void dbgui_init(float display_scale)
     dd.keys.step_tick = {ImGuiKey_F8, "F8"};
     dd.keys.toggle_breakpoint = {ImGuiKey_F9, "F9"};
     ui_dbg_init(&g_dbg, &dd);
+    /* Of ui_dbg only the heatmap and the stopwatch are offered. The names of
+     * its other windows are ours now (code.cc), so its own get others. */
+    g_dbg.ui.history.title = "Execution History (chips)";
+    g_dbg.ui.breakpoints.title = "Breakpoints (chips)";
     /* We own stepping/breakpoints via dbg.c; tell ui_dbg an external debugger is
      * in control so it doesn't steal window focus on every stop. */
     ui_dbg_external_debugger_connected(&g_dbg);
@@ -1174,38 +1073,6 @@ void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale)
     sappimgui_track_frame();
 }
 
-/* Does ui_dbg's breakpoint list hold an execution breakpoint at addr? */
-static bool ui_has_exec_bp(uint16_t addr)
-{
-    for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-        if (g_dbg.dbg.breakpoints[i].type == UI_DBG_BREAKTYPE_EXEC &&
-            g_dbg.dbg.breakpoints[i].addr == addr)
-            return true;
-    return false;
-}
-
-/* Does ui_dbg's list hold an ENABLED execution breakpoint at addr? Only enabled
- * ones are armed in dbg.c; a disabled one lives in ui_dbg's list alone. */
-static bool ui_has_enabled_exec_bp(uint16_t addr)
-{
-    for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-        if (g_dbg.dbg.breakpoints[i].type == UI_DBG_BREAKTYPE_EXEC &&
-            g_dbg.dbg.breakpoints[i].enabled &&
-            g_dbg.dbg.breakpoints[i].addr == addr)
-            return true;
-    return false;
-}
-
-/* Delete-breakpoint fix, kept out of the vendored ui_dbg.h: its "Delete?" modal
- * deletes breakpoints[delete_breakpoint_index], but the per-frame mirror below
- * reshuffles that list, so a click-frame index is stale by the time the user
- * confirms. Track the target by identity (addr+type) and re-point the index each
- * frame the modal is open (see the two blocks around ui_dbg_draw). */
-static bool g_del_bp_pending;
-static uint16_t g_del_bp_addr;
-static int g_del_bp_type;
-static int g_del_bp_prev_index = -1; /* ui_dbg_init sets delete_breakpoint_index to -1 */
-
 /* Dockspace central-node rect in framebuffer pixels, refreshed each dbgui_draw and
  * read by the window layer to size the emulated canvas (see dbgui_canvas_rect). */
 static int g_canvas_x, g_canvas_y, g_canvas_w, g_canvas_h;
@@ -1321,59 +1188,11 @@ void dbgui_draw(void)
     code_draw("Disassembler", &g_code_open);
     g_step_keys = code_focused();
     sappimgui_draw();
-    draw_control();
+    code_history_draw("Execution History", &g_history_open);
+    code_breakpoints_draw("Breakpoints", &g_breaks_open);
     draw_credits();
     draw_rom_help();
     ui_ria_draw(&g_ria);
-
-    /* dbg.c is the authoritative run/stop engine + EXEC breakpoint store (shared
-     * with the DAP adapter); ui_dbg's gutter/toolbar/hotkeys are a front-end
-     * bridged to it. The non-EXEC types (Byte/Word/IRQ/NMI) live only in ui_dbg's
-     * list: its tick engine evaluates them and dbgui_tick bridges a trap into a
-     * dbg.c stop. Mirror dbg.c's breakpoints into ui_dbg's list so the disassembly
-     * gutter shows them (and remember the set), let ui_dbg draw — during which the
-     * user may toggle a gutter dot, press F9, or click a toolbar button — then
-     * push the resulting EXEC deltas back to dbg.c after the draw. ui_dbg's list
-     * is fixed at UI_DBG_MAX_BREAKPOINTS; mirror only the breakpoints in the
-     * displayed disassembly window (line_array) so every visible dot shows even
-     * when dbg.c holds more than that across the 64K space. */
-    uint16_t before[UI_DBG_MAX_BREAKPOINTS];
-    int n_before = 0;
-    /* Drop last frame's ENABLED-EXEC mirror (rebuilt from dbg.c below), but keep
-     * the user's non-EXEC entries AND any user-disabled EXEC entries — dbg.c only
-     * holds armed (enabled) addresses, so a disabled EXEC bp exists only here and
-     * must survive the wipe or the user's disable is reverted every frame. */
-    int keep = 0;
-    for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-        if (g_dbg.dbg.breakpoints[i].type != UI_DBG_BREAKTYPE_EXEC ||
-            !g_dbg.dbg.breakpoints[i].enabled)
-            g_dbg.dbg.breakpoints[keep++] = g_dbg.dbg.breakpoints[i];
-    g_dbg.dbg.num_breakpoints = keep;
-    for (int li = 0; li < UI_DBG_NUM_LINES && g_dbg.dbg.num_breakpoints < UI_DBG_MAX_BREAKPOINTS; li++)
-    {
-        uint16_t a = g_dbg.ui.line_array[li].addr;
-        if (dbg_has_breakpoint(a) && !ui_has_exec_bp(a)) /* line_array repeats addr in the backtrace half */
-        {
-            before[n_before++] = a;
-            ui_dbg_add_breakpoint(&g_dbg, a);
-        }
-    }
-
-    /* The mirror just rebuilt breakpoints[]; re-resolve a pending delete's row
-     * index from its captured identity. A vanished target -> -1, so upstream's
-     * `index >= 0` guard closes the modal without deleting (fail-safe). */
-    if (g_del_bp_pending)
-    {
-        int idx = -1;
-        for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-            if (g_dbg.dbg.breakpoints[i].addr == g_del_bp_addr &&
-                g_dbg.dbg.breakpoints[i].type == g_del_bp_type)
-            {
-                idx = i;
-                break;
-            }
-        g_dbg.dbg.delete_breakpoint_index = idx;
-    }
 
     /* ui_dbg's own toolbar (Continue/Over/Into/Tick/Break) and hotkeys
      * (F5/F10/F11/F8/F6) record their action in ui_dbg's state; translate it into
@@ -1381,21 +1200,6 @@ void dbgui_draw(void)
      * harmless. */
     bool ui_was_stopped = ui_dbg_stopped(&g_dbg);
     ui_dbg_draw(&g_dbg);
-    /* Snapshot the delete target's identity on the frame the modal opens (index
-     * went -1 -> >=0; no mirror ran between the click and here, so the row is
-     * exact), and clear when it closes (index back to -1). */
-    {
-        int cur = g_dbg.dbg.delete_breakpoint_index;
-        if (cur >= 0 && g_del_bp_prev_index < 0 && cur < g_dbg.dbg.num_breakpoints)
-        {
-            g_del_bp_addr = g_dbg.dbg.breakpoints[cur].addr;
-            g_del_bp_type = g_dbg.dbg.breakpoints[cur].type;
-            g_del_bp_pending = true;
-        }
-        if (cur < 0)
-            g_del_bp_pending = false;
-        g_del_bp_prev_index = cur;
-    }
     if (g_dbg.dbg.step_mode == UI_DBG_STEPMODE_OVER)
         dbg_step(DBG_STEP_LINE_OVER);
     else if (g_dbg.dbg.step_mode != UI_DBG_STEPMODE_NONE) /* INTO / TICK -> one instruction */
@@ -1405,21 +1209,6 @@ void dbgui_draw(void)
     else if (!ui_was_stopped && ui_dbg_stopped(&g_dbg))
         dbg_request_pause();                    /* Break button / F6 */
     g_dbg.dbg.step_mode = UI_DBG_STEPMODE_NONE; /* consumed; ui_dbg's own stepper stays idle */
-
-    /* Breakpoint edits the user just made in ui_dbg -> dbg.c: a removed gutter dot
-     * was in 'before' but is gone now; an added one is an exec bp dbg.c still lacks.
-     * dbg.c is unchanged since the mirror above (only ui_dbg's list moved), so the
-     * deltas are exactly the user's edits (Debug Control / DAP edits already landed
-     * in dbg.c and were mirrored in). */
-    for (int i = 0; i < n_before; i++)
-        if (!ui_has_enabled_exec_bp(before[i])) /* removed OR disabled -> disarm in dbg.c */
-            dbg_remove_breakpoint(before[i]);
-    for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-    {
-        const ui_dbg_breakpoint_t *bp = &g_dbg.dbg.breakpoints[i];
-        if (bp->type == UI_DBG_BREAKTYPE_EXEC && bp->enabled && !dbg_has_breakpoint(bp->addr))
-            dbg_add_breakpoint(bp->addr);
-    }
 
     ui_w65c02_draw(&g_cpuwin);
     ui_m6522_draw(&g_viawin);

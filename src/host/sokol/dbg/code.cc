@@ -41,6 +41,7 @@ enum : uint8_t
     ROW_CODE,   /* an instruction */
     ROW_DATA,   /* up to eight bytes */
     ROW_SOURCE, /* a line of source above its instructions */
+    ROW_LABEL,  /* a name too long to stand before what it names */
 };
 
 struct Row
@@ -50,6 +51,7 @@ struct Row
     uint8_t kind;
     bool known; /* an instruction that ran, or that a line of source made */
     bool whole; /* the source line is this one instruction, and is shown for it */
+    bool named; /* its name is in the row above */
     const char *file;
     int line;
 };
@@ -68,11 +70,68 @@ static bool g_focused;
 
 static bool ran(uint16_t a) { return g_ran[a >> 3] >> (a & 7) & 1; }
 
+/* The instructions that ran last, oldest overwritten first. */
+#define HISTORY 4096
+static uint16_t g_history[HISTORY];
+static unsigned g_history_at; /* how many ran in all; the newest is at this less one */
+
+/* The breakpoints that dbg.c does not hold: a run breakpoint that is off, and
+ * the kinds that watch memory and the interrupt lines, which are looked at
+ * here before each instruction. */
+enum : uint8_t { BP_RUN, BP_BYTE, BP_WORD, BP_IRQ, BP_NMI, BP_KINDS };
+static const char *const bp_kinds[] = {"Run at", "Byte at", "Word at", "IRQ", "NMI"};
+static const char *const bp_conds[] = {"==", "!=", ">", "<", ">=", "<="};
+struct Bp
+{
+    uint8_t kind, cond;
+    uint16_t addr;
+    int val;
+    bool enabled;
+    bool was; /* what it watches was so at the last look, so it stops once */
+    bool hit; /* it stopped the program last */
+};
+static std::vector<Bp> g_bps;
+
+static bool bp_true(const Bp &bp)
+{
+    const int v = bp.kind == BP_BYTE ? sram[bp.addr] : sram[bp.addr] | sram[(uint16_t)(bp.addr + 1)] << 8;
+    switch (bp.cond)
+    {
+    case 0: return v == bp.val;
+    case 1: return v != bp.val;
+    case 2: return v > bp.val;
+    case 3: return v < bp.val;
+    case 4: return v >= bp.val;
+    default: return v <= bp.val;
+    }
+}
+
 void code_tick(uint64_t pins)
 {
+    static uint64_t pins_were;
+    const uint64_t rose = pins & ~pins_were;
+    pins_were = pins;
+    for (Bp &bp : g_bps)
+        if (bp.enabled && ((bp.kind == BP_IRQ && (rose & W65C02_IRQ)) || (bp.kind == BP_NMI && (rose & W65C02_NMI))))
+        {
+            bp.hit = true;
+            dbg_request_break();
+        }
     if (!(pins & W65C02_SYNC))
         return;
     g_pc = (uint16_t)(pins & 0xFFFF);
+    g_history[g_history_at++ % HISTORY] = g_pc;
+    for (Bp &bp : g_bps)
+        if (bp.kind == BP_BYTE || bp.kind == BP_WORD)
+        {
+            const bool is = bp_true(bp);
+            if (is && !bp.was && bp.enabled)
+            {
+                bp.hit = true;
+                dbg_request_break();
+            }
+            bp.was = is;
+        }
     if (!ran(g_pc))
     {
         g_ran[g_pc >> 3] |= (uint8_t)(1u << (g_pc & 7));
@@ -156,14 +215,14 @@ static void make_rows(void)
     g_row_of.assign(0x10000, 0);
     g_sources.clear();
     static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
-    static uint8_t label[0x10000]; /* 1: a name of data is there */
+    static uint8_t label[0x10000]; /* 1: a name of data is there, 2: a name too long for its row */
     const dwarf_line_t *lines = program_lines();
     for (uint32_t a = 0; a < 0x10000; a++)
     {
         program_where_t w;
         program_where((uint16_t)a, &w);
         start[a] = (uint8_t)((w.starts ? 1 : 0) | (ran((uint16_t)a) ? 2 : 0));
-        label[a] = w.label && !w.function && !w.file;
+        label[a] = (uint8_t)((w.label && !w.function && !w.file ? 1 : 0) | (w.label && std::strlen(w.label) > 7 ? 2 : 0));
     }
     (void)lines;
     bool code = false;
@@ -171,7 +230,7 @@ static void make_rows(void)
     int last_line = 0;
     for (uint32_t a = 0; a < 0x10000;)
     {
-        if (label[a] && !start[a])
+        if ((label[a] & 1) && !start[a])
             code = false;
         if (start[a] || code)
         {
@@ -183,7 +242,7 @@ static void make_rows(void)
                 fits = !start[a + i];
             if (fits && (start[a] || op->name[0]))
             {
-                Row row = {(uint16_t)a, (uint8_t)size, ROW_CODE, start[a] != 0, false, nullptr, 0};
+                Row row = {(uint16_t)a, (uint8_t)size, ROW_CODE, start[a] != 0, false, false, nullptr, 0};
                 program_where_t w;
                 program_where((uint16_t)a, &w);
                 if (w.file && w.starts && (w.file != last_file || w.line != last_line))
@@ -198,9 +257,14 @@ static void make_rows(void)
                     if (is_assembly(w.file) && only && source_line(w.file, w.line))
                         row.whole = true;
                     else if (source_line(w.file, w.line))
-                        g_rows.push_back({(uint16_t)a, 0, ROW_SOURCE, true, false, w.file, w.line});
+                        g_rows.push_back({(uint16_t)a, 0, ROW_SOURCE, true, false, false, w.file, w.line});
                     row.file = w.file;
                     row.line = w.line;
+                }
+                if ((label[a] & 2) && !row.whole)
+                {
+                    g_rows.push_back({(uint16_t)a, 0, ROW_LABEL, true, false, false, nullptr, 0});
+                    row.named = true;
                 }
                 for (uint32_t i = 0; i < size; i++)
                     g_row_of[a + i] = (int)g_rows.size();
@@ -215,9 +279,11 @@ static void make_rows(void)
         uint32_t size = 1;
         while (size < 8 && a + size < 0x10000 && !start[a + size] && !label[a + size])
             size++;
+        if (label[a] & 2)
+            g_rows.push_back({(uint16_t)a, 0, ROW_LABEL, false, false, false, nullptr, 0});
         for (uint32_t i = 0; i < size; i++)
             g_row_of[a + i] = (int)g_rows.size();
-        g_rows.push_back({(uint16_t)a, (uint8_t)size, ROW_DATA, false, false, nullptr, 0});
+        g_rows.push_back({(uint16_t)a, (uint8_t)size, ROW_DATA, false, false, (label[a] & 2) != 0, nullptr, 0});
         a += size;
     }
     g_ran_more = false;
@@ -236,6 +302,18 @@ static int name_of(uint16_t addr, bool zp, char *out, size_t size)
         return std::snprintf(out, size, "%s", w.label);
     if (w.base && !w.function)
         return std::snprintf(out, size, "%s+%u", w.base, (unsigned)w.offset);
+    /* The registers every program has, by the names of rp6asm.inc. */
+    static const struct { uint16_t addr; uint8_t size; const char *name; } regs[] = {
+        {0xFFD0, 16, "VIA"}, {0xFFE0, 1, "RIA_READY"}, {0xFFE1, 1, "RIA_TX"}, {0xFFE2, 1, "RIA_RX"},
+        {0xFFE3, 1, "RIA_VSYNC"}, {0xFFE4, 1, "RIA_RW0"}, {0xFFE5, 1, "RIA_STEP0"}, {0xFFE6, 2, "RIA_ADDR0"},
+        {0xFFE8, 1, "RIA_RW1"}, {0xFFE9, 1, "RIA_STEP1"}, {0xFFEA, 2, "RIA_ADDR1"}, {0xFFEC, 1, "RIA_XSTACK"},
+        {0xFFED, 2, "RIA_ERRNO"}, {0xFFEF, 1, "RIA_OP"}, {0xFFF0, 1, "RIA_IRQ"}, {0xFFF1, 1, "RIA_SPIN"},
+        {0xFFF2, 1, "RIA_BUSY"}, {0xFFF4, 1, "RIA_A"}, {0xFFF6, 1, "RIA_X"}, {0xFFF8, 2, "RIA_SREG"},
+    };
+    for (const auto &r : regs)
+        if (addr >= r.addr && addr - r.addr < r.size)
+            return addr == r.addr ? std::snprintf(out, size, "%s", r.name)
+                                  : std::snprintf(out, size, "%s+%u", r.name, (unsigned)(addr - r.addr));
     return std::snprintf(out, size, zp ? "$%02X" : "$%04X", addr);
 }
 
@@ -301,7 +379,7 @@ static void written(const Row &row, char *out, size_t size)
         text[n++] = '|';
         text[n] = 0;
     }
-    if (w.label)
+    if (w.label && !row.named)
     {
         char name[80];
         std::snprintf(name, sizeof name, "%s:", w.label);
@@ -309,6 +387,44 @@ static void written(const Row &row, char *out, size_t size)
     }
     else
         std::snprintf(out, size, "        %s", text);
+}
+
+/* The source column of the instruction at addr, as the Disassembler has it. */
+static const char *source_of(uint16_t addr, char *text, size_t size)
+{
+    if (g_rows.empty())
+        return "";
+    const Row &row = g_rows[(size_t)g_row_of[addr]];
+    const char *line = row.whole && row.addr == addr ? source_line(row.file, row.line) : nullptr;
+    if (line)
+        return line;
+    Row at = row;
+    if (row.addr != addr || row.kind != ROW_CODE)
+        at = {addr, 1, ROW_CODE, false, false, false, nullptr, 0};
+    written(at, text, size);
+    return text;
+}
+
+/* A symbol or a hex address that was typed, as an address. On a failure why
+ * says why. */
+static bool typed_address(const char *text, uint16_t *addr, char *why, size_t why_size)
+{
+    program_value_t value;
+    char *end;
+    unsigned long hex = std::strtoul(text[0] == '$' ? text + 1 : text, &end, 16);
+    why[0] = 0;
+    if (program_look_up(PROGRAM_ADDRESS, text, std::strlen(text), &value, why, why_size) && value.address && !value.xram)
+        *addr = (uint16_t)value.value;
+    else if (text[0] && !*end && hex <= 0xFFFF)
+        *addr = (uint16_t)hex;
+    else
+    {
+        if (!why[0])
+            std::snprintf(why, why_size, "'%s' is no address", text);
+        return false;
+    }
+    why[0] = 0;
+    return true;
 }
 
 /* Where the program is, in words: "$0205 main  src/main.c:12". */
@@ -403,18 +519,13 @@ void code_draw(const char *title, bool *open)
     ImGui::SetNextItemWidth(em * 12);
     if (ImGui::InputTextWithHint("##go", "go to symbol or address", go, sizeof go, ImGuiInputTextFlags_EnterReturnsTrue) && go[0])
     {
-        program_value_t value;
-        char *end;
-        unsigned long hex = std::strtoul(go[0] == '$' ? go + 1 : go, &end, 16);
-        why[0] = 0;
-        if (program_look_up(PROGRAM_ADDRESS, go, std::strlen(go), &value, why, sizeof why) && value.address && !value.xram)
-            g_show = g_cursor = (int)(value.value & 0xFFFF), why[0] = go[0] = 0;
-        else if (!*end && hex <= 0xFFFF)
-            g_show = g_cursor = (int)hex, why[0] = go[0] = 0;
-        else if (!why[0])
-            std::snprintf(why, sizeof why, "'%s' is no address", go);
-        if (!why[0])
+        uint16_t addr;
+        if (typed_address(go, &addr, why, sizeof why))
+        {
+            g_show = g_cursor = addr;
             g_follow = false;
+            go[0] = 0;
+        }
     }
     if (why[0])
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
@@ -474,7 +585,7 @@ void code_draw(const char *title, bool *open)
                 const bool has_bp = row.kind == ROW_CODE && dbg_has_breakpoint(row.addr);
                 if (at_pc)
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
-                else if (row.kind != ROW_SOURCE && (int)row.addr == g_cursor)
+                else if (row.kind != ROW_SOURCE && row.kind != ROW_LABEL && (int)row.addr == g_cursor)
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_Header, 0.5f));
 
                 /* The mark: a breakpoint's dot and the arrow of the instruction
@@ -501,6 +612,15 @@ void code_draw(const char *title, bool *open)
                                               ImVec2(p.x + h * 1.5f, p.y + h * 0.5f), col_pc);
                 }
 
+                if (row.kind == ROW_LABEL)
+                {
+                    program_where_t w;
+                    program_where(row.addr, &w);
+                    ImGui::TableSetColumnIndex(4);
+                    ImGui::Text("%s:", w.label ? w.label : "");
+                    ImGui::PopID();
+                    continue;
+                }
                 if (row.kind == ROW_SOURCE)
                 {
                     ImGui::TableSetColumnIndex(4);
@@ -538,6 +658,206 @@ void code_draw(const char *title, bool *open)
                     ImGui::PopStyleColor();
                 ImGui::PopID();
             }
+        ImGui::EndTable();
+    }
+    ImGui::End();
+}
+
+/* ---- Execution History ---- */
+
+void code_history_draw(const char *title, bool *open)
+{
+    if (!*open)
+        return;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(em * 34, em * 24), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin(title, open) &&
+        ImGui::BeginTable("##history", 3,
+                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable |
+                              ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
+    {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Ago", 0, em * 3.0f);
+        ImGui::TableSetupColumn("Address", 0, em * 4.3f);
+        ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide);
+        ImGui::TableHeadersRow();
+        /* The newest first: the instruction that runs next, then the one before. */
+        const unsigned count = g_history_at < HISTORY ? g_history_at : HISTORY;
+        const unsigned newest = g_history_at;
+        ImGuiListClipper clipper;
+        clipper.Begin((int)count);
+        char text[256];
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+            {
+                const uint16_t addr = g_history[(newest - 1 - (unsigned)i) % HISTORY];
+                ImGui::TableNextRow();
+                ImGui::PushID(i);
+                ImGui::TableNextColumn();
+                std::snprintf(text, sizeof text, "%d", i);
+                if (ImGui::Selectable(text, false, ImGuiSelectableFlags_SpanAllColumns))
+                {
+                    g_show = g_cursor = addr;
+                    g_follow = false;
+                }
+                ImGui::TableNextColumn();
+                ImGui::Text("%04X", addr);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(source_of(addr, text, sizeof text));
+                ImGui::PopID();
+            }
+        ImGui::EndTable();
+    }
+    ImGui::End();
+}
+
+/* ---- Breakpoints ---- */
+
+void code_breakpoints_draw(const char *title, bool *open)
+{
+    if (!*open)
+        return;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(em * 38, em * 18), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(title, open))
+    {
+        ImGui::End();
+        return;
+    }
+    /* A stop that one of these made is told once the program goes on. */
+    if (sys_running() && !dbg_is_stopped())
+        for (Bp &bp : g_bps)
+            bp.hit = false;
+
+    static int kind, cond;
+    static char at[64], val[16], why[128];
+    ImGui::SetNextItemWidth(em * 6);
+    ImGui::Combo("##kind", &kind, bp_kinds, BP_KINDS);
+    const bool has_addr = kind <= BP_WORD, has_val = kind == BP_BYTE || kind == BP_WORD;
+    bool add = false;
+    if (has_addr)
+    {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(em * 12);
+        add = ImGui::InputTextWithHint("##at", "symbol or address", at, sizeof at, ImGuiInputTextFlags_EnterReturnsTrue);
+    }
+    if (has_val)
+    {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(em * 3.5f);
+        ImGui::Combo("##cond", &cond, bp_conds, 6);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(em * 5);
+        add = ImGui::InputTextWithHint("##val", "value", val, sizeof val, ImGuiInputTextFlags_EnterReturnsTrue) || add;
+    }
+    ImGui::SameLine();
+    add = ImGui::Button("Add") || add;
+    if (add)
+    {
+        uint16_t addr = 0;
+        char *end = val;
+        long v = 0;
+        why[0] = 0;
+        if (has_val)
+        {
+            v = val[0] == '$' ? std::strtol(val + 1, &end, 16) : std::strtol(val, &end, 0);
+            if (!val[0] || *end)
+                std::snprintf(why, sizeof why, "'%s' is no number", val);
+        }
+        if (!why[0] && (!has_addr || typed_address(at, &addr, why, sizeof why)))
+        {
+            if (kind == BP_RUN)
+                dbg_add_breakpoint(addr);
+            else
+            {
+                Bp bp = {(uint8_t)kind, (uint8_t)cond, addr, (int)v, true, false, false};
+                bp.was = has_val && bp_true(bp); /* what is so already does not stop it */
+                g_bps.push_back(bp);
+            }
+            at[0] = val[0] = 0;
+        }
+    }
+    if (why[0])
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", why);
+
+    if (ImGui::BeginTable("##breakpoints", 4,
+                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
+                              ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
+    {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_NoResize, em * 2.0f);
+        ImGui::TableSetupColumn("Stops when", 0, em * 9.0f);
+        ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_NoResize, em * 4.5f);
+        ImGui::TableHeadersRow();
+        char text[256];
+        int id = 0;
+        /* dbg.c's, which the Disassembler's marks and the editor set too. */
+        static uint16_t armed[256];
+        const int count = dbg_breakpoints(armed, 256);
+        for (int i = 0; i < count; i++)
+        {
+            ImGui::TableNextRow();
+            ImGui::PushID(id++);
+            ImGui::TableNextColumn();
+            bool on = true;
+            if (ImGui::Checkbox("##on", &on))
+            {
+                dbg_remove_breakpoint(armed[i]);
+                g_bps.push_back({BP_RUN, 0, armed[i], 0, false, false, false});
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted("it runs");
+            ImGui::TableNextColumn();
+            code_where(armed[i], text, sizeof text);
+            if (ImGui::Selectable(text))
+            {
+                g_show = g_cursor = armed[i];
+                g_follow = false;
+            }
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("Remove"))
+                dbg_remove_breakpoint(armed[i]);
+            ImGui::PopID();
+        }
+        for (size_t i = 0; i < g_bps.size(); i++)
+        {
+            Bp &bp = g_bps[i];
+            ImGui::TableNextRow();
+            ImGui::PushID(id++);
+            if (bp.hit)
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(1.0f, 0.85f, 0.2f, 0.18f)));
+            ImGui::TableNextColumn();
+            bool gone = false;
+            if (ImGui::Checkbox("##on", &bp.enabled) && bp.kind == BP_RUN)
+            {
+                dbg_add_breakpoint(bp.addr); /* on again: it is dbg.c's */
+                gone = true;
+            }
+            ImGui::TableNextColumn();
+            if (bp.kind == BP_RUN)
+                ImGui::TextUnformatted("it runs");
+            else if (bp.kind == BP_IRQ || bp.kind == BP_NMI)
+                ImGui::Text("%s comes", bp_kinds[bp.kind]);
+            else
+                ImGui::Text(bp.kind == BP_BYTE ? "byte %s $%02X" : "word %s $%04X", bp_conds[bp.cond], bp.val);
+            ImGui::TableNextColumn();
+            if (bp.kind <= BP_WORD)
+            {
+                code_where(bp.addr, text, sizeof text);
+                if (ImGui::Selectable(text) && bp.kind == BP_RUN)
+                {
+                    g_show = g_cursor = bp.addr;
+                    g_follow = false;
+                }
+            }
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("Remove"))
+                gone = true;
+            ImGui::PopID();
+            if (gone)
+                g_bps.erase(g_bps.begin() + (long)i--);
+        }
         ImGui::EndTable();
     }
     ImGui::End();

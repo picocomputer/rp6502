@@ -143,6 +143,11 @@ static bool where_made(const char *name)
     return false;
 }
 
+static int where_rank(const dwarf_name_t *name)
+{
+    return name->function ? 4 : name->type ? 3 : name->size ? 2 : name->name[0] != '_';
+}
+
 static void where_build(void)
 {
     if (!where.at)
@@ -163,9 +168,11 @@ static void where_build(void)
             name->value < 0 || name->value > 0xFFFF || !overlays_visible(&program.overlays, name->overlay) ||
             where_made(name->name))
             continue;
-        /* Of two names for an address, the function, then the one with a size. */
+        /* Of two names for an address, the one the source has: a function,
+         * then a variable, then what has a size, and last a name of the
+         * linker's, such as __data_start. */
         const dwarf_name_t **at = &where.at[name->value];
-        if (!*at || (name->function && !(*at)->function) || (name->size && !(*at)->size && !(*at)->function))
+        if (!*at || where_rank(name) > where_rank(*at))
             *at = name;
     }
 }

@@ -24,6 +24,10 @@ void code_tick(uint64_t pins);
 /* The window, between ImGui's NewFrame and Render, with the machine held. */
 void code_draw(const char *title, bool *open);
 
+/* The Execution History and Breakpoints windows. */
+void code_history_draw(const char *title, bool *open);
+void code_breakpoints_draw(const char *title, bool *open);
+
 /* Whether the window had the focus when it was last drawn: the step keys are
  * its own then. */
 bool code_focused(void);
