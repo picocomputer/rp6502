@@ -22,6 +22,7 @@ extern "C"
 #include "core/api/proc.h"
 #include "core/dap/dbg.h"
 #include "core/dap/program.h"
+#include "core/ria/regs.h"
 #include "core/sys/sys.h"
 #include "core/wdc/cpu.h"
 #include "core/wdc/sram.h"
@@ -69,6 +70,14 @@ static int g_show = -1;     /* an address to scroll to */
 static int g_cursor = -1;   /* the address of the row that was clicked */
 static bool g_focused;
 
+/* A byte as the 6502 reads it: the RIA's registers, where the program's own
+ * calls end, are the RIA's and not RAM. Without what a read of one does. */
+static uint8_t peek(uint32_t a)
+{
+    a &= 0xFFFF;
+    return a >= 0xFFE0 ? regs[a & 0x1F] : sram[a];
+}
+
 static bool ran(uint16_t a) { return g_ran[a >> 3] >> (a & 7) & 1; }
 
 /* The instructions that ran last, oldest overwritten first. */
@@ -95,7 +104,7 @@ static std::vector<Bp> g_bps;
 
 static bool bp_true(const Bp &bp)
 {
-    const int v = bp.kind == BP_BYTE ? sram[bp.addr] : sram[bp.addr] | sram[(uint16_t)(bp.addr + 1)] << 8;
+    const int v = bp.kind == BP_BYTE ? peek(bp.addr) : peek(bp.addr) | peek((uint16_t)(bp.addr + 1)) << 8;
     switch (bp.cond)
     {
     case 0: return v == bp.val;
@@ -214,6 +223,31 @@ static bool is_assembly(const char *file)
 
 /* ---- the rows ---- */
 
+/* The registers every program has, by the names of rp6asm.inc, and the
+ * vectors after them. From RIA_SPIN to the RTS they are a few instructions
+ * that the RIA writes: where a call waits and gets its result. */
+static const struct { uint16_t addr; uint8_t size; const char *name; } ria_names[] = {
+    {0xFFD0, 16, "VIA"}, {0xFFE0, 1, "RIA_READY"}, {0xFFE1, 1, "RIA_TX"}, {0xFFE2, 1, "RIA_RX"},
+    {0xFFE3, 1, "RIA_VSYNC"}, {0xFFE4, 1, "RIA_RW0"}, {0xFFE5, 1, "RIA_STEP0"}, {0xFFE6, 2, "RIA_ADDR0"},
+    {0xFFE8, 1, "RIA_RW1"}, {0xFFE9, 1, "RIA_STEP1"}, {0xFFEA, 2, "RIA_ADDR1"}, {0xFFEC, 1, "RIA_XSTACK"},
+    {0xFFED, 2, "RIA_ERRNO"}, {0xFFEF, 1, "RIA_OP"}, {0xFFF0, 1, "RIA_IRQ"}, {0xFFF1, 1, "RIA_SPIN"},
+    {0xFFF2, 1, "RIA_BUSY"}, {0xFFF4, 1, "RIA_A"}, {0xFFF6, 1, "RIA_X"}, {0xFFF8, 2, "RIA_SREG"},
+    {0xFFFA, 2, "NMI"}, {0xFFFC, 2, "RESET"}, {0xFFFE, 2, "IRQ"},
+};
+
+/* The name of an address: the program's, or a register's. */
+static const char *label_of(uint16_t addr)
+{
+    program_where_t w;
+    program_where(addr, &w);
+    if (w.label)
+        return w.label;
+    for (const auto &r : ria_names)
+        if (r.addr == addr && addr >= 0xFFE0)
+            return r.name;
+    return nullptr;
+}
+
 /* Whether the instruction leaves nothing to run after it. */
 static bool ends_flow(uint8_t opcode)
 {
@@ -228,7 +262,7 @@ static void make_rows(void)
     g_sources.clear();
     g_line_addr.clear();
     static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
-    static uint8_t label[0x10000]; /* 1: a name of data is there, 2: a name too long for its row */
+    static uint8_t label[0x10000]; /* 1: a name with a size that is no function is there: data, 2: a name too long for its row */
     const dwarf_line_t *lines = program_lines();
     for (uint32_t a = 0; a < 0x10000; a++)
     {
@@ -237,9 +271,19 @@ static void make_rows(void)
         start[a] = (uint8_t)((w.starts ? 1 : 0) | (ran((uint16_t)a) ? 2 : 0));
         if (w.starts && w.file)
             g_line_addr[w.file].emplace(w.line, (uint16_t)a); /* the lowest address stays */
-        label[a] = (uint8_t)((w.label && !w.function && !w.file ? 1 : 0) | (w.label && std::strlen(w.label) > 7 ? 2 : 0));
+        label[a] = (uint8_t)((w.label && !w.function && !w.file && w.size ? 1 : 0) | (w.label && std::strlen(w.label) > 7 ? 2 : 0));
     }
     (void)lines;
+    /* The registers: each on a row of its own, and the instructions among them. */
+    for (const auto &r : ria_names)
+        if (r.addr >= 0xFFE0)
+            label[r.addr] = (uint8_t)(1 | (std::strlen(r.name) > 7 ? 2 : 0));
+    for (uint32_t a : {0xFFF1u, 0xFFF3u, 0xFFF5u, 0xFFF7u})
+    {
+        start[a] |= 1;
+        label[a] &= (uint8_t)~1;
+    }
+    label[0xFFF2] = label[0xFFF4] = label[0xFFF6] = 0; /* operands of those */
     bool code = false;
     const char *last_file = nullptr;
     int last_line = 0;
@@ -249,7 +293,7 @@ static void make_rows(void)
             code = false;
         if (start[a] || code)
         {
-            const op_t *op = &ops[sram[a]];
+            const op_t *op = &ops[peek(a)];
             uint32_t size = op->name[0] ? op_size[op->mode] : 1;
             /* An instruction that the next known one begins inside of is not one. */
             bool fits = a + size <= 0x10000;
@@ -284,7 +328,7 @@ static void make_rows(void)
                 for (uint32_t i = 0; i < size; i++)
                     g_row_of[a + i] = (int)g_rows.size();
                 g_rows.push_back(row);
-                code = !ends_flow(sram[a]);
+                code = !ends_flow(peek(a));
                 a += size;
                 continue;
             }
@@ -317,15 +361,7 @@ static int name_of(uint16_t addr, bool zp, char *out, size_t size)
         return std::snprintf(out, size, "%s", w.label);
     if (w.base && !w.function)
         return std::snprintf(out, size, "%s+%u", w.base, (unsigned)w.offset);
-    /* The registers every program has, by the names of rp6asm.inc. */
-    static const struct { uint16_t addr; uint8_t size; const char *name; } regs[] = {
-        {0xFFD0, 16, "VIA"}, {0xFFE0, 1, "RIA_READY"}, {0xFFE1, 1, "RIA_TX"}, {0xFFE2, 1, "RIA_RX"},
-        {0xFFE3, 1, "RIA_VSYNC"}, {0xFFE4, 1, "RIA_RW0"}, {0xFFE5, 1, "RIA_STEP0"}, {0xFFE6, 2, "RIA_ADDR0"},
-        {0xFFE8, 1, "RIA_RW1"}, {0xFFE9, 1, "RIA_STEP1"}, {0xFFEA, 2, "RIA_ADDR1"}, {0xFFEC, 1, "RIA_XSTACK"},
-        {0xFFED, 2, "RIA_ERRNO"}, {0xFFEF, 1, "RIA_OP"}, {0xFFF0, 1, "RIA_IRQ"}, {0xFFF1, 1, "RIA_SPIN"},
-        {0xFFF2, 1, "RIA_BUSY"}, {0xFFF4, 1, "RIA_A"}, {0xFFF6, 1, "RIA_X"}, {0xFFF8, 2, "RIA_SREG"},
-    };
-    for (const auto &r : regs)
+    for (const auto &r : ria_names)
         if (addr >= r.addr && addr - r.addr < r.size)
             return addr == r.addr ? std::snprintf(out, size, "%s", r.name)
                                   : std::snprintf(out, size, "%s+%u", r.name, (unsigned)(addr - r.addr));
@@ -335,9 +371,9 @@ static int name_of(uint16_t addr, bool zp, char *out, size_t size)
 /* The instruction at addr, as the assembler reads it. */
 static void instruction(uint16_t addr, char *out, size_t size)
 {
-    const uint8_t opcode = sram[addr];
+    const uint8_t opcode = peek(addr);
     const op_t *op = &ops[opcode];
-    const uint8_t b1 = sram[(uint16_t)(addr + 1)], b2 = sram[(uint16_t)(addr + 2)];
+    const uint8_t b1 = peek((uint16_t)(addr + 1)), b2 = peek((uint16_t)(addr + 2));
     const uint16_t word = (uint16_t)(b1 | b2 << 8);
     char n[96], m[96];
     if (!op->name[0])
@@ -388,16 +424,17 @@ static void written(const Row &row, char *out, size_t size)
         text[n++] = '|';
         for (int i = 0; i < row.size; i++)
         {
-            const uint8_t c = sram[(uint16_t)(row.addr + i)];
+            const uint8_t c = peek((uint16_t)(row.addr + i));
             text[n++] = c >= 32 && c < 127 ? (char)c : '.';
         }
         text[n++] = '|';
         text[n] = 0;
     }
-    if (w.label && !row.named)
+    const char *label = label_of(row.addr);
+    if (label && !row.named)
     {
         char name[80];
-        std::snprintf(name, sizeof name, "%s:", w.label);
+        std::snprintf(name, sizeof name, "%s:", label);
         std::snprintf(out, size, "%-7s %s", name, text);
     }
     else
@@ -646,10 +683,9 @@ void code_draw(const char *title, bool *open)
 
                 if (row.kind == ROW_LABEL)
                 {
-                    program_where_t w;
-                    program_where(row.addr, &w);
+                    const char *name = label_of(row.addr);
                     ImGui::TableSetColumnIndex(4);
-                    ImGui::Text("%s:", w.label ? w.label : "");
+                    ImGui::Text("%s:", name ? name : "");
                     ImGui::PopID();
                     continue;
                 }
@@ -673,11 +709,11 @@ void code_draw(const char *title, bool *open)
                 ImGui::TableNextColumn();
                 int n = 0;
                 for (int b = 0; b < row.size; b++)
-                    n += std::snprintf(text + n, sizeof text - (size_t)n, b ? " %02X" : "%02X", sram[(uint16_t)(row.addr + b)]);
+                    n += std::snprintf(text + n, sizeof text - (size_t)n, b ? " %02X" : "%02X", peek((uint16_t)(row.addr + b)));
                 ImGui::TextUnformatted(text);
                 ImGui::TableNextColumn();
-                if (row.kind == ROW_CODE && ops[sram[row.addr]].name[0])
-                    ImGui::Text("%d%s", ops[sram[row.addr]].cycles, ops[sram[row.addr]].more ? "+" : "");
+                if (row.kind == ROW_CODE && ops[peek(row.addr)].name[0])
+                    ImGui::Text("%d%s", ops[peek(row.addr)].cycles, ops[peek(row.addr)].more ? "+" : "");
                 ImGui::TableNextColumn();
                 const char *line = row.whole ? source_line(row.file, row.line) : nullptr;
                 if (!line)

@@ -256,6 +256,9 @@ void program_where(uint16_t addr, program_where_t *out)
         if (!a)
             break;
     }
+    /* A function of assembly can be one by the symbol table alone. */
+    if (out->base && !out->function && dwarf_line_addr_to_func(program.lines, addr))
+        out->function = true;
     if (dwarf_line_addr_to_src(program.lines, addr, &out->file, &out->line))
         out->starts = dwarf_line_starts(program.lines, addr);
     else
