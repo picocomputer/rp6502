@@ -205,30 +205,50 @@ static void prof_text(FILE *out, const char *key, const char *text, int line)
     fputc('"', out);
 }
 
-void prof_write(FILE *out)
+void prof_each(void (*each)(void *user, const prof_row_t *row), void *user)
 {
-    const char *before = "[";
     for (uint32_t a = 0; prof_counts && a < 0x10000; a++)
         for (int i = 0; i <= prof_overlays; i++)
         {
             const prof_count_t *c = prof_counts[i];
             if (!c || a < prof_low[i] || (i && !overlay_covers(&program_overlays()->at[i - 1], (uint16_t)a)) || !(c += a - prof_low[i])->runs)
                 continue;
-            const char *file = NULL;
-            int line = 0;
-            const char *function = dwarf_line_func_in(program_lines(), (uint16_t)a, i - 1);
-            dwarf_line_src_in(program_lines(), (uint16_t)a, i - 1, &file, &line);
-            fprintf(out, "%s{\"address\": %u, \"runs\": %" PRIu64 ", \"taken\": ", before, (unsigned)a, c->runs);
-            if (c->branch)
-                fprintf(out, "%" PRIu64, c->taken);
-            else
-                fprintf(out, "null");
-            fprintf(out, ", \"cycles\": %" PRIu64, c->cycles);
-            prof_text(out, "overlay", i ? program_overlays()->at[i - 1].name : NULL, 0);
-            prof_text(out, "function", function, 0);
-            prof_text(out, "line", file, line);
-            fputc('}', out);
-            before = ",\n ";
+            const prof_row_t row = {(uint16_t)a, i - 1, c->runs, c->taken, c->cycles, c->branch};
+            each(user, &row);
         }
-    fprintf(out, *before == '[' ? "[]\n" : "]\n");
+}
+
+/* What prof_write has to say between the rows. */
+typedef struct
+{
+    FILE *out;
+    const char *before;
+} prof_writer_t;
+
+static void prof_write_row(void *user, const prof_row_t *row)
+{
+    prof_writer_t *w = user;
+    FILE *out = w->out;
+    const char *file = NULL;
+    int line = 0;
+    const char *function = dwarf_line_func_in(program_lines(), row->addr, row->overlay);
+    dwarf_line_src_in(program_lines(), row->addr, row->overlay, &file, &line);
+    fprintf(out, "%s{\"address\": %u, \"runs\": %" PRIu64 ", \"taken\": ", w->before, (unsigned)row->addr, row->runs);
+    if (row->branch)
+        fprintf(out, "%" PRIu64, row->taken);
+    else
+        fprintf(out, "null");
+    fprintf(out, ", \"cycles\": %" PRIu64, row->cycles);
+    prof_text(out, "overlay", row->overlay >= 0 ? program_overlays()->at[row->overlay].name : NULL, 0);
+    prof_text(out, "function", function, 0);
+    prof_text(out, "line", file, line);
+    fputc('}', out);
+    w->before = ",\n ";
+}
+
+void prof_write(FILE *out)
+{
+    prof_writer_t w = {out, "["};
+    prof_each(prof_write_row, &w);
+    fprintf(out, *w.before == '[' ? "[]\n" : "]\n");
 }

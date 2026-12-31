@@ -420,6 +420,20 @@ static const char *source_of(uint16_t addr, char *text, size_t size)
     return text;
 }
 
+static void refresh(void);
+
+void code_source_text(uint16_t addr, char *out, size_t size)
+{
+    char text[256];
+    if (g_rows.empty())
+        refresh();
+    const char *line = source_of(addr, text, sizeof text);
+    /* Without what a label's column leaves blank. */
+    while (*line == ' ')
+        line++;
+    std::snprintf(out, size, "%s", line);
+}
+
 /* A symbol or a hex address that was typed, as an address. On a failure why
  * says why. */
 static bool typed_address(const char *text, uint16_t *addr, char *why, size_t why_size)

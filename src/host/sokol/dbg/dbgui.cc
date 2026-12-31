@@ -95,6 +95,7 @@ static bool g_inited;
 static bool g_source_open = false;   /* our "Source" (code.cc) */
 static bool g_stack_open = false;    /* our "Call Stack" (vars.cc) */
 static bool g_vars_open = false;     /* our "Variables" (vars.cc) */
+static bool g_prof_open = false;     /* our "Profiler" (prof.cc) */
 static bool g_history_open = false;  /* our "Execution History" (code.cc) */
 static bool g_breaks_open = false;   /* our "Breakpoints" (code.cc) */
 static bool g_code_open = false;     /* our "Disassembler" (code.cc) */
@@ -433,6 +434,7 @@ static void dbgui_collect_settings(void)
     ui_settings_add(&g_settings, "Source", g_source_open);
     ui_settings_add(&g_settings, "Call Stack", g_stack_open);
     ui_settings_add(&g_settings, "Variables", g_vars_open);
+    ui_settings_add(&g_settings, "Profiler", g_prof_open);
     ui_settings_add(&g_settings, "Execution History", g_history_open);
     ui_settings_add(&g_settings, "Breakpoints", g_breaks_open);
     ui_settings_add(&g_settings, "Disassembler", g_code_open);
@@ -480,6 +482,7 @@ static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
     g_source_open = ui_settings_isopen(&g_settings, "Source");
     g_stack_open = ui_settings_isopen(&g_settings, "Call Stack");
     g_vars_open = ui_settings_isopen(&g_settings, "Variables");
+    g_prof_open = ui_settings_isopen(&g_settings, "Profiler");
     g_history_open = ui_settings_isopen(&g_settings, "Execution History");
     g_breaks_open = ui_settings_isopen(&g_settings, "Breakpoints");
     g_code_open = ui_settings_isopen(&g_settings, "Disassembler");
@@ -642,6 +645,7 @@ static void dbgui_draw_menu(void)
             ImGui::MenuItem("Execution History", nullptr, &g_history_open);
             ImGui::Separator();
             ImGui::MenuItem("Breakpoints", nullptr, &g_breaks_open);
+            ImGui::MenuItem("Profiler", nullptr, &g_prof_open);
             ImGui::MenuItem("Stopwatch", nullptr, &g_dbg.ui.stopwatch.open);
             ImGui::Separator();
             ImGui::MenuItem("Memory", nullptr, &g_mem_open);
@@ -1046,6 +1050,7 @@ void dbgui_draw(void)
     code_source_draw("Source", &g_source_open);
     vars_stack_draw("Call Stack", &g_stack_open);
     vars_draw("Variables", &g_vars_open);
+    prof_draw("Profiler", &g_prof_open);
     code_history_draw("Execution History", &g_history_open);
     code_breakpoints_draw("Breakpoints", &g_breaks_open);
     draw_credits();

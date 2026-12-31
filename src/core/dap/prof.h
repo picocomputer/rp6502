@@ -35,6 +35,19 @@ void prof_program(void);
  * source. null is where there is none. */
 void prof_write(FILE *out);
 
+/* The counts of one instruction that ran while the profile was on. */
+typedef struct
+{
+    uint16_t addr;
+    int overlay; /* OVERLAY_NONE when it is in none */
+    uint64_t runs, taken, cycles;
+    bool branch; /* taken counts */
+} prof_row_t;
+
+/* Calls each for every such instruction, in rising address order: what
+ * prof_write writes. */
+void prof_each(void (*each)(void *user, const prof_row_t *row), void *user);
+
 /* Called by bus.c after each cycle while the profile is on, with the bus as
  * the cycle left it. */
 void prof_cycle(uint16_t addr, uint8_t data, cpu_fetch_t fetch);

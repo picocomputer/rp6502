@@ -34,6 +34,12 @@ void mem_draw(const char *title, bool *open);
 void mem_segments_draw(const char *title, bool *open);
 void mem_show(bool xram, uint16_t addr);
 
+/* The Profiler window (prof.cc). */
+void prof_draw(const char *title, bool *open);
+
+/* The source column of the Disassembler for the instruction at addr. */
+void code_source_text(uint16_t addr, char *out, size_t size);
+
 /* The Call Stack and Variables windows (vars.cc). */
 void vars_stack_draw(const char *title, bool *open);
 void vars_draw(const char *title, bool *open);
