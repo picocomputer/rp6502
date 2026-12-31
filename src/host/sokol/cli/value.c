@@ -112,7 +112,7 @@ value_t value_from_memory(const uint8_t *data, int size, bool is_signed)
 
 /* ---------------- numbers ---------------- */
 
-static const char *const value_kinds[] = {"None", "a bool", "a number", "a text", "a list", "a hash"};
+static const char *const value_kinds[] = {"None", "bool", "number", "text", "list", "hash"};
 
 static bool value_numeric(const value_t *v)
 {
@@ -123,7 +123,7 @@ static uint64_t value_size(const value_t *v) { return v->negative ? 0 - v->bits 
 
 static value_status_t value_overflow(value_pool_t *pool)
 {
-    return value_fail(pool, VALUE_OVERFLOW, "the number does not fit in 64 bits");
+    return value_fail(pool, VALUE_OVERFLOW, "Overflow");
 }
 
 /* Sets a number from its sign and its size. */
@@ -166,8 +166,8 @@ static bool value_product(uint64_t x, uint64_t y, uint64_t *out)
 static value_status_t value_power(value_pool_t *pool, value_t *v, const value_t *b)
 {
     if (b->negative)
-        return v->bits ? value_fail(pool, VALUE_FLOAT, "floats are not allowed")
-                       : value_fail(pool, VALUE_ZERO, "division by zero");
+        return v->bits ? value_fail(pool, VALUE_FLOAT, "Floating point not supported")
+                       : value_fail(pool, VALUE_ZERO, "Division by zero");
     uint64_t x = value_size(v), result = 1;
     for (uint64_t y = b->bits; y; y >>= 1)
     {
@@ -182,7 +182,7 @@ static value_status_t value_power(value_pool_t *pool, value_t *v, const value_t 
 static value_status_t value_shift(value_pool_t *pool, value_op_t op, value_t *v, const value_t *b)
 {
     if (b->negative)
-        return value_fail(pool, VALUE_RANGE, "a shift by a negative count");
+        return value_fail(pool, VALUE_RANGE, "Negative shift count");
     const uint64_t x = value_size(v), count = b->bits;
     if (op == VALUE_SHR)
     {
@@ -216,7 +216,7 @@ value_status_t value_binary(value_pool_t *pool, value_op_t op, value_t *a, const
         return VALUE_OK;
     }
     if (!value_numeric(a) || !value_numeric(b))
-        return value_fail(pool, VALUE_TYPE, "%s is for numbers, not for %s", value_ops[op],
+        return value_fail(pool, VALUE_TYPE, "Cannot use %s on %s", value_ops[op],
                           value_kinds[value_numeric(a) ? b->kind : a->kind]);
     const bool bools = a->kind == VALUE_BOOL && b->kind == VALUE_BOOL;
     const uint64_t x = value_size(a), y = value_size(b);
@@ -237,7 +237,7 @@ value_status_t value_binary(value_pool_t *pool, value_op_t op, value_t *a, const
     case VALUE_MOD:
     {
         if (!y)
-            return value_fail(pool, VALUE_ZERO, "division by zero");
+            return value_fail(pool, VALUE_ZERO, "Division by zero");
         /* Python rounds down where C rounds toward zero. */
         const uint64_t left = x % y;
         const bool differ = a->negative != b->negative, up = differ && left;
@@ -275,7 +275,7 @@ value_status_t value_binary(value_pool_t *pool, value_op_t op, value_t *a, const
 static value_status_t value_unary(value_pool_t *pool, const char *op, const value_t *v)
 {
     return value_numeric(v) ? VALUE_OK
-                            : value_fail(pool, VALUE_TYPE, "%s is for numbers, not for %s", op, value_kinds[v->kind]);
+                            : value_fail(pool, VALUE_TYPE, "Cannot use %s on %s", op, value_kinds[v->kind]);
 }
 
 value_status_t value_negate(value_pool_t *pool, value_t *v)
@@ -301,10 +301,10 @@ value_status_t value_plus(value_pool_t *pool, value_t *v)
 value_status_t value_in_range(value_pool_t *pool, const value_t *v, int64_t low, int64_t high, int64_t *out)
 {
     if (!value_numeric(v))
-        return value_fail(pool, VALUE_TYPE, "a number is needed, not %s", value_kinds[v->kind]);
+        return value_fail(pool, VALUE_TYPE, "Number expected, got %s", value_kinds[v->kind]);
     *out = (int64_t)v->bits;
     if ((!v->negative && v->bits > (uint64_t)INT64_MAX) || *out < low || *out > high)
-        return value_fail(pool, VALUE_RANGE, "%s is not from %" PRId64 " to %" PRId64, value_shown(pool, v), low, high);
+        return value_fail(pool, VALUE_RANGE, "%s out of range, %" PRId64 " to %" PRId64, value_shown(pool, v), low, high);
     return VALUE_OK;
 }
 
@@ -425,9 +425,9 @@ value_status_t value_in(value_pool_t *pool, const value_t *a, const value_t *b, 
         return VALUE_OK;
     }
     if (b->kind != VALUE_TEXT)
-        return value_fail(pool, VALUE_TYPE, "in is for a text or a list, not for %s", value_kinds[b->kind]);
+        return value_fail(pool, VALUE_TYPE, "Cannot use in on %s", value_kinds[b->kind]);
     if (a->kind != VALUE_TEXT)
-        return value_fail(pool, VALUE_TYPE, "only a text can be in a text, not %s", value_kinds[a->kind]);
+        return value_fail(pool, VALUE_TYPE, "Text expected, got %s", value_kinds[a->kind]);
     const char *at = value_find(b->text, b->count, a->text, a->count);
     *in = at != NULL;
     if (at)
@@ -457,12 +457,12 @@ value_status_t value_index(value_pool_t *pool, value_t *v, const value_t *index)
     if (v->kind == VALUE_HASH)
         return value_entry(pool, v, index);
     if (v->kind != VALUE_TEXT && v->kind != VALUE_LIST)
-        return value_fail(pool, VALUE_TYPE, "%s has no index", value_kinds[v->kind]);
+        return value_fail(pool, VALUE_TYPE, "Cannot index %s", value_kinds[v->kind]);
     if (!value_numeric(index))
-        return value_fail(pool, VALUE_TYPE, "an index is a number, not %s", value_kinds[index->kind]);
+        return value_fail(pool, VALUE_TYPE, "Number expected, got %s", value_kinds[index->kind]);
     const uint64_t length = value_length(v), size = value_size(index);
     if (index->negative ? size > length : size >= length)
-        return value_fail(pool, VALUE_INDEX, "index %s is out of range", value_shown(pool, index));
+        return value_fail(pool, VALUE_INDEX, "Index %s out of range", value_shown(pool, index));
     const uint64_t at = index->negative ? length - size : size;
     if (v->kind == VALUE_LIST)
     {
@@ -483,7 +483,7 @@ static value_status_t value_bound(value_pool_t *pool, const value_t *v, int64_t 
     if (v->kind == VALUE_NONE)
         return VALUE_OK;
     if (!value_numeric(v))
-        return value_fail(pool, VALUE_TYPE, "an index is a number, not %s", value_kinds[v->kind]);
+        return value_fail(pool, VALUE_TYPE, "Number expected, got %s", value_kinds[v->kind]);
     const uint64_t size = value_size(v), room = (uint64_t)length;
     if (v->negative)
         *out = size > room ? (down ? -1 : 0) : length - (int64_t)size;
@@ -495,18 +495,18 @@ static value_status_t value_bound(value_pool_t *pool, const value_t *v, int64_t 
 value_status_t value_slice(value_pool_t *pool, value_t *v, const value_t parts[3])
 {
     if (v->kind != VALUE_TEXT && v->kind != VALUE_LIST)
-        return value_fail(pool, VALUE_TYPE, "%s has no index", value_kinds[v->kind]);
+        return value_fail(pool, VALUE_TYPE, "Cannot index %s", value_kinds[v->kind]);
     const int64_t length = (int64_t)value_length(v);
     bool down = false;
     uint64_t step = 1;
     if (parts[2].kind != VALUE_NONE)
     {
         if (!value_numeric(&parts[2]))
-            return value_fail(pool, VALUE_TYPE, "an index is a number, not %s", value_kinds[parts[2].kind]);
+            return value_fail(pool, VALUE_TYPE, "Number expected, got %s", value_kinds[parts[2].kind]);
         down = parts[2].negative;
         step = value_size(&parts[2]);
         if (!step)
-            return value_fail(pool, VALUE_RANGE, "the step of a slice is 0");
+            return value_fail(pool, VALUE_RANGE, "Slice step is zero");
     }
     int64_t from, to;
     value_status_t status = value_bound(pool, &parts[0], length, down, down ? length - 1 : 0, &from);

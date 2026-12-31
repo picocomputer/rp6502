@@ -2176,7 +2176,7 @@ class Symbols(dict):
             own = [s for s in lines if s.path == where]
             lines = own or [s for s in lines if s.path is None] or lines[: len(lines) == 1]
         if not lines:
-            raise KeyError(f"unknown name '{text}'")
+            raise KeyError(f"Unknown name '{text}'")
         field, why = Symbols._FORMS[form]
         if form:
             kind = "define" if form == "define" else "address"
@@ -2194,7 +2194,7 @@ class Symbols(dict):
             where = "memory as it is declared" if any(s.pieces for s in kept) else "the linked program"
             raise KeyError(f"{asked}{name} is not in {where}")
         paths = list(dict.fromkeys(f"{s.path}/{name}" for s in kept if s.path))
-        raise KeyError(f"ambiguous name '{text}'" + (": " + " ".join(paths) if paths else ""))
+        raise KeyError(f"Ambiguous name '{text}'" + (": " + " ".join(paths) if paths else ""))
 
     def __missing__(self, name):
         return self._find("", name)

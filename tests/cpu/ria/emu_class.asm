@@ -66,7 +66,7 @@ def test_emu_fails(emu):
         expect uint8(start) == 7
         expect 1
         """))
-    assert error.reason == "expected uint8(start) == 7; it is 162 == 7", error.reason
+    assert error.reason == "Expected uint8(start) == 7, got 162 == 7", error.reason
     first, status, *last = str(error).split("\n")
     where, _, message = first.partition(": error: ")
     path, _, line = where.rpartition(":")

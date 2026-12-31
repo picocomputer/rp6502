@@ -3235,7 +3235,7 @@ def test_d(emu):
         # catches: a failed line with no place, or with two
         for name, line in ("c", 12), ("d", 16):
             first, second = self.run_test(source, name)[2].splitlines()
-            self.assertEqual(first, f"p.asm:{line}: error: unknown name 'nope'")
+            self.assertEqual(first, f"p.asm:{line}: error: Unknown name 'nope'")
             self.assertRegex(second, r"^PC=\$.* ROM=.*p\.rp6502$")
         for words, want in (("--save-file", "x.sav"), "--save-file "), (("--save-file=x.sav",), "--save-file="), (
                 ("--screenshot", "x.sav"), "--screenshot "):

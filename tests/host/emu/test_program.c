@@ -223,7 +223,7 @@ static int line_at(uint16_t addr)
     return dwarf_line_addr_to_src(program_lines(), addr, &file, &line) ? line : 0;
 }
 
-/* catches: an address that means the code of an overlay that is not loaded. */
+/* catches: an address that means the code of an overlay Overlay that not loaded. */
 UTEST(program, an_address_means_what_is_loaded)
 {
     ASSERT_TRUE(program_open_beside(TEST_OVERLAYS));

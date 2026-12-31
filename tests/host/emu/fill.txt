@@ -1,4 +1,4 @@
 # The test passes --memfill 010, which rp6502-emu parses as decimal ten rather
 # than as octal eight, the value of 010 in C.
-run
+run 1
 expect uint8($C000, 2) == [10, 10]

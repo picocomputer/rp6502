@@ -36,7 +36,7 @@ def test_canvas(emu):
     # A stopped program's canvas goes back to the console on the next frame.
     emu("""
         stop
-        run
+        run 1
         """)
     size, _ = png(emu)
     assert size == (640, 480), size

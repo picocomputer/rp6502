@@ -15,6 +15,7 @@ rp6502_add_script_test(NAME state_load_after_stop COMMAND
 rp6502_add_script_test(NAME capture COMMAND capture.txt ${STDIO_ROM})
 
 rp6502_add_script_test(NAME answers COMMAND lines.py ${ADVENTURE_ROM})
+rp6502_add_script_test(NAME help COMMAND lines.py ${ADVENTURE_ROM})
 rp6502_add_script_test(NAME file COMMAND lines.py ${STDIO_ROM})
 rp6502_add_script_test(NAME devices COMMAND lines.py ${GAMEPAD_ROM})
 
@@ -34,13 +35,13 @@ rp6502_add_script_test(NAME registers COMMAND registers.txt ${ADVENTURE_ROM})
 
 rp6502_add_script_test(NAME unassigned COMMAND unassigned.txt ${ADVENTURE_ROM})
 set_tests_properties(script.unassigned PROPERTIES PASS_REGULAR_EXPRESSION
-    "[$]FF00 is unassigned")
+    "Address [$]FF00 unassigned")
 
 # The run fails on purpose, and the test checks the failure and the status
 # line after it.
 rp6502_add_script_test(NAME stuck COMMAND stuck.txt ${ADVENTURE_ROM})
 set_tests_properties(script.stuck PROPERTIES PASS_REGULAR_EXPRESSION
-    "timed out waiting for \"standing at the end of a road\"\nPC=[$][0-9A-F]+ A=[$][0-9A-F]+ X=[$][0-9A-F]+ Y=[$][0-9A-F]+ SP=[$][0-9A-F]+ P=[$][0-9A-F]+ OP=[$]16 BUSY=[$]FE RESB=1")
+    "Timeout waiting for \"standing at the end of a road\"\nPC=[$][0-9A-F]+ A=[$][0-9A-F]+ X=[$][0-9A-F]+ Y=[$][0-9A-F]+ SP=[$][0-9A-F]+ P=[$][0-9A-F]+ OP=[$]16 BUSY=[$]FE RESB=1")
 
 # The symbols tests use copies of adventure, each with an ELF file that
 # symbols_elf.py makes, so a script can load another copy and check that the

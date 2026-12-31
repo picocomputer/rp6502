@@ -9,6 +9,7 @@
 #include "host/sokol/cli/capture.h"
 #include "host/sokol/cli/devices.h"
 #include "host/sokol/cli/expr.h"
+#include "host/sokol/cli/help.h"
 #include "host/sokol/cli/hold.h"
 #include "host/sokol/cli/memory.h"
 #include "host/sokol/cli/names.h"
@@ -37,6 +38,7 @@
 #include "chips/chips/w65c02.h"
 #include "host/host.h"
 #include "osal/os.h"
+#include <ctype.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,6 +93,7 @@ static struct
 
     value_t value; /* what the line gives */
     bool has_value;
+    bool prose; /* it is for a person to read, and no value */
 
     bool busy; /* a line is not finished */
     bool done; /* but for what script_left does */
@@ -141,9 +144,9 @@ static value_status_t script_set(value_pool_t *pool, const expr_part_t *part, co
     if (script_same("status", part->name, part->len))
         return status_set(pool, part, value);
     if (part->count)
-        return value_fail(pool, VALUE_TYPE, "cannot assign to a part of %.*s", (int)part->len, part->name);
+        return value_fail(pool, VALUE_TYPE, "Cannot assign to part of %.*s", (int)part->len, part->name);
     if (value->kind != VALUE_TEXT)
-        return value_fail(pool, VALUE_TYPE, "%.*s is a text", (int)part->len, part->name);
+        return value_fail(pool, VALUE_TYPE, "%.*s expects text", (int)part->len, part->name);
     const capture_stream_t stream = capture_stream(part->name, part->len);
     if (stream != CAPTURE_COUNT)
     {
@@ -206,13 +209,13 @@ static void script_read(const char *text, size_t len)
 /* ---------------- parts of a line ---------------- */
 
 /* The number of frames, up to the end of the line. */
-static value_status_t script_frames(int64_t most, uint64_t *out)
+static value_status_t script_frames(int64_t least, int64_t most, uint64_t *out)
 {
     value_t v;
     int64_t frames;
     value_status_t status = expr_read(&script.e, "", &v);
     if (status == VALUE_OK)
-        status = value_in_range(&script.pool, &v, 0, most, &frames);
+        status = value_in_range(&script.pool, &v, least, most, &frames);
     if (status == VALUE_OK)
         *out = (uint64_t)frames;
     return status;
@@ -222,7 +225,7 @@ static value_status_t script_frames(int64_t most, uint64_t *out)
 static value_status_t script_within(void)
 {
     script.budget = SCRIPT_WAIT_FRAMES;
-    return expr_keyword(&script.e, "within") ? script_frames(UINT32_MAX, &script.budget) : expr_end(&script.e);
+    return expr_keyword(&script.e, "within") ? script_frames(0, UINT32_MAX, &script.budget) : expr_end(&script.e);
 }
 
 /* A path in quotes, with until as for expr_read. */
@@ -233,7 +236,7 @@ static value_status_t script_file(const char *until, const char **path)
     if (status != VALUE_OK)
         return status;
     if (v.kind != VALUE_TEXT || !v.count || memchr(v.text, 0, v.count))
-        return value_fail(&script.pool, VALUE_TYPE, "%s is not a path", value_shown(&script.pool, &v));
+        return value_fail(&script.pool, VALUE_TYPE, "Invalid path %s", value_shown(&script.pool, &v));
     char *text = value_alloc(&script.pool, v.count + 1);
     memcpy(text, v.text, v.count);
     text[v.count] = 0;
@@ -279,10 +282,10 @@ static value_status_t script_not(const char *what, const value_t *v)
     value_pool_t *pool = &script.pool;
     const int len = (int)script.condition_len;
     if (!e->compared)
-        return value_fail(pool, VALUE_REFUSED, "%s%.*s; it is %s", what, len, script.condition, value_shown(pool, v));
+        return value_fail(pool, VALUE_REFUSED, "%s%.*s, got %s", what, len, script.condition, value_shown(pool, v));
     if (strstr(e->compared, "in") && e->y.kind == VALUE_TEXT && capture_holds(&e->y))
         return value_fail(pool, VALUE_REFUSED, "%s%.*s", what, len, script.condition);
-    return value_fail(pool, VALUE_REFUSED, "%s%.*s; it is %s %s %s", what, len, script.condition,
+    return value_fail(pool, VALUE_REFUSED, "%s%.*s, got %s %s %s", what, len, script.condition,
                       value_shown(pool, &e->x), e->compared, value_shown(pool, &e->y));
 }
 
@@ -309,7 +312,7 @@ static value_status_t script_expect(void)
     if (status == VALUE_OK)
         status = script_holds(&holds, &v);
     if (status == VALUE_OK && !holds)
-        return script_not("expected ", &v);
+        return script_not("Expected ", &v);
     return status;
 }
 
@@ -320,7 +323,7 @@ static value_status_t script_wait_true(bool *done)
     const value_status_t status = script_holds(done, &v);
     if (status != VALUE_OK || *done || script_waits())
         return status;
-    return script_not("timed out waiting for ", &v);
+    return script_not("Timeout waiting for ", &v);
 }
 
 static value_status_t script_wait(void)
@@ -346,16 +349,15 @@ static value_status_t script_wait_at(bool *done)
     if (*done || script_waits())
         return VALUE_OK;
     hold_give_up();
-    return value_fail(&script.pool, VALUE_REFUSED, "timed out waiting for the program to reach $%04X", script.addr);
+    return value_fail(&script.pool, VALUE_REFUSED, "Timeout waiting for $%04X", script.addr);
 }
 
 static value_status_t script_run(void)
 {
     if (!expr_keyword(&script.e, "to"))
     {
-        script.budget = 1;
         script.wait = script_wait_frames;
-        return expr_more(&script.e) ? script_frames(UINT32_MAX, &script.budget) : VALUE_OK;
+        return script_frames(1, UINT32_MAX, &script.budget);
     }
     value_t v;
     int overlay;
@@ -378,11 +380,11 @@ static value_status_t script_wait_call(bool *done)
     if (*done && script.ended)
         return VALUE_REFUSED;
     if (*done && !sys_running())
-        return value_fail(&script.pool, VALUE_REFUSED, "the program ended in the call of $%04X", script.addr);
+        return value_fail(&script.pool, VALUE_REFUSED, "Program ended in the call to $%04X", script.addr);
     if (*done || script_waits() || script.ended)
         return VALUE_OK;
     script.ended = true;
-    value_fail(&script.pool, VALUE_REFUSED, "timed out waiting for the call of $%04X to return; it is at $%04X",
+    value_fail(&script.pool, VALUE_REFUSED, "Timeout waiting for the call to $%04X, now at $%04X",
                script.addr, w65c02_pc(cpu_chip()));
     hold_give_up();
     return VALUE_OK;
@@ -410,9 +412,9 @@ static value_status_t script_call(void)
         return status;
     program_look();
     if (!overlays_visible(program_overlays(), overlay))
-        return value_fail(pool, VALUE_REFUSED, "%s is not loaded", program_overlays()->at[overlay].name);
+        return value_fail(pool, VALUE_REFUSED, "Overlay %s not loaded", program_overlays()->at[overlay].name);
     if (!sys_running())
-        return value_fail(pool, VALUE_REFUSED, "the program is not running");
+        return value_fail(pool, VALUE_REFUSED, "Program not running");
     script.budget = SCRIPT_WAIT_FRAMES;
     script.wait = script_wait_call;
     script.went = true;
@@ -443,7 +445,7 @@ static value_status_t script_key(const char *word, size_t len, uint8_t *usage, u
     const char *end = word + len, *plus = memchr(word, '+', len);
     *usage = devices_key(word, (size_t)((plus ? plus : end) - word));
     if (!*usage)
-        return value_fail(&script.pool, VALUE_NAME, "unknown key '%.*s'", (int)((plus ? plus : end) - word), word);
+        return value_fail(&script.pool, VALUE_NAME, "Unknown key '%.*s'", (int)((plus ? plus : end) - word), word);
     *modifiers = 0;
     while (plus)
     {
@@ -454,7 +456,7 @@ static value_status_t script_key(const char *word, size_t len, uint8_t *usage, u
         while (i < 4 && !script_same(names[i].name, name, n))
             i++;
         if (i == 4)
-            return value_fail(&script.pool, VALUE_NAME, "unknown modifier '%.*s'", (int)n, name);
+            return value_fail(&script.pool, VALUE_NAME, "Unknown modifier '%.*s'", (int)n, name);
         *modifiers |= names[i].bit;
     }
     return VALUE_OK;
@@ -483,7 +485,7 @@ static value_status_t script_send(bool only_check, bool *done)
         if (text.kind == VALUE_TEXT)
         {
             if (memchr(text.text, 0, text.count))
-                return value_fail(&script.pool, VALUE_RANGE, "a text with \\0 cannot be typed");
+                return value_fail(&script.pool, VALUE_RANGE, "Invalid character \\0");
             char *typed = value_alloc(&script.pool, text.count + 1);
             memcpy(typed, text.text, text.count);
             typed[text.count] = 0;
@@ -513,7 +515,7 @@ static value_status_t script_send(bool only_check, bool *done)
             if (typed_free() >= VTKEY_MAX)
             {
                 if (hostkey_press(usage, modifiers, false, true) == HOSTKEY_NONE)
-                    status = value_fail(&script.pool, VALUE_REFUSED, "%.*s sends nothing", (int)len, word);
+                    status = value_fail(&script.pool, VALUE_REFUSED, "Key %.*s sends nothing", (int)len, word);
                 continue;
             }
         }
@@ -530,7 +532,7 @@ static value_status_t script_wait_sent(bool *done)
     const value_status_t status = script_send(false, done);
     if (status != VALUE_OK || *done || script_waits())
         return status;
-    return value_fail(&script.pool, VALUE_REFUSED, "timed out typing; the program does not read its input");
+    return value_fail(&script.pool, VALUE_REFUSED, "Timeout waiting for the program to read input");
 }
 
 static value_status_t script_input(void)
@@ -586,7 +588,7 @@ static value_status_t script_load_rom(void)
     /* A running program would have its memory written out from under it,
      * so a load happens only between programs. */
     if (sys_active())
-        return value_fail(&script.pool, VALUE_REFUSED, "the machine is not stopped");
+        return value_fail(&script.pool, VALUE_REFUSED, "Program already running");
     /* The program runs from a drive, so nothing names the ROM on no
      * drive from before, and its savestates name none. */
     nodrive_clear();
@@ -652,7 +654,7 @@ static value_status_t script_state(void)
         return status;
     hold_put_back();
     if (save ? !state_save_file(path, &why) : !state_load_file(path, &why))
-        return value_fail(&script.pool, VALUE_REFUSED, "cannot %s '%s': %s", save ? "save" : "load", path, why);
+        return value_fail(&script.pool, VALUE_REFUSED, "Cannot %s '%s': %s", save ? "save" : "load", path, why);
     if (save)
         return VALUE_OK;
     /* A loaded machine that runs has a program that will make an exit
@@ -674,7 +676,7 @@ static value_status_t script_screenshot(void)
     const uint32_t *picture = script_picture();
     vga_canvas_size(&w, &h);
     if (!picture || !png_write(path, w, h, picture))
-        return value_fail(&script.pool, VALUE_REFUSED, "cannot write '%s'", path);
+        return value_fail(&script.pool, VALUE_REFUSED, "Cannot write '%s'", path);
     return VALUE_OK;
 }
 
@@ -692,7 +694,7 @@ static value_status_t script_wait_wav(bool *done)
 {
     *done = !script_waits();
     if (*done && !wav_close())
-        return value_fail(&script.pool, VALUE_REFUSED, "cannot write the wav");
+        return value_fail(&script.pool, VALUE_REFUSED, "Cannot write the sound");
     return VALUE_OK;
 }
 
@@ -700,16 +702,15 @@ static value_status_t script_wav(void)
 {
     const char *path;
     value_status_t status = script_file(NULL, &path);
-    script.budget = 1;
-    if (status == VALUE_OK && expr_more(&script.e))
-        status = script_frames(SCRIPT_WAV_MAX_FRAMES, &script.budget);
+    if (status == VALUE_OK)
+        status = script_frames(1, SCRIPT_WAV_MAX_FRAMES, &script.budget);
     if (status != VALUE_OK)
         return status;
     script.wait = script_wait_wav;
     /* What nothing has played is of frames before. */
     if (script_is_open() && !wav_played())
         script_sound();
-    return wav_open(path) ? VALUE_OK : value_fail(&script.pool, VALUE_REFUSED, "cannot write '%s'", path);
+    return wav_open(path) ? VALUE_OK : value_fail(&script.pool, VALUE_REFUSED, "Cannot write '%s'", path);
 }
 
 static value_status_t script_profile(void)
@@ -734,7 +735,7 @@ static value_status_t script_profile(void)
         prof_write(out);
     const bool failed = !out || ferror(out);
     if ((out && fclose(out)) || failed)
-        return value_fail(&script.pool, VALUE_REFUSED, "cannot write '%s'", path);
+        return value_fail(&script.pool, VALUE_REFUSED, "Cannot write '%s'", path);
     return VALUE_OK;
 }
 
@@ -758,6 +759,16 @@ static const struct
     {"wav", script_wav},
     {"profile", script_profile},
 };
+
+static value_status_t script_help(const char *about)
+{
+    const char *text = help_about(about);
+    if (!text)
+        return value_fail(&script.pool, VALUE_REFUSED, "No help found");
+    script.value = value_string(text);
+    script.has_value = script.prose = true;
+    return VALUE_OK;
+}
 
 /* ---------------- a line ---------------- */
 
@@ -797,7 +808,7 @@ static value_status_t script_statement(void)
 /* Starts the line. */
 static value_status_t script_begin(void)
 {
-    script.has_value = false;
+    script.has_value = script.prose = false;
     script.wait = NULL;
     script.budget = script.elapsed = 0;
     script.held = dbg_is_stopped();
@@ -806,6 +817,14 @@ static value_status_t script_begin(void)
     script_read(script.line, expr_length(script.line, script.line_len));
     if (!expr_more(&script.e))
         return VALUE_OK;
+    char *word = value_alloc(&script.pool, script.line_len + 1);
+    memcpy(word, script.line, script.line_len);
+    word[script.line_len] = 0;
+    word += strspn(word, " \t");
+    if (*word == '?')
+        return script_help(word + 1);
+    if (!strncmp(word, "help", 4) && !isalnum((unsigned char)word[4]) && word[4] != '_')
+        return script_help(word + 4);
     for (size_t i = 0; i < sizeof script_commands / sizeof *script_commands; i++)
         if (expr_keyword(&script.e, script_commands[i].word))
             return script_commands[i].run();
@@ -823,8 +842,8 @@ static value_status_t script_go_on(bool *done)
         if (script.wait == script_wait_wav)
             wav_close();
         script.cut = true;
-        return taken ? value_fail(&script.pool, VALUE_REFUSED, "the program stopped at $%04X", dbg_stop_pc())
-                     : value_fail(&script.pool, VALUE_REFUSED, "paused; the program is not running");
+        return taken ? value_fail(&script.pool, VALUE_REFUSED, "Program stopped at $%04X", dbg_stop_pc())
+                     : value_fail(&script.pool, VALUE_REFUSED, "Program not running");
     }
     const value_status_t status = script.wait(done);
     if (status == VALUE_OK && !*done && !script.went)
@@ -856,7 +875,9 @@ static void script_die(const char *why)
 static void script_answer(bool ok)
 {
     value_pool_t *pool = &script.pool;
-    const char *json = ok && script.has_value ? value_json(pool, &script.value) : NULL;
+    const char *json = NULL;
+    if (ok && script.has_value)
+        json = script.prose && script.from != SCRIPT_STDIN ? script.value.text : value_json(pool, &script.value);
     if (script.from == SCRIPT_DEBUGGER)
     {
         script_asked_t *asked = script.asking;
@@ -1072,60 +1093,8 @@ bool script_continue(void)
 
 void script_usage(FILE *out)
 {
-    fprintf(out,
-            "\nscript lines (# comments; a file prints values as JSON, and the first line that\n"
-            "fails ends it with exit code 1; with - each line of stdin is answered with\n"
-            "ok <value> or fail <reason>):\n"
-            "  an expression, which gives its value; Python 3's syntax\n"
-            "    255 $FF 'h' \"text\\n\" True None [1, 2] value[1:3]\n"
-            "    + - * // %% ** & | ^ ~ << >> == != < <= > >= in, not in, and or not\n"
-            "    lives                   a name of the program: its address; alone on a line all\n"
-            "                            that is known about it\n"
-            "    player.x player_t.x     the address of a part, and where it is in the struct\n"
-            "    address(x) define(x) sizeof(x) countof(x)\n"
-            "                            one value of a name or of src/game.c/x\n"
-            "    uint8(lives) int16(x)   the number in memory there, of 8 to 64 bits\n"
-            "    uint8(board, 9)         a list of them\n"
-            "    xram.uint8(x) castle.uint8(x)\n"
-            "                            the same in XRAM, and in the overlay castle\n"
-            "    crc(value) crc(screenshot)\n"
-            "                            CRC-32\n"
-            "    stdout stderr console   what the program printed and nothing has used\n"
-            "    clipboard\n"
-            "    status                  pc a x y sp p op busy running exit seed memseed memfill\n"
-            "                            rom, as status.pc\n"
-            "    keyboard                keyboard.space keyboard[\"1\"] keyboard[0x2C], and num caps\n"
-            "                            scroll\n"
-            "    pad[0] to pad[3]        connected type sticks up down left right a b c x y z l1 r1\n"
-            "                            l2 r2 l3 r3 select start home lx ly rx ry lt rt\n"
-            "    mouse                   x y wheel pan left right middle back forward\n"
-            "    tablet                  the same, and hover touch\n"
-            "  an assignment, also += -= *= //= %%= &= |= ^= <<= >>=\n"
-            "    uint8(lives) = 99       memory, without what a register does\n"
-            "    status.a = 1            pc a x y sp p seed\n"
-            "    keyboard.space = 1      and pad[0].a, mouse.x, tablet.touch = [[10, 20]]\n"
-            "    clipboard = \"text\"\n"
-            "    stdout = \"\"             throws away what nothing has used\n"
-            "  a command\n"
-            "    input <item>... [within <frames>]\n"
-            "                            types \"text\", a key as left or a+ctrl+shift+alt+cmd, or\n"
-            "                            eof, the end of stdin\n"
-            "    peek <number>           reads memory as the 6502 does\n"
-            "    poke <number> <value>   writes it as the 6502 does, or the RIA in XRAM\n"
-            "    expect <expression>     fails unless it is true\n"
-            "    wait <expression> [within <frames>]\n"
-            "                            looks once a frame until it is true\n"
-            "                            a text alone means that text in stdout, and what a text\n"
-            "                            was found in is used up to there\n"
-            "    run [<frames>]          1 by default\n"
-            "    run to <address> [within <frames>]\n"
-            "    call <address> [a] [x] [y]\n"
-            "                            a routine, until it returns\n"
-            "    load \"path\"             a program, on a stopped machine\n"
-            "    start, stop\n"
-            "    state save \"file\", state load \"file\"\n"
-            "    screenshot \"file.png\"\n"
-            "    wav \"file.wav\" [<frames>]\n"
-            "    profile start, profile stop \"file.json\"\n"
-            "within is 600 frames by default.\n");
+    fputs("\nThe script language. A file prints its values as JSON, and the first line that fails\n"
+          "ends it with exit code 1. With - each line of stdin is answered with ok and the\n"
+          "value, or fail and the reason, both as JSON. # starts a comment.\n\n", out);
+    help_print(out);
 }

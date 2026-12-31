@@ -447,17 +447,93 @@ extern "C" void dap_log(int level, const char *category, const char *fmt, va_lis
     g_out_buf[g_out_len++] = '\n';
 }
 
+/* Whether a byte of the program is text, and no part of an escape sequence or a
+ * control. The debug console is no terminal.
+ *
+ * This is col_adv in src/print.asm of BASIC, with the same states, and both follow
+ * the VGA terminal. A change to one goes in the other. */
+class Plain
+{
+public:
+    bool text(uint8_t c)
+    {
+        if (c < 0x20)
+        {
+            if (c == 0x1B)
+                state = AFTER_ESC;
+            else if (c == 0x18 || c == 0x1A || (state == STRING && c == 0x07))
+                state = NONE;
+            return (c == '\n' || c == '\t') && state != STRING;
+        }
+        switch (state)
+        {
+        case NONE:
+            return c != 0x7F;
+        case AFTER_ESC:
+            state = c == '[' ? CSI
+                    : c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_' ? STRING
+                    : c == 'Y' ? VT52_ROW
+                    : c < 0x30 ? INTERMEDIATE
+                               : NONE;
+            break;
+        case CSI:
+            if (c >= 0x40)
+                state = NONE;
+            break;
+        case INTERMEDIATE:
+            if (c >= 0x30)
+                state = NONE;
+            break;
+        case VT52_ROW:
+            state = VT52_COLUMN;
+            break;
+        case VT52_COLUMN:
+            state = NONE;
+            break;
+        case STRING:
+            break;
+        }
+        return false;
+    }
+
+private:
+    enum
+    {
+        NONE,
+        AFTER_ESC,
+        CSI,          /* to its final byte */
+        STRING,       /* OSC, DCS, SOS, PM or APC, to BEL or ESC \ */
+        INTERMEDIATE, /* as in ESC ( 0, to its final byte */
+        VT52_ROW,
+        VT52_COLUMN,
+    } state = NONE;
+};
+
 /* The program's own streams, raw bytes in the active OEM code page; the
  * JSON wants UTF-8, or a high byte (CP437 0x81 'ü') makes a malformed
- * OutputEvent. */
+ * OutputEvent. A line goes out when it is whole, because the user types between
+ * them. What is not whole yet is seen with the language's own stdout and stderr. */
+constexpr size_t OUT_LINE_MAX = 4096;
 void std_tap(int fd, const char *buf, int len)
 {
+    static struct
+    {
+        Plain plain;
+        std::string line;
+    } streams[2];
     script_output(fd, buf, len);
-    const char *category = fd == STDERR_FILENO ? "stderr" : "stdout";
+    auto &stream = streams[fd == STDERR_FILENO];
     for (int i = 0; i < len; i++)
     {
+        const uint8_t c = (uint8_t)buf[i];
+        if (!stream.plain.text(c))
+            continue;
         char enc[3];
-        out_append(category, enc, (size_t)oem_to_utf8_char((unsigned char)buf[i], enc));
+        stream.line.append(enc, (size_t)oem_to_utf8_char(c, enc));
+        if (c != '\n' && stream.line.size() < OUT_LINE_MAX)
+            continue;
+        out_append(fd == STDERR_FILENO ? "stderr" : "stdout", stream.line.data(), stream.line.size());
+        stream.line.clear();
     }
 }
 
@@ -1098,7 +1174,7 @@ bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
     }
     if (value.address && !overlays_visible(program_overlays(), value.overlay))
     {
-        r.err = std::string(program_overlays()->at[value.overlay].name) + " is not loaded";
+        r.err = "Overlay " + std::string(program_overlays()->at[value.overlay].name) + " not loaded";
         return false;
     }
     r = ev_rvalue(value.value | (value.address && value.xram ? IN_XRAM : 0));
@@ -1121,7 +1197,7 @@ struct Eval
     struct Depth
     {
         Eval &e;
-        Depth(Eval &ev) : e(ev) { if (++e.depth > MAX_DEPTH) e.fail("expression nesting too deep"); }
+        Depth(Eval &ev) : e(ev) { if (++e.depth > MAX_DEPTH) e.fail("Expression too complex"); }
         ~Depth() { --e.depth; }
     };
 
@@ -1309,7 +1385,7 @@ struct Eval
                 uint32_t c;
                 return part(v, 0, dwarf_type_element(v.type, &c), "[0]");
             }
-            fail("cannot dereference"); return v;
+            fail("Not a pointer"); return v;
         }
         EvalResult r; r.ok = r.lvalue = true; /* cc65: raw 16-bit pointer */
         r.addr = v.lvalue ? (uint16_t)mem_le(v.addr, 2) : (addr_t)v.ival & (IN_XRAM | 0xFFFF);
@@ -1329,7 +1405,7 @@ struct Eval
                 p++;
                 EvalResult idx = expr();
                 skip();
-                if (*p == ']') p++; else fail("expected ']'");
+                if (*p == ']') p++; else fail("Missing ]");
                 v = index(v, scalar(idx));
             }
             else break;
@@ -1340,9 +1416,9 @@ struct Eval
     EvalResult member(EvalResult v, bool arrow)
     {
         std::string nm = ident();
-        if (nm.empty()) { fail("expected member name"); return v; }
+        if (nm.empty()) { fail("Missing member name"); return v; }
         if (only_read) return v;
-        if (!v.type) { fail("no type info (cc65 build)"); return v; }
+        if (!v.type) { fail("Type unknown"); return v; }
         const dtype_t *st = v.type;
         if (arrow)
         {
@@ -1352,17 +1428,17 @@ struct Eval
             st = dwarf_type_pointee(st);
         }
         if (!st || (dwarf_type_kind(st) != DW_KIND_STRUCT && dwarf_type_kind(st) != DW_KIND_UNION))
-        { fail("not a struct/union"); return v; }
+        { fail("Not a struct or union"); return v; }
         uint32_t off;
         const dtype_t *mt;
         if (dwarf_type_find(st, nm.c_str(), nm.size(), &off, &mt))
             return part(v, off, mt, "." + nm);
-        fail("no member '" + nm + "'"); return v;
+        fail("No member '" + nm + "'"); return v;
     }
     EvalResult index(EvalResult v, int64_t i)
     {
         if (only_read) return v;
-        if (!v.type) { fail("no type info (cc65 build)"); return v; }
+        if (!v.type) { fail("Type unknown"); return v; }
         dw_kind_t k = dwarf_type_kind(v.type);
         if (k == DW_KIND_ARRAY)
         {
@@ -1380,7 +1456,7 @@ struct Eval
             r.addr = (uint16_t)((uint16_t)mem_le(v.addr, 2) + i * es); r.type = e;
             return r;
         }
-        fail("not indexable"); return v;
+        fail("Cannot index this"); return v;
     }
     EvalResult reg()
     {
@@ -1392,7 +1468,7 @@ struct Eval
         if (nm == "S" || nm == "SP") return ev_rvalue(w65c02_s(c));
         if (nm == "P") return ev_rvalue(w65c02_p(c));
         if (nm == "PC") return ev_rvalue(w65c02_pc(c));
-        fail("unknown register '$" + nm + "'");
+        fail("Unknown register '$" + nm + "'");
         return EvalResult{};
     }
     EvalResult number()
@@ -1412,7 +1488,7 @@ struct Eval
             p++;
             EvalResult v = expr();
             skip();
-            if (*p == ')') p++; else fail("expected ')'");
+            if (*p == ')') p++; else fail("Missing )");
             return v;
         }
         if (c == '$') { p++; return reg(); }
@@ -1439,7 +1515,7 @@ struct Eval
             if (!resolve_ident(nm, fc, r)) fail(r.err);
             return r;
         }
-        fail(c ? std::string("unexpected '") + c + "'" : "a value is missing at the end");
+        fail(c ? std::string("Unexpected '") + c + "'" : "Missing operand");
         return EvalResult{};
     }
 };
@@ -1453,7 +1529,7 @@ EvalResult eval_expr_at(const char *expr, const FrameCtx &fc)
     e.fc = fc;
     EvalResult r = e.expr();
     e.skip();
-    if (!e.err && *e.p) e.fail("trailing input");
+    if (!e.err && *e.p) e.fail("Unexpected text at the end");
     if (e.err) { EvalResult bad; bad.ok = false; bad.err = e.errmsg; return bad; }
     return r;
 }
@@ -1466,7 +1542,7 @@ std::string misread(const std::string &expr)
     e.only_read = true;
     e.expr();
     e.skip();
-    if (!e.err && *e.p) e.fail("trailing input");
+    if (!e.err && *e.p) e.fail("Unexpected text at the end");
     return e.errmsg;
 }
 
@@ -1861,9 +1937,21 @@ public:
     void close() override { closed.store(true); }
     size_t read(void *buffer, size_t n) override
     {
-        size_t got = fread(buffer, 1, n, stdin);
-        if (got < n) /* fread comes up short only at EOF or on an error */
-            closed.store(true);
+        /* Not fread: it holds the lock of stdin while it waits, and the flush of
+         * all files at the exit would wait for that. */
+        size_t got = 0;
+        while (got < n)
+        {
+            const auto more = ::read(STDIN_FILENO, (char *)buffer + got, (unsigned)(n - got));
+            if (more < 0 && errno == EINTR)
+                continue;
+            if (more <= 0)
+            {
+                closed.store(true);
+                break;
+            }
+            got += (size_t)more;
+        }
         return got;
     }
 
@@ -2413,7 +2501,7 @@ extern "C" void dap_start(void)
             if (!rhs.ok)
                 return dap::Error(rhs.err);
             if (!rhs.addr_ok)
-                return dap::Error("value is not in memory");
+                return dap::Error("Value not in memory");
             int64_t val = load_scalar(rhs);
             dap::SetVariableResponse r;
             if (ref == 1) /* Registers */
@@ -2428,11 +2516,11 @@ extern "C" void dap_start(void)
                 else if (nm == "PC")
                 {
                     if (!dbg_is_stopped())
-                        return dap::Error("the 6502 is running");
+                        return dap::Error("Program running");
                     bus_goto((uint16_t)val);
                     dbg_note_stop((uint16_t)val);
                 }
-                else return dap::Error("unknown register '%s'", nm.c_str());
+                else return dap::Error("Unknown register '%s'", nm.c_str());
                 char b[16];
                 snprintf(b, sizeof b, nm == "PC" ? "$%04X" : "$%02X", (unsigned)val);
                 r.value = b;
@@ -2451,7 +2539,7 @@ extern "C" void dap_start(void)
             if (!tgt.ok || !tgt.lvalue)
                 return dap::Error(tgt.ok ? "not assignable" : tgt.err);
             if (!tgt.addr_ok)
-                return dap::Error("value is not in memory");
+                return dap::Error("Value not in memory");
             store_scalar(tgt, val);
             dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
             r.value = nv.value;
@@ -2469,12 +2557,12 @@ extern "C" void dap_start(void)
             if (!tgt.ok || !tgt.lvalue)
                 return dap::Error(tgt.ok ? "expression is not assignable" : tgt.err);
             if (!tgt.addr_ok)
-                return dap::Error("value is not in memory");
+                return dap::Error("Value not in memory");
             EvalResult rhs = eval_expr_at(req.value.c_str(), fc);
             if (!rhs.ok)
                 return dap::Error(rhs.err);
             if (!rhs.addr_ok)
-                return dap::Error("value is not in memory");
+                return dap::Error("Value not in memory");
             store_scalar(tgt, load_scalar(rhs));
             dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
             dap::SetExpressionResponse r;

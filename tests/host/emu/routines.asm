@@ -126,7 +126,7 @@ def test_call_that_does_not_return(emu):
         try:
             emu(f"call {routine} 1 2 3")
         except rp6502.ScriptError as e:
-            assert e.reason.startswith(f"timed out waiting for the call of ${emu(routine)['address']:04X} to return; it is at $"), e
+            assert e.reason.startswith(f"Timeout waiting for the call to ${emu(routine)['address']:04X}, now at $"), e
         else:
             raise AssertionError("it returned")
         assert emu("status") == before

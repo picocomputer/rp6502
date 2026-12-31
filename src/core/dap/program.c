@@ -261,7 +261,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     }
     if (!n)
     {
-        snprintf(why, why_size, "unknown name '%.*s'", (int)len, text);
+        snprintf(why, why_size, "Unknown name '%.*s'", (int)len, text);
         return false;
     }
     kept = 0;
@@ -311,7 +311,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     else
     {
         /* The paths that pick each one. */
-        size_t at = (size_t)snprintf(why, why_size, "ambiguous name '%.*s'", (int)len, text);
+        size_t at = (size_t)snprintf(why, why_size, "Ambiguous name '%.*s'", (int)len, text);
         const char *last = NULL, *sep = ": ";
         for (int i = 0; i < kept && at < why_size; i++)
         {

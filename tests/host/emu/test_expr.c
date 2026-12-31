@@ -209,20 +209,20 @@ UTEST(expr, assigns)
     ASSERT_STREQ(assign("pads[1].a ^= 0xFF"), "pads[1, \"a\"]=255");
     ASSERT_STREQ(assign("uint8(a) == 7"), "true");
 
-    ASSERT_STREQ(assign("a = 5"), "cannot assign to a");
-    ASSERT_STREQ(assign("uint8(a) + 1 = 5"), "cannot assign to uint8(a) + 1");
-    ASSERT_STREQ(assign("uint8(a, 2)[0] = 5"), "cannot assign to uint8(a, 2)[0]");
-    ASSERT_STREQ(assign("keys.word[0:1] = 5"), "cannot assign to keys.word[0:1]");
-    ASSERT_STREQ(assign("not keys = 5"), "cannot assign to not keys");
-    ASSERT_STREQ(assign("\"x\" = 5"), "cannot assign to \"x\"");
-    ASSERT_STREQ(assign("uint8(a) ="), "the line ends too early");
-    ASSERT_STREQ(assign("uint8(a) = 5 = 6"), "unexpected '='");
-    ASSERT_STREQ(assign("uint8(a) = 5 6"), "unexpected '6'");
-    ASSERT_STREQ(assign("uint8(nope) = "), "the line ends too early");
-    ASSERT_STREQ(assign("uint8(a) /= 5"), "unexpected '='");
-    ASSERT_STREQ(assign("uint8(a) **= 5"), "unexpected '='");
-    ASSERT_STREQ(assign("uint8(a) = 1.5"), "floats are not allowed");
-    ASSERT_STREQ(assign("uint8(a, 2) += 1"), "+ is for numbers, not for a list");
+    ASSERT_STREQ(assign("a = 5"), "Cannot assign to a");
+    ASSERT_STREQ(assign("uint8(a) + 1 = 5"), "Cannot assign to uint8(a) + 1");
+    ASSERT_STREQ(assign("uint8(a, 2)[0] = 5"), "Cannot assign to uint8(a, 2)[0]");
+    ASSERT_STREQ(assign("keys.word[0:1] = 5"), "Cannot assign to keys.word[0:1]");
+    ASSERT_STREQ(assign("not keys = 5"), "Cannot assign to not keys");
+    ASSERT_STREQ(assign("\"x\" = 5"), "Cannot assign to \"x\"");
+    ASSERT_STREQ(assign("uint8(a) ="), "Missing argument");
+    ASSERT_STREQ(assign("uint8(a) = 5 = 6"), "Unexpected '='");
+    ASSERT_STREQ(assign("uint8(a) = 5 6"), "Unexpected '6'");
+    ASSERT_STREQ(assign("uint8(nope) = "), "Missing argument");
+    ASSERT_STREQ(assign("uint8(a) /= 5"), "Unexpected '='");
+    ASSERT_STREQ(assign("uint8(a) **= 5"), "Unexpected '='");
+    ASSERT_STREQ(assign("uint8(a) = 1.5"), "Floating point not supported");
+    ASSERT_STREQ(assign("uint8(a, 2) += 1"), "Cannot use + on list");
 }
 
 /* catches: a mistake later in the line that is reported after something that fails when
@@ -233,38 +233,38 @@ UTEST(expr, says_what_is_wrong)
     {
         const char *text, *why;
     } cases[] = {
-        {"nope = 3", "cannot assign to nope"},
-        {"1 // 0 +", "the line ends too early"},
-        {"uint8(a", "missing )"},
-        {"[1, 2", "missing ]"},
-        {"keys[1", "missing ]"},
-        {"sizeof(t", "missing )"},
-        {"1 // 0 @", "unexpected '@'"},
-        {"1 \xE2\x82\xAC", "unexpected '\xE2\x82\xAC'"},
-        {"0x + 1", "bad number '0x'"},
-        {"'ab'", "single quotes hold one ASCII character"},
-        {"\"ab", "missing \""},
-        {"\"a\\q\"", "unknown escape '\\q'"},
-        {"\"\xFF\"", "the text is not UTF-8"},
-        {"1 // 0", "division by zero"},
-        {"1 << -1", "a shift by a negative count"},
-        {"1 << 64", "the number does not fit in 64 bits"},
-        {"1 << True << None", "<< is for numbers, not for None"},
-        {"\"a\" + \"b\"", "+ is for numbers, not for a text"},
-        {"-[1]", "- is for numbers, not for a list"},
-        {"1 in 5", "in is for a text or a list, not for a number"},
-        {"1 in \"5\"", "only a text can be in a text, not a number"},
-        {"5[0]", "a number has no index"},
-        {"5 .a", "only a hash has a .a"},
-        {"[1][None]", "an index is a number, not None"},
-        {"[1][-2]", "index -2 is out of range"},
-        {"[1][::0]", "the step of a slice is 0"},
+        {"nope = 3", "Cannot assign to nope"},
+        {"1 // 0 +", "Missing argument"},
+        {"uint8(a", "Missing )"},
+        {"[1, 2", "Missing ]"},
+        {"keys[1", "Missing ]"},
+        {"sizeof(t", "Missing )"},
+        {"1 // 0 @", "Unexpected '@'"},
+        {"1 \xE2\x82\xAC", "Unexpected '\xE2\x82\xAC'"},
+        {"0x + 1", "Invalid number '0x'"},
+        {"'ab'", "Invalid character"},
+        {"\"ab", "Missing \""},
+        {"\"a\\q\"", "Unknown escape '\\q'"},
+        {"\"\xFF\"", "Invalid UTF-8"},
+        {"1 // 0", "Division by zero"},
+        {"1 << -1", "Negative shift count"},
+        {"1 << 64", "Overflow"},
+        {"1 << True << None", "Cannot use << on None"},
+        {"\"a\" + \"b\"", "Cannot use + on text"},
+        {"-[1]", "Cannot use - on list"},
+        {"1 in 5", "Cannot use in on number"},
+        {"1 in \"5\"", "Text expected, got number"},
+        {"5[0]", "Cannot index number"},
+        {"5 .a", "No member 'a'"},
+        {"[1][None]", "Number expected, got None"},
+        {"[1][-2]", "Index -2 out of range"},
+        {"[1][::0]", "Slice step is zero"},
         {"keys.nope", "keys has no 'nope'"},
         {"pads[0][99]", "keys has no 99"},
-        {"crc(256)", "256 is not from 0 to 255"},
-        {"crc(None)", "a number is needed, not None"},
-        {"uint8(\"a\")", "a number is needed, not a text"},
-        {"uint8(1, -1)", "-1 is not from 0 to 65536"},
+        {"crc(256)", "256 out of range, 0 to 255"},
+        {"crc(None)", "Number expected, got None"},
+        {"uint8(\"a\")", "Number expected, got text"},
+        {"uint8(1, -1)", "-1 out of range, 0 to 65536"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)
         ASSERT_STREQ(assign(cases[i].text), cases[i].why);
@@ -300,7 +300,7 @@ UTEST(expr, reads_the_parts_of_a_line)
     ASSERT_EQ(expr_read(&e, "", &v), VALUE_SYNTAX);
     start(&e, "keys 5");
     ASSERT_EQ(expr_place(&e, &place), VALUE_SYNTAX);
-    ASSERT_STREQ(pool.why, "keys is not a number in memory");
+    ASSERT_STREQ(pool.why, "keys is not memory");
 }
 
 UTEST(expr, knows_a_name_or_a_text_alone)

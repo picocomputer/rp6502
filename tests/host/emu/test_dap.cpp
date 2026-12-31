@@ -160,7 +160,7 @@ struct Client
         session->registerHandler([this](const dap::OutputEvent &ev) {
             std::lock_guard<std::mutex> lk(mutex);
             if (ev.category.value("") == "stdout")
-                output += ev.output;
+                output += ev.output + "|";
             if (ev.category.value("") == "console")
                 console += ev.output;
         });
@@ -294,7 +294,7 @@ struct Client
 UTEST(dap, a_condition_with_an_error_stops_and_says_why_once)
 {
     Client c;
-    const std::string why = "condition \"nope == 1\": unknown name 'nope'";
+    const std::string why = "condition \"nope == 1\": Unknown name 'nope'";
     const std::string where = "routines.asm:" + std::to_string(line_of("main:")) + ": ";
     ASSERT_TRUE(c.at("main:", "nope == 1").verified);
     c.configured();
@@ -309,7 +309,7 @@ UTEST(dap, a_condition_with_an_error_stops_and_says_why_once)
     ASSERT_TEXT(where + why + "\n", c.console);
 
     c.at("main:", "draw == 1");
-    ASSERT_TEXT("condition \"draw == 1\": castle is not loaded",
+    ASSERT_TEXT("condition \"draw == 1\": Overlay castle not loaded",
                  c.next().description.value(""));
 
     c.at("main:", "turns == 9");
@@ -323,7 +323,7 @@ UTEST(dap, what_cannot_be_read_is_unverified)
     ASSERT_TRUE(c.at("main:", "*(turns.low[0] + &nope) == 1").verified);
     dap::Breakpoint bp = c.at("main:", "turns ==");
     ASSERT_FALSE(bp.verified);
-    ASSERT_TEXT("condition \"turns ==\": a value is missing at the end",
+    ASSERT_TEXT("condition \"turns ==\": Missing operand",
                  bp.message.value(""));
     c.configured();
     ASSERT_TEXT(bp.message.value(""), c.stop().description.value(""));
@@ -348,7 +348,7 @@ UTEST(dap, a_data_breakpoint_has_a_condition)
     c.on_write("turns", "nope");
     dap::StoppedEvent ev = c.next();
     ASSERT_TEXT("data breakpoint", ev.reason);
-    ASSERT_TEXT("condition \"nope\": unknown name 'nope'", ev.description.value(""));
+    ASSERT_TEXT("condition \"nope\": Unknown name 'nope'", ev.description.value(""));
     ASSERT_TEXT("6 (0x6)", c.value("turns + 0"));
 }
 
@@ -369,7 +369,7 @@ UTEST(dap, a_function_breakpoint_has_a_condition)
     goes.value = "1";
     c.send(goes);
     c.at("recurse:");
-    ASSERT_TEXT("condition \"nope\": unknown name 'nope'", c.next().description.value(""));
+    ASSERT_TEXT("condition \"nope\": Unknown name 'nope'", c.next().description.value(""));
 }
 
 UTEST(dap, a_pause_of_a_stopped_program_is_dropped)
@@ -406,10 +406,10 @@ UTEST(console, a_line_is_answered)
     ASSERT_TEXT("ok", c.line("uint8(deep) = 7"));
     ASSERT_TEXT("7", c.line("uint8(deep)"));
     ASSERT_TEXT("7 (0x7)", c.value("deep + 0"));
-    ASSERT_TEXT("!unknown name 'nope'", c.line("nope"));
+    ASSERT_TEXT("!Unknown name 'nope'", c.line("nope"));
     ASSERT_TEXT("ok", c.line("# nothing"));
     ASSERT_TEXT("ok\n9\n\"a\"", c.line("uint8(deep) = 9\nuint8(deep)\n\"a\""));
-    ASSERT_TEXT("1\nunknown name 'nope'", c.line("1\nnope\nuint8(deep) = 1").substr(1));
+    ASSERT_TEXT("1\nUnknown name 'nope'", c.line("1\nnope\nuint8(deep) = 1").substr(1));
     ASSERT_TEXT("9", c.line("uint8(deep)"));
     ASSERT_TEXT("", c.happened());
 }
@@ -446,8 +446,8 @@ UTEST(console, a_free_program_goes_on)
     ASSERT_TEXT("ok", c.line("call twice 1"));
     ASSERT_TEXT("ok", c.line("status.a = 1"));
     ASSERT_TEXT("ok", c.line("status.pc = second"));
-    ASSERT_TEXT("!timed out waiting for 0; it is 0", c.line("wait 0 within 2"));
-    ASSERT_TEXT("!timed out waiting for the call of $", c.line("call forever").substr(0, 36));
+    ASSERT_TEXT("!Timeout waiting for 0, got 0", c.line("wait 0 within 2"));
+    ASSERT_TEXT("!Timeout waiting for the call to $", c.line("call forever").substr(0, 34));
     ASSERT_TEXT("", c.happened());
     c.pause();
     ASSERT_TEXT("pause", c.stop().reason);
@@ -496,15 +496,15 @@ UTEST(console, a_pause_ends_what_waits)
             ASSERT_TEXT("ok\ntrue", c.line("pause\nstatus.running"));
         else
             c.pause();
-        ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(first)).substr(0, 25));
-        ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(second)).substr(0, 25));
+        ASSERT_TEXT("!Program stopped at $", Client::answer(std::move(first)).substr(0, 21));
+        ASSERT_TEXT("!Program stopped at $", Client::answer(std::move(second)).substr(0, 21));
         ASSERT_TEXT("> pause ", c.happened());
     }
     /* In a routine it stops there, and in one that does not return. */
     auto call = c.type("call forever");
     ASSERT_TRUE(Client::waits(call));
     c.pause();
-    ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(call)).substr(0, 25));
+    ASSERT_TEXT("!Program stopped at $", Client::answer(std::move(call)).substr(0, 21));
     ASSERT_TEXT("true", c.line("status.pc >= forever and status.pc < recurse"));
 }
 
@@ -514,7 +514,7 @@ UTEST(console, breakpoints_of_the_user_stay)
     Client c;
     c.at_main();
     c.at("second:");
-    ASSERT_TEXT("!the program stopped at $", c.line("wait 0").substr(0, 25));
+    ASSERT_TEXT("!Program stopped at $", c.line("wait 0").substr(0, 21));
     ASSERT_TEXT("> breakpoint ", c.happened());
     ASSERT_TEXT("true", c.line("status.pc == second"));
     /* One where a line of a held program ends has been seen. */
@@ -560,7 +560,7 @@ UTEST(console, a_program_that_exited)
     ASSERT_TRUE(Client::waits(line));
     ASSERT_TEXT("> ", c.happened());
     c.pause();
-    ASSERT_TEXT("!paused; the program is not running", Client::answer(std::move(line)));
+    ASSERT_TEXT("!Program not running", Client::answer(std::move(line)));
     ASSERT_TEXT("exited", c.stop().reason);
     c.go();
     ASSERT_TEXT("exited", c.stop().reason);
@@ -591,5 +591,21 @@ UTEST(console, what_the_program_prints_is_in_both)
     ASSERT_TEXT("\"err\\n\"", c.line("stderr"));
     c.happened();
     std::lock_guard<std::mutex> lk(c.mutex);
-    ASSERT_TEXT("hi\n", c.output);
+    ASSERT_TEXT("hi\n|", c.output); /* whole, though each byte is a write of its own */
 }
+
+/* catches: colors and other sequences of a terminal in a console that is none. */
+UTEST(console, only_the_text_of_the_program_comes)
+{
+    Client c(TEST_STDIO);
+    c.configured();
+    std::string lines;
+    for (char ch : std::string("\x1B[0;37;40m\x1B]104\aa\x1B(Bb\x1B[?25lc\x1BY  d\x1BPno\n\x1B\\e\x1B[1\x18" "f\t\x01\x7F.\r\n"))
+        lines += "poke uint8($FFE1) " + std::to_string((unsigned char)ch) + "\n";
+    ASSERT_TEXT("ok", c.line(lines).substr(0, 2));
+    ASSERT_TEXT("true", c.line("\"[0;37;40m\" in stdout"));
+    c.happened();
+    std::lock_guard<std::mutex> lk(c.mutex);
+    ASSERT_TEXT("abcdef\t.\n|", c.output);
+}
+

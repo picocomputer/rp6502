@@ -31,14 +31,14 @@ def test_psg(emu):
     # registers only as the RIA writes them, so it plays on.
     emu("""
         xram.uint8(psg+6) = 0
-        run
+        run 1
         """)
     assert max(record(emu, 2).peaks()) > LOUD, "an assignment to the gate released the note"
 
     # poke writes it the way the RIA does, and the note is released.
     emu("""
         poke xram.uint8(psg+6) 0
-        run
+        run 1
         """)
     assert not max(record(emu, 2).peaks()), "the note plays on after a poke of the gate"
 
