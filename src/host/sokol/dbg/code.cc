@@ -12,6 +12,7 @@
  */
 
 #include "imgui.h"
+#include "imgui_internal.h" /* TableSetColumnWidth */
 
 #include "core/dap/dap_view.h"
 #include "host/sokol/dbg/code.h"
@@ -80,10 +81,16 @@ static uint8_t peek(uint32_t a)
 
 static bool ran(uint16_t a) { return g_ran[a >> 3] >> (a & 7) & 1; }
 
-/* The instructions that ran last, oldest overwritten first. */
+/* The instructions that ran last, oldest overwritten first. One that ran again
+ * and again with nothing between, as a branch to itself does while it waits,
+ * is there once, with how many times. */
 #define HISTORY 4096
-static uint16_t g_history[HISTORY];
-static unsigned g_history_at; /* how many ran in all; the newest is at this less one */
+static struct
+{
+    uint16_t addr;
+    uint64_t times;
+} g_history[HISTORY];
+static unsigned g_history_at; /* how many there were in all; the newest is at this less one */
 
 /* The breakpoints that dbg.c does not hold: a run breakpoint that is off, and
  * the kinds that watch memory and the interrupt lines, which are looked at
@@ -130,7 +137,13 @@ void code_tick(uint64_t pins)
     if (!(pins & W65C02_SYNC))
         return;
     g_pc = (uint16_t)(pins & 0xFFFF);
-    g_history[g_history_at++ % HISTORY] = g_pc;
+    if (g_history_at && g_history[(g_history_at - 1) % HISTORY].addr == g_pc)
+        g_history[(g_history_at - 1) % HISTORY].times++;
+    else
+    {
+        g_history[g_history_at % HISTORY].addr = g_pc;
+        g_history[g_history_at++ % HISTORY].times = 1;
+    }
     for (Bp &bp : g_bps)
         if (bp.kind == BP_BYTE || bp.kind == BP_WORD)
         {
@@ -746,31 +759,59 @@ void code_history_draw(const char *title, bool *open)
                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Ago", 0, em * 3.0f);
-        ImGui::TableSetupColumn("Address", 0, em * 4.3f);
+        ImGui::TableSetupColumn("Ago");
+        ImGui::TableSetupColumn("Address");
         ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide);
         ImGui::TableHeadersRow();
-        /* The newest first: the instruction that runs next, then the one before. */
+        /* The newest first, each with how many instructions ago it began. */
         const unsigned count = g_history_at < HISTORY ? g_history_at : HISTORY;
         const unsigned newest = g_history_at;
+        static std::vector<uint64_t> ago;
+        ago.resize(count);
+        uint64_t before = 0, most = 0;
+        for (unsigned i = 0; i < count; i++)
+        {
+            ago[i] = before;
+            before += g_history[(newest - 1 - i) % HISTORY].times;
+            if (g_history[(newest - 1 - i) % HISTORY].times > most)
+                most = g_history[(newest - 1 - i) % HISTORY].times;
+        }
+        /* The two columns of numbers grow with them, and are the user's to
+         * make narrow again. */
+        char text[256];
+        std::snprintf(text, sizeof text, "%llu", (unsigned long long)before);
+        static float ago_w, addr_w;
+        float want = ImGui::CalcTextSize(text).x;
+        if (want > ago_w)
+            ImGui::TableSetColumnWidth(0, ago_w = want);
+        if (most > 1)
+            std::snprintf(text, sizeof text, "0000 x%llu", (unsigned long long)most);
+        else
+            std::snprintf(text, sizeof text, "Address");
+        want = ImGui::CalcTextSize(text).x;
+        if (want > addr_w)
+            ImGui::TableSetColumnWidth(1, addr_w = want);
         ImGuiListClipper clipper;
         clipper.Begin((int)count);
-        char text[256];
         while (clipper.Step())
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
             {
-                const uint16_t addr = g_history[(newest - 1 - (unsigned)i) % HISTORY];
+                const uint16_t addr = g_history[(newest - 1 - (unsigned)i) % HISTORY].addr;
+                const uint64_t times = g_history[(newest - 1 - (unsigned)i) % HISTORY].times;
                 ImGui::TableNextRow();
                 ImGui::PushID(i);
                 ImGui::TableNextColumn();
-                std::snprintf(text, sizeof text, "%d", i);
+                std::snprintf(text, sizeof text, "%llu", (unsigned long long)ago[(size_t)i]);
                 if (ImGui::Selectable(text, false, ImGuiSelectableFlags_SpanAllColumns))
                 {
                     g_show = g_cursor = addr;
                     g_follow = false;
                 }
                 ImGui::TableNextColumn();
-                ImGui::Text("%04X", addr);
+                if (times > 1)
+                    ImGui::Text("%04X x%llu", addr, (unsigned long long)times);
+                else
+                    ImGui::Text("%04X", addr);
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(source_of(addr, text, sizeof text));
                 ImGui::PopID();
