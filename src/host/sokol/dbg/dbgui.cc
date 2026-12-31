@@ -69,7 +69,6 @@ extern "C"
 #include "chips/ui/ui_audio.h"
 #define CHIPS_UTIL_IMPL        /* emit w65c02dasm_op (the disassembler ui_dbg calls) */
 #include "chips/util/w65c02dasm.h"   /* WDC 65C02 disassembler */
-#include "chips/ui/ui_dasm.h"        /* after w65c02dasm.h (impl calls w65c02dasm_op) */
 #include "chips/ui/ui_w65c02.h"      /* CPU register window */
 #include "host/sokol/dbg/ui_ria.h"  /* our RIA debug window (bespoke, not a chips fork) */
 #include "host/sokol/dbg/ui_ini.h"  /* dummy elements: [RP6502][PICO] + [Window][Manager] */
@@ -88,7 +87,6 @@ static ui_m6522_t g_viawin;
 static bool g_mem_open = false;      /* our "Memory" (mem.cc) */
 static bool g_segments_open = false; /* our "Memory Segments" (mem.cc) */
 static ui_ria_t g_ria;
-static ui_dasm_t g_dasm;
 static ui_audio_t g_audio;
 static float g_audio_samples[AUD_VIZ_SAMPLES];
 static bool g_inited;
@@ -129,6 +127,7 @@ static bool g_style_base_valid = false;
 static int g_theme = 0;      /* Options > Theme: 0=Dark 1=Light 2=Classic */
 static float g_alpha = 1.0f; /* Options > UI Alpha */
 static float g_bg_alpha;     /* Options > BG Alpha; 0 is the theme's own */
+static bool g_laid_out;      /* the windows were given their first places */
 
 /* Rebuild the widget metrics (spacing/padding/rounding/...) from the pristine base at
  * g_ui_scale, preserving the live theme colors + alpha. ScaleAllSizes truncates every
@@ -429,7 +428,6 @@ static void dbgui_collect_settings(void)
     ui_settings_add(&g_settings, "Memory", g_mem_open);
     ui_settings_add(&g_settings, "Memory Segments", g_segments_open);
     ui_ria_save_settings(&g_ria, &g_settings);
-    ui_dasm_save_settings(&g_dasm, &g_settings);
     ui_audio_save_settings(&g_audio, &g_settings);
     ui_settings_add(&g_settings, "Source", g_source_open);
     ui_settings_add(&g_settings, "Call Stack", g_stack_open);
@@ -477,7 +475,6 @@ static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
     g_mem_open = ui_settings_isopen(&g_settings, "Memory");
     g_segments_open = ui_settings_isopen(&g_settings, "Memory Segments");
     ui_ria_load_settings(&g_ria, &g_settings);
-    ui_dasm_load_settings(&g_dasm, &g_settings);
     ui_audio_load_settings(&g_audio, &g_settings);
     g_source_open = ui_settings_isopen(&g_settings, "Source");
     g_stack_open = ui_settings_isopen(&g_settings, "Call Stack");
@@ -522,11 +519,14 @@ static void rp6502ui_ini_readline(ImGuiContext *, ImGuiSettingsHandler *, void *
         g_alpha = f;
     else if (std::sscanf(line, "BgAlpha=%f", &f) == 1 && f >= 0.1f && f <= 1.0f)
         g_bg_alpha = f;
+    else if (std::sscanf(line, "LaidOut=%d", &i) == 1)
+        g_laid_out = i != 0;
 }
 static void rp6502ui_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *) { dbgui_apply_theme(); }
 static void rp6502ui_ini_writeall(ImGuiContext *, ImGuiSettingsHandler *handler, ImGuiTextBuffer *buf)
 {
-    buf->appendf("[%s][Look]\nScale=%g\nTheme=%d\nAlpha=%g\n", handler->TypeName, g_ui_scale, g_theme, g_alpha);
+    buf->appendf("[%s][Look]\nScale=%g\nTheme=%d\nAlpha=%g\nLaidOut=%d\n", handler->TypeName, g_ui_scale, g_theme,
+                 g_alpha, g_laid_out);
     if (g_bg_alpha > 0.0f)
         buf->appendf("BgAlpha=%g\n", g_bg_alpha);
     buf->append("\n");
@@ -639,7 +639,6 @@ static void dbgui_draw_menu(void)
         {
             ImGui::MenuItem("Source", nullptr, &g_source_open);
             ImGui::MenuItem("Disassembler", nullptr, &g_code_open);
-            ImGui::MenuItem("Disassembly Browser", nullptr, &g_dasm.open);
             ImGui::MenuItem("Call Stack", nullptr, &g_stack_open);
             ImGui::MenuItem("Variables", nullptr, &g_vars_open);
             ImGui::MenuItem("Execution History", nullptr, &g_history_open);
@@ -867,19 +866,6 @@ void dbgui_init(float display_scale)
     rd.y = 30;
     ui_ria_init(&g_ria, &rd);
 
-    /* Free-browsing disassembler, decoupled from the CPU PC (the Disassembler
-     * window follows execution; this one navigates anywhere, following jumps). */
-    ui_dasm_desc_t dsd{};
-    dsd.title = "Disassembly Browser";
-    dsd.layers[0] = "RAM";
-    dsd.cpu_type = UI_DASM_CPUTYPE_W65C02;
-    dsd.start_addr = 0x0200; /* the RP6502 program org */
-    dsd.read_cb = mem_read;
-    dsd.x = 620;
-    dsd.y = 30;
-    dsd.open = false;
-    ui_dasm_init(&g_dasm, &dsd);
-
     /* Waveform of the produced audio (aud.c's mono viz tap). */
     ui_audio_desc_t ad{};
     ad.title = "Audio";
@@ -907,7 +893,6 @@ void dbgui_discard(void)
     cpu_dbg_cycle_cb = nullptr; /* stop feeding ui_dbg before it is destroyed */
     dbgui_layout_save();        /* final flush of geometry + open flags */
     ui_audio_discard(&g_audio);
-    ui_dasm_discard(&g_dasm);
     ui_ria_discard(&g_ria);
     ui_m6522_discard(&g_viawin);
     ui_w65c02_discard(&g_cpuwin);
@@ -1031,6 +1016,29 @@ void dbgui_draw(void)
     ImGuiID dockspace_id = ImGui::DockSpaceOverViewport(
         0, ImGui::GetMainViewport(),
         ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
+    /* Once, for a layout file that has never had them: the places the windows
+     * of the program take when they are first opened, beside and below the
+     * screen and not over it. From then on they are where the user leaves them. */
+    if (!g_laid_out)
+    {
+        g_laid_out = true;
+        ImGui::MarkIniSettingsDirty();
+        const ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspace_id);
+        if (root && !root->IsSplitNode())
+        {
+            ImGuiID center = dockspace_id;
+            ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.42f, nullptr, &center);
+            const ImGuiID below = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, nullptr, &center);
+            const ImGuiID right_low = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.38f, nullptr, &right);
+            for (const char *name : {"Source", "Disassembler"})
+                ImGui::DockBuilderDockWindow(name, right);
+            for (const char *name : {"Variables", "Call Stack", "Breakpoints"})
+                ImGui::DockBuilderDockWindow(name, right_low);
+            for (const char *name : {"Memory", "Memory Segments", "Profiler", "Execution History"})
+                ImGui::DockBuilderDockWindow(name, below);
+            ImGui::DockBuilderFinish(dockspace_id);
+        }
+    }
     if (const ImGuiDockNode *central = ImGui::DockBuilderGetCentralNode(dockspace_id))
     {
         const float s = ImGui::GetIO().DisplayFramebufferScale.x; /* points -> fb px */
@@ -1077,7 +1085,6 @@ void dbgui_draw(void)
     ui_m6522_draw(&g_viawin);
     mem_draw("Memory", &g_mem_open);
     mem_segments_draw("Memory Segments", &g_segments_open);
-    ui_dasm_draw(&g_dasm);
     ui_audio_draw(&g_audio, g_audio.open ? aud_viz_take(g_audio_samples) : 0);
 }
 
