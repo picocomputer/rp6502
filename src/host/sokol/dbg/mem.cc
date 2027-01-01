@@ -27,6 +27,7 @@ extern "C"
 }
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -120,14 +121,16 @@ static unsigned where_serial(void)
 }
 
 /* What program_where says of a row of 16 bytes, as much as the row shows:
- * which bytes are in a segment or of a symbol, and the names that begin in
- * the row. A row is asked about when it
- * comes into view and kept at its number modulo 256, so the rows in view are
- * all here. */
+ * which bytes are in a segment or of a symbol, the color of the segment that
+ * a byte is in, and the names that begin in the row. A row is asked about
+ * when it comes into view and kept at its number modulo 256, so the rows in
+ * view are all here. */
 struct mem_row
 {
-    int key = -1;               /* the memory and the row; -1 for none */
-    uint16_t known; /* a bit for each byte */
+    int key = -1;    /* the memory and the row; -1 for none */
+    uint16_t known;  /* a bit for each byte */
+    uint16_t tinted; /* a bit for each byte that is in a segment that is loaded */
+    ImVec4 tint[16]; /* the color of that segment, as Memory Segments has it */
     char names[256];
 };
 static mem_row g_rows[256];
@@ -140,19 +143,46 @@ static const mem_row &mem_row_of(int mem, int row)
     if (r.key == key)
         return r;
     r.key = key;
-    r.known = 0;
+    r.known = r.tinted = 0;
     r.names[0] = 0;
     int names_n = 0;
+    const overlays_t *ov = program_overlays();
     for (uint32_t i = 0; i < 16; i++)
     {
+        const uint32_t a = (uint32_t)row * 16 + i;
         program_where_t w;
-        mem_where(mem, (uint32_t)row * 16 + i, &w);
+        mem_where(mem, a, &w);
         if (w.section || w.base)
             r.known |= (uint16_t)(1u << i);
+        /* A segment of RAM, or an overlay that is loaded in XRAM, which has
+         * no segments apart. */
+        const char *painted = mem == MEM_RAM ? w.section : nullptr;
+        for (int o = 0; mem == MEM_XRAM && !painted && o < ov->count; o++)
+            if (ov->at[o].xram && ov->at[o].loaded && a >= ov->at[o].start && a < ov->at[o].end)
+                painted = ov->at[o].name;
+        if (painted)
+        {
+            r.tinted |= (uint16_t)(1u << i);
+            r.tint[i] = segment_tint(painted);
+        }
         if (w.label && names_n < (int)sizeof r.names - 1)
             names_n += std::snprintf(r.names + names_n, sizeof r.names - (size_t)names_n, names_n ? "  %s" : "%s", w.label);
     }
     return r;
+}
+
+/* A dotted line along a row or a column of the screen. The dots are where
+ * they would be on one long line, so lines that meet end to end go on as one. */
+static void dotted(ImDrawList *dl, ImVec2 a, ImVec2 b, float dot, ImU32 color)
+{
+    const bool across = a.y == b.y;
+    const float from = across ? a.x : a.y, to = across ? b.x : b.y;
+    for (float at = std::floor(from / (dot * 2)) * dot * 2; at < to; at += dot * 2)
+    {
+        const float lo = std::max(at, from), hi = std::min(at + dot, to);
+        if (hi > lo)
+            dl->AddLine(across ? ImVec2(lo, a.y) : ImVec2(a.x, lo), across ? ImVec2(hi, a.y) : ImVec2(a.x, hi), color);
+    }
 }
 
 /* What a byte of an instruction is to it, by the opcode and how far in it is. */
@@ -428,12 +458,13 @@ void mem_draw(const char *title, bool *open)
     const float now = (float)ImGui::GetTime();
     const ImU32 col_changed = look(LOOK_CHANGED);
     const ImU32 col_dim = look(LOOK_DIM_TEXT);
-    const ImU32 col_selected = look(LOOK_SELECTED);
     const ImU32 col_text = ImGui::GetColorU32(ImGuiCol_Text);
     if (ImGui::BeginTable("##memory", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit |
                                              ImGuiTableFlags_Hideable | ImGuiTableFlags_Resizable))
     {
         const float cw = ImGui::CalcTextSize("0").x;
+        const float pad_y = ImGui::GetStyle().CellPadding.y;
+        const float dot = std::max(2.0f, std::floor(cw * 0.3f));
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_NoHide, cw * 8);
         ImGui::TableSetupColumn("Bytes", ImGuiTableColumnFlags_NoHide | ImGuiTableColumnFlags_NoResize, cw * (16 * 3 + 1));
@@ -482,10 +513,28 @@ void mem_draw(const char *title, bool *open)
                     }
                     const float x = p.x + cw * (float)(i * 3 + (i >= 8));
                     const ImVec2 lo(x - cw * 0.25f, p.y), hi(x + cw * 2.25f, p.y + line_h);
-                    /* What is chosen has its color behind it. A frame is
-                     * around the byte that is typed into. */
-                    if (g_mem != MEM_XSTACK && select_has(g_mem == MEM_XRAM, a, 1))
-                        dl->AddRectFilled(lo, hi, col_selected);
+                    /* The room of the byte in the table: up to the next byte
+                     * and the next row, so that neighbors meet. */
+                    const ImVec2 room_lo(x - cw * 0.25f, p.y - pad_y);
+                    const ImVec2 room_hi(i == 15 ? hi.x : p.x + cw * (float)((i + 1) * 3 + (i + 1 >= 8)) - cw * 0.25f, p.y + line_h + pad_y);
+                    /* A byte of a segment has the segment's color behind it. */
+                    if (r.tinted >> i & 1)
+                        dl->AddRectFilled(room_lo, room_hi, tint_color(r.tint[i]));
+                    /* A dotted line is around what is chosen, all its bytes
+                     * as one shape, and a frame around the byte that is typed
+                     * into. */
+                    const bool in_xram = g_mem == MEM_XRAM;
+                    if (g_mem != MEM_XSTACK && select_has(in_xram, a, 1))
+                    {
+                        if (a < 16 || !select_has(in_xram, a - 16, 1))
+                            dotted(dl, room_lo, ImVec2(room_hi.x, room_lo.y), dot, col_text);
+                        if (a + 16 >= size || !select_has(in_xram, a + 16, 1))
+                            dotted(dl, ImVec2(room_lo.x, room_hi.y), room_hi, dot, col_text);
+                        if (i == 0 || !select_has(in_xram, a - 1, 1))
+                            dotted(dl, room_lo, ImVec2(room_lo.x, room_hi.y), dot, col_text);
+                        if (i == 15 || !select_has(in_xram, a + 1, 1))
+                            dotted(dl, ImVec2(room_hi.x, room_lo.y), room_hi, dot, col_text);
+                    }
                     if ((int)a == g_at)
                         dl->AddRect(lo, hi, col_text);
                     const char hex[3] = {digits[v >> 4], digits[v & 15], 0};
