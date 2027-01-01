@@ -712,7 +712,7 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_emulator)
     c.window('c', second);
     const int comes = std::stoi(c.line("uint8(turns)")) + 3;
     char text[80];
-    snprintf(text, sizeof text, "breakpoint of the emulator: byte at turns == $%02X", comes);
+    snprintf(text, sizeof text, "breakpoint of the emulator: turns: Byte == $%02X", comes);
     c.window('b', c.address("turns"), comes);
     c.happened();
     ASSERT_TEXT(text, c.next().description.value(""));
@@ -722,7 +722,7 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_emulator)
     c.happened();
     dap::StoppedEvent ev = c.next();
     ASSERT_TEXT("data breakpoint", ev.reason);
-    ASSERT_TEXT("breakpoint of the emulator: turns is written", ev.description.value(""));
+    ASSERT_TEXT("breakpoint of the emulator: turns: Written", ev.description.value(""));
     ASSERT_TEXT("", Client::ids(ev));
     ASSERT_TEXT("", c.changes);
 }

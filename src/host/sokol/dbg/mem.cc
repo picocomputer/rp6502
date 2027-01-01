@@ -19,6 +19,7 @@
 
 extern "C"
 {
+#include "core/dap/dbg.h"
 #include "core/dap/program.h"
 #include "core/ria/regs.h"
 #include "core/sys/xram.h"
@@ -186,6 +187,64 @@ static void mem_choose(uint32_t a)
     select_set(SELECT_MEMORY, g_mem == MEM_XRAM, start, bytes);
 }
 
+/* The menu of the byte that is chosen, in RAM or in XRAM. Beside each item is
+ * the breakpoint that it makes or the text that it copies. */
+static void mem_menu(void)
+{
+    const bool in_xram = g_mem == MEM_XRAM;
+    const uint32_t a = (uint32_t)g_at;
+    /* The place as every box takes it. */
+    char place[16], text[80];
+    std::snprintf(place, sizeof place, in_xram ? "xram($%04X)" : "$%04X", a);
+    for (int read = 0; read < 2; read++)
+    {
+        std::snprintf(text, sizeof text, "%s at %s", read ? "Read" : "Written", place);
+        if (!ImGui::MenuItem(read ? "Stop when read" : "Stop when written", text))
+            continue;
+        /* As the Breakpoints window adds one at a place that was typed. */
+        dbg_place_t at;
+        char why[128];
+        dbg_places(place, &at, 1, why, sizeof why);
+        if (in_xram)
+            dbg_bp_window_access_xram(at.addr, at.overlay, (uint16_t)at.size, read, !read, nullptr);
+        else
+            dbg_bp_window_access(at.addr, at.overlay, (uint16_t)at.size, read, !read, nullptr);
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Copy address", place))
+        ImGui::SetClipboardText(place);
+    std::snprintf(text, sizeof text, "$%02X", mem_get(g_mem, a));
+    if (ImGui::MenuItem("Copy byte", text))
+        ImGui::SetClipboardText(text);
+    /* The value that the byte is part of: its instruction, or else the symbol
+     * that it is in, when that has a size. */
+    uint16_t start = (uint16_t)a;
+    uint32_t bytes = 1;
+    if (in_xram || !code_op_at((uint16_t)a, &start, &bytes))
+    {
+        program_where_t w;
+        mem_where(g_mem, a, &w);
+        if (w.base && !w.function)
+        {
+            start = (uint16_t)(a - w.offset);
+            mem_where(g_mem, start, &w);
+            bytes = w.size ? w.size : 1;
+        }
+    }
+    /* Its bytes as they are in memory, and the first of them beside the item. */
+    std::string value, shown;
+    for (uint32_t i = 0; i < bytes; i++)
+    {
+        char hex[4];
+        std::snprintf(hex, sizeof hex, i ? " %02X" : "%02X", mem_get(g_mem, start + i));
+        value += hex;
+        if (i == 8)
+            shown = value.substr(0, 8 * 3 - 1) + " ...";
+    }
+    if (ImGui::MenuItem("Copy value", bytes < 2 ? "" : bytes > 8 ? shown.c_str() : value.c_str(), false, bytes > 1))
+        ImGui::SetClipboardText(value.c_str());
+}
+
 void mem_show(bool xram_, uint16_t addr)
 {
     g_mem = xram_ ? MEM_XRAM : MEM_RAM;
@@ -276,6 +335,7 @@ void mem_draw(const char *title, bool *open)
         }
         const uint8_t v = mem_get(g_mem, (uint32_t)g_at);
         ImGui::SameLine();
+        char about[512];
         uint16_t op;
         uint32_t op_size;
         if (g_mem == MEM_RAM && code_op_at((uint16_t)g_at, &op, &op_size))
@@ -304,22 +364,25 @@ void mem_draw(const char *title, bool *open)
             text[n] = 0;
             const char *role = op_role(mem_get(MEM_RAM, op), (uint32_t)g_at - op);
             if (w.file)
-                ImGui::Text("$%04X = $%02X %u   %s%s   %s:%d", g_at, v, v, role, text, code_base_name(w.file), w.line);
+                std::snprintf(about, sizeof about, "$%04X = $%02X %u   %s%s   %s:%d", g_at, v, v, role, text, code_base_name(w.file), w.line);
             else
-                ImGui::Text("$%04X = $%02X %u   %s%s", g_at, v, v, role, text);
+                std::snprintf(about, sizeof about, "$%04X = $%02X %u   %s%s", g_at, v, v, role, text);
         }
         else if (w.base && w.offset)
-            ImGui::Text("$%04X %s+%u  = $%02X %u", g_at, w.base, (unsigned)w.offset, v, v);
+            std::snprintf(about, sizeof about, "$%04X %s+%u  = $%02X %u", g_at, w.base, (unsigned)w.offset, v, v);
         else if (w.base)
-            ImGui::Text("$%04X %s  = $%02X %u", g_at, w.base, v, v);
+            std::snprintf(about, sizeof about, "$%04X %s  = $%02X %u", g_at, w.base, v, v);
         else
-            ImGui::Text("$%04X  = $%02X %u", g_at, v, v);
+            std::snprintf(about, sizeof about, "$%04X  = $%02X %u", g_at, v, v);
+        look_text("##about", about);
     }
     if (why[0])
         ImGui::TextColored(look_vec4(LOOK_ERROR_TEXT), "%s", why);
 
-    /* A hex digit that is typed goes into the byte that is chosen. */
-    const bool focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput;
+    /* A hex digit that is typed goes into the byte that is chosen, and not
+     * while a text of the window has the keys. */
+    const bool focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+                       !ImGui::IsAnyItemActive();
     if (focus && g_at >= 0)
     {
         for (int d = 0; d < 16; d++)
@@ -362,6 +425,7 @@ void mem_draw(const char *title, bool *open)
     const float now = (float)ImGui::GetTime();
     const ImU32 col_changed = look(LOOK_CHANGED);
     const ImU32 col_dim = look(LOOK_DIM_TEXT);
+    const ImU32 col_selected = look(LOOK_SELECTED_BYTES);
     const ImU32 col_text = ImGui::GetColorU32(ImGuiCol_Text);
     if (ImGui::BeginTable("##memory", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit |
                                              ImGuiTableFlags_Hideable | ImGuiTableFlags_Resizable))
@@ -415,10 +479,10 @@ void mem_draw(const char *title, bool *open)
                     }
                     const float x = p.x + cw * (float)(i * 3 + (i >= 8));
                     const ImVec2 lo(x - cw * 0.25f, p.y), hi(x + cw * 2.25f, p.y + line_h);
-                    /* What is chosen has the color of a chosen row behind it. A
-                     * frame is around the byte that is typed into. */
+                    /* What is chosen has its color behind it. A frame is
+                     * around the byte that is typed into. */
                     if (g_mem != MEM_XSTACK && select_has(g_mem == MEM_XRAM, a, 1))
-                        dl->AddRectFilled(lo, hi, select_color());
+                        dl->AddRectFilled(lo, hi, col_selected);
                     if ((int)a == g_at)
                         dl->AddRect(lo, hi, col_text);
                     const char hex[3] = {digits[v >> 4], digits[v & 15], 0};
@@ -426,12 +490,17 @@ void mem_draw(const char *title, bool *open)
                     dl->AddText(ImVec2(x, p.y), changed ? col_changed : ((r.known >> i & 1) || g_mem != MEM_RAM) ? col_text : col_dim, hex, hex + 2);
                     if (over && ImGui::IsMouseHoveringRect(lo, hi))
                     {
-                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                        /* Either button chooses the byte, and the right one
+                         * opens the menu of it. */
+                        const bool menu = g_mem != MEM_XSTACK && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || menu)
                         {
                             g_at = (int)a;
                             g_high = false;
                             mem_choose(a);
                         }
+                        if (menu)
+                            ImGui::OpenPopup("##byte");
                         if (ImGui::BeginTooltip())
                         {
                             program_where_t w;
@@ -460,6 +529,11 @@ void mem_draw(const char *title, bool *open)
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(r.names);
             }
+        if (ImGui::BeginPopup("##byte"))
+        {
+            mem_menu();
+            ImGui::EndPopup();
+        }
         ImGui::EndTable();
     }
     ImGui::End();

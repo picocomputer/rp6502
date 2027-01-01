@@ -150,7 +150,7 @@ static unsigned g_history_at; /* how many there were in all; the newest is at th
 
 /* The kinds of breakpoint that the Breakpoints window makes, and how the
  * table of dbg.c, which has them all, calls each. */
-static const char *const bp_kinds[] = {"Run at", "Byte at", "Word at", "Written at", "Read at", "IRQ", "NMI"};
+static const char *const bp_kinds[] = {"Execute at", "Byte is", "Word is", "Written at", "Read at", "IRQ", "NMI"};
 static const int bp_kind_is[] = {DBG_BP_RUN, DBG_BP_BYTE, DBG_BP_WORD, DBG_BP_ACCESS, DBG_BP_ACCESS, DBG_BP_IRQ, DBG_BP_NMI};
 enum { BP_KIND_READ = 4 };
 static const char *const bp_conds[] = {"==", "!=", ">", "<", ">=", "<="};
@@ -823,7 +823,7 @@ static void draw_mark(ImDrawList *dl, ImVec2 p, float h, int mark)
 }
 
 /* The breakpoint that stopped the program, in words after where it stopped:
- * " (breakpoint)", " (ticks: it is written)". Empty for another stop. */
+ * " (breakpoint)", " (ticks: Written)". Empty for another stop. */
 static void stopped_by(char *out, size_t size)
 {
     out[0] = 0;
@@ -882,16 +882,17 @@ void code_draw(const char *title, bool *open)
     const bool running = sys_running();
     const bool stopped = running && dbg_is_stopped();
     const uint16_t pc = stopped ? dbg_stop_pc() : g_pc;
-    char text[256];
+    char text[256], state[512];
     if (!running)
-        ImGui::Text("Exited with code %d", proc_get_exit_code());
+        std::snprintf(state, sizeof state, "Exited with code %d", proc_get_exit_code());
     else
     {
         code_where(pc, text, sizeof text);
         char why[160];
         stopped_by(why, sizeof why);
-        ImGui::Text("%s %s%s", stopped ? "Paused at" : "Running at", text, stopped ? why : "");
+        std::snprintf(state, sizeof state, "%s %s%s", stopped ? "Paused at" : "Running at", text, stopped ? why : "");
     }
+    look_text("##state", state);
     if (button("Continue", ImGuiKey_F5, "F5", stopped))
         dbg_continue();
     ImGui::SameLine();
@@ -1255,7 +1256,7 @@ void code_breakpoints_draw(const char *title, bool *open)
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_NoHide | ImGuiTableColumnFlags_NoResize, em * 2.0f);
-        ImGui::TableSetupColumn("Stops when", 0, em * 12.0f);
+        ImGui::TableSetupColumn("Kind", 0, em * 12.0f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Hits", 0, em * 3.0f);
         ImGui::TableSetupColumn("Whose", 0, em * 4.5f);

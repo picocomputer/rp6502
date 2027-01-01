@@ -33,7 +33,8 @@ enum
     LOOK_CHANGED,           /* a value for a second after it changed */
     LOOK_STOP_ARROW,        /* the arrow at the instruction the program stopped at */
     LOOK_STOP_ROW,          /* behind that row */
-    LOOK_SELECTED,          /* behind the rows and the bytes of what is chosen */
+    LOOK_SELECTED,          /* behind the rows of what is chosen */
+    LOOK_SELECTED_BYTES,    /* behind its bytes in Memory */
     LOOK_BREAKPOINT,        /* the dot of a breakpoint, and its ring under the pointer */
     LOOK_BREAKPOINT_OFF,    /* of one that is switched off */
     LOOK_EDITOR_BREAKPOINT, /* of one the editor set */
@@ -56,6 +57,10 @@ void look_apply(int theme);
  * which apply that alpha themselves. */
 ImU32 look(int color);
 const ImVec4 &look_vec4(int color);
+
+/* A line of text that the mouse selects and Ctrl+C copies, drawn as
+ * ImGui::Text draws it, to the end of the row. */
+void look_text(const char *id, const char *text);
 
 /* How much of a segment's color its bar and its square show, 0 to 1. */
 float look_segment_strength(void);

@@ -179,7 +179,8 @@ int dbg_places(const char *text, dbg_place_t *out, int max, char *why, size_t wh
  * made from a symbol or a line of the source goes where that is now, in each
  * overlay that has it, or has no place. One made from an address stays there. */
 void dbg_program_opened(void);
-/* What it stops on, in words: "it runs and i == 2", "byte == $05". */
+/* What it stops on, its kind first: "Execute and i == 2", "Byte == $05",
+ * "Written". */
 void dbg_bp_what(const dbg_bp_t *bp, char *out, size_t size);
 
 /* What the overlay does. */

@@ -374,19 +374,19 @@ void dbg_bp_what(const dbg_bp_t *bp, char *out, size_t size)
     switch (bp->kind)
     {
     case DBG_BP_RUN:
-        n = snprintf(out, size, "it runs");
+        n = snprintf(out, size, "Execute");
         break;
     case DBG_BP_ACCESS:
-        n = snprintf(out, size, "it is %s", bp->read && bp->write ? "read or written" : bp->read ? "read" : "written");
+        n = snprintf(out, size, "%s", bp->read && bp->write ? "Read, Written" : bp->read ? "Read" : "Written");
         break;
     case DBG_BP_BYTE:
-        n = snprintf(out, size, "byte %s $%02X", compares[bp->compare], (unsigned)bp->val);
+        n = snprintf(out, size, "Byte %s $%02X", compares[bp->compare], (unsigned)bp->val);
         break;
     case DBG_BP_WORD:
-        n = snprintf(out, size, "word %s $%04X", compares[bp->compare], (unsigned)bp->val);
+        n = snprintf(out, size, "Word %s $%04X", compares[bp->compare], (unsigned)bp->val);
         break;
     default:
-        n = snprintf(out, size, "%s comes", bp->kind == DBG_BP_IRQ ? "IRQ" : "NMI");
+        n = snprintf(out, size, "%s", bp->kind == DBG_BP_IRQ ? "IRQ" : "NMI");
         break;
     }
     if (bp->condition && (size_t)n < size)

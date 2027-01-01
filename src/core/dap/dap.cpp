@@ -381,10 +381,7 @@ std::string window_text(const dbg_bp_t *bp)
     else
         program_where(bp->addr, &w);
     const std::string place = w.label ? w.label : (bp->xram ? "XRAM " : "") + hex16(bp->addr);
-    if (bp->kind == DBG_BP_ACCESS) /* "it is written" */
-        return text + ": " + place + (what + 2);
-    const std::string kind(what, 4); /* byte or word */
-    return text + ": " + kind + " at " + place + (what + 4);
+    return text + ": " + place + ": " + what; /* "turns: Byte == $05", "turns: Written" */
 }
 
 /* A stop at breakpoints names those of the editor by their ids, and has the
