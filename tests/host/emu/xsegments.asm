@@ -10,7 +10,7 @@ count:  .byte 0, 0
 
 .xram
 .region  video, at=$0000, max=$0100, holds=(PICTURE)
-.segment SPRITES, at=$8000, type=res
+.segment SPRITES, at=$8000, init=res
 sprites: .res 16
 .org $0200                      ; org_0200 of XRAM
 shade:  .byte 1, 2, 3, 4

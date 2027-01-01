@@ -15,6 +15,7 @@
 #define OVERLAY_LIKE 75
 
 #define NONE 0xFFFFFFFFu
+#define SHT_NOBITS 8 /* the sh_type of a section with room and no bytes */
 
 static uint32_t u32(const uint8_t *p)
 {
@@ -134,13 +135,53 @@ static bool load_records(overlays_t *ov, const elf_image *im)
             .tested = bits & 4, .equals = bits & 8, .test_xram = bits & 512,
             .test_addr = (uint16_t)u32(r + 28), .test_value = (uint8_t)u32(r + 32),
             .with = bits & 128 ? strdup(name_at(&t, u32(r + 48))) : NULL, .with_region = bits & 256,
-            .at_start = bits & 2, .waits = waits(im, &t, r), .unit = NONE, .cie = NONE};
+            .waits = waits(im, &t, r), .unit = NONE, .cie = NONE};
         if (o->depth > ov->depth)
             ov->depth = o->depth;
         ov->xram = ov->xram || o->xram || o->test_xram;
     }
     free(index);
     return true;
+}
+
+/* How much of two overlays is at the same addresses. */
+enum
+{
+    TOUCH_NOT,
+    TOUCH_ROOM,  /* only the room of both */
+    TOUCH_BYTES, /* bytes of one and bytes or room of the other */
+};
+
+/* Notes of two overlays how much of them is at the same addresses, by a section
+ * of each that is in it or in one of those in it. They take turns only in the
+ * same overlay, or in none, or in one region. */
+static void touch(overlays_t *ov, const elf_image *im, int s, int t)
+{
+    const uint64_t a = elf_shdr_u32(im, s, 12), b = elf_shdr_u32(im, t, 12);
+    const uint32_t size_a = elf_shdr_u32(im, s, 20), size_b = elf_shdr_u32(im, t, 20);
+    if (ov->in_xram[s] != ov->in_xram[t] || !size_a || !size_b || a >= b + size_b || b >= a + size_a)
+        return;
+    const bool room = elf_shdr_u32(im, s, 4) == SHT_NOBITS && elf_shdr_u32(im, t, 4) == SHT_NOBITS;
+    const uint8_t how = room ? TOUCH_ROOM : TOUCH_BYTES;
+    for (int i = ov->of_section[s]; i >= 0; i = ov->at[i].parent)
+        for (int k = ov->of_section[t]; k >= 0; k = ov->at[k].parent)
+        {
+            const overlay_t *one = &ov->at[i], *other = &ov->at[k];
+            uint8_t *most = &ov->touches[(size_t)i * (size_t)ov->count + (size_t)k];
+            if (i != k && (one->parent == other->parent || (one->region >= 0 && one->region == other->region)) &&
+                *most < how)
+                *most = how;
+        }
+}
+
+static bool load_touches(overlays_t *ov, const elf_image *im)
+{
+    ov->touches = calloc((size_t)ov->count * (size_t)ov->count, 1);
+    for (int s = 0; s < ov->nsections && ov->touches; s++)
+        for (int t = 0; t < ov->nsections && ov->of_section[s] >= 0; t++)
+            if (ov->of_section[t] >= 0)
+                touch(ov, im, s, t);
+    return ov->touches != NULL;
 }
 
 /* What each section is in, from .rp6.memory, and the bytes of each overlay. A
@@ -170,7 +211,7 @@ static bool load_rows(overlays_t *ov, const elf_image *im)
         o->unit = u32(row + 16);
         o->cie = u32(row + 20);
         const uint32_t size = elf_shdr_u32(im, section, 20);
-        if (elf_shdr_u32(im, section, 4) == 8 /* SHT_NOBITS */ || !size)
+        if (elf_shdr_u32(im, section, 4) == SHT_NOBITS || !size)
             continue;
         if (!inside(im, section) || (uint64_t)elf_shdr_u32(im, section, 12) + size > 0x10000)
             continue;
@@ -184,9 +225,21 @@ static bool load_rows(overlays_t *ov, const elf_image *im)
             return false;
         }
         memcpy(bytes, im->buf + elf_shdr_u32(im, section, 16), size);
-        o->parts[o->nparts++] = (overlay_part_t){bytes, (uint16_t)elf_shdr_u32(im, section, 12), size};
+        const bool data = elf_shdr_u32(im, section, 8) & 0x20000000;
+        o->parts[o->nparts++] = (overlay_part_t){bytes, (uint16_t)elf_shdr_u32(im, section, 12), size, !data,
+                                                    ov->in_xram[section]};
+        o->part_xram = o->part_xram || ov->in_xram[section];
+        ov->xram = ov->xram || ov->in_xram[section];
     }
     return true;
+}
+
+/* Whether what tells of an overlay tells that one around it is there too: its
+ * bytes do, and the loaded= of one with no bytes when the one around it has
+ * none of its own either. */
+static bool tells_of(const overlay_t *o, const overlay_t *outer)
+{
+    return !outer->tested && (o->size || (o->tested && !outer->size));
 }
 
 void overlays_load(overlays_t *ov, const elf_image *im)
@@ -206,7 +259,7 @@ void overlays_load(overlays_t *ov, const elf_image *im)
     if (!load_records(ov, im) || !load_rows(ov, im))
         return;
 
-    if (!ov->count || !(ov->seen = calloc(1, sizeof *ov->seen)))
+    if (!ov->count || !load_touches(ov, im) || !(ov->seen = calloc(1, sizeof *ov->seen)))
         return;
     ov->seen->behind = true;
     for (int i = 0; i < ov->count; i++)
@@ -217,9 +270,12 @@ void overlays_load(overlays_t *ov, const elf_image *im)
         for (int k = 0; k < o->nparts; k++)
         {
             o->size += o->parts[k].size;
-            for (uint32_t n = 0; n < o->parts[k].size && !o->xram; n++)
+            o->rom_size += o->parts[k].rom ? o->parts[k].size : 0;
+            for (uint32_t n = 0; n < o->parts[k].size && !o->parts[k].xram; n++)
                 ov->seen->marks[o->parts[k].addr + n] |= OVERLAY_SEEN_BYTES;
         }
+        for (int outer = o->parent; outer >= 0; outer = ov->at[outer].parent)
+            o->tells = o->tells || tells_of(o, &ov->at[outer]);
     }
 }
 
@@ -243,6 +299,7 @@ void overlays_free(overlays_t *ov)
     free(ov->regions);
     free(ov->of_section);
     free(ov->in_xram);
+    free(ov->touches);
     for (int i = 0; i < ov->nsections && ov->region_of; i++)
         free(ov->region_of[i]);
     free(ov->region_of);
@@ -302,47 +359,82 @@ static unsigned like(const overlay_t *o)
     return o->size ? (unsigned)(o->same * 100ull / o->size) : 0;
 }
 
+/* Whether the bytes of an overlay say that it is there: most of them all, or
+ * most of those that the ROM loads, while the program has not loaded the rest. */
+static bool told(const overlay_t *o)
+{
+    return o->count == OVERLAY_COUNT_EXACT &&
+           (like(o) >= OVERLAY_LIKE || (o->rom_size && o->rom_same * 100ull / o->rom_size >= OVERLAY_LIKE));
+}
+
 static bool passes(const overlay_t *o, uint8_t byte)
 {
     return o->equals ? byte == o->test_value : byte != 0;
 }
 
 /* Counts the bytes of an overlay that are in memory. One that its bytes tell
- * of needs OVERLAY_LIKE of 100, and the count stops when it cannot have them. */
-static void count_bytes(overlay_t *o, const uint8_t *memory)
+ * of needs OVERLAY_LIKE of 100, of all or of those that the ROM loads, and the
+ * count stops when it can have neither. */
+static void count_bytes(overlay_t *o, const uint8_t *ram, const uint8_t *xram)
 {
     const uint32_t spare = o->tested ? o->size : (uint32_t)(o->size * (100ull - OVERLAY_LIKE) / 100);
-    uint32_t other = 0;
-    o->same = 0;
+    const uint32_t rom_spare = (uint32_t)(o->rom_size * (100ull - OVERLAY_LIKE) / 100);
+    uint32_t other = 0, rom_other = 0;
+    o->same = o->rom_same = 0;
     o->count = OVERLAY_COUNT_SHORT;
     for (int k = 0; k < o->nparts; k++)
     {
         const overlay_part_t *part = &o->parts[k];
+        const uint8_t *memory = part->xram ? xram : ram;
         for (uint32_t n = 0; n < part->size; n++)
             if (part->bytes[n] == memory[part->addr + n])
+            {
                 o->same++;
-            else if (++other > spare)
-                return;
+                o->rom_same += part->rom;
+            }
+            else
+            {
+                other++;
+                rom_other += part->rom;
+                if (other > spare && (!o->rom_size || rom_other > rom_spare))
+                    return;
+            }
     }
     o->count = OVERLAY_COUNT_EXACT;
 }
 
-static void count(const overlays_t *ov, overlay_t *o, const uint8_t *memory)
+static void count(const overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_t *xram)
 {
     const uint64_t t0 = ov->clock ? ov->clock() : 0;
-    count_bytes(o, memory);
+    count_bytes(o, ram, xram);
     if (ov->clock)
         o->compared_ns += ov->clock() - t0;
 }
 
-/* Whether an overlay is there by what tells of it alone: its parent, then its
- * byte, or else its bytes. One that came with a place is there from when its
- * bytes are, once for each time its parent arrives. */
-static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_t *xram)
+static bool told_now(const overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_t *xram)
 {
+    if (o->count == OVERLAY_COUNT_STALE)
+        count(ov, o, ram, xram);
+    return told(o);
+}
+
+/* The same for one around it: one with no bytes has only its loaded= to tell. */
+static bool tells_now(const overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_t *xram)
+{
+    return o->size ? told_now(ov, o, ram, xram) : passes(o, (o->test_xram ? xram : ram)[o->test_addr]);
+}
+
+/* Whether an overlay is there by what tells of it alone: its parent, then its
+ * byte, or else its bytes and those in it that tell of it. One that came with
+ * a place is there from when its bytes are, once for each time its parent
+ * arrives. by is the one that told, itself or one in it. */
+static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_t *xram, const overlay_t **by)
+{
+    *by = o;
     if (o->parent >= 0 && !ov->at[o->parent].loaded)
     {
-        o->count = OVERLAY_COUNT_STALE;
+        if (!o->tells)
+            o->count = OVERLAY_COUNT_STALE;
         return false;
     }
     if (o->tested)
@@ -358,9 +450,13 @@ static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_
         if (o->came == OVERLAY_CAME_GONE)
             return false;
     }
-    if (o->count == OVERLAY_COUNT_STALE)
-        count(ov, o, o->xram ? xram : ram);
-    const bool is = o->count == OVERLAY_COUNT_EXACT && like(o) >= OVERLAY_LIKE;
+    bool is = told_now(ov, o, ram, xram);
+    for (int i = (int)(o - ov->at) + 1; i < ov->count && !is; i++)
+    {
+        *by = &ov->at[i];
+        is = ov->at[i].tells && tells_of(&ov->at[i], o) && overlays_within(ov, i, (int)(o - ov->at)) &&
+             tells_now(ov, &ov->at[i], ram, xram);
+    }
     if (o->with && is)
         o->came = OVERLAY_CAME_THERE;
     else if (o->with && o->came == OVERLAY_CAME_THERE)
@@ -371,25 +467,56 @@ static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_
     return is;
 }
 
-/* Whether two overlays cannot both be there: they are in the same overlay, or
- * in one region, and their addresses meet. Those of the whole machine take
- * turns. */
-static bool meets(const overlay_t *a, const overlay_t *b)
+/* Notes when what is there of an overlay came, by the one whose bytes told. */
+static void note_since(overlay_t *o, const overlay_t *by, uint32_t looks)
 {
-    const bool one_region = a->region >= 0 && a->region == b->region;
-    if ((a->parent != b->parent && !one_region) || a->xram != b->xram)
-        return false;
-    if (a->parent < 0 && a->region < 0 && b->region < 0)
-        return true;
-    return a->start < b->end && b->start < a->end;
+    const uint32_t size[2] = {by->rom_size, by->size - by->rom_size}, same[2] = {by->rom_same, by->same - by->rom_same};
+    for (int data = 0; data < 2; data++)
+        if (!o->maybe || !size[data] || same[data] * 100ull / size[data] < OVERLAY_LIKE)
+            o->since[data] = 0;
+        else if (!o->since[data])
+            o->since[data] = looks;
+}
+
+static int touches(const overlays_t *ov, const overlay_t *a, const overlay_t *b)
+{
+    return ov->touches[(size_t)(a - ov->at) * (size_t)ov->count + (size_t)(b - ov->at)];
+}
+
+/* Whether no byte of one is at the address of a byte of the other. */
+static bool apart(const overlay_t *a, const overlay_t *b)
+{
+    for (int i = 0; i < a->nparts; i++)
+        for (int k = 0; k < b->nparts; k++)
+            if (a->parts[i].xram == b->parts[k].xram && a->parts[i].addr < b->parts[k].addr + b->parts[k].size &&
+                b->parts[k].addr < a->parts[i].addr + a->parts[i].size)
+                return false;
+    return true;
+}
+
+/* Above 0 when a came later than b, below 0 when b did, by the last of their
+ * bytes, and 0 when nothing tells. Of what one look found, the ROM loaded its
+ * part before the program loaded any. */
+static int later(const overlay_t *a, const overlay_t *b)
+{
+    const uint32_t last_a = a->since[0] > a->since[1] ? a->since[0] : a->since[1];
+    const uint32_t last_b = b->since[0] > b->since[1] ? b->since[0] : b->since[1];
+    if (last_a != last_b)
+        return last_a > last_b ? 1 : -1;
+    return (a->since[1] == last_a) - (b->since[1] == last_b);
 }
 
 /* Of two that meet, the one with a byte that says so: where loaded= is given
- * the byte decides. Then the one more like memory, then the first. */
+ * the byte decides. Then the one that came later, if their bytes do not meet,
+ * because one leaves the bytes of the other as they are. Then the one more
+ * like memory, then the first. */
 static bool beats(const overlay_t *a, const overlay_t *b)
 {
     if (a->tested != b->tested)
         return a->tested;
+    const int order = !a->tested && apart(a, b) ? later(a, b) : 0;
+    if (order)
+        return order > 0;
     if (like(a) != like(b))
         return like(a) > like(b);
     return a < b;
@@ -402,8 +529,11 @@ static void choose(overlays_t *ov, int depth, const uint8_t *ram, const uint8_t 
     {
         overlay_t *o = &ov->at[i];
         o->settled = false;
-        if (o->depth == depth)
-            o->maybe = there(ov, o, ram, xram);
+        if (o->depth != depth)
+            continue;
+        const overlay_t *by;
+        o->maybe = there(ov, o, ram, xram, &by);
+        note_since(o, by, ov->seen->looks);
     }
     /* A byte tells that an overlay is there, and its bytes are counted only
      * while the byte of another one says the same of the same place. */
@@ -414,19 +544,29 @@ static void choose(overlays_t *ov, int depth, const uint8_t *ram, const uint8_t 
             continue;
         bool met = false;
         for (int j = 0; j < ov->count && o->maybe && !met; j++)
-            met = j != i && ov->at[j].depth == depth && ov->at[j].tested && ov->at[j].maybe && meets(o, &ov->at[j]);
+            met = j != i && ov->at[j].depth == depth && ov->at[j].tested && ov->at[j].maybe && touches(ov, o, &ov->at[j]) == TOUCH_BYTES;
         if (!met)
             o->count = OVERLAY_COUNT_STALE;
         else if (o->count != OVERLAY_COUNT_EXACT)
-            count(ov, o, o->xram ? xram : ram);
+            count(ov, o, ram, xram);
     }
     for (;;)
     {
+        /* One that none of those it meets beats, or the first when each is beaten. */
         overlay_t *best = NULL;
-        for (int i = 0; i < ov->count; i++)
+        for (int i = 0, beaten = 1; i < ov->count && beaten; i++)
         {
             overlay_t *o = &ov->at[i];
-            if (o->depth == depth && o->maybe && !o->settled && (!best || beats(o, best)))
+            if (o->depth != depth || !o->maybe || o->settled)
+                continue;
+            beaten = 0;
+            for (int j = 0; j < ov->count && !beaten; j++)
+            {
+                const overlay_t *other = &ov->at[j];
+                beaten = other->depth == depth && other->maybe && !other->settled &&
+                         touches(ov, o, other) == TOUCH_BYTES && beats(other, o);
+            }
+            if (!best || !beaten)
                 best = o;
         }
         if (!best)
@@ -435,7 +575,7 @@ static void choose(overlays_t *ov, int depth, const uint8_t *ram, const uint8_t 
         for (int i = 0; i < ov->count; i++)
         {
             overlay_t *o = &ov->at[i];
-            if (o->depth == depth && o->maybe && !o->settled && meets(best, o))
+            if (o->depth == depth && o->maybe && !o->settled && touches(ov, best, o) == TOUCH_BYTES)
                 o->maybe = false;
         }
     }
@@ -460,12 +600,12 @@ static bool unseen(const overlays_t *ov, const uint8_t *ram)
         overlay_t *o = &ov->at[i];
         if (o->tested && !o->test_xram && seen->ram[o->test_addr] != ram[o->test_addr])
             return true;
-        if (o->xram || o->count == OVERLAY_COUNT_STALE)
+        if (o->count == OVERLAY_COUNT_STALE)
             continue;
         const uint64_t t0 = ov->clock ? ov->clock() : 0;
         bool other = false;
         for (int k = 0; k < o->nparts && !other; k++)
-            other = memcmp(seen->ram + o->parts[k].addr, ram + o->parts[k].addr, o->parts[k].size) != 0;
+            other = !o->parts[k].xram && memcmp(seen->ram + o->parts[k].addr, ram + o->parts[k].addr, o->parts[k].size) != 0;
         if (ov->clock)
             o->compared_ns += ov->clock() - t0;
         if (other)
@@ -484,11 +624,12 @@ static void look(overlays_t *ov, const uint8_t *ram, const uint8_t *xram, bool a
     if (!seen->behind && !seen->changed && !at_xram)
         return;
     for (int i = 0; i < ov->count; i++)
-        if (ov->at[i].xram ? at_xram : seen->behind)
+        if (seen->behind || (at_xram && ov->at[i].part_xram))
             ov->at[i].count = OVERLAY_COUNT_STALE;
     if (seen->behind)
         memcpy(seen->ram, ram, sizeof seen->ram);
     seen->behind = seen->changed = false;
+    seen->looks++;
     for (int depth = 0; depth <= ov->depth; depth++)
         choose(ov, depth, ram, xram);
 }
@@ -524,13 +665,13 @@ bool overlays_take_turns(const overlays_t *ov, int a, int b)
         a = ov->at[a].parent;
         b = ov->at[b].parent;
     }
-    return a != b && meets(&ov->at[a], &ov->at[b]);
+    return a != b && touches(ov, &ov->at[a], &ov->at[b]);
 }
 
 int overlays_instead(const overlays_t *ov, int overlay)
 {
     for (int i = 0; i < ov->count; i++)
-        if (i != overlay && ov->at[i].loaded && meets(&ov->at[i], &ov->at[overlay]))
+        if (i != overlay && ov->at[i].loaded && touches(ov, &ov->at[i], &ov->at[overlay]))
             return i;
     return OVERLAY_NONE;
 }
@@ -538,14 +679,17 @@ int overlays_instead(const overlays_t *ov, int overlay)
 void overlays_restart(const overlays_t *ov)
 {
     for (int i = 0; i < ov->count; i++)
+    {
         ov->at[i].came = OVERLAY_CAME_WAITING;
+        ov->at[i].since[0] = ov->at[i].since[1] = 0;
+    }
     overlays_unseen(ov);
 }
 
 bool overlay_covers(const overlay_t *o, uint16_t addr)
 {
-    for (int k = 0; k < o->nparts && !o->xram; k++)
-        if (addr >= o->parts[k].addr && addr - o->parts[k].addr < (int)o->parts[k].size)
+    for (int k = 0; k < o->nparts; k++)
+        if (!o->parts[k].xram && addr >= o->parts[k].addr && addr - o->parts[k].addr < (int)o->parts[k].size)
             return true;
     return false;
 }
@@ -590,11 +734,15 @@ void overlays_wrote(const overlays_t *ov, uint16_t addr, uint8_t data)
         for (int k = 0; k < o->nparts; k++)
         {
             const overlay_part_t *part = &o->parts[k];
-            if (addr < part->addr || addr - part->addr >= (int)part->size)
+            if (part->xram || addr < part->addr || addr - part->addr >= (int)part->size)
                 continue;
             const uint8_t byte = part->bytes[addr - part->addr];
             if (o->count == OVERLAY_COUNT_EXACT)
-                o->same += (uint32_t)(byte == data) - (uint32_t)(byte == was);
+            {
+                const uint32_t more = (uint32_t)(byte == data) - (uint32_t)(byte == was);
+                o->same += more;
+                o->rom_same += part->rom ? more : 0;
+            }
             else if (byte == data)
                 o->count = OVERLAY_COUNT_STALE;
         }

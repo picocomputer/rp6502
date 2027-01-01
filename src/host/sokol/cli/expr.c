@@ -24,6 +24,7 @@ typedef enum
     EXPR_T_AND,
     EXPR_T_NOT,
     EXPR_T_IN,
+    EXPR_T_IS,
     EXPR_T_DIV,
     EXPR_T_INV,
     EXPR_T_OPEN,
@@ -92,6 +93,7 @@ static const struct
     expr_tok_t tok;
 } expr_words[] = {
     {"or", EXPR_T_OR}, {"and", EXPR_T_AND}, {"not", EXPR_T_NOT}, {"in", EXPR_T_IN},
+    {"is", EXPR_T_IS},
     {"True", EXPR_T_TRUE}, {"False", EXPR_T_FALSE}, {"None", EXPR_T_NONE},
 };
 
@@ -657,13 +659,17 @@ static value_status_t expr_element(expr_t *e, const char **name, size_t *len)
     e->origin = (expr_origin_t){0};
     e->target = e->naming = false;
     value_t index;
-    int64_t number = 0;
     expr_next(e);
     value_status_t st = expr_inside(e, expr_or, &index);
     if (st == VALUE_OK)
         st = expr_closed(e, EXPR_T_CLOSE_LIST);
+    int64_t number = 0;
     if (st == VALUE_OK && !e->skip)
+    {
         st = value_as_number(e->pool, "index", &index, &number);
+        if (st == VALUE_RANGE) /* no array has as many */
+            number = INT64_MAX, st = VALUE_OK;
+    }
     e->origin = outer;
     e->target = target;
     e->naming = naming;
@@ -752,6 +758,73 @@ static bool expr_is_word(const expr_t *e, const char *name, size_t len)
     return e->host->word(e->pool, name, len, NULL) && !(e->ours && e->host->has(name, len));
 }
 
+/* (value), after the name of a function. What the value is made of is not where the
+ * answer is. */
+static value_status_t expr_argument(expr_t *e, value_t *v)
+{
+    const expr_origin_t outer = e->origin;
+    value_status_t st = expr_inside(e, expr_or, v);
+    if (st == VALUE_OK)
+        st = expr_closed(e, EXPR_T_CLOSE);
+    e->origin = outer;
+    return st;
+}
+
+/* Whether an array of the program comes next. */
+static bool expr_array(const expr_t *e)
+{
+    expr_t ahead = *e;
+    const char *name = e->text;
+    size_t len = e->len;
+    value_t unused;
+    expr_origin_t of;
+    if (e->tok != EXPR_T_NAME || !e->host->has(name, len))
+        return false;
+    ahead.skip = true;
+    expr_next(&ahead);
+    return expr_path(&ahead, &name, &len) == VALUE_OK &&
+           e->host->lookup(e->pool, EXPR_LEN, name, len, &unused, &of) == VALUE_OK;
+}
+
+/* len() of an array of the program, which is never read, or of a list or a text. Such
+ * an array can have a name that is the machine's. */
+static value_status_t expr_len(expr_t *e, value_t *v)
+{
+    expr_next(e); /* the ( */
+    expr_next(e);
+    const char *argument = e->text;
+    const bool naming = e->naming, ours = e->ours;
+    const expr_named_t *named = e->named;
+    while (named && named->argument != argument)
+        named = named->next;
+    e->naming = named && !e->skip;
+    e->ours = ours || (expr_is_word(e, argument, e->len) && expr_array(e));
+    value_status_t st = expr_argument(e, v);
+    e->naming = naming;
+    e->ours = ours;
+    if (st == VALUE_OK && e->skip && !named && e->only == EXPR_ONLY_NAME)
+    {
+        expr_named_t *found = value_alloc(e->pool, sizeof *found);
+        *found = (expr_named_t){e->named, argument};
+        e->named = found;
+    }
+    if (st == VALUE_OK && !e->skip)
+        st = named ? expr_program(e, EXPR_LEN, e->name, e->name_len, v) : value_len(e->pool, v);
+    expr_compound(e);
+    return st;
+}
+
+static value_status_t expr_hex(expr_t *e, value_t *v)
+{
+    expr_next(e); /* the ( */
+    expr_next(e);
+    value_status_t st = expr_argument(e, v);
+    if (st == VALUE_OK && !e->skip)
+        st = value_hex(e->pool, v);
+    expr_compound(e);
+    return st;
+}
+
 static value_status_t expr_crc(expr_t *e, value_t *v)
 {
     uint32_t crc;
@@ -774,9 +847,7 @@ static value_status_t expr_crc(expr_t *e, value_t *v)
         *v = value_unsigned(crc);
         return VALUE_OK;
     }
-    st = expr_inside(e, expr_or, v);
-    if (st == VALUE_OK)
-        st = expr_closed(e, EXPR_T_CLOSE);
+    st = expr_argument(e, v);
     if (st == VALUE_OK && !e->skip)
     {
         st = value_crc(e->pool, v, &crc);
@@ -812,7 +883,7 @@ static value_status_t expr_name(expr_t *e, value_t *v)
         expr_form_t form;
     } accessors[] = {
         {"addr", EXPR_ADDR}, {"size", EXPR_SIZE}, {"type", EXPR_TYPE},
-        {"val", EXPR_VAL}, {"overlay", EXPR_OVERLAY}, {"count", EXPR_COUNT},
+        {"val", EXPR_VAL}, {"overlay", EXPR_OVERLAY},
     };
     const char *name = e->text, *after = expr_past_spaces(e->s, e->end);
     const size_t len = e->len;
@@ -826,6 +897,10 @@ static value_status_t expr_name(expr_t *e, value_t *v)
                 return expr_accessor(e, accessors[i].form, v);
         if (expr_same("crc", name, len))
             return expr_crc(e, v);
+        if (expr_same("len", name, len))
+            return expr_len(e, v);
+        if (expr_same("hex", name, len))
+            return expr_hex(e, v);
         if (expr_same("xram", name, len))
             return expr_xram(e, v);
     }
@@ -1075,23 +1150,52 @@ static value_status_t expr_arith(expr_t *e, value_t *v, int min)
     return st;
 }
 
-/* Takes a comparison, with in and not in, or nothing. */
-static bool expr_comparison(expr_t *e, int *op, bool *in, bool *not_in)
+/* A comparison: a value_op_t, or one of these. */
+enum { EXPR_IN = VALUE_NE + 1, EXPR_NOT_IN, EXPR_IS, EXPR_IS_NOT };
+
+static const char *expr_comparison_text(int op)
+{
+    static const char *const words[] = {"in", "not in", "is", "is not"};
+    return op < EXPR_IN ? value_op_text((value_op_t)op) : words[op - EXPR_IN];
+}
+
+/* Takes a comparison, or nothing. */
+static bool expr_comparison(expr_t *e, int *op)
 {
     *op = e->tok - EXPR_T_OP;
-    *not_in = false;
     if (e->tok == EXPR_T_NOT)
     {
         const char *s = expr_past_spaces(e->s, e->end);
-        *not_in = expr_same("in", s, (size_t)(expr_name_end(s, e->end) - s));
-        if (*not_in)
-            expr_next(e);
+        if (!expr_same("in", s, (size_t)(expr_name_end(s, e->end) - s)))
+            return false;
+        expr_next(e);
+        *op = EXPR_NOT_IN;
     }
-    *in = e->tok == EXPR_T_IN;
-    if (!*in && (e->tok < EXPR_OP(VALUE_LT) || e->tok > EXPR_OP(VALUE_NE)))
+    else if (e->tok == EXPR_T_IN)
+        *op = EXPR_IN;
+    else if (e->tok == EXPR_T_IS)
+        *op = EXPR_IS;
+    else if (*op < VALUE_LT || *op > VALUE_NE)
         return false;
     expr_next(e);
+    if (*op == EXPR_IS && e->tok == EXPR_T_NOT)
+    {
+        expr_next(e);
+        *op = EXPR_IS_NOT;
+    }
     return true;
+}
+
+/* What a comparison has on its right: after is only None. */
+static value_status_t expr_compared(expr_t *e, int op, value_t *v)
+{
+    if (op < EXPR_IS)
+        return expr_arith(e, v, 1);
+    if (e->tok != EXPR_T_NONE)
+        return expr_unexpected(e);
+    *v = value_none();
+    expr_next(e);
+    return VALUE_OK;
 }
 
 /* a < b < c is a < b and b < c, with b worked out once and c skipped when
@@ -1104,27 +1208,28 @@ static value_status_t expr_compare(expr_t *e, value_t *v)
     const bool skip = e->skip;
     value_t x = *v;
     int op;
-    bool in, not_in;
-    while (st == VALUE_OK && expr_comparison(e, &op, &in, &not_in))
+    while (st == VALUE_OK && expr_comparison(e, &op))
     {
         value_t y;
-        st = expr_arith(e, &y, 1);
+        st = expr_compared(e, op, &y);
         expr_compound(e);
         if (st != VALUE_OK || e->skip)
             continue;
         *v = x;
-        if (in)
+        if (op == EXPR_IN || op == EXPR_NOT_IN)
         {
             bool is_in;
             const char *end;
             st = value_in(e->pool, &x, &y, &is_in, &end);
-            *v = value_bool(is_in != not_in);
-            if (end && !not_in)
+            *v = value_bool(is_in == (op == EXPR_IN));
+            if (end && op == EXPR_IN)
                 e->host->found(end);
         }
+        else if (op >= EXPR_IS)
+            *v = value_bool((x.kind == VALUE_NONE) == (op == EXPR_IS));
         else
             st = value_binary(e->pool, (value_op_t)op, v, &y);
-        e->compared = in ? (not_in ? "not in" : "in") : value_op_text((value_op_t)op);
+        e->compared = expr_comparison_text(op);
         e->x = x;
         e->y = y;
         e->skip = !v->bits;

@@ -9,12 +9,13 @@ Floats are not allowed, so a float literal, a / or a negative power is an error.
 The operators of numbers are only for numbers, where Python has some for texts
 and lists too.
 
-addr(), size(), type(), val(), overlay() and count() take a name, not an
+addr(), size(), type(), val() and overlay() take a name, not an
 expression. Before Python reads a case, each of them becomes a name with the
 value that test_expr.c gives it. keys and pads are the machine's, but for keys
 in the parentheses of uint8(), its like and xram(): there it is the program's,
 which has a keys too. What follows a name of the program belongs to it, so
-t[1] is a name of its own.
+t[1] is a name of its own. len() of such a name alone is a number that test_expr.c
+knows, and any other len() is Python's.
 
 A text has double quotes and C's escapes, and becomes a name too. A character in
 single quotes is its number, so it becomes that number."""
@@ -43,6 +44,7 @@ NAMES = {
     "t": 0x40,
     "t[1]": 0x42,
     "t[7]": 0x4E,
+    "t[-1]": 0x4A,
     "p.r[1].s": 0x1250,
     "addr(a)": 7,
     "addr(keys)": 0x20,
@@ -50,7 +52,9 @@ NAMES = {
     "size(t)": 12,
     "size(t[1])": 2,
     "size(p.q)": 2,
-    "count(t)": 6,
+    "len(t)": 6,
+    "len(t[1])": 3,
+    "len(gone)": 2,
     "val(a)": 99,
     "val(t[1])": 5,
     "type(t)": "uint16[6]",
@@ -58,7 +62,7 @@ NAMES = {
 }
 
 # The lookups that test_expr.c refuses, as for a #define's size.
-REFUSED = {"val(b)", "count(a)"}
+REFUSED = {"val(b)"}
 
 class Mem(int):
     """A number that comes from memory, with its size in bytes for crc()."""
@@ -120,7 +124,7 @@ KEYS = Hash({"a": True, "b": False, "1": 7, "word": "caf\u00e9", "at": [[1, 2], 
 WORDS = {"keys": KEYS, "pads": [KEYS, Hash({"a": 0, "b": 0}, {})]}
 
 # A lookup, with spaces allowed before the ( and around the name.
-FORM = re.compile(r"(?<![\w.$])(addr|size|type|val|overlay|count)[ \t]*\([ \t]*([A-Za-z_](?:[\w.]|\[\d\])*)[ \t]*\)")
+FORM = re.compile(r"(?<![\w.$])(addr|size|type|val|overlay)[ \t]*\([ \t]*([A-Za-z_](?:[\w.]|\[-?\d\])*)[ \t]*\)")
 
 # A character, with what rp6asm.py takes for one, and what else is in quotes.
 CHARACTER = re.compile(r"'(?:\\.[^']*|[^'\\]*)'")
@@ -182,11 +186,22 @@ EDGES = [
     "uint12(1)", "uint72(1)", "uint(1)", "int0(1)", "uint08(1)", "uint24(xram(-1), 2) == [16777215, 2]", "300 in uint16(298, 3)",
     "crc(\"\")", "crc(\"caf\u00e9\")", "crc([1, 2, 255])", "crc([1, 256])", "crc(5)", "crc(-1)", "crc(None)", "crc([\"a\"])", "crc(uint16(300))",
     "crc(uint16(300, 3)[1:])", "crc([uint16(300), 5])", "crc(uint16(5) + 1)", "crc(int8(200))", "crc(int64(-5))", "crc()", "crc(1", "crc", "crc(screenshot)",
-    "screenshot", "screenshot", "crc(screenshot)", "crc( screenshot ) == 1234", "crc(screenshot + 1)", "crc(. screenshot)", "crc(1, 2)", "crc(True)", "crc([])", "crc([[1]])", "size(t) + 1", "count(t) * 2",
-    "size( t ) - count (t)", "size(p.q)", "1 or size(b)", "size(nope)", "size(src/m.c/t)", "size(t + 1)", "size(keys)", "size(5)",
+    "len((t))", "len( t[1] )", "len((t)[1])", "len(gone)", "gone", "len(gone) + len(t) * 2", "len(t[keys.a])", "len(t[len(t) - 5])", "len([t])", "len([gone])",
+    "len(a)", "len(t + 1)", "len(0 or t)", "len(t or 0)", "len(t == t)", "len(-t)", "len((t) + 1)", "len((t + 1))", "len(nope)", "len(nope[0])", "len(t[2])", "len(t,)", "len(t, 1)",
+    "len(5)", "len(None)", "len(True)", "len(\"caf\u00e9\")", "len(\"\")", "len([])", "len([1, [2, 3]])", "len(uint8(300, 3))", "len(uint8(300))", "len(uint16(1, 0))",
+    "len(keys)", "len(pads)", "len(keys.word)", "len(keys.at[0])", "len(keys.none)", "uint8(len(keys.word))", "uint8(len(keys))", "len(\"abc\"[1:])", "len(hex(255))", "len(val(a))",
+    "len(type(t))", "0 and len(nope)", "1 or len(5)", "len()", "len(", "len(t", "len", "len(t)[0]", "len(t) in [6]", "p.len(t)", "len.x(t)", "[len(t), len(gone), len(t)]",
+    "count(t)", "count", "hex(255)", "hex(-5)", "hex(0)", "hex(True)", "hex(2 ** 64 - 1)", "hex(-2 ** 63)", "hex(2 ** 64)", "hex(a)", "hex(uint16(300))", "hex(\"5\")", "hex([1])",
+    "hex(None)", "hex(keys)", "hex(1.5)", "hex()", "hex(1, 2)", "hex", "hex(nope)", "hex(255)[2:]", "hex(255) == \"0xff\"", "\"ff\" in hex(255)", "0 and hex(None)", "hex(hex(1))",
+    "None is None", "5 is None", "5 is not None", "None is not None", "keys.none is None", "keys is None", "[] is None", "\"\" is None", "overlay(t) is None", "a is not None and a",
+    "1 is None is None", "None is None is None", "None is None == None", "1 == 1 is not None", "1 in [1] is not None", "not None is None", "0 and nope is None", "nope is None",
+    "uint8(a) + 1 is None", "1 is None + 1", "1 is None or 2", "1 is 1", "1 is not 1", "None is 1", "1 is", "1 is not", "is None", "is", "1 is not not None", "1 is not in [1]", "1 is is None",
+    "1 is None None", "1 is None[0]", "None is a", "1 not is None", "1 isnot None", "t[2 ** 63 - 1]",
+    "screenshot", "screenshot", "crc(screenshot)", "crc( screenshot ) == 1234", "crc(screenshot + 1)", "crc(. screenshot)", "crc(1, 2)", "crc(True)", "crc([])", "crc([[1]])", "size(t) + 1", "len(t) * 2",
+    "size( t ) - len (t)", "size(p.q)", "1 or size(b)", "size(nope)", "size(src/m.c/t)", "size(t + 1)", "size(keys)", "size(5)",
     "address(a)", "define(b)", "src/m.c/t",
     "addr(a) + size(t[1])", "addr(keys)", "val(a) * 2", "val( t[1] ) == 5", "val(b)", "val(nope)", "type(t)[:4]", "type(t) == \"uint16[6]\"",
-    "overlay(t) == None", "not overlay(t)", "type(nope)", "addr(t) == t", "size(t)[0]", "val", "addr", "count(a)", "0 and val(nope)",
+    "overlay(t) == None", "not overlay(t)", "type(nope)", "addr(t) == t", "size(t)[0]", "val", "addr", "len(a)", "0 and val(nope)",
     "t", "t[1]", "t[0]", "t[a]", "t [ 1 ] + 1", "(t)[1]", "t[True]", "t[\"a\"]", "t[None]", "t[1:2]", "t[:]", "t[]", "t[1", "t[1,2]", "t[2 ** 63]",
     "t[-1]", "t[1][0]", "t[nope]", "t[1 // 0]", "t[1.5]", "p.r[1].s", "p.r[1]", "p . r [ 0 + 1 ] . s", "p.r[uint8(1)].s", "uint16(t[1])", "[t[1]][0]",
     "uint16(t, 3)[1]", "uint8(keys)", "uint8(keys + 1)", "uint8(keys.a)", "uint8(keys[0:1])", "keys[0:1]", "uint8(pads[0].a)",
@@ -194,7 +209,7 @@ EDGES = [
     "size()", "size( )", "size(t", "(size(t)", "size(t))",
     "size((t)", "size(t)(1)", "size", "size + 1", "p.size(t)",
     "size.x(t)", "notsize(t)", "not size(t)", "f(t)",
-    "size(t)/2", "2 ** count(t)", "-size(b)", "count(t)",
+    "size(t)/2", "2 ** len(t)", "-size(b)", "len(t)",
     "size(t)and 1", "size(t)or 0", "size(t)1", "size(t)size(t)",
     "$size(t)", "1size(t)", "size(t)if 1 else 2",
     "uint8(300)", "int8(200)", "int16(-1) + uint16(-1)", "int32(1 << 31)",
@@ -325,12 +340,14 @@ def supported(n, ours=False):
         return all(supported(v, ours) for v in n.values)
     if isinstance(n, ast.Call):
         name = dotted(n.func)
-        ours = ours or name != "crc"
+        ours = ours or name not in ("crc", "len", "hex")
         if name is None or n.keywords or not all(supported(v, ours) for v in n.args):
             return False
-        return name in ("crc", "xram") and len(n.args) == 1 or name in MEMORY and len(n.args) in (1, 2)
+        return name in ("crc", "len", "hex", "xram") and len(n.args) == 1 or name in MEMORY and len(n.args) in (1, 2)
     if isinstance(n, ast.Compare):
-        return (all(type(op) in COMPARE or type(op) in (ast.In, ast.NotIn) for op in n.ops)
+        return (all(type(op) in COMPARE or type(op) in (ast.In, ast.NotIn)
+                    or type(op) in (ast.Is, ast.IsNot) and isinstance(v, ast.Constant) and v.value is None
+                    for op, v in zip(n.ops, n.comparators))
                 and all(supported(v, ours) for v in [n.left] + n.comparators))
     return False
 
@@ -362,9 +379,7 @@ def program_name(n, lookups, ours):
     unsure = True
     index = walk(n.slice, lookups, ours)
     numbers(index)
-    if not index < 2**63:
-        raise ValueError
-    return f"{name}[{int(index)}]"
+    return f"{name}[{min(int(index), 2**63 - 1)}]"
 
 
 def walk(n, lookups, ours=False):
@@ -404,6 +419,14 @@ def walk(n, lookups, ours=False):
                 unsure = True
                 return 1234
             return crc(walk(n.args[0], lookups, ours))
+        if dotted(n.func) == "len" and rooted(n.args[0], ours):
+            name = program_name(n.args[0], lookups, ours)
+            unsure = True
+            if f"len({name})" not in NAMES:
+                raise TypeError if name in NAMES else NameError(name)
+            return NAMES[f"len({name})"]
+        if dotted(n.func) in ("len", "hex"):
+            return {"len": len, "hex": hex}[dotted(n.func)](walk(n.args[0], lookups, ours))
         args = [walk(v, lookups, True) for v in n.args]
         numbers(*args)
         if dotted(n.func) == "xram":
@@ -451,6 +474,8 @@ def walk(n, lookups, ours=False):
             holds = (a in b) == isinstance(op, ast.In)
         elif isinstance(op, (ast.Eq, ast.NotEq)):
             holds = (a == b) == isinstance(op, ast.Eq)
+        elif isinstance(op, (ast.Is, ast.IsNot)):
+            holds = (a is None) == isinstance(op, ast.Is)
         else:
             numbers(a, b)
             holds = COMPARE[type(op)](a, b)
@@ -511,14 +536,14 @@ def answer(text):
     except tuple(ERRORS) as e:
         # To eval() a size without its parentheses is a function, not unknown, and
         # so is a list for what test_expr.c has at an address.
-        return ERRORS[type(e)], not unsure and "int" not in text and "crc" not in text and "xram" not in text
+        return ERRORS[type(e)], not unsure and not any(f in text for f in ("int", "crc", "len", "hex", "xram"))
 
 
 def python(text):
     lookups = {}
     text = forms(quoted(text, lookups), lookups)
     names = {k: v for k, v in NAMES.items() if "." not in k}
-    names.update(MEMORY, xram=lambda v: numbers(v) or v, crc=crc, **WORDS)
+    names.update(MEMORY, xram=lambda v: numbers(v) or v, crc=crc, len=len, hex=hex, **WORDS)
     names["p"] = types.SimpleNamespace(q=NAMES["p.q"])
     names.update({k: v if k[1] == "t" else NAMES[v] for k, v in lookups.items() if k[1] == "t" or v in NAMES})
     try:
@@ -586,7 +611,7 @@ def atom(r):
         return float_text(r)
     if k < 0.78:
         return r.choice(sorted(NAMES.keys() - {"a", "b", "p.q", "keys", "screenshot", "INT64_MAX", "INT64_MIN"})
-                        + sorted(REFUSED) + ["size(nope)", "count (t)"])
+                        + sorted(REFUSED) + ["size(nope)", "len (t)", "len((t))", "len(nope)"])
     if k < 0.81:
         return repr(chr(r.randrange(128))).replace('"\'"', r"'\''")
     return r.choice(["a", "b", "p.q", "INT64_MAX", "INT64_MIN", "nope"])
@@ -654,8 +679,10 @@ def values(r, depth):
     if k < 0.85:
         return f"{a} {r.choice(['and', 'or'])} {b}"
     if k < 0.9:
-        return f"crc({a})"
-    return f"({a}){index(r, 1)}" if k < 0.95 else f"not {a}"
+        return f"{r.choice(['crc', 'len', 'hex'])}({a})"
+    if k < 0.93:
+        return f"{a} {r.choice(['is', 'is not'])} None"
+    return f"({a}){index(r, 1)}" if k < 0.97 else f"not {a}"
 
 
 def expr(r, depth, mixed=True):

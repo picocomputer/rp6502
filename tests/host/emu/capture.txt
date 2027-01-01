@@ -64,6 +64,8 @@ expect "one two" in console
 input "four\r"
 wait stdout == "four\n"
 expect "nothing" not in stdout and stdout[:4] == "four" and stdout
+expect len(stdout) == 5
+len(stdout)
 stdout
 expect not stdout
 input "five\r" within 60

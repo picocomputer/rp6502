@@ -8,7 +8,7 @@ picture: .byte file("picture.bin")
 picture_end:
 .end
 
-.segment ZEROPAGE, at=$00, type=res
+.segment ZEROPAGE, at=$00, init=res
 target: .res 2
 fd:     .res 1
 

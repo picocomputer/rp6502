@@ -26,7 +26,7 @@ typedef enum
     EXPR_TYPE,
     EXPR_VAL,
     EXPR_OVERLAY,
-    EXPR_COUNT,
+    EXPR_LEN,
 } expr_form_t;
 
 /* Where an address is: the memory of the first symbol that it is made of, or XRAM
@@ -59,6 +59,13 @@ typedef struct
     value_t keys[EXPR_KEYS];
     int count;
 } expr_part_t;
+
+/* A len() whose argument is only a name of the program. */
+typedef struct expr_named
+{
+    const struct expr_named *next;
+    const char *argument; /* where it begins in the line */
+} expr_named_t;
 
 typedef struct expr expr_t;
 
@@ -135,6 +142,7 @@ struct expr
     bool naming; /* only the name is wanted, not what it is */
     bool open;   /* the name that was read last is not looked up yet */
     value_status_t refused; /* the first float */
+    const expr_named_t *named; /* each that was found when only the syntax was read */
     expr_origin_t origin;   /* of the value, outside of numbers in memory */
 
     expr_target_t target_kind;

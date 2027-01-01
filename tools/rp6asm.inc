@@ -113,7 +113,7 @@ def ria_flat(values):
 ; it. This maps the keyboard to its place in XRAM:
 ;
 ;         .xram
-;         .segment KEYS, type=res
+;         .segment KEYS, init=res
 ; keyboard: .res  32
 ;         .end
 ;         xreg    0, 0, 0, keyboard

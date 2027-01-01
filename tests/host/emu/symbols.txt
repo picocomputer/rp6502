@@ -30,10 +30,10 @@ expect uint8(xram(SPOT), 8) == [1, 0, 1, 2, 0, 0, 1, 1]
 uint8(xram(SPOT)) = [0x_FF, 1_000 % 256, $FF_FF & 255, 0b1010, 0o17, 0X1F, 0B11, 00]
 expect uint8(xram(SPOT), 8) == [$FF, $E8, $FF, 10, 15, $1F, 3, 0]
 
-# size() and count() take a name.
-expect [size(table), count(table), size(events), size(both)] == [14, 7, 1, 4]
-expect [size(gone), count( gone ), size (stdout)] == [6, 3, 2]
-uint8(xram(SPOT+1)) = size(stdout) + count(both)
+# size() and len() take a name.
+expect [size(table), len(table), size(events), size(both)] == [14, 7, 1, 4]
+expect [size(gone), len( gone ), size (stdout)] == [6, 3, 2]
+uint8(xram(SPOT+1)) = size(stdout) + len(both)
 expect uint8(xram($1001)) == 4
 
 # A stopped machine runs nothing, so its RAM is safe to write.
@@ -98,12 +98,12 @@ expect blip == $1840
 expect hero.x == $1850 and hero.y == $1860 and hero.l == $1855 and hero.size == 5
 expect foe.x == $1870 and foe.l == $1875 and team.y == $1892 and size(foe.y) == 2
 expect row == $1880 and row.l == $1884 and tail.y == $18A2 and merged == $18C4
-expect size(speed) == 2 and gone.size == 6 and count(hits) == 4
+expect size(speed) == 2 and gone.size == 6 and len(hits) == 4
 
 # A bit field is at the first byte that has bits of it, and the members of a
 # union without a name are those of the struct.
 expect bits.f == $18D1 and bits.g == $18D2 and bits_t.g == 2 and size(bits.g) == 2
-expect bits.w == $18D4 and bits_t.c == 4 and count(bits.c) == 2
+expect bits.w == $18D4 and bits_t.c == 4 and len(bits.c) == 2
 expect far.g == $18E2 and far.c == $18F0
 
 # What is in an overlay is there while that is loaded, and it is loaded while

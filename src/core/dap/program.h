@@ -105,7 +105,7 @@ typedef enum
 {
     PROGRAM_VALUE,
     PROGRAM_SIZE,
-    PROGRAM_COUNT,
+    PROGRAM_LEN, /* of an array */
     PROGRAM_ADDRESS,
     PROGRAM_NAME, /* the value, and what else is known about it */
 } program_form_t;
@@ -122,6 +122,7 @@ typedef struct
     bool define;
     bool function;
     const dtype_t *type; /* NULL when it is not known */
+    const char *made;    /* "segment", "overlay" or "region", for a name of one; else NULL */
     bool has_size;
     uint32_t size;       /* 0 when it is not known */
     dwarf_place_t place; /* of a type: the value begins at offset in it */
@@ -129,10 +130,10 @@ typedef struct
 } program_value_t;
 
 /* Looks up a name. A . leads to a part of a struct, and .size is a size. A number in [ ]
- * leads to an element of an array, as scores[1] and balls[2].speed. What is in an
- * overlay with a block has the path of that before it, as dialect5.LINNUM,
- * whatever is loaded. Without the path it is the one in what is loaded now. On
- * a failure why says why, with the words of Symbols in rp6502.py. */
+ * leads to an element of an array, as scores[1] and balls[2].speed, and a negative one
+ * counts from its end. What is in an overlay with a block has the path of that before
+ * it, as dialect5.LINNUM, whatever is loaded. Without the path it is the one in what is
+ * loaded now. On a failure why says why, with the words of Symbols in rp6502.py. */
 bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size);
 

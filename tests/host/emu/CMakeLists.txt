@@ -68,11 +68,16 @@ rp6502_add_script_test(NAME options COMMAND options.py
     --miss 5 --memse 1234 ${ADVENTURE_ROM})
 
 foreach(_test routines registers_of_the_6502 canvas_size call_that_does_not_return state_after_call call_in_another_machine profile profile_of_a_swap
-    profile_of_the_next_program types memories)
+    profile_of_the_next_program types parts_of_the_memory_map memories)
     rp6502_add_script_test(NAME ${_test} COMMAND routines.asm)
 endforeach()
 foreach(_test one_stop_each_turn wai call_while_held store_to_the_vector)
     rp6502_add_script_test(NAME ${_test} COMMAND interrupts.asm)
+endforeach()
+
+# Overlays that the ROM loads in part.
+foreach(_test stages stages_with_a_sentinel stages_of_rom_and_data stages_inside stages_without_a_segment stages_apart stages_loaded_later stages_of_room stages_of_three stages_in_extended_ram)
+    rp6502_add_script_test(NAME ${_test} COMMAND stages.asm)
 endforeach()
 
 rp6502_add_script_test(NAME symbols_keys COMMAND symbols_keys.txt ${KEYBOARD_ROM})
@@ -265,9 +270,11 @@ rp6502_test_rom(overlays host/emu/overlays.asm)
 rp6502_test_rom(dialects host/emu/dialects.asm)
 # Segments of XRAM, with and without a name.
 rp6502_test_rom(xsegments host/emu/xsegments.asm)
-rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom xsegments_rom
+# Overlays that the ROM loads in part.
+rp6502_test_rom(stages host/emu/stages.asm)
+rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom xsegments_rom stages_rom
     SOURCES test_program.c ${RP6502_EMU_SCRIPT} DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}"
-        TEST_XSEGMENTS="${XSEGMENTS_ROM}" TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.elf")
+        TEST_XSEGMENTS="${XSEGMENTS_ROM}" TEST_STAGES="${STAGES_ROM}" TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.elf")
 
 # With the machine's end of the event queue, which boots a ROM that the window
 # opens, two ROMs that have an ELF file beside them, and the script language,

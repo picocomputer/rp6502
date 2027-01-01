@@ -648,7 +648,7 @@ struct seg_node
     /* The texts of its row. */
     std::string label, start_text, end_text, bytes_text;
     std::string sentinel, is, with; /* of an overlay: its loaded=, the value written after it, its with= */
-    std::string type;               /* of a segment: rom, data or res; of an overlay that the ROM loads: rom */
+    std::string init;               /* rom, data or res: of a segment, and of an overlay (seg_init) */
     std::string waits;              /* where its bytes are until the program loads them */
     bool painted;                   /* it has a color: a segment with bytes */
     ImVec4 tint;
@@ -699,6 +699,22 @@ static void seg_bars(int at, std::vector<int> &bars)
         seg_bars(in, bars);
 }
 
+/* What is true of all the contents of an overlay: rom or data, nothing for some
+ * of each, and res without any. */
+static const char *seg_init(const overlays_t *ov, int overlay)
+{
+    const char *init = "res";
+    for (const dwarf_section_t &s : g_sections)
+    {
+        if (!std::strcmp(s.init, "res") || !overlays_within(ov, s.overlay, overlay))
+            continue;
+        if (std::strcmp(init, "res") && std::strcmp(init, s.init))
+            return "";
+        init = s.init;
+    }
+    return init;
+}
+
 static void seg_tree_make(const overlays_t *ov)
 {
     g_sections.resize(256);
@@ -730,8 +746,7 @@ static void seg_tree_make(const overlays_t *ov)
         }
         if (o.with)
             n.with = seg_name_in(ov, o.parent, o.with);
-        if (o.at_start)
-            n.type = "rom";
+        n.init = seg_init(ov, i);
         g_nodes.push_back(n);
     }
     for (int i = 0; i < ov->nregions; i++)
@@ -758,7 +773,7 @@ static void seg_tree_make(const overlays_t *ov)
         /* A segment of a region is under it, and one of an overlay in a region under that overlay. */
         n.up = region >= 0 && ov->regions[region].overlay == s.overlay ? regions + region : s.overlay;
         n.xram = s.xram;
-        n.type = s.type;
+        n.init = s.init;
         g_nodes.push_back(n);
     }
     for (size_t i = 0; i < g_nodes.size(); i++)
@@ -914,7 +929,7 @@ static void seg_row(const overlays_t *ov, int at, bool above)
         if (n.kind == SEG_OVERLAY && ov->at[n.index].tested && above)
             ImGui::Text("%u", (ov->at[n.index].test_xram ? (const uint8_t *)xram : sram)[ov->at[n.index].test_addr]);
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(n.type.c_str());
+        ImGui::TextUnformatted(n.init.c_str());
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(n.with.c_str());
         ImGui::TableNextColumn();
@@ -1051,7 +1066,7 @@ void mem_segments_draw(const char *title, bool *open)
         ImGui::TableSetupColumn("loaded=", 0, em * 3.9f);
         ImGui::TableSetupColumn("is=", 0, em * 1.7f);
         ImGui::TableSetupColumn("now", 0, em * 1.7f);
-        ImGui::TableSetupColumn("type=", 0, em * 3.3f);
+        ImGui::TableSetupColumn("init=", 0, em * 3.3f);
         ImGui::TableSetupColumn("with=", 0, em * 3.3f);
         ImGui::TableSetupColumn("asset", 0, em * 6.5f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);

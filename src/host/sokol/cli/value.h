@@ -146,6 +146,12 @@ value_status_t value_in(value_pool_t *pool, const value_t *a, const value_t *b, 
 value_status_t value_index(value_pool_t *pool, value_t *v, const value_t *index);
 value_status_t value_slice(value_pool_t *pool, value_t *v, const value_t parts[3]);
 
+/* How many characters a text has, or values a list. */
+value_status_t value_len(value_pool_t *pool, value_t *v);
+
+/* A whole number as Python's hex() writes it. */
+value_status_t value_hex(value_pool_t *pool, value_t *v);
+
 /* CRC-32 as zlib has it: of the UTF-8 of a text, and of numbers as they are in
  * memory, where one that comes from no memory is a byte. */
 value_status_t value_crc(value_pool_t *pool, const value_t *v, uint32_t *crc);

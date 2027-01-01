@@ -79,9 +79,11 @@ void prof_start(void)
     for (int i = 0; i < prof_overlays; i++)
     {
         uint32_t low = 0x10000, high = 0;
-        for (int k = 0; k < ov->at[i].nparts && !ov->at[i].xram; k++)
+        for (int k = 0; k < ov->at[i].nparts; k++)
         {
             const overlay_part_t *part = &ov->at[i].parts[k];
+            if (part->xram)
+                continue;
             if (part->addr < low)
                 low = part->addr;
             if (part->addr + part->size > high)

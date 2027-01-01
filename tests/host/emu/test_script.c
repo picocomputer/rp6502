@@ -451,8 +451,13 @@ UTEST(debugger, a_box_for_an_address_has_the_names_of_the_program)
     ASSERT_STREQ("an address cannot depend on memory or registers: 'keyboard'", why);
     ASSERT_EQ(place_typed("val(turns)", &at, 1, why, sizeof why), 0);
     ASSERT_STREQ("an address cannot depend on memory or registers: 'val'", why);
+    ASSERT_EQ(place_typed("steps[-1]", &at, 1, why, sizeof why), 1);
+    ASSERT_EQ(at.addr, address("steps") + 2);
+    ASSERT_EQ(at.size, 1u);
+    ASSERT_EQ(place_typed("steps + len(steps)", &at, 1, why, sizeof why), 1);
+    ASSERT_EQ(at.addr, address("steps") + 3);
     ASSERT_EQ(place_typed("steps[3]", &at, 1, why, sizeof why), 0);
-    ASSERT_STREQ("index of 'steps' must be in range(0, 3), not 3", why);
+    ASSERT_STREQ("list index out of range", why);
 }
 
 UTEST_MAIN_EMU();

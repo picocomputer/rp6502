@@ -604,14 +604,14 @@ UTEST(overlays, what_came_with_a_place_goes_for_good)
     ASSERT_TRUE(loaded("boot"));
 
     /* One that came with a place and has a byte too: the byte decides, with
-     * its bytes in memory or not, and against the boot code beside it. */
+     * its bytes in memory or not. The boot code beside it stays. */
     const overlay_t *hello = &ov->at[overlays_find(ov, "hello", 5)];
     ASSERT_STREQ(hello->with, "LOADER");
-    ASSERT_TRUE(hello->at_start);
+    ASSERT_EQ(hello->rom_size, hello->size);
     ASSERT_FALSE(loaded("hello"));
     set("greets", 1);
     ASSERT_TRUE(loaded("hello"));
-    ASSERT_FALSE(loaded("boot"));
+    ASSERT_TRUE(loaded("boot"));
     put("hello");
     set("greets", 0);
     ASSERT_FALSE(loaded("hello"));
@@ -626,6 +626,60 @@ UTEST(overlays, what_came_with_a_place_goes_for_good)
     ASSERT_TRUE(loaded("parting"));
     xram[parts] = 0;
     ASSERT_FALSE(loaded("parting"));
+    program_close();
+}
+
+/* catches: what the program loaded over the room of what the ROM loads taken for
+ * gone, when no look came between the two. */
+UTEST(overlays, what_the_program_loads_came_after_the_rom)
+{
+    ASSERT_TRUE(program_open_beside(TEST_STAGES));
+    memset(sram, 0xEE, 0x10000);
+    put("title");
+    put("beyond");
+    ASSERT_TRUE(loaded("beyond"));
+    ASSERT_FALSE(loaded("title"));
+    overlays_restart(program_overlays());
+    ASSERT_TRUE(loaded("beyond"));
+    program_close();
+}
+
+/* catches: the number of bytes that are in memory, of those that the ROM loads
+ * and of all, wrong after writes that were reported one by one. */
+UTEST(overlays, reported_writes_are_counted)
+{
+    ASSERT_TRUE(program_open_beside(TEST_STAGES));
+    const overlays_t *ov = program_overlays();
+    srand(6502);
+    memset(sram, 0xEE, 0x10000);
+    program_look();
+    int counted = 0;
+    for (int round = 0; round < 400; round++)
+    {
+        const overlay_t *o = &ov->at[rand() % ov->count];
+        const uint32_t step = 1 + (uint32_t)rand() % 3;
+        for (int k = 0; k < o->nparts; k++)
+            for (uint32_t n = 0; n < o->parts[k].size; n += step)
+            {
+                const uint16_t addr = (uint16_t)(o->parts[k].addr + n);
+                overlays_wrote(ov, addr, sram[addr] = round % 5 ? o->parts[k].bytes[n] : 0xEE);
+            }
+        program_look_reported();
+        for (int i = 0; i < ov->count; i++)
+        {
+            uint32_t same[2] = {0, 0};
+            o = &ov->at[i];
+            if (o->count != OVERLAY_COUNT_EXACT)
+                continue;
+            for (int k = 0; k < o->nparts; k++)
+                for (uint32_t n = 0; n < o->parts[k].size; n++)
+                    same[o->parts[k].rom] += sram[o->parts[k].addr + n] == o->parts[k].bytes[n];
+            ASSERT_EQ(o->rom_same, same[true]);
+            ASSERT_EQ(o->same, same[false] + same[true]);
+            counted += same[true] && same[false];
+        }
+    }
+    ASSERT_GT(counted, 0);
     program_close();
 }
 
@@ -1064,9 +1118,9 @@ UTEST(where, segments_of_xram_are_listed_apart)
     /* A segment with no bytes in the file, and what was added to it outside .xram. */
     ASSERT_EQ(0x8000, sprites->addr);
     ASSERT_EQ(24u, sprites->size);
-    ASSERT_STREQ("res", sprites->type);
-    ASSERT_STREQ("rom", code->type);
-    ASSERT_STREQ("rom", picture->type);
+    ASSERT_STREQ("res", sprites->init);
+    ASSERT_STREQ("rom", code->init);
+    ASSERT_STREQ("rom", picture->init);
     ASSERT_TRUE(sprites->region == NULL);
     ASSERT_EQ(0x0000, picture->addr);
     ASSERT_STREQ("video", picture->region);
@@ -1126,12 +1180,12 @@ UTEST(where, a_segment_of_an_overlay_in_xram)
     ASSERT_STREQ("xr_tab", five->region);
     ASSERT_EQ(OVERLAY_NONE, parts->overlay);
     /* catches: bytes that the program loads taken for those that the ROM does. */
-    ASSERT_STREQ("data", five->type);
-    ASSERT_STREQ("res", parts->type);
-    ASSERT_STREQ("rom", section_of(sections, n, false, "LOADER")->type);
-    ASSERT_STREQ("rom", section_of(sections, n, false, "boot.BOOT")->type);
-    ASSERT_STREQ("data", section_of(sections, n, false, "dialect5.HEADER")->type);
-    ASSERT_STREQ("res", section_of(sections, n, false, "dialect5.ZEROPAGE")->type);
+    ASSERT_STREQ("data", five->init);
+    ASSERT_STREQ("res", parts->init);
+    ASSERT_STREQ("rom", section_of(sections, n, false, "LOADER")->init);
+    ASSERT_STREQ("rom", section_of(sections, n, false, "boot.BOOT")->init);
+    ASSERT_STREQ("data", section_of(sections, n, false, "dialect5.HEADER")->init);
+    ASSERT_STREQ("res", section_of(sections, n, false, "dialect5.ZEROPAGE")->init);
     ASSERT_TRUE(section_of(sections, n, false, "dialect5.tables.TABLE") == NULL);
 
     memset((uint8_t *)xram, 0xEE, 0x10000);

@@ -59,7 +59,6 @@ static const char help_expressions[] =
     "val(name)                       - Its value, by the type that it has.\n"
     "addr(name) size(name)           - Its address, and its size in bytes.\n"
     "type(name) overlay(name)        - Its type, and the overlay that it is in.\n"
-    "count(name)                     - The number of elements in an array.\n"
     "uint8(address)                  - Memory. 8 to 64 bits, uint or int.\n"
     "uint8(address, count)           - Memory, as a list.\n"
     "uint8(xram(address))            - Extended RAM.\n"
@@ -70,10 +69,12 @@ static const char help_expressions[] =
     "gamepad[0]                      - A gamepad, from gamepad[0] to gamepad[3].\n"
     "mouse                           - The mouse.\n"
     "tablet                          - The pointer and touch.\n"
+    "len(value)                      - The length of an array, a list, or text.\n"
+    "hex(number)                     - The number in hex, as text.\n"
     "crc(value)                      - The CRC-32 of anything.\n"
     "\n"
     "Expressions are the same as in Python: + - * // % for math, == != < > to "
-    "compare, and, or, not, and in. Text goes in double quotes, a list in [ ], and "
+    "compare, and, or, not, in, and is None. Text goes in double quotes, a list in [ ], and "
     "hex is $FF. A character in single quotes is its number.\n"
     "> val(lives) * 2 + 1\n"
     "> \"error\" in stdout\n"
@@ -252,12 +253,13 @@ static const struct
      "  profile start\n"
      "  run 600\n"
      "  profile stop \"game.json\"\n"},
-    {" name names symbol symbols addr size type val overlay count ",
+    {" name names symbol symbols addr size type val overlay ",
      "A symbol of your program. The symbol of a variable or a function is an address. By itself on a line, it shows everything that is known about it: addr, size, type, val, and overlay.\n"
      "\n"
      "  <name>            The address, or the number of a constant.\n"
      "  <name>.<field>    The address of a field of a struct.\n"
      "  <name>[<index>]   The address of an element of an array. The first is [0].\n"
+     "                    [-1] is the last.\n"
      "  val(<name>)       The value, by its type: a number, a list for an array,\n"
      "                    and the fields of a struct. What has no type needs\n"
      "                    uint8() or one of the others.\n"
@@ -266,7 +268,7 @@ static const struct
      "  size(<name>)      The size in bytes.\n"
      "  type(<name>)      The type, as text.\n"
      "  overlay(<name>)   The name of the overlay that it is in, as text.\n"
-     "  count(<name>)     The number of elements in an array.\n"
+     "  len(<name>)       The number of elements in an array.\n"
      "\n"
      "Examples:\n"
      "  lives\n"
@@ -388,6 +390,22 @@ static const struct
      "  crc(screenshot)\n"
      "  crc(stdout)\n"
      "  crc(uint8(level, 256))\n"},
+    {" len ",
+     "How long something is.\n"
+     "\n"
+     "  len(<name>)       The number of elements in an array of your program.\n"
+     "  len(<value>)      The number of values in a list, or of characters in\n"
+     "                    text.\n"
+     "\n"
+     "Examples:\n"
+     "  len(scores)\n"
+     "  len(stdout)\n"},
+    {" hex ",
+     "A number in hex, as text.\n"
+     "\n"
+     "Examples:\n"
+     "  hex(255)\n"
+     "  hex(addr(lives))\n"},
 };
 
 const char *help_about(const char *text)

@@ -42,7 +42,7 @@ static struct
 } where;
 
 /* What a name lacks for a lookup. */
-static const char *const program_lacks[] = {"", "has no size", "is not an array", "is a #define", ""};
+static const char *const program_lacks[] = {"", "has no size", "has no len()", "is a #define", ""};
 
 /* The host's, so the savestate carries none of it. */
 #define PROGRAM_SST(X)          \
@@ -476,29 +476,28 @@ typedef struct
 static bool element_of(const char **part, const char *end, const dtype_t **type, uint32_t *offset, lost_t *lost)
 {
     const char *s = *part + 1;
-    const int len = (int)(*part - lost->text);
     const size_t room = lost->why[0] ? 0 : sizeof lost->why;
     if (dwarf_type_kind(*type) != DW_KIND_ARRAY)
     {
-        snprintf(lost->why, room, "'%.*s' is not an array", len, lost->text);
+        snprintf(lost->why, room, "'%.*s' is not an array", (int)(*part - lost->text), lost->text);
         return false;
     }
     /* One without a count can go on to the end of memory. */
     const uint32_t step = dwarf_type_size(dwarf_type_row(*type));
     uint32_t most;
-    if (!dwarf_type_count(*type, &most))
+    const bool counted = dwarf_type_count(*type, &most);
+    if (!counted)
         most = step ? 0x10000 / step : 0;
     const bool negative = *s == '-';
     uint64_t index = 0;
     for (s += negative; s < end && *s != ']'; s++)
         index = index > most ? index : index * 10 + (uint64_t)(*s - '0');
-    if (negative || index >= most)
+    if (negative ? !counted || index > most : index >= most)
     {
-        snprintf(lost->why, room, "index of '%.*s' must be in range(0, %u), not %.*s", len, lost->text,
-                 (unsigned)most, (int)(s - *part - 1), *part + 1);
+        snprintf(lost->why, room, "list index out of range");
         return false;
     }
-    *offset += (uint32_t)index * step;
+    *offset += (negative ? most - (uint32_t)index : (uint32_t)index) * step;
     *type = dwarf_type_row(*type);
     *part = s + 1;
     return true;
@@ -659,6 +658,27 @@ static int find_loaded(found_t *found, int n)
     return n;
 }
 
+/* What a name that the assembler made for a part of the memory map is. Only such a name
+ * has another one with .end after it. */
+static const char *made_of(const found_t *f)
+{
+    const char *name = f->of->name;
+    const size_t len = strlen(name);
+    char end[512];
+    int n;
+    if (!program_rp6asm() || f->define || f->type || f->of->function)
+        return NULL;
+    names_of(end, (size_t)snprintf(end, sizeof end, "%.500s.end", name), &n);
+    if (!n)
+        return NULL;
+    if (overlays_find(&program.overlays, name, len) != OVERLAY_NONE)
+        return "overlay";
+    for (int i = 0; i < program.overlays.nregions; i++)
+        if (!strcmp(name, program.overlays.regions[i].name))
+            return "region";
+    return "segment";
+}
+
 bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size)
 {
@@ -686,9 +706,9 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     {
         const found_t *f = &found[i];
         bool has = form == PROGRAM_SIZE ? f->has_size
-                   : form == PROGRAM_COUNT ? f->has_count
+                   : form == PROGRAM_LEN ? f->has_count
                    : f->has_value || (form == PROGRAM_NAME && f->of->place.count);
-        int64_t value = form == PROGRAM_SIZE ? f->size : form == PROGRAM_COUNT ? f->count : f->value;
+        int64_t value = form == PROGRAM_SIZE ? f->size : form == PROGRAM_LEN ? f->count : f->value;
         if (!has)
         {
             missing++;
@@ -702,13 +722,11 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
         else if (value != first)
             agree = false;
     }
-    const bool measured = form == PROGRAM_SIZE || form == PROGRAM_COUNT;
-    const char *lacks = program_lacks[form];
-    for (int i = 0; i < kept && form == PROGRAM_COUNT; i++)
-        if (dwarf_type_kind(found[i].type) == DW_KIND_ARRAY)
-            lacks = "has no count";
-    if (!kept || (measured && missing == kept))
-        snprintf(why, why_size, "'%.*s' %s", (int)len, text, lacks);
+    const bool measured = form == PROGRAM_SIZE || form == PROGRAM_LEN;
+    if (form == PROGRAM_LEN && missing == kept)
+        snprintf(why, why_size, "object of type 'int' %s", program_lacks[form]); /* the address */
+    else if (!kept || (measured && missing == kept))
+        snprintf(why, why_size, "'%.*s' %s", (int)len, text, program_lacks[form]);
     else if (missing == kept)
         snprintf(why, why_size, "'%.*s' is not in %s", (int)len, text,
                  split ? "memory as it is declared" : "the linked program");
@@ -718,7 +736,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
             .value = first, .address = !measured && !from->define && !from->of->number,
             .xram = from->of->xram, .overlay = from->of->overlay,
             .has_value = from->has_value, .define = from->define, .function = from->of->function,
-            .type = from->type, .has_size = from->has_size, .size = from->size, .place = from->of->place, .offset = from->offset};
+            .type = from->type, .made = made_of(from), .has_size = from->has_size, .size = from->size, .place = from->of->place, .offset = from->offset};
         return true;
     }
     else

@@ -182,11 +182,11 @@ static names_where_t names_where(value_pool_t *pool, const program_value_t *foun
 static value_entry_t *names_entries(value_pool_t *pool, const program_value_t *found, bool val)
 {
     const overlays_t *ov = program_overlays();
-    const char *type = found->function ? "function" : found->type ? names_type(pool, found->type) : NULL;
+    const char *type = found->function ? "function" : found->type ? names_type(pool, found->type) : found->made;
     const names_where_t where = names_where(pool, found);
     value_entry_t *entries = value_alloc(pool, NAMES_COUNT * sizeof *entries);
     program_look();
-    const bool there = val && type && !found->function && overlays_visible(ov, found->overlay);
+    const bool there = val && type && found->type && !found->function && overlays_visible(ov, found->overlay);
     entries[NAMES_ADDR] = (value_entry_t){"addr", -1, found->has_value ? value_number(found->value) : value_none()};
     entries[NAMES_SIZE] = (value_entry_t){"size", -1, found->has_size ? value_unsigned(found->size) : value_none()};
     entries[NAMES_TYPE] = (value_entry_t){"type", -1, type ? value_string(type) : value_none()};
@@ -221,9 +221,9 @@ value_status_t names_lookup(value_pool_t *pool, expr_form_t form, const char *na
                             expr_origin_t *origin)
 {
     program_value_t found;
-    if (form == EXPR_NAME || form == EXPR_COUNT)
+    if (form == EXPR_NAME || form == EXPR_LEN)
     {
-        if (!names_find(pool, form == EXPR_NAME ? PROGRAM_VALUE : PROGRAM_COUNT, name, len, &found))
+        if (!names_find(pool, form == EXPR_NAME ? PROGRAM_VALUE : PROGRAM_LEN, name, len, &found))
             return VALUE_NAME;
         *out = value_number(found.value);
         if (found.address)
@@ -250,6 +250,8 @@ value_status_t names_lookup(value_pool_t *pool, expr_form_t form, const char *na
     if (found.address && (form == EXPR_ADDR || form == EXPR_VAL))
         *origin = (expr_origin_t){name, len, found.xram, found.overlay};
     if (form != EXPR_VAL)
+        return VALUE_OK;
+    if (found.made)
         return VALUE_OK;
     return entries[NAMES_TYPE].value.kind == VALUE_NONE ? names_no_type(pool, name, len)
                                                         : memory_loaded(pool, found.overlay);
@@ -327,7 +329,7 @@ value_status_t names_assign(value_pool_t *pool, const char *name, size_t len, co
     program_value_t found;
     if (!names_find(pool, PROGRAM_NAME, name, len, &found))
         return VALUE_NAME;
-    if (found.define || found.function)
+    if (found.define || found.function || found.made)
         return value_fail(pool, VALUE_TYPE, "cannot assign to 'val(%.*s)'", (int)len, name);
     if (!found.type)
         return names_no_type(pool, name, len);

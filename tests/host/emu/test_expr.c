@@ -46,6 +46,7 @@ static value_status_t lookup(value_pool_t *p, expr_form_t form, const char *name
         {EXPR_NAME, "t", VALUE_OK, 0x40},
         {EXPR_NAME, "t[1]", VALUE_OK, 0x42},
         {EXPR_NAME, "t[7]", VALUE_OK, 0x4E},
+        {EXPR_NAME, "t[-1]", VALUE_OK, 0x4A},
         {EXPR_NAME, "p.r[1].s", VALUE_OK, 0x1250},
         {EXPR_ADDR, "a", VALUE_OK, 7},
         {EXPR_ADDR, "keys", VALUE_OK, 0x20},
@@ -53,11 +54,12 @@ static value_status_t lookup(value_pool_t *p, expr_form_t form, const char *name
         {EXPR_SIZE, "t", VALUE_OK, 12},
         {EXPR_SIZE, "t[1]", VALUE_OK, 2},
         {EXPR_SIZE, "p.q", VALUE_OK, 2},
-        {EXPR_COUNT, "t", VALUE_OK, 6},
+        {EXPR_LEN, "t", VALUE_OK, 6},
+        {EXPR_LEN, "t[1]", VALUE_OK, 3},
+        {EXPR_LEN, "gone", VALUE_OK, 2},
         {EXPR_VAL, "a", VALUE_OK, 99},
         {EXPR_VAL, "t[1]", VALUE_OK, 5},
         {EXPR_VAL, "b", VALUE_REFUSED, 0},
-        {EXPR_COUNT, "a", VALUE_REFUSED, 0},
     };
     if (form == EXPR_TYPE || form == EXPR_OVERLAY)
     {
@@ -72,6 +74,11 @@ static value_status_t lookup(value_pool_t *p, expr_form_t form, const char *name
         *origin = (expr_origin_t){.name = name, .len = len, .xram = true};
         return VALUE_OK;
     }
+    /* A name that is no array. */
+    expr_origin_t unused;
+    if (form == EXPR_LEN && !same("t", name, len) && !same("t[1]", name, len) &&
+        lookup(p, EXPR_NAME, name, len, out, &unused) == VALUE_OK)
+        return value_fail(p, VALUE_TYPE, "no such length");
     for (size_t i = 0; i < sizeof names / sizeof *names; i++)
         if (names[i].form == form && same(names[i].name, name, len))
         {
@@ -271,6 +278,12 @@ UTEST(expr, assigns)
     ASSERT_STREQ(assign("val(a)[0] = 5"), "cannot assign to 'val(a)[0]'");
     ASSERT_STREQ(assign("addr(a) = 5"), "cannot assign to 'addr(a)'");
     ASSERT_STREQ(assign("size(t) = 5"), "cannot assign to 'size(t)'");
+    ASSERT_STREQ(assign("len(t) = 5"), "cannot assign to 'len(t)'");
+    /* catches: an argument that is a name in one half of the line, taken for one in the other. */
+    ASSERT_STREQ(assign("uint8(len(t)) = len(t) + len([a])"), "::u1:6:-1=7");
+    ASSERT_STREQ(assign("uint8(len(t)) += len((t))"), "::u1:6:-1=12");
+    /* catches: a value in an argument that says where the answer is. */
+    ASSERT_STREQ(assign("uint8(len([mote]) + a) = crc([mote & 1]) & 1"), ":a:u1:8:-1=1");
 
     /* catches: a name that is the machine's where an address is meant, and the program's
      * anywhere else. */
@@ -320,6 +333,8 @@ UTEST(expr, a_fixed_one_reads_nothing)
     ASSERT_STREQ(fixed("xram(a)"), "'a' is not in XRAM");
     ASSERT_STREQ(fixed("0x200 == $0200 == 512"), "true");
     ASSERT_STREQ(fixed("size(t) + crc(\"x\") * 0"), "12");
+    ASSERT_STREQ(fixed("len(t) + len(hex(a))"), "9");
+    ASSERT_STREQ(fixed("len(val(t))"), "unknown name");
     ASSERT_STREQ(fixed("addr(t[1]) + t[3 - 2] - a"), "125");
     /* In an address the name is the program's. */
     ASSERT_STREQ(fixed("keys + 1"), "33");
@@ -396,6 +411,7 @@ UTEST(expr, says_what_is_wrong)
         {"size(src/m.c/t)", "invalid syntax: '/'"},
         {"sizeof(t)", "invalid syntax: '('"},
         {"countof(t)", "invalid syntax: '('"},
+        {"count(t)", "invalid syntax: '('"},
         {"address(t)", "invalid syntax: '('"},
         {"define(t)", "invalid syntax: '('"},
         {"val(5)", "invalid syntax: '5'"},
@@ -408,7 +424,19 @@ UTEST(expr, says_what_is_wrong)
         {"t[1:2]", "invalid syntax: ':'"},
         {"t[\"a\"]", "expected an integer, not 'str'"},
         {"t[1.5]", "expected an integer, not 'float'"},
-        {"t[2 ** 63]", "index must be in range(-9223372036854775808, 9223372036854775808), not 9223372036854775808"},
+        {"t[2 ** 63]", "unknown name"},
+        {"t[1 << -1]", "negative shift count"},
+        {"len(5)", "object of type 'int' has no len()"},
+        {"len(t + 1)", "object of type 'int' has no len()"},
+        {"len(None)", "object of type 'NoneType' has no len()"},
+        {"len(keys)", "object of type 'dict' has no len()"},
+        {"len(t, 1)", "invalid syntax: ','"},
+        {"hex(\"5\")", "expected an integer, not 'str'"},
+        {"1 is 1", "invalid syntax: '1'"},
+        {"1 is not t", "invalid syntax: 't'"},
+        {"1 is (None)", "invalid syntax: '('"},
+        {"1 is", "expected a value after 'is'"},
+        {"1 is not", "expected a value after 'not'"},
         {"t.", "expected an attribute after '.'"},
         {"[1][None]", "list indices must be integers or slices, not NoneType"},
         {"[1][-2]", "list index out of range"},
@@ -428,7 +456,7 @@ UTEST(expr, says_what_is_wrong)
 UTEST(expr, goes_so_deep_and_no_deeper)
 {
     static const char *const around[][3] = {
-        {"(", "1", ")"}, {"[", "1", "]"}, {"uint8(", "1", ")"}, {"xram(", "1", ")"}, {"crc(", "1", ")"},
+        {"(", "1", ")"}, {"[", "1", "]"}, {"uint8(", "1", ")"}, {"xram(", "1", ")"}, {"crc(", "1", ")"}, {"len(", "1", ")"}, {"hex(", "1", ")"},
         {"t[", "1", "]"}, {"val(t[", "1", "])"}, {"[1][", "0", "]"}, {"not ", "1", ""}, {"- ", "1", ""}, {"1 ** ", "1", ""},
     };
     static char text[200000];
@@ -508,7 +536,7 @@ UTEST(expr, knows_a_name_or_a_text_alone)
         {"a", EXPR_ONLY_NAME}, {"(a)", EXPR_ONLY_NAME}, {"p.q", EXPR_ONLY_NAME}, {"keys", EXPR_ONLY_WORD},
         {"t[1]", EXPR_ONLY_NAME}, {"(t)[a]", EXPR_ONLY_NAME}, {"val(a)", EXPR_MORE}, {"addr(a)", EXPR_MORE},
         {"\"x\"", EXPR_ONLY_TEXT}, {"-a", EXPR_MORE}, {"a + b", EXPR_MORE}, {"0 or a", EXPR_MORE},
-        {"[a]", EXPR_MORE}, {"uint8(a)", EXPR_MORE}, {"size(t)", EXPR_MORE}, {"\"x\"[0]", EXPR_MORE},
+        {"[a]", EXPR_MORE}, {"uint8(a)", EXPR_MORE}, {"size(t)", EXPR_MORE}, {"len(t)", EXPR_MORE}, {"hex(a)", EXPR_MORE}, {"\"x\"[0]", EXPR_MORE},
         {"keys.a", EXPR_MORE}, {"\"x\" == \"x\"", EXPR_MORE}, {"not a", EXPR_MORE}, {"crc(\"x\")", EXPR_MORE},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)

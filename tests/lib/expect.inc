@@ -17,10 +17,10 @@
 
 .once
 
-.segment ZEROPAGE, at=$00, type=res
+.segment ZEROPAGE, at=$00, init=res
 .segment CODE
 .segment TESTS                          ; what each test expects
-.segment BUFFERS, type=res
+.segment BUFFERS, init=res
 
 .weak
 PREFIX  = "FILETEST"                    ; what each line begins with

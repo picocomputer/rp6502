@@ -563,6 +563,25 @@ value_status_t value_slice(value_pool_t *pool, value_t *v, const value_t parts[3
     return VALUE_OK;
 }
 
+value_status_t value_len(value_pool_t *pool, value_t *v)
+{
+    if (v->kind != VALUE_TEXT && v->kind != VALUE_LIST)
+        return value_fail(pool, VALUE_TYPE, "object of type '%s' has no len()", value_type(v));
+    *v = value_unsigned(value_length(v));
+    return VALUE_OK;
+}
+
+value_status_t value_hex(value_pool_t *pool, value_t *v)
+{
+    enum { MOST = sizeof "-0x8000000000000000" };
+    if (!value_numeric(v))
+        return value_fail(pool, VALUE_TYPE, "expected an integer, not '%s'", value_type(v));
+    char *text = value_alloc(pool, MOST);
+    snprintf(text, MOST, "%s0x%" PRIx64, v->negative ? "-" : "", value_size(v));
+    *v = value_string(text);
+    return VALUE_OK;
+}
+
 /* ---------------- CRC-32 ---------------- */
 
 static value_status_t value_crc_number(value_pool_t *pool, const value_t *v, uint32_t *crc)

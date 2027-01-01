@@ -1277,8 +1277,9 @@ class Elf:
             0xFFFFFFFF without
          4  its first address
          5  the address after its last
-         6  bits: 1 its addresses are in XRAM; 2 the ROM loads it with the
-            program, so it is there at the start; 4 words 7 and 8 say when it is
+         6  bits: 1 its addresses are in XRAM; 2 the ROM loads bytes of it,
+            or of what is in it, with the program: those of its sections
+            that are not LATER; 4 words 7 and 8 say when it is
             there; 8 that is while the byte equals word 8, and without this
             bit while the byte is not zero; 16 its bytes wait in the asset of
             word 9; 32 they wait in the section of word 9; 64 that section
@@ -1293,9 +1294,6 @@ class Elf:
         11  how many they are
         12  the name of the segment or the region that it came with, written
             as word 1 is: a segment's is the name of its section
-
-        Bit 2 is set if the overlay and every overlay around it came with
-        something, which then is always there.
 
         A dict for each gives name, region (whether it is one), overlay and
         holder (indexes or None), start, end, xram, and for some at_start,
@@ -2183,7 +2181,7 @@ class Symbols(dict):
     _FORMS = {
         "": ("value", None),
         "size": ("size", "has no size"),
-        "count": ("count", "is not an array"),
+        "len": ("count", None),
     }
 
     def __init__(self, path):
@@ -2327,10 +2325,7 @@ class Symbols(dict):
         # A size or a count that one Line has and another has not is
         # ambiguous, so it is refused only when no Line has it.
         if form and values <= {None}:
-            types = [Dwarf.plain(s.type) for s in kept]
-            if form == "count" and any(t and t.tag == "array_type" for t in types):
-                why = "has no count"
-            raise KeyError(f"'{text}' {why}")
+            raise KeyError(f"'{text}' {why}" if why else "object of type 'int' has no len()")
         if len(values) == 1 and None not in values:
             return values.pop(), kept[0]
         if values == {None}:
@@ -2346,9 +2341,9 @@ class Symbols(dict):
         """The size of a variable in bytes."""
         return self._find("size", name)
 
-    def count(self, name):
+    def len(self, name):
         """The number of elements of an array."""
-        return self._find("count", name)
+        return self._find("len", name)
 
     @staticmethod
     def text(value: int) -> str:

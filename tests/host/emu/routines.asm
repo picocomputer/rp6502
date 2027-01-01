@@ -122,12 +122,14 @@ spin:   .res int8 * 2
 pc:     .res uint8
 pad:    .res uint8
 .end
+.segment VACANT, at=$3F00       ; nothing is in it
 .segment ROOM
 ball:   .res Ball
 balls:  .res Ball * 3
 one:    .res Ball * 1
 none:   .res int8 * 0
 mouse:  .res uint8
+gamepad: .res Ball * 3
 status: .res Status
 
 def test_canvas_size(emu):
@@ -319,10 +321,13 @@ def test_types(emu):
     for name, size in ("bare", 2), ("pair", 4), ("pair[1]", 2), ("ball.y", 2):
         got = emu(name)
         assert got == {"addr": emu(f"{name} + 0"), "size": size, "type": None, "val": None, "overlay": None}, got
-    assert emu("type(balls)") == "Ball[3]" and emu("size(balls)") == 18 and emu("[count(balls), count(ball.spin), count(pair)]") == [3, 2, 2]
+    assert emu("type(balls)") == "Ball[3]" and emu("size(balls)") == 18 and emu("[len(balls), len(ball.spin), len(pair)]") == [3, 2, 2]
     # An array of one element, and one of none.
-    assert emu("[count(one), count(none), size(none)]") == [1, 0, 0] and emu("type(one)") == "Ball[1]" and emu("type(none)") == "int8[0]"
+    assert emu("[len(one), len(none), size(none)]") == [1, 0, 0] and emu("type(one)") == "Ball[1]" and emu("type(none)") == "int8[0]"
     assert emu("val(one[0].x) = 3\nval(one)") == [emu("val(one[0])")] and emu("val(none)") == [] and emu("val(one[0].x)") == 3
+    assert emu("[balls[-1].spin[-1] - balls, val(steps[-1]), val(steps[-3]), one[-1] - one]") == [17, 127, -1, 0]
+    # An array that has a name of the machine's.
+    assert emu("[len(gamepad), size(gamepad), len(gamepad[-1].spin), len([gamepad[0].left]), len(stdout) == len(stdout[:])]") == [3, 18, 2, 1, True]
     assert emu("balls[2].spin[1] - balls") == 17 and emu("addr(pair[1]) - pair") == 2
     emu("""
         val(balls[2].x) = -7
@@ -348,9 +353,9 @@ def test_types(emu):
         ("val(steps) = [1, 2, 3, 4]", "expected at most 3 elements, got 4"), ("val(steps) = [1, 200]", "int8 must be in range(-128, 128), not 200"),
         ("val(ball) = 1", "cannot assign to a whole struct: 'ball'"), ("val(balls) = [1]", "cannot assign to a whole struct: 'balls'"),
         ("val(turns) = -1", "uint16 must be in range(0, 65536), not -1"), ("val(bare)", "'bare' has no type"),
-        ("steps[3]", "index of 'steps' must be in range(0, 3), not 3"), ("cold[0]", "'cold' is not an array"),
-        ("val(steps) += 1", "unsupported operand type(s) for +: 'list' and 'int'"), ("mouse", None),
-        ("one[1]", "index of 'one' must be in range(0, 1), not 1"), ("none[0]", "index of 'none' must be in range(0, 0), not 0"),
+        ("steps[3]", "list index out of range"), ("cold[0]", "'cold' is not an array"),
+        ("val(steps) += 1", "unsupported operand type(s) for +: 'list' and 'int'"), ("mouse", None), ("len(mouse)", "object of type 'dict' has no len()"),
+        ("steps[-4]", "list index out of range"), ("one[1]", "list index out of range"), ("none[0]", "list index out of range"),
     ]:
         try:
             got = emu(line)
@@ -358,6 +363,23 @@ def test_types(emu):
         except rp6502.ScriptError as e:
             assert e.reason == why, (line, e.reason)
     assert emu("val(steps)") == [7, -8, 127]
+
+; catches: a part of the memory map that is taken for another one, or for a variable.
+def test_parts_of_the_memory_map(emu):
+    emu("run to main\ncall to_castle")
+    for name, kind, overlay in [
+        ("level", "region", None), ("castle", "overlay", "castle"), ("cave", "overlay", "cave"), ("castle.CASTLE", "segment", "castle"),
+        ("CAVE", "segment", "cave"), ("CODE", "segment", None), ("VACANT", "segment", None), ("MOTE", "segment", None),
+        ("castle.start", None, "castle"), ("CODE.end", None, None),
+    ]:
+        want = {"addr": emu(f"{name} + 0"), "size": emu(f"size({name})"), "type": kind, "val": None, "overlay": overlay}
+        assert emu(name) == (want if name != "MOTE" else {**want, "memory": "xram"}) and emu(f"type({name})") == kind, emu(name)
+        assert kind is None or emu(f"val({name})") is None
+    for line, why in ("val(CODE) = 1", "cannot assign to 'val(CODE)'"), ("val(CODE.end)", "'CODE.end' has no type"), ("len(CODE)", "object of type 'int' has no len()"):
+        try:
+            raise AssertionError(emu(line))
+        except rp6502.ScriptError as e:
+            assert e.reason == why, e
 
 def test_memories(emu):
     emu("run to main\ncall to_castle")

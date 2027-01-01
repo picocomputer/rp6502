@@ -158,7 +158,7 @@ HELP = """
 help commands expressions
 expect wait run call pause continue input peek poke load start stop state screenshot wav profile
 name uint8 xram stdout stderr console clipboard status keyboard gamepad mouse tablet crc
-val addr size type overlay count
+val addr size type overlay len hex
 """.split()
 COMMANDS = HELP[3 : HELP.index("name")]
 
@@ -179,7 +179,7 @@ def test_help():
             assert emu(f"? uint{bits}") == emu(f"help int{bits}") == emu("help xram")
         assert emu("help gamepad[0].a") == emu("help gamepad") and emu("help run to main") == emu("help run")
         assert "pause" in emu("help continue") and emu("help within") == emu("help wait")
-        for line, about in ("help nosuch", "nosuch"), ("help pad", "pad"), ("help sizeof", "sizeof"), ("help .mouse", ".mouse"), ("help +", "+"), ("? 5", "5"), ("help wai # 5", "wai"):
+        for line, about in ("help nosuch", "nosuch"), ("help pad", "pad"), ("help sizeof", "sizeof"), ("help count", "count"), ("help .mouse", ".mouse"), ("help +", "+"), ("? 5", "5"), ("help wai # 5", "wai"):
             try:
                 emu(line)
             except rp6502.ScriptError as e:

@@ -488,7 +488,7 @@ UTEST(dap, a_condition_with_an_error_stops_and_says_why_once)
     ASSERT_TEXT("", c.next().description.value(""));
     ASSERT_TEXT("9 (0x9)", c.value("val(turns)"));
     /* catches: a name that is its value in a condition, as in C. */
-    c.at("main:", "turns == $10 and not cold == -5");
+    c.at("main:", "turns == $10 and not cold == -5 and steps[-3] == steps and len(steps) == 3 and overlay(turns) is None");
     ASSERT_TEXT("", c.next().description.value(""));
     ASSERT_TEXT("10 (0xA)", c.value("val(turns)"));
 }
@@ -497,6 +497,8 @@ UTEST(dap, what_cannot_be_read_is_unverified)
 {
     Client c;
     ASSERT_TRUE(c.at("main:", "uint8(turns.low[0] + nope) == 1").verified);
+    /* catches: why an array of the program is not what is meant taken for a mistake, where the machine's is. */
+    ASSERT_TRUE(c.at("main:", "len(gamepad[1:]) == 1").verified);
     dap::Breakpoint bp = c.at("main:", "turns ==");
     ASSERT_FALSE(bp.verified);
     ASSERT_TEXT("condition \"turns ==\": expected a value after '=='",
@@ -533,7 +535,10 @@ UTEST(dap, an_expression_says_what_is_wrong)
     static const char *const cases[][2] = {
         {"turns.nope", "symbol 'turns.nope' is not defined"},
         {"turns[0]", "'turns' is not an array"},
-        {"steps[3]", "index of 'steps' must be in range(0, 3), not 3"},
+        {"steps[3]", "list index out of range"},
+        {"steps[-4]", "list index out of range"},
+        {"len(turns)", "object of type 'int' has no len()"},
+        {"turns is 5", "invalid syntax: '5'"},
         {"*turns", "invalid syntax: '*'"},
         {"draw[0]", "'draw' is not an array"},
         {"uint8(draw)", "overlay 'castle' is not loaded"},
@@ -665,6 +670,10 @@ UTEST(dap, a_watch_of_assembly)
     ASSERT_TEXT("x int16 -7|y word 9|spin int8[2] int8[2]|", c.parts(ball.variablesReference));
     ASSERT_TEXT("[0] int8 3|[1] int8 -4|", c.parts(c.part(ball.variablesReference, "spin")));
     ASSERT_TEXT("[0] int8 -1|[1] int8 0|[2] int8 127|", c.parts(c.watch("steps").variablesReference));
+    ASSERT_TEXT("127", c.watch("steps[-1]").result);
+    ASSERT_TEXT("Ball", c.watch("balls[-1]").type.value(""));
+    ASSERT_TEXT("[3, 2, true]", c.value("[len(steps), len(val(steps)[1:]), overlay(steps) is None]"));
+    ASSERT_TEXT("\"segment\"", c.value("type(CODE)"));
     const std::string main = std::to_string(c.address("main"));
     static const char *const cases[][2] = {
         {"balls[1].spin[1]", "-4"},

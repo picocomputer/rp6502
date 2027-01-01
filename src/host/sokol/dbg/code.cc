@@ -791,8 +791,8 @@ static void refresh(void)
         other = true;
         /* The instructions that ran where it is are not those of what is
          * there now. */
-        for (int k = 0; k < o->nparts && !o->xram; k++)
-            for (uint32_t a = o->parts[k].addr; a < o->parts[k].addr + o->parts[k].size; a++)
+        for (int k = 0; k < o->nparts; k++)
+            for (uint32_t a = o->parts[k].addr; a < o->parts[k].addr + o->parts[k].size && !o->parts[k].xram; a++)
                 g_ran[a >> 3] &= (uint8_t)~(1u << (a & 7));
     }
     if (g_rows.empty() || other || g_ran_more)

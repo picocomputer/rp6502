@@ -12,7 +12,9 @@
  * no name. A name is a whole path: dialect5.sound is sound in dialect5.
  *
  * .rp6.memory has a row of 6 words (sh_entsize 24) for each section that has
- * bytes or room:
+ * bytes or room, and for an empty one of each overlay with no other section
+ * that is in it and in no overlay inside it. The names of an overlay are
+ * symbols of a section of its own:
  *
  *    0  section  the index of the section in the ELF file. A section in an
  *                overlay with a block has the path in its name: dialect5.CODE
@@ -28,9 +30,9 @@
  *   20  cie      the offset in .debug_frame of the CIE that is about this
  *                overlay alone. 0xFFFFFFFF without one
  *
- * The type of a segment is in the header of its section: res is a section with
- * no bytes (SHT_NOBITS). Of those with bytes, data has the flag 0x20000000 in
- * sh_flags, and rom does not.
+ * The init= of a segment is in the header of its section, whether the source
+ * says it or not: res is a section with no bytes (SHT_NOBITS). Of those with
+ * bytes, data has the flag 0x20000000 in sh_flags, and rom does not.
  *
  * .rp6.overlays has a record of 13 words (sh_entsize 52) for each overlay and
  * each region, and sh_info is how many. It comes right before .rp6.memory, and
@@ -65,8 +67,9 @@
  *
  *   bit 0    1   words 16 and 20 are addresses in XRAM: a region of XRAM, a
  *                region in it, and an overlay in either
- *   bit 1    2   of an overlay: the ROM loads it with the program. It and
- *                every overlay around it came with something
+ *   bit 1    2   of an overlay: the ROM loads bytes of it, or of what is in
+ *                it, with the program. Those are the ones of its sections
+ *                without the flag 0x20000000. The program loads the others
  *   bit 2    4   it has a loaded=: it is there while the byte at word 28 is
  *                not zero
  *   bit 3    8   and that is while the byte equals word 32
@@ -91,15 +94,22 @@
  *   - Any other is there while most of its bytes are in memory. Code that
  *     modifies itself changes few bytes, and another overlay is different
  *     in most.
- *   - Two that are in the same overlay, or in none, cannot both be there if
- *     their addresses meet, and those of the whole machine never can. So one
- *     in a region inside a region takes turns with the others of the inner
- *     region, and is there together with one elsewhere in the outer region.
- *     Two in one region are the same, whichever overlays they are of: a
- *     region of XRAM has the tables of each dialect. The
- *     one that stays has a byte that says so; of two alike, the one more
- *     like memory. So one that came with a place is not there while the
- *     byte of another says that this one has its place.
+ *   - Most of its bytes are most of them all, or most of those that the ROM
+ *     loads: the program loads the others later, or never. Those of one in it
+ *     tell of it too. When neither has bytes, the loaded= of the one in it does.
+ *   - Two that are in the same overlay, or in none, take turns if a segment in
+ *     one meets a segment in the other. They cannot both be there if bytes of
+ *     one are where the other has bytes or room. Room that meets room tells of
+ *     nothing. So one in a region inside a region takes turns with the others
+ *     of the inner region, and is there together with one elsewhere in the
+ *     outer region. Two in one region are the same, whichever overlays they are
+ *     of: a region of XRAM has the tables of each dialect. The one that stays
+ *     has a byte that says so. Else it is the one that came later, if their
+ *     bytes do not meet: one has only room where the other has bytes, so both
+ *     have all of them. Of two that one look found, what the program loads came
+ *     after what the ROM loads. Else it is the one more like memory. So one
+ *     that came with a place is not there while the byte of another says that
+ *     this one has its place.
  *
  * While the debugger or the profiler is on, bus.c reports each write, which keeps
  * the number of bytes that are the same true without another look at them all.
@@ -120,6 +130,8 @@ typedef struct
     uint8_t *bytes;
     uint16_t addr;
     uint32_t size;
+    bool rom; /* the ROM loads it with the program */
+    bool xram;
 } overlay_part_t;
 
 /* Where the bytes of an overlay or a region wait until the program loads them. */
@@ -162,7 +174,8 @@ typedef struct
     int parent;       /* the overlay that it is in, or OVERLAY_NONE */
     int region;       /* the region that it is in, or -1 */
     int depth;        /* how many overlays are around it */
-    bool xram;
+    bool xram;        /* start and end are in XRAM */
+    bool part_xram;   /* it has bytes in XRAM */
     uint32_t start, end;
     bool loaded; /* as of the last look */
 
@@ -174,7 +187,6 @@ typedef struct
 
     char *with;       /* the segment or the region that it came with, or NULL */
     bool with_region; /* that is a region */
-    bool at_start;    /* the ROM loads it with the program */
     overlay_came_t came;
     uint32_t arrived; /* how many times it came to be there */
     uint32_t arrival; /* which arrival of its parent came is about */
@@ -182,6 +194,10 @@ typedef struct
     overlay_waits_t waits;
 
     uint32_t size, same; /* its bytes, and how many of them are in memory */
+    uint32_t rom_size, rom_same; /* of those that the ROM loads */
+    bool tells;          /* its bytes, or its loaded=, tell of an overlay around it too */
+    uint32_t since[2];   /* the look that found most of what the ROM loads of it, and of what the
+                          * program loads, while that told that it is there; 0: it did not */
     overlay_count_t count;
     uint64_t compared_ns; /* how long its bytes took to compare, in the looks that were timed */
     bool maybe, settled; /* while a look chooses among those that meet */
@@ -209,6 +225,7 @@ typedef struct
 {
     bool behind;  /* RAM changed with no report of it */
     bool changed; /* a byte did, and loaded does not follow it yet */
+    uint32_t looks; /* how many there were */
     uint8_t marks[0x10000]; /* OVERLAY_SEEN_ of each address */
     uint8_t ram[0x10000];   /* as of the last look or report */
 } overlays_seen_t;
@@ -221,6 +238,7 @@ typedef struct
     int nregions;
     int depth;           /* of the deepest overlay */
     bool xram;           /* an overlay or the byte of one is in XRAM, where no write is reported */
+    uint8_t *touches;    /* of each two, count times count, how they meet: TOUCH_ of overlay.c */
     int16_t *of_section; /* the overlay of each section */
     bool *in_xram;       /* whether each section is in XRAM */
     char **region_of;    /* the region of each section, NULL for none */

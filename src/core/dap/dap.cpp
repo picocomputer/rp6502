@@ -1810,8 +1810,7 @@ std::string misread(const std::string &expr)
     if (program_rp6asm())
     {
         value_clear(&g_values);
-        script_syntax(&g_values, expr.c_str());
-        return g_values.why;
+        return script_syntax(&g_values, expr.c_str()) == VALUE_OK ? "" : g_values.why;
     }
     Eval e;
     e.p = expr.c_str();
