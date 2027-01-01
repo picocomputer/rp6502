@@ -173,7 +173,6 @@ static const mem_row &mem_row_of(int mem, int row)
     r.known = r.tinted = 0;
     r.names[0] = 0;
     int names_n = 0;
-    const overlays_t *ov = program_overlays();
     for (uint32_t i = 0; i < 16; i++)
     {
         const uint32_t a = (uint32_t)row * 16 + i;
@@ -181,16 +180,10 @@ static const mem_row &mem_row_of(int mem, int row)
         mem_where(mem, a, &w);
         if (w.section || w.base)
             r.known |= (uint16_t)(1u << i);
-        /* A segment of RAM, or an overlay that is loaded in XRAM, which has
-         * no segments apart. */
-        const char *painted = mem == MEM_RAM ? w.section : nullptr;
-        for (int o = 0; mem == MEM_XRAM && !painted && o < ov->count; o++)
-            if (ov->at[o].xram && ov->at[o].loaded && a >= ov->at[o].start && a < ov->at[o].end)
-                painted = ov->at[o].name;
-        if (painted)
+        if (w.section)
         {
             r.tinted |= (uint16_t)(1u << i);
-            r.tint[i] = segment_tint(painted);
+            r.tint[i] = segment_tint(w.section);
         }
         if (w.label && names_n < (int)sizeof r.names - 1)
             names_n += std::snprintf(r.names + names_n, sizeof r.names - (size_t)names_n, names_n ? "  %s" : "%s", w.label);
@@ -638,7 +631,7 @@ struct seg_node
     std::string label, start_text, end_text, bytes_text;
     std::string sentinel, is, with; /* of an overlay: its loaded=, the value written after it, its with= */
     std::string waits;              /* where its bytes are until the program loads them */
-    bool painted;                   /* it has a color: a segment with bytes, an overlay of XRAM */
+    bool painted;                   /* it has a color: a segment with bytes */
     ImVec4 tint;
     std::vector<int> bars; /* the painted rows that are it and in it, as its bar has them */
     /* As of what is loaded and what is chosen (seg_work). */
@@ -667,16 +660,13 @@ static const char *seg_name_in(const overlays_t *ov, int overlay, const char *na
     return name;
 }
 
-/* The asset, or the place in a segment or in XRAM. */
+/* The asset, or the segment of RAM or of XRAM. */
 static std::string seg_waits(const overlays_t *ov, int overlay, const overlay_waits_t &w)
 {
     if (w.kind == OVERLAY_WAITS_ASSET)
         return w.in;
-    /* A section of XRAM has no name of the source. */
-    char at[32];
-    std::snprintf(at, sizeof at, "XRAM $%04X", w.addr);
     if (w.kind == OVERLAY_WAITS_SECTION)
-        return w.xram ? at : seg_name_in(ov, overlay, w.in);
+        return seg_name_in(ov, overlay, w.in);
     return "";
 }
 
@@ -746,8 +736,7 @@ static void seg_tree_make(const overlays_t *ov)
         n.path = s.name;
         /* A segment of a region is under it, and one of an overlay in a region under that overlay. */
         n.up = region >= 0 && ov->regions[region].overlay == s.overlay ? regions + region : s.overlay;
-        /* It is in the memory of what it is in. */
-        n.xram = n.up >= 0 && g_nodes[(size_t)n.up].xram;
+        n.xram = s.xram;
         g_nodes.push_back(n);
     }
     for (size_t i = 0; i < g_nodes.size(); i++)
@@ -762,7 +751,7 @@ static void seg_tree_make(const overlays_t *ov)
     for (seg_node &n : g_nodes)
     {
         char text[16];
-        n.painted = n.end > n.start && (n.kind == SEG_SEGMENT || (n.kind == SEG_OVERLAY && n.xram));
+        n.painted = n.end > n.start && n.kind == SEG_SEGMENT;
         n.label = (n.kind == SEG_SEGMENT ? "   " : "") + n.name;
         std::snprintf(text, sizeof text, "$%04X", (unsigned)n.start);
         n.start_text = text;
@@ -872,8 +861,6 @@ static void seg_row(const overlays_t *ov, int at, bool above)
         const overlay_waits_t &w = n.kind == SEG_OVERLAY ? ov->at[n.index].waits : ov->regions[n.index].waits;
         if (w.kind == OVERLAY_WAITS_UNKNOWN)
             ImGui::SetTooltip("%s", n.path.c_str());
-        else if (w.xram)
-            ImGui::SetTooltip("%s\n%u bytes, %s", n.path.c_str(), (unsigned)w.count, n.waits.c_str());
         else
             ImGui::SetTooltip("%s\n%u bytes, %s+%u", n.path.c_str(), (unsigned)w.count, n.waits.c_str(), (unsigned)w.offset);
     }

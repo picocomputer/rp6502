@@ -35,7 +35,7 @@ static struct
     const dwarf_name_t **at; /* by address of RAM, then of XRAM */
     dwarf_section_t sections[WHERE_SECTIONS];
     int nsections;
-    int16_t section_at[0x10000]; /* the section that an address of RAM is in now, or -1 */
+    int16_t section_at[2][0x10000]; /* the section that an address of RAM, or of XRAM, is in now, or -1 */
     unsigned opened;
     uint32_t loaded;
     bool built;
@@ -271,7 +271,7 @@ static void where_build(void)
         const dwarf_section_t *s = &where.sections[i];
         if (overlays_visible(&program.overlays, s->overlay))
             for (uint32_t a = s->addr; a < 0x10000 && a - s->addr < s->size; a++)
-                where.section_at[a] = (int16_t)i;
+                where.section_at[s->xram][a] = (int16_t)i;
     }
     int n;
     const dwarf_name_t *names = dwarf_info_names(program.info, &n);
@@ -332,7 +332,8 @@ const char *program_name_in(int overlay, uint16_t addr)
     }
 }
 
-void program_where_xram(uint16_t addr, program_where_t *out)
+/* What the sections and the names say of an address of RAM or of XRAM. */
+static void where_in(bool xram, uint16_t addr, program_where_t *out)
 {
     memset(out, 0, sizeof *out);
     out->overlay = OVERLAY_NONE;
@@ -340,7 +341,15 @@ void program_where_xram(uint16_t addr, program_where_t *out)
         where_build();
     if (!where.built)
         return;
-    const dwarf_name_t **at = where.at + 0x10000;
+    const dwarf_name_t **at = where.at + (xram ? 0x10000 : 0);
+    uint16_t low = 0;
+    if (where.section_at[xram][addr] >= 0)
+    {
+        const dwarf_section_t *s = &where.sections[where.section_at[xram][addr]];
+        out->section = s->name;
+        out->overlay = s->overlay;
+        low = s->addr;
+    }
     if (at[addr])
     {
         out->label = at[addr]->name;
@@ -348,50 +357,11 @@ void program_where_xram(uint16_t addr, program_where_t *out)
         out->decl_file = at[addr]->file;
         out->decl_line = at[addr]->line;
     }
-    for (uint32_t a = addr; addr - a < 0x400; a--)
-    {
-        if (at[a])
-        {
-            if (!where_size(at[a]) || addr - a < where_size(at[a]))
-            {
-                out->base = at[a]->name;
-                out->offset = addr - a;
-            }
-            break;
-        }
-        if (!a)
-            break;
-    }
-}
-
-void program_where(uint16_t addr, program_where_t *out)
-{
-    memset(out, 0, sizeof *out);
-    out->overlay = OVERLAY_NONE;
-    if (!where.built || where.opened != program_opened || where.loaded != where_loaded())
-        where_build();
-    if (!where.built)
-        return;
-    uint16_t low = 0;
-    if (where.section_at[addr] >= 0)
-    {
-        const dwarf_section_t *s = &where.sections[where.section_at[addr]];
-        out->section = s->name;
-        out->overlay = s->overlay;
-        low = s->addr;
-    }
-    if (where.at[addr])
-    {
-        out->label = where.at[addr]->name;
-        out->size = where_size(where.at[addr]);
-        out->decl_file = where.at[addr]->file;
-        out->decl_line = where.at[addr]->line;
-    }
     /* The nearest symbol before it, when its size reaches or is not known and
      * it is in the same section. */
     for (uint32_t a = addr; out->section && a >= low && addr - a < 0x400; a--)
     {
-        const dwarf_name_t *name = where.at[a];
+        const dwarf_name_t *name = at[a];
         if (name)
         {
             if (!where_size(name) || addr - a < where_size(name))
@@ -405,6 +375,18 @@ void program_where(uint16_t addr, program_where_t *out)
         if (!a)
             break;
     }
+}
+
+void program_where_xram(uint16_t addr, program_where_t *out)
+{
+    where_in(true, addr, out);
+}
+
+void program_where(uint16_t addr, program_where_t *out)
+{
+    where_in(false, addr, out);
+    if (!where.built)
+        return;
     /* A function of assembly can be one by the symbol table alone. */
     if (out->base && !out->function && dwarf_line_addr_to_func(program.lines, addr))
         out->function = true;

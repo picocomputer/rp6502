@@ -5,7 +5,7 @@
 .include "test.inc"
 
 .xram
-        * = $FF00
+        .segment MOUSE, at=$FF00, bss
 mouse:                          ; its five bytes
 buttons: .bss 1
 x_moves: .bss 1
@@ -14,8 +14,9 @@ wheel:  .bss 1
 pan:    .bss 1
 mouse_end:
 
-        * = $FF50
+        .segment MIRROR, at=$FF50, bss
 mirror: .bss size(mouse, mouse_end)
+        .segment TICKS, after=MIRROR
 ticks:  .byte 0
 .end
 

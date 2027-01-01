@@ -19,13 +19,14 @@ AUDIO = 1
 TPUT_TOTAL = 512 * 1024
 
         .xram
+        .segment BUFFER, at=$0000, bss
 buffer: .bss    max(TPUT_SIZES)
-        * = $8000
+        .segment SILENCE, at=$8000, bss
 silence: .bss   4096
 silence_end:
-        * = $FE00
+        .segment PSG, at=$FE00, bss
 psg:    .bss    64
-        * = $FF00
+        .segment OPL, at=$FF00, bss
 opl:    .bss    256
         .end
 

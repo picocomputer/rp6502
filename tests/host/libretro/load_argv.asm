@@ -4,7 +4,7 @@
 .include "test.inc"
 
         .xram
-        * = $0100
+        .segment TABLE, at=$0100, bss
 table:  .bss 256
         .end
 

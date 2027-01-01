@@ -40,6 +40,7 @@ def payload(count):
 
 .xram
 sent:   .byte   payload(HEAD + BIG)
+.segment BACK, bss
 back:   .bss    BIG
 .end
 

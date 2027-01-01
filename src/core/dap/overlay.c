@@ -276,6 +276,11 @@ const char *overlays_region_of_section(const overlays_t *ov, int section)
     return section < ov->nsections ? ov->region_of[section] : NULL;
 }
 
+bool overlays_section_in_xram(const overlays_t *ov, int section)
+{
+    return section < ov->nsections && ov->in_xram[section];
+}
+
 int overlays_find(const overlays_t *ov, const char *name, size_t len)
 {
     for (int i = 0; i < ov->count; i++)

@@ -263,9 +263,11 @@ endif()
 rp6502_test_rom(overlays host/emu/overlays.asm)
 # Overlays inside overlays, with loaded= and with=, which overlays.asm has none of.
 rp6502_test_rom(dialects host/emu/dialects.asm)
-rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom
+# Segments of XRAM, with and without a name.
+rp6502_test_rom(xsegments host/emu/xsegments.asm)
+rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom xsegments_rom
     SOURCES test_program.c ${RP6502_EMU_SCRIPT} DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}"
-        TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.elf")
+        TEST_XSEGMENTS="${XSEGMENTS_ROM}" TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.elf")
 
 # With the machine's end of the event queue, which boots a ROM that the window
 # opens, two ROMs that have an ELF file beside them, and the script language,

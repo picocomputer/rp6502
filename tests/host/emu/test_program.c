@@ -1016,3 +1016,118 @@ UTEST(where, names_an_address)
     program_where(0x0ca4, &w);
     ASSERT_TRUE(w.label == NULL && w.base == NULL && w.file == NULL);
 }
+
+/* The section of a memory with a name, or NULL. */
+static const dwarf_section_t *section_of(const dwarf_section_t *sections, int n, bool in_xram, const char *name)
+{
+    for (int i = 0; i < n; i++)
+        if (sections[i].xram == in_xram && !strcmp(sections[i].name, name))
+            return &sections[i];
+    return NULL;
+}
+
+/* catches: a segment of XRAM that Memory Segments does not list or lists as
+ * RAM, and of two segments with one name and one address, one in each memory,
+ * the wrong one named for an address */
+UTEST(where, segments_of_xram_are_listed_apart)
+{
+    ASSERT_TRUE(program_open_beside(TEST_XSEGMENTS));
+    dwarf_section_t sections[16];
+    const int n = dwarf_line_sections(program_lines(), sections, 16);
+    ASSERT_EQ(4, n);
+    const dwarf_section_t *code = section_of(sections, n, false, "org_0200");
+    const dwarf_section_t *lines = section_of(sections, n, true, "org_0200");
+    const dwarf_section_t *sprites = section_of(sections, n, true, "SPRITES");
+    const dwarf_section_t *picture = section_of(sections, n, true, "PICTURE");
+    ASSERT_TRUE(code && lines && sprites && picture);
+    ASSERT_EQ(0x0200, code->addr);
+    ASSERT_EQ(5u, code->size);
+    ASSERT_EQ(0x0200, lines->addr);
+    ASSERT_EQ(4u, lines->size);
+    /* A segment with no bytes in the file, and what was added to it outside .xram. */
+    ASSERT_EQ(0x8000, sprites->addr);
+    ASSERT_EQ(24u, sprites->size);
+    ASSERT_TRUE(sprites->region == NULL);
+    ASSERT_EQ(0x0000, picture->addr);
+    ASSERT_STREQ("video", picture->region);
+    ASSERT_TRUE(section_of(sections, n, false, "SPRITES") == NULL);
+    ASSERT_TRUE(section_of(sections, n, false, "PICTURE") == NULL);
+
+    program_where_t w;
+    program_where(0x0200, &w);
+    ASSERT_STREQ("org_0200", w.section);
+    ASSERT_STREQ("reset", w.label);
+    program_where_xram(0x0200, &w);
+    ASSERT_STREQ("org_0200", w.section);
+    ASSERT_STREQ("shade", w.label);
+    ASSERT_EQ(OVERLAY_NONE, w.overlay);
+    ASSERT_TRUE(w.file == NULL && !w.function);
+    program_where_xram(0x0202, &w);
+    ASSERT_STREQ("org_0200", w.section);
+    ASSERT_STREQ("shade", w.base);
+    ASSERT_EQ(2u, w.offset);
+    /* The one of RAM is a byte longer. */
+    program_where(0x0204, &w);
+    ASSERT_STREQ("org_0200", w.section);
+    ASSERT_STREQ("count", w.base);
+    program_where_xram(0x0204, &w);
+    ASSERT_TRUE(w.section == NULL && w.base == NULL && w.label == NULL);
+
+    program_where_xram(0x8010, &w);
+    ASSERT_STREQ("SPRITES", w.section);
+    ASSERT_STREQ("more", w.label);
+    program_where(0x8010, &w);
+    ASSERT_TRUE(w.section == NULL && w.label == NULL);
+    program_where_xram(0x0001, &w);
+    ASSERT_STREQ("PICTURE", w.section);
+    ASSERT_STREQ("picture", w.base);
+    ASSERT_EQ(1u, w.offset);
+    program_where_xram(0x0002, &w);
+    ASSERT_TRUE(w.section == NULL && w.base == NULL);
+    program_where(0x0001, &w);
+    ASSERT_TRUE(w.section == NULL && w.base == NULL);
+    program_close();
+}
+
+/* catches: a segment of an overlay in XRAM named while the overlay is away,
+ * or the segment of the other dialect named for its address */
+UTEST(where, a_segment_of_an_overlay_in_xram)
+{
+    ASSERT_TRUE(dialects_open());
+    const overlays_t *ov = program_overlays();
+    dwarf_section_t sections[256];
+    const int n = dwarf_line_sections(program_lines(), sections, 256);
+    const dwarf_section_t *five = section_of(sections, n, true, "dialect5.tables.TABLE");
+    const dwarf_section_t *four = section_of(sections, n, true, "dialect4.tables.TABLE");
+    const dwarf_section_t *parts = section_of(sections, n, true, "PARTS");
+    ASSERT_TRUE(five && four && parts);
+    ASSERT_EQ(five->addr, four->addr);
+    ASSERT_STREQ("dialect5.tables", ov->at[five->overlay].name);
+    ASSERT_STREQ("xr_tab", five->region);
+    ASSERT_EQ(OVERLAY_NONE, parts->overlay);
+    ASSERT_TRUE(section_of(sections, n, false, "dialect5.tables.TABLE") == NULL);
+
+    memset((uint8_t *)xram, 0xEE, 0x10000);
+    program_look();
+    program_where_t w;
+    program_where_xram(0x0000, &w);
+    ASSERT_STREQ("PARTS", w.section);
+    ASSERT_STREQ("parts", w.label);
+    program_where_xram(five->addr, &w);
+    ASSERT_TRUE(w.section == NULL);
+    set("dialect", 5);
+    put("dialect5.tables");
+    ASSERT_TRUE(loaded("dialect5.tables"));
+    program_where_xram(five->addr, &w);
+    ASSERT_STREQ("dialect5.tables.TABLE", w.section);
+    ASSERT_STREQ("dialect5.tables", ov->at[w.overlay].name);
+    /* RAM has nothing of it at that address. */
+    program_where(five->addr, &w);
+    ASSERT_TRUE(w.section == NULL || strcmp(w.section, "dialect5.tables.TABLE"));
+    set("dialect", 4);
+    put("dialect4.tables");
+    ASSERT_TRUE(loaded("dialect4.tables"));
+    program_where_xram(four->addr, &w);
+    ASSERT_STREQ("dialect4.tables.TABLE", w.section);
+    program_close();
+}

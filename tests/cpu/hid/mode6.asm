@@ -56,7 +56,7 @@ arrow:  .byte pixels("2...............")
         * = $F000
 palette: .word $0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF
 
-        * = $FF10
+        .segment TABLET, at=$FF10, bss
 tablet: .bss 4                  ; its first byte is the shape
 buttons: .bss 4 * 8             ; the contacts, each with its flags first
 

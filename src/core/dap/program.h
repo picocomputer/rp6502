@@ -91,7 +91,9 @@ void program_where(uint16_t addr, program_where_t *out);
  * the path of that overlay. NULL for none. */
 const char *program_name_in(int overlay, uint16_t addr);
 
-/* The same for an address of XRAM, where there are only the names. */
+/* What the ELF file says about an address of XRAM, as memory is now: its
+ * segment, its overlay and its names, as program_where has them. No
+ * instruction is there, so it has no line and is in no function. */
 void program_where_xram(uint16_t addr, program_where_t *out);
 
 /* What a name is asked for. */

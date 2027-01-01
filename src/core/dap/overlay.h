@@ -234,6 +234,9 @@ int overlays_of_cie(const overlays_t *ov, uint32_t offset);
 int overlays_of_section(const overlays_t *ov, int section);
 const char *overlays_region_of_section(const overlays_t *ov, int section);
 
+/* Whether the addresses of a section are of XRAM. */
+bool overlays_section_in_xram(const overlays_t *ov, int section);
+
 /* The overlay with a path, or OVERLAY_NONE. */
 int overlays_find(const overlays_t *ov, const char *name, size_t len);
 

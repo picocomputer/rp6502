@@ -1780,7 +1780,7 @@ class Place(Symbol):
 
     has = "start", "end", "size"
     turns = False  # whether overlays take turns in it
-    xram = False  # whether it is in extended RAM
+    extended = False  # whether its line is in an .xram
     free = False  # whether its parts lie where they say themselves
 
     def __init__(self, name, where, scope, stream, block=None):
@@ -1797,6 +1797,7 @@ class Place(Symbol):
         self.public = None  # the names, each with its position, or None for all
         self.after = None  # the Place that it follows
         self.holder = None  # the Overlay or Region that it is in
+        self.claimed = None  # the Where of a line for it in an .xram, if its first one is in none
         self.parts = []  # the Segments or Overlays in it
         self.layout = []  # the Streams that lie in it, one after the other
         self.start = 0
@@ -1822,7 +1823,14 @@ class Place(Symbol):
         at = self.start
         with contextlib.suppress(Exception):  # it may have no value, or none yet
             at = self.option("at", at)
-        return f"the .xram at ${at:04X}" if self.xram else f"org_{at:04X}"
+        return f"org_{at:04X}"
+
+    @property
+    def xram(self):
+        """Whether it is in extended RAM: its line is in an .xram, or it is
+        in a region that is there."""
+        holder = self.holder
+        return self.extended or holder is not None and not holder.free and holder.xram
 
     def counting(self):
         """The PlaceLines in the program. If all are in .weak blocks that
@@ -1838,8 +1846,6 @@ class Place(Symbol):
     @property
     def title(self):
         """What a message calls it."""
-        if self.xram and not self.given_name:
-            return self.name.replace("the .xram", "'.xram'")
         return f"{self.kind} '{self.path or self.name}'"
 
     @property
@@ -2089,14 +2095,20 @@ class Region(Place):
 
 
 class Rest(Region):
-    """RAM, from $0200 to $FEFF, for the segments that say no place. They lie
-    one after the other in the first free room that is large enough for all."""
+    """RAM, from $0200 to $FEFF, or extended RAM, from $0000 to $FFFF, for
+    the segments that say no place. They lie one after the other in the
+    first free room that is large enough for all."""
 
-    name = title = "RAM"
-
-    def __init__(self, places):
+    def __init__(self, places, extended=False):
         super().__init__(None, None, None, None)
         self.places = places  # all of the program
+        self.extended = extended
+
+    @property
+    def name(self):
+        return "XRAM" if self.extended else "RAM"
+
+    title = name
 
     def follows(self, place):
         """Whether a place moves with this one."""
@@ -2106,13 +2118,13 @@ class Rest(Region):
 
     def rooms(self):
         """The start and the end of each free room."""
-        start = DEFAULT_ADDRESS
-        others = [p for p in self.places if p is p.root and p.size and not p.xram and not p.free and p is not self
+        start, last = (0, 0x10000) if self.extended else (DEFAULT_ADDRESS, RAM_END)
+        others = [p for p in self.places if p is p.root and p.size and p.xram == self.extended and not p.free and p is not self
                   and not self.follows(p)]
         for place in sorted(others, key=lambda p: p.start):
-            yield start, max(start, min(place.start, RAM_END))
+            yield start, max(start, min(place.start, last))
             start = max(start, place.end)
-        yield start, max(start, RAM_END)
+        yield start, max(start, last)
 
     def leads_to(self):
         *_, last = rooms = [*self.rooms()]
@@ -2272,9 +2284,9 @@ class Segment(Place):
 
     kind = "segment"
 
-    def __init__(self, *args, xram=False, **more):
+    def __init__(self, *args, extended=False, **more):
         super().__init__(*args, **more)
-        self.xram = xram
+        self.extended = extended
         self.streams = {}  # its lines, by their order
         self.is_bss = False  # whether it has no bytes
         self.opened = False  # whether a .segment names it, and not only an .in
@@ -2328,7 +2340,6 @@ class Stream:
 
     def __init__(self, segment):
         self.segment = segment
-        self.xram = segment.xram
         self.items = []
         self.loose = self.items  # those whose size can change
         self.start = None
@@ -2336,15 +2347,9 @@ class Stream:
         self.changed = True  # whether a size did, since it was laid out
         self.data = b""
 
-    def loads(self):
-        """The addresses and the bytes that are loaded: in an .xram those
-        between each .bss and .align."""
-        at, end = self.start, self.start + len(self.data)
-        gaps = [(i.addr, i.addr + i.size) for i in self.items if isinstance(i, Space) and not i.loaded]
-        for low, high in [*gaps, (end, end)]:
-            if at < low:
-                yield at, self.data[at - self.start : low - self.start]
-            at = high
+    @property
+    def xram(self):
+        return self.segment.xram
 
 
 class Bare:
@@ -3956,6 +3961,7 @@ class Program:
         self._named = {}  # and those that have a name and are in no block, by it
         self._block = None  # the Overlay whose block runs
         self._in = False  # whether the lines of an .in run
+        self._extended = False  # whether the lines of an .xram run
         self._ins = []  # each .in of a block for a segment with no .segment yet: the name, the block, the Where, the Segment
         self._reset = None  # the Label or Constant named reset, where the program starts
         self._sizing = []  # all of them, each after those that its size needs
@@ -4158,8 +4164,9 @@ class Program:
     # -- What statements are made with
 
     def _begin_at(self, address, xram=False):
-        """Begins a Segment with no name at an address, a value."""
-        segment = Segment(None, self._where, self._scope, self._lines, xram=xram)
+        """Begins a Segment with no name at an address, a value, in RAM or
+        in extended RAM."""
+        segment = Segment(None, self._where, self._scope, self._lines, extended=xram)
         segment.options["at"] = address
         self._places.append(segment)
         self._touched.append(segment)
@@ -4175,9 +4182,10 @@ class Program:
         return getattr(self._stream, "under", self._stream)
 
     def _back_to(self, stream):
-        """Goes on where the program was, which in an .xram is after all that
-        came since."""
-        self._stream = self._xram if stream.xram else stream
+        """Goes on where the program was. In the lines of an .xram that are
+        in no .segment, that is after all that came since."""
+        loose = type(stream) is Stream and stream.segment.extended and not stream.segment.given_name
+        self._stream = self._xram if loose else stream
 
     def _stream_of(self, segment, order=0):
         if order not in segment.streams:
@@ -4920,7 +4928,7 @@ class Program:
             raise AsmError(invalid_syntax(text), 0)
         if not defines(body):
             raise AsmError(f"'{word}' defines no symbols")
-        around = self._weak, self._fork, self._stream, self._xram
+        around = self._weak, self._fork, self._stream, self._xram, self._extended
         outer = {name: getattr(self, name) for name in APART}
         self._weak = block = Weak(self._where, word == ".optional")
         if around[0] and not block.optional:
@@ -4932,7 +4940,7 @@ class Program:
         try:
             self._inside(self._alike(), body, self._where.up)
         finally:
-            self._weak, self._fork, self._stream, self._xram = around
+            self._weak, self._fork, self._stream, self._xram, self._extended = around
             vars(self).update(outer)
 
     def _alike(self):
@@ -5117,10 +5125,10 @@ class Program:
         if more:
             raise AsmError(takes(".org", 1, 1 + len(more)), more[0])
         self._no_fields()
-        if not self._stream.xram and (self._in or self._block):
+        if self._in or self._block and not self._extended:
             # Its bytes would be in neither the segment nor the overlay of the lines around it.
             raise AsmError("'.org' inside " + ("'.in'" if self._in else self._block.title))
-        self._begin_at(self._later(address, None), self._stream.xram)
+        self._begin_at(self._later(address, None), self._extended)
 
     @statement
     def op(self, op, operand=Operand("")):
@@ -5230,8 +5238,7 @@ class Program:
     @directive(".bss", maybe)
     @statement
     def bss(self, *count):
-        """As .res, but nothing is loaded there. For an .xram and for a
-        segment that is bss."""
+        """As .res, but nothing is loaded there. For a segment that is bss."""
         self._no_fields()
         if not count:
             raise AsmError(".bss missing required argument: 'count'")
@@ -5247,7 +5254,7 @@ class Program:
         item = Align()
         item.count = self._later(count, item)
         item.fill = Known(0)
-        item.loaded = not self._stream.xram
+        item.loaded = True
         self._add(item)
 
     def _reserve(self, word, count, fill):
@@ -5285,8 +5292,8 @@ class Program:
         """What follows goes to the segment of this name. given, from
         read_place(), says where that is."""
         self._no_fields()
-        if self._stream.xram or self._in:
-            self._error(f"'.segment' inside '{'.xram' if self._stream.xram else '.in'}'")
+        if self._in:
+            self._error("'.segment' inside '.in'")
             self._lost.add(name)
         block = self._block
         around = self._place_named(name, block) if block and name not in block.places else None
@@ -5296,10 +5303,12 @@ class Program:
             self._stream = self._stream_of(around)  # one message is enough
             return
         segment = self._place_of(name, Segment, True)
+        first = not segment.opened
         if not segment.opened:  # an .in before it, in a library say, does not count for the order
             segment.opened = True
             self._places.remove(segment)
             self._places.append(segment)
+        self._in_memory(segment, first)
         if given:
             self._give(segment, given)
         self._stream = self._stream_of(segment)
@@ -5330,12 +5339,17 @@ class Program:
 
     @block(".xram")
     def _xram_block(self, text, body):
-        """Lines for extended RAM, which go on after those of the last one."""
+        """Lines whose segments and regions are in extended RAM. Those before
+        a .segment go on after those of the last .xram."""
         self._no_fields()
         if text:
             raise AsmError(invalid_syntax(text), 0)
         self._touched.append(self._xram.segment)
-        self._elsewhere(self._xram, body)
+        around, self._extended, self._in = (self._extended, self._in), True, False
+        try:
+            self._elsewhere(self._xram, body)
+        finally:
+            self._extended, self._in = around
 
     def _elsewhere(self, stream, body):
         """Runs Statements for another Stream. The @names around them are
@@ -5347,6 +5361,15 @@ class Program:
             self._inside(scope, body, self._where.up)
         finally:
             self._back_to(outer)
+
+    def _in_memory(self, place, first):
+        """Notes which memory the line of a place says. The first one
+        counts: a later one outside of every .xram goes on where that put
+        it, and one in an .xram for what is in RAM is reported."""
+        if first:
+            place.extended = self._extended
+        elif self._extended and not place.extended and not place.claimed:
+            place.claimed = self._where
 
     def _give(self, place, given):
         """Takes the arguments of a line that defines a place."""
@@ -5375,11 +5398,10 @@ class Program:
     @statement
     def region(self, name, given):
         """An area of memory, for segments, for overlays or for other
-        regions. One whose line is in an .xram is in extended RAM, for
-        overlays."""
+        regions. One whose first line is in an .xram is in extended RAM."""
         self._no_fields()
         region = self._place_of(name, Region, True)
-        region.xram = self._stream.xram
+        self._in_memory(region, not region.lines)
         self._give(region, given)
         if not {"in", "at", "after", "end"} & given.keys():
             self._error(".region missing required argument: 'at', 'after' or 'end'")
@@ -5402,6 +5424,7 @@ class Program:
             raise
         self._where = Where(self._where.statement, self._where.up, None, built)
         overlay = self._place_of(name, Overlay, True)
+        self._in_memory(overlay, not overlay.inner)
         if not overlay.inner:
             overlay.inner = self._scope.inner()
             overlay.inner.outside = overlay.inner
@@ -5739,18 +5762,13 @@ class Program:
                 if not self._incomplete:
                     self._error(f"segment '{place.name}' is not defined", None, place.where)
             if place.block and not place.holder and "in" not in place.given and place.name not in self._lost:
-                if isinstance(place, Region) and place.xram:
-                    place.holder = place.block  # which reaches over its parts in RAM only
+                block = place.block
+                if block.free and place.extended != block.extended:
+                    place.holder = block  # which reaches over its parts in its own memory only
                 else:
-                    self._put(place, place.block, None, place)
+                    self._put(place, block, None, place)
+        self._check_memories()
         self._put_rest()
-        for place in self._places:  # what is in a region of extended RAM is there too
-            if not isinstance(place, Segment) and any(isinstance(p, Region) and p.xram for p in place.around()):
-                place.xram = True
-                for part in place.parts if isinstance(place, Overlay) else ():
-                    part.xram = True
-                    for stream in part.streams.values():
-                        stream.xram = True
         for place in self._places:
             if "with" in place.given and place.name not in self._lost:
                 self._find_with(place)
@@ -5773,32 +5791,62 @@ class Program:
         for place in self._sizing:
             place.arrange()
 
+    def _check_memories(self):
+        """Reports what an .xram says is in extended RAM and a region says
+        is in RAM, and an after= from one of the two to the other."""
+        for place in self._places:
+            holder = place.holder
+            if place.name in self._lost:
+                continue
+            if place.claimed and not place.xram:
+                self._lost.add(place.name)
+                self._error(f"{place.title} is in RAM by its '.{place.kind}' {place.where.seen_from(place.claimed)}", None, place.claimed)
+            elif place.extended and holder and not holder.free and not holder.xram:
+                self._lost.add(place.name)
+                if "in" in place.given:
+                    pos, by = place.given["in"][1], place
+                elif holder.holds and place.given_name in holder.holds:
+                    pos, by = holder.holds[place.given_name], holder
+                else:  # a segment of a block, in the overlay of it
+                    pos, by = None, place
+                while not isinstance(holder, Region):
+                    holder = holder.holder
+                self._error(f"{place.title} cannot be in {holder.title}, which is in RAM", pos, by.where)
+            elif place.after and place.after.xram != place.xram and place.after.name not in self._lost:
+                self._lost.add(place.name)
+                where = "extended RAM" if place.after.xram else "RAM"
+                self._error(f"{place.title} cannot be after {place.after.title}, which is in {where}", place.position("after"), place.where)
+                place.after = None
+
     def _put_rest(self):
-        """Puts the segments that say no place in a Rest: the lines before
-        any .segment, the others as they were opened, the assembler's own,
-        and at the end the bss. One that is after= another stays behind it."""
-        rest = Rest(self._places)
+        """Puts the segments that say no place in a Rest, those of RAM in
+        one and those of extended RAM in another: the lines before any
+        .segment, the others as they were opened, the assembler's own, and
+        at the end the bss. One that is after= another stays behind it."""
         behind = collections.defaultdict(list)
         for place in self._places:
             if isinstance(place, Segment) and place.after:
                 behind[place.after].append(place)
 
-        def add(segment):
+        def add(segment, rest):
             segment.holder = rest
             rest.parts.append(segment)
             for other in behind[segment]:
                 other.after = None
-                add(other)
+                add(other, rest)
 
-        if self._unplaced.streams[0].items:
-            del self._unplaced.options["at"]
-            add(self._unplaced)
         loose = [p for p in self._places if isinstance(p, Segment) and p.given_name and not p.holder and not (
             p.given.keys() & {"at", "after", "end"} or p.name in self._lost)]
-        for segment in sorted(loose, key=lambda p: (p.is_bss, not p.opened)):
-            add(segment)
-        if rest.parts:
-            self._places.insert(min(map(self._places.index, rest.parts)), rest)
+        for extended in False, True:
+            rest = Rest(self._places, extended)
+            if self._unplaced.streams[0].items and not extended:
+                del self._unplaced.options["at"]
+                add(self._unplaced, rest)
+            for segment in sorted(loose, key=lambda p: (p.is_bss, not p.opened)):
+                if segment.extended == extended:
+                    add(segment, rest)
+            if rest.parts:
+                self._places.insert(min(map(self._places.index, rest.parts)), rest)
 
     def _bss_apart(self, overlay):
         """Reports a bss segment of an overlay that is between two with
@@ -5814,9 +5862,8 @@ class Program:
         """Puts a segment, an overlay or a region in what holds it, or
         anything in the overlay of its block, if that is in no region. by is
         the one of the two whose line says so. A region is in another only
-        by its own in=, and both are in RAM or both in extended RAM, where
-        no segment can be but those of an overlay."""
-        fits = isinstance(holder, Region) and (isinstance(part, Overlay) or part.xram == holder.xram) and not (
+        by its own in=. What is in a region of extended RAM is there too."""
+        fits = isinstance(holder, Region) and not (
             isinstance(part, Region) and by is holder) or (
             isinstance(holder, Overlay) and (isinstance(part, Segment) or holder.free) and part.block is holder)
         if part.holder:
@@ -5843,8 +5890,8 @@ class Program:
             return
         if isinstance(place, Overlay):
             why = ""
-        elif overlay.xram:
-            why = ", which is in RAM"
+        elif overlay.xram:  # it is loaded where the bytes of RAM are not
+            why = "" if place.xram else ", which is in RAM"
         elif isinstance(place, Segment) and place.is_bss:
             why = ", which is bss"
         elif place.within is not outer:
@@ -6628,7 +6675,8 @@ class Program:
         if isinstance(place, Rest):
             room = max(end - start for start, end in place.rooms())
             if needs > room:
-                what = "program is" if len(place.parts) == 1 else "segments without an address are"
+                what = "segments without an address are" if len(place.parts) > 1 else (
+                    f"{place.parts[0].title} is" if place.extended else "program is")
                 self._error(f"{what} too large by {bytes_of(needs - room)}{place.contents()}: {bytes_of(needs)}, limit {room}",
                             None, place.where)
             return end <= 0x10000
@@ -6647,7 +6695,7 @@ class Program:
         own = [word for word in ("at", "after", "end", "align") if word in place.given]
         room = holder.size if type(holder) is Region else None
         outside = not isinstance(place, Segment) and own and room is not None and not holder.start <= start <= end <= holder.start + room
-        if isinstance(place, Segment) and (place.xram or start >= 0xFFFA) and start < 0x10000 < end:
+        if isinstance(place, Segment) and not isinstance(holder, Rest) and (place.xram or start >= 0xFFFA) and start < 0x10000 < end:
             items = (i for s in place.layout for i in s.items)
             item = next((i for i in items if i.addr + i.size > 0x10000), place)
             self._error(f"{place.title} is too large by {bytes_of(end - 0x10000)}: ends at ${end - 1:04X}, limit $FFFF",
@@ -6690,11 +6738,11 @@ class Program:
         for place in self._places:
             at = None  # where the last piece ends
             for stream in place.layout if place is place.root else ():
-                for start, data in stream.loads() if stream.segment.loaded else ():
-                    if start != at:
-                        loaded.append((start + 0x10000 * stream.xram, bytearray()))
-                    loaded[-1][1].extend(data)
-                    at = start + len(data)
+                if stream.segment.loaded and stream.data:
+                    if stream.start != at:
+                        loaded.append((stream.start + 0x10000 * stream.xram, bytearray()))
+                    loaded[-1][1].extend(stream.data)
+                    at = stream.start + len(stream.data)
         self.pieces = [(addr, bytes(data)) for addr, data in loaded]
         for addr, data in self.pieces:
             if 0xFF00 <= addr < 0xFFFA:  # _check_place() has those that begin before
@@ -6726,7 +6774,8 @@ class Program:
 
     def _check_used(self):
         """Reports the overlays with bytes that are in nothing, and that are
-        not loaded with the program, and those that are in two places."""
+        not loaded with the program, and those that are in two places. The
+        same for a segment of extended RAM in the block of such an overlay."""
         for overlay in self._places:
             if not isinstance(overlay, Overlay):
                 continue
@@ -6742,6 +6791,12 @@ class Program:
                 place = overlay if lost == parts else lost[0]
                 self._error(f"{place.title} is not in the ROM",
                             None, place.where)
+        for segment in self._places:  # one of extended RAM in a block lies apart from the bytes of the overlay
+            overlay = segment.within
+            if isinstance(segment, Segment) and segment.data and overlay and overlay.free and not overlay.at_start and (
+                    not any(segment is s for s in overlay.segments())
+                    and not any(p.users for p in segment.keepers() if p is not overlay)):
+                self._error(f"{segment.title} is not in the ROM", None, segment.where)
 
     def _check_loaded(self):
         """Reports a loaded= that cannot tell whether its overlay is there."""
@@ -6854,7 +6909,7 @@ class Program:
         """Why an Item cannot be in a segment, or None."""
         if isinstance(item, Instruction):
             if segment.xram:
-                return "instruction in '.xram'"
+                return f"instruction in {segment.title}, which is in extended RAM"
             if segment.is_bss:
                 return f"instruction in bss {segment.title}"
         elif segment.is_bss and isinstance(item, Data):
@@ -6862,7 +6917,7 @@ class Program:
         elif isinstance(item, Space) and not isinstance(item, Align):
             if segment.is_bss and item.loaded:
                 return f"'.res' in bss {segment.title}"
-            if not (segment.is_bss or segment.xram or item.loaded) and segment.placed:
+            if not (segment.is_bss or item.loaded) and segment.placed:
                 return f"'.bss' in {segment.title}, which is not bss"
 
     def _check_overlap(self):
@@ -6885,9 +6940,8 @@ class Program:
             by = min(place.end, last.end) - at
             if first.after and first.after is not second and second in first.after.around():
                 first, second = second, first
-            names = [next((f"'{i.name}'" for s in p.layout for i in s.items if p.xram and not isinstance(p, Overlay)
-                           and isinstance(i, Label) and i.name and i.name[0] != "@"), p.title) for p in (first, second)]
-            if first.kind == second.kind and (first.given_name or not first.xram) and not whole:
+            names = [first.title, second.title]
+            if first.kind == second.kind and not whole:
                 names[0] = f"'{first.path or first.name}'"
             self._error(f"{names[1]} overlaps {names[0]} by {bytes_of(by)} at ${at:04X}", None, second.where)
 
@@ -7182,7 +7236,7 @@ class Program:
         """What is where in memory, and the assets, as a text. After bytes
         comes left: by how much a segment can grow until a limit that it was
         given. What is in a region or an overlay follows it, further in.
-        Extended RAM is shown label by label, and region by region."""
+        Extended RAM follows RAM in the same form."""
         self.build()
         rows = []
 
@@ -7211,7 +7265,7 @@ class Program:
                     notes.append(f"with {place.came.name}")
             also = "also " * (isinstance(place, Segment) and place.loaded)
             for item, stream in place.users:
-                where = f'the asset "{item.name.value}"' if not stream else "extended RAM" if stream.xram else stream.segment.name
+                where = f'the asset "{item.name.value}"' if not stream else stream.segment.name
                 notes.append(f"{also}in {where}")
             name = place.name if place.block is block or not place.given_name else place.path
             add(place.start, place.end, before + ", ".join([name, *notes]), place.left())
@@ -7221,39 +7275,17 @@ class Program:
             for part in parts:
                 add_place(part, before + "  ", place if isinstance(place, Overlay) else place.block)
 
-        def add_labels(place):
-            start, name, loaded = place.start, "(no label)", False
-
-            def add_label(end):
-                if start < end:
-                    add(start, end, ", ".join([name, *["bss"] * (not loaded)]))
-
-            for item in (i for stream in place.layout for i in stream.items):
-                if isinstance(item, Align):
-                    if not item.size:
-                        continue
-                    add_label(item.addr)
-                    add(item.addr, item.addr + item.size, "(free)")
-                    start, name, loaded = item.addr + item.size, "(no label)", False
-                elif isinstance(item, Label) and item.name and item.name[0] != "@":
-                    add_label(item.addr)
-                    start, name, loaded = item.addr, item.name, False
-                elif item.size:
-                    loaded = loaded or not isinstance(item, Space) or item.loaded
-            add_label(place.end)
-
         for xram, title in (False, "RAM"), (True, "XRAM"):
             spans = [part for p in self._places if p.xram == xram and (not p.holder or p.holder.xram != xram) and (
                          p.size or isinstance(p, Region))
                      for part in (p.parts if isinstance(p, Rest) else [p]) if part.size or isinstance(part, Region)]
             if xram and not spans:
                 continue
-            left = not xram or any(isinstance(place, Region) for place in spans)
-            rows += [""] * bool(rows) + [f"{title:<11}   bytes{'    left' * left}"]
+            rows += [""] * bool(rows) + [f"{title:<11}   bytes    left"]
             last = 0
             for place in sorted(spans, key=lambda p: p.start):
                 add_gap(last, place.start, xram)
-                (add_labels if xram and not place.given_name else add_place)(place)
+                add_place(place)
                 last = max(last, place.end)
             add_gap(last, 0x10000, xram)
         if self._files:
@@ -7384,11 +7416,11 @@ class ElfWriter:
         self.elf.add_symbols(self.symbols, self.strings)
 
     def xram_home(self):
-        """The index of the section that the names of a Region of XRAM are
-        in, which tells that they are addresses there: the first of XRAM that
-        is in no Overlay, or an empty one when the program has none. None
-        without such a Region."""
-        if not any(isinstance(p, Region) and p.xram for p in self.program._places):
+        """The index of the section that the names of a Region of XRAM, and
+        of a Segment there with no bytes, are in, which tells that they are
+        addresses there: the first of XRAM that is in no Overlay, or an empty
+        one when the program has none. None without such a name."""
+        if not any(isinstance(p, (Region, Segment)) and p.given_name and p.xram for p in self.program._places):
             return None
         for segment in self.segments:
             if segment.xram and not self.overlay(segment):

@@ -6,7 +6,7 @@
 NEW_YEAR = 1735732800                       ; 2025-01-01 12:00:00 UTC
 
 .xram
-        * = $0000
+        .segment RESULT, at=$0000, bss
 result: .bss 64
 .end
 

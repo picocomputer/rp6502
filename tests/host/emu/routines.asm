@@ -36,7 +36,7 @@ hum:    ldx #10
 .end
 
 .xram
-* = $C400
+.segment MOTE, at=$C400, bss
 mote:   .bss 2                  ; the program writes it through RIA_RW0
 .end
 

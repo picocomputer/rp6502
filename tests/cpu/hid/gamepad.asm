@@ -5,7 +5,7 @@
 PLAYERS = 4
 RECORD  = 10
         .xram
-        * = $FF00
+        .segment GAMEPAD, at=$FF00, bss
 gamepad: .bss PLAYERS * RECORD
         .end
 

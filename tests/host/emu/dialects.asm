@@ -14,6 +14,7 @@ boot_run: lda #5
 .end
 
 .xram
+.segment PARTS, at=$0000, bss
 parts:  .bss 1                                  ; 1 while the parting shows
 .region xr_tab, at=$C400, max=$DB00             ; the tables of the dialect that is in
 .end

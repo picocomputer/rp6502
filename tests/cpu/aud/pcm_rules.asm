@@ -4,7 +4,7 @@
 .include "sound.inc"
 
         .xram
-        * = $1000
+        .segment SAMPLES, at=$1000, bss
 samples: .bss   8192            ; whatever is there: nobody listens
         .end
 

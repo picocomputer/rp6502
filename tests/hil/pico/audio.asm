@@ -8,11 +8,12 @@
 AUDIO_LOOPS = $FF00
 
         .xram
+        .segment SAMPLES, at=$0000, bss
 samples: .bss   4 * 4096        ; nobody fills it, so PCM plays noise
 flooded: .bss   64
-        * = $C000
+        .segment PSG, at=$C000, bss
 psg:    .bss    64
-        * = $C100
+        .segment OPL, at=$C100, bss
 opl:    .bss    256
         .end
 

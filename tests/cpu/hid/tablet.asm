@@ -11,7 +11,7 @@ yx_hi:  .res 1
 .end
 
 .xram
-        * = $FF10
+        .segment CONTROL, at=$FF10, bss
 control: .bss 1                 ; the pointer that the system draws
 status: .bss 1
         .bss 2

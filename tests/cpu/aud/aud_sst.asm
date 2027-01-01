@@ -17,9 +17,9 @@ def two_tones(count):
         * = $2000
 samples: .word  two_tones(768)
 samples_end:
-        * = $8000
+        .segment PSG, at=$8000, bss
 psg:    .bss    64
-        * = $F000
+        .segment OPL, at=$F000, bss
 opl:    .bss    256
         .end
 

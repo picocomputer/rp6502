@@ -5,7 +5,7 @@
 .include "sound.inc"
 
         .xram
-        * = $8000
+        .segment PSG, at=$8000, bss
 psg:    .bss    64
         .end
 

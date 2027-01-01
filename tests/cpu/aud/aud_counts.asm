@@ -7,7 +7,7 @@
         * = $1000
 silence: .res   480, 128        ; 10 ms at 48000 Hz
 silence_end:
-        * = $F000
+        .segment OPL, at=$F000, bss
 opl:    .bss    256
         .end
 

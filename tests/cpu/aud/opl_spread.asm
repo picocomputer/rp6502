@@ -4,7 +4,7 @@
 .include "sound.inc"
 
         .xram
-        * = $F000
+        .segment OPL, at=$F000, bss
 opl:    .bss    256
         .end
 

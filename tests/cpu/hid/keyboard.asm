@@ -6,7 +6,7 @@
 .include "test.inc"
 
 .xram
-        * = $FF10
+        .segment KEYBOARD, at=$FF10, bss
 keyboard: .bss 32
 .end
 

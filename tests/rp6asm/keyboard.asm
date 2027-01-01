@@ -9,6 +9,7 @@ keys:   .res 32                 ; a bit for each key
 .end
 
 .xram
+.segment KEYS, bss
 keyboard: .bss keyboard_t       ; the RIA keeps the keys here
 .end
 
