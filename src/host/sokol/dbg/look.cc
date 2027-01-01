@@ -28,7 +28,8 @@ static ImVec4 rgb(unsigned hex, float alpha = 1.0f)
 static void imgui_theme(const ImVec4 *c, ImVec4 *o, float *s);
 
 /* Dear ImGui's Dark on a black window, where its frames, headers and stripes
- * stand off, with dimmed text a little brighter and a quieter blue for what
+ * stand off, with text a notch below white, dimmed text a little brighter
+ * and a quieter blue for what
  * the pointer is over, fainter for what is chosen. The colors of Dear ImGui's
  * widgets are in c, the debugger's own in o and the strength of a segment's
  * color in s. */
@@ -36,6 +37,7 @@ static void rp6_dark(ImVec4 *c, ImVec4 *o, float *s)
 {
     ImGui::StyleColorsDark();
     c[ImGuiCol_WindowBg] = rgb(0x000000);
+    c[ImGuiCol_Text] = rgb(0xEBEBEB);
     c[ImGuiCol_TextDisabled] = ImVec4(0.6f, 0.6f, 0.6f, 1.0f);
     c[ImGuiCol_HeaderHovered] = rgb(0x6F99CB, 0.45f);
     imgui_theme(c, o, s);

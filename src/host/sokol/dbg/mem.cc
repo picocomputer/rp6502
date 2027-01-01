@@ -118,7 +118,7 @@ static ImU32 tint_color(ImVec4 tint)
 
 /* And as much as lies behind the bytes of Memory: less, because a window
  * full of it is far more of it than a square. */
-#define MEM_TINT 0.6f
+#define MEM_TINT 0.4f
 static ImU32 tint_behind(ImVec4 tint)
 {
     tint.w = look_segment_strength() * MEM_TINT;
