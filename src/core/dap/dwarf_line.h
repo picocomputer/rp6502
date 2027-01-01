@@ -88,6 +88,7 @@ typedef struct
     bool xram;        /* addr is an address of XRAM */
     uint16_t addr;
     uint32_t size;
+    bool bss;           /* it has no bytes in the file */
     int overlay;
     const char *region; /* owned by dl; NULL for none */
 } dwarf_section_t;

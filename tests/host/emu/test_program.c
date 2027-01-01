@@ -1047,6 +1047,8 @@ UTEST(where, segments_of_xram_are_listed_apart)
     /* A segment with no bytes in the file, and what was added to it outside .xram. */
     ASSERT_EQ(0x8000, sprites->addr);
     ASSERT_EQ(24u, sprites->size);
+    ASSERT_TRUE(sprites->bss);
+    ASSERT_TRUE(!code->bss && !picture->bss);
     ASSERT_TRUE(sprites->region == NULL);
     ASSERT_EQ(0x0000, picture->addr);
     ASSERT_STREQ("video", picture->region);

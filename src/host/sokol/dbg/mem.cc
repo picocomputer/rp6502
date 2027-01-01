@@ -559,7 +559,7 @@ void mem_draw(const char *title, bool *open)
                         dl->AddRect(lo, hi, col_text);
                     const char hex[3] = {digits[v >> 4], digits[v & 15], 0};
                     const bool changed = lit[g_mem][a] && now - lit[g_mem][a] < 1.0f;
-                    dl->AddText(ImVec2(x, p.y), changed ? col_changed : ((r.known >> i & 1) || g_mem != MEM_RAM) ? col_text : col_dim, hex, hex + 2);
+                    dl->AddText(ImVec2(x, p.y), changed ? col_changed : (r.known >> i & 1) || g_mem == MEM_XSTACK ? col_text : col_dim, hex, hex + 2);
                     if (over && ImGui::IsMouseHoveringRect(lo, hi))
                     {
                         /* Either button chooses the byte, and the right one
@@ -630,6 +630,7 @@ struct seg_node
     /* The texts of its row. */
     std::string label, start_text, end_text, bytes_text;
     std::string sentinel, is, with; /* of an overlay: its loaded=, the value written after it, its with= */
+    bool rom;                       /* the ROM puts it in memory at reset */
     std::string waits;              /* where its bytes are until the program loads them */
     bool painted;                   /* it has a color: a segment with bytes */
     ImVec4 tint;
@@ -711,6 +712,7 @@ static void seg_tree_make(const overlays_t *ov)
         }
         if (o.with)
             n.with = seg_name_in(ov, o.parent, o.with);
+        n.rom = o.at_start;
         g_nodes.push_back(n);
     }
     for (int i = 0; i < ov->nregions; i++)
@@ -737,6 +739,8 @@ static void seg_tree_make(const overlays_t *ov)
         /* A segment of a region is under it, and one of an overlay in a region under that overlay. */
         n.up = region >= 0 && ov->regions[region].overlay == s.overlay ? regions + region : s.overlay;
         n.xram = s.xram;
+        /* One with bytes is in memory at reset when what it is in is. */
+        n.rom = !s.bss && (s.overlay < 0 || ov->at[s.overlay].at_start);
         g_nodes.push_back(n);
     }
     for (size_t i = 0; i < g_nodes.size(); i++)
@@ -892,6 +896,9 @@ static void seg_row(const overlays_t *ov, int at, bool above)
         if (n.kind == SEG_OVERLAY && ov->at[n.index].tested && above)
             ImGui::Text("%u", (ov->at[n.index].test_xram ? (const uint8_t *)xram : sram)[ov->at[n.index].test_addr]);
         ImGui::TableNextColumn();
+        if (n.rom)
+            ImGui::TextUnformatted("rom");
+        ImGui::TableNextColumn();
         ImGui::TextUnformatted(n.with.c_str());
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(n.waits.c_str());
@@ -932,7 +939,7 @@ static void seg_memory(const overlays_t *ov, bool xram)
     }
 }
 
-/* The bar of a memory: what is in it now. A region of XRAM is a frame. */
+/* The bar of a memory: what is in it now. */
 static void seg_memory_bar(bool xram, float label_w)
 {
     const float bar_h = ImGui::GetTextLineHeight();
@@ -942,10 +949,6 @@ static void seg_memory_bar(bool xram, float label_w)
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p, ImVec2(p.x + bar_w, p.y + bar_h), look(LOOK_BAR_EMPTY));
-    for (const seg_node &n : g_nodes)
-        if (xram && n.kind == SEG_REGION && n.xram && n.there)
-            dl->AddRect(ImVec2(p.x + bar_w * (float)n.start / 65536.0f, p.y),
-                        ImVec2(p.x + bar_w * (float)n.end / 65536.0f, p.y + bar_h), look(LOOK_DIM_TEXT));
     for (size_t at = 0; at < g_nodes.size(); at++)
         if (g_nodes[at].painted && g_nodes[at].xram == xram && g_nodes[at].there)
             seg_bar((int)at, p, bar_w, bar_h, false);
@@ -1016,7 +1019,7 @@ void mem_segments_draw(const char *title, bool *open)
     }
 
     if (!g_sections.empty() &&
-        ImGui::BeginTable("##segments", 11, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
+        ImGui::BeginTable("##segments", 12, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                                                 ImGuiTableFlags_Hideable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -1031,6 +1034,7 @@ void mem_segments_draw(const char *title, bool *open)
         ImGui::TableSetupColumn("loaded=", 0, em * 3.9f);
         ImGui::TableSetupColumn("is=", 0, em * 1.7f);
         ImGui::TableSetupColumn("now", 0, em * 1.7f);
+        ImGui::TableSetupColumn("rom", 0, em * 1.7f);
         ImGui::TableSetupColumn("with=", 0, em * 3.3f);
         ImGui::TableSetupColumn("asset", 0, em * 6.5f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
