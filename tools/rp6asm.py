@@ -5110,13 +5110,16 @@ class Program:
         finally:
             self._define(name, item)
 
+    @directive(".org")
     @statement
-    def org(self, address):
-        """* = address, which begins a segment with no name."""
+    def org(self, address, *more):
+        """.org address or * = address, which begins a segment with no name."""
+        if more:
+            raise AsmError(takes(".org", 1, 1 + len(more)), more[0])
         self._no_fields()
         if not self._stream.xram and (self._in or self._block):
             # Its bytes would be in neither the segment nor the overlay of the lines around it.
-            raise AsmError("'* =' inside " + ("'.in'" if self._in else self._block.title))
+            raise AsmError("'.org' inside " + ("'.in'" if self._in else self._block.title))
         self._begin_at(self._later(address, None), self._stream.xram)
 
     @statement
