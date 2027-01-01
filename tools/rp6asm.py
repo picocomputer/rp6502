@@ -3,7 +3,8 @@
 # Copyright (c) 2026 Rumbledethumps
 #
 # SPDX-License-Identifier: BSD-3-Clause
-# SPDX-License-Identifier: Unlicense
+
+# Keep this file working on Python 3.9 for macOS.
 
 """A 65C02 assembler for the Picocomputer 6502.
 

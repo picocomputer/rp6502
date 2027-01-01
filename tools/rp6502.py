@@ -3,7 +3,6 @@
 # Copyright (c) 2026 Rumbledethumps
 #
 # SPDX-License-Identifier: BSD-3-Clause
-# SPDX-License-Identifier: Unlicense
 
 # RP6502-RIA Developer tool
 
