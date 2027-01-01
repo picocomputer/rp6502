@@ -80,15 +80,33 @@ static void mem_where(int mem, uint32_t a, program_where_t *w)
     }
 }
 
-/* A color for a segment, the same each time, from its name. */
+/* A color for a segment, the same each time, from its name: a hue of the
+ * Oklab color space at one lightness and one chroma, so that every segment
+ * looks as bright as every other and only its hue tells it apart. At this
+ * lightness a display has the most chroma that every hue can reach, 0.127. */
 static ImVec4 segment_tint(const char *name)
 {
     uint32_t h = 2166136261u;
     for (const char *p = name; *p; p++)
         h = (h ^ (uint8_t)*p) * 16777619u;
-    ImVec4 tint(0, 0, 0, 1);
-    ImGui::ColorConvertHSVtoRGB((float)(h % 360) / 360.0f, 0.45f, 0.80f, tint.x, tint.y, tint.z);
-    return tint;
+    const float lightness = 0.75f, chroma = 0.12f;
+    const float hue = (float)(h % 360) * 3.14159265f / 180.0f;
+    const float a = chroma * std::cos(hue), b = chroma * std::sin(hue);
+    /* Oklab to the cone responses, and those to linear red, green and blue
+     * (Ottosson, "A perceptual color space for image processing"). */
+    const float l = std::pow(lightness + 0.3963377774f * a + 0.2158037573f * b, 3.0f);
+    const float m = std::pow(lightness - 0.1055613458f * a - 0.0638541728f * b, 3.0f);
+    const float s = std::pow(lightness - 0.0894841775f * a - 1.2914855480f * b, 3.0f);
+    const float linear[3] = {
+        4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s,
+        -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s,
+        -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s,
+    };
+    /* And to what a display is sent. */
+    float sent[3];
+    for (int i = 0; i < 3; i++)
+        sent[i] = linear[i] <= 0.0031308f ? 12.92f * linear[i] : 1.055f * std::pow(linear[i], 1.0f / 2.4f) - 0.055f;
+    return ImVec4(sent[0], sent[1], sent[2], 1.0f);
 }
 
 /* That color as much as a bar or a square shows of it. */
