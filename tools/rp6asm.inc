@@ -212,17 +212,15 @@ call:   lda     #$01
 ;         f_stat  "scores.dat"
 ;         xstack_pop entry, #f_stat_t.size
 ;
-; Where the list has "push", the data is on XSTACK. A text or a list can be
-; given in the call, which puts it there:
-;         write_xstack "Game over\r\n", #STDOUT
-;         write_xstack ["Game over", $0D, $0A], #STDOUT
-; Other data is put there first:
-;         xstack_push buffer, #100
-;         write_xstack fd
+; The values of a call are written in its order. Values that are left out at
+; the front are taken to be on XSTACK already, where the call before left
+; them or xstack_push put them. Only what travels on XSTACK can be left out:
+; "push" data, a struct, a 64-bit number, and the strings of ria_exec.
 ;
-; Where the list has a struct, such as tm, give the label of one, or leave it
-; out to use the one on XSTACK:
-;         mktime when
+; Written in the call, "push" data is a text or a list, which the call puts
+; on XSTACK, and a struct is the label of one. A label can't stand for "push"
+; data, because how many bytes are there is not known: xstack_push takes the
+; count.
 ;
 ; A call can use what the one before it left there. This prints the time:
 ;         time
