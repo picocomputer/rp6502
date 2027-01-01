@@ -98,6 +98,15 @@ static ImU32 tint_color(ImVec4 tint)
     return ImGui::GetColorU32(tint);
 }
 
+/* And as much as lies behind the bytes of Memory: less, because a window
+ * full of it is far more of it than a square. */
+#define MEM_TINT 0.3f
+static ImU32 tint_behind(ImVec4 tint)
+{
+    tint.w = look_segment_strength() * MEM_TINT;
+    return ImGui::GetColorU32(tint);
+}
+
 /* Another number when the program or the overlays that are loaded are not
  * what they were at the last call. What program_where says of an address is
  * the same until then. */
@@ -519,7 +528,7 @@ void mem_draw(const char *title, bool *open)
                     const ImVec2 room_hi(i == 15 ? hi.x : p.x + cw * (float)((i + 1) * 3 + (i + 1 >= 8)) - cw * 0.25f, p.y + line_h + pad_y);
                     /* A byte of a segment has the segment's color behind it. */
                     if (r.tinted >> i & 1)
-                        dl->AddRectFilled(room_lo, room_hi, tint_color(r.tint[i]));
+                        dl->AddRectFilled(room_lo, room_hi, tint_behind(r.tint[i]));
                     /* A dotted line is around what is chosen, all its bytes
                      * as one shape, and a frame around the byte that is typed
                      * into. */
