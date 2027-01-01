@@ -33,8 +33,8 @@ enum
     LOOK_CHANGED,           /* a value for a second after it changed */
     LOOK_STOP_ARROW,        /* the arrow at the instruction the program stopped at */
     LOOK_STOP_ROW,          /* behind that row */
-    LOOK_SELECTED,          /* behind the rows of what is chosen */
-    LOOK_SELECTED_BYTES,    /* behind its bytes in Memory */
+    LOOK_SELECTED,          /* behind what is chosen, rows and bytes: the theme's
+                             * color of what the pointer is over */
     LOOK_BREAKPOINT,        /* the dot of a breakpoint, and its ring under the pointer */
     LOOK_BREAKPOINT_OFF,    /* of one that is switched off */
     LOOK_EDITOR_BREAKPOINT, /* of one the editor set */
