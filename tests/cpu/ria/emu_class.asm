@@ -7,7 +7,7 @@ from unittest import mock
 
 LINES, EXIT_CODE = 30, 3
 
-        * = $0300
+        .org $0300
 reset:  ldx     #LINES
 line:   lda     #7
         jsr     putc

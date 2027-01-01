@@ -13,18 +13,18 @@ def tone(samples):
     return [round(PEAK * sin(2 * pi * i / 21)) & 0xFFFF for i in range(samples)]
 
         .xram
-        * = $1000
+        .org $1000
 table:  .word   tone(97 * 21)   ; whole cycles, so it repeats without a click
 table_end:
         .end
 
-        * = $00
+        .org $00
 place:  .res 2                  ; the next sample, in the table
 rest:   .res 2                  ; the bytes from there to its end
 fd:     .res 1
 frame:  .res 1
 
-        * = $0300
+        .org $0300
 reset:  open_file "PCM:22050,16,1", #O_WRONLY
         sta     fd
         store   place, <table

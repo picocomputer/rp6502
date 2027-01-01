@@ -4,11 +4,11 @@
 .include "rp6asm.inc"
 
         .xram
-        .segment KEYBOARD, at=$FE00, bss
+        .segment KEYBOARD, at=$FE00, type=bss
 keyboard: .bss 32
-        .segment MOUSE, at=$FE40, bss
+        .segment MOUSE, at=$FE40, type=bss
 mouse:  .bss 5
-        .segment GAMEPADS, at=$FF00, bss
+        .segment GAMEPADS, at=$FF00, type=bss
 gamepads: .bss 4 * 10           ; ten bytes for each player
         .end
 

@@ -5,11 +5,11 @@
 PLAYERS = 4
 RECORD  = 10
         .xram
-        .segment GAMEPAD, at=$FF00, bss
+        .segment GAMEPAD, at=$FF00, type=bss
 gamepad: .bss PLAYERS * RECORD
         .end
 
-        * = $0300
+        .org $0300
 reset:  xreg    0, 0, 2, gamepad
         say     "\x18\x1bc\nPicocomputer 6502 Gamepad Tester\n"
 

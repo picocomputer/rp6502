@@ -4,7 +4,7 @@
 .include "test.inc"
 
         .xram
-        .segment MADE, at=$0100, bss
+        .segment MADE, at=$0100, type=bss
 made:   .bss 1
 moved:  .bss 1
         .end

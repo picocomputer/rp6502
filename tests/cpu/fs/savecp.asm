@@ -3,7 +3,7 @@
 
 .include "test.inc"
 
-        * = $0200
+        .org $0200
 go:     .res 1
 fd:     .res 1
 count:  .res 2                  ; what the read returned
@@ -14,7 +14,7 @@ text:   .res 2                  ; and what it read
 ; in, so the name is another name in either page.
 name:   .byte "SAVE:/", $9B, ".dat", 0
 
-        * = $0300
+        .org $0300
 reset:  ria_attr_set #850, #RIA_ATTR_CODE_PAGE
         open_file name, #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd

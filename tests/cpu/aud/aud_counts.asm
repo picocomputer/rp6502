@@ -4,17 +4,17 @@
 .include "sound.inc"
 
         .xram
-        * = $1000
+        .org $1000
 silence: .res   480, 128        ; 10 ms at 48000 Hz
 silence_end:
-        .segment OPL, at=$F000, bss
+        .segment OPL, at=$F000, type=bss
 opl:    .bss    256
         .end
 
-        * = $00
+        .org $00
 fd:     .res 1
 
-        * = $0200
+        .org $0200
 .struct Answers
 first:  .res 2                  ; the attribute, read twice
 second: .res 2
@@ -40,7 +40,7 @@ underruns: .res Answers
         store   answers.done, 1
 .end
 
-        * = $0300
+        .org $0300
 ; 300 writes to register $40, 4 cycles apart. The queue holds 256.
 reset:  xreg    0, 1, 1, opl
         store   RIA_STEP0, 0    ; stays on the register

@@ -2,7 +2,7 @@
 
 .include "rp6asm.inc"
 
-        * = $0200
+        .org $0200
 
 reset:  ldx #0
 loop:   lda message,x

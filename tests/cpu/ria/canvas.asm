@@ -11,7 +11,7 @@ config: .byte 0, 0              ; does not repeat across or down
         .word pixels, $FFFF     ; the built-in palette
 .end
 
-        * = $0200
+        .org $0200
 reset:  xreg    1, 0, 0, 1              ; the 320x240 canvas
         xreg    1, 0, 1, 3, 0, config   ; mode 3 with 2 colors
         halt

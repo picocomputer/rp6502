@@ -1950,6 +1950,11 @@ class Place(Symbol):
         """Where its line has a word, in the text."""
         return self.given[word][1] if word in self.given else None
 
+    @property
+    def is_rom(self):
+        """Whether its line says type=rom."""
+        return self.given.get("type", (None,))[0] == "rom"
+
     def option(self, name, default=None):
         """The number that it was given for a word."""
         value = self.options.get(name)
@@ -2304,7 +2309,7 @@ class Segment(Place):
 
     def take(self, line):
         super().take(line)
-        self.is_bss = "bss" in line.given
+        self.is_bss = line.given.get("type", (None,))[0] == "bss"
 
     @property
     def there(self):
@@ -3261,9 +3266,9 @@ def read_names(text, pos, what):
 
 
 NUMBERS = "at", "end", "min", "max", "size", "align"
-BARE = "bss", "rom"  # the words that take no value
-FOR_SEGMENTS = "at", "after", "end", "in", "bss", "rom", "min", "max", "size", "public"
-FOR_OVERLAYS = "in", "rom", "with", "at", "after", "end", "align", "min", "max", "size", "public", "loaded", "is"
+TYPES = {".segment": ("rom", "bss"), ".overlay": ("rom",)}  # what a type= can say
+FOR_SEGMENTS = "at", "after", "end", "in", "type", "min", "max", "size", "public"
+FOR_OVERLAYS = "in", "type", "with", "at", "after", "end", "align", "min", "max", "size", "public", "loaded", "is"
 FOR_REGIONS = "in", "at", "after", "end", "align", "min", "max", "size", "holds"
 
 
@@ -3286,8 +3291,8 @@ def read_place(text, word, options):
     for pos, part in split_text(text, m.end()) if m.end() < len(text) else ():
         start, end = SPACE.match(text, pos).end(), pos + len(part)
         k = KEYWORD_ARGUMENT.match(text, pos, end)
-        name = k[1] if k else part.strip() if part.strip() in BARE else None
-        if name not in options or name in BARE and k:
+        name = k[1] if k else None
+        if name not in options:
             raise AsmError(f"{word} got an unexpected keyword argument '{name}'" if k else
                            misread(part, ",", "an argument"), start)
         if name in given:
@@ -3306,6 +3311,10 @@ def read_place(text, word, options):
             value = expression(tokenize(text[:end], k.end()), end, f"{name}=")
         elif name == "loaded":
             value = read_loaded(text[:end], k.end())
+        elif name == "type":
+            value = shown
+            if value not in TYPES[word]:
+                raise AsmError(f"'type=' must be {' or '.join(map(repr, TYPES[word]))}, not '{value}'", start)
         given[name] = value, start, shown
     if "is" in given and "loaded" not in given:
         raise AsmError("'is=' not allowed without 'loaded='", given["is"][1])
@@ -5390,8 +5399,6 @@ class Program:
             line.options["loaded"] = self._later(given["loaded"][0][1], None)
         if "is" in given:
             line.options["is"] = self._later(given["is"][0], None)
-        if "rom" in given and "bss" in given:
-            self._error("'rom' not allowed with 'bss'", given["rom"][1])
         places = [word for word in ("at", "after", "end") if word in given]
         if isinstance(place, Region) and places == ["at", "end"]:
             places = []  # it lies between the two
@@ -5909,8 +5916,8 @@ class Program:
 
     def _find_stored(self):
         """Finds the overlays that are in memory at reset: those that say
-        rom, and those that come with what is. Reports a rom in an overlay
-        that is not."""
+        type=rom, and those that come with what is. Reports a type=rom in
+        an overlay that is not."""
 
         def there(place, seen=frozenset()):
             """Whether a place is in memory at reset. seen has the id of
@@ -5918,7 +5925,7 @@ class Program:
             outer = place.outer if isinstance(place, Overlay) else place.within
             if outer and not there(outer):
                 return False
-            if not isinstance(place, Overlay) or "rom" in place.given:
+            if not isinstance(place, Overlay) or place.is_rom:
                 return True
             return place.came is not None and id(place) not in seen and there(place.came, seen | {id(place)})
 
@@ -5927,9 +5934,9 @@ class Program:
                 place.at_start = there(place)
         for place in self._places:
             outer = place.outer if isinstance(place, Overlay) else place.within
-            if "rom" in place.given and outer and not outer.at_start and place.name not in self._lost:
-                self._error(f"'rom' not allowed for {place.title} in {outer.title}, which is not loaded at the start",
-                            place.position("rom"), place.where)
+            if place.is_rom and outer and not outer.at_start and place.name not in self._lost:
+                self._error(f"'type=rom' not allowed for {place.title} in {outer.title}, which is not loaded at the start",
+                            place.position("type"), place.where)
 
     def _find_after(self, place):
         """Finds the place that an after= names."""
@@ -7281,7 +7288,7 @@ class Program:
                 if "loaded" in place.options:
                     value = place.option("is")
                     notes.append(f"there while {place.given['loaded'][0][0]}{'' if value is None else f' = {value}'}")
-                if "rom" in place.given:
+                if place.is_rom:
                     notes.append("rom")
                 if place.came:
                     notes.append(f"with {place.came.name}")

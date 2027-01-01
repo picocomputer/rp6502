@@ -67,7 +67,7 @@ def pattern(count):
 
 .xram
 payload: .byte  pattern(COPY)
-.segment COPIED, bss
+.segment COPIED, type=bss
 copied: .bss    COPY
 .end
 

@@ -44,7 +44,7 @@ HEAD = """
         .word   left, top, width, height, pixels, palette
 .end
 
-        * = $0200
+        .org $0200
 reset:
 """
 
@@ -103,9 +103,9 @@ def bitmap(p, left, top, w, h, attr=3, bpp=8):
     p.asm("""
         xreg    1, 0, 1, 3, attr, $01A0, 0, 0, 0
     .xram
-        * = $01A0
+        .org $01A0
         mode3_config left, top, w, h, $2000
-        * = $2000
+        .org $2000
         .byte   ramp(bitmap_size(w, h, bpp))
     .end
     """)
@@ -121,12 +121,12 @@ def mode3(name, canvas, attr, bpp, w, h, left, top, xram_pal,
     rom(name, canvas).asm("""
         xreg    1, 0, 1, 3, attr, config_ptr, 0, 0, 0
     .xram
-        * = config_ptr
+        .org config_ptr
         mode3_config left, top, w, h, data_ptr, pal_ptr, int(x_wrap), int(y_wrap)
-        * = data_ptr
+        .org data_ptr
         .byte   data
     .if xram_pal
-        * = pal_ptr
+        .org pal_ptr
         .word   palette(1 << bpp)
     .end
     .end
@@ -144,9 +144,9 @@ def mode1(name, canvas, attr, wchars, hchars, left, top, xram_pal, xram_font,
     rom(name, canvas).asm("""
         xreg    1, 0, 1, 1, attr, config_ptr, 0, 0, 0
     .xram
-        * = config_ptr
+        .org config_ptr
         mode1_config left, top, wchars, hchars, $0800, pal_ptr, font_ptr, int(x_wrap), int(y_wrap)
-        * = $0800
+        .org $0800
     .if fmt == 0                    ; 1 bpp
         .byte   letters(wchars * hchars)
     .elif fmt <= 2                  ; 4 bpp
@@ -162,11 +162,11 @@ def mode1(name, canvas, attr, wchars, hchars, left, top, xram_pal, xram_font,
       .end
     .end
     .if xram_pal
-        * = pal_ptr
+        .org pal_ptr
         .word   palette(colors, first=5)
     .end
     .if xram_font
-        * = font_ptr
+        .org font_ptr
         .byte   ramp(256 * font_height, 7, 3)
     .end
     .end
@@ -209,18 +209,18 @@ def mode2(name, canvas, attr, wt, ht, left, top, x_wrap, y_wrap, xram_pal,
     rom(name, canvas).asm("""
         xreg    1, 0, 1, 2, attr, $0100, 0, 0, 0
     .xram
-        * = $0100
+        .org $0100
         mode2_config left, top, wt, ht, $0800, tile_ptr, pal_ptr, int(x_wrap), int(y_wrap)
-        * = $0800
+        .org $0800
         .byte   mode2_map(wt, ht)
-        * = tile_ptr
+        .org tile_ptr
         .byte   tiles[:fits]
     .if tiles[fits:]
-        * = $0000
+        .org $0000
         .byte   tiles[fits:]
     .end
     .if xram_pal
-        * = pal_ptr
+        .org pal_ptr
         .word   palette(1 << bpp)
     .end
     .end
@@ -267,11 +267,11 @@ def mode5(name, canvas, attr, plane, sprites, n_pals=1, before=None,
     p.asm("""
         xreg    1, 0, 1, 5, attr, desc_ptr, len(sprites), plane, 0, 0
     .xram
-        * = desc_ptr
+        .org desc_ptr
     .for left, top, im, ps in sprites
         .word   left, top, MODE5_IMAGES + im * size, mode5_palette_ptr(ps)
     .end
-        * = MODE5_IMAGES
+        .org MODE5_IMAGES
     .for im in range(n_images)
         .byte   mode5_image(im, side, side, bpp)
     .end
@@ -279,7 +279,7 @@ def mode5(name, canvas, attr, plane, sprites, n_pals=1, before=None,
     ; whose palette starts a halfword in reads as its last color. XRAM
     ; holds whatever the last ROM left there, so it is written here.
     .for pn in range(n_pals)
-        * = MODE5_PALETTES + pn * $400
+        .org MODE5_PALETTES + pn * $400
         .word   mode5_palette(pn, 1 << bpp), 0
     .end
     .end
@@ -313,7 +313,7 @@ def mode5c(name, canvas, plane, images, sprites, n_pals=1, before=None,
     p.asm("""
         xreg    1, 0, 1, 5, $38, desc_ptr, len(sprites), plane, 0, 0
     .xram
-        * = desc_ptr
+        .org desc_ptr
     .for left, top, im, ps, opt in sprites
       w, h, bpp, addr, pixels = placed[im]
         .word   left, top, addr, mode5_palette_ptr(ps)
@@ -321,12 +321,12 @@ def mode5c(name, canvas, plane, images, sprites, n_pals=1, before=None,
     .end
     .for w, h, bpp, addr, pixels in placed
       .if addr + len(pixels) <= $10000
-        * = addr
+        .org addr
         .byte   pixels
       .end
     .end
     .for pn in range(n_pals)
-        * = MODE5_PALETTES + pn * $400
+        .org MODE5_PALETTES + pn * $400
         .word   mode5_palette(pn)
     .end
     .end
@@ -430,12 +430,12 @@ def mode4(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
     p.asm("""
         xreg    1, 0, 1, 4, 0, $0100, len(sprites), plane, 0, 0
     .xram
-        * = $0100
+        .org $0100
     .for left, top, im, meta in sprites
         .word   left, top, images + im * size
         .byte   log_size, int(meta)
     .end
-        * = images
+        .org images
     .for im in range(n_images)
         .word   words(side * side, first=im * 47 + 5)
         .dword  mode4_meta(side)
@@ -456,12 +456,12 @@ def mode4a(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
     p.asm("""
         xreg    1, 0, 1, 4, 1, $0100, len(sprites), plane, 0, 0
     .xram
-        * = $0100
+        .org $0100
     .for transform, left, top, im in sprites
         .word   transform, left, top, images + im * size
         .byte   log_size, 0
     .end
-        * = images
+        .org images
     .for im in range(n_images)
         .word   words(side * side, first=im * 47 + 5)
     .end
@@ -478,19 +478,19 @@ rom("mode2_composite", 1).asm("""
         xreg    1, 0, 1, 2, 0, $0110, 1, 0, 0
         xreg    1, 0, 1, 1, 12, $0120, 2, 0, 0
 .xram
-        * = $0100
+        .org $0100
         mode3_config 10, 20, 200, 100, $0800
-        * = $0110
+        .org $0110
         mode2_config 60, 50, 20, 8, $6000, $6100
-        * = $0120
+        .org $0120
         mode1_config 80, 60, 10, 3, $6800
-        * = $0800
+        .org $0800
         .byte   ramp(200 * 100)
-        * = $6000
+        .org $6000
         .byte   [(i * 3 + 1) % 4 for i in range(20 * 8)]
-        * = $6100
+        .org $6100
         .byte   ramp(4 * 8, 37, 5)
-        * = $6800
+        .org $6800
 .for i, letter in enumerate(letters(10 * 3))
         .byte   letter, i           ; VGA ignores the attributes byte
         .word   (OPAQUE | i * 3141) & $FFFF, (i * 2718 + 9) & $FFFF & ~OPAQUE
@@ -505,25 +505,25 @@ rom("prog_bands", 1).asm("""
         xreg    1, 0, 1, 1, 3, $0120, 1, 112, 176
         xreg    1, 0, 1, 2, 10, $0130, 2, 144, 208
 .xram
-        * = $0100
+        .org $0100
         mode2_config -5, 0, 20, 14, $0600, $4000
-        * = $0110
+        .org $0110
         mode3_config 60, 60, 160, 72, $8000
-        * = $0120
+        .org $0120
         mode1_config 40, 100, 24, 10, $0800
-        * = $0130
+        .org $0130
         mode2_config 170, 136, 8, 5, $0B00, $5000
-        * = $0600
+        .org $0600
         .byte   mode2_map(20, 14)
-        * = $0800
+        .org $0800
         .byte   text_cells(24 * 10)
-        * = $0B00
+        .org $0B00
         .byte   mode2_map(8, 5)
-        * = $4000
+        .org $4000
         .byte   mode2_tiles(8)
-        * = $5000
+        .org $5000
         .byte   mode2_tiles(10)
-        * = $8000
+        .org $8000
         .byte   ramp(160 * 72)
 .end
 """)
@@ -611,9 +611,9 @@ def text_above(p):
     p.asm("""
         xreg    1, 0, 1, 1, 0, $01A0, 2, 0, 0
     .xram
-        * = $01A0
+        .org $01A0
         mode1_config 250, 100, 12, 4, $2000
-        * = $2000
+        .org $2000
         .byte   letters(12 * 4)
     .end
     """)
@@ -676,28 +676,28 @@ rom("sprite_stress", 3).asm("""
         xreg    1, 0, 1, 5, 18, $0140, 4, 1, 0, 0
         xreg    1, 0, 1, 1, 0, $01C0, 2, 0, 0
 .xram
-        * = $0100
+        .org $0100
 .for i in range(6)                  ; mode 4, 64x64
         .word   i * 100, 20 + i, $4000
         .byte   6, 0
 .end
-        * = $0140
+        .org $0140
 .for i in range(4)                  ; mode 5, 32x32 at 4 bpp
         .word   50 + i * 150, 30 + i * 8, $6000, $0200
 .end
-        * = $01A0
+        .org $01A0
         mode3_config 0, 0, 640, 24, $8000, y_wrap=1
-        * = $01C0
+        .org $01C0
         mode1_config 250, 100, 12, 4, $0300
-        * = $0200
+        .org $0200
         .word   mode5_palette(0, 16)
-        * = $0300
+        .org $0300
         .byte   letters(12 * 4)
-        * = $4000
+        .org $4000
         .word   words(64 * 64)
-        * = $6000
+        .org $6000
         .byte   ramp(512, 7, 3)
-        * = $8000
+        .org $8000
         .byte   ramp(640 * 24)
 .end
 """)
@@ -712,7 +712,7 @@ mode5("mode5_4bpp256", 3, 42, 0, [(30, -60, 0, 0)])
 rom("mode4_sizes", 1).asm("""
         xreg    1, 0, 1, 4, 0, $0102, 5, 0, 0, 0
 .xram
-        * = $0102
+        .org $0102
 .for i in range(3)
         .word   5 + i, 5 + i, $1000
         .byte   0, 0
@@ -721,11 +721,11 @@ rom("mode4_sizes", 1).asm("""
         .byte   7, 1
         .word   0, 239, $2000
         .byte   16, 0
-        * = $1000
+        .org $1000
         .word   $1234 | OPAQUE, $0FF5
-        * = $2000
+        .org $2000
         .word   words(640, 11, 9)
-        * = $4000
+        .org $4000
         .word   words(128 * 128)
         .dword  mode4_meta(128)
 .end
@@ -733,14 +733,14 @@ rom("mode4_sizes", 1).asm("""
 rom("mode4a_sizes", 1).asm("""
         xreg    1, 0, 1, 4, 1, $0102, 2, 0, 0, 0
 .xram
-        * = $0102
+        .org $0102
         .word   IDENTITY, 30, 40, $1000
         .byte   3, 0
         .word   $0DD, $080, 0, -$080, $0DD, $2000, 170, 100, $8000
         .byte   7, 0
-        * = $1000
+        .org $1000
         .word   words(8 * 8)
-        * = $8000
+        .org $8000
         .word   words(128 * 128, 5, 11)
 .end
 """)
@@ -835,11 +835,11 @@ def end_palettes(p):
     pal8 = mode5_palette(3)
     p.asm("""
     .xram
-        * = $FE00
+        .org $FE00
         .word   pal8[:224]
-        * = $FFC0
+        .org $FFC0
         .word   mode5_palette(4, 16)
-        * = $FFE0
+        .org $FFE0
         .word   pal8[240:248]
     .end
     """)
@@ -874,10 +874,10 @@ def fixed_below(p):
     p.asm("""
         xreg    1, 0, 1, 5, 27, $0200, 2, 0, 0, 0
     .xram
-        * = $0200
+        .org $0200
         .word   10, 40, $8000, MODE5_PALETTES
         .word   220, 40, $8000, MODE5_PALETTES
-        * = $8000
+        .org $8000
         .byte   mode5_image(2, 64, 64, 8)
     .end
     """)
@@ -926,9 +926,9 @@ def mode0_over_bitmap(name, canvas, begin=0, end=0, ends_on=None):
     p.asm("""
         xreg    1, 0, 1, 3, 3, $0100, 0, 0, 0
     .xram
-        * = $0100
+        .org $0100
         mode3_config 20, 10, 200, 150, $0800
-        * = $0800
+        .org $0800
         .byte   ramp(200 * 150)
     .end
     """)
@@ -1057,23 +1057,23 @@ rom("fill_three640", 3).asm("""
         xreg    1, 0, 1, 3, 3, $0100 + plane * $40, plane, 0, 0
 .end
 .xram
-        * = $0100
+        .org $0100
         mode3_config 0, 0, 640, 16, $1000, $0200
-        * = $0140
+        .org $0140
         mode3_config 0, 0, 640, 16, $3800, $0400
-        * = $0180
+        .org $0180
         mode3_config 0, 0, 640, 16, $6000, $0600
-        * = $0200
+        .org $0200
         .word   palette(256)
-        * = $0400
+        .org $0400
         .word   EVERY_OTHER
-        * = $0600
+        .org $0600
         .word   EVERY_PAIR
-        * = $1000
+        .org $1000
         .byte   ramp(640 * 16, 13, 7)
-        * = $3800
+        .org $3800
         .byte   ramp(640 * 16, 11, 3)
-        * = $6000
+        .org $6000
         .byte   ramp(640 * 16, 7, 1)
 .end
 """)
@@ -1085,23 +1085,23 @@ rom("text_three640", 3).asm("""
         xreg    1, 0, 1, 1, 3, $0100 + plane * $40, plane, 0, 0
 .end
 .xram
-        * = $0100
+        .org $0100
         mode1_config 0, 0, 80, 4, $1000, $0200
-        * = $0140
+        .org $0140
         mode1_config 0, 0, 80, 4, $1400, $0400
-        * = $0180
+        .org $0180
         mode1_config 0, 0, 80, 4, $1800, $0600
-        * = $0200
+        .org $0200
         .word   palette(256, first=5)
-        * = $0400
+        .org $0400
         .word   EVERY_OTHER
-        * = $0600
+        .org $0600
         .word   EVERY_PAIR
-        * = $1000
+        .org $1000
         .byte   text_cells(80 * 4)
-        * = $1400
+        .org $1400
         .byte   text_cells(80 * 4, 7)
-        * = $1800
+        .org $1800
         .byte   text_cells(80 * 4, 13)
 .end
 """)
@@ -1114,17 +1114,17 @@ rom("text_term640", 3,
         xreg    1, 0, 1, 1, 3, $0140, 1, 0, 0
         xreg    1, 0, 1, 0, 2, 0, 0
 .xram
-        * = $0100
+        .org $0100
         mode1_config 0, 0, 80, 4, $1000, $0200, y_wrap=1
-        * = $0140
+        .org $0140
         mode1_config 0, 0, 80, 4, $1400, $0400, y_wrap=1
-        * = $0200
+        .org $0200
         .word   palette(256, first=5)
-        * = $0400
+        .org $0400
         .word   EVERY_OTHER
-        * = $1000
+        .org $1000
         .byte   text_cells(80 * 4)
-        * = $1400
+        .org $1400
         .byte   text_cells(80 * 4, 7)
 .end
 """)
@@ -1211,7 +1211,7 @@ rom("modes_nothing_draws", 1).asm("""
 .macro layer band, mode, attr, x_wrap, y_wrap, left, top, width, height, *pointers
         xreg    1, 0, 1, mode, attr, $0100 + band * $20, 0, band * 12, (band + 1) * 12
     .xram
-        * = $0100 + band * $20
+        .org $0100 + band * $20
         mode{mode}_config left, top, width, height, *pointers, x_wrap=x_wrap, y_wrap=y_wrap
     .end
 .end
@@ -1239,11 +1239,11 @@ TILES  = $4000
         layer   17, 3, MODE3_HDBL, 1, 0, 0, 0, 20000, 1, PIXELS
 
 .xram
-        * = PIXELS
+        .org PIXELS
         .byte   ramp($3800)
-        * = TILES
+        .org TILES
         .byte   ramp($1000, 7, 3)
-        * = $FFF0
+        .org $FFF0
         .byte   ramp($10, 5, 1)
 .end
 """)
@@ -1256,13 +1256,13 @@ rom("mode3_16parity", 3).asm("""
         xreg    1, 0, 1, 3, 4, $0100, 0, 0, 0
         xreg    1, 0, 1, 3, 4, $0180, 1, 0, 0
 .xram
-        * = $0100
+        .org $0100
         mode3_config 0, 0, 640, 16, $0801, y_wrap=1
-        * = $0180
+        .org $0180
         mode3_config 0, 0, 640, 16, $8000, y_wrap=1
-        * = $0801
+        .org $0801
         .byte   ramp(640 * 16 * 2, 13, 7)
-        * = $8000
+        .org $8000
         .byte   ramp(640 * 16 * 2, 11, 3)
 .end
 """)
@@ -1276,14 +1276,14 @@ FILL_16BPP = """
 .end
 .xram
 .for plane in range(3)
-        * = $0100 + plane * $40
+        .org $0100 + plane * $40
         mode3_config 0, 0, 640, 8, $1000 + plane * $3000, y_wrap=1
 .end
-        * = $1000
+        .org $1000
         .byte   ramp(640 * 8 * 2, 13, 7)
-        * = $4000
+        .org $4000
         .byte   ramp(640 * 8 * 2, 11, 3)
-        * = $7000
+        .org $7000
         .byte   ramp(640 * 8 * 2, 7, 1)
 .end
 """
@@ -1296,12 +1296,12 @@ rom("fill_three640_16bpp", 3).asm(FILL_16BPP)
 rom("fill_three640_16bpp_spr", 3).asm(FILL_16BPP + """
         xreg    1, 0, 1, 4, 0, $0200, 16, 2, 0, 0
 .xram
-        * = $0200
+        .org $0200
 .for i in range(16)
         .word   i * 38, 100, images + i % 4 * size(images, second)
         .byte   4, 0
 .end
-        * = $A000
+        .org $A000
 images: .word   words(16 * 16, first=5)
         .dword  mode4_meta(16)
 second:
@@ -1363,12 +1363,12 @@ def mode6(name, canvas, shape, sprites=None):
         xreg    1, 0, 1, 6, sprites
     .end
     .xram
-        * = $0100
+        .org $0100
         mode3_config 0, 0, 160, 120, $2000
-        * = $2000
+        .org $2000
         .byte   MODE6_CHECKS
     .if sprites
-        * = sprites
+        .org sprites
     ; 16x16 at 4 bpp, its hot spot 3,2.
         .word   3, 2, frame, colors
         .byte   $33, 2
@@ -1381,17 +1381,17 @@ def mode6(name, canvas, shape, sprites=None):
         .word   7, 7, corner, $FFFF
         .byte   $11, 3 | MODE5_HFLIP | MODE5_VFLIP
       .end
-        * = $E100
+        .org $E100
     frame:
         .byte   MODE6_FRAME
-        * = $E180                   ; its top row and left column are red
+        .org $E180                  ; its top row and left column are red
     corner:
         .byte   [9 if row == 0 or column == 0 else 0 for row in range(8) for column in range(8)]
-        * = $E200
+        .org $E200
     colors:                         ; clear, white, red, green
         .word   0, $FFFF, $003F, $07E0, [OPAQUE] * 12
     .end
-        * = $FF10
+        .org $FF10
     tablet:
     .end
     """)

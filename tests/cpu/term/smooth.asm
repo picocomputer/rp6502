@@ -20,10 +20,10 @@ STREAM = "full_screen"
 SYNC   = 0
 .end
 
-        * = $00
+        .org $00
 ptr:    .res 2
 
-        * = $0200
+        .org $0200
 reset:
 .if STREAM == "forty"
         xreg    1, 0, 0, 1              ; the 40-column terminal

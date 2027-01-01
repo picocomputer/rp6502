@@ -17,7 +17,7 @@ from rp6asm import Program
         ria_exec
 .end
 
-        * = $0200
+        .org $0200
 reset:  isatty  #1
         want    1
 

@@ -13,7 +13,7 @@ import json, rp6502, types
 castle_copy: .byte castle
 cave_copy:   .byte cave
 
-.segment ZEROPAGE, at=$10, bss
+.segment ZEROPAGE, at=$10, type=bss
 turns:  .bss 2
 deep:   .bss 1
 goes:   .bss 1
@@ -36,7 +36,7 @@ hum:    ldx #10
 .end
 
 .xram
-.segment MOTE, at=$C400, bss
+.segment MOTE, at=$C400, type=bss
 mote:   .bss 2                  ; the program writes it through RIA_RW0
 .end
 

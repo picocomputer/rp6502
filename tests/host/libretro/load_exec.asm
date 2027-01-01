@@ -4,7 +4,7 @@
 .include "test.inc"
 
         .xram
-        .segment BEFORE, at=$0100, bss
+        .segment BEFORE, at=$0100, type=bss
 before: .bss 1
 after:  .bss 1
         .end

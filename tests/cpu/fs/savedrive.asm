@@ -7,7 +7,7 @@
 
 .include "test.inc"
 
-        * = $0200
+        .org $0200
 reset:  open_file "SAVE:/x", #O_RDONLY
         sta     fd
         bmi     write           ; -1: no save yet

@@ -3,18 +3,18 @@
 .include "rp6asm.inc"
 
 .xram
-        * = $1000
+        .org $1000
 picture: .byte file("picture.bin")
 picture_end:
 .end
 
-.segment ZEROPAGE, at=$00, bss
+.segment ZEROPAGE, at=$00, type=bss
 target: .bss 2
 fd:     .bss 1
 
 .region level, at=$4000, max=$6000      ; the levels take turns here
 
-        * = IRQ_VECTOR
+        .org IRQ_VECTOR
         .word ignore
 
 .segment CODE, at=$0200

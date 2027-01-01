@@ -31,7 +31,7 @@ WHERE   = NAME
 UNITS   = 64
 .end
 
-        * = $0200
+        .org $0200
 reset:
 .if CODE_PAGE
         ria_attr_set #CODE_PAGE, #RIA_ATTR_CODE_PAGE

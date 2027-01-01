@@ -31,7 +31,7 @@ B_BYTES = 20 * 1024
         jsr     check
 .end
 
-        * = $0200
+        .org $0200
 reset:  fill    "A.TMP", A_BYTE, A_BYTES
         remove  "A.TMP"
         jsr     check

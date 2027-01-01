@@ -4,14 +4,14 @@
 .include "sound.inc"
 
         .xram
-        .segment OPL, at=$F000, bss
+        .segment OPL, at=$F000, type=bss
 opl:    .bss    256
         .end
 
-        * = $00
+        .org $00
 blocks: .byte   2
 
-        * = $0300
+        .org $0300
 reset:  xreg    0, 1, 1, opl
         store   RIA_STEP0, 0    ; stays on the register
         store   RIA_ADDR0, <(opl+$40)

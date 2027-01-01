@@ -33,7 +33,7 @@
         jsr     close_fd
 .end
 
-        * = $0200
+        .org $0200
 reset:  show_length "L0=", "t2.bin"
         open_file   "n2.bin", #O_WRONLY | O_CREAT
         show_number "N="

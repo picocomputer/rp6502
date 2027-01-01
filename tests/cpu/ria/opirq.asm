@@ -134,5 +134,5 @@ tail:   lda     RIA_VSYNC
         say     "\r\n"
         stp
 
-        * = IRQ_VECTOR
+        .org IRQ_VECTOR
         .word   irq

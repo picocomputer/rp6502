@@ -5,7 +5,7 @@
 .include "test.inc"
 
 .xram
-        .segment MOUSE, at=$FF00, bss
+        .segment MOUSE, at=$FF00, type=bss
 mouse:                          ; its five bytes
 buttons: .bss 1
 x_moves: .bss 1
@@ -14,7 +14,7 @@ wheel:  .bss 1
 pan:    .bss 1
 mouse_end:
 
-        .segment MIRROR, at=$FF50, bss
+        .segment MIRROR, at=$FF50, type=bss
 mirror: .bss size(mouse, mouse_end)
         .segment TICKS, after=MIRROR
 ticks:  .byte 0
@@ -22,7 +22,7 @@ ticks:  .byte 0
 
 PERIOD  = $FFFF                 ; about 8.2 ms at 8 MHz
 
-        * = $0200
+        .org $0200
 reset:  xreg    0, 0, 1, mouse
         store   VIA_T1LL, <PERIOD
         store   VIA_T1LH, >PERIOD
@@ -57,7 +57,7 @@ copy:   lda     RIA_RW0
         pla
         rti
 
-        * = IRQ_VECTOR
+        .org IRQ_VECTOR
         .word   irq
 
 def test_pointer(emu):

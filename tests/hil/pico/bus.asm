@@ -16,7 +16,7 @@ SEEDED       = $1000
 FIXED        = $2000
 BUS_COUNTERS = $FF00
 
-.segment ZEROPAGE, at=$00, bss
+.segment ZEROPAGE, at=$00, type=bss
 counters:                       ; as they go to BUS_COUNTERS
 loops:  .bss    3
 errors: .bss    2

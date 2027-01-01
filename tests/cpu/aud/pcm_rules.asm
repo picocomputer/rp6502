@@ -4,14 +4,14 @@
 .include "sound.inc"
 
         .xram
-        .segment SAMPLES, at=$1000, bss
+        .segment SAMPLES, at=$1000, type=bss
 samples: .bss   8192            ; whatever is there: nobody listens
         .end
 
-        * = $00
+        .org $00
 fd:     .res 1
 
-        * = $0200
+        .org $0200
 answers:
 open_48001:     .res 2          ; 48001 Hz is refused
 errno_48001:    .res 2
@@ -47,7 +47,7 @@ done:           .res 1
         keep    value
 .end
 
-        * = $0300
+        .org $0300
 reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         open_file "PCM:48001,16,2", #O_WRONLY
         keep    open_48001

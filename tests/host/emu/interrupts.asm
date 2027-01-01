@@ -4,7 +4,7 @@
 .include "rp6asm.inc"
 import json, types
 
-.segment ZEROPAGE, at=$10, bss
+.segment ZEROPAGE, at=$10, type=bss
 turns:  .bss 1
 irqs:   .bss 1
 mode:   .bss 1                  ; what the program does in each turn

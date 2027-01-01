@@ -3,11 +3,11 @@
 
 .include "test.inc"
 
-        * = $0200
+        .org $0200
 done:   .res 1
 ret:    .res 2
 
-        * = $0300
+        .org $0300
 reset:  read_xstack #0, #0
         sta     ret
         stx     ret+1

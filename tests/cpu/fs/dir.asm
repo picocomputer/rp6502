@@ -4,7 +4,7 @@
 
 .include "test.inc"
 
-        * = $0200
+        .org $0200
 opendir: .res 1
 readdir: .res 1
 closedir: .res 1
@@ -13,7 +13,7 @@ getfree: .res 1
 des:    .res 1
 entry:  .res f_stat_t
 
-        * = $0400
+        .org $0400
 reset:  f_opendir ""
         sta     des
         stx     opendir

@@ -6,11 +6,11 @@
 .include "test.inc"
 
 .xram
-        .segment KEYBOARD, at=$FF10, bss
+        .segment KEYBOARD, at=$FF10, type=bss
 keyboard: .bss 32
 .end
 
-        * = $0200
+        .org $0200
 reset:  xreg    0, 0, 0, keyboard
         stz     RIA_STEP0
         store   RIA_ADDR0, <keyboard

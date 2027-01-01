@@ -8,6 +8,6 @@
 CANVAS = 4
 .end
 
-        * = $0200
+        .org $0200
 reset:  xreg    1, 0, 0, CANVAS
         stp

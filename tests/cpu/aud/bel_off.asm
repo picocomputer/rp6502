@@ -3,10 +3,10 @@
 
 .include "sound.inc"
 
-        * = $0200
+        .org $0200
 go:     .res 1                  ; the script sets it
 
-        * = $0300
+        .org $0300
 reset:  ria_attr_set #0, #RIA_ATTR_BEL
         store   RIA_TX, '\a'
 wait:   lda     go

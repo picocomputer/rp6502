@@ -13,7 +13,7 @@ SET_TIME = 1735732800           ; 2025-01-01 12:00:00 UTC
         stx     address+1
 .end
 
-        * = $0200
+        .org $0200
 reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         ria_attr_get #RIA_ATTR_CODE_PAGE
         keep    page

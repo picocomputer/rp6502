@@ -5,7 +5,7 @@
 
 LONG    = "z" * 255             ; the offset of what follows needs its high byte
 
-        * = $0200
+        .org $0200
 reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 
 ; argv[0] of 256 bytes is one more than a path may hold, so exec fails and the
@@ -24,7 +24,7 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 pointer: .word  arg
 arg:    .byte   "one", 0
 
-        * = $0400
+        .org $0400
 result: .res 2
 errno:  .res 1
 

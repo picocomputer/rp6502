@@ -6,11 +6,11 @@
 RECORD  = 10
 LAST    = $10000 - 4 * RECORD
 
-        * = $0200
+        .org $0200
 result: .res 4
 done:   .res 1
 
-        * = $0300
+        .org $0300
 reset:  xreg    0, 0, 2, LAST + 1
         sta     result
         stx     result+1

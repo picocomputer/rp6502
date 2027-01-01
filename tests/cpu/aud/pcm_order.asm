@@ -11,18 +11,18 @@ def stream(at, count):
     return [(i * 7 + 3) & 0xFF for i in range(at, at + count)]
 
         .xram
-        * = $1000
+        .org $1000
 bytes_xram: .byte stream(0, sum(FROM_XRAM))
         .end
 
-        * = $00
+        .org $00
 fd:     .res 1
 
-        * = $0200
+        .org $0200
 counts: .res 2 * len(FROM_XRAM + FROM_XSTACK)   ; what each write returns
 done:   .res 1
 
-        * = $0300
+        .org $0300
 reset:  open_file "PCM:1,8,1", #O_WRONLY
         sta     fd
 .for i, count in enumerate(FROM_XRAM)

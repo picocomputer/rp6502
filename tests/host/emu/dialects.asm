@@ -14,7 +14,7 @@ boot_run: lda #5
 .end
 
 .xram
-.segment PARTS, at=$0000, bss
+.segment PARTS, at=$0000, type=bss
 parts:  .bss 1                                  ; 1 while the parting shows
 .region xr_tab, at=$C400, max=$DB00             ; the tables of the dialect that is in
 .end
@@ -32,9 +32,9 @@ greeting: .byte "TWO DIALECTS", 0
 .for D in (5, 4)
 .overlay dialect{D}, loaded=dialect, is=D
 DIALECT = D
-.segment ZEROPAGE, at=$0000, max=$E7, bss
+.segment ZEROPAGE, at=$0000, max=$E7, type=bss
 .region  zpcode, at=$E7, max=$0100
-.segment LINEBUFS, at=$0200, size=$0200, bss
+.segment LINEBUFS, at=$0200, size=$0200, type=bss
 .region  frames, at=$0900, end=main.start       ; the cache
 .region  main, end=LOADER.start, holds=(HEADER, CODE)
 
@@ -49,7 +49,7 @@ DIALECT = D
 .end
 .overlay sound, in=frames, end=main.start, loaded=snd_in
 .segment SSZ
-.segment SVZ, bss
+.segment SVZ, type=bss
 .end
 .overlay music, in=frames, end=main.start, loaded=snd_in
 .segment MSZ
@@ -64,7 +64,7 @@ DIALECT = D
 .end
 
 ; at the bottom of the cache: a mode at a time, after the variables of any mode
-.segment GVARS, in=frames, bss
+.segment GVARS, in=frames, type=bss
 .for n, m in enumerate("ABC", 1)
 .overlay mode{m}, in=frames, after=GVARS, loaded=g_mode, is=n
 .segment DRAW

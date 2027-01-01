@@ -4,7 +4,7 @@
 
 .include "test.inc"
 
-        * = $0200
+        .org $0200
 reset:  open_file "SAVE:T.DAT", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "pocket file ok\r\n"

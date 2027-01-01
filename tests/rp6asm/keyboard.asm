@@ -9,11 +9,11 @@ keys:   .res 32                 ; a bit for each key
 .end
 
 .xram
-.segment KEYS, bss
+.segment KEYS, type=bss
 keyboard: .bss keyboard_t       ; the RIA keeps the keys here
 .end
 
-        * = $0200
+        .org $0200
 
 reset:  xreg 0, 0, 0, keyboard
         ldx #0

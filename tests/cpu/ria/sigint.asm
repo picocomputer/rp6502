@@ -3,7 +3,7 @@
 
 .include "test.inc"
 
-        * = $0200
+        .org $0200
 stage:  .res 1                  ; how far it has got
 latch:  .res 2                  ; the attribute, read twice
 early:  .res 1                  ; interrupts before the second Ctrl-C
@@ -11,7 +11,7 @@ flags:  .res 1                  ; the handler's RIA_IRQ
 taken:  .res 1                  ; interrupts taken, $FF at most
 go:     .res 1                  ; the script sets it
 
-        * = $0300
+        .org $0300
 ; Read the latch until a Ctrl-C sets it, then once more.
 reset:  ria_attr_get #RIA_ATTR_SIGINT
         cmp     #0
@@ -47,7 +47,7 @@ irq:    pha
 :       pla
         rti
 
-        * = IRQ_VECTOR
+        .org IRQ_VECTOR
         .word   irq
 
 def test_sigint(emu):

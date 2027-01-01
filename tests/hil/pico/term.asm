@@ -18,7 +18,7 @@ LOAD = 0
 
 TERM_LOOPS = 4
 
-.segment ZEROPAGE, at=$00, bss
+.segment ZEROPAGE, at=$00, type=bss
 text:   .bss    2               ; the next byte for the terminal
 number: .bss    1               ; of the op
 loops:  .bss    1               ; left to do
@@ -93,14 +93,14 @@ right_end:
 WIDTH, HEIGHT = 640, 100
 
         .xram
-        * = $0000
+        .org $0000
 bitmap: .bss    WIDTH * HEIGHT
-        * = $FC00
+        .org $FC00
 palette:                        ; no blue, so that a late scanline shows
 .for i in range(256)
         .word   (i & $07) << 8 | i | $20  ; opaque, with the red and green of i
 .end
-        * = $FF00
+        .org $FF00
 config: .byte   1, 1            ; repeats across and down
         .word   0, 0            ; its place
         .word   WIDTH, HEIGHT

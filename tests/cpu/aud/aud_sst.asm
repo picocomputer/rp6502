@@ -14,12 +14,12 @@ def two_tones(count):
             for i in range(count) for peak, period in ((12000, 21), (9000, 34))]
 
         .xram
-        * = $2000
+        .org $2000
 samples: .word  two_tones(768)
 samples_end:
-        .segment PSG, at=$8000, bss
+        .segment PSG, at=$8000, type=bss
 psg:    .bss    64
-        .segment OPL, at=$F000, bss
+        .segment OPL, at=$F000, type=bss
 opl:    .bss    256
         .end
 
@@ -52,11 +52,11 @@ TUNE = tune()
 
 PERIOD = 2048                   ; of the loop: 256 us at 8 MHz
 
-        * = $00
+        .org $00
 fd:     .res 1
 count:  .res 1
 
-        * = $0300
+        .org $0300
 reset:  xreg    0, 1, 0, psg
         poke    psg+0, $28      ; channel 0, a square wave of 440 Hz
         poke    psg+1, $05

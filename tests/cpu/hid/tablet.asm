@@ -11,14 +11,14 @@ yx_hi:  .res 1
 .end
 
 .xram
-        .segment CONTROL, at=$FF10, bss
+        .segment CONTROL, at=$FF10, type=bss
 control: .bss 1                 ; the pointer that the system draws
 status: .bss 1
         .bss 2
 contact: .bss Contact * 8
 .end
 
-        * = $0200
+        .org $0200
 reset:  xreg    0, 0, 3, control
         halt
 

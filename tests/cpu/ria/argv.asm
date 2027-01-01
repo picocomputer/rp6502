@@ -5,7 +5,7 @@
 .include "test.inc"
 import os, shutil
 
-        * = $0200
+        .org $0200
 reset:  say     "argv["
         argv
         tax                     ; how many bytes there are

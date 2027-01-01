@@ -16,7 +16,7 @@ def pixels(row):
 SHAPES  = 4
 
 .xram
-        * = $E000
+        .org $E000
 target: .byte pixels(".....111111.....")
         .byte pixels("...1133333311...")
         .byte pixels("..133......331..")
@@ -33,7 +33,7 @@ target: .byte pixels(".....111111.....")
         .byte pixels("..133......331..")
         .byte pixels("...1133333311...")
         .byte pixels(".....111111.....")
-        * = $E100
+        .org $E100
 arrow:  .byte pixels("2...............")
         .byte pixels("22..............")
         .byte pixels("212.............")
@@ -53,17 +53,17 @@ arrow:  .byte pixels("2...............")
 
 ; Clear, then white, black, red, green, blue and yellow, each with the alpha
 ; bit, bit 5, set.
-        * = $F000
+        .org $F000
 palette: .word $0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF
 
-        .segment TABLET, at=$FF10, bss
+        .segment TABLET, at=$FF10, type=bss
 tablet: .bss 4                  ; its first byte is the shape
 buttons: .bss 4 * 8             ; the contacts, each with its flags first
 
 ; Each shape is where its hot spot is, its image, its palette, its size, 16x16
 ; at 4 bits a pixel, and its options. The array ends two bytes short of the end
 ; of XRAM, so shape 4 runs past it and draws nothing.
-        * = $FFE0
+        .org $FFE0
 shapes: .word   8, 8, target, palette   ; the hot spot in the middle
         .byte   $33, $02
         .word   0, 0, arrow, palette    ; doubled to 32x32, the tip at 0,0
@@ -72,14 +72,14 @@ shapes: .word   8, 8, target, palette   ; the hot spot in the middle
         .byte   $33, $12
 .end
 
-        * = $00
+        .org $00
 shape:  .byte 1
 before: .res 1                  ; the buttons, the last time
 now:    .res 1
 pressed: .res 1
 canvas: .byte 1                 ; 320x240
 
-        * = $0200
+        .org $0200
 reset:  xreg    0, 0, 3, tablet
         xreg    1, 0, 0, 1
         xreg    1, 0, 1, 6, shapes

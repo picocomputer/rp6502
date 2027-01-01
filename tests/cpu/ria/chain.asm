@@ -8,7 +8,7 @@ from rp6asm import Program
 
 CHILD = "child.rp6502"
 
-        * = $0200
+        .org $0200
 reset:  say     "launcher "
         argv                    ; a table of four bytes and argv[0]
         ldx     #4

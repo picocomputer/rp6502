@@ -3,11 +3,11 @@
 .include "sound.inc"
 
         .xram
-        .segment PSG, at=$8000, bss
+        .segment PSG, at=$8000, type=bss
 psg:    .bss    64
         .end
 
-        * = $0300
+        .org $0300
 reset:  xreg    0, 1, 0, psg
         poke    psg+0, <(440 * 3)       ; the frequency, in hertz times 3
         poke    psg+1, >(440 * 3)

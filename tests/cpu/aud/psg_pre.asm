@@ -5,7 +5,7 @@
 .include "sound.inc"
 
         .xram
-        .segment PSG, at=$8000, bss
+        .segment PSG, at=$8000, type=bss
 psg:    .bss    64
         .end
 
@@ -24,7 +24,7 @@ psg:    .bss    64
         jsr     delay
 .end
 
-        * = $0300
+        .org $0300
 reset:  tone
         poke    psg+3, $00
         poke    psg+4, $00
