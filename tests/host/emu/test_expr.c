@@ -253,6 +253,37 @@ UTEST(expr, assigns)
     ASSERT_STREQ(assign("uint8(a, 2) += 1"), "unsupported operand type(s) for +: 'list' and 'int'");
 }
 
+/* What a fixed expression is worth, or why it fails. */
+static const char *fixed(const char *text)
+{
+    expr_t e;
+    value_t v;
+    start(&e, text);
+    expr_fix(&e);
+    return expr_read(&e, "", &v) == VALUE_OK ? value_json(&pool, &v) : pool.why;
+}
+
+/* catches: an address that is kept and was worked out from what the machine held; a fixed
+ * expression that loses a rule of the language; a mistake in the line that is reported after
+ * the refusal. */
+UTEST(expr, a_fixed_one_reads_nothing)
+{
+    ASSERT_STREQ(fixed("a + 6 * 4"), "31");
+    ASSERT_STREQ(fixed("(p.q - a) // 2 + a"), "2333");
+    ASSERT_STREQ(fixed("xram(mote + 6)"), "774");
+    ASSERT_STREQ(fixed("xram(a)"), "'a' is not in XRAM");
+    ASSERT_STREQ(fixed("0x200 == $0200 == 512"), "true");
+    ASSERT_STREQ(fixed("sizeof(t) + crc(\"x\") * 0"), "12");
+    ASSERT_STREQ(fixed("uint8(a)"), "an address cannot depend on memory or registers: 'uint8'");
+    ASSERT_STREQ(fixed("a + int16(a, 2)[0]"), "an address cannot depend on memory or registers: 'int16'");
+    ASSERT_STREQ(fixed("xram(uint64(mote))"), "an address cannot depend on memory or registers: 'uint64'");
+    ASSERT_STREQ(fixed("keys"), "an address cannot depend on memory or registers: 'keys'");
+    ASSERT_STREQ(fixed("1 + pads[0].a"), "an address cannot depend on memory or registers: 'pads'");
+    ASSERT_STREQ(fixed("crc(screenshot)"), "an address cannot depend on memory or registers: 'screenshot'");
+    ASSERT_STREQ(fixed("uint8(a) +"), "expected a value after '+'");
+    ASSERT_STREQ(fixed("nope + uint8(a)"), "unknown name");
+}
+
 /* catches: a mistake later in the line that is reported after something that fails when
  * it is worked out. */
 UTEST(expr, says_what_is_wrong)

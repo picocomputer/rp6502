@@ -88,6 +88,7 @@ static dbg_editor_t g_editor;
     X(SKIP, g_before_going)                                 \
     X(SKIP, dbg_watch_armed)                                \
     X(SKIP, dbg_xram_written_told)                          \
+    X(SKIP, dbg_places)                                     \
     X(SKIP, g_data_pending)                                 \
     X(SKIP, g_list)                                         \
     X(SKIP, g_count)                                        \
@@ -450,103 +451,7 @@ static int window_run_add(uint16_t addr, int overlay, const char *from)
 
 enum { PLACES = 64 }; /* the most that are asked for */
 
-static const char *trimmed(const char *text, size_t *len)
-{
-    while (*len && text[0] == ' ')
-        text++, --*len;
-    while (*len && text[*len - 1] == ' ')
-        --*len;
-    return text;
-}
-
-/* A number of up to $FFFF: in hex after a $, and else in the base given. */
-static bool typed_number(const char *text, size_t len, int base, uint16_t *out)
-{
-    char digits[8], *end;
-    text = trimmed(text, &len);
-    if (len && text[0] == '$')
-        text++, len--, base = 16;
-    if (!len || len >= sizeof digits)
-        return false;
-    memcpy(digits, text, len);
-    digits[len] = 0;
-    const unsigned long value = strtoul(digits, &end, base);
-    *out = (uint16_t)value;
-    return !*end && digits[0] != '-' && digits[0] != '+' && value <= 0xFFFF;
-}
-
-/* The places of a symbol, in RAM or in XRAM. */
-static int symbol_places(const char *text, size_t len, dbg_place_t *out, int max, char *why, size_t why_size)
-{
-    program_place_t places[PLACES];
-    const int count = program_places(text, len, places, max, why, why_size);
-    for (int i = 0; i < count; i++)
-        out[i] = (dbg_place_t){places[i].addr, places[i].xram, places[i].overlay, places[i].size};
-    return count;
-}
-
-/* The places of a symbol, or of xram( ) around a number or a symbol of XRAM.
- * A symbol of RAM there is refused, and why says so. */
-static int named_places(const char *at, size_t len, dbg_place_t *out, int max, bool *refused, char *why, size_t why_size)
-{
-    uint16_t number;
-    if (len <= 6 || memcmp(at, "xram(", 5) || at[len - 1] != ')')
-        return symbol_places(at, len, out, max, why, why_size);
-    if (typed_number(at + 5, len - 6, 16, &number))
-    {
-        out[0] = (dbg_place_t){number, true, OVERLAY_NONE, 0};
-        why[0] = 0;
-        return 1;
-    }
-    size_t inner = len - 6;
-    const char *name = trimmed(at + 5, &inner);
-    const int count = symbol_places(name, inner, out, max, why, why_size);
-    if (count && out[0].xram)
-        return count;
-    *refused = count > 0;
-    if (count)
-        snprintf(why, why_size, "'%.*s' is not in XRAM", (int)inner, name);
-    else
-        why[0] = 0;
-    return 0;
-}
-
-int dbg_places(const char *text, dbg_place_t *out, int max, char *why, size_t why_size)
-{
-    size_t len = strlen(text);
-    const char *at = trimmed(text, &len);
-    uint16_t number;
-    bool refused = false;
-    why[0] = 0;
-    int count = named_places(at, len, out, max, &refused, why, why_size);
-    if (count || refused)
-        return count;
-    /* A place and a number of bytes from it. */
-    for (size_t i = len; i-- > 1;)
-        if ((at[i] == '+' || at[i] == '-') && typed_number(at + i + 1, len - i - 1, 10, &number))
-        {
-            size_t before = i;
-            const char *name = trimmed(at, &before);
-            count = named_places(name, before, out, max, &refused, why, why_size);
-            for (int k = 0; k < count; k++)
-            {
-                out[k].addr = (uint16_t)(at[i] == '+' ? out[k].addr + number : out[k].addr - number);
-                out[k].size = out[k].size ? 1 : 0;
-            }
-            if (count || refused)
-                return count;
-            break;
-        }
-    if (typed_number(at, len, 16, &number))
-    {
-        out[0] = (dbg_place_t){number, false, OVERLAY_NONE, 0};
-        why[0] = 0;
-        return 1;
-    }
-    if (!why[0])
-        snprintf(why, why_size, "'%s' is no address", text);
-    return 0;
-}
+int (*dbg_places)(const char *text, dbg_place_t *out, int max, char *why, size_t why_size);
 
 /* One that was made from a symbol which overlays that take turns have is in
  * each of them: its other places join it. */

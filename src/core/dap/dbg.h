@@ -159,25 +159,27 @@ bool dbg_has_editor(void); /* whether one was set */
  * line, a function or data while the editor can be told. */
 bool dbg_bp_removable(const dbg_bp_t *bp);
 
-/* A place as it is typed in a box of the overlay. A symbol says which memory
- * it is in, and may have a number of bytes after a + or a -: mote, sprites + 6.
- * A number alone, in hex, is an address of the 6502: $0200. xram( ) around it
- * makes it one of XRAM: xram($C400). */
+/* A place as it is typed in a box of the overlay: an expression of the script
+ * language, which the host works out once. A symbol says which memory it is
+ * in, a number alone is an address of the 6502, and xram( ) makes it one of
+ * XRAM: mote, sprites + 6 * 4, $0200, xram($C400 + 6). */
 typedef struct
 {
     uint16_t addr;
     bool xram;
     int overlay;   /* that a symbol is in, or OVERLAY_NONE */
-    uint32_t size; /* of a symbol, 1 with a number after it; 0 for a number */
+    uint32_t size; /* of a symbol alone, 1 with more around it; 0 without one that is an address */
+    bool named;    /* it has a symbol, which another build of the program can move */
 } dbg_place_t;
-/* The places that a text means, as program_places has them for a symbol, in
- * RAM or in XRAM. Returns how many of out[] it set, up to max; 0 for none, and why says
- * why. */
-int dbg_places(const char *text, dbg_place_t *out, int max, char *why, size_t why_size);
+/* The places that a text means: one, or for a symbol that overlays which take
+ * turns have, one in each of them (program_places). Returns how many of out[]
+ * it set, up to max; 0 for none, and why says why. The host sets it. */
+extern int (*dbg_places)(const char *text, dbg_place_t *out, int max, char *why, size_t why_size);
 
 /* Another program was opened, or none: a breakpoint of the overlay that was
  * made from a symbol or a line of the source goes where that is now, in each
- * overlay that has it, or has no place. One made from an address stays there. */
+ * overlay that has it, or has no place: its expression is worked out again. One
+ * made from an address stays there. */
 void dbg_program_opened(void);
 /* What it stops on, its kind first: "Execute and i == 2", "Byte == $05",
  * "Written". */
@@ -197,9 +199,9 @@ int dbg_bp_mark(uint16_t addr);
  * go, and where there is none at all, one comes. False where nothing changes:
  * the editor has an instruction breakpoint there. */
 bool dbg_bp_click(uint16_t addr);
-/* A breakpoint that the overlay makes, and its id. from is the symbol that
- * addr was typed as, with the overlay of the program that the symbol is in or
- * OVERLAY_NONE, or NULL for an address. One on a symbol of an overlay counts
+/* A breakpoint that the overlay makes, and its id. from is the expression
+ * with a symbol that addr was typed as, with the overlay of the program that
+ * the symbol is in or OVERLAY_NONE, or NULL for an address. One on a symbol of an overlay counts
  * while that overlay is loaded, and one on a symbol that overlays which take
  * turns have is in each of them (program_places). One where an instruction
  * runs is the one that the overlay has there already, and the editor is asked

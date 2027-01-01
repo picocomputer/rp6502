@@ -14,6 +14,7 @@
 #include "core/sys/xram.h"
 #include "core/wdc/sram.h"
 #include "host/host.h"
+#include "host/sokol/cli/place.h"
 #include "core/vga/vga_emu.h"
 #include "core/hid/paste_host.h"
 #include "core/aud/mix.h"
@@ -26,8 +27,10 @@ static uint16_t entry_pc(void)
     return (uint16_t)(sram[0xFFFC] | (sram[0xFFFD] << 8));
 }
 
+/* A place that is typed is an expression of the host, as in the window. */
 static bool load(void)
 {
+    dbg_places = place_typed;
     return emu_restart(TEST_FIXTURE);
 }
 
@@ -316,6 +319,7 @@ UTEST(dbg, an_opened_rom_brings_its_own_program)
     char why[128];
     ASSERT_EQ(program_places("reset", 5, &was, 1, why, sizeof why), 1);
     const int id = dbg_bp_window_add(DBG_BP_BYTE, was.addr, was.overlay, DBG_BP_EQ, 0, "reset");
+    const int sum = dbg_bp_window_add(DBG_BP_BYTE, was.addr + 2, was.overlay, DBG_BP_EQ, 0, "(reset + 1) * 1 + 1");
     dbg_request_pause();
     emu_frames(1);
     ASSERT_TRUE(dbg_is_stopped());
@@ -325,6 +329,8 @@ UTEST(dbg, an_opened_rom_brings_its_own_program)
     ASSERT_EQ(program_places("reset", 5, &is, 1, why, sizeof why), 1);
     ASSERT_NE(is.addr, was.addr);
     ASSERT_EQ(dbg_bp_find(id)->addr, is.addr);
+    /* catches: an expression that keeps the place it was worked out to when another build moves its symbol. */
+    ASSERT_EQ(dbg_bp_find(sum)->addr, is.addr + 2);
     /* A ROM with no ELF file beside it has no names. */
     ASSERT_TRUE(machine_boot_rom(TEST_FIXTURE));
     ASSERT_TRUE(program_path() == NULL);
@@ -390,7 +396,7 @@ UTEST(dbg, a_breakpoint_in_xram)
     ASSERT_EQ(dbg_places("$C400", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(!place.xram && place.addr == 0xC400);
     ASSERT_EQ(dbg_places("xram(nope)", &place, 1, why, sizeof why), 0);
-    ASSERT_STREQ("'xram(nope)' is no address", why);
+    ASSERT_STREQ("symbol 'nope' is not defined", why);
     /* catches: xram( ) that takes a number only, or a symbol of RAM as its number. */
     ASSERT_EQ(dbg_places("xram(dialect5.words)", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == words.addr);
@@ -399,6 +405,34 @@ UTEST(dbg, a_breakpoint_in_xram)
     ASSERT_EQ(dbg_places("xram($C400) + 6", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == 0xC406 && !place.size);
     ASSERT_STREQ("", why); /* catches: a place that is found, and why still says that its whole text is no symbol */
+    /* catches: a box that reads a place by other rules than a script does: a number
+     * without a $ in hex, no product or brackets, a number alone inside xram( ). */
+    ASSERT_EQ(dbg_places("512", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(!place.xram && place.addr == 0x200 && !place.size && !place.named);
+    ASSERT_EQ(dbg_places("$0200 + 6 * 4", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(!place.xram && place.addr == 0x218 && !place.named);
+    ASSERT_EQ(dbg_places("(dialect5.words + 6) * 1 - 2", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == words.addr + 4 && place.size == 1 && place.named);
+    ASSERT_EQ(place.overlay, words.overlay);
+    ASSERT_EQ(dbg_places("xram($C400 + 6 * 4)", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == 0xC418);
+    ASSERT_EQ(dbg_places("0200", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("leading zeros in decimal integer literals are not permitted: '0200'", why);
+    ASSERT_EQ(dbg_places("$FFFF + 1", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("address must be in range(0, 65536), not 65536", why);
+    /* catches: a place that is kept and came from what memory or a register held. */
+    ASSERT_EQ(dbg_places("uint16(dialect)", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("an address cannot depend on memory or registers: 'uint16'", why);
+    ASSERT_EQ(dbg_places("status.pc + 1", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("an address cannot depend on memory or registers: 'status'", why);
+    /* catches: a symbol that overlays which take turns have, with a number added, in one of them only. */
+    dbg_place_t each[4], moved[4];
+    const int turns = dbg_places("ov_on", each, 4, why, sizeof why);
+    ASSERT_GT(turns, 1);
+    ASSERT_EQ(dbg_places("ov_on + 1", moved, 4, why, sizeof why), turns);
+    for (int i = 0; i < turns; i++)
+        ASSERT_TRUE(moved[i].addr == each[i].addr + 1 && moved[i].overlay == each[i].overlay);
+    ASSERT_NE(each[0].overlay, each[1].overlay);
 
     /* One from a symbol stays in XRAM when the program is opened again. */
     const int on_symbol = dbg_bp_window_add_xram(DBG_BP_BYTE, words.addr, words.overlay, DBG_BP_EQ, 0, "dialect5.words");

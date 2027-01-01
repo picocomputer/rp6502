@@ -187,8 +187,9 @@ static void mem_choose(uint32_t a)
     select_set(SELECT_MEMORY, g_mem == MEM_XRAM, start, bytes);
 }
 
-/* The menu of the byte that is chosen, in RAM or in XRAM. Beside each item is
- * the breakpoint that it makes or the text that it copies. */
+/* The menu of the byte that is chosen, in RAM or in XRAM. Beside an item that
+ * copies is the text that it copies, which is an expression of the script
+ * language, so a box that takes one takes it. */
 static void mem_menu(void)
 {
     const bool in_xram = g_mem == MEM_XRAM;
@@ -198,8 +199,8 @@ static void mem_menu(void)
     std::snprintf(place, sizeof place, in_xram ? "xram($%04X)" : "$%04X", a);
     for (int read = 0; read < 2; read++)
     {
-        std::snprintf(text, sizeof text, "%s at %s", read ? "Read" : "Written", place);
-        if (!ImGui::MenuItem(read ? "Stop when read" : "Stop when written", text))
+        std::snprintf(text, sizeof text, "Stop on %s at %s", read ? "read" : "write", place);
+        if (!ImGui::MenuItem(text))
             continue;
         /* As the Breakpoints window adds one at a place that was typed. */
         dbg_place_t at;
@@ -220,7 +221,8 @@ static void mem_menu(void)
      * that it is in, when that has a size. */
     uint16_t start = (uint16_t)a;
     uint32_t bytes = 1;
-    if (in_xram || !code_op_at((uint16_t)a, &start, &bytes))
+    const bool code = !in_xram && code_op_at((uint16_t)a, &start, &bytes);
+    if (!code)
     {
         program_where_t w;
         mem_where(g_mem, a, &w);
@@ -231,16 +233,22 @@ static void mem_menu(void)
             bytes = w.size ? w.size : 1;
         }
     }
-    /* Its bytes as they are in memory, and the first of them beside the item. */
-    std::string value, shown;
+    /* A symbol of 2, 4 or 8 bytes is the number that they are, the low byte
+     * first in memory. Anything else is a list of its bytes, of the first 256,
+     * and the first 8 of them are beside the item. */
+    const bool number = !code && (bytes == 2 || bytes == 4 || bytes == 8);
+    std::string value = number ? "$" : "[", shown;
+    bytes = std::min<uint32_t>(bytes, 256);
     for (uint32_t i = 0; i < bytes; i++)
     {
-        char hex[4];
-        std::snprintf(hex, sizeof hex, i ? " %02X" : "%02X", mem_get(g_mem, start + i));
-        value += hex;
+        char hex[8];
         if (i == 8)
-            shown = value.substr(0, 8 * 3 - 1) + " ...";
+            shown = value + ", ...]";
+        std::snprintf(hex, sizeof hex, number ? "%02X" : i ? ", $%02X" : "$%02X", mem_get(g_mem, start + (number ? bytes - 1 - i : i)));
+        value += hex;
     }
+    if (!number)
+        value += "]";
     if (ImGui::MenuItem("Copy value", bytes < 2 ? "" : bytes > 8 ? shown.c_str() : value.c_str(), false, bytes > 1))
         ImGui::SetClipboardText(value.c_str());
 }
@@ -281,27 +289,22 @@ void mem_draw(const char *title, bool *open)
     if (ImGui::Combo("##memory", &g_mem, mem_names, MEM_COUNT))
         g_at = -1;
     ImGui::SameLine();
-    static char go[64], why[128];
+    static char go[256], why[128];
     ImGui::SetNextItemWidth(em * 13);
-    if (ImGui::InputTextWithHint("##go", "go to symbol or address", go, sizeof go, ImGuiInputTextFlags_EnterReturnsTrue) && go[0])
+    if (ImGui::InputTextWithHint("##go", "address expression", go, sizeof go, ImGuiInputTextFlags_EnterReturnsTrue) && go[0])
     {
-        program_value_t value;
-        char *end;
-        unsigned long hex = std::strtoul(go[0] == '$' ? go + 1 : go, &end, 16);
-        why[0] = 0;
-        if (program_look_up(PROGRAM_ADDRESS, go, std::strlen(go), &value, why, sizeof why) && value.address)
-        {
-            select_set(SELECT_ANY, value.xram, (uint16_t)value.value, value.size);
-            go[0] = why[0] = 0;
-        }
-        else if (!*end && hex < mem_size(g_mem))
-        {
-            g_at = g_show = g_show_end = (int)hex;
-            mem_choose((uint32_t)hex);
-            go[0] = why[0] = 0;
-        }
+        /* A symbol is chosen whole, in every window, and any other place here,
+         * in its memory. */
+        dbg_place_t place;
+        if (dbg_places(go, &place, 1, why, sizeof why) && place.size)
+            select_set(SELECT_ANY, place.xram, place.addr, place.size);
         else if (!why[0])
-            std::snprintf(why, sizeof why, "'%s' is no address", go);
+        {
+            mem_show(place.xram, place.addr);
+            mem_choose(place.addr);
+        }
+        if (!why[0])
+            go[0] = 0;
     }
     /* What was chosen in another window comes into view, in its memory. */
     static unsigned chosen;

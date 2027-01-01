@@ -8,6 +8,7 @@
 #ifndef _HOST_SOKOL_CLI_SCRIPT_H_
 #define _HOST_SOKOL_CLI_SCRIPT_H_
 
+#include "host/sokol/cli/value.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -84,6 +85,10 @@ void script_pause(void);
 /* The user lets the program go on: a line that runs does not hold it again. False when
  * there is none. */
 bool script_continue(void);
+
+/* For expr_host_t: whether a name is one of the machine's, and its value unless out
+ * is NULL. */
+bool script_word(value_pool_t *pool, const char *name, size_t len, value_t *out);
 
 /* Where `clipboard` is read, for a window, which keeps no clipboard of its own to
  * read. host_clipboard_get by default. */

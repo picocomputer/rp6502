@@ -8,6 +8,7 @@
 #include "core/dap/program.h"
 #include "core/sys/xram.h"
 #include "core/wdc/sram.h"
+#include "host/sokol/cli/place.h"
 #include "utest.h"
 
 #include <stdio.h>
@@ -433,9 +434,11 @@ UTEST(program, a_moved_source_is_beside_the_elf_file)
     remove("program_moved.elf");
 }
 
-/* The program in two dialects, with nothing of it in memory. */
+/* The program in two dialects, with nothing of it in memory. A breakpoint's
+ * symbol is an expression of the host, as in the window. */
 static bool dialects_open(void)
 {
+    dbg_places = place_typed;
     memset(sram, 0xEE, 0x10000);
     return program_open_beside(TEST_DIALECTS);
 }

@@ -127,7 +127,7 @@ static bool script_same(const char *word, const char *text, size_t len)
     return strlen(word) == len && !memcmp(word, text, len);
 }
 
-static bool script_word(value_pool_t *pool, const char *name, size_t len, value_t *out)
+bool script_word(value_pool_t *pool, const char *name, size_t len, value_t *out)
 {
     const capture_stream_t stream = capture_stream(name, len);
     const bool status = script_same("status", name, len), clipboard = script_same("clipboard", name, len);

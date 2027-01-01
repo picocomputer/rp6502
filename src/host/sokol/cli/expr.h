@@ -119,6 +119,7 @@ struct expr
 
     bool skip;   /* only the syntax is read */
     bool target; /* the place is wanted, not what is there */
+    bool fixed;  /* an address that is worked out once: memory and the machine's names are refused */
     value_status_t refused; /* the first float */
     expr_origin_t origin;   /* of the value, outside of numbers in memory */
 
@@ -137,6 +138,10 @@ struct expr
 };
 
 void expr_start(expr_t *e, const expr_host_t *host, value_pool_t *pool, const char *text, size_t len);
+
+/* From here on nothing of the machine is read: numbers in memory, a name of the
+ * machine and crc() of one are refused, so that the value can be kept. */
+void expr_fix(expr_t *e);
 
 /* The next expression. until is what can follow it: a word, or the end for "", or
  * anything for NULL. */

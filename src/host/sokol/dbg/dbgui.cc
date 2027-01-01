@@ -28,6 +28,7 @@ extern "C"
 #include "core/aud/mix.h"
 #include "core/dap/program.h"
 #include "core/dap/dbg.h"
+#include "host/sokol/cli/place.h"
 #include "core/wdc/cpu.h"
 #include "core/wdc/phi2.h"
 #include "core/sys/sys.h"
@@ -876,6 +877,7 @@ void dbgui_init(float display_scale)
                                          * double-applies and flickers on X11/WSLg */
     simgui_setup(&sd);
     dbg_xram_written_told = heat_xram_written;
+    dbg_places = place_typed;
     over_setup();
     sched_reset(os_mono_ns);
     sched_set_check(dbgui_check);

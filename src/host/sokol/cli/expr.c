@@ -515,10 +515,18 @@ static bool expr_type(const char *s, size_t len, expr_place_t *place)
     return bits % 8 == 0 && bits <= 64;
 }
 
+/* What a fixed expression is refused for: the name of what it would read. */
+static value_status_t expr_not_fixed(expr_t *e, const char *name, size_t len)
+{
+    return value_fail(e->pool, VALUE_REFUSED, "an address cannot depend on memory or registers: '%.*s'", (int)len, name);
+}
+
 /* (address) or (address, count), after the type. */
 static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
 {
     const bool target = e->target;
+    const char *type = e->text;
+    const size_t type_len = e->len;
     const expr_origin_t outer = e->origin;
     e->target = false;
     e->origin = (expr_origin_t){0};
@@ -541,6 +549,8 @@ static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
         st = value_as_number(e->pool, "address", &addr, &place.addr);
     if (st == VALUE_OK && !e->skip && place.is_list)
         st = value_in_range(e->pool, "count", &count, 0, 0x10000, &place.count);
+    if (st == VALUE_OK && !e->skip && e->fixed)
+        st = expr_not_fixed(e, type, type_len);
     if (st == VALUE_OK && !e->skip && !target)
         st = e->host->read(e->pool, &place, v);
     e->only = EXPR_MORE;
@@ -629,10 +639,12 @@ static value_status_t expr_crc(expr_t *e, value_t *v)
         const char *after = expr_past_spaces(e->s, e->end);
         if (after < e->end && *after == ')' && e->host->crc(e->text, e->len, e->skip ? NULL : &crc))
         {
+            const char *name = e->text;
+            const size_t len = e->len;
             expr_next(e);
             expr_compound(e);
             *v = value_unsigned(e->skip ? 0 : crc);
-            return VALUE_OK;
+            return e->fixed && !e->skip ? expr_not_fixed(e, name, len) : VALUE_OK;
         }
     }
     value_status_t st = expr_or(e, v);
@@ -681,6 +693,8 @@ static value_status_t expr_name(expr_t *e, value_t *v)
     expr_compound(e);
     if (e->host->word(e->pool, text, e->len, e->skip || e->target ? NULL : v))
     {
+        if (e->fixed && !e->skip)
+            return expr_not_fixed(e, text, e->len);
         e->target_kind = EXPR_PART;
         e->part = (expr_part_t){.name = text, .len = e->len};
         s = text + e->len;
@@ -1050,6 +1064,8 @@ void expr_start(expr_t *e, const expr_host_t *host, value_pool_t *pool, const ch
     e->s = text;
     e->end = text + len;
 }
+
+void expr_fix(expr_t *e) { e->fixed = true; }
 
 /* The syntax of an expression alone, so that a mistake in it is reported before
  * anything is worked out, and then a float. */

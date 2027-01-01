@@ -743,8 +743,8 @@ void code_source_text(uint16_t addr, char *out, size_t size)
     std::snprintf(out, size, "%s", line);
 }
 
-/* The place that was typed, as dbg_places reads it: a symbol, an address in
- * hex, or xram( ) around one. A symbol of overlays that take turns is where
+/* The place that was typed, as dbg_places reads it: an expression of the
+ * script language. A symbol of overlays that take turns is where
  * the one that is loaded has it. On a failure why says why. */
 static bool typed_address(const char *text, dbg_place_t *place, char *why, size_t why_size)
 {
@@ -912,10 +912,10 @@ void code_draw(const char *title, bool *open)
         g_show = pc;
     ImGui::SetItemTooltip("Keep the instruction that runs in view");
     ImGui::SameLine();
-    static char go[64];
+    static char go[256];
     static char why[128];
     ImGui::SetNextItemWidth(em * 12);
-    if (ImGui::InputTextWithHint("##go", "go to symbol or address", go, sizeof go, ImGuiInputTextFlags_EnterReturnsTrue) && go[0])
+    if (ImGui::InputTextWithHint("##go", "address expression", go, sizeof go, ImGuiInputTextFlags_EnterReturnsTrue) && go[0])
     {
         dbg_place_t place;
         if (typed_address(go, &place, why, sizeof why))
@@ -1184,7 +1184,7 @@ void code_breakpoints_draw(const char *title, bool *open)
         return;
     }
     static int kind, cond;
-    static char at[64], val[16], why[128];
+    static char at[256], val[16], why[128];
     ImGui::SetNextItemWidth(em * 7.5f);
     ImGui::Combo("##kind", &kind, bp_kinds, IM_ARRAYSIZE(bp_kinds));
     const int is = bp_kind_is[kind];
@@ -1194,7 +1194,7 @@ void code_breakpoints_draw(const char *title, bool *open)
     {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(em * 12);
-        add = ImGui::InputTextWithHint("##at", "symbol or address", at, sizeof at, ImGuiInputTextFlags_EnterReturnsTrue);
+        add = ImGui::InputTextWithHint("##at", "address expression", at, sizeof at, ImGuiInputTextFlags_EnterReturnsTrue);
     }
     if (has_val)
     {
@@ -1221,9 +1221,9 @@ void code_breakpoints_draw(const char *title, bool *open)
         }
         if (!why[0] && (!has_addr || typed_address(at, &place, why, sizeof why)))
         {
-            /* One that was typed as a symbol goes with the symbol when the
+            /* One that was typed with a symbol goes with the symbol when the
              * program is built again. */
-            const char *from = place.size ? at : nullptr;
+            const char *from = place.named ? at : nullptr;
             const uint16_t width = (uint16_t)std::min<uint32_t>(place.size, 256);
             const bool read = kind == BP_KIND_READ;
             /* A symbol of an overlay means the code or the bytes of that one,
