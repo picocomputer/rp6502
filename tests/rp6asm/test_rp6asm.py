@@ -3549,7 +3549,8 @@ reset: time
         for line, want in (
             ('open_file "x"', "8: open_file takes 2 arguments but 1 was given"), ("strftime", "8: strftime takes 1 argument but 0 were given"),
             ("close_file #300", "8: uint8 must be in range(0, 256), not 300"), ("f_lseek #0, #128, #1", "8: int8 must be in range(-128, 128), not 128"),
-            ("close_file uint16(v)", "8: expected 'uint8', not 'uint16'"), ("write_xstack v, v",
+            ("close_file uint16(v)", "8: expected 'uint8', not 'uint16'"), ("xstack_push v, int32(v)", "8: expected 'uint16', not 'int32'"),
+            ("write_xstack v, v",
              "8: argument 'buf' is taken from XSTACK"),
             ("close_file nothing", "19: symbol 'nothing' is not defined"), ("close_file #", "20: expected a value after '#'"),
             (f'remove "{"x" * 256}"', "8: string is too long: 256 characters, limit 255"), (f'remove "{"x" * 255}"', None),

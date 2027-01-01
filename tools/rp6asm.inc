@@ -349,6 +349,7 @@ def ria_value(arg, param, short=False):
     missing = param.size - var.type.size
     if missing < 0:
         error(f"expected '{param.title}', not '{var.type.title}'")
+        return [("#", 0)] * param.size
     if missing and var.type.signed and not short:
         error(f"expected '{param.title}', not '{var.type.title}'")
     if short:                           # one 0 keeps an unsigned value positive
