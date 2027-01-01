@@ -212,12 +212,17 @@ call:   lda     #$01
 ;         f_stat  "scores.dat"
 ;         xstack_pop entry, #f_stat_t.size
 ;
-; Where the list has "push", put the data on XSTACK first:
+; Where the list has "push", the data is on XSTACK. A text or a list can be
+; given in the call, which puts it there:
+;         write_xstack "Game over\r\n", #STDOUT
+;         write_xstack ["Game over", $0D, $0A], #STDOUT
+; Other data is put there first:
 ;         xstack_push buffer, #100
 ;         write_xstack fd
 ;
-;         xstack_push ["Game over", $0D, $0A]
-;         write_xstack #STDOUT
+; Where the list has a struct, such as tm, give the label of one, or leave it
+; out to use the one on XSTACK:
+;         mktime when
 ;
 ; A call can use what the one before it left there. This prints the time:
 ;         time
@@ -256,6 +261,11 @@ def ria_fits(value, size, signed):
 
 RIA_ONLY_LAST = "register '{}' is not the last argument"
 
+; Whether a value of a call is data on XSTACK, which the call can be written
+; without: "push", or a struct.
+def ria_pushed(param):
+    return param == "push" or type(param).__name__ == "Struct"
+
 ; Makes the macro for an operation, from its ABI. The names are those of its
 ; values, each with its type, and of constants for them.
 def ria_op(op, /, returns, pop=None, **names):
@@ -270,13 +280,13 @@ def ria_op(op, /, returns, pop=None, **names):
             ria_strings(args)
             args = ()
         left_out = [*params.values()][: len(params) - len(args)]    # on XSTACK already
-        if len(args) > len(params) or any(p not in ("push", "strings", int64) for p in left_out):
-            count = sum(p != "push" for p in params.values())
+        if len(args) > len(params) or any(not ria_pushed(p) and p not in ("strings", int64) for p in left_out):
+            count = sum(not ria_pushed(p) for p in params.values())
             error(f"{macro.__name__} takes {count} argument{'s' * (count != 1)} "
                   f"but {len(args)} {'was' if len(args) == 1 else 'were'} given")
             return
         last = [*params.values()][-1] if args else None
-        if args and args[-1].form in ("a", "ax") and last not in ("push", "string", int64):
+        if args and args[-1].form in ("a", "ax") and not ria_pushed(last) and last not in ("string", int64):
             if last.size < len(args[-1].form):
                 error(f"expected '{last.title}', not register 'ax'")
             asm("sta RIA_A")                # first, because the other values need A
@@ -288,8 +298,19 @@ def ria_op(op, /, returns, pop=None, **names):
                 continue
             if arg.form in ("a", "ax"):
                 error(RIA_ONLY_LAST.format(arg.form))
-            elif param == "push":
-                error(f"argument '{name}' is taken from XSTACK")
+            elif ria_pushed(param):
+                data = arg.value
+                if isinstance(data, (str, bytes)) or ria_is_list(data):
+                    xstack_push(arg)
+                elif param == "push":       # how many bytes are at a label is not known
+                    error(f"argument '{name}' is taken from XSTACK")
+                else:
+                    xstack_place(arg, "xstack_from")
+                    asm(f"""
+                        lda #<{param.size}
+                        ldx #>{param.size}
+                        jsr xstack_push_bytes
+                    """)
             elif param == "string":
                 ria_string(arg)
             elif arg is args[-1] and param.size <= 4:
@@ -322,6 +343,9 @@ def ria_value(arg, param, short=False):
                 size -= 1
         return [("#", value >> 8 * i & 0xFF) for i in range(size)]
 
+    if isinstance(arg.value, (str, bytes)) or ria_is_list(arg.value):
+        error(f"expected '{param.title}', not '{type(arg.value).__name__}'")
+        return [("#", 0)] * param.size
     var = arg.value if isinstance(arg.value, ria_variable) else param(arg.value)
     missing = param.size - var.type.size
     if missing < 0:
@@ -682,8 +706,8 @@ time            = ria_op($3F, returns=int8, pop=int64)
 time_set        = ria_op($3E, time=int64, returns=int8)
 gmtime          = ria_op($3A, time=int64, returns=int8, pop=tm)
 localtime       = ria_op($3B, time=int64, returns=int8, pop=tm)
-mktime          = ria_op($3C, tm="push", returns=int8, pop=int64)
-strftime        = ria_op($3D, tm="push", format="string", returns=int16, pop="string")
+mktime          = ria_op($3C, tm=tm, returns=int8, pop=int64)
+strftime        = ria_op($3D, tm=tm, format="string", returns=int16, pop="string")
 
 ; The files that are open when a program starts
 STDIN       = 0

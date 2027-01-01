@@ -3176,11 +3176,24 @@ reset: time
         self.assertEqual(errors(self.HEAD + 'remove ["a", "b"]'), ["5:8: expected a string, not 'list'"])
         self.assertIn("too many bytes for XSTACK: limit 512", errors(self.HEAD + 'xstack_push "x" * 513')[0])
 
+    def test_data_in_the_call(self):
+        """A text or a list for the data of a call is put on XSTACK by the call, and so
+        is a struct at a label.
+        catches: the data pushed after the values that follow it, or a struct
+        pushed at another size than its own."""
+        def same(call, written):
+            self.assertEqual(build(self.HEAD + call).pieces, build(self.HEAD + written).pieces)
+        same('write_xstack "Hi", #1', 'xstack_push "Hi"\n write_xstack #1')
+        same('write_xstack ["Hi", $0D], #1', 'xstack_push ["Hi", $0D]\n write_xstack #1')
+        same("mktime v", "xstack_push v, #tm.size\n mktime")
+        same('strftime v, "%Y"', 'xstack_push v, #tm.size\n strftime "%Y"')
+        self.assertEqual(errors(self.HEAD + 'write_xstack "Hi"'), ["5:8: expected 'uint8', not 'str'"])
+
     def test_definitions(self):
         program = build('.include "rp6asm.inc"\nreset: nop')
         f_stat, mktime, uint8 = map(program.value, ("f_stat", "mktime", "uint8"))
         self.assertEqual((f_stat.params, f_stat.pop), ({"path": "string"}, program.value("f_stat_t")))
-        self.assertEqual((mktime.params, mktime.pop), ({"tm": "push"}, program.value("int64")))
+        self.assertEqual((mktime.params, mktime.pop), ({"tm": program.value("tm")}, program.value("int64")))
         self.assertIs(program.value("getcwd").returns, uint8)
 
     def test_mistakes(self):
