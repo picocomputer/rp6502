@@ -19,7 +19,7 @@ echo:   lda     RIA_XSTACK
 done:   close_file fd
         stp
 
-fd:     .res 1
+fd:     .uint8 0
 
 def test_tty_keys(emu):
     emu(r"""
@@ -40,14 +40,14 @@ def test_tty_keys(emu):
         wait "#"
         input kp5
         wait "\x1B[E"
-        keyboard.num = 1
+        .keyboard.num = 1
         input kp5
         wait "5"
         input kp5+shift
         wait "\x1B[E"
         input a+shift
         wait "A"
-        keyboard.caps = 1
+        .keyboard.caps = 1
         input a
         wait "A"
         input a+shift
@@ -56,7 +56,7 @@ def test_tty_keys(emu):
         wait "3"
         input a+ctrl
         wait "\x01"
-        keyboard.caps = 0
+        .keyboard.caps = 0
         input a
         wait "a"
         input 2+ctrl 2+shift+ctrl space+ctrl 3+ctrl 4+ctrl 5+ctrl 6+ctrl 7+ctrl 8+ctrl slash+ctrl

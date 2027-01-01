@@ -5,8 +5,8 @@
 .include "sound.inc"
 
         .xram
-        .segment PSG, at=$8000, type=bss
-psg:    .bss    64
+        .segment PSG, at=$8000
+psg:    .res    64
         .end
 
 ; Sets the frequency, 440 Hz times 3, and the duty.

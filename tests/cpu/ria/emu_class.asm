@@ -49,14 +49,14 @@ def test_emu_answers(emu):
     """The answer is a Python value, and that of the last line."""
     for line, want in (
         ("run 20", None), ("1 == 1", True), ("0xFFFFFFFFFFFFFFFF", 2**64 - 1), ("[1, -2]", [1, -2]),
-        (r'"\"é\\\n"', '"é\\\n'), ("uint8(reset, 2)", [0xA2, LINES]), ("status.exit", None),
+        (r'"\"é\\\n"', '"é\\\n'), ("uint8(reset, 2)", [0xA2, LINES]), (".status.exit", None),
         ("", None), ("  # 5", None), ("5\n\n    # 6\n", 5), ("5\n6", 6),
     ):
         got = emu(line)
         assert got == want and type(got) is type(want), line
-    status = emu("status")
+    status = emu(".status")
     assert status["running"] is True and status["rom"].endswith("emu_class.rp6502"), status
-    assert emu.sym["reset"] == emu("address(reset)") == reset
+    assert emu.sym["reset"] == emu("reset + 0") == reset
 
 def test_emu_fails(emu):
     """What the error of a line holds. The emulator goes on after it."""
@@ -73,12 +73,12 @@ def test_emu_fails(emu):
     source = file("emu_class.asm").decode().splitlines()
     assert path.endswith("emu_class.asm") and source[int(line) - 1].strip() == "expect uint8(reset) == 7", first
     assert message == error.reason, first
-    s = emu("status")
+    s = emu(".status")
     assert status.startswith(f"PC=${s['pc']:04X} A=${s['a']:02X} ") and status.endswith(f" ROM={s['rom']}"), status
     # catches: a message with all that the program printed, one that uses it up,
     # or one with control characters, which can clear the terminal that shows it
     assert last == [r"\x07"] * 20, last
-    assert emu("stdout") == "\a\r\n" * LINES
+    assert emu(".stdout") == "\a\r\n" * LINES
 
 def test_emu_ends(rom):
     """An emulator that is gone is an error of one line."""

@@ -25,8 +25,8 @@ pointer: .word  arg
 arg:    .byte   "one", 0
 
         .org $0400
-result: .res 2
-errno:  .res 1
+result: .int16 0
+errno:  .uint8 0
 
 import os
 from rp6asm import Program

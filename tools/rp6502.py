@@ -1159,10 +1159,11 @@ class Elf:
     SYMTAB, STRTAB, NOBITS = 2, 3, 8
     MEMORY = 0x80006502  # of .rp6.memory, a kind for the use of programs
     WRITE, ALLOC, EXEC, ZEROPAGE = 1, 2, 4, 0x10000000
+    LATER = 0x20000000  # its bytes are not in memory at reset: the program loads them
     ABSOLUTE = 0xFFF1  # the section of a symbol that is only a number
 
     class Section:
-        """data is None for one that has only a size, as bss."""
+        """data is None for one that has only a size, as room."""
 
         def __init__(self, name, data, kind=1, flags=0, addr=0, size=None, link=0, info=0, align=1, entry=0):
             self.name, self.data, self.kind, self.flags, self.addr = name, data, kind, flags, addr
@@ -1412,7 +1413,7 @@ class Dwarf:
                       external=0x3F, frame_base=0x40, address_class=0x33, type=0x49, ranges=0x55)  # fmt: skip
     ADDR, DATA2, DATA4, DATA8, STRING, UDATA, SDATA = 0x01, 0x05, 0x06, 0x07, 0x08, 0x0F, 0x0D
     REF4, SEC_OFFSET, EXPRLOC, FLAG_PRESENT = 0x13, 0x17, 0x18, 0x19
-    UNSIGNED = 0x07  # an encoding of a base type
+    SIGNED, UNSIGNED = 0x05, 0x07  # encodings of a base type
     # Operations of an expression, and the operands of all that have some: the
     # bytes of a number, "u" and "s" for a LEB128, and "b" for a block.
     OP_ADDR, OP_PLUS_UCONST, OP_PIECE, OP_ADDRX = 0x03, 0x23, 0x93, 0xA1
@@ -1460,12 +1461,14 @@ class Dwarf:
             return [*dict.fromkeys(filter(None, [self.attributes.get("name"), *used, *self.files]))]
 
         def number(self, size, each=None):
-            """The type of an unsigned number, or of an array of them for a
-            size that no number has. each is the size of an element."""
+            """The type of what has only a size: byte, word or dword, or an
+            array of them for a size that none has. each is the size of an
+            element."""
             if each not in (1, 2, 4) or size % each:
                 each = size if size in (1, 2, 4) and not each else 1
             if each not in self.types:
-                self.types[each] = self.add("base_type", name=f"uint{each * 8}", encoding=Dwarf.UNSIGNED, byte_size=each)
+                name = {1: "byte", 2: "word", 4: "dword"}[each]
+                self.types[each] = self.add("base_type", name=name, encoding=Dwarf.UNSIGNED, byte_size=each)
             return self.types[each] if size == each else self.array(self.types[each], size // each)
 
         def array(self, of, count):
@@ -2179,8 +2182,6 @@ class Symbols(dict):
     # What each lookup reads, and why a Line does not have it.
     _FORMS = {
         "": ("value", None),
-        "address": ("value", "is a #define"),
-        "define": ("value", "is not a #define"),
         "sizeof": ("size", "has no size"),
         "countof": ("count", "is not an array"),
     }
@@ -2320,14 +2321,13 @@ class Symbols(dict):
             raise KeyError(f"symbol '{text}' is not defined")
         field, why = Symbols._FORMS[form]
         if form:
-            kind = "define" if form == "define" else "address"
-            kept = [s for s in lines if s.kind == kind]
+            kept = [s for s in lines if s.kind == "address"]
         else:
             kept = lines
         values = {getattr(s, field) for s in kept}
         # A size or a count that one Line has and another has not is
         # ambiguous, so it is refused only when no Line has it.
-        if not kept or values == {None} and form in ("sizeof", "countof"):
+        if form and values <= {None}:
             raise KeyError(f"'{text}' {why}")
         if len(values) == 1 and None not in values:
             return values.pop(), kept[0]
@@ -2339,14 +2339,6 @@ class Symbols(dict):
 
     def __missing__(self, name):
         return self._find("", name)
-
-    def address(self, name):
-        """The address of a variable, a function or a label."""
-        return self._find("address", name)
-
-    def define(self, name):
-        """The value of a #define."""
-        return self._find("define", name)
 
     def sizeof(self, name):
         """The size of a variable in bytes."""
@@ -2951,7 +2943,7 @@ class Emu:
             except ScriptError as e:
                 message = [f"{caller.f_code.co_filename}:{n}: error: {e}"]
                 if e.reason:
-                    printed = self._ask("stdout[-4000:]").replace("\r\n", "\n")
+                    printed = self._ask(".stdout[-4000:]").replace("\r\n", "\n")
                     # As escapes, or a program that clears the screen clears the error.
                     printed = re.sub(r"[\0-\x08\x0b-\x1f\x7f]", lambda c: f"\\x{ord(c[0]):02X}", printed)
                     message += [self._status(), *printed.rstrip("\n").split("\n")[-20:]]
@@ -2977,7 +2969,7 @@ class Emu:
 
     def _status(self) -> str:
         """The status as the line that a script which fails prints."""
-        status = self._ask("status")
+        status = self._ask(".status")
         words = [f"PC=${status['pc']:04X}"]
         words += [f"{name.upper()}=${status[name]:02X}" for name in "a x y sp p op busy".split()]
         words.append(f"RESB={status['running']:d}")

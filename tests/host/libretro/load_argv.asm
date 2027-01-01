@@ -4,8 +4,8 @@
 .include "test.inc"
 
         .xram
-        .segment TABLE, at=$0100, type=bss
-table:  .bss 256
+        .segment TABLE, at=$0100
+table:  .res 256
         .end
 
 reset:  argv

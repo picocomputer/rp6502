@@ -10,61 +10,59 @@ import sys
 
 import rp6502
 
-# Lookups in adventure.elf, as (form, text, message): "" is a plain name.
+# Lookups in adventure.elf, as (form, name, message): "" is a name alone.
 # The emulator fails each with the message, as Python's KeyError does.
 LOOKUPS = [
     ("", "LEVELS",
      "symbol 'LEVELS' is ambiguous: src/shop.c/LEVELS src/upgrades.c/LEVELS"),
     ("", "events",
      "symbol 'events' is ambiguous: src/game.c/events src/main.c/events"),
-    ("address", "events",
-     "symbol 'events' is ambiguous: src/game.c/events src/main.c/events"),
     ("sizeof", "hit", "symbol 'hit' is ambiguous: src/game.c/hit src/sound.c/hit"),
     ("countof", "hit", "symbol 'hit' is ambiguous: src/game.c/hit src/sound.c/hit"),
     ("countof", "events", "'events' is not an array"),
-    ("countof", "src/game.c/hit", "'src/game.c/hit' is not an array"),
-    ("address", "XRAM_PSG", "'XRAM_PSG' is a #define"),
-    ("define", "table", "'table' is not a #define"),
+    ("sizeof", "XRAM_PSG", "'XRAM_PSG' has no size"),
     ("sizeof", "main", "'main' has no size"),
     ("countof", "stdout", "'stdout' is not an array"),
     ("", "gone", "'gone' is not in the linked program"),
-    ("address", "gone", "'gone' is not in the linked program"),
-    ("sizeof", "src/shop.c/nope", "symbol 'src/shop.c/nope' is not defined"),
-    ("define", "src/other.c/LEVELS", "symbol 'src/other.c/LEVELS' is not defined"),
+    ("sizeof", "nope", "symbol 'nope' is not defined"),
     ("", "both", "symbol 'both' is ambiguous: src/game.c/both"),
     ("", "L0010", "symbol 'L0010' is ambiguous"),
     ("", "XRAM_PSGG", "symbol 'XRAM_PSGG' is not defined"),
     ("", "dude.name", "symbol 'dude.name' is not defined"),
     ("", "dude_t", "symbol 'dude_t' is not defined"),
-    ("define", "dude.at", "'dude.at' is not a #define"),
     ("", "hero", "'hero' is not in memory as it is declared"),
-    ("address", "hero", "'hero' is not in memory as it is declared"),
     ("", "foe.y", "'foe.y' is not in memory as it is declared"),
     ("", "team.x", "'team.x' is not in memory as it is declared"),
     ("", "tail", "'tail' is not in memory as it is declared"),
     ("", "hits", "'hits' is not in memory as it is declared"),
     ("", "speed", "'speed' is not in memory as it is declared"),
     ("", "never", "'never' is not in the linked program"),
-    ("address", "unused", "'unused' is not in the linked program"),
+    ("", "unused", "'unused' is not in the linked program"),
     ("", "player.z", "symbol 'player.z' is not defined"),
+]
+
+# The same of a path, which only Python takes.
+PATHS_FAIL = [
+    ("countof", "src/game.c/hit", "'src/game.c/hit' is not an array"),
+    ("sizeof", "src/shop.c/nope", "symbol 'src/shop.c/nope' is not defined"),
+    ("", "src/other.c/LEVELS", "symbol 'src/other.c/LEVELS' is not defined"),
 ]
 
 # Lookups that work, as (form, text, value).
 FOUND = [
     ("sizeof", "table", 14), ("countof", "table", 7),
     ("sizeof", "src/sound.c/hit", 8), ("countof", "src/sound.c/hit", 8),
-    ("sizeof", "src/game.c/hit", 1), ("define", "src/shop.c/LEVELS", 3),
-    ("define", "src/upgrades.c/LEVELS", 5), ("sizeof", "events", 1),
-    ("address", "src/game.c/events", 0x1700), ("", "src/main.c/events", 0x1701),
-    ("address", "table", 0x1500), ("define", "both", 0x10),
-    ("address", "both", 0x1600), ("sizeof", "gone", 6), ("countof", "gone", 3),
-    ("sizeof", "src/main.c/table", 14), ("define", "src/any.c/XRAM_PSG", 0x1200),
-    ("address", "src/x.c/stdout", 0x1400), ("", "stdout", 0x1400),
-    ("", "NEG", -20), ("", "src/shop.c/LEVELS", 3),
+    ("sizeof", "src/game.c/hit", 1), ("", "src/shop.c/LEVELS", 3),
+    ("", "src/upgrades.c/LEVELS", 5), ("sizeof", "events", 1),
+    ("", "src/game.c/events", 0x1700), ("", "src/main.c/events", 0x1701),
+    ("", "table", 0x1500), ("sizeof", "both", 4), ("sizeof", "gone", 6), ("countof", "gone", 3),
+    ("sizeof", "src/main.c/table", 14), ("", "src/any.c/XRAM_PSG", 0x1200),
+    ("", "src/x.c/stdout", 0x1400), ("", "stdout", 0x1400),
+    ("", "NEG", -20),
     ("", "dude.lives", 0x1800), ("", "dude.at.y", 0x1803), ("sizeof", "dude.at", 4),
-    ("", "dude_t.at.y", 3), ("define", "at_t.y", 2), ("", "dude.size", 5),
+    ("", "dude_t.at.y", 3), ("", "at_t.y", 2), ("", "dude.size", 5),
     ("", "dude_t.at.size", 4), ("", "dudes.at", 0x1811), ("", "dudes.size", 15),
-    ("countof", "dudes", 3), ("address", "src/game.c/dude.at.x", 0x1801),
+    ("countof", "dudes", 3), ("", "src/game.c/dude.at.x", 0x1801),
     ("", "player.y", 0x1822), ("", "blip", 0x1840), ("", "hero.y", 0x1860),
     ("", "foe.l", 0x1875), ("", "row", 0x1880), ("", "bits.g", 0x18D2),
     ("", "bits.w", 0x18D4), ("", "gone.size", 6),
@@ -85,15 +83,24 @@ CASES = [
     (["uint8(xram(XRAM_PSGG)) = $00"], "symbol 'XRAM_PSGG' is not defined"),
     (["expect XRAM_PSG // 0"], "division by zero"),
     (["expect XRAM_PSG +"], "expected a value after '+'"),
-    (["keyboard.NOPE = 1"], "'keyboard' has no attribute 'NOPE'"),
+    ([".keyboard.NOPE = 1"], "'keyboard' has no attribute 'NOPE'"),
     (["input NOPE"], "unknown key 'NOPE'"),
     # A character in single quotes is a number, and a # in it begins no comment.
     (["uint8($1000) = ['h', ' ', ')', '#', '\\''] # these", "expect uint8($1000, 5) == [104, 32, 41, 35, 39]",
       "expect uint8($1003) == '#' # this", "wait uint8($1002) == ')' within 1", "expect 'text'"],
      "expected a character, but string of length 4 found"),
     (["expect nope == '('"], "symbol 'nope' is not defined"),
-    # A path is only for the text of a lookup. Outside one, / divides.
+    # catches: a name of the program that is taken for the machine's, and the other way.
+    (["expect stdout == $1400 and .stdout != $1400 and uint8(stdout) == uint8($1400)", "stdout = \"\""],
+     "cannot assign to 'stdout'"),
+    (["expect mouse"], "symbol 'mouse' is not defined"),
+    (["expect .table"], "invalid syntax: '.table'"),
+    (["poke .mouse 1"], "expected memory, not '.mouse'"),
+    (["expect crc(screenshot)"], "symbol 'screenshot' is not defined"),
+    # A / divides.
     (["expect src/game.c/events"], "expected an integer, not 'float'"),
+    (["expect sizeof(src/game.c/events)"], "invalid syntax: '/'"),
+    (["expect address(table)"], "invalid syntax: '('"),
     (["expect sizeof(table"], "'(' was never closed"),
     (["expect 1 + sizeof( )"], "invalid syntax: ')'"),
     # A number in memory says its size, and its memory.
@@ -174,6 +181,7 @@ NAMES = [
     ("(table)", {"address": 0x1500, "size": 14, "type": None}),
     ("tiles", {"address": 0x3000, "size": 4, "type": None, "memory": "xram"}),
     ("main", {"address": 0x210, "type": None}),
+    ("stdout", {"address": 0x1400, "size": 2, "type": None}),
     ("XRAM_PSG", 0x1200),
     ("dude_t.at.y", 3),
     ("sizeof(table)", 14),
@@ -254,7 +262,7 @@ def check(sym, found, lookups):
 def test_symbols_python():
     with rp6502.Emu() as emu:
         sym = emu.sym
-    errors = check(sym, FOUND, LOOKUPS)
+    errors = check(sym, FOUND, LOOKUPS + PATHS_FAIL)
     # A plain name with one value is in the dict, and only such a name.
     if "table" not in sym or "LEVELS" in sym or "gone" in sym:
         errors.append(f"the dict holds {sorted(sym)}")

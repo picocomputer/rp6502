@@ -68,7 +68,7 @@ rp6502_add_script_test(NAME options COMMAND options.py
     --miss 5 --memse 1234 ${ADVENTURE_ROM})
 
 foreach(_test routines registers_of_the_6502 canvas_size call_that_does_not_return state_after_call call_in_another_machine profile profile_of_a_swap
-    profile_of_the_next_program memories)
+    profile_of_the_next_program types memories)
     rp6502_add_script_test(NAME ${_test} COMMAND routines.asm)
 endforeach()
 foreach(_test one_stop_each_turn wai call_while_held store_to_the_vector)

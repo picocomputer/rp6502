@@ -2,8 +2,8 @@
 ; always there, boot code that comes with it, and two dialects that take turns
 ; in all the memory below, each with a cache where overlays come and go.
 .segment LOADER, end=$FF00                      ; always there
-dialect: .byte 0                                ; which dialect is in
-greets: .byte 0                                 ; 1 while the greeting shows
+dialect: .uint8 0                               ; which dialect is in
+greets: .uint8 0                                ; 1 while the greeting shows
 reset:  jmp boot.boot_run
 
 .overlay boot, with=LOADER                      ; comes with the loader; just under it
@@ -14,8 +14,8 @@ boot_run: lda #5
 .end
 
 .xram
-.segment PARTS, at=$0000, type=bss
-parts:  .bss 1                                  ; 1 while the parting shows
+.segment PARTS, at=$0000, type=res
+parts:  .res uint8                              ; 1 while the parting shows
 .region xr_tab, at=$C400, max=$DB00             ; the tables of the dialect that is in
 .end
 
@@ -32,9 +32,9 @@ greeting: .byte "TWO DIALECTS", 0
 .for D in (5, 4)
 .overlay dialect{D}, loaded=dialect, is=D
 DIALECT = D
-.segment ZEROPAGE, at=$0000, max=$E7, type=bss
+.segment ZEROPAGE, at=$0000, max=$E7, type=res
 .region  zpcode, at=$E7, max=$0100
-.segment LINEBUFS, at=$0200, size=$0200, type=bss
+.segment LINEBUFS, at=$0200, size=$0200, type=res
 .region  frames, at=$0900, end=main.start       ; the cache
 .region  main, end=LOADER.start, holds=(HEADER, CODE)
 
@@ -49,7 +49,7 @@ DIALECT = D
 .end
 .overlay sound, in=frames, end=main.start, loaded=snd_in
 .segment SSZ
-.segment SVZ, type=bss
+.segment SVZ, type=res
 .end
 .overlay music, in=frames, end=main.start, loaded=snd_in
 .segment MSZ
@@ -64,7 +64,7 @@ DIALECT = D
 .end
 
 ; at the bottom of the cache: a mode at a time, after the variables of any mode
-.segment GVARS, in=frames, type=bss
+.segment GVARS, in=frames, type=res
 .for n, m in enumerate("ABC", 1)
 .overlay mode{m}, in=frames, after=GVARS, loaded=g_mode, is=n
 .segment DRAW

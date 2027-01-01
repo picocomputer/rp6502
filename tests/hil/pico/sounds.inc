@@ -18,7 +18,7 @@ sounds_start:
 :       lda     psg_voices,x
         sta     RIA_RW0
         inx
-        cpx     #size(psg_voices, psg_voices_end)
+        cpx     #size(psg_voices)
         bne     :-
 
         xreg    0, 1, 1, opl
@@ -30,7 +30,7 @@ sounds_start:
         sta     RIA_RW0
         inx
         inx
-        cpx     #size(opl_registers, opl_registers_end)
+        cpx     #size(opl_registers)
         bne     :-
 
         open_file "PCM:48000,16,2", #O_WRONLY
@@ -47,7 +47,6 @@ psg_voices:
         .byte   (60 * voice - 210) & $FE | 1    ; from left to right, the gate
         .byte   0
 .end
-psg_voices_end:
 
 ; Pairs: a register and its value.
 OPERATORS = (0, 1, 2, 8, 9, 10, 16, 17, 18)     ; the first of each channel
@@ -67,6 +66,5 @@ opl_registers:
         .byte   $A0+channel, <($150 + $18 * channel)    ; the frequency, low
         .byte   $B0+channel, $30 | >($150 + $18 * channel)      ; key on, block 4
 .end
-opl_registers_end:
 .end
 .end

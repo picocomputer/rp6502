@@ -47,15 +47,15 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 
 july:       .word 0, 0, 12, 1, 6, 125, 2, 181, 0    ; 2025-07-01 12:00:00, a Tuesday
 
-page:       .res 2
-length:     .res 2
-refused:    .res 2
-errno:      .res 2
-got:        .res 2
-now:        .res 8              ; seconds
-utc:        .res tm.size
-local:      .res tm.size
-new_page:   .res 2
+page:       .uint16 0
+length:     .uint16 0
+refused:    .int16 0
+errno:      .uint16 0
+got:        .int16 0
+now:        .int64 0            ; seconds
+utc:        .byte [0] * tm.size
+local:      .byte [0] * tm.size
+new_page:   .uint16 0
 
 def test_clk(rom):
     os.environ["TZ"] = "PST8"
@@ -65,7 +65,7 @@ def test_clk(rom):
         before = int(clock.time()) - 1
         emu("""
             wait "[café -0800]"
-            wait status.exit == 0
+            wait .status.exit == 0
             expect uint16(page) == 437
             # Ten bytes in the code page. Counted in UTF-8 it would be 11.
             expect uint16(length) == 10
@@ -86,6 +86,6 @@ def test_clk(rom):
             # The code page that the program set is gone when it runs again.
             uint16(page) = 0
             start
-            wait status.exit == 0
+            wait .status.exit == 0
             expect uint16(page) == 437
             """)

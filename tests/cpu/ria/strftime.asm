@@ -6,8 +6,8 @@
 NEW_YEAR = 1735732800                       ; 2025-01-01 12:00:00 UTC
 
 .xram
-        .segment RESULT, at=$0000, type=bss
-result: .bss 64
+        .segment RESULT, at=$0000
+result: .res 64
 .end
 
 reset:  gmtime  #NEW_YEAR

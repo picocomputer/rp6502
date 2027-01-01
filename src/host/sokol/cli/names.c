@@ -25,14 +25,16 @@ static const char *names_text(value_pool_t *pool, const char *fmt, ...)
     return text;
 }
 
-/* rp6502.py makes uint8, uint16 and uint32 of the sizes of cc65 and of assembly, and a
- * struct without members of another size. No compiler has a type of that kind, so it
- * says nothing about the type. */
+/* rp6502.py makes byte, word and dword of the sizes of cc65 and of assembly without a
+ * type, and a struct without members of a struct of cc65. No compiler has a base type
+ * with such a name. */
 static bool names_only_size(const dtype_t *type)
 {
     if (dwarf_type_kind(type) == DW_KIND_STRUCT)
         return !dwarf_type_member_count(type);
-    return dwarf_type_kind(type) == DW_KIND_BASE && !strncmp(dwarf_type_name(type), "uint", 4);
+    const char *name = dwarf_type_name(type);
+    return dwarf_type_kind(type) == DW_KIND_BASE &&
+           (!strcmp(name, "byte") || !strcmp(name, "word") || !strcmp(name, "dword"));
 }
 
 static bool names_integer(const dtype_t *type)

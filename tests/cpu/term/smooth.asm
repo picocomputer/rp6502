@@ -21,7 +21,7 @@ SYNC   = 0
 .end
 
         .org $00
-ptr:    .res 2
+ptr:    .word 0
 
         .org $0200
 reset:
@@ -58,5 +58,5 @@ def test_smooth_paced(emu):
         # holding the output, far more would be.
         run 80
         expect "  30  "
-        expect "  40  " not in stdout
+        expect "  40  " not in .stdout
         """)

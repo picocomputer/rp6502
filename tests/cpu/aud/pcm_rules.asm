@@ -4,36 +4,36 @@
 .include "sound.inc"
 
         .xram
-        .segment SAMPLES, at=$1000, type=bss
-samples: .bss   8192            ; whatever is there: nobody listens
+        .segment SAMPLES, at=$1000
+samples: .res   8192            ; whatever is there: nobody listens
         .end
 
         .org $00
-fd:     .res 1
+fd:     .uint8 0
 
         .org $0200
 answers:
-open_48001:     .res 2          ; 48001 Hz is refused
-errno_48001:    .res 2
-open_48000:     .res 2
-open_busy:      .res 2          ; so is a second open
-errno_busy:     .res 2
-room:           .res 2          ; SEEK_END: the size of the buffer
-write_8192:     .res 2          ; takes the 4096 that fit
-left:           .res 6          ; SEEK_CUR, three times as they play
-sync:           .res 2          ; waits until they have
-left_synced:    .res 2
-write_4096:     .res 2
-emptied:        .res 2          ; SEEK_SET empties the buffer
-left_set:       .res 2
-closed:         .res 2
-reopen:         .res 2
-write_800:      .res 2          ; 100 ms at 8000 Hz, which the close waits out
-vsync_before:   .res 1
-vsync_after:    .res 1
-close_800:      .res 2
-write_exit:     .res 2          ; half a second, which the exit does not
-done:           .res 1
+open_48001:     .int16 0        ; 48001 Hz is refused
+errno_48001:    .uint16 0
+open_48000:     .int16 0
+open_busy:      .int16 0        ; so is a second open
+errno_busy:     .uint16 0
+room:           .int16 0        ; SEEK_END: the size of the buffer
+write_8192:     .int16 0        ; takes the 4096 that fit
+left:           .int16 [0] * 3  ; SEEK_CUR, three times as they play
+sync:           .int16 0        ; waits until they have
+left_synced:    .int16 0
+write_4096:     .int16 0
+emptied:        .int16 0        ; SEEK_SET empties the buffer
+left_set:       .int16 0
+closed:         .int16 0
+reopen:         .int16 0
+write_800:      .int16 0        ; 100 ms at 8000 Hz, which the close waits out
+vsync_before:   .uint8 0
+vsync_after:    .uint8 0
+close_800:      .int16 0
+write_exit:     .int16 0        ; half a second, which the exit does not
+done:           .uint8 0
 
 ; A and X, what a call returned, to a word: keep sync
 .macro keep value
@@ -134,5 +134,5 @@ def test_pcm_rules(emu):
         # The close waits out 100 ms.
         expect 5 <= (uint8(vsync_after) - uint8(vsync_before)) % 256 <= 7
         expect uint16(write_exit) == 4096
-        wait status.exit == 0 within 2
+        wait .status.exit == 0 within 2
         """)

@@ -7,8 +7,8 @@ RECORD  = 10
 LAST    = $10000 - 4 * RECORD
 
         .org $0200
-result: .res 4
-done:   .res 1
+result: .int16 0, 0
+done:   .uint8 0
 
         .org $0300
 reset:  xreg    0, 0, 2, LAST + 1
@@ -30,6 +30,6 @@ def test_gamepad_bounds(emu):
         # $FFD8 is taken with 0.
         expect int16(result, 2) == [-1, 0]
         # Player 3's record is the last ten bytes.
-        pad[3].connected = 1
+        .pad[3].connected = 1
         expect uint8(xram(LAST+3*RECORD)) == $80
         """)

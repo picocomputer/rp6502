@@ -16,13 +16,13 @@ SEEDED       = $1000
 FIXED        = $2000
 BUS_COUNTERS = $FF00
 
-.segment ZEROPAGE, at=$00, type=bss
+.segment ZEROPAGE, at=$00
 counters:                       ; as they go to BUS_COUNTERS
-loops:  .bss    3
-errors: .bss    2
+loops:  .res    uint24
+errors: .res    uint16
 counters_end:
-seed:   .bss    1
-wrong:  .bss    1               ; every bit that a fixed byte had wrong
+seed:   .res    uint8
+wrong:  .res    uint8           ; every bit that a fixed byte had wrong
 
 ; Points RIA_ADDR0 or RIA_ADDR1 at a place in XRAM. A is lost.
 .macro point register, place
@@ -45,7 +45,7 @@ equal:
 reset:  lda     #1
         sta     RIA_STEP0
         sta     RIA_STEP1
-        ldx     #size(counters, counters_end)-1
+        ldx     #counters_end - counters - 1
 @clear: stz     counters,x
         dex
         bpl     @clear
@@ -109,7 +109,7 @@ main:   point   RIA_ADDR0, SEEDED
         inc     loops+2
 @report:
         point   RIA_ADDR0, BUS_COUNTERS
-.for i in range(size(counters, counters_end))
+.for i in range(counters_end - counters)
         lda     counters+i
         sta     RIA_RW0
 .end

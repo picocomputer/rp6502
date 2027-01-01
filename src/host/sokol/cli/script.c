@@ -267,7 +267,7 @@ static bool script_waits(void) { return script.elapsed < script.budget; }
 
 /* ---------------- expect and wait ---------------- */
 
-/* Works out the condition. A text alone is one in stdout. */
+/* Works out the condition. A text alone is one in .stdout. */
 static value_status_t script_holds(bool *holds, value_t *v)
 {
     expr_t *e = &script.e;
@@ -825,17 +825,15 @@ static value_status_t script_statement(void)
     size_t len;
     bool assigned = false;
     script.has_value = true;
-    if (expr_name_alone(&script.e, &name, &len))
+    const expr_only_t only = expr_alone(&script.e, &name, &len);
+    if (only == EXPR_ONLY_NAME)
+        return names_describe(&script.pool, name, len, &script.value);
+    const capture_stream_t stream = only == EXPR_ONLY_WORD ? capture_stream(name, len) : CAPTURE_COUNT;
+    if (stream != CAPTURE_COUNT)
     {
-        const capture_stream_t stream = capture_stream(name, len);
-        if (stream != CAPTURE_COUNT)
-        {
-            script.value = capture_text(stream);
-            capture_drop(stream);
-            return VALUE_OK;
-        }
-        if (!script_word(&script.pool, name, len, NULL))
-            return names_describe(&script.pool, name, len, &script.value);
+        script.value = capture_text(stream);
+        capture_drop(stream);
+        return VALUE_OK;
     }
     const value_status_t status = expr_statement(&script.e, &assigned, &script.value);
     script.has_value = !assigned;

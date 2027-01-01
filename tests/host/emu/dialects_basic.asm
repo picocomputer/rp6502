@@ -1,15 +1,15 @@
 ; The sources of one dialect, and its assets.
 .once
 .segment ZEROPAGE
-g_mode: .bss 1
-ov_on:  .bss 1
-snd_in: .bss 1
+g_mode: .res uint8
+ov_on:  .res uint8
+snd_in: .res uint8
 .in CHRGETZP.CHRCODE
 chrget: inc chrget + 5
         rts
 .end
 .segment LINEBUFS
-linbuf: .bss 80
+linbuf: .res 80
 .segment HEADER
         .byte "BASIC", DIALECT
 .segment CODE
@@ -21,10 +21,10 @@ five:   nop
 .end
         rts
 .segment GVARS
-gvars:  .bss 4
+gvars:  .res 4
 .for m in "ABC"
 .in mode{m}.DRAW
-draw{m}: .res 300 + 100 * "ABC".index(m), DIALECT
+draw{m}: .byte [DIALECT] * (300 + 100 * "ABC".index(m))
 .end
 .end
 .in startup.INIT
@@ -38,16 +38,16 @@ init:   lda #DIALECT
 .end
 .in sound.SSZ
 sound_on: inc snd_in
-        .res 700
+        .byte [0] * 700
 .end
 .in sound.SVZ
-voices: .bss 40
+voices: .res 40
 .end
 .in music.MSZ
-tune:   .res 600, $60 + DIALECT
+tune:   .byte [$60 + DIALECT] * 600
 .end
 .in tables.TABLE
-words:  .res 200, $40 + DIALECT
+words:  .byte [$40 + DIALECT] * 200
 .end
 .overlay groupA
 .segment OV
@@ -55,7 +55,7 @@ ov_own:                         ; a name that only the group has
 .end
 .for g in "AB"
 .in group{g}.OV
-ov{g}:  .res 520 + 30 * "AB".index(g), DIALECT
+ov{g}:  .byte [DIALECT] * (520 + 30 * "AB".index(g))
 .end
 .end
 .asset f"dialect-{DIALECT}", word(dialect{DIALECT}.start), dialect{DIALECT}

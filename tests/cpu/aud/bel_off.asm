@@ -4,7 +4,7 @@
 .include "sound.inc"
 
         .org $0200
-go:     .res 1                  ; the script sets it
+go:     .uint8 0                ; the script sets it
 
         .org $0300
 reset:  ria_attr_set #0, #RIA_ATTR_BEL

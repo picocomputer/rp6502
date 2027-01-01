@@ -56,9 +56,9 @@ arrow:  .byte pixels("2...............")
         .org $F000
 palette: .word $0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF
 
-        .segment TABLET, at=$FF10, type=bss
-tablet: .bss 4                  ; its first byte is the shape
-buttons: .bss 4 * 8             ; the contacts, each with its flags first
+        .segment TABLET, at=$FF10
+tablet: .res 4                  ; its first byte is the shape
+buttons: .res 4 * 8             ; the contacts, each with its flags first
 
 ; Each shape is where its hot spot is, its image, its palette, its size, 16x16
 ; at 4 bits a pixel, and its options. The array ends two bytes short of the end
@@ -73,11 +73,11 @@ shapes: .word   8, 8, target, palette   ; the hot spot in the middle
 .end
 
         .org $00
-shape:  .byte 1
-before: .res 1                  ; the buttons, the last time
-now:    .res 1
-pressed: .res 1
-canvas: .byte 1                 ; 320x240
+shape:  .uint8 1
+before: .uint8 0                ; the buttons, the last time
+now:    .uint8 0
+pressed: .uint8 0
+canvas: .uint8 1                ; 320x240
 
         .org $0200
 reset:  xreg    0, 0, 3, tablet

@@ -3,12 +3,12 @@
 .include "sound.inc"
 
         .xram
-        .segment OPL, at=$F000, type=bss
-opl:    .bss    256
+        .segment OPL, at=$F000
+opl:    .res    256
         .end
 
         .org $0200
-bell:   .res 1                  ; the test sets it before the program starts
+bell:   .uint8 0                ; the test sets it before the program starts
 
         .org $0300
 reset:  xreg    0, 1, 1, opl

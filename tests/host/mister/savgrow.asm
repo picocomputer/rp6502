@@ -48,5 +48,5 @@ check:  cpx     #$FF
         say     "\r\n"
         stp
 
-fd:     .res 1
-chunks: .res 1
+fd:     .uint8 0
+chunks: .uint8 0

@@ -6,8 +6,8 @@
 .include "test.inc"
 
 .xram
-        .segment KEYBOARD, at=$FF10, type=bss
-keyboard: .bss 32
+        .segment KEYBOARD, at=$FF10
+keyboard: .res 32
 .end
 
         .org $0200

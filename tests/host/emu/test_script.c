@@ -90,8 +90,8 @@ UTEST(script, run_is_exact)
  * three bytes of UTF-8), so it starts just after it. */
 UTEST(script, a_full_capture_keeps_its_newest_whole_characters)
 {
-    ASSERT_TRUE(load("expect \"OLD\" not in stdout\n"
-                     "expect stdout[0] == \"K\"\n"
+    ASSERT_TRUE(load("expect \"OLD\" not in .stdout\n"
+                     "expect .stdout[0] == \"K\"\n"
                      "expect \"KEPTa\"\n"
                      "expect \"aNEW\"\n"));
     const size_t size = 65536, keep = 4096;
@@ -108,10 +108,10 @@ UTEST(script, a_full_capture_keeps_its_newest_whole_characters)
 UTEST(script, checks_are_free)
 {
     ASSERT_EQ(frames_for("# nothing but a comment\n\n"), 0ul);
-    ASSERT_EQ(frames_for("pad[0].connected = 1\npad[0].start = 1\npad[0].connected = 0\n"), 0ul);
+    ASSERT_EQ(frames_for(".pad[0].connected = 1\n.pad[0].start = 1\n.pad[0].connected = 0\n"), 0ul);
     ASSERT_EQ(frames_for("run 5\nuint8(xram($0000)) = $A5\nexpect uint8(xram($0000)) == $A5\nrun 5\n"), 10ul);
-    ASSERT_EQ(frames_for("run 5\nexpect status.running\nstop\nexpect not status.running\nrun 5\n"), 10ul);
-    ASSERT_EQ(frames_for("status.seed = 5\nstdout = \"\"\nexpect status.seed == 5\n"), 0ul);
+    ASSERT_EQ(frames_for("run 5\nexpect .status.running\nstop\nexpect not .status.running\nrun 5\n"), 10ul);
+    ASSERT_EQ(frames_for(".status.seed = 5\n.stdout = \"\"\nexpect .status.seed == 5\n"), 0ul);
     ASSERT_EQ(script_exit_code(), 0);
 }
 
@@ -119,16 +119,16 @@ UTEST(script, checks_are_free)
  * them. */
 UTEST(script, locks_start_off)
 {
-    ASSERT_EQ(frames_for("expect not keyboard.num\n"), 0ul);
+    ASSERT_EQ(frames_for("expect not .keyboard.num\n"), 0ul);
     ASSERT_EQ(keyboard_get_locks(), 0);
-    ASSERT_EQ(frames_for("keyboard.num = 1\nkeyboard.scroll = 1\nexpect keyboard.num\n"), 0ul);
+    ASSERT_EQ(frames_for(".keyboard.num = 1\n.keyboard.scroll = 1\nexpect .keyboard.num\n"), 0ul);
     ASSERT_EQ(keyboard_get_locks(), KEYBOARD_LED_NUMLOCK | KEYBOARD_LED_SCROLLLOCK);
 }
 
 UTEST(script, budget_is_exact)
 {
     ASSERT_EQ(frames_for("wait \"no program says this\" within 5\n"), 5ul);
-    ASSERT_EQ(frames_for("wait not status.running within 7\n"), 7ul);
+    ASSERT_EQ(frames_for("wait not .status.running within 7\n"), 7ul);
     ASSERT_EQ(frames_for("wait 0\n"), 600ul);
     ASSERT_EQ(frames_for("run to $FE00 within 4\n"), 4ul);
     ASSERT_NE(script_exit_code(), 0);
@@ -161,13 +161,13 @@ UTEST(script, a_line_has_any_length)
  * sets and checks whole, at no cost in frames. */
 UTEST(script, the_clipboard_reads_back)
 {
-    ASSERT_EQ(frames_for("clipboard = \"one\\ttwo\"\n"
-                         "expect clipboard == \"one\\ttwo\"\n"
-                         "expect clipboard != \"one\"\n"),
+    ASSERT_EQ(frames_for(".clipboard = \"one\\ttwo\"\n"
+                         "expect .clipboard == \"one\\ttwo\"\n"
+                         "expect .clipboard != \"one\"\n"),
               0ul);
     ASSERT_EQ(script_exit_code(), 0);
     ASSERT_STREQ(host_clipboard_get(), "one\ttwo");
-    ASSERT_EQ(frames_for("expect clipboard == \"two\"\n"), 0ul);
+    ASSERT_EQ(frames_for("expect .clipboard == \"two\"\n"), 0ul);
     ASSERT_NE(script_exit_code(), 0);
 }
 
@@ -259,7 +259,7 @@ UTEST(debugger, a_free_machine_goes_on)
                               "uint8(deep)", NULL}, 1, &frames);
     ASSERT_STREQ(answers, "3\ntrue\n-\n-\n\"a\\n\"\n!symbol 'nope' is not defined\n-\n9\n");
     ASSERT_EQ(frames, 0ul);
-    ASSERT_STREQ(ASK("status.a = 5", "status.running", "expect 0", "run nope", "wait nope", "wait -\"a\"", "input \"a\""),
+    ASSERT_STREQ(ASK(".status.a = 5", ".status.running", "expect 0", "run nope", "wait nope", "wait -\"a\"", "input \"a\""),
                  "-\ntrue\n!expected 0, got 0\n!symbol 'nope' is not defined\n!symbol 'nope' is not defined\n"
                  "!bad operand type for unary -: 'str'\n-\n");
     ASSERT_FALSE(dbg_is_stopped());
@@ -279,9 +279,9 @@ UTEST(debugger, what_runs_a_free_machine_holds_it)
         const char *line, *look, *want;
     } cases[] = {
         {"run 3", "1", "-\n1\n"},
-        {"run to second", "status.pc == second", "-\ntrue\n"},
-        {"call twice 4", "status.a", "-\n8\n"},
-        {"call twice 4 within 9", "status.a", "-\n8\n"},
+        {"run to second", ".status.pc == second", "-\ntrue\n"},
+        {"call twice 4", ".status.a", "-\n8\n"},
+        {"call twice 4 within 9", ".status.a", "-\n8\n"},
         {"call forever within 2", "1", "!call forever timed out after 2 frames at $"},
         {"wait 1", "1", "-\n1\n"},
         {"wait 0 within 2", "1", "!wait 0 timed out after 2 frames, got 0\n1\n"},
@@ -307,32 +307,32 @@ UTEST(debugger, a_held_machine_is_held_again)
     const uint16_t main_at = address("main"), second = address("second");
     ASSERT_EQ(dbg_stop_pc(), main_at);
     /* What needs no frame leaves it where it is. */
-    ASSERT_STREQ(ASK("status.pc == main", "expect 1", "wait 1", "uint8(deep) = 1"), "true\n-\n-\n-\n");
+    ASSERT_STREQ(ASK(".status.pc == main", "expect 1", "wait 1", "uint8(deep) = 1"), "true\n-\n-\n-\n");
     ASSERT_EQ(reported, 0);
     ASSERT_STREQ(ASK("run 2"), "-\n");
     ASSERT_TRUE(dbg_is_stopped());
     ASSERT_EQ(reported, 1);
-    ASSERT_STREQ(ASK("run to main", "status.pc == main"), "-\ntrue\n");
+    ASSERT_STREQ(ASK("run to main", ".status.pc == main"), "-\ntrue\n");
     ASSERT_EQ(reported, 2);
     ASSERT_EQ(reported_at, main_at);
     /* The routine's registers are there until the program goes on, also when it is
      * the debugger that lets it. */
     dbg_add_breakpoint(main_at);
-    ASSERT_STREQ(ASK("call twice 21 1 9", "status.a", "status.pc == main"), "-\n42\ntrue\n");
+    ASSERT_STREQ(ASK("call twice 21 1 9", ".status.a", ".status.pc == main"), "-\n42\ntrue\n");
     ASSERT_EQ(reported, 3);
     dbg_clear_breakpoints();
     dbg_add_breakpoint(second);
     dbg_continue();
     turn();
     ASSERT_TRUE(dbg_is_stopped());
-    ASSERT_STREQ(ASK("status.a == $5A and status.pc == second"), "true\n");
+    ASSERT_STREQ(ASK(".status.a == $5A and .status.pc == second"), "true\n");
     /* A failure holds it too. */
     dbg_clear_breakpoints();
     reported = 0;
     ASSERT_STREQ(ASK("wait 0 within 3"), "!wait 0 timed out after 3 frames, got 0\n");
     ASSERT_TRUE(dbg_is_stopped());
     ASSERT_EQ(reported, 1);
-    ASSERT_STREQ(ASK("status.a = 3", "status.a", "status.pc = reset", "status.pc == reset"), "-\n3\n-\ntrue\n");
+    ASSERT_STREQ(ASK(".status.a = 3", ".status.a", ".status.pc = reset", ".status.pc == reset"), "-\n3\n-\ntrue\n");
     ASSERT_EQ(dbg_stop_pc(), address("reset"));
 }
 

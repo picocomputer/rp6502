@@ -13,10 +13,10 @@ import json, rp6502, types
 castle_copy: .byte castle
 cave_copy:   .byte cave
 
-.segment ZEROPAGE, at=$10, type=bss
-turns:  .bss 2
-deep:   .bss 1
-goes:   .bss 1
+.segment ZEROPAGE, at=$10
+turns:  .res uint16
+deep:   .res uint8
+goes:   .res uint8
 
 .in castle.CASTLE
 draw:   ldx #100                ; 100 turns
@@ -36,8 +36,8 @@ hum:    ldx #10
 .end
 
 .xram
-.segment MOTE, at=$C400, type=bss
-mote:   .bss 2                  ; the program writes it through RIA_RW0
+.segment MOTE, at=$C400
+mote:   .res 2                  ; the program writes it through RIA_RW0
 .end
 
 .segment CODE, at=$0200
@@ -104,6 +104,22 @@ recurse:                        ; A levels deep
 small:  xreg    1, 0, 0, 2      ; a canvas of 320 x 180
         rts
 
+cold:   .int16 -5
+steps:  .int8 -1, 0, 127
+depth:  .int24 -100000
+debt:   .int64 -2
+stars:  .uint64 $FFFFFFFFFFFFFFFF
+bare:   .word $FFFB
+pair:   .word 1, 2
+
+.struct Ball
+x:      .res int16
+y:      .res 2
+spin:   .res int8 * 2
+.end
+.segment ROOM
+ball:   .res Ball
+
 def test_canvas_size(emu):
     """A screenshot has the size of the canvas."""
     def size():
@@ -120,17 +136,17 @@ def test_routines(emu):
     emu("""
         run to main
         call twice 21 1 9
-        expect status.a == 42 and status.x == 9 and status.y == 9
-        call twice status.a
-        expect status.a == 84
+        expect .status.a == 42 and .status.x == 9 and .status.y == 9
+        call twice .status.a
+        expect .status.a == 84
         # The program goes on with the registers that it had.
         run to main
-        expect status.a == $5A and status.x == $A5 and status.y == $3C
+        expect .status.a == $5A and .status.x == $A5 and .status.y == $3C
         run 1
         call twice 1
-        expect status.a == 2
+        expect .status.a == 2
         run to main
-        expect status.a == $5A and status.x == $A5 and status.y == $3C
+        expect .status.a == $5A and .status.x == $A5 and .status.y == $3C
         uint8(deep) = 0
         call recurse 7
         expect uint8(deep) == 7
@@ -139,38 +155,38 @@ def test_routines(emu):
 ; catches: a call that times out and leaves its registers, its stack or its place behind.
 def test_call_that_does_not_return(emu):
     for routine in "main", "forever":
-        before = emu("run to main\nstatus")
+        before = emu("run to main\n.status")
         try:
             emu(f"call {routine} 1 2 3")
         except rp6502.ScriptError as e:
             assert e.reason.startswith(f"call {routine} 1 2 3 timed out after 600 frames at $"), e
         else:
             raise AssertionError("it returned")
-        assert emu("status") == before
-        emu("run to main\nexpect status.a == $5A and status.x == $A5 and status.y == $3C and status.sp == %d" % before["sp"])
+        assert emu(".status") == before
+        emu("run to main\nexpect .status.a == $5A and .status.x == $A5 and .status.y == $3C and .status.sp == %d" % before["sp"])
 
 ; catches: a register that is set in the middle of an instruction, or lost after a call.
 def test_registers_of_the_6502(emu):
     emu("""
         run 1
-        status.pc = reset
-        expect status.pc == reset
+        .status.pc = reset
+        expect .status.pc == reset
         run to main
-        status.a = 1
-        status.x = 2
-        status.y += 3
-        expect status.pc == main
+        .status.a = 1
+        .status.x = 2
+        .status.y += 3
+        expect .status.pc == main
         run to second
-        expect status.a == 1 and status.x == 2 and status.y == $3F
+        expect .status.a == 1 and .status.x == 2 and .status.y == $3F
         call twice 5
-        status.x = 7
-        status.sp -= 1
-        status.p |= 8
+        .status.x = 7
+        .status.sp -= 1
+        .status.p |= 8
         run to main
-        expect status.a == 1 and status.x == 7 and status.sp == $FC and status.p & 8
+        expect .status.a == 1 and .status.x == 7 and .status.sp == $FC and .status.p & 8
     """)
     for turn in range(20):
-        emu("run 1\nstatus.a = 77\nexpect status.a == 77\nrun to main\nexpect status.a == 77")
+        emu("run 1\n.status.a = 77\nexpect .status.a == 77\nrun to main\nexpect .status.a == 77")
 
 ; catches: a savestate made after call that has the routine's registers.
 def test_state_after_call(emu):
@@ -181,29 +197,29 @@ def test_state_after_call(emu):
         call twice 3
         state load "called.sta"
         run to main
-        expect status.a == $5A and status.x == $A5 and status.y == $3C
+        expect .status.a == $5A and .status.x == $A5 and .status.y == $3C
     """)
 
 ; catches: a routine that returns to where the machine before stood.
 def test_call_in_another_machine(emu):
-    rom = emu("status.rom")
+    rom = emu(".status.rom")
     emu(f"""
         run to main
         state save "main.sta"
         run to second
         state load "main.sta"
-        expect status.pc == main
+        expect .status.pc == main
         call twice 3
-        expect status.a == 6 and status.pc == main
+        expect .status.a == 6 and .status.pc == main
         stop
         start
         call twice 3
-        expect status.a == 6
+        expect .status.a == 6
         run to main
         stop
         load "{rom}"
         call twice 3
-        expect status.a == 6
+        expect .status.a == 6
     """)
 
 def profile(emu):
@@ -214,7 +230,7 @@ def profile(emu):
 
 ; catches: counts of the program before kept under the overlays of the next one.
 def test_profile_of_the_next_program(emu):
-    rom = emu("status.rom")
+    rom = emu(".status.rom")
     emu(f"""
         run to main
         profile start
@@ -277,11 +293,25 @@ def test_profile_of_a_swap(emu):
     emu(f"profile start\ncall hum\nuint8($4000) = {castle}\ncall $4000")
     assert runs(profile(emu)) == each_once
 
+; catches: a number of assembly without its sign or without its type, and a type made up for what has only a size.
+def test_types(emu):
+    emu("run to main\nint16(ball) = -3\nuint16(ball.y) = 7\nint8(ball.spin) = [-128, 1]")
+    for name, kind, value in [
+        ("cold", "int16", -5), ("steps", "int8[3]", [-1, 0, 127]), ("depth", "int24", -100000), ("debt", "int64", -2),
+        ("stars", "uint64", 2**64 - 1), ("turns", "uint16", emu("uint16(turns)")), ("ball.x", "int16", -3),
+        ("ball.spin", "int8[2]", [-128, 1]), ("ball", "struct Ball", {"x": -3, "y": None, "spin": [-128, 1]}),
+    ]:
+        got = emu(name)
+        assert got == {"address": emu(f"{name} + 0"), "type": kind, "value": value}, got
+    for name, size in ("bare", 2), ("pair", 4), ("ball.y", 2):
+        got = emu(name)
+        assert got == {"address": emu(f"{name} + 0"), "size": size, "type": None}, got
+
 def test_memories(emu):
     emu("run to main\ncall to_castle")
     assert emu("uint8(draw)") == 0xA2 and emu("uint8(draw + 1)") == 100
     assert emu("uint8(draw, 2)") == [0xA2, 0x64] and emu("uint16(0x4000)") == 0x64A2
-    assert emu("address(draw) + 1") == 0x4001
+    assert emu("draw + 1") == 0x4001
     assert emu("draw") == {"address": 0x4000, "type": "function", "overlay": "castle"}
     # Both ways of writing are for an overlay too.
     emu("uint8(draw + 1) = 5\nexpect uint8(draw + 1) == 5\npoke uint8(draw + 1) 6\nexpect uint8(draw + 1) == 6")

@@ -5,19 +5,19 @@
 .include "test.inc"
 
 .xram
-        .segment MOUSE, at=$FF00, type=bss
+        .segment MOUSE, at=$FF00
 mouse:                          ; its five bytes
-buttons: .bss 1
-x_moves: .bss 1
-y_moves: .bss 1
-wheel:  .bss 1
-pan:    .bss 1
+buttons: .res uint8
+x_moves: .res uint8
+y_moves: .res uint8
+wheel:  .res uint8
+pan:    .res uint8
 mouse_end:
 
-        .segment MIRROR, at=$FF50, type=bss
-mirror: .bss size(mouse, mouse_end)
+        .segment MIRROR, at=$FF50
+mirror: .res mouse_end - mouse
         .segment TICKS, after=MIRROR
-ticks:  .byte 0
+ticks:  .uint8 0
 .end
 
 PERIOD  = $FFFF                 ; about 8.2 ms at 8 MHz
@@ -43,7 +43,7 @@ irq:    pha
         store   RIA_STEP1, 1
         store   RIA_ADDR1, <mirror
         store   RIA_ADDR1+1, >mirror
-        ldx     #size(mouse, mouse_end)
+        ldx     #mouse_end - mouse
 copy:   lda     RIA_RW0
         sta     RIA_RW1
         dex
@@ -72,26 +72,26 @@ def test_pointer(emu):
         # default 8 MHz clock and ten 60 Hz frames hold twenty interrupts.
         expect uint8(ticks) == 20
 
-        mouse.left = 1
+        .mouse.left = 1
         wait uint8(mirror) == 1
         expect uint8(buttons, 5) == [1, 0, 0, 0, 0]
 
-        mouse.x += 60
-        mouse.y += 40
+        .mouse.x += 60
+        .mouse.y += 40
         wait uint8(mirror+1) == 60
         expect uint8(buttons, 3) == [1, 60, 40]
         expect uint8(mirror, 3) == [1, 60, 40]
 
-        mouse.x += 60
-        mouse.y += 40
+        .mouse.x += 60
+        .mouse.y += 40
         wait uint8(mirror+1) == 120
         expect uint8(mirror, 3) == [1, 120, 80]
 
-        mouse.wheel += 3
+        .mouse.wheel += 3
         wait uint8(mirror+3) == 3
         expect uint8(buttons, 5) == [1, 120, 80, 3, 0]
 
-        mouse.left = 0
+        .mouse.left = 0
         wait uint8(mirror) == 0
         expect uint8(mirror, 5) == [0, 120, 80, 3, 0]
         """)

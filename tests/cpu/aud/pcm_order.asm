@@ -16,11 +16,11 @@ bytes_xram: .byte stream(0, sum(FROM_XRAM))
         .end
 
         .org $00
-fd:     .res 1
+fd:     .uint8 0
 
         .org $0200
-counts: .res 2 * len(FROM_XRAM + FROM_XSTACK)   ; what each write returns
-done:   .res 1
+counts: .int16 [0] * len(FROM_XRAM + FROM_XSTACK)   ; what each write returns
+done:   .uint8 0
 
         .org $0300
 reset:  open_file "PCM:1,8,1", #O_WRONLY

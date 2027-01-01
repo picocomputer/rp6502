@@ -6,9 +6,9 @@
 ANSWER_MAX = 15
 
 .in ZEROPAGE
-answer: .bss    ANSWER_MAX
-length: .bss    1               ; how many bytes of it came
-waited: .bss    2
+answer: .res    ANSWER_MAX
+length: .res    uint8           ; how many bytes of it came
+waited: .res    uint16
 .end
 
 ; An answer to its final byte, or what came of it before about a second with

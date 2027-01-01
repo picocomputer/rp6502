@@ -237,6 +237,13 @@ static void mem_choose(uint32_t a)
     select_set(SELECT_MEMORY, g_mem == MEM_XRAM, start, bytes);
 }
 
+/* Whether a type is int8 to int64, which no base type of C is named. */
+static bool can_be_negative(const dtype_t *type)
+{
+    return dwarf_type_kind(type) == DW_KIND_BASE && dwarf_type_encoding(type) == DW_ATE_signed &&
+           !std::strncmp(dwarf_type_name(type), "int", 3) && dwarf_type_name(type)[3];
+}
+
 /* The menu of the byte that is chosen, in RAM or in XRAM. Beside an item that
  * copies is the text that it copies, which is an expression of the script
  * language, so a box that takes one takes it. */
@@ -271,6 +278,7 @@ static void mem_menu(void)
      * that it is in, when that has a size. */
     uint16_t start = (uint16_t)a;
     uint32_t bytes = 1;
+    bool negative = false; /* the symbol has a type that can be */
     const bool code = !in_xram && code_op_at((uint16_t)a, &start, &bytes);
     if (!code)
     {
@@ -281,11 +289,13 @@ static void mem_menu(void)
             start = (uint16_t)(a - w.offset);
             mem_where(g_mem, start, &w);
             bytes = w.size ? w.size : 1;
+            negative = can_be_negative(w.type);
         }
     }
-    /* A symbol of 2, 4 or 8 bytes is the number that they are, the low byte
-     * first in memory. Anything else is a list of its bytes, of the first 256,
-     * and the first 8 of them are beside the item. */
+    /* A symbol of int8 to int64 is that number. Another one of 2, 4 or 8 bytes
+     * is the number that they are, the low byte first in memory. Anything else
+     * is a list of its bytes, of the first 256, and the first 8 of them are
+     * beside the item. */
     const bool number = !code && (bytes == 2 || bytes == 4 || bytes == 8);
     std::string value = number ? "$" : "[", shown;
     bytes = std::min<uint32_t>(bytes, 256);
@@ -299,7 +309,15 @@ static void mem_menu(void)
     }
     if (!number)
         value += "]";
-    if (ImGui::MenuItem("Copy value", bytes < 2 ? "" : bytes > 8 ? shown.c_str() : value.c_str(), false, bytes > 1))
+    if (negative)
+    {
+        uint64_t n = mem_get(g_mem, start + bytes - 1) & 0x80 ? ~(uint64_t)0 : 0;
+        for (uint32_t i = bytes; i--;)
+            n = n << 8 | mem_get(g_mem, start + i);
+        value = std::to_string((int64_t)n);
+    }
+    const bool some = bytes > 1 || negative;
+    if (ImGui::MenuItem("Copy value", !some ? "" : bytes > 8 ? shown.c_str() : value.c_str(), false, some))
         ImGui::SetClipboardText(value.c_str());
 }
 
@@ -630,7 +648,7 @@ struct seg_node
     /* The texts of its row. */
     std::string label, start_text, end_text, bytes_text;
     std::string sentinel, is, with; /* of an overlay: its loaded=, the value written after it, its with= */
-    std::string type;               /* rom: the ROM puts it in memory at reset; bss: a segment with no bytes */
+    std::string type;               /* of a segment: rom, data or res; of an overlay that the ROM loads: rom */
     std::string waits;              /* where its bytes are until the program loads them */
     bool painted;                   /* it has a color: a segment with bytes */
     ImVec4 tint;
@@ -740,11 +758,7 @@ static void seg_tree_make(const overlays_t *ov)
         /* A segment of a region is under it, and one of an overlay in a region under that overlay. */
         n.up = region >= 0 && ov->regions[region].overlay == s.overlay ? regions + region : s.overlay;
         n.xram = s.xram;
-        /* One with bytes is in memory at reset when what it is in is. */
-        if (s.bss)
-            n.type = "bss";
-        else if (s.overlay < 0 || ov->at[s.overlay].at_start)
-            n.type = "rom";
+        n.type = s.type;
         g_nodes.push_back(n);
     }
     for (size_t i = 0; i < g_nodes.size(); i++)

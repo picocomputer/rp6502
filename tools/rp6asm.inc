@@ -113,8 +113,8 @@ def ria_flat(values):
 ; it. This maps the keyboard to its place in XRAM:
 ;
 ;         .xram
-;         .segment KEYS, type=bss
-; keyboard: .bss  32
+;         .segment KEYS, type=res
+; keyboard: .res  32
 ;         .end
 ;         xreg    0, 0, 0, keyboard
 ;
@@ -236,20 +236,9 @@ call:   lda     #$01
 ; program with overlays, put them where they are always in memory:
 ;         .segment RP6ASM, after=CODE
 
-; A size of number. int32 is one, and int32(place) says that this is what is
-; in memory at place.
-def ria_int(size, signed):
-    def variable(place):
-        return ria_variable(variable, place)
-
-    variable.size, variable.signed = size, signed
-    variable.title = f"{'int' if signed else 'uint'}{8 * size}"
-    return variable
-
-
-class ria_variable:
-    def __init__(self, type, place):
-        self.type, self.place = type, place
+; Whether a value is uint8(count) or the like: a place in memory with its type.
+def ria_is_variable(value):
+    return type(value).__name__ == "Stored"
 
 
 ; Whether a number of this many bytes can be the value.
@@ -287,7 +276,7 @@ def ria_op(op, /, returns, pop=None, **names):
         last = [*params.values()][-1] if args else None
         if args and args[-1].form in ("a", "ax") and not ria_pushed(last) and last not in ("string", int64):
             if last.size < len(args[-1].form):
-                error(f"expected '{last.title}', not register 'ax'")
+                error(f"expected '{last}', not register 'ax'")
             asm("sta RIA_A")                # first, because the other values need A
             if last.size == 2:
                 asm("stx RIA_X" if args[-1].form == "ax" else "stz RIA_X")
@@ -337,21 +326,21 @@ def ria_value(arg, param, short=False):
         if isinstance(value, int):      # the address of a label is not known yet
             if not ria_fits(value, size, param.signed):
                 low = -(1 << 8 * size - 1) if param.signed else 0
-                error(f"{param.title} must be in range({low}, {low + (1 << 8 * size)}), not {value}")
+                error(f"{param} must be in range({low}, {low + (1 << 8 * size)}), not {value}")
             while short and size > 1 and ria_fits(value, size - 1, param.signed):
                 size -= 1
         return [("#", value >> 8 * i & 0xFF) for i in range(size)]
 
     if isinstance(arg.value, (str, bytes)) or ria_is_list(arg.value):
-        error(f"expected '{param.title}', not '{type(arg.value).__name__}'")
+        error(f"expected '{param}', not '{type(arg.value).__name__}'")
         return [("#", 0)] * param.size
-    var = arg.value if isinstance(arg.value, ria_variable) else param(arg.value)
+    var = arg.value if ria_is_variable(arg.value) else param(arg.value)
     missing = param.size - var.type.size
     if missing < 0:
-        error(f"expected '{param.title}', not '{var.type.title}'")
+        error(f"expected '{param}', not '{var.type}'")
         return [("#", 0)] * param.size
     if missing and var.type.signed and not short:
-        error(f"expected '{param.title}', not '{var.type.title}'")
+        error(f"expected '{param}', not '{var.type}'")
     if short:                           # one 0 keeps an unsigned value positive
         missing = 1 if missing and param.signed and not var.type.signed else 0
     return [("", var.place + i) for i in range(var.type.size)] + [("#", 0)] * missing
@@ -415,7 +404,8 @@ def ria_string(arg, routine="xstack_push_string"):
 
 
 ; Data to XSTACK, so that it lies there as in memory. The second value is how
-; many bytes, up to 512; without it that is A and X.
+; many bytes, up to 512; without it that is A and X. For one that is in memory
+; write its size too, as uint16(count).
 ;
 ;         xstack_push buffer, #100
 ;         write_xstack fd
@@ -430,15 +420,14 @@ def xstack_push(source: raw, count: raw = None):
         asm("""
         .in RP6ASM
         constant: .byte data
-        constant_end:
         .end
-            .assert size(constant, constant_end) <= 512, "too many bytes for XSTACK: limit 512"
+            .assert size(constant) <= 512, "too many bytes for XSTACK: limit 512"
             ldy #<constant
             sty xstack_from
             ldy #>constant
             sty xstack_from+1
-            lda #<size(constant, constant_end)
-            ldx #>size(constant, constant_end)
+            lda #<size(constant)
+            ldx #>size(constant)
         """)
     else:
         xstack_place(source, "xstack_from")
@@ -483,7 +472,9 @@ def xstack_count(count):
     if count and count.form == "a":
         asm("ldx #0")
     elif count and count.form != "ax":      # and with no count it is in A and X too
-        (low, first), (high, second) = ria_value(count, ria_int(2, False))
+        (low, first), (high, second) = ria_value(count, uint16)
+        if not low and not ria_is_variable(count.value):
+            error("the count needs a size: uint8() or uint16()")
         asm(f"""
             lda {low}first
             ldx {high}second
@@ -562,8 +553,8 @@ xstack_push_table:
         rts
 
 xstack_strings: .byte   0
-xstack_offset:  .res    2
-xstack_lengths: .res    16
+xstack_offset:  .word   0
+xstack_lengths: .byte   [0] * 16
 .end
 .end
 
@@ -612,40 +603,29 @@ xstack_pop_bytes:
 .end
 
 
-int8        = ria_int(1, True)
-int16       = ria_int(2, True)
-int24       = ria_int(3, True)
-int32       = ria_int(4, True)
-int64       = ria_int(8, True)
-uint8       = ria_int(1, False)
-uint16      = ria_int(2, False)
-uint24      = ria_int(3, False)
-uint32      = ria_int(4, False)
-uint64      = ria_int(8, False)
-
 ; What f_stat and f_readdir return on XSTACK
 .struct f_stat_t
-fsize:  .res    4
-fdate:  .res    2
-ftime:  .res    2
-crdate: .res    2
-crtime: .res    2
-fattrib: .res   1
+fsize:  .res    uint32
+fdate:  .res    uint16
+ftime:  .res    uint16
+crdate: .res    uint16
+crtime: .res    uint16
+fattrib: .res   uint8
 altname: .res   13
 fname:  .res    256
 .end
 
 ; A date and time in parts
 .struct tm
-tm_sec: .res    2
-tm_min: .res    2
-tm_hour: .res   2
-tm_mday: .res   2               ; 1 to 31
-tm_mon: .res    2               ; 0 to 11
-tm_year: .res   2               ; years since 1900
-tm_wday: .res   2               ; 0 is Sunday
-tm_yday: .res   2               ; 0 to 365
-tm_isdst: .res  2
+tm_sec: .res    int16
+tm_min: .res    int16
+tm_hour: .res   int16
+tm_mday: .res   int16           ; 1 to 31
+tm_mon: .res    int16           ; 0 to 11
+tm_year: .res   int16           ; years since 1900
+tm_wday: .res   int16           ; 0 is Sunday
+tm_yday: .res   int16           ; 0 to 365
+tm_isdst: .res  int16
 .end
 
 ; The program

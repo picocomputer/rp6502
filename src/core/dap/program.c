@@ -42,8 +42,7 @@ static struct
 } where;
 
 /* What a name lacks for a lookup. */
-static const char *const program_lacks[] = {"", "is a #define", "is not a #define",
-                                            "has no size", "is not an array", ""};
+static const char *const program_lacks[] = {"", "has no size", "is not an array", "is a #define", ""};
 
 /* The host's, so the savestate carries none of it. */
 #define PROGRAM_SST(X)          \
@@ -354,6 +353,7 @@ static void where_in(bool xram, uint16_t addr, program_where_t *out)
     {
         out->label = at[addr]->name;
         out->size = where_size(at[addr]);
+        out->type = at[addr]->type;
         out->decl_file = at[addr]->file;
         out->decl_line = at[addr]->line;
     }
@@ -387,8 +387,10 @@ void program_where(uint16_t addr, program_where_t *out)
     where_in(false, addr, out);
     if (!where.built)
         return;
-    /* A function of assembly can be one by the symbol table alone. */
-    if (out->base && !out->function && dwarf_line_addr_to_func(program.lines, addr))
+    /* A function of assembly can be one by the symbol table alone. A variable
+     * among its code is none. */
+    if (out->base && !out->function && !where.at[addr - out->offset]->type &&
+        dwarf_line_addr_to_func(program.lines, addr))
         out->function = true;
     if (dwarf_line_addr_to_src(program.lines, addr, &out->file, &out->line))
         out->starts = dwarf_line_starts(program.lines, addr);
@@ -571,44 +573,16 @@ static int find_loaded(found_t *found, int n)
 bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size)
 {
-    const char *name = text, *path = NULL;
-    size_t path_len = 0;
-    for (size_t i = len; i--;)
-        if (text[i] == '/')
-        {
-            path = text;
-            path_len = i;
-            name = text + i + 1;
-            break;
-        }
-    int name_len = (int)(len - (size_t)(name - text));
-
     found_t found[FOUND_MAX];
-    int n = find_loaded(found, find(name, (size_t)name_len, found)), kept = 0;
-    if (path)
-    {
-        /* The names of the file, or those of the whole program, or the only one. */
-        bool own = false, shared = false;
-        for (int i = 0; i < n; i++)
-        {
-            own = own || same(found[i].of->path, path, path_len);
-            shared = shared || !found[i].of->path;
-        }
-        int all = n;
-        for (int i = 0; i < all; i++)
-            if (own ? same(found[i].of->path, path, path_len)
-                    : shared ? !found[i].of->path : all == 1)
-                found[kept++] = found[i];
-        n = kept;
-    }
+    const int n = find_loaded(found, find(text, len, found));
     if (!n)
     {
         snprintf(why, why_size, "symbol '%.*s' is not defined", (int)len, text);
         return false;
     }
-    kept = 0;
+    int kept = 0;
     for (int i = 0; i < n; i++)
-        if (!*program_lacks[form] || found[i].define == (form == PROGRAM_DEFINE))
+        if (!*program_lacks[form] || !found[i].define)
             found[kept++] = found[i];
 
     int missing = 0;
@@ -652,7 +626,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     }
     else
     {
-        /* The paths that pick each one. */
+        /* Where each one is. */
         size_t at = (size_t)snprintf(why, why_size, "symbol '%.*s' is ambiguous", (int)len, text);
         const char *last = NULL, *sep = ": ";
         for (int i = 0; i < kept && at < why_size; i++)
@@ -661,13 +635,13 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
             if (found[i].block >= 0)
             {
                 at += (size_t)snprintf(why + at, why_size - at, "%s%s.%.*s", sep,
-                                       program.overlays.at[found[i].block].name, name_len, name);
+                                       program.overlays.at[found[i].block].name, (int)len, text);
                 sep = " ";
                 continue;
             }
             if (!p || (last && !strcmp(last, p)))
                 continue;
-            at += (size_t)snprintf(why + at, why_size - at, "%s%s/%.*s", sep, p, name_len, name);
+            at += (size_t)snprintf(why + at, why_size - at, "%s%s/%.*s", sep, p, (int)len, text);
             last = p;
             sep = " ";
         }
@@ -678,7 +652,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
 int program_places(const char *text, size_t len, program_place_t *out, int max, char *why, size_t why_size)
 {
     found_t found[FOUND_MAX];
-    const int n = memchr(text, '/', len) ? 0 : find(text, len, found);
+    const int n = find(text, len, found);
     bool turns = n > 1;
     for (int i = 0; i < n && turns; i++)
     {

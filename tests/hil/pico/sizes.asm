@@ -7,7 +7,7 @@
 
 .include "test.inc"
 
-.segment ZEROPAGE, at=$00, type=bss
+.segment ZEROPAGE, at=$00, type=res
 
 ; Asks the terminal for its size, or where the cursor is.
 .macro ask query

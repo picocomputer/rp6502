@@ -46,7 +46,7 @@ result: pha
         lda     RIA_ERRNO
         jmp     puthex
 
-fd:     .res 1
+fd:     .uint8 0
 
 import shutil
 import sys
@@ -57,7 +57,7 @@ def writes(emu):
         wait "FFFF "
         wait " open\r\n"
         wait "0002 00 write\r\n0000 00 close\r\n"
-        wait status.exit == 0
+        wait .status.exit == 0
         """)
 
 ; ctest gives this test no --save-file (NO_SAVE_FILE).
@@ -78,7 +78,7 @@ def test_savedrive(rom):
     with rp6502.Emu(game) as emu:
         emu(r"""
             wait "read hi\r\n"
-            wait status.exit == 0
+            wait .status.exit == 0
             """)
 
     # --save-file names the volume, away from the ROM, and Game.sav is left

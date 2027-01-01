@@ -4,9 +4,9 @@
 .include "test.inc"
 
         .xram
-        .segment MADE, at=$0100, type=bss
-made:   .bss 1
-moved:  .bss 1
+        .segment MADE, at=$0100
+made:   .res uint8
+moved:  .res uint8
         .end
 
 reset:  store   RIA_STEP0, 1

@@ -67,8 +67,8 @@ def pattern(count):
 
 .xram
 payload: .byte  pattern(COPY)
-.segment COPIED, type=bss
-copied: .bss    COPY
+.segment COPIED
+copied: .res    COPY
 .end
 
 .segment TESTS
@@ -84,42 +84,42 @@ name_sub: .byte SUBDIR, 0
 label_test: .byte LABEL, 0
 
 .segment ZEROPAGE
-fd_a:   .bss    1
-fd_b:   .bss    1
-fd_x:   .bss    1
-des:    .bss    1
-is_save: .bss   1                       ; whether the target is on SAVE:
-failed: .bss    1                       ; whether a run had a failure
-count:  .bss    1
-place:  .bss    2
-rounds: .bss    1
-last:   .bss    1
-first:  .bss    1
-second: .bss    1
-clean_errno: .bss 1
-label_length: .bss 1
-source:   .bss    2
-into:     .bss    2
+fd_a:   .res    uint8
+fd_b:   .res    uint8
+fd_x:   .res    uint8
+des:    .res    uint8
+is_save: .res   uint8                   ; whether the target is on SAVE:
+failed: .res    uint8                   ; whether a run had a failure
+count:  .res    uint8
+place:  .res    uint16
+rounds: .res    uint8
+last:   .res    1
+first:  .res    1
+second: .res    1
+clean_errno: .res uint8
+label_length: .res uint8
+source:   .res    2
+into:     .res    2
 
 .segment BUFFERS
-target: .bss    256
-drive:  .bss    256                     ; of the target, as SAVE:
-base:   .bss    256                     ; the paths of what it makes
-file_a: .bss    256
-file_b: .bss    256
-file_c: .bss    256
-sub:    .bss    256
-file_d: .bss    256                     ; in sub
-path:   .bss    256
-cwd_start: .bss 256                     ; the working directory at the start
-cwd_drive: .bss 256                     ; and that of the target's drive
-cwd:    .bss    256
-label_old: .bss 16
-label_new: .bss 16
-typed:  .bss    256
-args:   .bss    512
-got:    .bss    512
-entry:  .bss    f_stat_t
+target: .res    256
+drive:  .res    256                     ; of the target, as SAVE:
+base:   .res    256                     ; the paths of what it makes
+file_a: .res    256
+file_b: .res    256
+file_c: .res    256
+sub:    .res    256
+file_d: .res    256                     ; in sub
+path:   .res    256
+cwd_start: .res 256                     ; the working directory at the start
+cwd_drive: .res 256                     ; and that of the target's drive
+cwd:    .res    256
+label_old: .res 16
+label_new: .res 16
+typed:  .res    256
+args:   .res    512
+got:    .res    512
+entry:  .res    f_stat_t
 
 .segment CODE
 

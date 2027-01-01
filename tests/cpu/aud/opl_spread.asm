@@ -4,8 +4,8 @@
 .include "sound.inc"
 
         .xram
-        .segment OPL, at=$F000, type=bss
-opl:    .bss    256
+        .segment OPL, at=$F000
+opl:    .res    256
         .end
 
         .org $00

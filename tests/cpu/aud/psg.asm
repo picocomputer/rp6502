@@ -3,8 +3,8 @@
 .include "sound.inc"
 
         .xram
-        .segment PSG, at=$8000, type=bss
-psg:    .bss    64
+        .segment PSG, at=$8000
+psg:    .res    64
         .end
 
         .org $0300

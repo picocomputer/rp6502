@@ -19,33 +19,32 @@ AUDIO = 1
 TPUT_TOTAL = 512 * 1024
 
         .xram
-        .segment BUFFER, at=$0000, type=bss
-buffer: .bss    max(TPUT_SIZES)
-        .segment SILENCE, at=$8000, type=bss
-silence: .bss   4096
-silence_end:
-        .segment PSG, at=$FE00, type=bss
-psg:    .bss    64
-        .segment OPL, at=$FF00, type=bss
-opl:    .bss    256
+        .segment BUFFER, at=$0000
+buffer: .res    max(TPUT_SIZES)
+        .segment SILENCE, at=$8000
+silence: .res   4096
+        .segment PSG, at=$FE00
+psg:    .res    64
+        .segment OPL, at=$FF00
+opl:    .res    256
         .end
 
-.segment ZEROPAGE, at=$00, type=bss
-fd:         .bss 1
-pcm:        .bss 1
-block:      .bss 2              ; the bytes in a block
-blocks:     .bss 2              ; how many make TPUT_TOTAL
-left:       .bss 2              ; how many are still to do
-result:     .bss 2              ; what a call returned
-now:        .bss 4              ; milliseconds, as are the next three
-began:      .bss 4
-write_ms:   .bss 4
-read_ms:    .bss 4
-number:     .bss 4
-divisor:    .bss 4
-rest:       .bss 4
-trial:      .bss 4
-width:      .bss 1              ; the columns for a number
+.segment ZEROPAGE, at=$00
+fd:         .res uint8
+pcm:        .res uint8
+block:      .res uint16         ; the bytes in a block
+blocks:     .res uint16         ; how many make TPUT_TOTAL
+left:       .res uint16         ; how many are still to do
+result:     .res int16          ; what a call returned
+now:        .res uint32         ; milliseconds, as are the next three
+began:      .res uint32
+write_ms:   .res uint32
+read_ms:    .res uint32
+number:     .res uint32
+divisor:    .res uint32
+rest:       .res uint32
+trial:      .res uint32
+width:      .res uint8          ; the columns for a number
 
 ; Little-endian numbers of several bytes.
 .macro copy target, source, count=4
@@ -171,7 +170,7 @@ measure:
         ldx     result+1
         expect_block "read_xram"
 .if AUDIO
-        write_xram #silence, #size(silence, silence_end), pcm
+        write_xram #silence, #size(silence), pcm
 .end
         jsr     count_block
         jne     @read
@@ -214,7 +213,7 @@ clear_silence:
         store   RIA_STEP0, 1
         store   RIA_ADDR0, <silence
         store   RIA_ADDR0+1, >silence
-        ldy     #>size(silence, silence_end)
+        ldy     #>size(silence)
         ldx     #0
 :       stz     RIA_RW0
         inx
@@ -274,8 +273,7 @@ errnos:
         .byte   {name}, name, 0
 .end
         .byte   0
-errnos_end:
-.assert size(errnos, errnos_end) <= 256, "Y does not reach all of the table"
+.assert size(errnos) <= 256, "Y does not reach all of the table"
 
 ; The KB/s of TPUT_TOTAL bytes in the milliseconds in divisor, in 10 columns.
 ; It is 0 for no time at all.

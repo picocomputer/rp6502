@@ -367,6 +367,11 @@ UTEST(program, an_address_means_what_is_loaded)
     const int first = line_at(door);
     ASSERT_GT(first, 0);
     ASSERT_STREQ(function_at((uint16_t)(door + 12)), "open_door");
+    /* catches: a variable after the code of a routine taken for a routine. */
+    program_where_t knock;
+    program_where((uint16_t)(door + 20), &knock);
+    ASSERT_STREQ("knock", knock.label);
+    ASSERT_FALSE(knock.function);
     ASSERT_TRUE(dwarf_frame_has(program_frames(), door));
     /* A line finds its overlay, loaded or not. */
     uint16_t addr;
@@ -742,7 +747,7 @@ UTEST(overlays, a_name_is_a_path)
     ASSERT_STREQ(ov->at[four.overlay].name, "dialect4");
     ASSERT_FALSE(program_look_up(PROGRAM_ADDRESS, "LINNUM", 6, &bare, why, sizeof why));
     ASSERT_STREQ(why, "symbol 'LINNUM' is ambiguous: dialect5.LINNUM dialect4.LINNUM");
-    ASSERT_TRUE(program_look_up(PROGRAM_DEFINE, "dialect4.DIALECT", 16, &bare, why, sizeof why));
+    ASSERT_TRUE(program_look_up(PROGRAM_VALUE, "dialect4.DIALECT", 16, &bare, why, sizeof why));
     ASSERT_EQ(bare.value, 4);
 
     int line, bound, overlay;
@@ -756,7 +761,7 @@ UTEST(overlays, a_name_is_a_path)
         ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "LINNUM", 6, &bare, why, sizeof why));
         ASSERT_EQ(bare.value, in->value);
         ASSERT_EQ(bare.overlay, in->overlay);
-        ASSERT_TRUE(program_look_up(PROGRAM_DEFINE, "DIALECT", 7, &bare, why, sizeof why));
+        ASSERT_TRUE(program_look_up(PROGRAM_VALUE, "DIALECT", 7, &bare, why, sizeof why));
         ASSERT_EQ(bare.value, d);
         /* A name that only a group has, before the dialect reads the group. */
         ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "ov_own", 6, &bare, why, sizeof why));
@@ -1047,8 +1052,9 @@ UTEST(where, segments_of_xram_are_listed_apart)
     /* A segment with no bytes in the file, and what was added to it outside .xram. */
     ASSERT_EQ(0x8000, sprites->addr);
     ASSERT_EQ(24u, sprites->size);
-    ASSERT_TRUE(sprites->bss);
-    ASSERT_TRUE(!code->bss && !picture->bss);
+    ASSERT_STREQ("res", sprites->type);
+    ASSERT_STREQ("rom", code->type);
+    ASSERT_STREQ("rom", picture->type);
     ASSERT_TRUE(sprites->region == NULL);
     ASSERT_EQ(0x0000, picture->addr);
     ASSERT_STREQ("video", picture->region);
@@ -1107,6 +1113,13 @@ UTEST(where, a_segment_of_an_overlay_in_xram)
     ASSERT_STREQ("dialect5.tables", ov->at[five->overlay].name);
     ASSERT_STREQ("xr_tab", five->region);
     ASSERT_EQ(OVERLAY_NONE, parts->overlay);
+    /* catches: bytes that the program loads taken for those that the ROM does. */
+    ASSERT_STREQ("data", five->type);
+    ASSERT_STREQ("res", parts->type);
+    ASSERT_STREQ("rom", section_of(sections, n, false, "LOADER")->type);
+    ASSERT_STREQ("rom", section_of(sections, n, false, "boot.BOOT")->type);
+    ASSERT_STREQ("data", section_of(sections, n, false, "dialect5.HEADER")->type);
+    ASSERT_STREQ("res", section_of(sections, n, false, "dialect5.ZEROPAGE")->type);
     ASSERT_TRUE(section_of(sections, n, false, "dialect5.tables.TABLE") == NULL);
 
     memset((uint8_t *)xram, 0xEE, 0x10000);

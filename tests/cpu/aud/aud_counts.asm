@@ -5,22 +5,21 @@
 
         .xram
         .org $1000
-silence: .res   480, 128        ; 10 ms at 48000 Hz
-silence_end:
-        .segment OPL, at=$F000, type=bss
-opl:    .bss    256
+silence: .byte  [128] * 480     ; 10 ms at 48000 Hz
+        .segment OPL, at=$F000
+opl:    .res    256
         .end
 
         .org $00
-fd:     .res 1
+fd:     .uint8 0
 
         .org $0200
 .struct Answers
-first:  .res 2                  ; the attribute, read twice
-second: .res 2
-set:    .res 2                  ; what a write to it returns
-errno:  .res 1                  ; and why
-done:   .res 1
+first:  .res uint16             ; the attribute, read twice
+second: .res uint16
+set:    .res int16              ; what a write to it returns
+errno:  .res uint8              ; and why
+done:   .res uint8
 .end
 overruns:  .res Answers
 underruns: .res Answers
@@ -55,7 +54,7 @@ reset:  xreg    0, 1, 1, opl
 ; The silence plays out within a frame. Three frames later is after it.
         open_file "PCM:48000,8,1", #O_WRONLY
         sta     fd
-        write_xram #silence, #size(silence, silence_end), fd
+        write_xram #silence, #size(silence), fd
         ldx     #3
 frame:  lda     RIA_VSYNC
 :       cmp     RIA_VSYNC

@@ -5,8 +5,8 @@
 PLAYERS = 4
 RECORD  = 10
         .xram
-        .segment GAMEPAD, at=$FF00, type=bss
-gamepad: .bss PLAYERS * RECORD
+        .segment GAMEPAD, at=$FF00
+gamepad: .res PLAYERS * RECORD
         .end
 
         .org $0300
@@ -49,29 +49,29 @@ drawn:  say     "\x1b[K\n"
         jne     more
         jmp     again
 
-pad:    .res RECORD
-player: .res 1
+pad:    .byte [0] * RECORD
+player: .uint8 0
 
 def test_gamepad(rom):
     with rp6502.Emu("--memfill", "$55", rom) as emu:
         emu("""
             run 40
             expect "Disconnected"
-            expect "Select" not in stdout
+            expect "Select" not in .stdout
             # The memory was all $55, so these read zero only because the
             # program's xreg cleared all four records.
             expect uint8(gamepad, RECORD) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
             expect uint8(gamepad+3*RECORD, RECORD) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
-            pad[0].connected = 1
-            pad[0].start = 1
+            .pad[0].connected = 1
+            .pad[0].start = 1
             run 20
             expect "Select"
             expect uint8(gamepad, 4) == [$80, $00, $00, $08]
 
-            pad[0].start = 0
-            pad[0].up = 1
-            pad[0].a = 1
+            .pad[0].start = 0
+            .pad[0].up = 1
+            .pad[0].a = 1
             run 10
             expect uint8(gamepad, 4) == [$81, $00, $01, $00]
 
@@ -82,39 +82,39 @@ def test_gamepad(rom):
             # right stick's in its high nibble, and up is bit 0 of each nibble, so the byte
             # reads $01 when the left stick is pushed fully up and the right stick is
             # centered.
-            pad[0].ly = -127
+            .pad[0].ly = -127
             run 10
             expect uint8(gamepad, 2) == [$81, $01]
 
             # Left is 4 in the dpad nibble, and letting it go keeps the connected bit.
-            pad[0].up = 0
-            pad[0].left = 1
+            .pad[0].up = 0
+            .pad[0].left = 1
             expect uint8(gamepad) == $84
-            pad[0].left = 0
+            .pad[0].left = 0
             expect uint8(gamepad) == $80
 
-            pad[0].connected = 0
+            .pad[0].connected = 0
             run 20
             expect "Disconnected"
             expect uint8(gamepad, RECORD) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
-            pad[1].connected = 1
-            pad[1].type = "playstation"
-            pad[1].sticks = 1
+            .pad[1].connected = 1
+            .pad[1].type = "playstation"
+            .pad[1].sticks = 1
             run 10
             expect uint8(gamepad+RECORD) == $F0
-            pad[1].connected = 1
-            pad[1].type = "eastern"
+            .pad[1].connected = 1
+            .pad[1].type = "eastern"
             run 10
             expect uint8(gamepad+RECORD) == $A0
-            pad[1].connected = 1
+            .pad[1].connected = 1
             run 10
             expect uint8(gamepad+RECORD) == $80
 
             # A stop leaves XRAM alone and drops the block, so a pad writes nothing there.
             uint8(gamepad) = $AB
             stop
-            pad[0].connected = 1
+            .pad[0].connected = 1
             expect uint8(gamepad) == $AB
             """)
 
@@ -123,8 +123,8 @@ def test_gamepad_held(emu):
         # A pad connected and held before the program maps the gamepad block is still
         # there after it does.
 
-        pad[0].connected = 1
-        pad[0].start = 1
+        .pad[0].connected = 1
+        .pad[0].start = 1
         run 40
         expect "Select"
         expect uint8(gamepad, 4) == [$80, $00, $00, $08]

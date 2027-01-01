@@ -4,8 +4,8 @@
 .include "test.inc"
 
         .org $0200
-done:   .res 1
-ret:    .res 2
+done:   .uint8 0
+ret:    .int16 0
 
         .org $0300
 reset:  read_xstack #0, #0
@@ -22,5 +22,5 @@ def test_zeroread(emu):
         # Nothing is reading stdin now, so nothing echoes a typed key.
         input "q"
         run 2
-        expect "q" not in console
+        expect "q" not in .console
         """)

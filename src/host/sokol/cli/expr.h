@@ -17,14 +17,10 @@
  * A line is read from left to right: a command takes its parts one after the
  * other. The machine and the program are behind expr_host_t. */
 
-/* A name, or the text between the parentheses of address(), define(),
- * sizeof() or countof(). That text is not an expression, so it can hold a
- * path such as src/game.c/events. */
+/* A name of the program: by itself, or in sizeof() or countof(). */
 typedef enum
 {
     EXPR_NAME,
-    EXPR_ADDRESS,
-    EXPR_DEFINE,
     EXPR_SIZEOF,
     EXPR_COUNTOF,
 } expr_form_t;
@@ -50,7 +46,8 @@ typedef struct
     int64_t count;
 } expr_place_t;
 
-/* A part of the machine that has a name, as pad[0].lx: its keys are 0 and "lx". */
+/* A part of the machine that has a name, as .pad[0].lx: its keys are 0 and "lx". Here
+ * and in the calls below, the name of the machine is without its dot. */
 #define EXPR_KEYS 3
 typedef struct
 {
@@ -77,19 +74,20 @@ typedef struct
 
     value_status_t (*set)(value_pool_t *pool, const expr_part_t *part, const value_t *value);
 
-    /* The CRC-32 of what only crc() can read, as crc(screenshot). */
+    /* The CRC-32 of what only crc() can read, as crc(.screenshot). */
     bool (*crc)(const char *name, size_t len, uint32_t *crc);
 
     /* `in` found a text in another one, where it ends at end. */
     void (*found)(const char *end);
 } expr_host_t;
 
-/* What an expression was when it was only a name of the program or the machine, or
- * only a text. */
+/* What an expression was when it was only a name of the program, only a name of the
+ * machine, or only a text. */
 typedef enum
 {
     EXPR_MORE,
     EXPR_ONLY_NAME,
+    EXPR_ONLY_WORD,
     EXPR_ONLY_TEXT,
 } expr_only_t;
 
@@ -128,7 +126,7 @@ struct expr
     expr_part_t part;
 
     expr_only_t only;
-    const char *name; /* of EXPR_ONLY_NAME */
+    const char *name; /* of EXPR_ONLY_NAME and EXPR_ONLY_WORD */
     size_t name_len;
 
     /* The comparison that was worked out last: x, the operator and y. NULL when what
@@ -166,8 +164,8 @@ bool expr_more(expr_t *e);
 value_status_t expr_end(expr_t *e);
 value_status_t expr_wrong(expr_t *e);
 
-/* Whether all that is left is a name of the program or the machine. */
-bool expr_name_alone(expr_t *e, const char **name, size_t *len);
+/* What all that is left is, with its name when it is only one. */
+expr_only_t expr_alone(expr_t *e, const char **name, size_t *len);
 
 /* The length of a line without its comment, which begins with a # at the start of a
  * word, outside of quotes. */

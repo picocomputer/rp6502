@@ -19,10 +19,10 @@ table_end:
         .end
 
         .org $00
-place:  .res 2                  ; the next sample, in the table
-rest:   .res 2                  ; the bytes from there to its end
-fd:     .res 1
-frame:  .res 1
+place:  .word 0                 ; the next sample, in the table
+rest:   .uint16 0               ; the bytes from there to its end
+fd:     .uint8 0
+frame:  .uint8 0
 
         .org $0300
 reset:  open_file "PCM:22050,16,1", #O_WRONLY

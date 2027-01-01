@@ -13,7 +13,7 @@ from rp6asm import Program
 .end
 
 .macro exec_child
-        xstack_push child_argv, #size(child_argv, child_argv_end)
+        xstack_push child_argv, #size(child_argv)
         ria_exec
 .end
 
@@ -47,10 +47,9 @@ failed: ria_exit uint8(wrong)
 child_argv:
         .word   4, 0
         .byte   "fds_child.rp6502", 0
-child_argv_end:
 
-wrong:  .res 1
-fd:     .res 1
+wrong:  .uint8 0
+fd:     .uint8 0
 
 def fds_child(path):
     p = Program()
@@ -65,7 +64,7 @@ def fds_child(path):
                 sta     missing
                 ria_exit uint8(missing)
 
-        missing: .res 1
+        missing: .uint8 0
         """)
     p.write(path)
 

@@ -99,7 +99,7 @@ static int run_dap(const cli_options *o)
 
 
 /* host_seed returns the first seed of the program's RNG: --seed's, or one
- * chosen once from the OS. A script's status.seed restarts the RNG from a
+ * chosen once from the OS. A script's .status.seed restarts the RNG from a
  * seed of its own. */
 static uint32_t run_seed;
 static bool run_seed_taken;

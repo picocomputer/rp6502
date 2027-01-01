@@ -1,39 +1,39 @@
 # keyboard.rp6502 maps the keyboard bitmap at xram:$FF10. Bit 0 says no key
 # is down and bits 1 to 3 are NumLock, Caps Lock and Scroll Lock.
 run 20
-expect not keyboard.num
-expect not keyboard.caps
-expect not keyboard.scroll
+expect not .keyboard.num
+expect not .keyboard.caps
+expect not .keyboard.scroll
 expect uint8(xram($FF10)) == $01
 
-keyboard.num = 1
-keyboard["caps"] = 5
-keyboard.scroll = True
-expect keyboard.num == True
-expect keyboard.caps == True
-expect keyboard.scroll == True
+.keyboard.num = 1
+.keyboard["caps"] = 5
+.keyboard.scroll = True
+expect .keyboard.num == True
+expect .keyboard.caps == True
+expect .keyboard.scroll == True
 expect uint8(xram($FF10)) == $0F
 
-keyboard.num = 1
-expect keyboard.num
-keyboard.caps = 0
-keyboard.caps = False
-expect not keyboard.caps
+.keyboard.num = 1
+expect .keyboard.num
+.keyboard.caps = 0
+.keyboard.caps = False
+expect not .keyboard.caps
 expect uint8(xram($FF10)) == $0B
 
-keyboard.num ^= 1
-expect not keyboard.num
-keyboard.caps ^= 1
-expect keyboard.caps
-keyboard.scroll = not keyboard.scroll
-expect not keyboard.scroll
+.keyboard.num ^= 1
+expect not .keyboard.num
+.keyboard.caps ^= 1
+expect .keyboard.caps
+.keyboard.scroll = not .keyboard.scroll
+expect not .keyboard.scroll
 expect uint8(xram($FF10)) == $05
 
 # A saved machine loads back with its locks.
 state save "locks.sst"
-keyboard.caps = 0
-keyboard.num = 1
+.keyboard.caps = 0
+.keyboard.num = 1
 state load "locks.sst"
-expect keyboard.caps
-expect not keyboard.num
+expect .keyboard.caps
+expect not .keyboard.num
 expect uint8(xram($FF10)) == $05

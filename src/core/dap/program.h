@@ -76,6 +76,7 @@ typedef struct
     uint32_t offset;    /* how far past base */
     bool function;      /* base is a function */
     uint32_t size;      /* of label; 0 when it is not known */
+    const dtype_t *type; /* of label; NULL when it is not known */
     const char *file;   /* the source line of its instruction; NULL for none */
     int line;
     bool starts;        /* that line's first instruction is here */
@@ -100,10 +101,9 @@ void program_where_xram(uint16_t addr, program_where_t *out);
 typedef enum
 {
     PROGRAM_VALUE,
-    PROGRAM_ADDRESS,
-    PROGRAM_DEFINE,
     PROGRAM_SIZEOF,
     PROGRAM_COUNTOF,
+    PROGRAM_ADDRESS,
     PROGRAM_NAME, /* the value, and what else is known about it */
 } program_form_t;
 
@@ -124,8 +124,7 @@ typedef struct
     uint32_t offset;
 } program_value_t;
 
-/* Looks up a name, or the path of a source from the project folder, a / and a
- * name. A . leads to a part of a struct, and .size is a size. What is in an
+/* Looks up a name. A . leads to a part of a struct, and .size is a size. What is in an
  * overlay with a block has the path of that before it, as dialect5.LINNUM,
  * whatever is loaded. Without the path it is the one in what is loaded now. On
  * a failure why says why, with the words of Symbols in rp6502.py. */

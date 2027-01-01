@@ -41,15 +41,11 @@ static value_status_t lookup(value_pool_t *p, expr_form_t form, const char *name
         {EXPR_NAME, "p.q", VALUE_OK, 0x1234},
         {EXPR_NAME, "INT64_MAX", VALUE_OK, INT64_MAX},
         {EXPR_NAME, "INT64_MIN", VALUE_OK, INT64_MIN},
-        {EXPR_ADDRESS, "a", VALUE_OK, 7},
-        {EXPR_DEFINE, "b", VALUE_OK, -3},
+        {EXPR_NAME, "keys", VALUE_OK, 0x20},
+        {EXPR_NAME, "screenshot", VALUE_OK, 0x21},
         {EXPR_SIZEOF, "t", VALUE_OK, 12},
         {EXPR_COUNTOF, "t", VALUE_OK, 6},
-        {EXPR_SIZEOF, "src/m.c/t", VALUE_OK, 12},
-        {EXPR_COUNTOF, "src/m.c/t", VALUE_OK, 6},
-        {EXPR_DEFINE, "src/m.c/p.q", VALUE_OK, 0x1234},
-        {EXPR_ADDRESS, "b", VALUE_REFUSED, 0},
-        {EXPR_DEFINE, "a", VALUE_REFUSED, 0},
+        {EXPR_SIZEOF, "p.q", VALUE_OK, 2},
         {EXPR_SIZEOF, "b", VALUE_REFUSED, 0},
         {EXPR_COUNTOF, "a", VALUE_REFUSED, 0},
     };
@@ -230,18 +226,20 @@ UTEST(expr, assigns)
     ASSERT_STREQ(assign("xram.uint8(5) = 1"), "invalid syntax: 'xram.uint8'");
     ASSERT_STREQ(assign("0 and xram.uint16(5, 2)"), "invalid syntax: 'xram.uint16'");
     ASSERT_STREQ(assign("castle.hall.int8($4000)"), "invalid syntax: 'castle.hall.int8'");
-    ASSERT_STREQ(assign("keys=\"x\""), "keys[]=\"x\"");
-    ASSERT_STREQ(assign("keys.a = 1 == 1"), "keys[\"a\"]=true");
-    ASSERT_STREQ(assign("(pads[a - 7][\"a\"]) = []"), "pads[0, \"a\"]=[]");
-    ASSERT_STREQ(assign("pads[0][\"1\"] -= 9"), "pads[0, \"1\"]=-2");
-    ASSERT_STREQ(assign("pads[1].a ^= 0xFF"), "pads[1, \"a\"]=255");
+    ASSERT_STREQ(assign(".keys=\"x\""), "keys[]=\"x\"");
+    ASSERT_STREQ(assign(".keys.a = 1 == 1"), "keys[\"a\"]=true");
+    ASSERT_STREQ(assign("(.pads[a - 7][\"a\"]) = []"), "pads[0, \"a\"]=[]");
+    ASSERT_STREQ(assign(".pads[0][\"1\"] -= 9"), "pads[0, \"1\"]=-2");
+    ASSERT_STREQ(assign(".pads[1].a ^= 0xFF"), "pads[1, \"a\"]=255");
     ASSERT_STREQ(assign("uint8(a) == 7"), "true");
 
     ASSERT_STREQ(assign("a = 5"), "cannot assign to 'a'");
+    /* catches: a name of the program that is taken for the machine's. */
+    ASSERT_STREQ(assign("keys = 5"), "cannot assign to 'keys'");
     ASSERT_STREQ(assign("uint8(a) + 1 = 5"), "cannot assign to 'uint8(a) + 1'");
     ASSERT_STREQ(assign("uint8(a, 2)[0] = 5"), "cannot assign to 'uint8(a, 2)[0]'");
-    ASSERT_STREQ(assign("keys.word[0:1] = 5"), "cannot assign to 'keys.word[0:1]'");
-    ASSERT_STREQ(assign("not keys = 5"), "cannot assign to 'not keys'");
+    ASSERT_STREQ(assign(".keys.word[0:1] = 5"), "cannot assign to '.keys.word[0:1]'");
+    ASSERT_STREQ(assign("not .keys = 5"), "cannot assign to 'not .keys'");
     ASSERT_STREQ(assign("\"x\" = 5"), "cannot assign to '\"x\"'");
     ASSERT_STREQ(assign("uint8(a) ="), "expected a value after '='");
     ASSERT_STREQ(assign("uint8(a) = 5 = 6"), "invalid syntax: '='");
@@ -277,9 +275,9 @@ UTEST(expr, a_fixed_one_reads_nothing)
     ASSERT_STREQ(fixed("uint8(a)"), "an address cannot depend on memory or registers: 'uint8'");
     ASSERT_STREQ(fixed("a + int16(a, 2)[0]"), "an address cannot depend on memory or registers: 'int16'");
     ASSERT_STREQ(fixed("xram(uint64(mote))"), "an address cannot depend on memory or registers: 'uint64'");
-    ASSERT_STREQ(fixed("keys"), "an address cannot depend on memory or registers: 'keys'");
-    ASSERT_STREQ(fixed("1 + pads[0].a"), "an address cannot depend on memory or registers: 'pads'");
-    ASSERT_STREQ(fixed("crc(screenshot)"), "an address cannot depend on memory or registers: 'screenshot'");
+    ASSERT_STREQ(fixed(".keys"), "an address cannot depend on memory or registers: 'keys'");
+    ASSERT_STREQ(fixed("1 + .pads[0].a"), "an address cannot depend on memory or registers: 'pads'");
+    ASSERT_STREQ(fixed("crc(.screenshot)"), "an address cannot depend on memory or registers: 'screenshot'");
     ASSERT_STREQ(fixed("uint8(a) +"), "expected a value after '+'");
     ASSERT_STREQ(fixed("nope + uint8(a)"), "unknown name");
 }
@@ -296,7 +294,7 @@ UTEST(expr, says_what_is_wrong)
         {"1 // 0 +", "expected a value after '+'"},
         {"uint8(a", "'(' was never closed"},
         {"[1, 2", "'[' was never closed"},
-        {"keys[1", "'[' was never closed"},
+        {".keys[1", "'[' was never closed"},
         {"sizeof(t", "'(' was never closed"},
         {"1 // 0 @", "invalid syntax: '@'"},
         {"1 \xE2\x82\xAC", "invalid character '\xE2\x82\xAC' (U+20AC)"},
@@ -313,11 +311,11 @@ UTEST(expr, says_what_is_wrong)
         {"1 \xC2\xA0", "invalid non-printable character U+00A0"},
         {"", "missing required argument"},
         {"not", "expected a value after 'not'"},
-        {"keys.", "expected an attribute after '.'"},
+        {".keys.", "expected an attribute after '.'"},
         {"(", "'(' was never closed"},
         {"uint8(a,", "'(' was never closed"},
         {"[1,", "'[' was never closed"},
-        {"keys[1:", "'[' was never closed"},
+        {".keys[1:", "'[' was never closed"},
         {"1)", "unmatched ')'"},
         {")", "unmatched ')'"},
         {"(1]", "closing parenthesis ']' does not match opening parenthesis '('"},
@@ -335,12 +333,19 @@ UTEST(expr, says_what_is_wrong)
         {"1 in 5", "argument of type 'int' is not iterable"},
         {"1 in \"5\"", "'in <string>' requires string as left operand, not int"},
         {"5[0]", "'int' object is not subscriptable"},
-        {"5 .a", "'int' object has no attribute 'a'"},
+        {"(5).a", "'int' object has no attribute 'a'"},
+        {"5 .a", "invalid syntax: '.a'"},
+        {"a .keys", "invalid syntax: '.keys'"},
+        {"crc(.screenshot", "'(' was never closed"},
+        {"crc(.screenshot, 1)", "invalid syntax: ','"},
+        {".nope", "invalid syntax: '.nope'"},
+        {"5 in .nope", "invalid syntax: '.nope'"},
+        {"sizeof(src/m.c/t)", "invalid syntax: '/'"},
         {"[1][None]", "list indices must be integers or slices, not NoneType"},
         {"[1][-2]", "list index out of range"},
         {"[1][::0]", "slice step cannot be zero"},
-        {"keys.nope", "'keys' has no attribute 'nope'"},
-        {"pads[0][99]", "'keys' has no key 99"},
+        {".keys.nope", "'keys' has no attribute 'nope'"},
+        {".pads[0][99]", "'keys' has no key 99"},
         {"crc(256)", "byte must be in range(0, 256), not 256"},
         {"crc(None)", "expected an integer, not 'NoneType'"},
         {"uint8(\"a\")", "expected an integer, not 'str'"},
@@ -375,12 +380,21 @@ UTEST(expr, reads_the_parts_of_a_line)
     ASSERT_STREQ(value_json(&pool, &v), "-1");
     ASSERT_FALSE(expr_more(&e));
 
+    /* A . after a space is no part of what is before it. */
+    start(&e, "a .keys[4] .pads[0].a (.keys) .keys.a");
+    for (int i = 0; i < 5; i++)
+    {
+        ASSERT_TRUE(expr_more(&e));
+        ASSERT_EQ(expr_read(&e, NULL, &v), VALUE_OK);
+    }
+    ASSERT_EQ(expr_end(&e), VALUE_OK);
+
     start(&e, "uint8(a)[0] 5");
     ASSERT_EQ(expr_place(&e, &place), VALUE_OK);
     ASSERT_EQ(expr_read(&e, "", &v), VALUE_SYNTAX);
-    start(&e, "keys 5");
+    start(&e, ".keys 5");
     ASSERT_EQ(expr_place(&e, &place), VALUE_SYNTAX);
-    ASSERT_STREQ(pool.why, "expected memory, not 'keys'");
+    ASSERT_STREQ(pool.why, "expected memory, not '.keys'");
 }
 
 UTEST(expr, knows_a_name_or_a_text_alone)
@@ -390,10 +404,10 @@ UTEST(expr, knows_a_name_or_a_text_alone)
         const char *text;
         expr_only_t only;
     } cases[] = {
-        {"a", EXPR_ONLY_NAME}, {"(a)", EXPR_ONLY_NAME}, {"p.q", EXPR_ONLY_NAME}, {"keys", EXPR_ONLY_NAME},
+        {"a", EXPR_ONLY_NAME}, {"(a)", EXPR_ONLY_NAME}, {"p.q", EXPR_ONLY_NAME}, {".keys", EXPR_ONLY_WORD},
         {"\"x\"", EXPR_ONLY_TEXT}, {"-a", EXPR_MORE}, {"a + b", EXPR_MORE}, {"0 or a", EXPR_MORE},
-        {"[a]", EXPR_MORE}, {"uint8(a)", EXPR_MORE}, {"address(a)", EXPR_MORE}, {"\"x\"[0]", EXPR_MORE},
-        {"keys.a", EXPR_MORE}, {"\"x\" == \"x\"", EXPR_MORE}, {"not a", EXPR_MORE}, {"crc(\"x\")", EXPR_MORE},
+        {"[a]", EXPR_MORE}, {"uint8(a)", EXPR_MORE}, {"sizeof(t)", EXPR_MORE}, {"\"x\"[0]", EXPR_MORE},
+        {".keys.a", EXPR_MORE}, {"\"x\" == \"x\"", EXPR_MORE}, {"not a", EXPR_MORE}, {"crc(\"x\")", EXPR_MORE},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)
     {

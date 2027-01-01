@@ -23,4 +23,4 @@ show:   lda     RIA_XSTACK
 done:   close_file fd
         halt
 
-fd:     .res 1
+fd:     .uint8 0

@@ -1298,7 +1298,7 @@ rom("fill_three640_16bpp_spr", 3).asm(FILL_16BPP + """
 .xram
         .org $0200
 .for i in range(16)
-        .word   i * 38, 100, images + i % 4 * size(images, second)
+        .word   i * 38, 100, images + i % 4 * (second - images)
         .byte   4, 0
 .end
         .org $A000

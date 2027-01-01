@@ -24,8 +24,8 @@ poll:   read_xstack #1, fd      ; one byte
         ria_exit #7
 sigint: ria_exit #9
 
-fd:     .res 1
-char:   .res 1
+fd:     .uint8 0
+char:   .byte 0
 
 def test_tty_pipe(rom):
     # stdin on a pipe is a stream, where $03 is an ordinary byte and no Ctrl-C.

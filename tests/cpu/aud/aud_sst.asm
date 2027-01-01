@@ -16,11 +16,10 @@ def two_tones(count):
         .xram
         .org $2000
 samples: .word  two_tones(768)
-samples_end:
-        .segment PSG, at=$8000, type=bss
-psg:    .bss    64
-        .segment OPL, at=$F000, type=bss
-opl:    .bss    256
+        .segment PSG, at=$8000
+psg:    .res    64
+        .segment OPL, at=$F000
+opl:    .res    256
         .end
 
 ; The registers of the OPL2 and their values.
@@ -53,8 +52,8 @@ TUNE = tune()
 PERIOD = 2048                   ; of the loop: 256 us at 8 MHz
 
         .org $00
-fd:     .res 1
-count:  .res 1
+fd:     .uint8 0
+count:  .uint8 0
 
         .org $0300
 reset:  xreg    0, 1, 0, psg
@@ -85,7 +84,7 @@ reset:  xreg    0, 1, 0, psg
 
         open_file "PCM:22050,16,2", #O_WRONLY
         sta     fd
-        write_xram #samples, #size(samples, samples_end), fd
+        write_xram #samples, #size(samples), fd
 
         lda     #'W'
         jsr     putc

@@ -8,17 +8,17 @@
 AUDIO_LOOPS = $FF00
 
         .xram
-        .segment SAMPLES, at=$0000, type=bss
-samples: .bss   4 * 4096        ; nobody fills it, so PCM plays noise
-flooded: .bss   64
-        .segment PSG, at=$C000, type=bss
-psg:    .bss    64
-        .segment OPL, at=$C100, type=bss
-opl:    .bss    256
+        .segment SAMPLES, at=$0000
+samples: .res   4 * 4096        ; nobody fills it, so PCM plays noise
+flooded: .res   64
+        .segment PSG, at=$C000
+psg:    .res    64
+        .segment OPL, at=$C100
+opl:    .res    256
         .end
 
-.segment ZEROPAGE, at=$00, type=bss
-pcm:    .bss    1
+.segment ZEROPAGE, at=$00
+pcm:    .res    uint8
 
 .segment CODE
 reset:  jsr     sounds_start

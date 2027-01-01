@@ -3,7 +3,7 @@
 .include "test.inc"
 
 .xram
-pixels: .res 40 * 240, $55      ; stripes, 1 bit for each pixel
+pixels: .byte [$55] * (40 * 240) ; stripes, 1 bit for each pixel
         .align 2
 config: .byte 0, 0              ; does not repeat across or down
         .word 0, 0              ; its place on the canvas
@@ -32,7 +32,7 @@ def test_canvas(emu):
     row = b"\x00\x00\x00\xFF\xE7\xE7\xE7\xFF" * 160  # a black pixel and a light gray one
     size, rows = png(emu)
     assert size == (320, 240) and rows == (b"\0" + row) * 240, (size, rows[:20])
-    assert emu("crc(screenshot)") == zlib.crc32(row * 240)
+    assert emu("crc(.screenshot)") == zlib.crc32(row * 240)
     # A stopped program's canvas goes back to the console on the next frame.
     emu("""
         stop

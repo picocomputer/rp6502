@@ -9,10 +9,10 @@ Floats are not allowed, so a float literal, a / or a negative power is an error.
 The operators of numbers are only for numbers, where Python has some for texts
 and lists too.
 
-address(), define(), sizeof() and countof() take text, such as a path with
-/ and ., not an expression, so Python cannot read them. Before Python reads
-a case, each of them becomes a name with the value that test_expr.c gives
-it.
+sizeof() and countof() take a name, not an expression. Before Python reads a
+case, each of them becomes a name with the value that test_expr.c gives it.
+So does a name of the machine, as .keys, which is no Python: a . after a value
+leads to a part of it, and one anywhere else begins such a name.
 
 A text has double quotes and C's escapes, and becomes a name too. A character in
 single quotes is its number, so it becomes that number."""
@@ -36,17 +36,15 @@ NAMES = {
     "p.q": 0x1234,
     "INT64_MAX": 2**63 - 1,
     "INT64_MIN": -2**63,
-    "address(a)": 7,
-    "define(b)": -3,
+    "keys": 0x20,
+    "screenshot": 0x21,
     "sizeof(t)": 12,
     "countof(t)": 6,
-    "sizeof(src/m.c/t)": 12,
-    "countof(src/m.c/t)": 6,
-    "define(src/m.c/p.q)": 0x1234,
+    "sizeof(p.q)": 2,
 }
 
-# The lookups that test_expr.c refuses, as for a #define's address.
-REFUSED = {"address(b)", "define(a)", "sizeof(b)", "countof(a)"}
+# The lookups that test_expr.c refuses, as for a #define's size.
+REFUSED = {"sizeof(b)", "countof(a)"}
 
 class Mem(int):
     """A number that comes from memory, with its size in bytes for crc()."""
@@ -105,10 +103,11 @@ class Hash:
 
 
 KEYS = Hash({"a": True, "b": False, "1": 7, "word": "caf\u00e9", "at": [[1, 2], [3, 4]], "none": None}, {4: "a", 5: "b"})
-WORDS = {"keys": KEYS, "pads": [KEYS, Hash({"a": 0, "b": 0}, {})]}
+# As machine() has them.
+WORDS = {"_wkeys": KEYS, "_wpads": [KEYS, Hash({"a": 0, "b": 0}, {})]}
 
-# A lookup, with spaces allowed before the ( and around the text.
-FORM = re.compile(r"(?<![\w.$])(address|define|sizeof|countof)[ \t]*\(([^)]*)\)")
+# A lookup, with spaces allowed before the ( and around the name.
+FORM = re.compile(r"(?<![\w.$])(sizeof|countof)[ \t]*\([ \t]*([A-Za-z_][\w.]*)[ \t]*\)")
 
 # A character, with what rp6asm.py takes for one, and what else is in quotes.
 CHARACTER = re.compile(r"'(?:\\.[^']*|[^'\\]*)'")
@@ -150,7 +149,7 @@ EDGES = [
     "[1, True, None, \"x\", [2]]", "[1, 2,]", "[,]", "[1 2]", "[1, 2", "[", "]", "[]", "[1](0)", "1, 2",
     "\"b\" in \"abc\"", "\"\" in \"\"", "\"d\" in \"abc\"", "\"d\" not in \"abc\"", "1 in \"abc\"", "1 in [1, 2]",
     "True in [1, 2]", "3 not in [1, 2]", "[1] in [[1], 2]", "1 in 1", "\"a\" in None", "not 1 in [1]", "1 not 2", "1 not",
-    "1 in [1] in [[1]]", "1 in [2] in 3 // 0", "\"a\" in keys", "in", "1 is 1", "None is None",
+    "1 in [1] in [[1]]", "1 in [2] in 3 // 0", "\"a\" in .keys", "in", "1 is 1", "None is None",
     "\"caf\u00e9\"[3]", "\"caf\u00e9\"[-1]", "\"caf\u00e9\"[4]", "\"caf\u00e9\"[-5]", "\"abc\"[1:]", "\"abc\"[:-1]",
     "\"abc\"[::-1]", "\"caf\u00e9!\"[::-2]", "\"abc\"[5:]", "\"abc\"[-9:2]", "\"abc\"[::0]", "\"abc\"[2:0:-1]",
     "\"abc\"[None:2]", "\"abc\"[:]", "\"abc\"[::]", "\"abc\"[]", "\"abc\"[:::]", "\"abc\"[\"a\"]", "\"abc\"[None]",
@@ -159,22 +158,24 @@ EDGES = [
     "[1, 2][0", "1[0]", "None[0]", "1 [0]", "[1] [0]", "a[0]", "18446744073709551615 in [18446744073709551615]",
     r'"\t\"\\\x41\101\0\x7f\e"', r'"\t\"\\\x41\101\0\x7f\x1b\?"', r'"\xe9\u20ac\U0001F600"', r'"\ud800"', r'"\x"', r'"\400"',
     "\"abc", "\"", "\"a\" \"b\"", "\"a\"1", "\"'\" == \"\\'\"", "\"# (\"", "\"uint8(1)\"",
-    "keys.a", "keys[\"a\"]", "keys[4]", "keys[5]", "keys[\"1\"]", "keys.1", "keys[1]", "keys.nope", "keys[\"nope\"]", "keys[None]",
-    "keys.word[-1]", "keys.at[1][0]", "keys.a.b", "keys[\"at\"] == [[1, 2], [3, 4]]", "pads[0].word", "pads[1].a", "pads[2]", "pads[-1].b",
-    "pads[0][\"a\"] + 1", "keys . a", "keys and 1", "pads[1] and 1", "not pads[1]", "keys == keys", "keys + 1", "keys[0:1]", "len(keys)",
-    "\"a\".b", "[1].b", "keys.", "keys[", "keys.a(1)",
+    ".keys.a", ".keys[\"a\"]", ".keys[4]", ".keys[5]", ".keys[\"1\"]", ".keys.1", ".keys[1]", ".keys.nope", ".keys[\"nope\"]", ".keys[None]",
+    ".keys.word[-1]", ".keys.at[1][0]", ".keys.a.b", ".keys[\"at\"] == [[1, 2], [3, 4]]", ".pads[0].word", ".pads[1].a", ".pads[2]", ".pads[-1].b",
+    ".pads[0][\"a\"] + 1", ".keys . a", ".keys and 1", ".pads[1] and 1", "not .pads[1]", ".keys == .keys", ".keys + 1", ".keys[0:1]", "len(.keys)",
+    "keys", "keys + 1", "1 + .keys.a", "1 .keys", "(.keys).a", ".nope", "1 or .nope", ".", ". keys", "..keys", "-.keys.a",
+    "[.keys.a, .pads[0][\"1\"]]", "\"f\" in.keys.word", "not.keys.a", "0 or .keys.b", "\"abc\"[.keys.a]",
+    "\"a\".b", "[1].b", ".keys.", ".keys[", ".keys.a(1)",
     "uint8(300, 2)", "uint16(300, 1)", "int8(127, 3)", "uint8(1, 0)", "uint8(1, -1)", "uint8(1, 2)[1]", "uint8(1, 2, 3)", "uint8(1,)", "uint8(1, 2,)", "crc(1,)", "(1,)", "uint8(,)", "uint8(1,,)",
     "uint8(\"a\")", "uint8(1, \"a\")", "uint24(-1)", "int24(-1)", "int40(1 << 39)", "uint48(-2)", "int56(-3)", "uint64(-1)", "int64(-1)",
     "uint12(1)", "uint72(1)", "uint(1)", "int0(1)", "uint08(1)", "uint24(xram(-1), 2) == [16777215, 2]", "300 in uint16(298, 3)",
     "crc(\"\")", "crc(\"caf\u00e9\")", "crc([1, 2, 255])", "crc([1, 256])", "crc(5)", "crc(-1)", "crc(None)", "crc([\"a\"])", "crc(uint16(300))",
-    "crc(uint16(300, 3)[1:])", "crc([uint16(300), 5])", "crc(uint16(5) + 1)", "crc(int8(200))", "crc(int64(-5))", "crc()", "crc(1", "crc", "crc(screenshot)",
-    "screenshot", "crc(screenshot) == 1234", "crc(screenshot + 1)", "crc(1, 2)", "crc(True)", "crc([])", "crc([[1]])", "sizeof(t) + 1", "countof(src/m.c/t) * 2",
-    "sizeof( src/m.c/t ) - countof (t)", "address(a) // 2", "define(src/m.c/p.q)",
-    "define(a)", "1 or define(a)", "sizeof(nope)", "sizeof(src/x.c/t)",
+    "crc(uint16(300, 3)[1:])", "crc([uint16(300), 5])", "crc(uint16(5) + 1)", "crc(int8(200))", "crc(int64(-5))", "crc()", "crc(1", "crc", "crc(.screenshot)",
+    "screenshot", ".screenshot", "crc(screenshot)", "crc( .screenshot ) == 1234", "crc(.screenshot + 1)", "crc(. screenshot)", "crc(1, 2)", "crc(True)", "crc([])", "crc([[1]])", "sizeof(t) + 1", "countof(t) * 2",
+    "sizeof( t ) - countof (t)", "sizeof(p.q)", "1 or sizeof(b)", "sizeof(nope)", "sizeof(src/m.c/t)", "sizeof(t + 1)", "sizeof(.keys)", "sizeof(5)",
+    "address(a)", "define(b)", "src/m.c/t",
     "sizeof()", "sizeof( )", "sizeof(t", "(sizeof(t)", "sizeof(t))",
     "sizeof((t)", "sizeof(t)(1)", "sizeof", "sizeof + 1", "p.sizeof(t)",
-    "sizeof.x(t)", "notsizeof(t)", "not sizeof(t)", "f(src/m.c/t)",
-    "sizeof(src/m.c/t)/2", "2 ** countof(t)", "-sizeof(b)", "count(t)",
+    "sizeof.x(t)", "notsizeof(t)", "not sizeof(t)", "f(t)",
+    "sizeof(t)/2", "2 ** countof(t)", "-sizeof(b)", "count(t)",
     "sizeof(t)and 1", "sizeof(t)or 0", "sizeof(t)1", "sizeof(t)sizeof(t)",
     "$sizeof(t)", "1sizeof(t)", "sizeof(t)if 1 else 2",
     "uint8(300)", "int8(200)", "int16(-1) + uint16(-1)", "int32(1 << 31)",
@@ -226,15 +227,24 @@ class Refused(Exception):
 def forms(text, found):
     """The text with each lookup as a name (_f<n>), whose value goes in found. The
     parentheses keep the name one atom, apart from what is next to it. A lookup
-    without text stays, as a call that is bad."""
+    of anything but a name stays, as a call that is bad."""
     def name(m):
-        inside = m.group(2).strip(" \t")
-        if not inside:
-            return m.group(0)
-        found[f"_f{len(found)}"] = f"{m.group(1)}({inside})"
+        found[f"_f{len(found)}"] = f"{m.group(1)}({m.group(2)})"
         return f"(_f{len(found) - 1})"
 
     return FORM.sub(name, text)
+
+
+def machine(text):
+    """The text with each name of the machine as a name of Python: _wkeys for .keys. Right
+    after a value it is an attribute."""
+    def name(m):
+        before = text[:m.start()]
+        last = re.search(r"\w*$", before)[0]
+        value = before[-1:] in (")", "]") or last and last not in ("and", "or", "not", "in")
+        return m[0] if value else f" _w{m[1]}"
+
+    return re.sub(r"\.(keys|pads|screenshot)\b", name, text)
 
 
 def quoted(text, found):
@@ -278,7 +288,7 @@ def supported(n):
     if isinstance(n, ast.Constant):
         return type(n.value) in (int, float, bool, type(None))
     if isinstance(n, ast.Name):
-        return True
+        return n.id != "_wscreenshot"
     if isinstance(n, ast.Attribute):
         return supported(n.value)
     if isinstance(n, ast.List):
@@ -298,6 +308,8 @@ def supported(n):
         return all(supported(v) for v in n.values)
     if isinstance(n, ast.Call):
         name = dotted(n.func)
+        if name == "crc" and [dotted(v) for v in n.args] == ["_wscreenshot"]:
+            return True
         if name is None or n.keywords or not all(supported(v) for v in n.args):
             return False
         return name in ("crc", "xram") and len(n.args) == 1 or name in MEMORY and len(n.args) in (1, 2)
@@ -353,7 +365,7 @@ def walk(n, lookups):
         return NAMES[name]
     if isinstance(n, ast.Call):
         if dotted(n.func) == "crc":
-            if isinstance(n.args[0], ast.Name) and n.args[0].id == "screenshot":
+            if dotted(n.args[0]) == "_wscreenshot":
                 return 1234
             return crc(walk(n.args[0], lookups))
         args = [walk(v, lookups) for v in n.args]
@@ -439,7 +451,7 @@ def answer(text):
     text = quoted(text, lookups)
     if text is None:
         return "syntax", False
-    text = forms(text, lookups)
+    text = machine(forms(text, lookups))
     try:
         tree = ast.parse(text.strip().replace("$", "0x"), mode="eval")
     except SyntaxError:
@@ -449,7 +461,7 @@ def answer(text):
     if refused(text):
         return "float", False
     try:
-        return show(walk(tree.body, lookups)), "screenshot" not in text
+        return show(walk(tree.body, lookups)), "_wscreenshot" not in text
     except Big:
         return "overflow", False
     except Power:
@@ -466,7 +478,7 @@ def answer(text):
 
 def python(text):
     lookups = {}
-    text = forms(quoted(text, lookups), lookups)
+    text = machine(forms(quoted(text, lookups), lookups))
     names = {k: v for k, v in NAMES.items() if "." not in k}
     names.update(MEMORY, xram=lambda v: numbers(v) or v, crc=crc, **WORDS)
     names["p"] = types.SimpleNamespace(q=NAMES["p.q"])
@@ -535,7 +547,7 @@ def atom(r):
     if k < 0.73:
         return float_text(r)
     if k < 0.78:
-        return r.choice(sorted(NAMES.keys() - {"a", "b", "p.q", "INT64_MAX", "INT64_MIN"})
+        return r.choice(sorted(NAMES.keys() - {"a", "b", "p.q", "keys", "screenshot", "INT64_MAX", "INT64_MIN"})
                         + sorted(REFUSED) + ["sizeof(nope)", "countof (t)"])
     if k < 0.81:
         return repr(chr(r.randrange(128))).replace('"\'"', r"'\''")
@@ -553,7 +565,7 @@ LETTERS = list("abc 01'#()[]") + ["\u00e9", "\u20ac", r"\n", r"\0", r"\"", r"\x4
 def text(r, depth):
     if depth and r.random() < 0.3:
         return text(r, depth - 1) + index(r, depth - 1)
-    return r.choice(['keys.word', '"' + "".join(r.choice(LETTERS) for _ in range(r.randint(0, 6))) + '"'])
+    return r.choice(['.keys.word', '"' + "".join(r.choice(LETTERS) for _ in range(r.randint(0, 6))) + '"'])
 
 
 def items(r, depth):
@@ -561,7 +573,7 @@ def items(r, depth):
     if depth and k < 0.3:
         return items(r, depth - 1) + index(r, depth - 1)
     if k < 0.4:
-        return r.choice(["keys.at", "keys.at[0]"])
+        return r.choice([".keys.at", ".keys.at[0]"])
     if k < 0.6:
         kind = r.choice(sorted(MEMORY))
         return f"{kind}({r.randrange(-9, 70000)}, {r.randrange(5)})"
@@ -584,7 +596,7 @@ def any_value(r, depth):
     if k < 0.5:
         return items(r, depth)
     if k < 0.6:
-        return r.choice(["True", "False", "None", "keys.none", "keys[4]", "pads[1].b", "[]"])
+        return r.choice(["True", "False", "None", ".keys.none", ".keys[4]", ".pads[1].b", "[]"])
     return expr(r, depth, False)
 
 

@@ -11,7 +11,7 @@ line:   tya
 @next:  lda     text,x
         jsr     putc
         inx
-        cpx     #size(text, text_end)
+        cpx     #size(text)
         bne     @next
         iny
         cpy     #DCON_LINES
@@ -20,4 +20,3 @@ line:   tya
         ria_exit #0
 
 text:   .byte   DCON_TEXT
-text_end:

@@ -5,12 +5,12 @@
 .include "test.inc"
 
         .org $0200
-opendir: .res 1
-readdir: .res 1
-closedir: .res 1
-getlabel: .res 1
-getfree: .res 1
-des:    .res 1
+opendir: .res uint8
+readdir: .res uint8
+closedir: .res uint8
+getlabel: .res uint8
+getfree: .res uint8
+des:    .res uint8
 entry:  .res f_stat_t
 
         .org $0400
@@ -62,7 +62,7 @@ def test_dir(rom):
 
     with rp6502.Emu(rom) as emu:
         emu("""
-            wait status.exit == 0 within 20
+            wait .status.exit == 0 within 20
             expect uint8(opendir) == 0
             expect uint8(readdir) == 0
             expect uint8(closedir) == 0

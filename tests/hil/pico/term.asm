@@ -18,10 +18,10 @@ LOAD = 0
 
 TERM_LOOPS = 4
 
-.segment ZEROPAGE, at=$00, type=bss
-text:   .bss    2               ; the next byte for the terminal
-number: .bss    1               ; of the op
-loops:  .bss    1               ; left to do
+.segment ZEROPAGE, at=$00
+text:   .res    2               ; the next byte for the terminal
+number: .res    uint8           ; of the op
+loops:  .res    uint8           ; left to do
 
 .segment CODE
 reset:
@@ -66,7 +66,7 @@ probe:  say     "\33[2;1H" + "x" * 200 + "\33[6n"
 
 ; Prints the op if the answer is not the right one.
 check:  ldy     length
-        cpy     #size(right, right_end)
+        cpy     #right_end - right
         bne     @wrong
 @loop:  lda     answer-1,y
         cmp     right-1,y
@@ -94,7 +94,7 @@ WIDTH, HEIGHT = 640, 100
 
         .xram
         .org $0000
-bitmap: .bss    WIDTH * HEIGHT
+bitmap: .res    WIDTH * HEIGHT
         .org $FC00
 palette:                        ; no blue, so that a late scanline shows
 .for i in range(256)

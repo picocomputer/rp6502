@@ -1,13 +1,13 @@
-# keyboard.rp6502 maps the keyboard bitmap at xram:$FF10. keyboard[4] is keycode 4,
-# the A key, and keyboard["4"] is the 4 key, keycode $21. Bit 1 is NumLock.
-keyboard.num = 1
+# keyboard.rp6502 maps the keyboard bitmap at xram:$FF10. .keyboard[4] is keycode 4,
+# the A key, and .keyboard["4"] is the 4 key, keycode $21. Bit 1 is NumLock.
+.keyboard.num = 1
 run 20
-keyboard[4] = 1
-keyboard["4"] = 1
-expect keyboard.a and keyboard[$21] and not keyboard["5"]
+.keyboard[4] = 1
+.keyboard["4"] = 1
+expect .keyboard.a and .keyboard[$21] and not .keyboard["5"]
 run 2
 expect uint8(xram($FF10), 5) == [$12, 0, 0, 0, $02]
-keyboard.a = 0
-keyboard[$21] = 0
-wait not status.running
-expect status.exit == 2
+.keyboard.a = 0
+.keyboard[$21] = 0
+wait not .status.running
+expect .status.exit == 2

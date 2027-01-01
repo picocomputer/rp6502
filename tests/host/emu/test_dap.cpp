@@ -487,6 +487,31 @@ UTEST(dap, an_expression_says_what_is_wrong)
     ASSERT_TEXT("cannot assign to 'turns + 1'", c.session->send(r).get().error.message);
 }
 
+/* catches: a number with a sign that is shown without it, or that compares without it. */
+UTEST(dap, a_number_of_assembly_has_its_sign)
+{
+    Client c;
+    c.at("main:", "cold == -5 and depth < 0");
+    c.configured();
+    ASSERT_TEXT("breakpoint", c.stop().reason);
+    dap::VariablesRequest globals;
+    globals.variablesReference = 3;
+    std::string shown;
+    for (const dap::Variable &v : c.send(globals).variables)
+        if (v.name == "cold" || v.name == "depth" || v.name == "bare" || v.name == "debt")
+            shown += v.name + " " + v.type.value("") + " " + v.value + "|";
+    ASSERT_TEXT("cold int16 -5|depth int24 -100000|debt int64 -2|bare word 65531|", shown);
+    ASSERT_TEXT("-5", c.value("cold"));
+    ASSERT_TEXT("-1", c.value("steps[0]"));
+    ASSERT_TEXT("18446744073709551615", c.value("stars"));
+    ASSERT_TEXT("-4 (0xFFFFFFFFFFFFFFFC)", c.value("cold + 1"));
+    dap::SetExpressionRequest r;
+    r.expression = "ball.x";
+    r.value = "-300";
+    ASSERT_TEXT("-300", c.send(r).value);
+    ASSERT_TEXT("-300", c.value("ball.x"));
+}
+
 UTEST(dap, a_data_breakpoint_has_a_condition)
 {
     Client c;
@@ -612,7 +637,7 @@ UTEST(dap, the_editor_is_told_of_a_breakpoint_of_the_overlay)
     dap::StoppedEvent ev = c.next();
     ASSERT_TEXT("breakpoint", ev.reason);
     ASSERT_TEXT(std::to_string(id) + " ", Client::ids(ev));
-    ASSERT_TEXT("true", c.line("status.pc == second"));
+    ASSERT_TEXT("true", c.line(".status.pc == second"));
 }
 
 /* catches: a breakpoint of the overlay that is there twice, or under another
@@ -629,7 +654,7 @@ UTEST(dap, the_list_of_the_editor_has_the_breakpoint_of_the_overlay)
     ASSERT_TRUE(bp.verified);
     dap::StoppedEvent ev = c.next();
     ASSERT_TEXT(std::to_string(id) + " ", Client::ids(ev));
-    ASSERT_TEXT("true", c.line("status.pc == second"));
+    ASSERT_TEXT("true", c.line(".status.pc == second"));
     /* The condition that the editor gave it since is asked. */
     c.at("second:", "goes == 9"); /* which is not so */
     ASSERT_TEXT("ok", c.line("run 3"));
@@ -698,7 +723,7 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_emulator)
         ASSERT_TEXT("breakpoint", ev.reason);
         ASSERT_TEXT("breakpoint of the emulator", ev.description.value(""));
         ASSERT_TEXT("", Client::ids(ev));
-        ASSERT_TEXT("true", c.line("status.pc == second"));
+        ASSERT_TEXT("true", c.line(".status.pc == second"));
         c.at("reset:"); /* the editor's is taken away */
     }
     /* Switched off, it is still the one breakpoint there, and stops nothing. */
@@ -778,16 +803,16 @@ UTEST(console, a_held_program_is_held_again)
     ASSERT_TEXT("> pause ", c.happened("> pause "));
     ASSERT_TEXT("ok", c.line("run to second"));
     ASSERT_TEXT("> pause ", c.happened("> pause "));
-    ASSERT_TEXT("ok\n42", c.line("call twice 21\nstatus.a"));
+    ASSERT_TEXT("ok\n42", c.line("call twice 21\n.status.a"));
     ASSERT_TEXT("> pause ", c.happened("> pause "));
-    ASSERT_TEXT("ok", c.line("status.pc = both"));
+    ASSERT_TEXT("ok", c.line(".status.pc = both"));
     ASSERT_TEXT("again ", c.happened("again "));
     dap::StackTraceRequest r;
     r.threadId = 1;
     ASSERT_TEXT("both", c.send(r).stackFrames.at(0).name);
     ASSERT_TEXT("ok", c.line("continue"));
     ASSERT_TEXT("> ", c.happened("> "));
-    ASSERT_TEXT("ok\ntrue", c.line("pause # here\nstatus.pc == status.pc"));
+    ASSERT_TEXT("ok\ntrue", c.line("pause # here\n.status.pc == .status.pc"));
     ASSERT_TEXT("pause ", c.happened("pause "));
 }
 
@@ -796,8 +821,8 @@ UTEST(console, a_free_program_goes_on)
     Client c;
     c.at_main();
     c.go();
-    ASSERT_TEXT("ok", c.line("status.a = 1"));
-    ASSERT_TEXT("ok", c.line("status.pc = second"));
+    ASSERT_TEXT("ok", c.line(".status.a = 1"));
+    ASSERT_TEXT("ok", c.line(".status.pc = second"));
     ASSERT_TEXT("", c.happened());
     c.pause();
     ASSERT_TEXT("pause", c.stop().reason);
@@ -811,10 +836,10 @@ UTEST(console, what_runs_a_free_program_holds_it)
     c.go();
     ASSERT_TEXT("!symbol 'nope' is not defined", c.line("run to nope"));
     ASSERT_TEXT("", c.happened());
-    ASSERT_TEXT("ok\ntrue", c.line("run to second\nstatus.pc == second"));
+    ASSERT_TEXT("ok\ntrue", c.line("run to second\n.status.pc == second"));
     ASSERT_TEXT("pause ", c.happened("pause "));
     c.go();
-    ASSERT_TEXT("ok\n42", c.line("call twice 21\nstatus.a"));
+    ASSERT_TEXT("ok\n42", c.line("call twice 21\n.status.a"));
     ASSERT_TEXT("pause ", c.happened("pause "));
     c.go();
     ASSERT_TEXT("!call forever timed out after 600 frames at $", c.line("call forever").substr(0, 45));
@@ -867,7 +892,7 @@ UTEST(console, a_pause_ends_what_waits)
         auto second = c.type("run 100000");
         ASSERT_TRUE(Client::waits(first));
         if (typed)
-            ASSERT_TEXT("ok\ntrue", c.line("pause\nstatus.running"));
+            ASSERT_TEXT("ok\ntrue", c.line("pause\n.status.running"));
         else
             c.pause();
         ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(first)).substr(0, 25));
@@ -879,7 +904,7 @@ UTEST(console, a_pause_ends_what_waits)
     ASSERT_TRUE(Client::waits(call));
     c.pause();
     ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(call)).substr(0, 25));
-    ASSERT_TEXT("true", c.line("status.pc >= forever and status.pc < recurse"));
+    ASSERT_TEXT("true", c.line(".status.pc >= forever and .status.pc < recurse"));
 }
 
 /* catches: a breakpoint or a step of the user that a line loses. */
@@ -890,7 +915,7 @@ UTEST(console, breakpoints_of_the_user_stay)
     c.at("second:");
     ASSERT_TEXT("!the program stopped at $", c.line("wait 0").substr(0, 25));
     ASSERT_TEXT("> breakpoint ", c.happened("> breakpoint "));
-    ASSERT_TEXT("true", c.line("status.pc == second"));
+    ASSERT_TEXT("true", c.line(".status.pc == second"));
     /* One where a line of a held program ends has been seen. */
     ASSERT_TEXT("ok", c.line("run to second"));
     ASSERT_TEXT("> pause ", c.happened("> pause "));
@@ -914,10 +939,10 @@ UTEST(console, breakpoints_of_the_user_stay)
 
     /* The step over a routine goes on after a line. */
     c.at("reset:");
-    ASSERT_TEXT("ok", c.line("status.pc = to_castle"));
+    ASSERT_TEXT("ok", c.line(".status.pc = to_castle"));
     c.happened();
     c.send(dap::StepOutRequest());
-    ASSERT_TEXT("ok", c.line("status.x = 0"));
+    ASSERT_TEXT("ok", c.line(".status.x = 0"));
     ASSERT_TEXT("step", c.stop().reason);
 }
 
@@ -930,7 +955,7 @@ UTEST(console, a_program_that_exited)
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
     ASSERT_TEXT("> exited ", c.happened("> exited "));
-    ASSERT_TEXT("false", c.line("status.running"));
+    ASSERT_TEXT("false", c.line(".status.running"));
     auto line = c.type("wait 0 within 100000");
     ASSERT_TRUE(Client::waits(line));
     ASSERT_TEXT("> ", c.happened("> "));
@@ -956,7 +981,7 @@ UTEST(console, a_program_that_exited)
                         start + "|",
                     c.changes);
     }
-    ASSERT_TEXT("true", c.line("status.pc == reset"));
+    ASSERT_TEXT("true", c.line(".status.pc == reset"));
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
     c.at("main:");
@@ -964,7 +989,7 @@ UTEST(console, a_program_that_exited)
     ASSERT_TEXT("ok", c.line("load \"" TEST_FIXTURE "\""));
     ASSERT_TEXT("breakpoint", c.stop().reason);
     ASSERT_TEXT("> breakpoint ", c.happened("> breakpoint "));
-    ASSERT_TEXT("true", c.line("status.pc == main"));
+    ASSERT_TEXT("true", c.line(".status.pc == main"));
 }
 
 UTEST(console, what_the_program_prints_is_in_both)
@@ -973,7 +998,7 @@ UTEST(console, what_the_program_prints_is_in_both)
     c.configured();
     ASSERT_TEXT("ok", c.line("input \"hi\\n\""));
     ASSERT_TEXT("ok", c.line("wait \"hi\\n\""));
-    ASSERT_TEXT("\"err\\n\"", c.line("stderr"));
+    ASSERT_TEXT("\"err\\n\"", c.line(".stderr"));
     c.happened();
     std::lock_guard<std::mutex> lk(c.mutex);
     ASSERT_TEXT("hi\n|", c.output); /* whole, though each byte is a write of its own */
@@ -988,7 +1013,7 @@ UTEST(console, only_the_text_of_the_program_comes)
     for (char ch : std::string("\x1B[0;37;40m\x1B]104\aa\x1B(Bb\x1B[?25lc\x1BY  d\x1BPno\n\x1B\\e\x1B[1\x18" "f\t\x01\x7F.\r\n"))
         lines += "poke uint8($FFE1) " + std::to_string((unsigned char)ch) + "\n";
     ASSERT_TEXT("ok", c.line(lines).substr(0, 2));
-    ASSERT_TEXT("true", c.line("\"[0;37;40m\" in stdout"));
+    ASSERT_TEXT("true", c.line("\"[0;37;40m\" in .stdout"));
     c.happened();
     std::lock_guard<std::mutex> lk(c.mutex);
     ASSERT_TEXT("abcdef\t.\n|", c.output);

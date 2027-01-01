@@ -195,5 +195,5 @@ frame:  lda     RIA_VSYNC
         jsr     putc
         stp
 
-first:  .res 4
-second: .res 4
+first:  .uint32 0
+second: .uint32 0

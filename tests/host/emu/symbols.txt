@@ -1,11 +1,10 @@
 # This script uses the names of symbols_elf.py, in the ELF file beside a copy of
 # adventure, and it writes numbers as expressions.
 
-# The program also has a variable named stdout, but the word stdout means the
-# output stream, and address(stdout) the variable.
-wait "Would you like instructions?" in stdout
-expect "NOPE" not in stdout
-expect address(stdout) == $1400
+# The program also has a variable named stdout, and .stdout is what it prints.
+wait "Would you like instructions?" in .stdout
+expect "NOPE" not in .stdout
+expect stdout == $1400
 
 uint8(xram(SPOT)) = $A5
 expect uint8(xram($1000)) == $A5
@@ -14,12 +13,12 @@ expect uint8(xram(draw.image+1)) == 3 + 4
 uint8(xram(SPOT + 2)) = $09
 expect uint8(xram($1002)) == 9
 
-pad[1 - 1].connected = 1
-pad[0].start = 1
-tablet.touch = [[10, NEG + 30]]
-expect tablet.touch == [[10, 10]]
-keyboard[HID_A] = 1
-keyboard[HID_A] = 0
+.pad[1 - 1].connected = 1
+.pad[0].start = 1
+.tablet.touch = [[10, NEG + 30]]
+expect .tablet.touch == [[10, 10]]
+.keyboard[HID_A] = 1
+.keyboard[HID_A] = 0
 
 # Each expression below tests an edge case. The script pokes the result and
 # reads it back, and each value of the check is the answer that Python gives.
@@ -30,16 +29,10 @@ expect uint8(xram(SPOT), 8) == [1, 0, 1, 2, 0, 0, 1, 1]
 uint8(xram(SPOT)) = [0x_FF, 1_000 % 256, $FF_FF & 255, 0b1010, 0o17, 0X1F, 0B11, 00]
 expect uint8(xram(SPOT), 8) == [$FF, $E8, $FF, 10, 15, $1F, 3, 0]
 
-# address(), define(), sizeof() and countof() each read one kind of value.
-# The text in the parentheses is a name, or a source file's path, a / and
-# the name. A path picks the file's own line, and a name with no line of
-# its own in the file is the one of the whole program.
-expect [sizeof(table), countof(table), sizeof(src/sound.c/hit), countof(src/sound.c/hit)] == [14, 7, 8, 8]
-expect [sizeof(src/game.c/hit), define(src/shop.c/LEVELS), define(src/upgrades.c/LEVELS), sizeof(events)] == [1, 3, 5, 1]
-expect address(table) == $1500 and define(both) == $10 and address(both) == $1600
-expect [sizeof(gone), countof( gone ), sizeof (src/main.c/table)] == [6, 3, 14]
-expect define(src/any.c/XRAM_PSG) == XRAM_PSG and address(src/x.c/stdout) == $1400
-uint8(xram(define(SPOT)+1)) = sizeof(stdout) + countof(both)
+# sizeof() and countof() take a name.
+expect [sizeof(table), countof(table), sizeof(events), sizeof(both)] == [14, 7, 1, 4]
+expect [sizeof(gone), countof( gone ), sizeof (stdout)] == [6, 3, 2]
+uint8(xram(SPOT+1)) = sizeof(stdout) + countof(both)
 expect uint8(xram($1001)) == 4
 
 # A stopped machine runs nothing, so its RAM is safe to write.
@@ -47,9 +40,9 @@ stop
 uint8(SPOT) = (1 + 2) * 3
 expect uint8(SPOT) == 9
 expect INT64_MIN == -9223372036854775807 - 1
-uint8(address(stdout)) = $42
-wait uint8(address(stdout)) == $42
-wait uint8(address(stdout)) == $42 within 5
+uint8(stdout) = $42
+wait uint8(stdout) == $42
+wait uint8(stdout) == $42 within 5
 
 # Each size, with and without a sign.
 uint8(table) = [1, 255, 254]
@@ -60,10 +53,10 @@ uint16(table + 4) = $FFFF
 expect int16(table, 3) == [437, -437, -1]
 expect uint8(table, 6) == [$B5, $01, $4B, $FE, $FF, $FF]
 expect uint16(table) == 437 and int16(table + 2) == -437 and uint16(table + 4) == 65535
-int32(address(both), 2) = [-100000, -1]
-expect int32(address(both)) == -100000
-expect uint32(address(both) + 4) == 4294967295
-expect not int32(address(both) + 4) > 0
+int32($1600, 2) = [-100000, -1]
+expect int32($1600) == -100000
+expect uint32($1604) == 4294967295
+expect not int32($1604) > 0
 uint16(tiles) = [500, 501]
 expect uint16(tiles + 2) == 501
 expect uint8(table) == $B5
@@ -97,8 +90,8 @@ expect dude_t.size == 5
 
 # A variable that has the name of its struct, and a struct that has the name
 # of a routine.
-expect player.y == $1822 and address(src/game.c/player.x) == $1820 and player.size == 4
-expect blip == $1840 and address(blip) == $1840
+expect player.y == $1822 and player.x == $1820 and player.size == 4
+expect blip == $1840
 
 # The parts of a struct that the compiler took apart are each in their place.
 expect hero.x == $1850 and hero.y == $1860 and hero.l == $1855 and hero.size == 5
@@ -134,5 +127,5 @@ wait "Would you like instructions?"
 # The 6502 stands where it was asked to, until a command waits again. A name of a
 # command is a name in parentheses.
 run to $FFF1
-expect status.pc == $FFF1 and status.sp > 0 and status.a >= 0
+expect .status.pc == $FFF1 and .status.sp > 0 and .status.a >= 0
 run 2

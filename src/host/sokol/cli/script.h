@@ -34,7 +34,7 @@ extern "C"
  * in cli.c because cli.c is also linked without script.c. */
 void script_usage(FILE *out);
 
-/* How RAM and XRAM were filled, for status: one byte, or a random fill from
+/* How RAM and XRAM were filled, for .status: one byte, or a random fill from
  * memseed. */
 void script_set_memory(bool memfill_set, uint8_t memfill, uint32_t memseed);
 
@@ -86,11 +86,11 @@ void script_pause(void);
  * there is none. */
 bool script_continue(void);
 
-/* For expr_host_t: whether a name is one of the machine's, and its value unless out
+/* For expr_host_t: whether a name is one of the machine's, without its dot, and its value unless out
  * is NULL. */
 bool script_word(value_pool_t *pool, const char *name, size_t len, value_t *out);
 
-/* Where `clipboard` is read, for a window, which keeps no clipboard of its own to
+/* Where .clipboard is read, for a window, which keeps no clipboard of its own to
  * read. host_clipboard_get by default. */
 void script_set_clipboard(const char *(*get)(void));
 

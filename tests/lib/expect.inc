@@ -17,10 +17,10 @@
 
 .once
 
-.segment ZEROPAGE, at=$00, type=bss
+.segment ZEROPAGE, at=$00, type=res
 .segment CODE
 .segment TESTS                          ; what each test expects
-.segment BUFFERS, type=bss
+.segment BUFFERS, type=res
 
 .weak
 PREFIX  = "FILETEST"                    ; what each line begins with
@@ -33,13 +33,13 @@ ANY, VALUE, RANGE, FAILS = 0, 1, 2, 3
 
 .struct Test
 name:   .res    2
-passed: .res    1
-needs:  .res    1                       ; how many, and after it their addresses
+passed: .res    uint8
+needs:  .res    uint8                   ; how many, and after it their addresses
 .end
 
 .struct Right                           ; what is expected
-kind:   .res    1
-digits: .res    1                       ; of a value in hex, or 0 for decimal
+kind:   .res    uint8
+digits: .res    uint8                   ; of a value in hex, or 0 for decimal
 low:    .res    4                       ; or the value, or the errno
 high:   .res    4
 .end
@@ -196,24 +196,24 @@ def line(text):
 
 
 .segment ZEROPAGE
-tst:        .bss 2                      ; the Test
-chk:        .bss 2                      ; the Right
-chk_text:   .bss 2
-chk_one:    .bss 2
-chk_two:    .bss 2
-chk_value:  .bss 4                      ; what the operation returned
-chk_errno:  .bss 1                      ; why it failed, or 0
-chk_number: .bss 4
-chk_digits: .bss 1
-chk_count:  .bss 1
-chk_length: .bss 1                      ; of the line
-chk_log:    .bss 2
-passes:     .bss 1
-fails:      .bss 1
-skips:      .bss 1
+tst:        .res 2                      ; the Test
+chk:        .res 2                      ; the Right
+chk_text:   .res 2
+chk_one:    .res 2
+chk_two:    .res 2
+chk_value:  .res int32                  ; what the operation returned
+chk_errno:  .res uint8                  ; why it failed, or 0
+chk_number: .res uint32
+chk_digits: .res uint8
+chk_count:  .res uint8
+chk_length: .res uint8                  ; of the line
+chk_log:    .res 2
+passes:     .res uint8
+fails:      .res uint8
+skips:      .res uint8
 
 .segment BUFFERS
-chk_line:   .bss 256
+chk_line:   .res 256
 
 .segment CODE
 ; Empties the log. The status is 0 while it runs.

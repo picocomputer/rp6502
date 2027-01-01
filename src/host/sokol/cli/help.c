@@ -59,22 +59,22 @@ static const char help_expressions[] =
     "uint8(address)                  - Memory. 8 to 64 bits, uint or int.\n"
     "uint8(address, count)           - Memory, as a list.\n"
     "uint8(xram(address))            - Extended RAM.\n"
-    "stdout stderr console           - What the program printed.\n"
-    "clipboard                       - The text on the clipboard.\n"
-    "status                          - The 6502 registers, exit code, and more.\n"
-    "keyboard                        - The keys that are down.\n"
-    "pad[0]                          - A gamepad, from pad[0] to pad[3].\n"
-    "mouse                           - The mouse.\n"
-    "tablet                          - The pointer and touch.\n"
+    ".stdout .stderr .console        - What the program printed.\n"
+    ".clipboard                      - The text on the clipboard.\n"
+    ".status                         - The 6502 registers, exit code, and more.\n"
+    ".keyboard                       - The keys that are down.\n"
+    ".pad[0]                         - A gamepad, from .pad[0] to .pad[3].\n"
+    ".mouse                          - The mouse.\n"
+    ".tablet                         - The pointer and touch.\n"
     "crc(value)                      - The CRC-32 of anything.\n"
     "\n"
     "Expressions are the same as in Python: + - * // % for math, == != < > to "
     "compare, and, or, not, and in. Text goes in double quotes, a list in [ ], and "
     "hex is $FF. A character in single quotes is its number.\n"
     "> uint8(lives) * 2 + 1\n"
-    "> \"error\" in stdout\n"
+    "> \"error\" in .stdout\n"
     "Use [ ] to take one part of a list or text.\n"
-    "> stdout[-20:]\n"
+    "> .stdout[-20:]\n"
     "Use = to change memory, a register, or a device. Also += and the others.\n"
     "> uint8(lives) += 1\n";
 
@@ -93,13 +93,13 @@ static const struct
      "Fails unless the expression is true right now.\n"
      "\n"
      "  <expression>      The same as in Python. Text by itself is looked for\n"
-     "                    in stdout, after the text that was found last.\n"
+     "                    in .stdout, after the text that was found last.\n"
      "\n"
      "Examples:\n"
      "  expect uint8(lives) == 3\n"
      "  expect uint8(board, 3) == [1, 2, 0]\n"
      "  expect \"Ready\"\n"
-     "  expect \"error\" not in stderr\n"},
+     "  expect \"error\" not in .stderr\n"},
     {" wait within ",
      "Usage:\n"
      "  wait <expression> (within <frames>)\n"
@@ -107,12 +107,12 @@ static const struct
      "Runs the program until the expression is true. It is checked at once, and then after every frame. There are 60 frames in a second. In your editor, the program is paused at the end.\n"
      "\n"
      "  <expression>      The same as in Python. Text by itself is looked for\n"
-     "                    in stdout, after the text that was found last.\n"
+     "                    in .stdout, after the text that was found last.\n"
      "  within <frames>   Fail after this many frames. The default is 600.\n"
      "\n"
      "Examples:\n"
      "  wait \"Ready\"\n"
-     "  wait \"login:\" in console\n"
+     "  wait \"login:\" in .console\n"
      "  wait uint8(lives) == 0 within 60\n"},
     {" run to ",
      "Usage:\n"
@@ -134,7 +134,7 @@ static const struct
      "Usage:\n"
      "  call <address> (<a>) (<x>) (<y>) (within <frames>)\n"
      "\n"
-     "Runs a routine of the program until it returns. Then status has what it left in the registers. The program continues with the registers it had before. In your editor, the program is paused at the end.\n"
+     "Runs a routine of the program until it returns. Then .status has what it left in the registers. The program continues with the registers it had before. In your editor, the program is paused at the end.\n"
      "\n"
      "  <address>         A symbol such as double, or a number such as $0300.\n"
      "  <a> <x> <y>       Numbers for the registers A, X, and Y.\n"
@@ -142,7 +142,7 @@ static const struct
      "\n"
      "Examples:\n"
      "  call double 21\n"
-     "  status.a\n"},
+     "  .status.a\n"},
     {" pause continue ",
      "Usage:\n"
      "  pause\n"
@@ -158,7 +158,7 @@ static const struct
      "Usage:\n"
      "  input \"<text>\"|<key> ... (within <frames>)\n"
      "\n"
-     "Types into the console. To hold a key down for a game, use keyboard.\n"
+     "Types into the console. To hold a key down for a game, use .keyboard.\n"
      "\n"
      "  <text>            What to type, in quotes.\n"
      "  <key>             A key that types something, by its name in help keyboard.\n"
@@ -217,13 +217,13 @@ static const struct
      "Usage:\n"
      "  screenshot \"<file>\"\n"
      "\n"
-     "Saves the picture as a PNG file. In an expression, crc(screenshot) is the CRC-32 of the picture.\n"
+     "Saves the picture as a PNG file. In an expression, crc(.screenshot) is the CRC-32 of the picture.\n"
      "\n"
      "  <file>            The path of the file.\n"
      "\n"
      "Examples:\n"
      "  screenshot \"title.png\"\n"
-     "  crc(screenshot)\n"},
+     "  crc(.screenshot)\n"},
     {" wav ",
      "Usage:\n"
      "  wav \"<file>\" <frames>\n"
@@ -248,13 +248,11 @@ static const struct
      "  profile start\n"
      "  run 600\n"
      "  profile stop \"game.json\"\n"},
-    {" name names symbol symbols address define sizeof countof ",
+    {" name names symbol symbols sizeof countof ",
      "A symbol of your program. The symbol of a variable or a function is an address. By itself on a line, it shows everything that is known about it.\n"
      "\n"
      "  <name>            The address, or the number of a constant.\n"
      "  <name>.<member>   The address of a member of a struct.\n"
-     "  address(<name>)   The address, also of a name that means something else here.\n"
-     "  define(<name>)    The number of a #define or an assembly constant.\n"
      "  sizeof(<name>)    The size in bytes.\n"
      "  countof(<name>)   The number of elements in an array.\n"
      "\n"
@@ -280,20 +278,20 @@ static const struct
     {" stdout stderr console ",
      "What the program printed. By itself on a line, it shows the text and clears it. When wait or expect finds a text, everything up to the end of that text is cleared.\n"
      "\n"
-     "  stdout            The standard output of the program.\n"
-     "  stderr            The standard error of the program.\n"
-     "  console           Everything on the terminal, also what you type.\n"
+     "  .stdout           The standard output of the program.\n"
+     "  .stderr           The standard error of the program.\n"
+     "  .console          Everything on the terminal, also what you type.\n"
      "\n"
      "Examples:\n"
-     "  stdout\n"
-     "  stdout[-20:]              # shows the end, and clears nothing\n"
-     "  stdout = \"\"               # clears it\n"},
+     "  .stdout\n"
+     "  .stdout[-20:]             # shows the end, and clears nothing\n"
+     "  .stdout = \"\"              # clears it\n"},
     {" clipboard ",
      "The text on the clipboard that the program uses.\n"
      "\n"
      "Examples:\n"
-     "  clipboard\n"
-     "  clipboard = \"hello\"\n"},
+     "  .clipboard\n"
+     "  .clipboard = \"hello\"\n"},
     {" status ",
      "The state of the machine. You can change the 6502 registers and the seed.\n"
      "\n"
@@ -306,14 +304,14 @@ static const struct
      "  memseed memfill   What memory was filled with at the start.\n"
      "\n"
      "Examples:\n"
-     "  status\n"
-     "  status.pc\n"
-     "  status.a = 5\n"},
+     "  .status\n"
+     "  .status.pc\n"
+     "  .status.a = 5\n"},
     {" keyboard ",
      "The keys that are down, for a program that reads the keyboard directly. 1 holds a key down and 0 releases it. To type text, use input.\n"
      "\n"
      "  a-z f1-f12\n"
-     "  0-9               Written as keyboard[\"0\"] to keyboard[\"9\"].\n"
+     "  0-9               Written as .keyboard[\"0\"] to .keyboard[\"9\"].\n"
      "  enter escape backspace tab space\n"
      "  up down left right home end pageup pagedown insert delete\n"
      "  minus equal leftbracket rightbracket backslash semicolon apostrophe grave\n"
@@ -324,12 +322,12 @@ static const struct
      "  caps num scroll   The lock lights.\n"
      "\n"
      "Examples:\n"
-     "  keyboard\n"
-     "  keyboard.space = 1\n"
-     "  keyboard.space = 0\n"
-     "  keyboard[\"1\"] = 1\n"},
+     "  .keyboard\n"
+     "  .keyboard.space = 1\n"
+     "  .keyboard.space = 0\n"
+     "  .keyboard[\"1\"] = 1\n"},
     {" pad gamepad ",
-     "The gamepads, pad[0] to pad[3]. Connect one before you use it. A button is 1 while it is down.\n"
+     "The gamepads, .pad[0] to .pad[3]. Connect one before you use it. A button is 1 while it is down.\n"
      "\n"
      "  connected         1 connects the gamepad, and 0 disconnects it.\n"
      "  type              \"western\", \"eastern\", or \"playstation\".\n"
@@ -340,9 +338,9 @@ static const struct
      "  lt rt             The triggers, 0 to 255.\n"
      "\n"
      "Examples:\n"
-     "  pad[0].connected = 1\n"
-     "  pad[0].start = 1\n"
-     "  pad[0].lx = -128\n"},
+     "  .pad[0].connected = 1\n"
+     "  .pad[0].start = 1\n"
+     "  .pad[0].lx = -128\n"},
     {" mouse ",
      "The mouse. It reports how far it moved, so add to x and y. A button is 1 while it is down.\n"
      "\n"
@@ -350,8 +348,8 @@ static const struct
      "  left right middle back forward\n"
      "\n"
      "Examples:\n"
-     "  mouse.x += 10\n"
-     "  mouse.left = 1\n"},
+     "  .mouse.x += 10\n"
+     "  .mouse.left = 1\n"},
     {" tablet ",
      "A pointer that has a position on the canvas, and touch. A button is 1 while it is down.\n"
      "\n"
@@ -362,29 +360,30 @@ static const struct
      "  touch             A list of fingers, each [x, y].\n"
      "\n"
      "Examples:\n"
-     "  tablet.x = 120\n"
-     "  tablet.left = 1\n"
-     "  tablet.touch = [[10, 20], [30, 40]]\n"},
+     "  .tablet.x = 120\n"
+     "  .tablet.left = 1\n"
+     "  .tablet.touch = [[10, 20], [30, 40]]\n"},
     {" crc ",
      "The CRC-32 of anything, a number that tells you if it changed.\n"
      "\n"
      "  crc(<value>)      Text, numbers in memory, or a list of bytes.\n"
-     "  crc(screenshot)   The picture.\n"
+     "  crc(.screenshot)  The picture.\n"
      "\n"
      "Examples:\n"
-     "  crc(screenshot)\n"
-     "  crc(stdout)\n"
+     "  crc(.screenshot)\n"
+     "  crc(.stdout)\n"
      "  crc(uint8(level, 256))\n"},
 };
 
 const char *help_about(const char *text)
 {
     text += strspn(text, " \t\r\n");
+    if (!*text)
+        return help_intro;
+    text += *text == '.';
     size_t len = 0;
     while (isalnum((unsigned char)text[len]) || text[len] == '_')
         len++;
-    if (!*text)
-        return help_intro;
     for (size_t i = 0; len && i < sizeof help_topics / sizeof *help_topics; i++)
         for (const char *s = help_topics[i].words; (s = strchr(s, ' ')) != NULL; s++)
             if (!strncmp(s + 1, text, len) && s[1 + len] == ' ')

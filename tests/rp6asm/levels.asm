@@ -8,9 +8,9 @@ picture: .byte file("picture.bin")
 picture_end:
 .end
 
-.segment ZEROPAGE, at=$00, type=bss
-target: .bss 2
-fd:     .bss 1
+.segment ZEROPAGE, at=$00, type=res
+target: .res 2
+fd:     .res 1
 
 .region level, at=$4000, max=$6000      ; the levels take turns here
 
@@ -19,7 +19,7 @@ fd:     .bss 1
 
 .segment CODE, at=$0200
 .macro enter name               ; loads a level and calls it
-        ldx #size(text, text_end) - 1
+        ldx #size(text) - 1
 @push:  lda text,x              ; the end of the name goes first
         sta RIA_XSTACK
         dex
@@ -28,7 +28,6 @@ fd:     .bss 1
         jsr level.start
         bra done
 text:   .byte "ROM:", name
-text_end:
 done:
 .end
 
@@ -100,7 +99,7 @@ string: .byte text, 0
 .overlay castle, in=level
 .segment CASTLE
         say "A castle.\n"
-        .res 300                ; more than one read
+        .byte [0] * 300         ; more than one read
 .end
 
 .overlay cave, in=level

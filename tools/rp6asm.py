@@ -37,6 +37,7 @@ import bisect
 import builtins
 import collections
 import contextlib
+import copy
 import functools
 import gc
 import graphlib
@@ -124,10 +125,11 @@ def trouble(e):
 
 def words_of(e):
     """What Python says, with our words for the types that are ours."""
-    return re.sub("'(Cycles|Scope|Struct)'", lambda m: f"'{KINDS[m[1]]}'", str(e))
+    return re.sub(f"'({'|'.join(KINDS)})'", lambda m: f"'{KINDS[m[1]]}'", str(e))
 
 
-KINDS = {"Cycles": "cycles", "Scope": "namespace", "Struct": "struct"}  # what a message calls these types
+KINDS = {  # what a message calls these types
+    "Cycles": "cycles", "Field": "int", "Scope": "namespace", "Struct": "struct", "Integer": "type", "Stored": "variable"}  # fmt: skip
 
 
 def bytes_of(count):
@@ -953,9 +955,9 @@ def as_symbol(value):
 
 
 class Stretch(Later):
-    """The least cycles, the most cycles or the bytes, what is 0 to 2, from
-    one address up to another. They depend on the whole program, so they
-    are only known when it is laid out."""
+    """The least or the most cycles, what is 0 or 1, from one address up to
+    another. They depend on the whole program, so they are only known when
+    it is laid out."""
 
     __slots__ = ("args", "symbols", "what")
     pos = None
@@ -969,6 +971,23 @@ class Stretch(Later):
     @property
     def value(self):
         return self.program._stretch(self.args, self.what)
+
+
+class Length(Later):
+    """The bytes that size() says, which are known when the program is laid
+    out."""
+
+    __slots__ = ("label", "symbols")
+    pos = None
+
+    def __init__(self, program, label):
+        self.program = program
+        self.label = label
+        self.symbols = [label]
+
+    @property
+    def value(self):
+        return self.program._length(self.label)
 
 
 class Use(Later):
@@ -1184,7 +1203,7 @@ def described(value):
     if isinstance(value, Scope):
         return f"namespace '{value.name}'"
     if isinstance(value, Struct):
-        return f"struct '{value._name}'"
+        return f"{KINDS[type(value).__name__]} '{value._name}'"
     if isinstance(value, Later):
         return "a value that is not known yet"
     name = type(value).__name__
@@ -1251,15 +1270,17 @@ class Item:
 
 class Label(Symbol, Item):
     """A name for an address: where it stands, or offset bytes on. fields is
-    the Struct that lies there, for a Variable."""
+    the Struct or the Integer that lies there, for a Variable. range is the
+    Range that it begins or is in, for one that size() takes."""
 
-    __slots__ = ("name", "stream", "offset", "fields")
+    __slots__ = ("name", "stream", "offset", "fields", "range")
 
     def __init__(self, name, stream, offset=0):
         super().__init__()
         self.name = name
         self.stream = stream
         self.offset = offset
+        self.range = None
 
     @property
     def value(self):
@@ -1267,13 +1288,19 @@ class Label(Symbol, Item):
 
 
 class Variable(Label):
-    """What a Label becomes when a .res of a .struct follows it."""
+    """What a Label becomes when a .res of a .struct or a type follows it."""
 
     __slots__ = ()
 
     @property
     def value(self):
         return Field(self.addr + self.offset, self.fields, self.fields._size)
+
+
+class Mark(Item):
+    """Where a Range ends, if no Label in the same Stream ends it."""
+
+    __slots__ = ()
 
 
 class Constant(Symbol, Item):
@@ -1526,12 +1553,12 @@ class Data(Item):
             try:
                 out += value.encode("ascii")
             except UnicodeEncodeError as e:
-                raise AsmError(str(e), pos) from None
+                raise AsmError(f"string argument without an encoding: '{value[e.start]}' is not ASCII", pos) from None
         elif self.unit == 1 and isinstance(value, Place):
             if not value.kept and (value.data or isinstance(value, Region)):
                 raise AsmError(f"{value.title} has no bytes", pos)
             if value.size and not value.kept:
-                raise AsmError(f"{value.title} is bss and has no bytes", pos)
+                raise AsmError(f"{value.title} is res and has no bytes", pos)
             try:
                 out += value.bytes
             except AsmError as e:
@@ -1543,6 +1570,26 @@ class Data(Item):
             raise AsmError("'.word' uses a string before its definition", pos)
         else:
             out += fit(value, self.unit, pos)
+
+
+class Numbers(Data):
+    """.int8 to .uint64: numbers of a type, an Integer, which have to fit."""
+
+    __slots__ = ("type",)
+
+    def __init__(self, type):
+        super().__init__(type._size)
+        self.type = type
+
+    def put(self, out, value, pos):
+        value = plain(value)
+        if self.type is INTEGERS["uint8"] and isinstance(value, bytes):
+            out += value
+        elif isinstance(value, (list, tuple, range)):
+            for v in value:
+                self.put(out, v, pos)
+        else:
+            out += self.type.fit(value, pos)
 
 
 class Asset(Data):
@@ -1593,9 +1640,16 @@ class Check(Item):
 
 
 class Space(Item):
-    """.res, and .bss, of which nothing is loaded."""
+    """.res, which is room and no bytes. loaded is whether the bytes that
+    encode() gives are in the program. variables has the Labels before one
+    of a type, if only the layout tells how many of it there are."""
 
-    __slots__ = ("count", "fill", "loaded")
+    __slots__ = ("count", "variables")
+    loaded = False
+
+    def __init__(self):
+        super().__init__()
+        self.variables = None
 
     @property
     def loose(self):
@@ -1604,23 +1658,33 @@ class Space(Item):
     def measure(self, growing):
         count = self.count.value
         if isinstance(count, Struct):
-            raise AsmError(f"struct '{count._name}' is used before its definition", self.count)
+            if self.variables is None:
+                raise AsmError(f"{KINDS[type(count).__name__]} '{self.type_name(count)}' is used before its definition", self.count)
+            for label in self.variables:
+                label.fields = count
+            count = count._size
         count = number(count, self.count)
         if not 0 <= count <= 0x10000:
             raise AsmError(f"size must be in range(0, 65537), not {brief(count)}", self.count)
         return count
 
+    def type_name(self, struct):
+        """What the source calls a Struct that the count is made of."""
+        names = (ref[1] for ref, s in zip(self.count.formula.refs, self.count.symbols) if isinstance(s.value, Struct))
+        return next(names, struct._name) if isinstance(self.count, Use) else struct._name
+
     def uses(self):
-        return self.count, self.fill
+        return (self.count,)
 
     def encode(self):
-        return fit(self.fill.value, 1, self.fill) * self.measure(True)
+        return bytes(self.measure(True))
 
 
 class Align(Space):
-    """.align: what is missing to a multiple of count."""
+    """.align: what is missing to a multiple of count. It is of the kind that
+    its segment is."""
 
-    __slots__ = ()
+    __slots__ = ("loaded",)
     loose = True
 
     def measure(self, growing):
@@ -1674,7 +1738,7 @@ class Struct:
 
     def _field(self, name):
         if name not in self._fields:
-            raise AsmError(f"struct '{self._name}' has no attribute '{name}'")
+            raise AsmError(f"{described(self)} has no attribute '{name}'")
         return self._fields[name]
 
     def _member(self, name):
@@ -1684,13 +1748,60 @@ class Struct:
         """Several, one after the other; the fields are those of the first."""
         if not isinstance(count, int):
             return NotImplemented
-        several = Struct(f"({self._name} * {count})")
-        several._fields, several._size = self._fields, self._size * count
+        several = copy.copy(self)
+        several._name, several._size = f"({self._name} * {count})", self._size * count
         several._of = self._of[0], self._of[1] * count
         return several
 
     __rmul__ = __mul__
     __getattr__ = Field.__getattr__
+
+    def __str__(self):
+        return self._name
+
+
+class Integer(Struct):
+    """A type of number, such as int16: a Struct with no fields. Several are
+    an array."""
+
+    def __init__(self, bits, signed):
+        super().__init__(f"{'int' if signed else 'uint'}{bits}")
+        self._size = bits // 8
+        self.signed = signed
+
+    def fit(self, value, pos):
+        """The value as bytes, low byte first."""
+        value = number(value, pos)
+        bits = 8 * self._size
+        low = -(1 << bits - 1) if self.signed else 0
+        if low <= value < low + (1 << bits):
+            return (value & (1 << bits) - 1).to_bytes(self._size, "little")
+        raise AsmError(f"{self} must be in range({low}, {low + (1 << bits)}), not {brief(value)}", pos)
+
+    def __call__(self, *places):
+        if len(places) != 1:
+            raise AsmError(takes(f"{self}()", 1, len(places)))
+        return Stored(self, *places)
+
+
+class Stored:
+    """uint8(count), which tells a function of Python that it gets what is in
+    memory at count, and its type."""
+
+    def __init__(self, type, place):
+        self.type = type
+        self.place = place
+
+
+def repeated(value):
+    """The Struct that a count for .res repeats, or None. The number of times
+    can be a Later."""
+    while isinstance(value, Result) and value.function is operator.mul:
+        value = next((v for v in value.args if isinstance(v, (Struct, Result))), None)
+    return value if isinstance(value, Struct) else None
+
+
+INTEGERS = {str(t): t for t in (Integer(bits, signed) for bits in range(8, 65, 8) for signed in (True, False))}
 
 
 ONLY_FIELDS = "expected a field in '.struct'"
@@ -1803,7 +1914,7 @@ class Place(Symbol):
         self.start = 0
         self.size = 0
         self.needs = 0  # the size without what size= adds
-        self.data = 0  # how many bytes it has; the rest of its size is bss
+        self.data = 0  # how many bytes it has; the rest of its size is room
         self.users = []  # each .byte or .asset with those, and the Stream it is in or None
         self.followers = []  # the Overlays whose with= names it
 
@@ -2098,6 +2209,27 @@ class Region(Place):
                 self.slack = -self.size % align
                 self.size += self.slack
 
+    def unused(self):
+        """How many bytes of its room hold nothing, or None if it has no
+        limit. What takes turns counts once."""
+        left = self.left()
+        if left is None:
+            return None
+        used = last = 0
+        for start, end in sorted(self.filled()):
+            used += max(end - max(start, last), 0)
+            last = max(last, end)
+        return self.needs + left - used
+
+    def filled(self):
+        """From where up to where each segment and overlay in it lies, and
+        those in the regions in it."""
+        for part in self.parts:
+            if isinstance(part, Region):
+                yield from part.filled()
+            else:
+                yield part.start, part.end
+
     def room(self):
         """The addresses that it may fill, or None if nothing limits it."""
         left = self.left()
@@ -2153,7 +2285,7 @@ class Overlay(Place):
     lowest to the highest. The names of a block are in inner."""
 
     kind = "overlay"
-    has = *Place.has, "data", "bss"
+    has = *Place.has, "data", "res"
 
     def __init__(self, *args, **more):
         super().__init__(*args, **more)
@@ -2195,7 +2327,7 @@ class Overlay(Place):
         return self.kept if self.free else self.data
 
     @property
-    def bss(self):
+    def res(self):
         """How many bytes of it are in memory and are not loaded: of one
         that lies in parts, without the overlays that are loaded by
         themselves, as for loads."""
@@ -2303,13 +2435,34 @@ class Segment(Place):
         super().__init__(*args, **more)
         self.extended = extended
         self.streams = {}  # its lines, by their order
-        self.is_bss = False  # whether it has no bytes
+        self.is_res = False  # whether it is room, and has no bytes
         self.opened = False  # whether a .segment names it, and not only an .in
         self.ordered = {}  # the Where of its .in with order=first, at -1, and of the one with order=last, at 1
 
-    def take(self, line):
-        super().take(line)
-        self.is_bss = line.given.get("type", (None,))[0] == "bss"
+    def sort(self, known):
+        """Finds out whether it is room: its type= says so, or without one
+        the first line that holds something. known has the answer of the last
+        run by the path, for one where the sizes showed another."""
+        if "type" in self.given:
+            self.is_res = self.given["type"][0] == "res"
+        else:
+            self.is_res = known[self.path] if self.path in known else isinstance(self.first(holds), Space)
+
+    def first(self, holds):
+        """The first Item in the source that has bytes or is room, of those
+        that hold something."""
+        found = (next((i for i in stream.items if isinstance(i, (Instruction, Data, Space)) and not isinstance(i, Align) and holds(i)), None)
+                 for stream in self.streams.values())
+        return min(filter(None, found), key=lambda i: i.where.order, default=None)
+
+    @property
+    def type(self):
+        """rom: bytes that are in memory at reset. data: bytes that the
+        program loads. res: room."""
+        if self.is_res:
+            return "res"
+        outer = self.within
+        return self.given.get("type", ("rom" if outer is None or outer.at_start else "data",))[0]
 
     @property
     def there(self):
@@ -2320,7 +2473,7 @@ class Segment(Place):
     @property
     def loaded(self):
         """Whether its bytes are there before the program starts."""
-        return not self.is_bss and (self.within is None or self.within.at_start)
+        return self.type == "rom"
 
     @property
     def root(self):
@@ -2340,12 +2493,20 @@ class Segment(Place):
             if stream.changed:
                 stream.size = sum(map(ITEM_SIZE, stream.items))
         self.size = self.needs = sum(map(ITEM_SIZE, self.layout))
-        self.data = 0 if self.is_bss else self.size
+        self.data = 0 if self.is_res else self.size
 
     @property
     def own(self):
         """The bytes of its lines."""
         return b"".join(stream.data for stream in self.layout)
+
+
+def holds(item):
+    """Whether an Item holds something, as far as that is known before the
+    layout."""
+    with contextlib.suppress(Exception):  # encode() reports it
+        return item.loose or isinstance(item, Instruction) or item.measure(False) > 0
+    return True
 
 
 class Stream:
@@ -2464,7 +2625,7 @@ class Where:
         return f"on line {self.line}" if self.file == other.file else f"at {self.file}:{self.line}"
 
 
-UNITS = {"byte": 1, "word": 2, "dword": 4}
+UNITS = {"byte": 1, "word": 2, "dword": 4, **{name: type._size for name, type in INTEGERS.items()}}
 DIRECTIVES = {}  # a dot word: its method and what reads its arguments
 BLOCKS = {}  # a dot word that goes on to its .end: its method
 
@@ -2490,11 +2651,6 @@ def nothing(text):
     if text:
         raise AsmError(invalid_syntax(text), 0)
     return []
-
-
-def maybe(text):
-    """The arguments of .bss, which says itself what is missing."""
-    return values(".bss", text) if text else []
 
 
 def block(word):
@@ -2571,7 +2727,7 @@ def taken(name):
         return "keyword"
     if name.lower() in REGISTERS:
         return "register"
-    return "function" if name in OWN else "built-in" if hasattr(builtins, name) else None
+    return "function" if name in OWN else "built-in" if hasattr(builtins, name) or name in INTEGERS else None
 
 
 def kind_of(value):
@@ -3266,7 +3422,7 @@ def read_names(text, pos, what):
 
 
 NUMBERS = "at", "end", "min", "max", "size", "align"
-TYPES = {".segment": ("rom", "bss"), ".overlay": ("rom",)}  # what a type= can say
+TYPES = {".segment": ("rom", "data", "res"), ".overlay": ("rom",)}  # what a type= can say
 FOR_SEGMENTS = "at", "after", "end", "in", "type", "min", "max", "size", "public"
 FOR_OVERLAYS = "in", "type", "with", "at", "after", "end", "align", "min", "max", "size", "public", "loaded", "is"
 FOR_REGIONS = "in", "at", "after", "end", "align", "min", "max", "size", "holds"
@@ -3314,7 +3470,8 @@ def read_place(text, word, options):
         elif name == "type":
             value = shown
             if value not in TYPES[word]:
-                raise AsmError(f"'type=' must be {' or '.join(map(repr, TYPES[word]))}, not '{value}'", start)
+                *others, last = map(repr, TYPES[word])
+                raise AsmError(f"'type=' must be {', '.join(others)}{' or ' * bool(others)}{last}, not '{value}'", start)
         given[name] = value, start, shown
     if "is" in given and "loaded" not in given:
         raise AsmError("'is=' not allowed without 'loaded='", given["is"][1])
@@ -3585,7 +3742,7 @@ def defines(statements):
         elif s.method in ("_for_block", "_in_block", "_xram_block"):
             found = defines(s.args[1])
         else:
-            found = s.method not in (*UNITS, "org", "res", "bss", "align", "asset", "assert_")
+            found = s.method not in (*UNITS, "org", "res", "align", "asset", "assert_")
         if found:
             return True
     return False
@@ -3618,15 +3775,23 @@ class Weak:
 
 class Range:
     """The @names since the last ordinary label. One that is not found is
-    looked for in the Range around it."""
+    looked for in the Range around it. ends has each Stream that size() may
+    ask about, and the Label or Mark in it where the Range ends, or None for
+    one that goes on up to the end of the segment."""
 
-    __slots__ = ("names", "outer", "scope", "label")
+    __slots__ = ("names", "outer", "scope", "label", "ends")
 
     def __init__(self, scope, label=None, outer=None):
         self.names = {}
         self.outer = outer
         self.scope = scope
         self.label = label
+        self.ends = {}
+
+    def hold(self, label):
+        """Takes in a label that size() can be asked about."""
+        label.range = self
+        self.ends.setdefault(label.stream)
 
     def find(self, name):
         while self:
@@ -3684,7 +3849,17 @@ class Scope(Symbol):
         return scope
 
     def end_locals(self, label):
-        self.range = self.ranges[label] = Range(self, label, self.ranges[None].outer)
+        """Begins the Range of a Label."""
+        self.close(label)
+        self.range = self.ranges[label.name] = Range(self, label.name, self.ranges[None].outer)
+        self.range.hold(label)
+
+    def close(self, label=None):
+        """Ends the Range at a Label, or where the program is now. One that
+        belongs to the lines around goes on."""
+        ends = self.range.ends if self.range.scope is self else ()
+        for stream in ends:
+            ends[stream] = label if label and label.stream is stream else self.program._add_to(stream, Mark())
 
     def levels(self):
         """The Scopes to look in, in order. Those around the use of a macro
@@ -3770,7 +3945,8 @@ def statement(method):
 
 
 def addresses(method):
-    """Makes a method a function of the source that takes two addresses."""
+    """Makes a method a function of the source that takes addresses."""
+    count = method.__code__.co_argcount - 1
 
     @functools.wraps(method)
     def call(self, *args, **names):
@@ -3779,7 +3955,7 @@ def addresses(method):
         except TypeError as e:
             if e.__traceback__.tb_next:  # it comes from inside
                 raise
-            text = takes(f"{method.__name__}()", 2, len(args)) if len(args) > 2 else str(e).replace("Program.", "")
+            text = takes(f"{method.__name__}()", count, len(args)) if len(args) > count else str(e).replace("Program.", "")
             raise AsmError(text) from None
 
     return call
@@ -3969,6 +4145,7 @@ class Program:
         self._waiting = []  # the weak ones that gave way to those: the dict, the name, itself and its Where
         self._gave_way_before = self._gave_way if again else {}
         self._gave_way = {}  # by id, each weak definition that came first, and the one that replaces it
+        self._kinds = self._kinds if again else {}  # by the path, whether a segment is room, where only the sizes show it
         self._late = []  # the Wheres of those that had a use by then, for which the source runs again
         for names, name, item in self._left if again else ():  # where Python asks for the last value
             names.setdefault(name, item)
@@ -3996,7 +4173,7 @@ class Program:
         self._unplaced.start = DEFAULT_ADDRESS
         self._outermost.env.update(
             asm=self.asm, raw=raw, error=self._complain, warning=self._warn, unsafe=self._unsafe,
-            cycles=self.cycles, size=self.size, print=self._print, file=self._contents, word=self._two_bytes)
+            cycles=self.cycles, size=self.size, print=self._print, file=self._contents, word=self._two_bytes, **INTEGERS)
         self._assets = []
         self._uses = []
         self._open = []  # the Uses whose names are not all final
@@ -4265,11 +4442,14 @@ class Program:
         if isinstance(self._stream, Bare) and not isinstance(item, (Constant, Check)) and (
                 self._stream.overlay.name not in self._lost):
             raise AsmError(f"bytes before the first '.segment' of {self._stream.overlay.title}")
+        return self._add_to(self._stream, item)
+
+    def _add_to(self, stream, item):
         item.where = self._where
-        self._stream.items.append(item)
+        stream.items.append(item)
         if self._weak:
             self._weak.items.append(item)
-        self._limit(self._stream.items)
+        self._limit(stream.items)
         return item
 
     def _limit(self, made):
@@ -4315,13 +4495,13 @@ class Program:
         if any(a is UNKNOWN for a in answers):
             if formula.function is None or any(s is MISSING and ref[0] == CALLED for s, ref in zip(use.symbols, formula.refs)):
                 return use
-            if not any(hasattr(a, "__code__") for a in answers) and not any(
+            if not any(hasattr(a, "__code__") or isinstance(a, Struct) for a in answers) and not any(
                     isinstance(s, (Scope, Place)) for s in use.symbols):
                 # It is worked out later, but with what Python has now.
                 use.symbols = [
                     s if a is UNKNOWN else as_symbol(a) for s, a in zip(use.symbols, answers)]
                 return use
-            # A function of the source runs once, now. What is done with a
+            # A function of the source runs once, now, and so does a struct or a type. What is done with a
             # namespace or a segment is to ask it for names, which a Use of it can answer.
             answers = [
                 self._view(s, ref, use) if a is UNKNOWN else a
@@ -4602,6 +4782,7 @@ class Program:
         outer = self._scope
         self._scope = scope
         self._run(statements, up)
+        scope.close()
         self._scope = outer
 
     @contextlib.contextmanager
@@ -4989,7 +5170,8 @@ class Program:
         symbol = self._find((PASSED, word, None), scope)[0]
         if isinstance(symbol, Macro):
             return symbol
-        if symbol is not None and symbol.answer is not UNKNOWN and symbol is not FUNCTIONS.get(word):
+        if symbol is not None and symbol.answer is not UNKNOWN and not (
+                symbol is FUNCTIONS.get(word) or isinstance(symbol.answer, Integer)):
             return symbol.answer if callable(symbol.answer) else None
 
     def _argument(self, arg, function=None):
@@ -5105,7 +5287,7 @@ class Program:
             return
         self._define(name, item)
         if name[0] != "@":
-            self._scope.end_locals(name)
+            self._scope.end_locals(item)
 
     def _no_assign(self, name, sign):
         """name += value and the like."""
@@ -5159,7 +5341,10 @@ class Program:
         if operand.label:
             if op in JUMPS or not operand.values:
                 raise AsmError(invalid_syntax(f"{operand.label}:"), 0)
-            self._define(operand.label, self._add(Label(operand.label, self._stream, 1)))
+            label = self._add(Label(operand.label, self._stream, 1))
+            self._define(operand.label, label)
+            if operand.label[0] != "@":
+                self._scope.range.hold(label)
         if op in BRANCHES or form == "n,n":
             if force and not (form == "n,n" and force == "z"):
                 raise AsmError(invalid_syntax(f"{force}:"), 0)
@@ -5195,8 +5380,7 @@ class Program:
             return takes(op, 0, 1, "operand")
         return f"invalid addressing mode '{op} {SHOWN.get(form) or form.replace('n', 'address')}'"
 
-    def _data(self, unit, args):
-        item = Data(unit)
+    def _data(self, item, args):
         item.values = [self._later(v, item) for v in args]
         self._add(item)
 
@@ -5204,7 +5388,7 @@ class Program:
     @statement
     def byte(self, *args):
         """Numbers, texts, bytes, and lists of them."""
-        self._data(1, args)
+        self._data(Data(1), args)
 
     @directive(".word")
     @statement
@@ -5241,26 +5425,40 @@ class Program:
     @statement
     def dword(self, *args):
         """Four bytes for each number, low byte first."""
-        self._data(4, args)
+        self._data(Data(4), args)
 
     @directive(".res")
     @statement
-    def res(self, count, *fill):
-        """count bytes, of 0 or of the value given. A .struct for the count,
-        or several as Name * 4, is as many as it has, and gives its fields to
-        the label before."""
-        if len(fill) > 1:
-            raise AsmError(takes(".res", 2, 1 + len(fill)), fill[1])
-        self._reserve(".res", count, fill)
-
-    @directive(".bss", maybe)
-    @statement
-    def bss(self, *count):
-        """As .res, but nothing is loaded there. For a segment that is bss."""
-        self._no_fields()
-        if not count:
-            raise AsmError(".bss missing required argument: 'count'")
-        self._reserve(".bss", count[0], count[1:])
+    def res(self, count, *more):
+        """Room for count bytes. A .struct or a type for the count, or
+        several as Name * 4, is as many as it has, and the label before is a
+        variable of that kind."""
+        if more:
+            raise AsmError(takes(".res", 1, 1 + len(more)), more[0])
+        item = Space()
+        item.count = self._later(count, item)
+        size = item.count.answer
+        struct = repeated(size)
+        if struct is size:
+            size, item.count = struct._size, Known(struct._size, item.count.pos)
+        elif struct:
+            item.variables = []
+        if isinstance(self._stream, FieldLines):
+            if size is UNKNOWN or isinstance(size, Later):
+                raise AsmError("size of a field is not known yet", item.count)
+            if number(size, item.count) < 0:
+                raise AsmError(f"negative size {brief(size)}", item.count)
+            self._stream.room(size, struct)
+            return
+        for label in reversed(self._stream.items) if struct else ():
+            if isinstance(label, Mark):
+                continue
+            if type(label) is not Label:
+                break
+            label.__class__, label.fields = Variable, struct
+            if item.variables is not None:
+                item.variables.append(label)
+        self._add(item)
 
     @directive(".align")
     @statement
@@ -5271,37 +5469,6 @@ class Program:
         self._no_fields()
         item = Align()
         item.count = self._later(count, item)
-        item.fill = Known(0)
-        item.loaded = True
-        self._add(item)
-
-    def _reserve(self, word, count, fill):
-        """.res and .bss."""
-        item = Space()
-        item.loaded = word == ".res"
-        item.count = self._later(count, item)
-        size = item.count.answer
-        struct = size if isinstance(size, Struct) else None
-        if struct and fill:
-            raise AsmError(takes(f"{word} {struct._name}", 1, 1 + len(fill)), fill[0])
-        if fill and not item.loaded:
-            raise AsmError(takes(word, 1, 1 + len(fill)), fill[0])
-        if struct:
-            size, item.count = struct._size, Known(struct._size, item.count.pos)
-        if isinstance(self._stream, FieldLines):
-            if size is UNKNOWN or isinstance(size, Later):
-                raise AsmError("size of a field is used before its definition", item.count)
-            if fill:
-                raise AsmError(takes(f"{word} in '.struct'", 1, 1 + len(fill)), fill[0])
-            if number(size, item.count) < 0:
-                raise AsmError(f"negative size {brief(size)}", item.count)
-            self._stream.room(size, struct)
-            return
-        item.fill = self._later(fill[0] if fill else 0, item)
-        for label in reversed(self._stream.items) if struct else ():
-            if type(label) is not Label:
-                break
-            label.__class__, label.fields = Variable, struct
         self._add(item)
 
     @directive(".segment", read_segment)
@@ -5546,16 +5713,13 @@ class Program:
         """The value of a Stretch, while the source runs with the addresses
         of the last run. Segments can share an address, so it matters which
         one the two are in."""
-        name = "size" if what == 2 else "cycles"
         homes = [self._homes(arg) for arg in args]
         if homes[0] and homes[1] and not homes[0] & homes[1]:
             first, second = (min(r.title for r in h) for h in homes)
-            raise AsmError(f"{name}() arguments are in different segments: {first} and {second}")
+            raise AsmError(f"cycles() arguments are in different segments: {first} and {second}")
         start, end = (number(solid(arg), None) for arg in args)
         if end < start:
-            raise AsmError(f"{name}() end ${end:04X} is before start ${start:04X}")
-        if what == 2:
-            return end - start
+            raise AsmError(f"cycles() end ${end:04X} is before start ${start:04X}")
         home = next(iter(homes[0] or homes[1]), None)
         if home not in self._clock:
             streams = self._last_streams if self._running else self._streams
@@ -5591,11 +5755,39 @@ class Program:
         return found
 
     @addresses
-    def size(self, start, end):
-        """The bytes from start up to end."""
-        if laters((start, end)):
-            return Stretch(self, (start, end), 2)
-        return self._stretch((start, end), 2)
+    def size(self, label):
+        """The bytes from a label up to the next one in its segment that is
+        no @name, or up to where the block that it is in ends, or its segment."""
+        return Length(self, label) if isinstance(label, Later) else self._length(label)
+
+    def _length(self, value):
+        symbol = value
+        while True:
+            if isinstance(symbol, Constant):
+                symbol = symbol.source
+            elif isinstance(symbol, Use) and not symbol.formula.function and not symbol.formula.plus:
+                found = self._before(symbol) if self._running else symbol.symbols
+                if not found:  # a number that is known
+                    break
+                symbol = found[0]
+            else:
+                break
+        if not isinstance(symbol, Label):
+            raise AsmError(f"size() expected a label, not {described(solid(value))}")
+        if not symbol.range:
+            raise AsmError(f"size() expected a label, not local label '{symbol.name}'" if symbol.name else
+                           "size() expected a label, not an anonymous label")
+        end = symbol.range.ends[symbol.stream]
+        if not end:
+            end = next(s.items[-1] for s in reversed(symbol.stream.segment.layout) if s.items)
+        after = itertools.dropwhile(lambda i: i is not symbol, (i for s in symbol.stream.segment.layout for i in s.items))
+        for item in after:  # a label in a block between them, such as an .in, is nearer
+            if item is end:
+                break
+            if item is not symbol and isinstance(item, Label) and item.range and not item.offset:
+                end = item
+                break
+        return end.addr + end.size - int(symbol.value)
 
     # What Python calls them in the message for a wrong argument.
     for method, name in (
@@ -5786,6 +5978,9 @@ class Program:
                     block.apart.append(place)
                 else:
                     self._put(place, block, None, place)
+        for place in self._places:
+            if isinstance(place, Segment):
+                place.sort(self._kinds)
         self._check_memories()
         self._put_rest()
         for place in self._places:
@@ -5794,7 +5989,7 @@ class Program:
         self._find_stored()
         for place in self._places:
             if isinstance(place, Overlay) and not place.free:
-                self._bss_apart(place)
+                self._res_apart(place)
         self._check_places()
         self._sizing = []
         seen = set()
@@ -5842,7 +6037,7 @@ class Program:
         """Puts the segments that say no place in a Rest, those of RAM in
         one and those of extended RAM in another: the lines before any
         .segment, the others as they were opened, the assembler's own, and
-        at the end the bss. One that is after= another stays behind it."""
+        at the end those that are room. One that is after= another stays behind it."""
         behind = collections.defaultdict(list)
         for place in self._places:
             if isinstance(place, Segment) and place.after:
@@ -5857,26 +6052,26 @@ class Program:
 
         loose = [p for p in self._places if isinstance(p, Segment) and p.given_name and not p.holder and not (
             p.given.keys() & {"at", "after", "end"} or p.name in self._lost)]
+        if self._unplaced.streams[0].items:
+            del self._unplaced.options["at"]
+            loose.append(self._unplaced)
         for extended in False, True:
             rest = Rest(self._places, extended)
-            if self._unplaced.streams[0].items and not extended:
-                del self._unplaced.options["at"]
-                add(self._unplaced, rest)
-            for segment in sorted(loose, key=lambda p: (p.is_bss, not p.opened)):
+            for segment in sorted(loose, key=lambda p: (p.is_res, p is not self._unplaced, not p.opened)):
                 if segment.extended == extended:
                     add(segment, rest)
             if rest.parts:
                 self._places.insert(min(map(self._places.index, rest.parts)), rest)
 
-    def _bss_apart(self, overlay):
-        """Reports a bss segment of an overlay that is between two with
-        bytes: those are one run, with the bss before or after it."""
-        kinds = [part.is_bss for part in overlay.parts]
+    def _res_apart(self, overlay):
+        """Reports a segment of an overlay that is room and between two with
+        bytes: those are one run, with the room before or after it."""
+        kinds = [part.is_res for part in overlay.parts]
         first, last = (kinds.index(False), len(kinds) - kinds[::-1].index(False)) if False in kinds else (0, 0)
         if True in kinds[first:last]:
             part = overlay.parts[kinds.index(True, first)]
-            overlay.parts.sort(key=lambda part: part.is_bss)  # one message is enough
-            self._error(f"bss {part.title} is between segments with bytes in {overlay.title}", None, part.where)
+            overlay.parts.sort(key=lambda part: part.is_res)  # one message is enough
+            self._error(f"res {part.title} is between segments with bytes in {overlay.title}", None, part.where)
 
     def _put(self, part, holder, pos, by):
         """Puts a segment, an overlay or a region in what holds it, or
@@ -6040,8 +6235,15 @@ class Program:
                     self._error(e.text, later if e.pos is None else e.pos, e.where or where)
                 except Exception as e:
                     self._error(trouble(e), later, where)
+            for segment in self._places if laid_out else ():
+                first = isinstance(segment, Segment) and "type" not in segment.given and segment.first(ITEM_SIZE)
+                if first and isinstance(first, Space) != segment.is_res:
+                    self._kinds[segment.path] = not segment.is_res
+                    wrong.append((first.where, None))
+                    changes[first.where.file, first.where.line] += 1
             misled = [] if wrong else self._misled()
             answers = [answer for _, _, answer, _ in self._decisions] + [(w.file, w.line) for w in self._late + misled]
+            answers.append({**self._kinds})
             if not wrong and (not misled or answers in tried or len(tried) + 1 == MAX_RUNS):
                 self._show_prints()
                 return laid_out
@@ -6143,7 +6345,11 @@ class Program:
                     here += 1 if form in ("", "a") else 2 if op in JUMPS or OPCODES[op][form][1] is None else 3
                 elif s.method in UNITS:
                     data = Data(UNITS[s.method])
-                    here += sum(data.count(v.value if isinstance(v, Known) else 0) for v in s.args)
+                    for v in s.args:
+                        value = 0
+                        with contextlib.suppress(Exception):  # a number, if nothing is known of it
+                            value = self._worth(v, scope, here)
+                        here += data.count(value)
                 elif s.method == "res":
                     here += self._worth(s.args[0], scope, here)
                 elif s.method == "_if_block":
@@ -6238,7 +6444,8 @@ class Program:
             _, other = self._gave_way.get(id(symbol), (None, None))
             open_ = use is not None and use.answer is UNKNOWN
             if other and not open_:
-                self._late.append(symbol.where)
+                if use is None or symbol.answer is not UNKNOWN:
+                    self._late.append(symbol.where)  # Python had its value; any other it got as a Use of its own
             elif member and other:
                 member.symbol = other
             elif other:
@@ -6803,8 +7010,9 @@ class Program:
 
     def _check_used(self):
         """Reports the overlays with bytes that are in nothing and are not
-        in memory at reset. The same for a segment of the other memory in
-        the block of such an overlay."""
+        in memory at reset. The same for a segment with type=data that is in
+        no such overlay, and for one of the other memory in the block of
+        one."""
         for overlay in self._places:
             if not isinstance(overlay, Overlay) or overlay.at_start:
                 continue
@@ -6813,11 +7021,13 @@ class Program:
             if lost:
                 place = overlay if lost == parts else lost[0]
                 self._error(f"{place.title} has bytes that are kept nowhere", None, place.where)
-        for segment in self._places:  # one of the other memory in a block lies apart from the bytes of the overlay
+        for segment in self._places:
+            if not isinstance(segment, Segment) or not segment.data or segment.loaded:
+                continue
             overlay = segment.within
-            if isinstance(segment, Segment) and segment.data and overlay and overlay.free and not overlay.at_start and (
-                    not any(segment is s for s in overlay.segments())
-                    and not any(p.users for p in segment.keepers())):
+            # One of the other memory in a block lies apart from the bytes of the overlay.
+            apart = not overlay or overlay.at_start or overlay.free and not any(segment is s for s in overlay.segments())
+            if apart and not any(p.users for p in segment.keepers()):
                 self._error(f"{segment.title} has bytes that are kept nowhere", None, segment.where)
 
     def _check_loaded(self):
@@ -6864,8 +7074,10 @@ class Program:
                 place, why = waits or place, "is not loaded at the start"
             elif place.xram:
                 why = "is not in RAM"
-            elif isinstance(place, Segment) and place.is_bss:
-                why = "is bss"
+            elif isinstance(place, Segment) and place.is_res:
+                why = "is res"
+            elif isinstance(place, Segment) and not place.loaded:
+                why = "is not loaded at the start"
             else:
                 continue
             raise AsmError(f"program starts in {place.title}, which {why}")
@@ -6914,8 +7126,8 @@ class Program:
                 data = item.encode()
                 if data:
                     last = None
-                if segment.is_bss and isinstance(item, Space):
-                    item.loaded = False  # an .align too
+                if isinstance(item, Align):
+                    item.loaded = not segment.is_res
             except Broken:
                 sound = False
             except Exception as e:
@@ -6923,7 +7135,7 @@ class Program:
                     raise e
             sound = sound and len(data) == item.size
             out += data
-        stream.data = b"" if segment.is_bss else bytes(out)
+        stream.data = b"" if segment.is_res else bytes(out)
         return sound
 
     @staticmethod
@@ -6932,15 +7144,14 @@ class Program:
         if isinstance(item, Instruction):
             if segment.xram:
                 return f"instruction in {segment.title}, which is in extended RAM"
-            if segment.is_bss:
-                return f"instruction in bss {segment.title}"
-        elif segment.is_bss and isinstance(item, Data):
-            return f"value in bss {segment.title}"
-        elif isinstance(item, Space) and not isinstance(item, Align):
-            if segment.is_bss and item.loaded:
-                return f"'.res' in bss {segment.title}"
-            if not (segment.is_bss or item.loaded) and segment.placed:
-                return f"'.bss' in {segment.title}, which is not bss"
+            if segment.is_res:
+                return f"instruction in res {segment.title}"
+        elif not item.size or isinstance(item, Align):
+            return None
+        elif segment.is_res and isinstance(item, Data):
+            return f"value in res {segment.title}"
+        elif isinstance(item, Space) and not segment.is_res and segment.placed:
+            return f"'.res' in {segment.type} {segment.title}"
 
     def _check_overlap(self):
         """Reports what lies where something else is. What lies where its
@@ -7090,8 +7301,9 @@ class Program:
     @staticmethod
     def _needed(symbol):
         """What a value is made of, without what is in an unsafe(). A place
-        is no way to a label: its own line has the mistake."""
-        if isinstance(symbol, Place):
+        is no way to a label: its own line has the mistake. A size() is no
+        address."""
+        if isinstance(symbol, (Place, Length)):
             return ()
         if isinstance(symbol, Constant):
             symbol = symbol.source
@@ -7262,8 +7474,9 @@ class Program:
     def memory(self):
         """What is where in memory, and the assets, as a text. After bytes
         comes left: by how much a segment can grow until a limit that it was
-        given. What is in a region or an overlay follows it, further in.
-        Extended RAM follows RAM in the same form."""
+        given, and how many bytes of a region hold nothing. What is in a
+        region or an overlay follows it, further in. Extended RAM follows RAM
+        in the same form."""
         self.build()
         rows = []
 
@@ -7282,9 +7495,9 @@ class Program:
             """A place and what is in it. block is the Overlay whose block
             the place above it is or is in: a place of another block has
             its whole name."""
-            notes = [place.what] if not isinstance(place, Segment) else ["bss"] if place.is_bss else []
+            notes = [place.type if isinstance(place, Segment) else place.what]
             if isinstance(place, Overlay):
-                notes.append(f"data {place.loads} + bss {place.bss}")
+                notes.append(f"data {place.loads} + res {place.res}")
                 if "loaded" in place.options:
                     value = place.option("is")
                     notes.append(f"there while {place.given['loaded'][0][0]}{'' if value is None else f' = {value}'}")
@@ -7297,7 +7510,8 @@ class Program:
                 where = f'the asset "{item.name.value}"' if not stream else stream.segment.name
                 notes.append(f"{also}in {where}")
             name = place.name if place.block is block or not place.given_name else place.path
-            add(place.start, place.end, before + ", ".join([name, *notes]), place.left())
+            add(place.start, place.end, before + ", ".join([name, *notes]),
+                place.unused() if isinstance(place, Region) else place.left())
             parts = [part for part in place.parts if part.size or isinstance(part, Region) and place.free]
             if place.free or place.turns:  # as they lie in memory, and not as the source has them
                 parts.sort(key=lambda part: part.start)
@@ -7337,7 +7551,7 @@ class Program:
         for item, path in items:
             # What a macro makes belongs to the line that uses it.
             i = next((i for i, w in enumerate(path) if w.file == file), None)
-            if i is not None and not isinstance(item, (Constant, Check, Room)):
+            if i is not None and not isinstance(item, (Constant, Check, Room, Mark)):
                 found.append((path[i], item, path[i + 1 :]))
         found.sort(key=lambda f: f[0].order)
         turns = []  # for each time that a line ran: its number, its Statements, whether it is only data, its Items
@@ -7394,6 +7608,22 @@ class Program:
         elif len(rows) > 2 and all(isinstance(i, (Space, Label)) for i in items):
             rows[1:] = ["      ..."]
         return rows
+
+
+def _typed(type):
+    """The statement for a type, as .int16."""
+
+    def method(self, *args):
+        """Numbers of the type, low byte first, and lists of them."""
+        self._data(Numbers(type), args)
+
+    method.__name__ = method.__qualname__ = str(type)
+    return directive(f".{type}")(statement(method))
+
+
+for name, integer in INTEGERS.items():
+    setattr(Program, name, _typed(integer))
+del name, integer
 
 
 # ---- The ELF file
@@ -7468,6 +7698,8 @@ class ElfWriter:
         flags |= Elf.EXEC if code else Elf.WRITE
         if segment.end <= 0x100 and not segment.xram:
             flags |= Elf.ZEROPAGE
+        if segment.type == "data":
+            flags |= Elf.LATER
         fields = {"flags": flags, "addr": segment.start}
         if segment.data:
             return {"data": segment.own, **fields}
@@ -7654,6 +7886,11 @@ class ElfWriter:
                 else:
                     size, kind = struct._size if struct else sum(item.size for item in after), "object"
                     each = after[0].unit if isinstance(after[0], Data) else None
+                    of = getattr(after[0], "type", None)
+                    values = [*itertools.takewhile(lambda item: not isinstance(item, Instruction), after)]
+                    if of and all(getattr(item, "type", None) is of for item in values):
+                        size = sum(item.size for item in values)
+                        struct = of if size == of._size else of * (size // of._size)
                     die = unit.add("variable", name=name, external=True, type=self.type(unit, struct, size, each),
                                    location=b"\x03" + start.to_bytes(4, "little"),
                                    address_class=1 if segment.xram else None)  # fmt: skip
@@ -7661,12 +7898,14 @@ class ElfWriter:
                 self.symbols.append(Elf.Symbol(name, start, size, kind, self.homes.get(segment, Elf.ABSOLUTE)))
 
     def type(self, unit, struct, size, each=None):
-        """The Die for a Struct, or for a number of a size. The source says
-        no more of a variable than its size, so all are unsigned."""
+        """The Die for a Struct or an Integer, or for bytes of which the
+        source says no more than how many they are."""
         if not struct:
             return unit.number(size, each)
         of, count = struct._of
-        if of not in unit.types:
+        if of not in unit.types and isinstance(of, Integer):
+            unit.types[of] = unit.add("base_type", name=of._name, encoding=Dwarf.SIGNED if of.signed else Dwarf.UNSIGNED, byte_size=of._size)
+        elif of not in unit.types:
             unit.types[of] = die = unit.add("structure_type", name=of._name, byte_size=of._size)
             for name, field in of._fields.items():
                 die.add("member", name=name, data_member_location=int(field),

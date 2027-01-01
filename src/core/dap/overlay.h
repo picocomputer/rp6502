@@ -28,6 +28,10 @@
  *   20  cie      the offset in .debug_frame of the CIE that is about this
  *                overlay alone. 0xFFFFFFFF without one
  *
+ * The type of a segment is in the header of its section: res is a section with
+ * no bytes (SHT_NOBITS). Of those with bytes, data has the flag 0x20000000 in
+ * sh_flags, and rom does not.
+ *
  * .rp6.overlays has a record of 13 words (sh_entsize 52) for each overlay and
  * each region, and sh_info is how many. It comes right before .rp6.memory, and
  * a program with no overlay and no region has none. A record that is in

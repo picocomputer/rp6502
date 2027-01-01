@@ -40,8 +40,8 @@ def payload(count):
 
 .xram
 sent:   .byte   payload(HEAD + BIG)
-.segment BACK, type=bss
-back:   .bss    BIG
+.segment BACK
+back:   .res    BIG
 .end
 
 .asset "payload", payload(ASSET)
@@ -49,17 +49,17 @@ back:   .bss    BIG
 
 .segment TESTS
 head:   .byte   payload(HEAD)           ; how the file begins, in RAM
-zeros:  .res    GAP
+zeros:  .byte   [0] * GAP
 
 .segment ZEROPAGE
-fd:     .bss    1
-des:    .bss    1
-tries:  .bss    1
-frames: .bss    1
+fd:     .res    uint8
+des:    .res    uint8
+tries:  .res    uint8
+frames: .res    uint8
 
 .segment BUFFERS
-got:    .bss    HEAD
-entry:  .bss    f_stat_t
+got:    .res    HEAD
+entry:  .res    f_stat_t
 
 .segment CODE
 reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
