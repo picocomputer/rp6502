@@ -104,19 +104,25 @@ static void app_flag(evq_kind_t kind, bool on)
     evq_to_machine(kind, &b, 1);
 }
 
-/* Whether the last present waited for the display, and when the callbacks came
- * and went, for the display ticks the machine is paced by (run.h). */
+/* Whether the window presents at the display's callbacks, which it does
+ * until the display is known not to pace them at a rate the machine follows,
+ * and when the callbacks came and went, for the display ticks the machine is
+ * paced by (run.h). */
 static uint64_t entered_ns, returned_ns;
-static bool paced, shown_new;
+static bool paced = true, shown_new;
 /* How long the window's own work after its wait for the machine took last
  * time, which the wait leaves room for before the display wants the next
  * present. */
 static uint64_t work_ns;
 #define WORK_MARGIN_NS 1000000
-/* Callbacks whose present does not wait, and every how many of them one goes
- * at once: a half second's. */
+/* Callbacks that are not the display's, and out of every how many of them, a
+ * half second's, the last UNPACED_RUN go at once: what those took, and
+ * whether the present of each waited. */
 static unsigned unpaced_presents;
+static uint64_t probe_ns;
+static bool probe_waited;
 #define UNPACED_PROBE 30
+#define UNPACED_RUN 2
 /* A present that waits for the display holds the thread for milliseconds and
  * one that waits for nothing returns in microseconds, so two milliseconds
  * between the stamp taken before the upload and the next callback tells the
@@ -223,9 +229,43 @@ void app_frame(void)
      * and while the machine follows the display, whose callbacks at 240 Hz are
      * so close that one late leaves the next present little to wait for. A
      * display that stops pacing is seen by the pace first. */
-    paced = !returned_ns || now - returned_ns >= PRESENT_WAIT_NS || (paced && (shown_new || input_status()->follows));
+    const bool blocked = !returned_ns || now - returned_ns >= PRESENT_WAIT_NS;
     const uint64_t dt = entered_ns ? now - entered_ns : VGA_FRAME_NS;
     entered_ns = now;
+    /* Which of a run of UNPACED_PROBE callbacks that are not the display's
+     * this one is: the last UNPACED_RUN go at once, and the ones after each
+     * of those come a display's period later, if a display paces them. */
+    const unsigned nth = paced ? 0 : unpaced_presents++ % UNPACED_PROBE;
+    const bool probe = !paced && nth >= UNPACED_PROBE - UNPACED_RUN;
+    if (paced)
+    {
+        paced = blocked || shown_new || input_status()->follows;
+#ifndef __EMSCRIPTEN__
+        /* A display the machine does not follow would have each of the
+         * machine's frames presented as often as it calls back: 2.4 times at
+         * 144 Hz, and more where a present is a copy of the window that
+         * takes as long as a fast display's wait. The window shows each
+         * frame once instead, as where no display paces. A page cannot keep
+         * its callback waiting, so the web player has no such choice. */
+        if (run_display_other())
+            paced = false;
+#endif
+        unpaced_presents = 0;
+    }
+    else if (nth == 0 || nth > UNPACED_PROBE - UNPACED_RUN)
+    {
+        /* A callback after one that went at once. Past the last of them the
+         * run says what display there is, and one that a whole number of
+         * times makes a machine frame is the display's callbacks again, to
+         * be measured from the start. */
+        probe_ns = (nth == 0 ? probe_ns : 0) + dt;
+        probe_waited = blocked && (nth != 0 || probe_waited);
+        if (nth == 0 && unpaced_presents > 1 && probe_waited && pace_fits((int64_t)probe_ns / UNPACED_RUN))
+        {
+            paced = true;
+            run_display_forget();
+        }
+    }
 #ifdef EMU_WITH_DEBUGGER
     /* From when the last callback left until this one came the window was
      * in its present. Where the machine follows the display that is the
@@ -258,10 +298,10 @@ void app_frame(void)
         const int64_t left = period - (int64_t)work_ns - WORK_MARGIN_NS;
         room = (uint64_t)(left > period / 4 ? left : period / 4);
     }
-    else if (++unpaced_presents % UNPACED_PROBE == 0)
-        /* A present made at the machine's rate never waits on a display
-         * faster than it, so a display that does pace would never be seen
-         * to: now and then one goes straight after the last, to find out. */
+    else if (probe)
+        /* A present made at the machine's rate says nothing of the display,
+         * so one that could be followed would never be seen: now and then a
+         * few go straight after the last, to find out. */
         room = 0;
     else
     {
@@ -276,6 +316,12 @@ void app_frame(void)
             os_sleep_ns(soonest - now);
 #endif
         room = VGA_FRAME_NS;
+        /* A machine that is held makes no frame to wait for, and the
+         * callbacks are the debugger's, a frame apart: the wait is a
+         * frame's less what the last callback's work and present took. */
+        const uint64_t rest = work_ns + (now - returned_ns);
+        if (run_held())
+            room = rest < VGA_FRAME_NS ? VGA_FRAME_NS - rest : 0;
     }
     run_display(now, dt, paced, room);
     const uint64_t waited = os_mono_ns();

@@ -5,8 +5,8 @@
  */
 
 /* What hands out the debug overlay's work (host/sokol/dbg/sched.h): which
- * frames draw the overlay, which run a job, and the three numbers of a
- * time. */
+ * frames draw the overlay, which run a job, the three numbers of a time,
+ * and whose each time is. */
 
 #include "host/sokol/dbg/sched.h"
 #include "utest.h"
@@ -236,6 +236,45 @@ UTEST(sched, a_meter_averages_a_second_and_holds_its_ends_before_they_sink)
     ASSERT_NEAR(1.0, m.slowest, 0.5);
     ASSERT_NEAR(1.0, m.fastest, 0.05);
     ASSERT_NEAR(1.0, m.average, 0.01);
+}
+
+static void t_slow_job(void) { t_ns += 300000; }
+
+/* catches: a window's drawing or its job counted twice or in no row, so
+ * that the rows of the overlay are not the whole of it. */
+UTEST(sched, the_times_of_the_windows_the_look_and_the_drawing_add_up)
+{
+    t_ns = 1000000000;
+    sched_reset(t_clock);
+    sched_set_check(t_check);
+    const int works = sched_job("works", t_slow_job);
+    uint64_t at = t_ns;
+    for (int f = 0; f < 240; f++)
+    {
+        sched_frame(at += FRAME_NS, 1, false);
+        t_ns = at;
+        sched_work();
+        if (!sched_draws())
+            continue;
+        const uint64_t t0 = t_ns;
+        sched_draw_begin();
+        sched_window_begin(sched_window("works"));
+        t_ns += 200000;
+        sched_on_screen(works);
+        sched_window_end();
+        sched_window_begin(sched_window("only drawn"));
+        t_ns += 50000;
+        sched_window_end();
+        t_ns += 100000;
+        sched_drew(t_ns - t0);
+    }
+    ASSERT_EQ(works, sched_window("works"));
+    double sum = sched_draw_meter()->average + sched_check_meter()->average;
+    for (int i = 0; i < sched_job_count(); i++)
+        sum += sched_job_meter(i)->average;
+    ASSERT_GT(sched_job_meter(sched_window("only drawn"))->average, 0.01);
+    ASSERT_GT(sched_job_meter(works)->average, sched_job_meter(sched_window("only drawn"))->average * 4);
+    ASSERT_NEAR(sched_debug_total()->average, sum, 0.0005);
 }
 
 UTEST_MAIN();

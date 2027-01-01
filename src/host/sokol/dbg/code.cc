@@ -1238,10 +1238,11 @@ void code_breakpoints_draw(const char *title, bool *open)
      * overlays has one row, for its place in what is loaded now. */
     if (ImGui::BeginTable("##breakpoints", 6,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
-                              ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
+                              ImGuiTableFlags_Hideable | ImGuiTableFlags_BordersInnerV |
+                              ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_NoResize, em * 2.0f);
+        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_NoHide | ImGuiTableColumnFlags_NoResize, em * 2.0f);
         ImGui::TableSetupColumn("Stops when", 0, em * 12.0f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Hits", 0, em * 3.0f);
@@ -1469,10 +1470,32 @@ void code_source_draw(const char *title, bool *open)
             marked.emplace(line, bp.id);
         }
     }
-    if (!lines.empty() &&
-        ImGui::BeginTable("##source", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
+    /* The text is as wide as the longest line of the file, measured when the
+     * lines or the font are other than they were, and at least as wide as
+     * the window has room for. */
+    static const std::string *wide_of;
+    static size_t wide_count;
+    static float wide_em, wide;
+    if (!lines.empty() && (wide_of != lines.data() || wide_count != lines.size() || wide_em != em))
     {
-        ImGui::TableSetupColumn("##mark", 0, em * 1.6f);
+        wide_of = lines.data();
+        wide_count = lines.size();
+        wide_em = em;
+        wide = 0;
+        for (const std::string &line : lines)
+            wide = std::max(wide, ImGui::CalcTextSize(line.c_str(), line.c_str() + line.size()).x);
+    }
+    const float beside = em * 4.6f + ImGui::GetStyle().CellPadding.x * 6;
+    const float inner = std::max(beside + wide, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize);
+    if (!lines.empty() &&
+        ImGui::BeginTable("##source", 3,
+                          ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Hideable |
+                              ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit,
+                          ImVec2(0, 0), inner))
+    {
+        /* The marks and the line numbers stay when the text is moved. */
+        ImGui::TableSetupScrollFreeze(2, 0);
+        ImGui::TableSetupColumn("##mark", ImGuiTableColumnFlags_NoHide, em * 1.6f);
         ImGui::TableSetupColumn("##line", 0, em * 3.0f);
         ImGui::TableSetupColumn("##text", ImGuiTableColumnFlags_WidthStretch);
         const float row_h = ImGui::GetTextLineHeightWithSpacing();

@@ -134,6 +134,8 @@ static uint64_t run_lines_ns; /* the machine's own: of the frame so far */
 
 static uint32_t run_ticks_sent;        /* the window's */
 static _Atomic uint32_t run_ticks_run; /* the newest tick the machine has run */
+static _Atomic bool run_other;         /* the display is not a rate the machine follows */
+static _Atomic bool run_forget;        /* the window's: the display is to be measured again */
 
 #if RUN_THREAD
 /* Made before the window opens, and never freed: the debug adapter's thread
@@ -297,7 +299,16 @@ static void run_tick(const evq_tick_t *in)
 #endif
     const evq_tick_t *t = &at;
     run_owe_to(t->at);
+    /* The answer is put back before the question is taken down, so the
+     * window never reads the old answer to its new question. */
+    if (atomic_load(&run_forget))
+    {
+        pace_forget(&run.pace);
+        atomic_store(&run_other, false);
+        atomic_store(&run_forget, false);
+    }
     pace_add(&run.pace, t->dt, t->paced);
+    atomic_store(&run_other, pace_other(&run.pace));
     run.tick_at = t->at;
     run.tick_paced = t->paced;
     run.ticked = true;
@@ -436,6 +447,16 @@ void run_web_up(void)
     run_web_running = true;
 }
 #endif
+
+bool run_display_other(void)
+{
+    return !atomic_load(&run_forget) && atomic_load(&run_other);
+}
+
+void run_display_forget(void)
+{
+    atomic_store(&run_forget, true);
+}
 
 void run_display(uint64_t now, uint64_t dt, bool paced, uint64_t room)
 {

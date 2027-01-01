@@ -92,6 +92,31 @@ static inline int64_t pace_round(int64_t ns, int64_t of)
     return (ns + (ns < 0 ? -of : of) / 2) / of;
 }
 
+/* The callbacks to a frame, were period_ns a display the machine follows. */
+static inline int64_t pace_each(int64_t period_ns)
+{
+    const int64_t each = pace_round(PACE_FRAME_NS, period_ns);
+    return each < 1 ? 1 : each > 4 ? 4 : each;
+}
+
+/* Whether a display of this period is worth the fine measure: a whole
+ * number of its callbacks come within a hundredth of a frame. */
+static inline bool pace_fits(int64_t period_ns)
+{
+    const int64_t apart = period_ns * pace_each(period_ns) - PACE_FRAME_NS;
+    return apart < PACE_QUICK_NS && apart > -PACE_QUICK_NS;
+}
+
+/* The display is to be measured from the start, as one never seen: its
+ * callbacks have not been the display's for a while. The debt stays. */
+static inline void pace_forget(pace_t *p)
+{
+    p->period_ns = p->carry_ns = p->span_ns = 0;
+    p->periods = p->folds = p->shorts = 0;
+    p->out = 0;
+    p->measured = p->quick = p->near = p->follows = false;
+}
+
 /* Wall time owed to the machine, from the time it was last owed to now. More
  * than three frames owed, by one gap or by many that a machine that did not
  * get to run let pile up, is dropped, not replayed as a burst. The frames it
@@ -138,9 +163,7 @@ static inline void pace_add(pace_t *p, uint64_t dt_ns, bool paced)
         p->span_ns += dt;
         p->periods = (uint16_t)(p->periods + n);
     }
-    /* The callbacks to a frame, were this a display the machine follows. */
-    int64_t each = pace_round(PACE_FRAME_NS, p->period_ns);
-    each = each < 1 ? 1 : each > 4 ? 4 : each;
+    const int64_t each = pace_each(p->period_ns);
     if (p->periods >= PACE_SPAN * each)
     {
         const int64_t mean = p->span_ns * each / p->periods;
@@ -177,6 +200,13 @@ static inline void pace_add(pace_t *p, uint64_t dt_ns, bool paced)
         const int64_t off = p->debt_ns - pace_round(p->debt_ns, step) * step;
         p->debt_ns -= off > PACE_LATE_NS ? PACE_LATE_NS : off < -PACE_LATE_NS ? -PACE_LATE_NS : off;
     }
+}
+
+/* Whether the fine measure has found the display outside the range: one the
+ * machine does not follow, whatever its callbacks do next. */
+static inline bool pace_other(const pace_t *p)
+{
+    return p->measured && !p->near;
 }
 
 /* The machine's speed against the wall clock: the display's, while the

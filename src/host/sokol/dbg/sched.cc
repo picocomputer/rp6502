@@ -9,6 +9,7 @@
 #include "host/sokol/dbg/sched.h"
 
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 /* A frame of the machine, in nanoseconds. */
@@ -28,13 +29,15 @@ void sched_meter_add(sched_meter_t *m, double ms, uint64_t now)
     if (!m->any)
     {
         m->any = true;
-        m->average = m->fastest = m->slowest = ms;
-        m->at = m->fastest_at = m->slowest_at = now;
+        m->average = m->working = m->fastest = m->slowest = ms;
+        m->at = m->worked_at = m->fastest_at = m->slowest_at = now;
         return;
     }
-    const double dt = (double)(now - m->at) / 1e9;
+    m->average += (ms - m->average) * (1.0 - std::exp(-(double)(now - m->at) / 1e9 / AVERAGE_S));
     m->at = now;
-    m->average += (ms - m->average) * (1.0 - std::exp(-dt / AVERAGE_S));
+    const double dt = (double)(now - m->worked_at) / 1e9;
+    m->worked_at = now;
+    m->working += (ms - m->working) * (1.0 - std::exp(-dt / AVERAGE_S));
     const double sink = std::exp(-dt / SINK_S);
     if (ms >= m->slowest)
     {
@@ -43,7 +46,7 @@ void sched_meter_add(sched_meter_t *m, double ms, uint64_t now)
     }
     else if (now - m->slowest_at > HOLD_NS)
     {
-        m->slowest = m->average + (m->slowest - m->average) * sink;
+        m->slowest = m->working + (m->slowest - m->working) * sink;
         if (m->slowest < ms)
             m->slowest = ms;
     }
@@ -54,18 +57,29 @@ void sched_meter_add(sched_meter_t *m, double ms, uint64_t now)
     }
     else if (now - m->fastest_at > HOLD_NS)
     {
-        m->fastest = m->average + (m->fastest - m->average) * sink;
+        m->fastest = m->working + (m->fastest - m->working) * sink;
         if (m->fastest > ms)
             m->fastest = ms;
     }
 }
 
+void sched_meter_idle(sched_meter_t *m, uint64_t now)
+{
+    if (!m->any)
+        return;
+    m->average *= std::exp(-(double)(now - m->at) / 1e9 / AVERAGE_S);
+    m->at = now;
+}
+
+/* A window, and its job when work is not null. */
 struct Job
 {
     const char *title;
     void (*work)(void);
     bool on_screen; /* it said so when the overlay was drawn last */
     bool was;       /* and the time before, while the overlay is drawn */
+    bool drawn;     /* it was drawn when the overlay was drawn last */
+    uint64_t ns;    /* its drawing and its work, in this frame */
     sched_meter_t meter;
 };
 
@@ -76,8 +90,12 @@ static sched_meter_t g_check_meter, g_draw_meter, g_engine_total, g_debug_total;
 static sched_meter_t g_engine[SCHED_ENGINE_COUNT];
 static uint64_t g_spent[SCHED_ENGINE_COUNT]; /* since the last frame */
 static uint64_t g_debug_ns;                  /* the overlay's, in this frame */
+static uint64_t g_check_ns, g_draw_ns;       /* the look's and the drawing's, in this frame */
 static bool g_drawing;                       /* between sched_draw_begin and sched_drew */
 static uint64_t g_inside_ns;                 /* the jobs' that ran while it was drawn */
+static uint64_t g_windows_ns;                /* the windows' own, of what was drawn */
+static int g_window;                         /* the window that is being drawn */
+static uint64_t g_window_t0, g_window_inside; /* the clock and g_inside_ns when it began */
 
 /* The jobs of the round, in their order: -1 is the look for the overlays. */
 static std::vector<int> g_round;
@@ -105,7 +123,7 @@ void sched_reset(uint64_t (*clock)(void))
         g_engine[i] = {};
         g_spent[i] = 0;
     }
-    g_debug_ns = g_inside_ns = g_now = g_due = 0;
+    g_debug_ns = g_check_ns = g_draw_ns = g_inside_ns = g_windows_ns = g_now = g_due = 0;
     g_drawing = false;
     g_round_frames = g_at = g_input = 0;
     g_was_held = g_own = g_everything = g_all = g_draw = false;
@@ -116,8 +134,39 @@ void sched_set_check(void (*work)(void)) { g_check = work; }
 
 int sched_job(const char *title, void (*work)(void))
 {
-    g_jobs.push_back({title, work, false, false, {}});
+    /* A window that was drawn before it had its job keeps its number. */
+    for (size_t i = 0; i < g_jobs.size(); i++)
+        if (!g_jobs[i].work && !std::strcmp(g_jobs[i].title, title))
+        {
+            g_jobs[i].work = work;
+            return (int)i;
+        }
+    g_jobs.push_back({title, work, false, false, false, 0, {}});
     return (int)g_jobs.size() - 1;
+}
+
+int sched_window(const char *title)
+{
+    for (size_t i = 0; i < g_jobs.size(); i++)
+        if (!std::strcmp(g_jobs[i].title, title))
+            return (int)i;
+    g_jobs.push_back({title, nullptr, false, false, false, 0, {}});
+    return (int)g_jobs.size() - 1;
+}
+
+void sched_window_begin(int window)
+{
+    g_window = window;
+    g_window_t0 = g_clock();
+    g_window_inside = g_inside_ns;
+}
+
+void sched_window_end(void)
+{
+    const uint64_t ns = g_clock() - g_window_t0 - (g_inside_ns - g_window_inside);
+    g_jobs[(size_t)g_window].drawn = true;
+    g_jobs[(size_t)g_window].ns += ns;
+    g_windows_ns += ns;
 }
 
 /* Runs a job and takes its time. */
@@ -129,7 +178,7 @@ static void run(int job)
     else
         g_jobs[(size_t)job].work();
     const uint64_t t1 = g_clock();
-    sched_meter_add(job < 0 ? &g_check_meter : &g_jobs[(size_t)job].meter, (double)(t1 - t0) / 1e6, t1);
+    (job < 0 ? g_check_ns : g_jobs[(size_t)job].ns) += t1 - t0;
     g_debug_ns += t1 - t0;
     if (g_drawing)
         g_inside_ns += t1 - t0;
@@ -162,6 +211,15 @@ static void round_begin(void)
     g_at = 0;
 }
 
+/* What something took in a frame, to its numbers. */
+static void took(sched_meter_t *m, uint64_t ns, uint64_t now)
+{
+    if (ns)
+        sched_meter_add(m, (double)ns / 1e6, now);
+    else
+        sched_meter_idle(m, now);
+}
+
 bool sched_frame(uint64_t now, unsigned frames, bool held)
 {
     /* The machine's frames are the overlay's. When it makes none the overlay
@@ -186,8 +244,17 @@ bool sched_frame(uint64_t now, unsigned frames, bool held)
     /* The times of the frame before, and of the frames the machine made
      * since. */
     if (g_now)
-        sched_meter_add(&g_debug_total, (double)g_debug_ns / 1e6, now);
-    g_debug_ns = 0;
+    {
+        took(&g_debug_total, g_debug_ns, now);
+        took(&g_draw_meter, g_draw_ns, now);
+        took(&g_check_meter, g_check_ns, now);
+        for (Job &j : g_jobs)
+            if (j.ns || j.on_screen || j.drawn)
+                took(&j.meter, j.ns, now);
+    }
+    g_debug_ns = g_draw_ns = g_check_ns = 0;
+    for (Job &j : g_jobs)
+        j.ns = 0;
     uint64_t engine = 0;
     for (int i = 0; i < SCHED_ENGINE_COUNT; i++)
     {
@@ -218,6 +285,8 @@ bool sched_frame(uint64_t now, unsigned frames, bool held)
     }
     return g_all || g_draw || g_job != -2;
 }
+
+uint64_t sched_frame_at(void) { return g_now; }
 
 void sched_everything(void) { g_everything = true; }
 
@@ -258,18 +327,17 @@ void sched_draw_begin(void)
     for (Job &j : g_jobs)
     {
         j.was = j.on_screen;
-        j.on_screen = false;
+        j.on_screen = j.drawn = false;
     }
     g_drawing = true;
-    g_inside_ns = 0;
+    g_inside_ns = g_windows_ns = 0;
 }
 
 void sched_drew(uint64_t ns)
 {
     g_drawing = false;
-    ns -= g_inside_ns;
-    sched_meter_add(&g_draw_meter, (double)ns / 1e6, g_clock());
-    g_debug_ns += ns;
+    g_draw_ns += ns - g_inside_ns - g_windows_ns;
+    g_debug_ns += ns - g_inside_ns;
 }
 
 const sched_meter_t *sched_engine_meter(sched_engine_t row) { return &g_engine[row]; }
@@ -279,6 +347,6 @@ const sched_meter_t *sched_draw_meter(void) { return &g_draw_meter; }
 const sched_meter_t *sched_check_meter(void) { return &g_check_meter; }
 int sched_job_count(void) { return (int)g_jobs.size(); }
 const char *sched_job_title(int job) { return g_jobs[(size_t)job].title; }
-bool sched_job_on_screen(int job) { return g_jobs[(size_t)job].on_screen; }
+bool sched_job_on_screen(int job) { return g_jobs[(size_t)job].on_screen || g_jobs[(size_t)job].drawn; }
 const sched_meter_t *sched_job_meter(int job) { return &g_jobs[(size_t)job].meter; }
 unsigned sched_round_frames(void) { return g_round_frames; }

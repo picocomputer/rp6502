@@ -33,23 +33,12 @@ enum
     LOOK_CHANGED,           /* a value for a second after it changed */
     LOOK_STOP_ARROW,        /* the arrow at the instruction the program stopped at */
     LOOK_STOP_ROW,          /* behind that row */
-    LOOK_SELECTED,          /* behind the rows of what is chosen */
-    LOOK_SELECTED_BYTE,     /* behind a chosen byte that is in no segment */
+    LOOK_SELECTED,          /* behind the rows and the bytes of what is chosen */
     LOOK_BREAKPOINT,        /* the dot of a breakpoint, and its ring under the pointer */
     LOOK_BREAKPOINT_OFF,    /* of one that is switched off */
     LOOK_EDITOR_BREAKPOINT, /* of one the editor set */
     LOOK_BAR_EMPTY,         /* a bar of memory where nothing is */
     LOOK_COLORS
-};
-
-/* How much of a segment's color shows, 0 to 1. */
-enum
-{
-    LOOK_TINT,        /* behind its bytes */
-    LOOK_TINT_CHOSEN, /* behind its bytes that are chosen */
-    LOOK_BAR,         /* its bar and its square */
-    LOOK_BAR_CHOSEN,  /* those when what is chosen is in it */
-    LOOK_STRENGTHS
 };
 
 const char *look_theme_name(int theme);
@@ -63,6 +52,7 @@ void look_apply(int theme);
 ImU32 look(int color);
 const ImVec4 &look_vec4(int color);
 
-float look_strength(int strength);
+/* How much of a segment's color its bar and its square show, 0 to 1. */
+float look_segment_strength(void);
 
 #endif /* _HOST_SOKOL_DBG_LOOK_H_ */

@@ -701,6 +701,7 @@ static void dbgui_draw_menu(void)
 /* How long the bytes of each overlay took to compare in a look, for the
  * overlays that are told by their bytes. */
 static std::vector<sched_meter_t> g_compare;
+static std::vector<uint64_t> g_compare_ns;  /* of each, in this frame */
 static std::vector<uint64_t> g_compared_ns; /* overlay_t.compared_ns, as of the last look */
 static unsigned g_compare_of = ~0u;         /* the program_generation() that they are of */
 
@@ -712,18 +713,30 @@ static void dbgui_check(void)
     {
         g_compare_of = program_generation();
         g_compare.assign((size_t)ov->count, {});
+        g_compare_ns.assign((size_t)ov->count, 0);
         g_compared_ns.resize((size_t)ov->count);
         for (int i = 0; i < ov->count; i++)
             g_compared_ns[(size_t)i] = ov->at[i].compared_ns;
     }
     program_look_timed(os_mono_ns);
-    const uint64_t now = os_mono_ns();
     for (int i = 0; i < ov->count; i++)
     {
-        const uint64_t ns = ov->at[i].compared_ns - g_compared_ns[(size_t)i];
+        g_compare_ns[(size_t)i] += ov->at[i].compared_ns - g_compared_ns[(size_t)i];
         g_compared_ns[(size_t)i] = ov->at[i].compared_ns;
-        if (ns)
-            sched_meter_add(&g_compare[(size_t)i], (double)ns / 1e6, now);
+    }
+}
+
+/* At each frame of the overlay's: what the bytes of each overlay took in the
+ * frame before, to its numbers. */
+static void compare_frame(uint64_t now)
+{
+    for (size_t i = 0; i < g_compare.size(); i++)
+    {
+        if (g_compare_ns[i])
+            sched_meter_add(&g_compare[i], (double)g_compare_ns[i] / 1e6, now);
+        else
+            sched_meter_idle(&g_compare[i], now);
+        g_compare_ns[i] = 0;
     }
 }
 
@@ -771,6 +784,19 @@ static void timing_number(double ms)
     ImGui::TextUnformatted(text);
 }
 
+/* The scale of the marks, the same in every row: the logarithm of the
+ * milliseconds, from SCALE_LOW of them at the left to SCALE_DECADES powers of
+ * ten above it at the right. */
+#define SCALE_LOW 0.001
+#define SCALE_DECADES 5
+
+/* Where a time is on the scale, from 0 at the left to 1. */
+static float timing_at(double ms)
+{
+    const double at = ms > SCALE_LOW ? std::log10(ms / SCALE_LOW) / SCALE_DECADES : 0.0;
+    return at < 1.0 ? (float)at : 1.0f;
+}
+
 static void timing_draw(const char *title, bool *open)
 {
     if (!*open)
@@ -784,28 +810,40 @@ static void timing_draw(const char *title, bool *open)
     }
     static const int job = sched_job(title, timing_work);
     sched_on_screen(job);
-    /* The bars have one length for a millisecond, and the longest of them
-     * fits: the next of 1, 2 and 5 times a power of ten above the slowest. */
-    double longest = 0.0;
-    for (const timing_row &r : g_timing)
-        if (r.meter.any && r.meter.slowest > longest)
-            longest = r.meter.slowest;
-    double full = 0.01;
-    for (int step = 0; full < longest; step++)
-        full *= step % 3 == 1 ? 2.5 : 2.0;
+    ImGui::TextUnformatted("milliseconds per frame, over the last seconds");
     if (ImGui::BeginTable("##timing", 5,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
-                              ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
+                              ImGuiTableFlags_Hideable | ImGuiTableFlags_BordersInnerV |
+                              ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Milliseconds in a frame", 0, em * 17);
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_NoHide, em * 19);
         ImGui::TableSetupColumn("Average", 0, em * 5);
-        ImGui::TableSetupColumn("Fastest", 0, em * 5);
-        ImGui::TableSetupColumn("Slowest", 0, em * 5);
-        char scale[32];
-        std::snprintf(scale, sizeof scale, "0 to %g", full);
-        ImGui::TableSetupColumn(scale, ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        ImGui::TableSetupColumn("Low", 0, em * 5);
+        ImGui::TableSetupColumn("High", 0, em * 5);
+        ImGui::TableSetupColumn("Scale", ImGuiTableColumnFlags_WidthStretch);
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
+        /* The headings, and in the last the powers of ten of the scale, each
+         * over its place. */
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        for (int c = 0; c < 4; c++)
+            if (ImGui::TableSetColumnIndex(c))
+                ImGui::TableHeader(ImGui::TableGetColumnName(c));
+        if (ImGui::TableSetColumnIndex(4))
+        {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            ImGui::TableHeader("##Scale");
+            double ms = SCALE_LOW;
+            for (int i = 1; i < SCALE_DECADES; i++)
+            {
+                char label[16];
+                std::snprintf(label, sizeof label, "%g", ms *= 10);
+                dl->AddText(ImVec2(p.x + w * (float)i / SCALE_DECADES - ImGui::CalcTextSize(label).x * 0.5f, p.y),
+                            text, label);
+            }
+        }
         const float indent = ImGui::GetStyle().IndentSpacing;
         const float line_h = ImGui::GetTextLineHeight();
         int closed = -1; /* the depth of a row that is closed, while the rows under it go by */
@@ -832,21 +870,29 @@ static void timing_draw(const char *title, bool *open)
             timing_number(r.meter.average);
             timing_number(r.meter.fastest);
             timing_number(r.meter.slowest);
-            /* Solid to the average, a whisker to the slowest, a notch at the
-             * fastest. */
-            ImGui::TableNextColumn();
+            if (!ImGui::TableNextColumn())
+                continue;
+            /* The powers of ten faintly, and over them a line from the low to
+             * the high with a cap at each end, and a mark at the average. */
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const float w = ImGui::GetContentRegionAvail().x;
-            const float average = p.x + w * (float)(r.meter.average / full);
-            const float fastest = p.x + w * (float)(r.meter.fastest / full);
-            const float slowest = p.x + w * (float)(r.meter.slowest / full);
-            const float top = p.y + line_h * 0.15f, bottom = p.y + line_h * 0.85f, middle = p.y + line_h * 0.5f;
-            ImDrawList *dl = ImGui::GetWindowDrawList();
-            const ImU32 bar = ImGui::GetColorU32(ImGuiCol_PlotHistogram);
-            dl->AddRectFilled(ImVec2(p.x, top), ImVec2(average, bottom), bar);
-            dl->AddLine(ImVec2(average, middle), ImVec2(slowest, middle), bar);
-            dl->AddLine(ImVec2(slowest, top), ImVec2(slowest, bottom), bar);
-            dl->AddLine(ImVec2(fastest, top), ImVec2(fastest, bottom), ImGui::GetColorU32(ImGuiCol_WindowBg));
+            const float top = p.y + line_h * 0.25f, bottom = p.y + line_h * 0.75f, middle = p.y + line_h * 0.5f;
+            const ImU32 grid = ImGui::GetColorU32(ImGuiCol_TableBorderLight);
+            for (int t = 1; t < SCALE_DECADES; t++)
+                dl->AddLine(ImVec2(p.x + w * (float)t / SCALE_DECADES, p.y),
+                            ImVec2(p.x + w * (float)t / SCALE_DECADES, p.y + line_h), grid);
+            if (r.meter.average > 0.0 || r.meter.fastest > 0.0 || r.meter.slowest > 0.0)
+            {
+                const float average = std::floor(p.x + w * timing_at(r.meter.average));
+                const float low = std::floor(p.x + w * timing_at(r.meter.fastest)) + 0.5f;
+                const float high = std::floor(p.x + w * timing_at(r.meter.slowest)) + 0.5f;
+                const ImU32 range = ImGui::GetColorU32(ImGuiCol_PlotHistogram);
+                dl->AddLine(ImVec2(low, middle), ImVec2(high, middle), range);
+                dl->AddLine(ImVec2(low, top), ImVec2(low, bottom), range);
+                dl->AddLine(ImVec2(high, top), ImVec2(high, bottom), range);
+                dl->AddRectFilled(ImVec2(average - 1.0f, p.y + line_h * 0.05f),
+                                  ImVec2(average + 2.0f, p.y + line_h * 0.95f), text);
+            }
             ImGui::Dummy(ImVec2(w, line_h));
         }
         ImGui::EndTable();
@@ -1090,6 +1136,17 @@ int dbgui_mouse_cursor(void)
     }
 }
 
+/* Draws a window, and when it is open the time is the window's own
+ * (sched.h). */
+template <class Draw> static void window(const char *title, bool open, Draw draw)
+{
+    if (open)
+        sched_window_begin(sched_window(title));
+    draw();
+    if (open)
+        sched_window_end();
+}
+
 static void dbgui_draw(void)
 {
     sched_draw_begin();
@@ -1187,24 +1244,27 @@ static void dbgui_draw(void)
         g_canvas_valid = false;
     /* The step keys are the debugger's while one of the two windows that act on
      * them has the focus, and the program's otherwise. */
-    code_draw("Disassembler", &g_code_open);
+    window("Disassembler", g_code_open, [] { code_draw("Disassembler", &g_code_open); });
     g_step_keys = code_focused();
-    code_source_draw("Source", &g_source_open);
-    vars_stack_draw("Call Stack", &g_stack_open);
-    vars_draw("Variables", &g_vars_open);
-    prof_draw("Profiler", &g_prof_open);
-    code_history_draw("Execution History", &g_history_open);
-    code_breakpoints_draw("Breakpoints", &g_breaks_open);
-    draw_credits();
-    draw_rom_help();
-    ui_ria_draw(&g_ria);
+    window("Source", g_source_open, [] { code_source_draw("Source", &g_source_open); });
+    window("Call Stack", g_stack_open, [] { vars_stack_draw("Call Stack", &g_stack_open); });
+    window("Variables", g_vars_open, [] { vars_draw("Variables", &g_vars_open); });
+    window("Profiler", g_prof_open, [] { prof_draw("Profiler", &g_prof_open); });
+    window("Execution History", g_history_open, [] { code_history_draw("Execution History", &g_history_open); });
+    window("Breakpoints", g_breaks_open, [] { code_breakpoints_draw("Breakpoints", &g_breaks_open); });
+    window("Credits", g_credits_open, draw_credits);
+    window("ROM Help", g_rom_help_open, draw_rom_help);
+    window(g_ria.title, g_ria.open, [] { ui_ria_draw(&g_ria); });
 
     /* ui_dbg's own toolbar (Continue/Over/Into/Tick/Break) and hotkeys
      * (F5/F10/F11/F8/F6) record their action in ui_dbg's state; translate it into
      * dbg.c after the draw. dbg_step is a no-op unless stopped, so a stray step is
      * harmless. */
     bool ui_was_stopped = ui_dbg_stopped(&g_dbg);
-    ui_dbg_draw(&g_dbg);
+    /* It draws its two windows in one call, and their time is one. */
+    const bool heatmap = g_dbg.ui.heatmap.open, stopwatch = g_dbg.ui.stopwatch.open;
+    window(!stopwatch ? "Memory Heatmap" : !heatmap ? "Stopwatch" : "Memory Heatmap and Stopwatch",
+           heatmap || stopwatch, [] { ui_dbg_draw(&g_dbg); });
     if (g_dbg.dbg.step_mode == UI_DBG_STEPMODE_OVER)
         dbg_step(DBG_STEP_LINE_OVER);
     else if (g_dbg.dbg.step_mode != UI_DBG_STEPMODE_NONE) /* INTO / TICK -> one instruction */
@@ -1215,12 +1275,13 @@ static void dbgui_draw(void)
         dbg_request_pause();                    /* Break button / F6 */
     g_dbg.dbg.step_mode = UI_DBG_STEPMODE_NONE; /* consumed; ui_dbg's own stepper stays idle */
 
-    ui_w65c02_draw(&g_cpuwin);
-    ui_m6522_draw(&g_viawin);
-    timing_draw("Timing", &g_timing_open);
-    mem_draw("Memory", &g_mem_open);
-    mem_segments_draw("Memory Segments", &g_segments_open);
-    ui_audio_draw(&g_audio, g_audio.open ? aud_viz_take(g_audio_samples) : 0);
+    window(g_cpuwin.title, g_cpuwin.open, [] { ui_w65c02_draw(&g_cpuwin); });
+    window(g_viawin.title, g_viawin.open, [] { ui_m6522_draw(&g_viawin); });
+    window("Timing", g_timing_open, [] { timing_draw("Timing", &g_timing_open); });
+    window("Memory", g_mem_open, [] { mem_draw("Memory", &g_mem_open); });
+    window("Memory Segments", g_segments_open, [] { mem_segments_draw("Memory Segments", &g_segments_open); });
+    window(g_audio.title, g_audio.open,
+           [] { ui_audio_draw(&g_audio, g_audio.open ? aud_viz_take(g_audio_samples) : 0); });
 }
 
 static unsigned g_program_seen = ~0u; /* the program_generation() that the overlay last worked for */
@@ -1245,7 +1306,11 @@ bool dbgui_frame_due(uint64_t now, bool machine_frame)
         frames = now_made != made ? now_made - made : 1;
         made = now_made;
     }
-    return sched_frame(now, frames, run_held());
+    const bool due = sched_frame(now, frames, run_held());
+    static uint64_t frame_at;
+    if (frame_at != sched_frame_at())
+        compare_frame(frame_at = sched_frame_at());
+    return due;
 }
 
 void dbgui_frame(int width, int height)

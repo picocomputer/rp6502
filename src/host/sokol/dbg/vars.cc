@@ -118,10 +118,10 @@ void vars_stack_draw(const char *title, bool *open)
         g_frame = 0;
     if (g_frames.empty())
         ImGui::TextDisabled(sys_running() ? "The call stack shows while the program is paused." : "The program has exited.");
-    else if (ImGui::BeginTable("##stack", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit))
+    else if (ImGui::BeginTable("##stack", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Function", 0, em * 12);
+        ImGui::TableSetupColumn("Function", ImGuiTableColumnFlags_NoHide, em * 12);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         ImGuiListClipper clipper;
@@ -391,10 +391,10 @@ void vars_draw(const char *title, bool *open)
         g_listed = false;
     if (!program_info())
         ImGui::TextDisabled("The variables are known from the ELF file of a program, and this one has none.");
-    else if (ImGui::BeginTable("##vars", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit))
+    else if (ImGui::BeginTable("##vars", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Name", 0, em * 14);
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_NoHide, em * 14);
         ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Type", 0, em * 9);
         ImGui::TableHeadersRow();

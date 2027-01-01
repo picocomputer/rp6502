@@ -67,6 +67,13 @@ void run_wake(void);
  * own, and it waits for the next new one. */
 void run_display(uint64_t now, uint64_t dt, bool paced, uint64_t room);
 
+/* Whether the display's callbacks have been measured and are not a rate the
+ * machine follows (pace.h). run_display_forget has the display measured from
+ * the start, for callbacks that are the display's again after a time they
+ * were not. */
+bool run_display_other(void);
+void run_display_forget(void);
+
 /* A frame the machine finished, and the shape it was drawn in. */
 typedef struct run_frame_t
 {

@@ -12,7 +12,7 @@
 
 static const char *const g_names[LOOK_THEMES] = {"RP6 Dark", "RP6 Light", "Dark", "Light", "Classic"};
 static ImVec4 g_own[LOOK_COLORS];
-static float g_strength[LOOK_STRENGTHS];
+static float g_segment_strength;
 
 /* A color as it is written for the web, 0xRRGGBB. */
 static ImVec4 rgb(unsigned hex, float alpha = 1.0f)
@@ -25,7 +25,7 @@ static void imgui_theme(const ImVec4 *c, ImVec4 *o, float *s);
 
 /* Dear ImGui's Dark on a black window, where its frames, headers and stripes
  * stand off, with dimmed text a little brighter. The colors of Dear ImGui's
- * widgets are in c, the debugger's own in o and the strengths of a segment's
+ * widgets are in c, the debugger's own in o and the strength of a segment's
  * color in s. */
 static void rp6_dark(ImVec4 *c, ImVec4 *o, float *s)
 {
@@ -107,15 +107,11 @@ static void rp6_light(ImVec4 *c, ImVec4 *o, float *s)
     o[LOOK_STOP_ARROW] = rgb(0x7A4B00);
     o[LOOK_STOP_ROW] = rgb(0xFFD21F, 0.7f);
     o[LOOK_SELECTED] = rgb(0x2F8BF0, 0.4f);
-    o[LOOK_SELECTED_BYTE] = rgb(0x7DB3F7);
     o[LOOK_BREAKPOINT] = rgb(0xE5281E);
     o[LOOK_BREAKPOINT_OFF] = rgb(0xE5281E, 0.35f);
     o[LOOK_EDITOR_BREAKPOINT] = rgb(0x1272D8);
     o[LOOK_BAR_EMPTY] = rgb(0xCCD2DA);
-    s[LOOK_TINT] = 0.3f;
-    s[LOOK_TINT_CHOSEN] = 0.9f;
-    s[LOOK_BAR] = 0.6f;
-    s[LOOK_BAR_CHOSEN] = 1.0f;
+    *s = 0.6f;
 }
 
 /* The debugger's own colors beside one of Dear ImGui's themes, which is in c. */
@@ -129,15 +125,11 @@ static void imgui_theme(const ImVec4 *c, ImVec4 *o, float *s)
     o[LOOK_STOP_ROW] = ImVec4(1.0f, 0.85f, 0.2f, 0.18f);
     o[LOOK_SELECTED] = c[ImGuiCol_Header];
     o[LOOK_SELECTED].w *= 0.5f;
-    o[LOOK_SELECTED_BYTE] = c[ImGuiCol_HeaderActive];
     o[LOOK_BREAKPOINT] = ImVec4(0.9f, 0.2f, 0.2f, 1.0f);
     o[LOOK_BREAKPOINT_OFF] = ImVec4(0.9f, 0.2f, 0.2f, 0.35f);
     o[LOOK_EDITOR_BREAKPOINT] = ImVec4(0.3f, 0.6f, 1.0f, 1.0f);
     o[LOOK_BAR_EMPTY] = c[ImGuiCol_FrameBg];
-    s[LOOK_TINT] = 0.11f;
-    s[LOOK_TINT_CHOSEN] = 0.65f;
-    s[LOOK_BAR] = 0.4f;
-    s[LOOK_BAR_CHOSEN] = 1.0f;
+    *s = 0.5f;
 }
 
 const char *look_theme_name(int theme) { return g_names[theme]; }
@@ -146,18 +138,18 @@ void look_apply(int theme)
 {
     ImVec4 *c = ImGui::GetStyle().Colors;
     if (theme == LOOK_RP6_DARK)
-        return rp6_dark(c, g_own, g_strength);
+        return rp6_dark(c, g_own, &g_segment_strength);
     if (theme == LOOK_RP6_LIGHT)
-        return rp6_light(c, g_own, g_strength);
+        return rp6_light(c, g_own, &g_segment_strength);
     if (theme == LOOK_LIGHT)
         ImGui::StyleColorsLight();
     else if (theme == LOOK_CLASSIC)
         ImGui::StyleColorsClassic();
     else
         ImGui::StyleColorsDark();
-    imgui_theme(c, g_own, g_strength);
+    imgui_theme(c, g_own, &g_segment_strength);
 }
 
 ImU32 look(int color) { return ImGui::GetColorU32(g_own[color]); }
 const ImVec4 &look_vec4(int color) { return g_own[color]; }
-float look_strength(int strength) { return g_strength[strength]; }
+float look_segment_strength(void) { return g_segment_strength; }
