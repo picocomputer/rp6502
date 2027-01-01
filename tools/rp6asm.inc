@@ -66,7 +66,7 @@ RIA_ATTR_CLK_RUN_S          = $13   ; in seconds
 
 ; Each holds the address of a routine:
 ;
-;         * = IRQ_VECTOR
+;         .segment VECTORS, at=IRQ_VECTOR
 ;         .word   handler
 
 NMI_VECTOR      = $FFFA
