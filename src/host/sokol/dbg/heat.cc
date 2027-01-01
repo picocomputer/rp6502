@@ -68,6 +68,13 @@ void heat_tick(uint64_t pins)
     }
 }
 
+/* What an OS call wrote into XRAM for the program counts as written. */
+void heat_xram_written(uint16_t addr, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++)
+        g_counts[HEAT_XRAM][(uint16_t)(addr + i)].written++;
+}
+
 /* The color of a dot where these things happened: the most red, green and
  * blue of their colors, and nothing where nothing did. */
 static uint32_t dot_color(bool run, bool read, bool written)

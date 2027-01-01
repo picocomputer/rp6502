@@ -885,7 +885,7 @@ void mem_segments_draw(const char *title, bool *open)
          * starting layout. */
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_NoHide, em * 14.6f);
         ImGui::TableSetupColumn("Start", 0, em * 2.8f);
-        ImGui::TableSetupColumn("End", ImGuiTableColumnFlags_DefaultHide, em * 2.8f);
+        ImGui::TableSetupColumn("End", 0, em * 2.8f);
         ImGui::TableSetupColumn("Bytes", 0, em * 2.8f);
         ImGui::TableSetupColumn("Loaded", 0, em * 3.3f);
         ImGui::TableSetupColumn("loaded=", 0, em * 3.9f);

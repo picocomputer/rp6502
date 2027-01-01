@@ -875,6 +875,7 @@ void dbgui_init(float display_scale)
                                          * cursor writer; a second per-frame setter
                                          * double-applies and flickers on X11/WSLg */
     simgui_setup(&sd);
+    dbg_xram_written_told = heat_xram_written;
     over_setup();
     sched_reset(os_mono_ns);
     sched_set_check(dbgui_check);

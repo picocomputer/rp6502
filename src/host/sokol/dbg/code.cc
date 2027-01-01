@@ -70,6 +70,7 @@ static bool g_ran_more;           /* since the rows were made */
 static uint16_t g_pc;             /* of the instruction that runs */
 static unsigned g_made_for = (unsigned)-1;
 static bool g_follow = true;
+static unsigned g_rows_made; /* another number each time the rows are made */
 static int g_show = -1;     /* an address to scroll to */
 static bool g_focused;
 
@@ -502,6 +503,7 @@ static void make_rows(void)
         else
             file++;
     g_rows.clear();
+    g_rows_made++;
     g_row_of.assign(0x10000, 0);
     static uint8_t start[0x10000]; /* 1: a line of source begins, 2: an instruction ran */
     for (uint32_t a = 0; a < 0x10000; a++)
@@ -905,7 +907,8 @@ void code_draw(const char *title, bool *open)
     if (button("Step Out", ImGuiKey_None, nullptr, stopped))
         dap_view_step_out();
     ImGui::SameLine();
-    ImGui::Checkbox("Follow", &g_follow);
+    if (ImGui::Checkbox("Follow", &g_follow) && g_follow)
+        g_show = pc;
     ImGui::SetItemTooltip("Keep the instruction that runs in view");
     ImGui::SameLine();
     static char go[64];
@@ -941,15 +944,19 @@ void code_draw(const char *title, bool *open)
         }
     }
 
-    /* Stopping anew brings the place into view. */
+    /* Stopping anew brings the place into view. A program that is followed
+     * comes into view when it is at another row, and when the rows were made
+     * again, which moves them under the view. */
     static bool was_stopped;
     static uint16_t was_pc;
+    static unsigned was_made;
     if (stopped && (!was_stopped || pc != was_pc))
         g_show = pc;
-    else if (g_follow && running && !stopped && g_row_of[pc] != g_row_of[was_pc])
+    else if (g_follow && running && !stopped && (g_row_of[pc] != g_row_of[was_pc] || was_made != g_rows_made))
         g_show = pc;
     was_stopped = stopped;
     was_pc = pc;
+    was_made = g_rows_made;
 
     if (g_focused && g_sel.has && !g_sel.xram && !g_rows.empty() && ImGui::IsKeyPressed(ImGuiKey_F9, false))
     {
@@ -1417,7 +1424,11 @@ void code_source_draw(const char *title, bool *open)
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Follow", &follow);
+    if (ImGui::Checkbox("Follow", &follow) && follow && at.file)
+    {
+        shown = at.file;
+        scroll_to = at.line;
+    }
     ImGui::SetItemTooltip("Show the line that runs");
     if (g_line_addr.empty())
         ImGui::TextDisabled("The source is known from the ELF file of a program, and this one has none.");

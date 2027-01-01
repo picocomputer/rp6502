@@ -46,6 +46,7 @@ void chipwin_ria_draw(const char *title, bool *open);
  * the RIA answered it: what ran, was read or was written there. */
 void heat_draw(const char *title, bool *open);
 void heat_tick(uint64_t pins);
+void heat_xram_written(uint16_t addr, uint32_t n);
 
 /* The Audio window (audio.cc). */
 void audio_draw(const char *title, bool *open);

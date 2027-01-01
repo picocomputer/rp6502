@@ -87,6 +87,7 @@ static dbg_editor_t g_editor;
     X(SKIP, g_when_runs)                                    \
     X(SKIP, g_before_going)                                 \
     X(SKIP, dbg_watch_armed)                                \
+    X(SKIP, dbg_xram_written_told)                          \
     X(SKIP, g_data_pending)                                 \
     X(SKIP, g_list)                                         \
     X(SKIP, g_count)                                        \
@@ -1084,8 +1085,12 @@ void dbg_xram_access(uint16_t addr, bool is_write)
     }
 }
 
+void (*dbg_xram_written_told)(uint16_t addr, uint32_t n);
+
 void dbg_xram_written(uint16_t addr, uint32_t n)
 {
+    if (dbg_xram_written_told)
+        dbg_xram_written_told(addr, n);
     if (!dbg_watch_armed || !g_active)
         return;
     for (int i = 0; i < g_on_memory_count; i++)

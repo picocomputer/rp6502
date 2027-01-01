@@ -273,6 +273,8 @@ void dbg_xram_access(uint16_t addr, bool is_write);
  * the machine stops there, before the call returns. What an input device keeps
  * up to date in XRAM is not told. */
 void dbg_xram_written(uint16_t addr, uint32_t n);
+/* Who else is told of it, with or without a breakpoint: the Memory Heatmap. */
+extern void (*dbg_xram_written_told)(uint16_t addr, uint32_t n);
 
 /* One observer only. The on-screen debugger polls dbg_is_stopped instead, which
  * leaves this callback to the DAP adapter. */
