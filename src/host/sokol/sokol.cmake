@@ -65,7 +65,10 @@ function(rp6502_emu_debugger tgt)
         ${RP6502_SOKOL}/dbg/code.cc
         ${RP6502_SOKOL}/dbg/vars.cc
         ${RP6502_SOKOL}/dbg/mem.cc
+        ${RP6502_SOKOL}/dbg/chipwin.cc
+        ${RP6502_SOKOL}/dbg/audio.cc
         ${RP6502_SOKOL}/dbg/prof.cc
+        ${RP6502_SOKOL}/dbg/heat.cc
         ${RP6502_SOKOL}/dbg/sched.cc
         ${RP6502_SOKOL}/dbg/imgui_impl.cc
         ${RP6502_VENDOR}/imgui/imgui_draw.cpp

@@ -6,6 +6,7 @@
 
 #include "core/dap/dbg.h"
 #include "core/dap/program.h"
+#include "core/ria/ria.h"
 #include "host/sokol/app/evq_machine.h"
 #include "core/sys/sys.h"
 #include "core/wdc/sram.h"
@@ -327,6 +328,91 @@ UTEST(dbg, an_opened_rom_brings_its_own_program)
     ASSERT_FALSE(dbg_bp_find(id)->placed);
     ASSERT_TRUE(machine_boot_rom(TEST_DIALECTS));
     ASSERT_TRUE(dbg_bp_find(id)->placed);
+    program_close();
+    disarm();
+}
+
+/* A cycle of the bus of the 6502 at a register of the RIA. */
+static void ria_cycle(uint16_t addr, bool read, uint8_t data)
+{
+    ria_tick(addr, read, &data);
+}
+
+/* catches: a breakpoint on a place in XRAM that an access of the same address
+ * of RAM stops, or that the program's own through RW0 does not; a symbol of
+ * XRAM that is typed and taken for an address of RAM. */
+UTEST(dbg, a_breakpoint_in_xram)
+{
+    ASSERT_TRUE(load());
+    dbg_clear_breakpoints();
+    dbg_set_active(true);
+    ASSERT_TRUE(program_open_beside(TEST_DIALECTS));
+    const uint16_t pc = entry_pc();
+    dbg_place_t words, place;
+    char why[128];
+    ASSERT_EQ(dbg_places("dialect5.words", &words, 1, why, sizeof why), 1);
+    ASSERT_TRUE(words.xram);
+    ASSERT_EQ(dbg_places(" dialect5.words + 2", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == words.addr + 2);
+    ASSERT_EQ(dbg_places("xram($C400)", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == 0xC400 && !place.size);
+    ASSERT_EQ(dbg_places("$C400", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(!place.xram && place.addr == 0xC400);
+    ASSERT_EQ(dbg_places("xram(nope)", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("'xram(nope)' is no address", why);
+    /* catches: xram( ) that takes a number only, or a symbol of RAM as its number. */
+    ASSERT_EQ(dbg_places("xram(dialect5.words)", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == words.addr);
+    ASSERT_EQ(dbg_places("xram(dialect)", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("'dialect' is not in xram", why);
+    ASSERT_EQ(dbg_places("xram($C400) + 6", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == 0xC406 && !place.size);
+    ASSERT_STREQ("", why); /* catches: a place that is found, and why still says that its whole text is no symbol */
+
+    /* One from a symbol stays in XRAM when the program is opened again. */
+    const int on_symbol = dbg_bp_window_add_xram(DBG_BP_BYTE, words.addr, words.overlay, DBG_BP_EQ, 0, "dialect5.words");
+    ASSERT_TRUE(program_open_beside(TEST_DIALECTS));
+    ASSERT_TRUE(dbg_bp_find(on_symbol)->placed && dbg_bp_find(on_symbol)->xram);
+    ASSERT_EQ(dbg_bp_find(on_symbol)->addr, words.addr);
+    ASSERT_TRUE(dbg_bp_window_remove(on_symbol));
+
+    /* RW0 is the byte at $C400, and stays there. */
+    ria_cycle(0xFFE6, false, 0x00);
+    ria_cycle(0xFFE7, false, 0xC4);
+    ria_cycle(0xFFE5, false, 0);
+    const int written = dbg_bp_window_access_xram(0xC400, OVERLAY_NONE, 1, false, true, NULL);
+    dbg_watch_access(0xC400, 1, true);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    ria_cycle(0xFFE4, true, 0);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    /* What a script writes there is not the program's. */
+    ria_bus_write(0xFFE4, 1);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    ria_cycle(0xFFE4, false, 2);
+    ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
+    ASSERT_EQ(dbg_stop_reason(), DBG_REASON_DATA);
+    dbg_continue();
+    ASSERT_TRUE(dbg_bp_window_remove(written));
+
+    const int read = dbg_bp_window_access_xram(0xC400, OVERLAY_NONE, 1, true, false, NULL);
+    ria_cycle(0xFFE4, false, 3);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    ria_cycle(0xFFE4, true, 0);
+    ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
+    dbg_continue();
+    ASSERT_TRUE(dbg_bp_window_remove(read));
+
+    /* The word at $C400 of XRAM, and not the one of RAM. */
+    const int word = dbg_bp_window_add_xram(DBG_BP_WORD, 0xC400, OVERLAY_NONE, DBG_BP_EQ, 0x0509, NULL);
+    sram[0xC400] = 9;
+    sram[0xC401] = 5;
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    ria_cycle(0xFFE4, false, 9);
+    ria_cycle(0xFFE6, false, 0x01);
+    ria_cycle(0xFFE4, false, 5);
+    ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
+    ASSERT_EQ(dbg_stop_reason(), DBG_REASON_BREAKPOINT);
+    ASSERT_TRUE(dbg_bp_find(word)->stopped);
     program_close();
     disarm();
 }

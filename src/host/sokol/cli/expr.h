@@ -29,20 +29,19 @@ typedef enum
     EXPR_COUNTOF,
 } expr_form_t;
 
-/* The memory of the first name that an address is made of. */
+/* Where an address is: the memory of the first symbol that it is made of, or XRAM
+ * for the number of xram(). */
 typedef struct
 {
     const char *name; /* in the line, or NULL for an address of numbers alone */
     size_t len;
     bool xram;
-    int overlay;
+    int overlay; /* of a name */
 } expr_origin_t;
 
-/* Numbers in memory, as xram.uint16(page, 3). */
+/* Numbers in memory, as uint16(page, 3). */
 typedef struct
 {
-    const char *space; /* what is before the . */
-    size_t space_len;
     int size; /* of each, in bytes */
     bool is_signed;
     int64_t addr;
@@ -66,11 +65,9 @@ typedef struct expr expr_t;
 /* What a failure says is set with value_fail(). */
 typedef struct
 {
-    /* The value of a name of the program. One in a memory sets the origin, which has no
-     * name before. in is the memory whose parentheses the name is between, as
-     * dialect5 of dialect5.uint8(name), and in_len is 0 for none. */
+    /* The value of a name of the program. One that is an address sets the origin. */
     value_status_t (*lookup)(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin, const char *in, size_t in_len);
+                             expr_origin_t *origin);
 
     /* Whether a name is one of the machine's, and its value unless out is NULL. */
     bool (*word)(value_pool_t *pool, const char *name, size_t len, value_t *out);
@@ -124,8 +121,6 @@ struct expr
     bool target; /* the place is wanted, not what is there */
     value_status_t refused; /* the first float */
     expr_origin_t origin;   /* of the value, outside of numbers in memory */
-    const char *in;         /* the memory whose parentheses are open */
-    size_t in_len;
 
     expr_target_t target_kind;
     expr_place_t place;

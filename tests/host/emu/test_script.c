@@ -109,7 +109,7 @@ UTEST(script, checks_are_free)
 {
     ASSERT_EQ(frames_for("# nothing but a comment\n\n"), 0ul);
     ASSERT_EQ(frames_for("pad[0].connected = 1\npad[0].start = 1\npad[0].connected = 0\n"), 0ul);
-    ASSERT_EQ(frames_for("run 5\nxram.uint8($0000) = $A5\nexpect xram.uint8($0000) == $A5\nrun 5\n"), 10ul);
+    ASSERT_EQ(frames_for("run 5\nuint8(xram($0000)) = $A5\nexpect uint8(xram($0000)) == $A5\nrun 5\n"), 10ul);
     ASSERT_EQ(frames_for("run 5\nexpect status.running\nstop\nexpect not status.running\nrun 5\n"), 10ul);
     ASSERT_EQ(frames_for("status.seed = 5\nstdout = \"\"\nexpect status.seed == 5\n"), 0ul);
     ASSERT_EQ(script_exit_code(), 0);

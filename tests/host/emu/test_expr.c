@@ -27,10 +27,8 @@ static bool same(const char *name, const char *text, size_t len)
 
 /* The same names as NAMES and REFUSED in expr_cases.py. */
 static value_status_t lookup(value_pool_t *p, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin, const char *in, size_t in_len)
+                             expr_origin_t *origin)
 {
-    (void)in;
-    (void)in_len;
     static const struct
     {
         expr_form_t form;
@@ -55,6 +53,13 @@ static value_status_t lookup(value_pool_t *p, expr_form_t form, const char *name
         {EXPR_SIZEOF, "b", VALUE_REFUSED, 0},
         {EXPR_COUNTOF, "a", VALUE_REFUSED, 0},
     };
+    /* mote is in XRAM, and not a name of expr_cases.py. */
+    if (form == EXPR_NAME && same("mote", name, len))
+    {
+        *out = value_number(0x300);
+        *origin = (expr_origin_t){.name = name, .len = len, .xram = true};
+        return VALUE_OK;
+    }
     for (size_t i = 0; i < sizeof names / sizeof *names; i++)
         if (names[i].form == form && same(names[i].name, name, len))
         {
@@ -107,8 +112,7 @@ static value_t at_address(uint64_t addr, const expr_place_t *place)
 /* A memory where each number is its address, cut to its size. */
 static value_status_t number(value_pool_t *p, const expr_place_t *place, value_t *out)
 {
-    if (place->space_len && !same("xram", place->space, place->space_len))
-        return value_fail(p, VALUE_REFUSED, "unknown memory");
+    (void)p;
     value_t *list = value_alloc(p, (size_t)place->count * sizeof *list);
     for (int64_t i = 0; i < place->count; i++)
         list[i] = at_address((uint64_t)(place->addr + i * place->size), place);
@@ -119,7 +123,7 @@ static value_status_t number(value_pool_t *p, const expr_place_t *place, value_t
 static value_status_t write_number(value_pool_t *p, const expr_place_t *place, const value_t *value)
 {
     const int len = place->origin.name ? (int)place->origin.len : 0;
-    snprintf(wrote, sizeof wrote, "%.*s:%.*s:%c%d:%lld:%d=%s", (int)place->space_len, place->space, len,
+    snprintf(wrote, sizeof wrote, "%s:%.*s:%c%d:%lld:%d=%s", place->origin.xram ? "xram" : "", len,
              len ? place->origin.name : "",
              place->is_signed ? 'i' : 'u', place->size, (long long)place->addr,
              place->is_list ? (int)place->count : -1, value_json(p, value));
@@ -195,7 +199,7 @@ static const char *assign(const char *text)
 UTEST(expr, assigns)
 {
     ASSERT_STREQ(assign("uint8(a) = 5"), ":a:u1:7:-1=5");
-    ASSERT_STREQ(assign("xram.int16(1 + a - b + b, 2) = [1, b]"), "xram:a:i2:8:2=[1, -3]");
+    ASSERT_STREQ(assign("int16(1 + a - b + b, 2) = [1, b]"), ":a:i2:8:2=[1, -3]");
     ASSERT_STREQ(assign("uint8(7) += 1"), "::u1:7:-1=8");
     ASSERT_STREQ(assign("uint8(uint8(7)) <<= uint8(2)"), "::u1:7:-1=28");
     ASSERT_STREQ(assign("uint8(7)//=2"), "::u1:7:-1=3");
@@ -204,6 +208,28 @@ UTEST(expr, assigns)
     ASSERT_STREQ(assign("uint16(7) += a"), "::u2:7:-1=14");
     ASSERT_STREQ(assign("uint8(uint8(a) + 1, a) = a"), "::u1:8:7=7");
     ASSERT_STREQ(assign("uint8(uint8(a) + p.q) = 1"), ":p.q:u1:4667:-1=1");
+    /* catches: a symbol of XRAM that is written in RAM, or a number of xram() that is. */
+    ASSERT_STREQ(assign("uint16(mote) = 100"), "xram:mote:u2:768:-1=100");
+    ASSERT_STREQ(assign("uint8(6 + mote, 2) = [1, 2]"), "xram:mote:u1:774:2=[1, 2]");
+    ASSERT_STREQ(assign("uint8(xram($C400)) = 1"), "xram::u1:50176:-1=1");
+    ASSERT_STREQ(assign("uint8(6 + xram($C400)) = 1"), "xram::u1:50182:-1=1");
+    ASSERT_STREQ(assign("uint8(xram(uint16(a)) + 6) = 1"), "xram::u1:13:-1=1");
+    ASSERT_STREQ(assign("uint8(xram(mote + 1)) = 1"), "xram:mote:u1:769:-1=1");
+    ASSERT_STREQ(assign("uint8(xram(4) + mote) = 1"), "xram:mote:u1:772:-1=1");
+    /* catches: the XRAM of an address that stays for the next one, or for the value. */
+    ASSERT_STREQ(assign("uint8(uint8(xram(5)) + uint8(mote)) = xram(1)"), "::u1:5:-1=1");
+    ASSERT_STREQ(assign("uint8(uint8(mote, 2)[0] + a) = 1"), ":a:u1:7:-1=1");
+    /* catches: a symbol of RAM that xram() moves to XRAM. */
+    ASSERT_STREQ(assign("uint8(xram(a)) = 1"), "'a' is not in XRAM");
+    ASSERT_STREQ(assign("uint8(xram(1 + p.q)) = 1"), "'p.q' is not in XRAM");
+    ASSERT_STREQ(assign("uint8(a + xram(1)) = 1"), "'a' is not in XRAM");
+    ASSERT_STREQ(assign("uint8(xram(1) + a) = 1"), "'a' is not in XRAM");
+    ASSERT_STREQ(assign("xram(a)"), "'a' is not in XRAM");
+    ASSERT_STREQ(assign("xram(\"a\")"), "expected an integer, not 'str'");
+    /* catches: a type with a memory in front that is read as the type alone. */
+    ASSERT_STREQ(assign("xram.uint8(5) = 1"), "invalid syntax: 'xram.uint8'");
+    ASSERT_STREQ(assign("0 and xram.uint16(5, 2)"), "invalid syntax: 'xram.uint16'");
+    ASSERT_STREQ(assign("castle.hall.int8($4000)"), "invalid syntax: 'castle.hall.int8'");
     ASSERT_STREQ(assign("keys=\"x\""), "keys[]=\"x\"");
     ASSERT_STREQ(assign("keys.a = 1 == 1"), "keys[\"a\"]=true");
     ASSERT_STREQ(assign("(pads[a - 7][\"a\"]) = []"), "pads[0, \"a\"]=[]");

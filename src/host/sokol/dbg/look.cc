@@ -111,6 +111,11 @@ static void rp6_light(ImVec4 *c, ImVec4 *o, float *s)
     o[LOOK_BREAKPOINT_OFF] = rgb(0xE5281E, 0.35f);
     o[LOOK_EDITOR_BREAKPOINT] = rgb(0x1272D8);
     o[LOOK_BAR_EMPTY] = rgb(0xCCD2DA);
+    o[LOOK_HEAT_RUN] = rgb(0xD02020);
+    o[LOOK_HEAT_READ] = rgb(0x2050E0);
+    o[LOOK_HEAT_WRITTEN] = rgb(0x10A030);
+    o[LOOK_PIN_ON] = rgb(0x1FA84F);
+    o[LOOK_PIN_OFF] = rgb(0xCCD2DA);
     *s = 0.6f;
 }
 
@@ -129,6 +134,11 @@ static void imgui_theme(const ImVec4 *c, ImVec4 *o, float *s)
     o[LOOK_BREAKPOINT_OFF] = ImVec4(0.9f, 0.2f, 0.2f, 0.35f);
     o[LOOK_EDITOR_BREAKPOINT] = ImVec4(0.3f, 0.6f, 1.0f, 1.0f);
     o[LOOK_BAR_EMPTY] = c[ImGuiCol_FrameBg];
+    o[LOOK_HEAT_RUN] = ImVec4(1.0f, 0.25f, 0.25f, 1.0f);
+    o[LOOK_HEAT_READ] = ImVec4(0.3f, 0.6f, 1.0f, 1.0f);
+    o[LOOK_HEAT_WRITTEN] = ImVec4(0.3f, 0.85f, 0.4f, 1.0f);
+    o[LOOK_PIN_ON] = ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
+    o[LOOK_PIN_OFF] = ImVec4(0.0f, 0.25f, 0.0f, 1.0f);
     *s = 0.5f;
 }
 

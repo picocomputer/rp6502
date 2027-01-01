@@ -6752,11 +6752,16 @@ class Program:
                         raise AsmError(f"symbol '{name}' is inside {overlay.title}", pos)
                 at = address(value.value, pos)
                 parts = [*overlay.segments()] if overlay.free else [overlay]
-                if not overlay.xram and any(part.start <= at < part.end for part in parts):  # its bytes go over that one
+                # Its bytes go over that one.
+                if overlay.xram == self._in_xram(value) and any(part.start <= at < part.end for part in parts):
                     raise AsmError(f"symbol '{name}' is inside {overlay.title}", pos)
                 value = overlay.option("is", 0)
                 if not 0 <= value <= 0xFF:
                     raise AsmError(f"byte must be in range(0, 256), not {brief(value)}", overlay.options["is"])
+
+    def _in_xram(self, value):
+        """Whether the address that a value has is one of XRAM."""
+        return any(s.xram if isinstance(s, Place) else s.stream.xram for s in self._addresses(value))
 
     def _loaded_from(self, addr):
         """The Item that is loaded at an address, which is $10000 up in
@@ -6922,6 +6927,8 @@ class Program:
         for (place, public), value, item, reached in self._moved_uses(homes, users) if homes else ():
             name, label = self._private_name(value, (place, public), reached)
             if public is None:
+                if isinstance(item, Overlay) and value is item.options.get("loaded"):
+                    continue  # the byte that tells whether it is there may be in XRAM
                 found = self._message("error", f"'{name}' is in XRAM", value, item.where)
                 # That a branch cannot reach it, say, is no news.
                 self.errors = [e for e in self.errors if e[:3] != found[:3]] + [found]
@@ -7425,7 +7432,7 @@ class ElfWriter:
                 if place.came:
                     row["with"] = place.came.path, isinstance(place.came, Region)
                 if "loaded" in place.options:
-                    row["loaded"] = place.option("loaded"), place.option("is")
+                    row["loaded"] = place.option("loaded") + 0x10000 * program._in_xram(place.options["loaded"]), place.option("is")
             row["waits"] = self.waits(place)
             rows.append(row)
         if rows:

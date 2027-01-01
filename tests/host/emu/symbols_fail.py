@@ -82,7 +82,7 @@ HALL = f"uint8($4100) = {[0x40 + i for i in range(8)]}"
 
 # The lines to send, and the message the last one fails with.
 CASES = [
-    (["xram.uint8(XRAM_PSGG) = $00"], "symbol 'XRAM_PSGG' is not defined"),
+    (["uint8(xram(XRAM_PSGG)) = $00"], "symbol 'XRAM_PSGG' is not defined"),
     (["expect XRAM_PSG // 0"], "division by zero"),
     (["expect XRAM_PSG +"], "expected a value after '+'"),
     (["keyboard.NOPE = 1"], "'keyboard' has no attribute 'NOPE'"),
@@ -128,7 +128,7 @@ CASES = [
     (["uint16($FEFE) = [1, 2]"], "address $FF00 is unassigned"),
     (["uint8($FEFF, 3)"], "address $FF00 is unassigned"),
     (["peek uint8($FFCF)"], "address $FFCF is unassigned"),
-    (["xram.uint16($FFFE) = [1, 2]"], "memory out of range: 4 bytes at $FFFE"),
+    (["uint16(xram($FFFE)) = [1, 2]"], "memory out of range: 4 bytes at $FFFE"),
     (["uint16($1000) = 436", "expect uint16($1000) == 437"],
      "expected uint16($1000) == 437, got 436 == 437"),
     (["uint8($1000) = 0", "expect uint8($1000)"], "expected uint8($1000), got 0"),
@@ -137,29 +137,31 @@ CASES = [
      "wait uint8($1000) < 3 timed out after 2 frames, got 7 < 3"),
     (["uint8($1000) = [7, 8]", "expect 5 in uint8($1000, 2)"],
      "expected 5 in uint8($1000, 2), got 5 in [7, 8]"),
-    (["expect rom.uint8($1000) == 1"], "unknown memory 'rom'"),
-    (["expect uint8(tiles) == 1"], "'tiles' is in XRAM"),
-    (["expect xram.uint8(table + 2) == 1"], "'table' is not in XRAM"),
-    (["expect uint8(uint16(tiles)) == 1"], "'tiles' is in XRAM"),
+    # A symbol is read where it is, and a number is in XRAM only by xram().
+    (["uint16(tiles) = $1234", "uint16($3000) = 1", "uint8(xram(tiles + 1)) += 1",
+      "expect uint16(xram($3000)) == $1334 and uint8(tiles + 1) == $13 and uint8(uint8(tiles)) == uint8($34)",
+      "uint16(table) = tiles", "expect uint8(xram(uint16(table))) == $34 and uint8(xram(1) + tiles) == $13",
+      "poke uint8(xram($3000) + 1) 5", "expect uint16(tiles) == $0534 and uint16($3000) == 1"], None),
+    (["expect uint8(xram(table + 2)) == 1"], "'table' is not in XRAM"),
+    (["expect uint8(table + xram(2)) == 1"], "'table' is not in XRAM"),
+    (["expect uint8(xram(2) + table) == 1"], "'table' is not in XRAM"),
+    (["run to xram($0200)"], "address $0200 is in XRAM"),
+    # A type has nothing in front.
+    (["expect xram.uint8($1000) == 1"], "invalid syntax: 'xram.uint8'"),
+    (["xram.uint16(tiles, 2) = [1, 2]"], "invalid syntax: 'xram.uint16'"),
+    (["poke xram.uint8($1000) 1"], "invalid syntax: 'xram.uint8'"),
+    (["expect castle.uint8($4000) == 1"], "invalid syntax: 'castle.uint8'"),
+    (["expect castle.hall.int16(torch) == 1"], "invalid syntax: 'castle.hall.int16'"),
     # What is in an overlay is there only while that is loaded.
     ([CAVE, "expect uint8(door) == $18"], "overlay 'castle' is not loaded"),
-    ([CAVE, "castle.uint8($4008) = $18"], "overlay 'castle' is not loaded"),
-    ([CASTLE, "expect castle.uint8(bats) == 1"], "'bats' is not in overlay 'castle'"),
-    ([CASTLE, "expect castle.uint8(table) == 1"], "'table' is not in overlay 'castle'"),
+    ([CAVE, "uint8(door + 1) = $18"], "overlay 'castle' is not loaded"),
+    ([CASTLE, "expect uint8(bats) == 1"], "overlay 'cave' is not loaded"),
     # catches: an overlay inside one that is not loaded is taken for loaded by its bytes
     ([CAVE, HALL, "expect uint8(castle.torch) == $42"], "overlay 'castle.hall' is not loaded"),
     ([CASTLE, HALL, "expect uint8(castle.torch) == $42"], None),
-    ([CASTLE, HALL, "expect castle.hall.uint8(door) == 1"], "'door' is not in overlay 'castle.hall'"),
-    # catches: a name that both overlays have is ambiguous where its memory says which, and a name of an overlay
-    # inside is read while that is not loaded
-    ([CAVE, "expect castle.uint8(torch) == 1"], "overlay 'castle' is not loaded"),
-    ([CASTLE, "uint8($4100) = [0, 0, 0, 0, 0, 0, 0, 0]", "expect castle.uint8(torch) == 1"],
+    # catches: a name of an overlay inside is read while that is not loaded
+    ([CASTLE, "uint8($4100) = [0, 0, 0, 0, 0, 0, 0, 0]", "expect uint8(castle.torch) == 1"],
      "overlay 'castle.hall' is not loaded"),
-    # The last name of an overlay alone means the one in what is loaded.
-    ([CASTLE, "uint8($4100) = 0", "expect hall.uint8($4100) == 1"], "overlay 'castle.hall' is not loaded"),
-    ([f"uint8($4000) = {[0] * 32}", "expect hall.uint8($4100) == 1"],
-     "memory 'hall' is ambiguous: castle.hall cave.hall"),
-    ([CASTLE, HALL, "expect attic.uint8(torch) == 1"], "unknown memory 'attic'"),
     (["run to tiles"], "'tiles' is in XRAM"),
     (["call $10000"], "address must be in range(0, 65536), not 65536"),
     ([CAVE, "call door"], "overlay 'castle' is not loaded"),

@@ -11,7 +11,8 @@
 #ifndef _HOST_SOKOL_DBG_IMGUI_IMPL_H_
 #define _HOST_SOKOL_DBG_IMGUI_IMPL_H_
 
-/* After simgui_setup, before sokol_imgui draws anything. */
+/* Once sokol_gfx is up. sokol_imgui is to be set up with
+ * write_alpha_channel, which the texture's alpha comes of. */
 void over_setup(void);
 void over_discard(void);
 

@@ -169,6 +169,21 @@ bool psg_bel_idle(void)
            (psg_regs[PSG_BEL].wave_release >> 4) != 4;
 }
 
+void psg_bel_sample(int16_t *left, int16_t *right)
+{
+    const int32_t sample = ((int32_t)psg_channel_state[PSG_BEL].sample
+                                * (int32_t)(psg_channel_state[PSG_BEL].vol >> 12)
+                            + (1 << 11))
+                           >> 12;
+    const int8_t pan = (int8_t)psg_regs[PSG_BEL].pan_gate >> 1;
+    *left = *right = 0;
+    if (pan != -64)
+    {
+        *left = (int16_t)((sample * psg_pan_table[63 - pan] + 2048) >> 12);
+        *right = (int16_t)((sample * psg_pan_table[63 + pan] + 2048) >> 12);
+    }
+}
+
 HOT_BEGIN
 void HOST_IN_RAM_FUNC psg_sample(int16_t *left, int16_t *right)
 {

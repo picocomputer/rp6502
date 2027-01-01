@@ -21,10 +21,10 @@ def script(path, lines, *args):
 def test_answers():
     """Each line of stdin has one answer, and a failure ends nothing."""
     cases = [
-        ("5 + 5", 10), ("None", None), ("[True, \"a\\\"\\n\\x01é\"]", [True, "a\"\n\x01é"]), ("xram.uint8(5) = 1", None),
+        ("5 + 5", 10), ("None", None), ("[True, \"a\\\"\\n\\x01é\"]", [True, "a\"\n\x01é"]), ("uint8(xram(5)) = 1", None),
         ("  1  # one", 1), ("18446744073709551615", 2**64 - 1), ("[]", []),
         ("expect uint8(5) = 3", "invalid syntax: '='"), ("foo", "symbol 'foo' is not defined"), ("expect \"é\"", "expected \"é\""),
-        ("xram.uint8(5)", 1), ("wait 0 within 1", "wait 0 timed out after 1 frame, got 0"), ("Expect 1", "invalid syntax: '1'"),
+        ("uint8(xram(5))", 1), ("wait 0 within 1", "wait 0 timed out after 1 frame, got 0"), ("Expect 1", "invalid syntax: '1'"),
         ("print 1", "invalid syntax: '1'"), ("wait exit", "symbol 'exit' is not defined"), ("run -1", "frames must be in range(1, 4294967296), not -1"),
         ("run", "missing required argument"), ("run 0", "frames must be in range(1, 4294967296), not 0"),
         ("run 1 within 5", "invalid syntax: 'within'"), ("run to", "missing required argument"), ("run to 5 5", "invalid syntax: '5'"),
@@ -41,7 +41,7 @@ def test_answers():
         ("wav \"/no/such/folder\" 1", "cannot write '/no/such/folder'"), ("wav \"a\" -1", None),
         ("wav \"a\"", "missing required argument"),
         ("screenshot", "missing required argument"), ("peek 5", "invalid syntax: '5'"), ("peek uint8(5) 5", "invalid syntax: '5'"),
-        ("peek xram.uint8(5)", 1), ("peek xram.uint8(5, 1)", [1]),
+        ("peek uint8(xram(5))", 1), ("peek uint8(xram(5), 1)", [1]),
         ("status.exit = 1", "cannot assign to 'status.exit'"), ("status.foo", "'status' has no attribute 'foo'"),
         ("status.foo = 1", "'status' has no attribute 'foo'"), ("status = 1", "cannot assign to 'status'"),
         ("status.a = 256", "status.a must be in range(0, 256), not 256"), ("status.pc = 65536", "status.pc must be in range(0, 65536), not 65536"),
@@ -114,7 +114,7 @@ def test_devices():
         assert emu("pad[0]") == want and emu("pad[2]") == {"connected": True}, emu("pad")
         assert emu('pad[0]["start"] and pad[0].type == "eastern" and pad[2].type == None') is True
         emu("run 5")
-        assert emu("xram.uint8(gamepad, 4)") == [0xE1, 0x24, 0, 0x0A] and emu("pad[0]") == want
+        assert emu("uint8(gamepad, 4)") == [0xE1, 0x24, 0, 0x0A] and emu("pad[0]") == want
         assert fails("pad[0].lx = 128") == "lx must be in range(-128, 128), not 128" and fails("pad[0].lt = -1") == "lt must be in range(0, 256), not -1"
         assert fails("pad[0].type = \"sega\"") == "unknown gamepad type \"sega\"" and fails("pad[0].foo = 1") == "'pad' has no attribute 'foo'"
         assert fails("pad[4]") == "list index out of range" and fails("pad[4].a = 1") == "pad index must be in range(0, 4), not 4"
@@ -122,7 +122,7 @@ def test_devices():
         emu("pad[0].connected = 1")
         assert emu("pad[0]") == {"connected": True}
         emu("pad[0].connected = 0\npad[2].connected = 0\nrun 2")
-        assert emu("pad") == [{}, {}, {}, {}] and emu("xram.uint8(gamepad)") == 0
+        assert emu("pad") == [{}, {}, {}, {}] and emu("uint8(gamepad)") == 0
 
         # The mouse moves the pointer of the tablet too.
         assert emu("mouse") == {}

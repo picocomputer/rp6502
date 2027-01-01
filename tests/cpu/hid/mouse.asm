@@ -65,32 +65,32 @@ def test_pointer(emu):
         # has read the new values.
 
         run 10
-        expect xram.uint8(buttons, 5) == [0, 0, 0, 0, 0]
+        expect uint8(buttons, 5) == [0, 0, 0, 0, 0]
 
         # Timer 1 free-runs from $FFFF, so it interrupts about every 8 ms at the
         # default 8 MHz clock and ten 60 Hz frames hold twenty interrupts.
-        expect xram.uint8(ticks) == 20
+        expect uint8(ticks) == 20
 
         mouse.left = 1
-        wait xram.uint8(mirror) == 1
-        expect xram.uint8(buttons, 5) == [1, 0, 0, 0, 0]
+        wait uint8(mirror) == 1
+        expect uint8(buttons, 5) == [1, 0, 0, 0, 0]
 
         mouse.x += 60
         mouse.y += 40
-        wait xram.uint8(mirror+1) == 60
-        expect xram.uint8(buttons, 3) == [1, 60, 40]
-        expect xram.uint8(mirror, 3) == [1, 60, 40]
+        wait uint8(mirror+1) == 60
+        expect uint8(buttons, 3) == [1, 60, 40]
+        expect uint8(mirror, 3) == [1, 60, 40]
 
         mouse.x += 60
         mouse.y += 40
-        wait xram.uint8(mirror+1) == 120
-        expect xram.uint8(mirror, 3) == [1, 120, 80]
+        wait uint8(mirror+1) == 120
+        expect uint8(mirror, 3) == [1, 120, 80]
 
         mouse.wheel += 3
-        wait xram.uint8(mirror+3) == 3
-        expect xram.uint8(buttons, 5) == [1, 120, 80, 3, 0]
+        wait uint8(mirror+3) == 3
+        expect uint8(buttons, 5) == [1, 120, 80, 3, 0]
 
         mouse.left = 0
-        wait xram.uint8(mirror) == 0
-        expect xram.uint8(mirror, 5) == [0, 120, 80, 3, 0]
+        wait uint8(mirror) == 0
+        expect uint8(mirror, 5) == [0, 120, 80, 3, 0]
         """)

@@ -5,8 +5,8 @@
  */
 
 /* What hands out the debug overlay's work (host/sokol/dbg/sched.h): which
- * frames draw the overlay, which run a job, the three numbers of a time,
- * and whose each time is. */
+ * frames draw the overlay, which run a job, and the three numbers of a
+ * time. */
 
 #include "host/sokol/dbg/sched.h"
 #include "utest.h"
@@ -240,9 +240,9 @@ UTEST(sched, a_meter_averages_a_second_and_holds_its_ends_before_they_sink)
 
 static void t_slow_job(void) { t_ns += 300000; }
 
-/* catches: a window's drawing or its job counted twice or in no row, so
- * that the rows of the overlay are not the whole of it. */
-UTEST(sched, the_times_of_the_windows_the_look_and_the_drawing_add_up)
+/* catches: the frames that a window took no time in counted in its
+ * average, which then lies under its fastest. */
+UTEST(sched, the_average_of_a_window_is_of_the_frames_that_it_took_time_in)
 {
     t_ns = 1000000000;
     sched_reset(t_clock);
@@ -269,12 +269,11 @@ UTEST(sched, the_times_of_the_windows_the_look_and_the_drawing_add_up)
         sched_drew(t_ns - t0);
     }
     ASSERT_EQ(works, sched_window("works"));
-    double sum = sched_draw_meter()->average + sched_check_meter()->average;
-    for (int i = 0; i < sched_job_count(); i++)
-        sum += sched_job_meter(i)->average;
-    ASSERT_GT(sched_job_meter(sched_window("only drawn"))->average, 0.01);
-    ASSERT_GT(sched_job_meter(works)->average, sched_job_meter(sched_window("only drawn"))->average * 4);
-    ASSERT_NEAR(sched_debug_total()->average, sum, 0.0005);
+    ASSERT_NEAR(0.05, sched_job_meter(sched_window("only drawn"))->average, 0.0005);
+    const sched_meter_t *m = sched_job_meter(works);
+    ASSERT_NEAR(0.2, m->fastest, 0.0005);
+    ASSERT_GE(m->average, m->fastest);
+    ASSERT_LE(m->average, m->slowest);
 }
 
 UTEST_MAIN();

@@ -31,5 +31,5 @@ def test_gamepad_bounds(emu):
         expect int16(result, 2) == [-1, 0]
         # Player 3's record is the last ten bytes.
         pad[3].connected = 1
-        expect xram.uint8(LAST+3*RECORD) == $80
+        expect uint8(xram(LAST+3*RECORD)) == $80
         """)

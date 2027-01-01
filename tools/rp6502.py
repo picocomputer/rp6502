@@ -1284,8 +1284,8 @@ class Elf:
             word 9; 32 they wait in the section of word 9; 64 that section
             is in XRAM; 128 it came with the place of word 12, and its bytes
             are where the bytes of that are; 256 that place is a region, and
-            without this bit a segment
-         7  the address in RAM of the byte that tells whether it is there
+            without this bit a segment; 512 the byte of word 7 is in XRAM
+         7  the address of the byte that tells whether it is there
          8  the value of that byte
          9  where its bytes wait until the program loads them: the name of an
             asset, or the index of a section
@@ -1299,7 +1299,7 @@ class Elf:
 
         A dict for each gives name, region (whether it is one), overlay and
         holder (indexes or None), start, end, xram, and for some at_start,
-        loaded (the address, and the value or None), waits (the name or
+        loaded (the address, $10000 up in XRAM, and the value or None), waits (the name or
         the index, whether in XRAM or None for an asset, the offset and the
         count) and with (the name, and whether it is a region). Call it
         right before add_memory()."""
@@ -1307,7 +1307,7 @@ class Elf:
         for row in rows:
             bits = row["xram"] | 2 * row.get("at_start", False)
             at, value = row.get("loaded") or (0, None)
-            bits |= 4 * ("loaded" in row) | 8 * (value is not None)
+            bits |= 4 * ("loaded" in row) | 8 * (value is not None) | 512 * (at > 0xFFFF)
             place, xram, offset, count = row.get("waits") or (0, None, 0, 0)
             if row.get("waits"):
                 bits |= 16 if xram is None else 32 | 64 * xram
@@ -1316,7 +1316,7 @@ class Elf:
             bits |= 128 * (came is not None) | 256 * region
             links = [0xFFFFFFFF if row[word] is None else row[word] for word in ("overlay", "holder")]
             data += struct.pack("<13I", row["region"], strings.add(row["name"]), *links, row["start"], row["end"], bits,
-                                at, value or 0, place, offset, count, strings.add(came) if came else 0)  # fmt: skip
+                                at & 0xFFFF, value or 0, place, offset, count, strings.add(came) if came else 0)  # fmt: skip
         self.add(".rp6.overlays", data, kind=Elf.MEMORY, link=len(self.sections) + 3, info=len(rows), align=4, entry=52)
 
     def overlays(self):
@@ -1331,7 +1331,7 @@ class Elf:
             if not kind:
                 row["at_start"] = bool(bits & 2)
             if bits & 4:
-                row["loaded"] = at, value if bits & 8 else None
+                row["loaded"] = at + 0x10000 * bool(bits & 512), value if bits & 8 else None
             if bits & 16:
                 row["waits"] = Elf._string(strings, place), None, offset, count
             elif bits & 32:

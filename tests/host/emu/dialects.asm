@@ -14,12 +14,18 @@ boot_run: lda #5
 .end
 
 .xram
+parts:  .bss 1                                  ; 1 while the parting shows
 .region xr_tab, at=$C400, max=$DB00             ; the tables of the dialect that is in
 .end
 
 .overlay hello, with=LOADER, loaded=greets, is=1 ; comes with the loader too, under the boot code
 .segment HELLO, end=boot.start
 greeting: .byte "TWO DIALECTS", 0
+.end
+
+.overlay parting, with=LOADER, loaded=parts, is=1 ; its sentinel is in XRAM
+.segment PARTING, end=hello.start
+        .byte "GOODBYE", 0
 .end
 
 .for D in (5, 4)

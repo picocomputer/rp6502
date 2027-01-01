@@ -14,6 +14,7 @@
 #include "core/dap/program.h"
 #include "core/ria/regs.h"
 #include "core/sys/sst.h"
+#include "core/sys/xram.h"
 #include "core/wdc/sram.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -213,12 +214,14 @@ static void discard(dbg_bp_t *bp)
     free(bp);
 }
 
-/* A byte as the 6502 reads it, without what a read of a register of the RIA does. */
-static uint8_t peek(uint16_t a) { return a >= 0xFFE0 ? regs[a & 0x1F] : sram[a]; }
+/* A byte as the 6502 reads it, without what a read of a register of the RIA
+ * does, or a byte of XRAM. */
+static uint8_t peek(bool in_xram, uint16_t a) { return in_xram ? xram[a] : a >= 0xFFE0 ? regs[a & 0x1F] : sram[a]; }
 
 static bool value_is(const dbg_bp_t *bp)
 {
-    const int v = bp->kind == DBG_BP_BYTE ? peek(bp->addr) : peek(bp->addr) | peek((uint16_t)(bp->addr + 1)) << 8;
+    const int v = bp->kind == DBG_BP_BYTE ? peek(bp->xram, bp->addr)
+                                          : peek(bp->xram, bp->addr) | peek(bp->xram, (uint16_t)(bp->addr + 1)) << 8;
     switch (bp->compare)
     {
     case DBG_BP_EQ: return v == bp->val;
@@ -442,15 +445,121 @@ static int window_run_add(uint16_t addr, int overlay, const char *from)
     return dbg_bp_add(&bp);
 }
 
+/* ---- a place as it is typed ---- */
+
+enum { PLACES = 64 }; /* the most that are asked for */
+
+static const char *trimmed(const char *text, size_t *len)
+{
+    while (*len && text[0] == ' ')
+        text++, --*len;
+    while (*len && text[*len - 1] == ' ')
+        --*len;
+    return text;
+}
+
+/* A number of up to $FFFF: in hex after a $, and else in the base given. */
+static bool typed_number(const char *text, size_t len, int base, uint16_t *out)
+{
+    char digits[8], *end;
+    text = trimmed(text, &len);
+    if (len && text[0] == '$')
+        text++, len--, base = 16;
+    if (!len || len >= sizeof digits)
+        return false;
+    memcpy(digits, text, len);
+    digits[len] = 0;
+    const unsigned long value = strtoul(digits, &end, base);
+    *out = (uint16_t)value;
+    return !*end && digits[0] != '-' && digits[0] != '+' && value <= 0xFFFF;
+}
+
+/* The places of a symbol, in RAM or in XRAM. */
+static int symbol_places(const char *text, size_t len, dbg_place_t *out, int max, char *why, size_t why_size)
+{
+    program_place_t places[PLACES];
+    program_value_t value;
+    const int count = program_places(text, len, places, max, why, why_size);
+    for (int i = 0; i < count; i++)
+        out[i] = (dbg_place_t){places[i].addr, false, places[i].overlay, places[i].size};
+    if (count || why[0] || !program_look_up(PROGRAM_ADDRESS, text, len, &value, why, why_size) ||
+        !value.address || !value.xram)
+        return count;
+    out[0] = (dbg_place_t){(uint16_t)value.value, true, value.overlay, value.size ? value.size : 1};
+    return 1;
+}
+
+/* The places of a symbol, or of xram( ) around a number or a symbol of XRAM.
+ * A symbol of RAM there is refused, and why says so. */
+static int named_places(const char *at, size_t len, dbg_place_t *out, int max, bool *refused, char *why, size_t why_size)
+{
+    uint16_t number;
+    if (len <= 6 || memcmp(at, "xram(", 5) || at[len - 1] != ')')
+        return symbol_places(at, len, out, max, why, why_size);
+    if (typed_number(at + 5, len - 6, 16, &number))
+    {
+        out[0] = (dbg_place_t){number, true, OVERLAY_NONE, 0};
+        why[0] = 0;
+        return 1;
+    }
+    size_t inner = len - 6;
+    const char *name = trimmed(at + 5, &inner);
+    const int count = symbol_places(name, inner, out, max, why, why_size);
+    if (count && out[0].xram)
+        return count;
+    *refused = count > 0;
+    if (count)
+        snprintf(why, why_size, "'%.*s' is not in xram", (int)inner, name);
+    else
+        why[0] = 0;
+    return 0;
+}
+
+int dbg_places(const char *text, dbg_place_t *out, int max, char *why, size_t why_size)
+{
+    size_t len = strlen(text);
+    const char *at = trimmed(text, &len);
+    uint16_t number;
+    bool refused = false;
+    why[0] = 0;
+    int count = named_places(at, len, out, max, &refused, why, why_size);
+    if (count || refused)
+        return count;
+    /* A place and a number of bytes from it. */
+    for (size_t i = len; i-- > 1;)
+        if ((at[i] == '+' || at[i] == '-') && typed_number(at + i + 1, len - i - 1, 10, &number))
+        {
+            size_t before = i;
+            const char *name = trimmed(at, &before);
+            count = named_places(name, before, out, max, &refused, why, why_size);
+            for (int k = 0; k < count; k++)
+            {
+                out[k].addr = (uint16_t)(at[i] == '+' ? out[k].addr + number : out[k].addr - number);
+                out[k].size = out[k].size ? 1 : 0;
+            }
+            if (count || refused)
+                return count;
+            break;
+        }
+    if (typed_number(at, len, 16, &number))
+    {
+        out[0] = (dbg_place_t){number, false, OVERLAY_NONE, 0};
+        why[0] = 0;
+        return 1;
+    }
+    if (!why[0])
+        snprintf(why, why_size, "'%s' is no address", text);
+    return 0;
+}
+
 /* One that was made from a symbol which overlays that take turns have is in
  * each of them: its other places join it. */
-enum { PLACES = 64 };
 static int in_each(int id)
 {
     const dbg_bp_t *bp = dbg_bp_find(id);
-    program_place_t places[PLACES];
+    dbg_place_t places[PLACES];
     char why[128];
-    const int count = bp->name ? program_places(bp->name, strlen(bp->name), places, PLACES, why, sizeof why) : 0;
+    const int count = bp->name ? dbg_places(bp->name, places, PLACES, why, sizeof why) : 0;
     for (int k = 0; count > 1 && k < count; k++)
         if (places[k].overlay != bp->overlay)
             dbg_bp_also(id, places[k].addr, places[k].overlay);
@@ -514,14 +623,13 @@ bool dbg_bp_click(uint16_t addr)
     return true;
 }
 
-int dbg_bp_window_add(int kind, uint16_t addr, int overlay, int compare, int val, const char *from)
+static int window_value(int kind, bool in_xram, uint16_t addr, int overlay, int compare, int val, const char *from)
 {
-    if (kind == DBG_BP_RUN)
-        return window_run(addr, from ? overlay : overlay_at(addr), from);
     dbg_bp_t bp = {0};
     bp.kind = (uint8_t)kind;
     bp.origin = DBG_BP_WINDOW;
     bp.enabled = bp.placed = true;
+    bp.xram = in_xram;
     bp.addr = addr;
     bp.overlay = overlay;
     bp.compare = (uint8_t)compare;
@@ -531,12 +639,25 @@ int dbg_bp_window_add(int kind, uint16_t addr, int overlay, int compare, int val
     return in_each(dbg_bp_add(&bp));
 }
 
-int dbg_bp_window_access(uint16_t addr, int overlay, uint16_t width, bool read, bool write, const char *from)
+int dbg_bp_window_add(int kind, uint16_t addr, int overlay, int compare, int val, const char *from)
+{
+    if (kind == DBG_BP_RUN)
+        return window_run(addr, from ? overlay : overlay_at(addr), from);
+    return window_value(kind, false, addr, overlay, compare, val, from);
+}
+
+int dbg_bp_window_add_xram(int kind, uint16_t addr, int overlay, int compare, int val, const char *from)
+{
+    return window_value(kind, true, addr, overlay, compare, val, from);
+}
+
+static int window_access(bool in_xram, uint16_t addr, int overlay, uint16_t width, bool read, bool write, const char *from)
 {
     dbg_bp_t bp = {0};
     bp.kind = DBG_BP_ACCESS;
     bp.origin = DBG_BP_WINDOW;
     bp.enabled = bp.placed = true;
+    bp.xram = in_xram;
     bp.addr = addr;
     bp.overlay = overlay;
     bp.width = width ? width : 1;
@@ -544,6 +665,16 @@ int dbg_bp_window_access(uint16_t addr, int overlay, uint16_t width, bool read, 
     bp.write = write;
     bp.name = (char *)from;
     return in_each(dbg_bp_add(&bp));
+}
+
+int dbg_bp_window_access(uint16_t addr, int overlay, uint16_t width, bool read, bool write, const char *from)
+{
+    return window_access(false, addr, overlay, width, read, write, from);
+}
+
+int dbg_bp_window_access_xram(uint16_t addr, int overlay, uint16_t width, bool read, bool write, const char *from)
+{
+    return window_access(true, addr, overlay, width, read, write, from);
 }
 
 /* The places of a line of the source, up to as many as fit, and how many. */
@@ -618,9 +749,14 @@ void dbg_program_opened(void)
                 dbg_bp_also(id, addrs[k], overlays[k]);
             continue;
         }
-        program_place_t places[PLACES];
+        dbg_place_t places[PLACES];
         char why[128];
-        const int count = program_places(bp->name, strlen(bp->name), places, PLACES, why, sizeof why);
+        int count = dbg_places(bp->name, places, PLACES, why, sizeof why);
+        /* No instruction runs in XRAM. */
+        if (count && bp->kind == DBG_BP_RUN && places[0].xram)
+            count = 0;
+        if (count)
+            bp->xram = places[0].xram;
         dbg_bp_place(id, count > 0, count ? places[0].addr : bp->addr, count ? places[0].overlay : OVERLAY_NONE);
         for (int k = 1; k < count; k++)
             dbg_bp_also(id, places[k].addr, places[k].overlay);
@@ -936,7 +1072,18 @@ void dbg_watch_access(uint16_t addr, uint8_t val, bool is_write)
     for (int i = 0; i < g_on_memory_count; i++)
     {
         dbg_bp_t *bp = g_on_memory[i];
-        if (bp->kind == DBG_BP_ACCESS && armed(bp) && (is_write ? bp->write : bp->read) &&
+        if (bp->kind == DBG_BP_ACCESS && !bp->xram && armed(bp) && (is_write ? bp->write : bp->read) &&
+            addr >= bp->addr && addr < (uint32_t)bp->addr + bp->width)
+            bp->due = g_data_pending = true;
+    }
+}
+
+void dbg_xram_access(uint16_t addr, bool is_write)
+{
+    for (int i = 0; i < g_on_memory_count; i++)
+    {
+        dbg_bp_t *bp = g_on_memory[i];
+        if (bp->kind == DBG_BP_ACCESS && bp->xram && armed(bp) && (is_write ? bp->write : bp->read) &&
             addr >= bp->addr && addr < (uint32_t)bp->addr + bp->width)
             bp->due = g_data_pending = true;
     }

@@ -426,7 +426,8 @@ UTEST(overlays, two_with_one_test_are_told_by_their_bytes)
 /* catches: code that came with the program or with its dialect is never seen,
  * or is seen again when the bytes that took its place happen to be like it,
  * or stays gone when its dialect is loaded once more; one that came with a
- * place and has a loaded= is told by its bytes. */
+ * place and has a loaded= is told by its bytes; one whose byte is in XRAM is
+ * told by the byte of RAM at that address. */
 UTEST(overlays, what_came_with_a_place_goes_for_good)
 {
     ASSERT_TRUE(dialects_open());
@@ -499,6 +500,16 @@ UTEST(overlays, what_came_with_a_place_goes_for_good)
     set("greets", 0);
     ASSERT_FALSE(loaded("hello"));
     ASSERT_TRUE(loaded("boot"));
+
+    /* One whose byte is in XRAM: the byte of RAM at that address says nothing. */
+    const uint16_t parts = address_of("parts");
+    xram[parts] = 0;
+    sram[parts] = 1;
+    ASSERT_FALSE(loaded("parting"));
+    xram[parts] = 1;
+    ASSERT_TRUE(loaded("parting"));
+    xram[parts] = 0;
+    ASSERT_FALSE(loaded("parting"));
     program_close();
 }
 

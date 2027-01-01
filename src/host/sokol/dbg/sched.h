@@ -17,7 +17,7 @@
  * drawn, and does its work when it is called. It never counts frames.
  *
  * A window's time is what drawing it took and what its job took, in each
- * frame, and so the times of the overlay add up to the whole of it.
+ * frame.
  *
  * Everything is worked out in one frame, and the overlay drawn in it, when
  * the machine is held, when a program was loaded, and at the user's own
@@ -48,24 +48,20 @@ extern "C"
 #define SCHED_INPUT_FRAMES 15
 
 /* Three numbers of the times that something took, in milliseconds, and no
- * history. The average is of about the last second, the frames that it took
- * no time in included. The slowest is set by a time above it, stays a
- * second, and then sinks in about five to the average of the frames that it
- * took time in; the fastest is the same from below. */
+ * history. They are of the frames that it took time in, and of no others.
+ * The average is of about the last second of them. The slowest is set by a
+ * time above it, stays a second, and then sinks in about five to the
+ * average; the fastest is the same from below. The average is never under
+ * the fastest or over the slowest. */
 typedef struct sched_meter_t
 {
     double average, fastest, slowest;
-    double working;                  /* the average without the frames of no time */
-    uint64_t at;                     /* of the last frame, in nanoseconds */
-    uint64_t worked_at;              /* of the last time */
+    uint64_t at;                     /* of the last time, in nanoseconds */
     uint64_t fastest_at, slowest_at; /* when each was set */
     bool any;
 } sched_meter_t;
 
 void sched_meter_add(sched_meter_t *m, double ms, uint64_t now);
-
-/* A frame that it took no time in. */
-void sched_meter_idle(sched_meter_t *m, uint64_t now);
 
 /* What the machine and the window spend apart from the overlay. */
 typedef enum sched_engine_t
@@ -133,7 +129,7 @@ void sched_draw_begin(void);
  * and the work of those that came on screen in it included. */
 void sched_drew(uint64_t ns);
 
-/* The times, of every frame. A window's are of its drawing and its job
+/* The times. A window's are of its drawing and its job
  * together, and the drawing's are of what is not a window's. */
 const sched_meter_t *sched_engine_meter(sched_engine_t row);
 const sched_meter_t *sched_engine_total(void);

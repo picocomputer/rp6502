@@ -13,13 +13,13 @@
 #include <stdint.h>
 
 /* The names of the program and the numbers in its memory, for expressions. A name
- * knows its memory, so a number that is asked for in another one is a mistake, and so
- * is one in an overlay that is not loaded. */
+ * knows its memory, so a number at it is read there, and one in an overlay that is
+ * not loaded is a mistake. */
 
 /* For expr_host_t. A read has none of the actions that a read of the 6502 has, and
  * neither has a write. */
 value_status_t memory_lookup(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin, const char *in, size_t in_len);
+                             expr_origin_t *origin);
 value_status_t memory_read(value_pool_t *pool, const expr_place_t *place, value_t *out);
 value_status_t memory_write(value_pool_t *pool, const expr_place_t *place, const value_t *value);
 

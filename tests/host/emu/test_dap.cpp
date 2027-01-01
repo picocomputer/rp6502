@@ -505,6 +505,13 @@ UTEST(dap, a_data_breakpoint_has_a_condition)
     ASSERT_TEXT("data breakpoint", ev.reason);
     ASSERT_TEXT("condition \"nope\": symbol 'nope' is not defined", ev.description.value(""));
     ASSERT_TEXT("6 (0x6)", c.value("turns + 0"));
+    /* catches: a variable in XRAM that the editor cannot watch, or whose
+     * breakpoint never stops. The program writes mote through RW0. */
+    const dap::Breakpoint in_xram = c.on_write("mote", "");
+    ASSERT_TRUE(in_xram.verified);
+    dap::StoppedEvent far = c.next();
+    ASSERT_TEXT("data breakpoint", far.reason);
+    ASSERT_TEXT(std::to_string(in_xram.id.value(0)) + " ", Client::ids(far));
 }
 
 UTEST(dap, a_function_breakpoint_has_a_condition)

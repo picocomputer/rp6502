@@ -131,13 +131,13 @@ static bool load_records(overlays_t *ov, const elf_image *im)
             .name = name, .last = last_of(name), .parent = outer, .region = region,
             .depth = outer < 0 ? 0 : ov->at[outer].depth + 1,
             .xram = bits & 1, .start = u32(r + 16), .end = u32(r + 20),
-            .tested = bits & 4, .equals = bits & 8,
+            .tested = bits & 4, .equals = bits & 8, .test_xram = bits & 512,
             .test_addr = (uint16_t)u32(r + 28), .test_value = (uint8_t)u32(r + 32),
             .with = bits & 128 ? strdup(name_at(&t, u32(r + 48))) : NULL, .with_region = bits & 256,
             .at_start = bits & 2, .waits = waits(im, &t, r), .unit = NONE, .cie = NONE};
         if (o->depth > ov->depth)
             ov->depth = o->depth;
-        ov->xram = ov->xram || o->xram;
+        ov->xram = ov->xram || o->xram || o->test_xram;
     }
     free(index);
     return true;
@@ -212,7 +212,7 @@ void overlays_load(overlays_t *ov, const elf_image *im)
     for (int i = 0; i < ov->count; i++)
     {
         overlay_t *o = &ov->at[i];
-        if (o->tested)
+        if (o->tested && !o->test_xram)
             ov->seen->marks[o->test_addr] |= OVERLAY_SEEN_TEST;
         for (int k = 0; k < o->nparts; k++)
         {
@@ -341,7 +341,7 @@ static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_
         return false;
     }
     if (o->tested)
-        return passes(o, ram[o->test_addr]);
+        return passes(o, (o->test_xram ? xram : ram)[o->test_addr]);
     if (o->with)
     {
         const uint32_t arrival = o->parent >= 0 ? ov->at[o->parent].arrived : 0;
@@ -453,7 +453,7 @@ static bool unseen(const overlays_t *ov, const uint8_t *ram)
     for (int i = 0; i < ov->count; i++)
     {
         overlay_t *o = &ov->at[i];
-        if (o->tested && seen->ram[o->test_addr] != ram[o->test_addr])
+        if (o->tested && !o->test_xram && seen->ram[o->test_addr] != ram[o->test_addr])
             return true;
         if (o->xram || o->count == OVERLAY_COUNT_STALE)
             continue;
@@ -578,7 +578,7 @@ void overlays_wrote(const overlays_t *ov, uint16_t addr, uint8_t data)
         overlay_t *o = &ov->at[i];
         /* One whose byte comes to say that it is there has arrived, though
          * no look may see the time when it was not. */
-        if (o->tested && o->test_addr == addr)
+        if (o->tested && !o->test_xram && o->test_addr == addr)
             o->arrived += passes(o, data) && !passes(o, was);
         if (o->xram || addr < o->start || addr >= o->end)
             continue;

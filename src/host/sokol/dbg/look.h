@@ -38,6 +38,11 @@ enum
     LOOK_BREAKPOINT_OFF,    /* of one that is switched off */
     LOOK_EDITOR_BREAKPOINT, /* of one the editor set */
     LOOK_BAR_EMPTY,         /* a bar of memory where nothing is */
+    LOOK_HEAT_RUN,          /* a dot of the heatmap where an instruction ran */
+    LOOK_HEAT_READ,         /* where a byte was read */
+    LOOK_HEAT_WRITTEN,      /* where one was written */
+    LOOK_PIN_ON,            /* a pin of a chip's drawing that is high */
+    LOOK_PIN_OFF,           /* one that is low */
     LOOK_COLORS
 };
 

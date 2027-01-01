@@ -376,11 +376,15 @@ std::string window_text(const dbg_bp_t *bp)
     char what[64];
     dbg_bp_what(bp, what, sizeof what);
     program_where_t w;
-    program_where(bp->addr, &w);
+    if (bp->xram)
+        program_where_xram(bp->addr, &w);
+    else
+        program_where(bp->addr, &w);
+    const std::string place = w.label ? w.label : (bp->xram ? "xram " : "") + hex16(bp->addr);
     if (bp->kind == DBG_BP_ACCESS) /* "it is written" */
-        return text + ": " + (w.label ? w.label : hex16(bp->addr)) + (what + 2);
+        return text + ": " + place + (what + 2);
     const std::string kind(what, 4); /* byte or word */
-    return text + ": " + kind + " at " + (w.label ? w.label : hex16(bp->addr)) + (what + 4);
+    return text + ": " + kind + " at " + place + (what + 4);
 }
 
 /* A stop at breakpoints names those of the editor by their ids, and has the
@@ -1947,7 +1951,9 @@ dap::Breakpoint watch_settle(Watch &w)
     char why[128] = "it was set in another program";
     const bool placed = !w.name.empty() &&
                         program_look_up(PROGRAM_ADDRESS, w.name.data(), w.name.size(), &v, why, sizeof why) &&
-                        v.address && !v.xram;
+                        v.address;
+    if (placed)
+        dbg_bp_find(w.id)->xram = v.xram;
     dbg_bp_place(w.id, placed, placed ? (uint16_t)v.value : dbg_bp_find(w.id)->addr, OVERLAY_NONE);
     dap::Breakpoint shown;
     shown.id = w.id;
@@ -3020,12 +3026,6 @@ extern "C" void dap_start(void)
                 return r;
             }
             int w = e.type ? (int)dwarf_type_extent(e.type) : e.width;
-            if (e.addr & IN_XRAM)
-            {
-                r.dataId = dap::null();
-                r.description = "the 6502 does not reach XRAM by an address";
-                return r;
-            }
             if (w <= 0 || w > 256) w = 1;
             /* The name comes too when it is one of the program and not of a frame or
              * a part of another variable: another program has it elsewhere. */
@@ -3058,6 +3058,7 @@ extern "C" void dap_start(void)
                     e.kind = DBG_BP_ACCESS;
                     e.origin = DBG_BP_DATA;
                     e.enabled = e.placed = true;
+                    e.xram = addr & IN_XRAM;
                     e.addr = (uint16_t)addr;
                     e.width = (uint16_t)(width ? width : 1);
                     e.overlay = OVERLAY_NONE;

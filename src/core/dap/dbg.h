@@ -97,6 +97,7 @@ typedef struct
     bool read, write;  /* of DBG_BP_ACCESS */
     bool enabled;
     bool placed;       /* false: the program has no such place, and it stops nowhere */
+    bool xram;         /* addr is in XRAM, where no instruction runs */
     uint16_t addr;
     uint16_t width;    /* how many bytes from addr it watches */
     int overlay;       /* it is for the code or the bytes of this overlay, or OVERLAY_NONE */
@@ -158,6 +159,22 @@ bool dbg_has_editor(void); /* whether one was set */
  * line, a function or data while the editor can be told. */
 bool dbg_bp_removable(const dbg_bp_t *bp);
 
+/* A place as it is typed in a box of the overlay. A symbol says which memory
+ * it is in, and may have a number of bytes after a + or a -: mote, sprites + 6.
+ * A number alone, in hex, is an address of the 6502: $0200. xram( ) around it
+ * makes it one of XRAM: xram($C400). */
+typedef struct
+{
+    uint16_t addr;
+    bool xram;
+    int overlay;   /* that a symbol is in, or OVERLAY_NONE */
+    uint32_t size; /* of a symbol, 1 with a number after it; 0 for a number */
+} dbg_place_t;
+/* The places that a text means, as program_places has them for a symbol of
+ * RAM. Returns how many of out[] it set, up to max; 0 for none, and why says
+ * why. */
+int dbg_places(const char *text, dbg_place_t *out, int max, char *why, size_t why_size);
+
 /* Another program was opened, or none: a breakpoint of the overlay that was
  * made from a symbol or a line of the source goes where that is now, in each
  * overlay that has it, or has no place. One made from an address stays there. */
@@ -191,6 +208,10 @@ int dbg_bp_window_add(int kind, uint16_t addr, int overlay, int compare, int val
  * overlay of the program, or of none with OVERLAY_NONE: from and overlay as
  * above. */
 int dbg_bp_window_access(uint16_t addr, int overlay, uint16_t width, bool read, bool write, const char *from);
+/* The same two for a place in XRAM: one on a value there, and one on a read
+ * or a write that the program makes through RW0 or RW1 of the RIA. */
+int dbg_bp_window_add_xram(int kind, uint16_t addr, int overlay, int compare, int val, const char *from);
+int dbg_bp_window_access_xram(uint16_t addr, int overlay, uint16_t width, bool read, bool write, const char *from);
 /* One on the first instruction of a line of the source, in each overlay that
  * has the line. 0 for a line without code. */
 int dbg_bp_window_line(const char *file, int line);
@@ -244,6 +265,9 @@ void dbg_before_going(void (*cb)(void));
 extern int dbg_watch_armed;
 void dbg_set_watch_cb(void (*cb)(uint16_t addr, uint8_t val, bool is_write));
 void dbg_watch_access(uint16_t addr, uint8_t val, bool is_write);
+/* The same for a byte of XRAM that the 6502 read or wrote through RW0 or RW1
+ * of the RIA. What the video and the sound read there is not told. */
+void dbg_xram_access(uint16_t addr, bool is_write);
 
 /* One observer only. The on-screen debugger polls dbg_is_stopped instead, which
  * leaves this callback to the DAP adapter. */

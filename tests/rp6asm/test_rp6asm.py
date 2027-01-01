@@ -1861,6 +1861,11 @@ msg:    .byte "dialect", DIALECT
         self.assertEqual([(row["name"], row["region"], row["holder"]) for row in elf.overlays()], [
             ("level", True, None), ("castle", False, 0), ("cave", False, 0)])
         self.assertIsNone(Elf(build("reset: nop").elf()).section(".rp6.overlays"))
+        # catches: a sentinel in XRAM written as an address of RAM, or left out of the table of memory.
+        program = build(".xram\n * = $400\nflag: .byte 0\n.end\n.region w, at=$400\n.overlay o, in=w, loaded=flag, is=2\n.segment O1\n nop\n.end\n"
+                        ".overlay p, in=w, loaded=here\n.segment P1\n nop\n.end\n.asset \"o\", o, p\n.segment S1, at=$300\nhere: .byte 0")
+        self.assertEqual([row["loaded"] for row in Elf(program.elf()).overlays()[1:]], [(0x10400, 2), (0x300, None)])
+        self.assertIn("there while flag = 2", program.memory())
 
     def test_turns_and_overlaps(self):
         def region(o, p, size="$100"):
@@ -1966,8 +1971,10 @@ msg:    .byte "dialect", DIALECT
             (".overlay o, is=3\n.end", "1:16: 'is=' not allowed without 'loaded='"),
             (".overlay o, loaded=(flag, 3)\n.end", "1:20: invalid syntax: '(flag, 3)'"),
             (".overlay o, loaded=flag, is=\n.end", "1:29: expected a value after 'is='"),
-            (".xram\nflag: .byte 0\n.end\n.region w, at=$400\n.overlay o, in=w, loaded=flag\n.segment O1\n nop\n.end\n.asset \"o\", o",
-             "5:26: 'flag' is in XRAM"),
+            # catches: a sentinel in XRAM refused, or one inside the overlay of XRAM that it tells of allowed.
+            (".xram\n * = $400\nflag: .byte 0\n.end\n.region w, at=$400\n.overlay o, in=w, loaded=flag\n.segment O1\n nop\n.end\n.asset \"o\", o",),
+            (".xram\n.region w, at=$400\n.end\n.overlay o, in=w, loaded=p.flag\n.segment O1\n .byte 0\n.end\n.overlay p, in=w\n.segment P1\n"
+             "flag: .byte 1\n.end\n.asset \"o\", o, p", "4:26: symbol 'p.flag' is inside overlay 'o'"),
             (".overlay o, loaded=5\n.end", "1:20: invalid syntax: '5'"), (".overlay o, loaded=(f)\n.end", "1:20: invalid syntax: '(f)'"),
             # catches: a block that takes in the rest of the file.
             (".overlay o, loaded=flag\n.segment S1, at=$400\nflag: nop", "1:1: '.overlay' was never closed"),
@@ -3924,9 +3931,9 @@ def wave(a, b): return [b, a]
             wait "cave"
             wait status.exit != None within 60
             expect status.exit == 0
-            expect xram.uint8(picture, 2) == [$30, $31]
-            expect xram.uint8(picture_end - 1) == $39
-            expect cave.uint8(level.start + CAVE.size - 1) == 0
+            expect uint8(picture, 2) == [$30, $31]
+            expect uint8(picture_end - 1) == $39
+            expect uint8(cave.start + CAVE.size - 1) == 0
             expect uint8($7000) == $EA
             """)
 

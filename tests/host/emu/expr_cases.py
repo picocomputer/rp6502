@@ -165,7 +165,7 @@ EDGES = [
     "\"a\".b", "[1].b", "keys.", "keys[", "keys.a(1)",
     "uint8(300, 2)", "uint16(300, 1)", "int8(127, 3)", "uint8(1, 0)", "uint8(1, -1)", "uint8(1, 2)[1]", "uint8(1, 2, 3)", "uint8(1,)", "uint8(1, 2,)", "crc(1,)", "(1,)", "uint8(,)", "uint8(1,,)",
     "uint8(\"a\")", "uint8(1, \"a\")", "uint24(-1)", "int24(-1)", "int40(1 << 39)", "uint48(-2)", "int56(-3)", "uint64(-1)", "int64(-1)",
-    "uint12(1)", "uint72(1)", "uint(1)", "int0(1)", "uint08(1)", "xram.uint24(-1, 2) == [16777215, 2]", "300 in uint16(298, 3)",
+    "uint12(1)", "uint72(1)", "uint(1)", "int0(1)", "uint08(1)", "uint24(xram(-1), 2) == [16777215, 2]", "300 in uint16(298, 3)",
     "crc(\"\")", "crc(\"caf\u00e9\")", "crc([1, 2, 255])", "crc([1, 256])", "crc(5)", "crc(-1)", "crc(None)", "crc([\"a\"])", "crc(uint16(300))",
     "crc(uint16(300, 3)[1:])", "crc([uint16(300), 5])", "crc(uint16(5) + 1)", "crc(int8(200))", "crc(int64(-5))", "crc()", "crc(1", "crc", "crc(screenshot)",
     "screenshot", "crc(screenshot) == 1234", "crc(screenshot + 1)", "crc(1, 2)", "crc(True)", "crc([])", "crc([[1]])", "sizeof(t) + 1", "countof(src/m.c/t) * 2",
@@ -178,12 +178,15 @@ EDGES = [
     "sizeof(t)and 1", "sizeof(t)or 0", "sizeof(t)1", "sizeof(t)sizeof(t)",
     "$sizeof(t)", "1sizeof(t)", "sizeof(t)if 1 else 2",
     "uint8(300)", "int8(200)", "int16(-1) + uint16(-1)", "int32(1 << 31)",
-    "xram.uint16(a + 1) == 8", "uint8(uint16(70000) + 1)", "uint8 (a)",
+    "uint16(xram(1) + 7) == 8", "xram.uint16(1)", "uint8(uint16(70000) + 1)", "uint8 (a)",
     "-int8(a)**2", "uint8(a) < 8 < uint16(p.q)", "0 and uint8(nope)",
     "uint8(nope)", "rom.uint8(1)", "x.y.uint8(1)", "uint8()", "uint8(1, 2)",
     "uint8(1", "uint8", "uint8 + 1", "uint8(1 / 2)", "uint8(1.5)",
     "uint8(1 // 0)", "uint8(sizeof(t))", "uint64(1)", "uint8(1)(2)",
     "uint8(1)and uint8(256)", "uint8.x(1)",
+    "xram(5)", "xram(uint16(300)) + 1", "uint8(xram(uint16(300) + 1), 2)", "xram ($10) - 1", "-xram(3) ** 2",
+    "xram()", "xram(1, 2)", "xram(1,)", "xram(1", "xram", "xram + 1", "xram(None)", "xram([1])", "xram(1 // 0)",
+    "0 and xram(nope)", "xram(nope)", "xram(1)(2)", "p.xram(1)", "xram.x(1)", "crc(uint8(xram(0), 4))",
     "'h'", "' '", "'('", "')' + 1", "'\"'", "'#'", "uint8('A' + 256) == 'A'",
     "('a'|32)-'a'", "'0'<='7'<='9'", "'a'or 1", "'a'and'b'",
     r"'\''", r"'\\'", r"'\"'", r"'\a'", r"'\b'", r"'\f'", r"'\n'", r"'\r'",
@@ -297,7 +300,7 @@ def supported(n):
         name = dotted(n.func)
         if name is None or n.keywords or not all(supported(v) for v in n.args):
             return False
-        return name == "crc" and len(n.args) == 1 or name.split(".")[-1] in MEMORY and len(n.args) in (1, 2)
+        return name in ("crc", "xram") and len(n.args) == 1 or name in MEMORY and len(n.args) in (1, 2)
     if isinstance(n, ast.Compare):
         return (all(type(op) in COMPARE or type(op) in (ast.In, ast.NotIn) for op in n.ops)
                 and all(supported(v) for v in [n.left] + n.comparators))
@@ -355,14 +358,13 @@ def walk(n, lookups):
             return crc(walk(n.args[0], lookups))
         args = [walk(v, lookups) for v in n.args]
         numbers(*args)
+        if dotted(n.func) == "xram":
+            return args[0]
         if len(args) == 2 and args[1] < 0:
             raise ValueError
-        space, _, kind = dotted(n.func).rpartition(".")
         if not args[0] < 2**63:
             raise ValueError
-        if space not in ("", "xram"):
-            raise Refused
-        return MEMORY[kind](*args)
+        return MEMORY[dotted(n.func)](*args)
     if isinstance(n, ast.UnaryOp):
         v = walk(n.operand, lookups)
         if isinstance(n.op, ast.Not):
@@ -459,14 +461,14 @@ def answer(text):
     except tuple(ERRORS) as e:
         # To eval() a size without its parentheses is a function, not unknown, and
         # so is a list for what test_expr.c has at an address.
-        return ERRORS[type(e)], "int" not in text and "crc" not in text
+        return ERRORS[type(e)], "int" not in text and "crc" not in text and "xram" not in text
 
 
 def python(text):
     lookups = {}
     text = forms(quoted(text, lookups), lookups)
     names = {k: v for k, v in NAMES.items() if "." not in k}
-    names.update(MEMORY, xram=types.SimpleNamespace(**MEMORY), crc=crc, **WORDS)
+    names.update(MEMORY, xram=lambda v: numbers(v) or v, crc=crc, **WORDS)
     names["p"] = types.SimpleNamespace(q=NAMES["p.q"])
     names.update({k: v if k[1] == "t" else NAMES[v] for k, v in lookups.items() if k[1] == "t" or v in NAMES})
     try:

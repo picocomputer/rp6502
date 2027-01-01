@@ -520,12 +520,8 @@ static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
 {
     const bool target = e->target;
     const expr_origin_t outer = e->origin;
-    const char *const in = e->in;
-    const size_t in_len = e->in_len;
     e->target = false;
-    e->origin.name = NULL;
-    e->in = place.space;
-    e->in_len = place.space_len;
+    e->origin = (expr_origin_t){0};
     value_t addr, count = value_none();
     expr_next(e); /* the ( */
     expr_next(e);
@@ -541,8 +537,6 @@ static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
     if (st == VALUE_OK)
         st = expr_closed(e, EXPR_T_CLOSE);
     e->origin = outer;
-    e->in = in;
-    e->in_len = in_len;
     if (st == VALUE_OK && !e->skip)
         st = value_as_number(e->pool, "address", &addr, &place.addr);
     if (st == VALUE_OK && !e->skip && place.is_list)
@@ -555,10 +549,56 @@ static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
     return st;
 }
 
+static bool expr_in_ram(const expr_origin_t *of) { return of->name && !of->xram; }
+
+static value_status_t expr_not_in_xram(expr_t *e, const expr_origin_t *of)
+{
+    return value_fail(e->pool, VALUE_REFUSED, "'%.*s' is not in XRAM", (int)of->len, of->name);
+}
+
+/* xram(address): the number is an address of XRAM, and so is what it is added to. */
+static value_status_t expr_xram(expr_t *e, value_t *v)
+{
+    const expr_origin_t outer = e->origin;
+    int64_t unused;
+    e->origin = (expr_origin_t){0};
+    expr_next(e); /* the ( */
+    expr_next(e);
+    value_status_t st = expr_or(e, v);
+    if (st == VALUE_OK)
+        st = expr_closed(e, EXPR_T_CLOSE);
+    const expr_origin_t inner = e->origin;
+    e->origin = outer;
+    expr_compound(e);
+    if (st != VALUE_OK || e->skip)
+        return st;
+    st = value_as_number(e->pool, "address", v, &unused);
+    if (st != VALUE_OK)
+        return st;
+    if (expr_in_ram(&inner))
+        return expr_not_in_xram(e, &inner);
+    if (expr_in_ram(&outer))
+        return expr_not_in_xram(e, &outer);
+    if (!outer.name)
+        e->origin = inner.name ? inner : (expr_origin_t){.xram = true};
+    return VALUE_OK;
+}
+
+/* The first address of an expression is where its value is. One of RAM is not added
+ * to the number of xram(). */
 static value_status_t expr_program(expr_t *e, expr_form_t form, const char *name, size_t len, value_t *v)
 {
-    expr_origin_t unused, *origin = e->origin.name ? &unused : &e->origin;
-    return e->skip ? VALUE_OK : e->host->lookup(e->pool, form, name, len, v, origin, e->in, e->in_len);
+    if (e->skip)
+        return VALUE_OK;
+    expr_origin_t of = {0};
+    const value_status_t st = e->host->lookup(e->pool, form, name, len, v, &of);
+    if (st != VALUE_OK)
+        return st;
+    if (e->origin.xram && !e->origin.name && expr_in_ram(&of))
+        return expr_not_in_xram(e, &of);
+    if (!e->origin.name && (of.name || !e->origin.xram))
+        e->origin = of;
+    return VALUE_OK;
 }
 
 /* address(), define(), sizeof() and countof() take the text up to the ),
@@ -621,9 +661,12 @@ static value_status_t expr_name(expr_t *e, value_t *v)
     const char *after = expr_past_spaces(s, e->end);
     if (after < e->end && *after == '(')
     {
-        expr_place_t place = {.space = text, .space_len = last > text ? (size_t)(last - 1 - text) : 0};
+        expr_place_t place = {0};
         if (expr_type(last, (size_t)(s - last), &place))
         {
+            /* A type has nothing in front. */
+            if (last > text)
+                return value_fail(e->pool, VALUE_SYNTAX, "invalid syntax: '%.*s'", (int)(s - text), text);
             e->s = s;
             return expr_memory(e, place, v);
         }
@@ -632,6 +675,8 @@ static value_status_t expr_name(expr_t *e, value_t *v)
                 return expr_lookup(e, (expr_form_t)(EXPR_ADDRESS + i), v);
         if (expr_same("crc", text, (size_t)(s - text)))
             return expr_crc(e, v);
+        if (expr_same("xram", text, (size_t)(s - text)))
+            return expr_xram(e, v);
     }
     expr_compound(e);
     if (e->host->word(e->pool, text, e->len, e->skip || e->target ? NULL : v))
@@ -1026,7 +1071,7 @@ static value_status_t expr_checked(expr_t *e)
 
 static value_status_t expr_work_out(expr_t *e, value_t *out)
 {
-    e->origin.name = NULL;
+    e->origin = (expr_origin_t){0};
     expr_next(e);
     return expr_or(e, out);
 }

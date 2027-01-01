@@ -556,7 +556,10 @@ static void seg_tree_make(const overlays_t *ov)
         n.waits = seg_waits(ov, o.parent, o.waits);
         if (o.tested)
         {
-            const char *name = program_name_in(o.parent, o.test_addr);
+            program_where_t w;
+            if (o.test_xram)
+                program_where_xram(o.test_addr, &w);
+            const char *name = o.test_xram ? w.label : program_name_in(o.parent, o.test_addr);
             char text[16];
             std::snprintf(text, sizeof text, "$%04X", o.test_addr);
             n.sentinel = name ? name : text;
@@ -747,7 +750,7 @@ static void seg_row(const overlays_t *ov, int at, bool above)
         ImGui::TableNextColumn();
         /* The byte of its loaded=, which is one while what it is in is there. */
         if (n.kind == SEG_OVERLAY && ov->at[n.index].tested && above)
-            ImGui::Text("%u", sram[ov->at[n.index].test_addr]);
+            ImGui::Text("%u", (ov->at[n.index].test_xram ? (const uint8_t *)xram : sram)[ov->at[n.index].test_addr]);
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(n.with.c_str());
         ImGui::TableNextColumn();

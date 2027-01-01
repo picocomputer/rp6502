@@ -17,7 +17,7 @@
 /* The frames of a round that has a place for every job. */
 #define ROUND_FRAMES (60 / SCHED_ROUNDS_HZ)
 
-/* The seconds that the average is of, that a fastest and a slowest stay, and
+/* The seconds of times that the average is of, that a fastest and a slowest stay, and
  * the time constant that they then sink with: a twentieth is left after
  * three of them. */
 #define AVERAGE_S 1.0
@@ -29,15 +29,13 @@ void sched_meter_add(sched_meter_t *m, double ms, uint64_t now)
     if (!m->any)
     {
         m->any = true;
-        m->average = m->working = m->fastest = m->slowest = ms;
-        m->at = m->worked_at = m->fastest_at = m->slowest_at = now;
+        m->average = m->fastest = m->slowest = ms;
+        m->at = m->fastest_at = m->slowest_at = now;
         return;
     }
-    m->average += (ms - m->average) * (1.0 - std::exp(-(double)(now - m->at) / 1e9 / AVERAGE_S));
+    const double dt = (double)(now - m->at) / 1e9;
     m->at = now;
-    const double dt = (double)(now - m->worked_at) / 1e9;
-    m->worked_at = now;
-    m->working += (ms - m->working) * (1.0 - std::exp(-dt / AVERAGE_S));
+    m->average += (ms - m->average) * (1.0 - std::exp(-dt / AVERAGE_S));
     const double sink = std::exp(-dt / SINK_S);
     if (ms >= m->slowest)
     {
@@ -46,7 +44,7 @@ void sched_meter_add(sched_meter_t *m, double ms, uint64_t now)
     }
     else if (now - m->slowest_at > HOLD_NS)
     {
-        m->slowest = m->working + (m->slowest - m->working) * sink;
+        m->slowest = m->average + (m->slowest - m->average) * sink;
         if (m->slowest < ms)
             m->slowest = ms;
     }
@@ -57,18 +55,10 @@ void sched_meter_add(sched_meter_t *m, double ms, uint64_t now)
     }
     else if (now - m->fastest_at > HOLD_NS)
     {
-        m->fastest = m->working + (m->fastest - m->working) * sink;
+        m->fastest = m->average + (m->fastest - m->average) * sink;
         if (m->fastest > ms)
             m->fastest = ms;
     }
-}
-
-void sched_meter_idle(sched_meter_t *m, uint64_t now)
-{
-    if (!m->any)
-        return;
-    m->average *= std::exp(-(double)(now - m->at) / 1e9 / AVERAGE_S);
-    m->at = now;
 }
 
 /* A window, and its job when work is not null. */
@@ -211,13 +201,11 @@ static void round_begin(void)
     g_at = 0;
 }
 
-/* What something took in a frame, to its numbers. */
+/* What something took in a frame, to its numbers, when it took any. */
 static void took(sched_meter_t *m, uint64_t ns, uint64_t now)
 {
     if (ns)
         sched_meter_add(m, (double)ns / 1e6, now);
-    else
-        sched_meter_idle(m, now);
 }
 
 bool sched_frame(uint64_t now, unsigned frames, bool held)
@@ -249,8 +237,7 @@ bool sched_frame(uint64_t now, unsigned frames, bool held)
         took(&g_draw_meter, g_draw_ns, now);
         took(&g_check_meter, g_check_ns, now);
         for (Job &j : g_jobs)
-            if (j.ns || j.on_screen || j.drawn)
-                took(&j.meter, j.ns, now);
+            took(&j.meter, j.ns, now);
     }
     g_debug_ns = g_draw_ns = g_check_ns = 0;
     for (Job &j : g_jobs)
@@ -259,11 +246,11 @@ bool sched_frame(uint64_t now, unsigned frames, bool held)
     for (int i = 0; i < SCHED_ENGINE_COUNT; i++)
     {
         const uint64_t ns = g_spent[i] / (frames ? frames : 1);
-        sched_meter_add(&g_engine[i], (double)ns / 1e6, now);
+        took(&g_engine[i], ns, now);
         engine += ns;
         g_spent[i] = 0;
     }
-    sched_meter_add(&g_engine_total, (double)engine / 1e6, now);
+    took(&g_engine_total, engine, now);
     g_now = now;
 
     g_all = g_everything || held || g_was_held;

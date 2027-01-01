@@ -47,8 +47,8 @@
  *                its lowest part to its highest
  *   20  end      the address after its last
  *   24  bits     see below
- *   28  byte     the address in RAM of the byte that tells whether it is
- *                there (bit 2)
+ *   28  byte     the address of the byte that tells whether it is there
+ *                (bit 2), in RAM or in XRAM (bit 9)
  *   32  value    the value of that byte (bit 3), else 0
  *   36  where    where its bytes wait until the program loads them: the name
  *                of an asset (bit 4) or the index of a section (bit 5)
@@ -71,6 +71,7 @@
  *   bit 6   64   that section is in XRAM
  *   bit 7  128   of an overlay: it came with the place that word 48 names
  *   bit 8  256   that place is a region, and without this bit a segment
+ *   bit 9  512   the byte at word 28 is in XRAM
  *
  * Bits 4 and 5 are never both set. With neither, no one place has all the
  * bytes.
@@ -163,6 +164,7 @@ typedef struct
 
     bool tested; /* it has a loaded=, and the byte at test_addr decides */
     bool equals; /* it is there while that byte is test_value, else while it is not 0 */
+    bool test_xram; /* that byte is in XRAM */
     uint16_t test_addr;
     uint8_t test_value;
 
@@ -214,7 +216,7 @@ typedef struct
     overlay_region_t *regions;
     int nregions;
     int depth;           /* of the deepest overlay */
-    bool xram;           /* an overlay is in XRAM, where no write is reported */
+    bool xram;           /* an overlay or the byte of one is in XRAM, where no write is reported */
     int16_t *of_section; /* the overlay of each section */
     bool *in_xram;       /* whether each section is in XRAM */
     char **region_of;    /* the region of each section, NULL for none */

@@ -20,10 +20,10 @@ def test_state():
 
         # $80 in the first byte is the connected bit and $08 in the fourth is Start.
         emu("""
-            xram.uint8(gamepad) = [$80, $00, $00, $08]
+            uint8(gamepad) = [$80, $00, $00, $08]
             run 20
             expect "Select"
-            expect xram.uint8(gamepad, 4) == [$80, $00, $00, $08]
+            expect uint8(gamepad, 4) == [$80, $00, $00, $08]
             """)
         assert emu("crc(screenshot)") != picture
 
@@ -32,7 +32,7 @@ def test_state():
 
         # A machine saved while it is stopped loads back.
         emu("""
-            expect xram.uint8(gamepad, 4) == [$00, $00, $00, $00]
+            expect uint8(gamepad, 4) == [$00, $00, $00, $00]
             uint8($0200) = [$52, $50, $36, $34]
             stop
             state save "stopped.sst"

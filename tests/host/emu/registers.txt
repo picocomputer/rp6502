@@ -9,7 +9,7 @@ expect uint8($FFF1, 2) == [$80, $FE]
 uint8($FFE5) = [$01, $00, $10]
 poke uint8($FFE4) $41
 poke uint8($FFE4) $42
-expect xram.uint8($1000, 2) == [$41, $42]
+expect uint8(xram($1000), 2) == [$41, $42]
 expect uint16($FFE6) == $1002
 
 # RW0 steps as it is read.

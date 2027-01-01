@@ -9,6 +9,7 @@
 #include "core/com/com.h"
 #include "core/com/manifold.h"
 #include "core/com/rln.h"
+#include "core/dap/dbg.h"
 #include "core/wdc/cpu.h"
 #include "core/ria/regs.h"
 #include "core/sys/xram.h"
@@ -227,11 +228,18 @@ bool ria_tick(uint16_t addr, bool read, uint8_t *data)
     ria_rw_publish();
     if (selected)
     {
+        /* A read or a write of RW0 or RW1 is one of the byte of XRAM at its
+         * address, which the breakpoints there are told of. */
+        const int reg = addr & 0x1F;
+        const bool told = dbg_watch_armed && (reg == 0x04 || reg == 0x08) && dbg_is_active();
+        const uint16_t at = reg == 0x04 ? REGSW(0xFFE6) : REGSW(0xFFEA);
         if (read)
             *data = ria_read(addr);
         else
             ria_reg_write(addr, *data);
         ria_rw_publish();
+        if (told)
+            dbg_xram_access(at, !read);
     }
 
     ria.PINS = (addr & 0x1F) * RIA_PIN_A0 | (uint64_t)*data * RIA_PIN_D0;

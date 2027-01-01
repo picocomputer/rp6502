@@ -741,33 +741,12 @@ void code_source_text(uint16_t addr, char *out, size_t size)
     std::snprintf(out, size, "%s", line);
 }
 
-/* A symbol or a hex address that was typed, as an address, and the overlay
- * that a symbol is in and its size, 0 for an address. A symbol of overlays
- * that take turns is where the one that is loaded has it. On a failure why
- * says why. */
-static bool typed_address(const char *text, uint16_t *addr, int *overlay, uint32_t *size, char *why, size_t why_size)
+/* The place that was typed, as dbg_places reads it: a symbol, an address in
+ * hex, or xram( ) around one. A symbol of overlays that take turns is where
+ * the one that is loaded has it. On a failure why says why. */
+static bool typed_address(const char *text, dbg_place_t *place, char *why, size_t why_size)
 {
-    program_place_t place;
-    char *end;
-    unsigned long hex = std::strtoul(text[0] == '$' ? text + 1 : text, &end, 16);
-    *overlay = OVERLAY_NONE;
-    *size = 0;
-    if (program_places(text, std::strlen(text), &place, 1, why, why_size))
-    {
-        *addr = place.addr;
-        *overlay = place.overlay;
-        *size = place.size;
-    }
-    else if (text[0] && !*end && hex <= 0xFFFF)
-        *addr = (uint16_t)hex;
-    else
-    {
-        if (!why[0])
-            std::snprintf(why, why_size, "'%s' is no address", text);
-        return false;
-    }
-    why[0] = 0;
-    return true;
+    return dbg_places(text, place, 1, why, why_size) == 1;
 }
 
 /* Where the program is, in words: "$0205 main  src/main.c:12". */
@@ -853,7 +832,11 @@ static void stopped_by(char *out, size_t size)
             continue;
         char what[128];
         dbg_bp_what(bp, what, sizeof what);
-        const program_where_t w = where(bp->addr);
+        program_where_t w;
+        if (bp->xram)
+            program_where_xram(bp->addr, &w);
+        else
+            w = where(bp->addr);
         if (bp->kind == DBG_BP_RUN)
             std::snprintf(out, size, " (breakpoint%s)", bp->origin == DBG_BP_WINDOW ? "" : " of the editor");
         else if (bp->kind == DBG_BP_IRQ || bp->kind == DBG_BP_NMI)
@@ -861,7 +844,7 @@ static void stopped_by(char *out, size_t size)
         else if (w.label)
             std::snprintf(out, size, " (%s: %s)", w.label, what);
         else
-            std::snprintf(out, size, " ($%04X: %s)", bp->addr, what);
+            std::snprintf(out, size, " (%s$%04X: %s)", bp->xram ? "xram " : "", bp->addr, what);
         return;
     }
 }
@@ -930,12 +913,10 @@ void code_draw(const char *title, bool *open)
     ImGui::SetNextItemWidth(em * 12);
     if (ImGui::InputTextWithHint("##go", "go to symbol or address", go, sizeof go, ImGuiInputTextFlags_EnterReturnsTrue) && go[0])
     {
-        uint16_t addr;
-        int unused;
-        uint32_t size;
-        if (typed_address(go, &addr, &unused, &size, why, sizeof why))
+        dbg_place_t place;
+        if (typed_address(go, &place, why, sizeof why))
         {
-            select_set(SELECT_ANY, false, addr, 1);
+            select_set(SELECT_ANY, place.xram, place.addr, 1);
             go[0] = 0;
         }
     }
@@ -1166,6 +1147,17 @@ void code_history_draw(const char *title, bool *open)
 
 /* ---- Breakpoints ---- */
 
+/* A place in XRAM, in words: "xram $C400  mote". */
+static void xram_where(uint16_t addr, char *out, size_t size)
+{
+    program_where_t w;
+    program_where_xram(addr, &w);
+    const int n = std::snprintf(out, size, "xram $%04X", addr);
+    if (w.base && n < (int)size)
+        w.offset ? std::snprintf(out + n, size - (size_t)n, "  %s+%u", w.base, (unsigned)w.offset)
+                 : std::snprintf(out + n, size - (size_t)n, "  %s", w.base);
+}
+
 void code_breakpoints_draw(const char *title, bool *open)
 {
     if (!*open)
@@ -1203,7 +1195,7 @@ void code_breakpoints_draw(const char *title, bool *open)
     add = ImGui::Button("Add") || add;
     if (add)
     {
-        uint16_t addr = 0;
+        dbg_place_t place = {};
         char *end = val;
         long v = 0;
         why[0] = 0;
@@ -1213,20 +1205,27 @@ void code_breakpoints_draw(const char *title, bool *open)
             if (!val[0] || *end)
                 std::snprintf(why, sizeof why, "'%s' is no number", val);
         }
-        int overlay = OVERLAY_NONE;
-        uint32_t size = 0;
-        if (!why[0] && (!has_addr || typed_address(at, &addr, &overlay, &size, why, sizeof why)))
+        if (!why[0] && (!has_addr || typed_address(at, &place, why, sizeof why)))
         {
             /* One that was typed as a symbol goes with the symbol when the
              * program is built again. */
-            const char *from = size ? at : nullptr;
+            const char *from = place.size ? at : nullptr;
+            const uint16_t width = (uint16_t)std::min<uint32_t>(place.size, 256);
+            const bool read = kind == BP_KIND_READ;
             /* A symbol of an overlay means the code or the bytes of that one,
              * loaded or not. */
-            if (is == DBG_BP_ACCESS)
-                dbg_bp_window_access(addr, overlay, (uint16_t)std::min<uint32_t>(size, 256), kind == BP_KIND_READ, kind != BP_KIND_READ, from);
+            if (!place.xram && is == DBG_BP_ACCESS)
+                dbg_bp_window_access(place.addr, place.overlay, width, read, !read, from);
+            else if (!place.xram)
+                dbg_bp_window_add(is, place.addr, place.overlay, cond, (int)v, from);
+            else if (is == DBG_BP_ACCESS)
+                dbg_bp_window_access_xram(place.addr, place.overlay, width, read, !read, from);
+            else if (is == DBG_BP_RUN)
+                std::snprintf(why, sizeof why, "'%s' is in xram", at);
             else
-                dbg_bp_window_add(is, addr, overlay, cond, (int)v, from);
-            at[0] = val[0] = 0;
+                dbg_bp_window_add_xram(is, place.addr, place.overlay, cond, (int)v, from);
+            if (!why[0])
+                at[0] = val[0] = 0;
         }
     }
     if (why[0])
@@ -1295,22 +1294,24 @@ void code_breakpoints_draw(const char *title, bool *open)
             {
                 if (bp->origin == DBG_BP_FUNCTION && bp->name)
                     std::snprintf(text, sizeof text, "function %s", bp->name);
+                else if (now->xram)
+                    xram_where(now->addr, text, sizeof text);
                 else
                     code_where(now->addr, text, sizeof text);
                 if (!dbg_bp_loaded(now))
                 {
                     /* What is at the address now is not what it is for. */
                     const overlays_t *ov = program_overlays();
-                    const size_t n = (size_t)std::snprintf(text, sizeof text, "$%04X", now->addr);
+                    const size_t n = (size_t)std::snprintf(text, sizeof text, "%s$%04X", now->xram ? "xram " : "", now->addr);
                     if (ov && now->overlay < ov->count)
                         std::snprintf(text + n, sizeof text - n, "  overlay '%s' is not loaded", ov->at[now->overlay].name);
                     else
                         std::snprintf(text + n, sizeof text - n, "  its overlay is not in this program");
                 }
-                if (!stopped && (code ? select_has_op(now->addr) : select_has(false, now->addr, now->width ? now->width : 1)))
+                if (!stopped && (code ? select_has_op(now->addr) : select_has(now->xram, now->addr, now->width ? now->width : 1)))
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, select_color());
                 if (ImGui::Selectable(text))
-                    select_set(SELECT_ANY, false, now->addr, code || !now->width ? 1 : now->width);
+                    select_set(SELECT_ANY, now->xram, now->addr, code || !now->width ? 1 : now->width);
                 ImGui::SetItemTooltip("%s", text);
             }
             ImGui::TableNextColumn();

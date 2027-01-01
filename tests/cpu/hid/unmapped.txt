@@ -5,14 +5,14 @@
 # so anything written to XRAM 0 came from a driver.
 
 run 30
-xram.uint64(0, 2) = [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
+uint64(xram(0), 2) = [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
 
 mouse.x += 5
 mouse.y += 5
 mouse.left = 1
 mouse.wheel += 3
 run 5
-expect xram.uint64(0, 2) == [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
+expect uint64(xram(0), 2) == [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
 
 tablet.x = 100
 tablet.y = 100
@@ -20,12 +20,12 @@ tablet.left = 1
 tablet.touch = [[60, 60]]
 tablet.wheel += 2
 run 5
-expect xram.uint64(0, 2) == [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
+expect uint64(xram(0), 2) == [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
 
 keyboard.a = 1
 keyboard.b = 1
 run 5
-expect xram.uint64(0, 2) == [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
+expect uint64(xram(0), 2) == [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
 
 pad[0].connected = 1
 pad[0].a = 1
@@ -34,4 +34,4 @@ pad[0].ly = 40
 pad[0].rx = -40
 pad[0].ry = -40
 run 5
-expect xram.uint64(0, 2) == [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]
+expect uint64(xram(0), 2) == [$A5A5A5A5A5A5A5A5, $A5A5A5A5A5A5A5A5]

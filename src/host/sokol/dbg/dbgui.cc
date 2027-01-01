@@ -5,8 +5,8 @@
  *
  * On-screen machine debugger overlay, shown only in debug mode (--debug/--dap).
  * The Disassembler, Execution History and Breakpoints windows are ours (code.cc),
- * as are the RIA's (ui_ria.h) and the small native ones here. The rest are
- * floooh/chips views: a forked ui_m6502 (CPU; our ui_w65c02.h), ui_m6522 (VIA),
+ * as are the CPU's, the VIA's and the RIA's (chipwin.cc) and the small native
+ * ones here. The rest are floooh/chips views:
  * the memory editor and map, and of ui_dbg its heatmap and stopwatch. All of
  * them drive or read the one engine in dbg.c, which the DAP adapter drives too,
  * so VS Code and this overlay stay consistent. ui_dbg never drives the CPU:
@@ -34,10 +34,8 @@ extern "C"
 #include "core/ria/regs.h"
 #include "core/wdc/sram.h"
 #include "core/sys/xram.h"
-#include "core/str/oem.h" /* oem_get_code_page_run (RIA panel status) */
 #include "core/api/proc.h"
 #include "core/vga/vga_emu.h"
-#include "core/wdc/via.h"
 #include "host/host.h"
 #include "host/sokol/dbg/dbgui.h"        /* the C-callable entry points this TU defines */
 #include "host/sokol/dbg/dbgui_layout.h" /* ImGui-owned layout persistence (file side) */
@@ -56,7 +54,6 @@ extern "C"
 #include "host/sokol/app/icon.h"    /* icon_desc() - Credits masthead icon */
 
 #include "chips/chips/w65c02.h" /* w65c02_t (type + macros; CHIPS_IMPL is in wdc/w65c02.c) */
-#include "chips/chips/m6522.h"  /* m6522_t (type; CHIPS_IMPL is in via.c) */
 
 #include "sokol/sokol_app.h"
 #include "sokol/sokol_gfx.h"
@@ -64,17 +61,13 @@ extern "C"
 
 /* chips UI headers — CHIPS_UI_IMPL is set by CMake on this TU only. Order per
  * ui_dbg.h's "include before the implementation" note. All come from
- * vendor/chips; only ui_ria.h/ui_ini.h below are ours. */
+ * vendor/chips; only ui_ini.h below is ours. */
 #include "chips/ui/ui_util.h"
 #include "chips/ui/ui_settings.h"
 #include "chips/ui/ui_chip.h"
-#include "chips/ui/ui_audio.h"
 #define CHIPS_UTIL_IMPL        /* emit w65c02dasm_op (the disassembler ui_dbg calls) */
 #include "chips/util/w65c02dasm.h"   /* WDC 65C02 disassembler */
-#include "chips/ui/ui_w65c02.h"      /* CPU register window */
-#include "host/sokol/dbg/ui_ria.h"  /* our RIA debug window (bespoke, not a chips fork) */
 #include "host/sokol/dbg/ui_ini.h"  /* dummy elements: [RP6502][PICO] + [Window][Manager] */
-#include "chips/ui/ui_m6522.h"
 #include "chips/ui/ui_dbg.h"         /* disassembly/breakpoints */
 
 #include <cstdio>  /* snprintf, sscanf */
@@ -84,18 +77,18 @@ extern "C"
 static ui_dbg_t g_dbg;
 /* The desktop's clipboard as it was at the last paste into a debugger field. */
 static std::string g_clipboard_in;
-static ui_w65c02_t g_cpuwin;
-static ui_m6522_t g_viawin;
+static bool g_cpu_open = false;      /* our "MOS 65C02 (CPU)" (chipwin.cc) */
+static bool g_via_open = false;      /* our "MOS 65C22 (VIA)" (chipwin.cc) */
 static bool g_mem_open = false;      /* our "Memory" (mem.cc) */
 static bool g_segments_open = false; /* our "Memory Segments" (mem.cc) */
-static ui_ria_t g_ria;
-static ui_audio_t g_audio;
-static float g_audio_samples[AUD_VIZ_SAMPLES];
+static bool g_ria_open = false;      /* our "RP6502 (RIA)" (chipwin.cc) */
+static bool g_audio_open = false;    /* our "Audio" (audio.cc) */
 static bool g_inited;
 static bool g_source_open = false;   /* our "Source" (code.cc) */
 static bool g_stack_open = false;    /* our "Call Stack" (vars.cc) */
 static bool g_vars_open = false;     /* our "Variables" (vars.cc) */
 static bool g_prof_open = false;     /* our "Profiler" (prof.cc) */
+static bool g_heat_open = false;     /* our "Memory Heatmap" (heat.cc) */
 static bool g_history_open = false;  /* our "Execution History" (code.cc) */
 static bool g_breaks_open = false;   /* our "Breakpoints" (code.cc) */
 static bool g_code_open = false;     /* our "Disassembler" (code.cc) */
@@ -339,75 +332,6 @@ static void draw_rom_help(void)
     ImGui::End();
 }
 
-/* Pin diagrams for the chip windows. ui_chip requires a named desc with pins. */
-static const ui_chip_pin_t pins_6502[] = {
-    {"D0", 0, W65C02_D0},
-    {"D1", 1, W65C02_D1},
-    {"D2", 2, W65C02_D2},
-    {"D3", 3, W65C02_D3},
-    {"D4", 4, W65C02_D4},
-    {"D5", 5, W65C02_D5},
-    {"D6", 6, W65C02_D6},
-    {"D7", 7, W65C02_D7},
-    {"RW", 9, W65C02_RW},
-    {"SYNC", 10, W65C02_SYNC},
-    {"RDY", 11, W65C02_RDY},
-    {"IRQ", 12, W65C02_IRQ},
-    {"NMI", 13, W65C02_NMI},
-    {"RES", 14, W65C02_RES},
-    {"A0", 16, W65C02_A0},
-    {"A1", 17, W65C02_A1},
-    {"A2", 18, W65C02_A2},
-    {"A3", 19, W65C02_A3},
-    {"A4", 20, W65C02_A4},
-    {"A5", 21, W65C02_A5},
-    {"A6", 22, W65C02_A6},
-    {"A7", 23, W65C02_A7},
-    {"A8", 24, W65C02_A8},
-    {"A9", 25, W65C02_A9},
-    {"A10", 26, W65C02_A10},
-    {"A11", 27, W65C02_A11},
-    {"A12", 28, W65C02_A12},
-    {"A13", 29, W65C02_A13},
-    {"A14", 30, W65C02_A14},
-    {"A15", 31, W65C02_A15},
-};
-
-static const ui_chip_pin_t pins_6522[] = {
-    {"D0", 0, M6522_D0},
-    {"D1", 1, M6522_D1},
-    {"D2", 2, M6522_D2},
-    {"D3", 3, M6522_D3},
-    {"D4", 4, M6522_D4},
-    {"D5", 5, M6522_D5},
-    {"D6", 6, M6522_D6},
-    {"D7", 7, M6522_D7},
-    {"RS0", 9, M6522_RS0},
-    {"RS1", 10, M6522_RS1},
-    {"RS2", 11, M6522_RS2},
-    {"RS3", 12, M6522_RS3},
-    {"RW", 14, M6522_RW},
-    {"CS1", 15, M6522_CS1},
-    {"CS2", 16, M6522_CS2},
-    {"IRQ", 17, M6522_IRQ},
-    {"PA0", 20, M6522_PA0},
-    {"PA1", 21, M6522_PA1},
-    {"PA2", 22, M6522_PA2},
-    {"PA3", 23, M6522_PA3},
-    {"PA4", 24, M6522_PA4},
-    {"PA5", 25, M6522_PA5},
-    {"PA6", 26, M6522_PA6},
-    {"PA7", 27, M6522_PA7},
-    {"PB0", 28, M6522_PB0},
-    {"PB1", 29, M6522_PB1},
-    {"PB2", 30, M6522_PB2},
-    {"PB3", 31, M6522_PB3},
-    {"PB4", 32, M6522_PB4},
-    {"PB5", 33, M6522_PB5},
-    {"PB6", 34, M6522_PB6},
-    {"PB7", 35, M6522_PB7},
-};
-
 /* ---- Layout persistence: the config file is owned by ImGui's settings system.
  * Two custom ImGuiSettingsHandlers (registered in dbgui_init) ride in that ini:
  *   [Chips][<window title>]  IsOpen=1  — per-window open flags (chips ui_settings_t)
@@ -422,16 +346,17 @@ static void dbgui_collect_settings(void)
 {
     ui_settings_init(&g_settings);
     ui_dbg_save_settings(&g_dbg, &g_settings);
-    ui_w65c02_save_settings(&g_cpuwin, &g_settings);
-    ui_m6522_save_settings(&g_viawin, &g_settings);
+    ui_settings_add(&g_settings, "MOS 65C02 (CPU)", g_cpu_open);
+    ui_settings_add(&g_settings, "MOS 65C22 (VIA)", g_via_open);
     ui_settings_add(&g_settings, "Memory", g_mem_open);
     ui_settings_add(&g_settings, "Memory Segments", g_segments_open);
-    ui_ria_save_settings(&g_ria, &g_settings);
-    ui_audio_save_settings(&g_audio, &g_settings);
+    ui_settings_add(&g_settings, "RP6502 (RIA)", g_ria_open);
+    ui_settings_add(&g_settings, "Audio", g_audio_open);
     ui_settings_add(&g_settings, "Source", g_source_open);
     ui_settings_add(&g_settings, "Call Stack", g_stack_open);
     ui_settings_add(&g_settings, "Variables", g_vars_open);
     ui_settings_add(&g_settings, "Profiler", g_prof_open);
+    ui_settings_add(&g_settings, "Memory Heatmap", g_heat_open);
     ui_settings_add(&g_settings, "Execution History", g_history_open);
     ui_settings_add(&g_settings, "Breakpoints", g_breaks_open);
     ui_settings_add(&g_settings, "Disassembler", g_code_open);
@@ -471,16 +396,17 @@ static void chips_ini_readline(ImGuiContext *, ImGuiSettingsHandler *, void *, c
 static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
 {
     ui_dbg_load_settings(&g_dbg, &g_settings);
-    ui_w65c02_load_settings(&g_cpuwin, &g_settings);
-    ui_m6522_load_settings(&g_viawin, &g_settings);
+    g_cpu_open = ui_settings_isopen(&g_settings, "MOS 65C02 (CPU)");
+    g_via_open = ui_settings_isopen(&g_settings, "MOS 65C22 (VIA)");
     g_mem_open = ui_settings_isopen(&g_settings, "Memory");
     g_segments_open = ui_settings_isopen(&g_settings, "Memory Segments");
-    ui_ria_load_settings(&g_ria, &g_settings);
-    ui_audio_load_settings(&g_audio, &g_settings);
+    g_ria_open = ui_settings_isopen(&g_settings, "RP6502 (RIA)");
+    g_audio_open = ui_settings_isopen(&g_settings, "Audio");
     g_source_open = ui_settings_isopen(&g_settings, "Source");
     g_stack_open = ui_settings_isopen(&g_settings, "Call Stack");
     g_vars_open = ui_settings_isopen(&g_settings, "Variables");
     g_prof_open = ui_settings_isopen(&g_settings, "Profiler");
+    g_heat_open = ui_settings_isopen(&g_settings, "Memory Heatmap");
     g_history_open = ui_settings_isopen(&g_settings, "Execution History");
     g_breaks_open = ui_settings_isopen(&g_settings, "Breakpoints");
     g_code_open = ui_settings_isopen(&g_settings, "Disassembler");
@@ -610,10 +536,10 @@ static void dbgui_draw_menu(void)
         }
         if (ImGui::BeginMenu("Hardware"))
         {
-            ImGui::MenuItem("MOS 65C02 (CPU)", nullptr, &g_cpuwin.open);
-            ImGui::MenuItem("MOS 65C22 (VIA)", nullptr, &g_viawin.open);
-            ImGui::MenuItem("RP6502 (RIA)", nullptr, &g_ria.open);
-            ImGui::MenuItem("Audio", nullptr, &g_audio.open);
+            ImGui::MenuItem("MOS 65C02 (CPU)", nullptr, &g_cpu_open);
+            ImGui::MenuItem("MOS 65C22 (VIA)", nullptr, &g_via_open);
+            ImGui::MenuItem("RP6502 (RIA)", nullptr, &g_ria_open);
+            ImGui::MenuItem("Audio", nullptr, &g_audio_open);
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Debug"))
@@ -630,7 +556,7 @@ static void dbgui_draw_menu(void)
             ImGui::MenuItem("Timing", nullptr, &g_timing_open);
             ImGui::Separator();
             ImGui::MenuItem("Memory", nullptr, &g_mem_open);
-            ImGui::MenuItem("Memory Heatmap", nullptr, &g_dbg.ui.heatmap.open);
+            ImGui::MenuItem("Memory Heatmap", nullptr, &g_heat_open);
             ImGui::MenuItem("Memory Segments", nullptr, &g_segments_open);
             ImGui::EndMenu();
         }
@@ -734,8 +660,6 @@ static void compare_frame(uint64_t now)
     {
         if (g_compare_ns[i])
             sched_meter_add(&g_compare[i], (double)g_compare_ns[i] / 1e6, now);
-        else
-            sched_meter_idle(&g_compare[i], now);
         g_compare_ns[i] = 0;
     }
 }
@@ -971,7 +895,6 @@ void dbgui_init(float display_scale)
     dbgui_register_settings_handlers();
 
     w65c02_t *cpu = (w65c02_t *)cpu_chip();
-    m6522_t *via = (m6522_t *)via_chip();
 
     uint32_t freq = (uint32_t)phi2_get_khz_run() * 1000u;
     if (freq == 0)
@@ -1002,48 +925,17 @@ void dbgui_init(float display_scale)
     dd.keys.step_tick = {ImGuiKey_F8, "F8"};
     dd.keys.toggle_breakpoint = {ImGuiKey_F9, "F9"};
     ui_dbg_init(&g_dbg, &dd);
-    /* Of ui_dbg only the heatmap and the stopwatch are offered. The names of
-     * its other windows are ours now (code.cc), so its own get others. */
+    /* Of ui_dbg only the stopwatch is offered. The names of its other windows
+     * are ours now (code.cc, heat.cc), so its own get others. */
+    g_dbg.ui.heatmap.title = "Memory Heatmap (chips)";
     g_dbg.ui.history.title = "Execution History (chips)";
     g_dbg.ui.breakpoints.title = "Breakpoints (chips)";
     /* We own stepping/breakpoints via dbg.c; tell ui_dbg an external debugger is
      * in control so it doesn't steal window focus on every stop. */
     ui_dbg_external_debugger_connected(&g_dbg);
 
-    ui_w65c02_desc_t cd{};
-    cd.title = "MOS 65C02 (CPU)";
-    cd.cpu = cpu;
-    cd.x = 10;
-    cd.y = 360;
-    cd.open = false;
-    UI_CHIP_INIT_DESC(&cd.chip_desc, "6502", 32, pins_6502);
-    ui_w65c02_init(&g_cpuwin, &cd);
-
-    ui_m6522_desc_t vd{};
-    vd.title = "MOS 65C22 (VIA)";
-    vd.via = via;
-    vd.regs_base = VIA_MMAP_LO;
-    vd.x = 420;
-    vd.y = 360;
-    vd.open = false;
-    UI_CHIP_INIT_DESC(&vd.chip_desc, "6522", 40, pins_6522);
-    ui_m6522_init(&g_viawin, &vd);
-
-    ui_ria_desc_t rd{};
-    rd.title = "RP6502 (RIA)";
-    rd.x = 860;
-    rd.y = 30;
-    ui_ria_init(&g_ria, &rd);
-
-    /* Waveform of the produced audio (aud.c's mono viz tap). */
-    ui_audio_desc_t ad{};
-    ad.title = "Audio";
-    ad.sample_buffer = g_audio_samples;
-    ad.num_samples = AUD_VIZ_SAMPLES;
-    ad.x = 620;
-    ad.y = 480;
-    ad.open = false;
-    ui_audio_init(&g_audio, &ad);
+    /* The Audio window's samples, kept by the mix from here on. */
+    aud_tap_set(true);
 
     /* Restore geometry + open flags from the config file (ImGui settings + our
      * Chips/RP6502 handlers). After all windows are initialized, so ApplyAll can
@@ -1061,10 +953,6 @@ void dbgui_discard(void)
         return;
     cpu_dbg_cycle_cb = nullptr; /* stop feeding ui_dbg before it is destroyed */
     dbgui_layout_save();        /* final flush of geometry + open flags */
-    ui_audio_discard(&g_audio);
-    ui_ria_discard(&g_ria);
-    ui_m6522_discard(&g_viawin);
-    ui_w65c02_discard(&g_cpuwin);
     ui_dbg_discard(&g_dbg);
     sg_destroy_view(g_credits_icon_view);
     sg_destroy_image(g_credits_icon_img);
@@ -1250,21 +1138,33 @@ static void dbgui_draw(void)
     window("Call Stack", g_stack_open, [] { vars_stack_draw("Call Stack", &g_stack_open); });
     window("Variables", g_vars_open, [] { vars_draw("Variables", &g_vars_open); });
     window("Profiler", g_prof_open, [] { prof_draw("Profiler", &g_prof_open); });
+    window("Memory Heatmap", g_heat_open, [] { heat_draw("Memory Heatmap", &g_heat_open); });
     window("Execution History", g_history_open, [] { code_history_draw("Execution History", &g_history_open); });
     window("Breakpoints", g_breaks_open, [] { code_breakpoints_draw("Breakpoints", &g_breaks_open); });
     window("Credits", g_credits_open, draw_credits);
     window("ROM Help", g_rom_help_open, draw_rom_help);
-    window(g_ria.title, g_ria.open, [] { ui_ria_draw(&g_ria); });
+    window("RP6502 (RIA)", g_ria_open, [] { chipwin_ria_draw("RP6502 (RIA)", &g_ria_open); });
 
     /* ui_dbg's own toolbar (Continue/Over/Into/Tick/Break) and hotkeys
      * (F5/F10/F11/F8/F6) record their action in ui_dbg's state; translate it into
      * dbg.c after the draw. dbg_step is a no-op unless stopped, so a stray step is
      * harmless. */
     bool ui_was_stopped = ui_dbg_stopped(&g_dbg);
-    /* It draws its two windows in one call, and their time is one. */
-    const bool heatmap = g_dbg.ui.heatmap.open, stopwatch = g_dbg.ui.stopwatch.open;
-    window(!stopwatch ? "Memory Heatmap" : !heatmap ? "Stopwatch" : "Memory Heatmap and Stopwatch",
-           heatmap || stopwatch, [] { ui_dbg_draw(&g_dbg); });
+    const bool stopwatch = g_dbg.ui.stopwatch.open;
+    /* ui_dbg fits the stopwatch's window to the ticks that it has counted when
+     * it is first opened, which are few: its first width is of a count of
+     * twelve digits. */
+    if (stopwatch && !ImGui::FindWindowByName(g_dbg.ui.stopwatch.title))
+    {
+        const ImGuiStyle &style = ImGui::GetStyle();
+        ImGui::SetNextWindowSize(ImVec2(ImGui::CalcTextSize("Reset").x + ImGui::CalcTextSize("000000000000 ticks").x +
+                                            style.FramePadding.x * 2 + style.ItemSpacing.x + style.WindowPadding.x * 2,
+                                        0),
+                                 ImGuiCond_FirstUseEver);
+        ImGui::Begin(g_dbg.ui.stopwatch.title, &g_dbg.ui.stopwatch.open);
+        ImGui::End();
+    }
+    window("Stopwatch", stopwatch, [] { ui_dbg_draw(&g_dbg); });
     if (g_dbg.dbg.step_mode == UI_DBG_STEPMODE_OVER)
         dbg_step(DBG_STEP_LINE_OVER);
     else if (g_dbg.dbg.step_mode != UI_DBG_STEPMODE_NONE) /* INTO / TICK -> one instruction */
@@ -1275,13 +1175,12 @@ static void dbgui_draw(void)
         dbg_request_pause();                    /* Break button / F6 */
     g_dbg.dbg.step_mode = UI_DBG_STEPMODE_NONE; /* consumed; ui_dbg's own stepper stays idle */
 
-    window(g_cpuwin.title, g_cpuwin.open, [] { ui_w65c02_draw(&g_cpuwin); });
-    window(g_viawin.title, g_viawin.open, [] { ui_m6522_draw(&g_viawin); });
+    window("MOS 65C02 (CPU)", g_cpu_open, [] { chipwin_cpu_draw("MOS 65C02 (CPU)", &g_cpu_open); });
+    window("MOS 65C22 (VIA)", g_via_open, [] { chipwin_via_draw("MOS 65C22 (VIA)", &g_via_open); });
     window("Timing", g_timing_open, [] { timing_draw("Timing", &g_timing_open); });
     window("Memory", g_mem_open, [] { mem_draw("Memory", &g_mem_open); });
     window("Memory Segments", g_segments_open, [] { mem_segments_draw("Memory Segments", &g_segments_open); });
-    window(g_audio.title, g_audio.open,
-           [] { ui_audio_draw(&g_audio, g_audio.open ? aud_viz_take(g_audio_samples) : 0); });
+    window("Audio", g_audio_open, [] { audio_draw("Audio", &g_audio_open); });
 }
 
 static unsigned g_program_seen = ~0u; /* the program_generation() that the overlay last worked for */
@@ -1367,6 +1266,7 @@ void dbgui_tick(uint64_t pins)
         return;
     ui_dbg_tick(&g_dbg, pins);
     code_tick(pins);
+    heat_tick(pins);
     /* Only ui_dbg's own kinds of breakpoint stop here: memory, IRQ and NMI.
      * The EXEC ones in its list are dbg.c's, mirrored for the gutter, and dbg.c
      * stops on them itself, past a DAP client's condition, hit count or

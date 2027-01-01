@@ -35,16 +35,27 @@ hum:    ldx #10
         .byte "the bats of the cave are asleep at this hour"
 .end
 
+.xram
+* = $C400
+mote:   .bss 2                  ; the program writes it through RIA_RW0
+.end
+
 .segment CODE, at=$0200
 reset:  stz turns
         stz turns+1
         stz goes
+        lda #<mote
+        sta RIA_ADDR0
+        lda #>mote
+        sta RIA_ADDR0+1
+        stz RIA_STEP0
         lda #$5A
         ldx #$A5
         ldy #$3C
 main:   inc turns               ; the test stops here, and nothing else changes A, X and Y
 second: bne main
         inc turns+1
+        stz RIA_RW0             ; mote, every 256 turns
         bbr0 goes,main
         stz goes
         jsr both
@@ -268,9 +279,16 @@ def test_profile_of_a_swap(emu):
 
 def test_memories(emu):
     emu("run to main\ncall to_castle")
-    assert emu("castle.uint8(draw)") == 0xA2 and emu("uint8(draw + 1)") == 100
+    assert emu("uint8(draw)") == 0xA2 and emu("uint8(draw + 1)") == 100
     assert emu("uint8(draw, 2)") == [0xA2, 0x64] and emu("uint16(0x4000)") == 0x64A2
     assert emu("address(draw) + 1") == 0x4001
     assert emu("draw") == {"address": 0x4000, "type": "function", "overlay": "castle"}
     # Both ways of writing are for an overlay too.
-    emu("castle.uint8(draw + 1) = 5\nexpect uint8(draw + 1) == 5\npoke castle.uint8(draw + 1) 6\nexpect uint8(draw + 1) == 6")
+    emu("uint8(draw + 1) = 5\nexpect uint8(draw + 1) == 5\npoke uint8(draw + 1) 6\nexpect uint8(draw + 1) == 6")
+    # catches: the first address of an overlay that is read as a number of RAM, whatever is loaded.
+    assert emu("uint8(castle.start + 1)") == 6
+    try:
+        emu("uint8(cave.start + 1)")
+        raise AssertionError("cave is read while castle is loaded")
+    except rp6502.ScriptError as e:
+        assert e.reason == "overlay 'cave' is not loaded", e

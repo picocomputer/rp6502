@@ -193,8 +193,11 @@ static int aud_carry_n;
 
 static float aud_last_l, aud_last_r;
 
-static float aud_viz[AUD_VIZ_SAMPLES];
-static int aud_viz_at;
+/* The debugger's tap: a ring for each source, and the slot the next sample
+ * of each goes to. */
+static bool aud_tap_on;
+static int16_t aud_tap[AUD_TAP_COUNT][AUD_TAP_SAMPLES];
+static unsigned aud_tap_at;
 
 /* A session setting rather than machine state, so a reset leaves it
  * alone. */
@@ -452,6 +455,7 @@ static void aud_mix(int32_t *left, int32_t *right)
 {
     int32_t sl = 0, sr = 0;
     int16_t l, r;
+    int16_t tap[AUD_TAP_COUNT] = {0};
     if (aud_probe)
     {
         l = r = 0;
@@ -462,13 +466,21 @@ static void aud_mix(int32_t *left, int32_t *right)
     {
         if (psg_xaddr_get() != 0xFFFF || !psg_bel_idle())
         {
+            /* The bell's voice is centred, so one side is all of it. */
+            int16_t bl = 0, br = 0;
+            if (aud_tap_on)
+                psg_bel_sample(&bl, &br);
             psg_sample(&l, &r);
             sl += l, sr += r;
+            tap[AUD_TAP_BEL] = bl;
+            tap[AUD_TAP_PSG_L] = aud_clip(l - bl);
+            tap[AUD_TAP_PSG_R] = aud_clip(r - br);
         }
         if (opl_xaddr_get() != 0xFFFF)
         {
             const int32_t o = opl_sample();
             sl += o, sr += o;
+            tap[AUD_TAP_OPL] = aud_clip(o);
         }
         if (aud_pcm_play)
         {
@@ -476,6 +488,8 @@ static void aud_mix(int32_t *left, int32_t *right)
             for (; (int32_t)(due - aud_pcm_due) >= 0; aud_pcm_due++)
                 pcm_sample(&aud_pcm, &aud_pcm_l, &aud_pcm_r);
             sl += aud_pcm_l, sr += aud_pcm_r;
+            tap[AUD_TAP_PCM_L] = aud_clip(aud_pcm_l);
+            tap[AUD_TAP_PCM_R] = aud_clip(aud_pcm_r);
             if (aud_pcm_closed && pcm_settled(&aud_pcm))
             {
                 aud_pcm_play = aud_pcm_closed = false;
@@ -485,6 +499,14 @@ static void aud_mix(int32_t *left, int32_t *right)
     }
     *left = aud_clip(sl);
     *right = aud_clip(sr);
+    if (aud_tap_on)
+    {
+        tap[AUD_TAP_MIX_L] = (int16_t)*left;
+        tap[AUD_TAP_MIX_R] = (int16_t)*right;
+        for (int i = 0; i < AUD_TAP_COUNT; i++)
+            aud_tap[i][aud_tap_at] = tap[i];
+        aud_tap_at = (aud_tap_at + 1) % AUD_TAP_SAMPLES;
+    }
 }
 
 /* Every change stamped for the next native sample. */
@@ -519,8 +541,6 @@ static void aud_put(float *dst, int i, int32_t l, int32_t r)
 {
     aud_last_l = dst[i * 2] = aud_clip(l) / 32768.0f;
     aud_last_r = dst[i * 2 + 1] = aud_clip(r) / 32768.0f;
-    aud_viz[aud_viz_at] = (aud_last_l + aud_last_r) * 0.5f;
-    aud_viz_at = (aud_viz_at + 1) % AUD_VIZ_SAMPLES;
 }
 
 static void aud_hold(float *dst, int from, int samples)
@@ -1014,15 +1034,20 @@ int aud_render(float *dst, int samples)
     return made;
 }
 
-/* Under the lock, because the render writes it on the audio device's
- * thread. */
-int aud_viz_take(float *dst)
+void aud_tap_set(bool on) { aud_tap_on = on; }
+
+/* Under the lock, because a streaming sink's render writes the rings on the
+ * audio device's thread. */
+void aud_tap_take(int16_t dst[AUD_TAP_COUNT][AUD_TAP_SAMPLES])
 {
     aud_lock();
-    memcpy(dst, aud_viz, sizeof aud_viz);
-    const int at = aud_viz_at;
+    const unsigned at = aud_tap_at;
+    for (int i = 0; i < AUD_TAP_COUNT; i++)
+    {
+        memcpy(dst[i], aud_tap[i] + at, (AUD_TAP_SAMPLES - at) * sizeof(int16_t));
+        memcpy(dst[i] + AUD_TAP_SAMPLES - at, aud_tap[i], at * sizeof(int16_t));
+    }
     aud_unlock();
-    return at;
 }
 
 /* ---------------- savestate ---------------- */
@@ -1212,8 +1237,9 @@ static bool aud_sst_loaded(sst_cursor_t *c)
     X(SKIP, aud_stretch, "set by the host each frame")          \
     X(SKIP, aud_last_l, "the level the sink last took")         \
     X(SKIP, aud_last_r, "the level the sink last took")         \
-    X(SKIP, aud_viz, "a display of what was rendered")          \
-    X(SKIP, aud_viz_at, "a display of what was rendered")       \
+    X(SKIP, aud_tap_on, "a debugger's display")                 \
+    X(SKIP, aud_tap, "a debugger's display")                    \
+    X(SKIP, aud_tap_at, "a debugger's display")                 \
     X(SKIP, aud_off, "the streaming sink's; 0 on load")         \
     X(SKIP, aud_carry, "the streaming sink's")                  \
     X(SKIP, aud_carry_n, "the streaming sink's")                \

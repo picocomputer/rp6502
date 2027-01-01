@@ -37,6 +37,19 @@ void mem_show(bool xram, uint16_t addr);
 /* The Profiler window (prof.cc). */
 void prof_draw(const char *title, bool *open);
 
+/* The CPU, VIA and RIA windows (chipwin.cc). */
+void chipwin_cpu_draw(const char *title, bool *open);
+void chipwin_via_draw(const char *title, bool *open);
+void chipwin_ria_draw(const char *title, bool *open);
+
+/* The Memory Heatmap window (heat.cc), and one CPU cycle, with its pins, after
+ * the RIA answered it: what ran, was read or was written there. */
+void heat_draw(const char *title, bool *open);
+void heat_tick(uint64_t pins);
+
+/* The Audio window (audio.cc). */
+void audio_draw(const char *title, bool *open);
+
 /* The instruction that a byte of RAM is part of, as the Disassembler has it:
  * where it begins and its bytes. False for data. */
 bool code_op_at(uint16_t addr, uint16_t *start, uint32_t *size);
