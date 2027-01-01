@@ -111,7 +111,7 @@ static void rp6_light(ImVec4 *c, ImVec4 *o, float *s)
     o[LOOK_STOP_ARROW] = rgb(0x7A4B00);
     o[LOOK_STOP_ROW] = rgb(0xFFD21F, 0.7f);
     o[LOOK_SELECTED] = rgb(0x2F8BF0, 0.4f);
-    o[LOOK_SELECTED_BYTES] = rgb(0x4F9BF5, 0.85f);
+    o[LOOK_SELECTED_BYTES] = rgb(0x9DB9DE, 0.85f);
     o[LOOK_BREAKPOINT] = rgb(0xE5281E);
     o[LOOK_BREAKPOINT_OFF] = rgb(0xE5281E, 0.35f);
     o[LOOK_EDITOR_BREAKPOINT] = rgb(0x1272D8);
@@ -135,8 +135,11 @@ static void imgui_theme(const ImVec4 *c, ImVec4 *o, float *s)
     o[LOOK_STOP_ROW] = ImVec4(1.0f, 0.85f, 0.2f, 0.18f);
     o[LOOK_SELECTED] = c[ImGuiCol_Header];
     o[LOOK_SELECTED].w *= 0.5f;
-    o[LOOK_SELECTED_BYTES] = c[ImGuiCol_Header];
-    o[LOOK_SELECTED_BYTES].w = 0.65f;
+    /* The theme's blue at half its saturation, so that it marks bytes and
+     * does not shout over them. */
+    const ImVec4 &h = c[ImGuiCol_Header];
+    const float grey = (h.x + h.y + h.z) / 3.0f;
+    o[LOOK_SELECTED_BYTES] = ImVec4((h.x + grey) / 2.0f, (h.y + grey) / 2.0f, (h.z + grey) / 2.0f, 0.45f);
     o[LOOK_BREAKPOINT] = ImVec4(0.9f, 0.2f, 0.2f, 1.0f);
     o[LOOK_BREAKPOINT_OFF] = ImVec4(0.9f, 0.2f, 0.2f, 0.35f);
     o[LOOK_EDITOR_BREAKPOINT] = ImVec4(0.3f, 0.6f, 1.0f, 1.0f);
