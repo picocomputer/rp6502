@@ -428,7 +428,9 @@ void mem_draw(const char *title, bool *open)
     const float now = (float)ImGui::GetTime();
     const ImU32 col_changed = look(LOOK_CHANGED);
     const ImU32 col_dim = look(LOOK_DIM_TEXT);
-    const ImU32 col_selected = look(LOOK_SELECTED);
+    /* Behind the bytes of what is chosen: the theme's color of what the pointer
+     * is over, which nothing in this table uses. */
+    const ImU32 col_selected = ImGui::GetColorU32(ImGuiCol_HeaderHovered);
     const ImU32 col_text = ImGui::GetColorU32(ImGuiCol_Text);
     if (ImGui::BeginTable("##memory", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit |
                                              ImGuiTableFlags_Hideable | ImGuiTableFlags_Resizable))

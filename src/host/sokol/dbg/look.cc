@@ -29,7 +29,7 @@ static void imgui_theme(const ImVec4 *c, ImVec4 *o, float *s);
 
 /* Dear ImGui's Dark on a black window, where its frames, headers and stripes
  * stand off, with dimmed text a little brighter and a quieter blue for what
- * the pointer is over and what is chosen. The colors of Dear ImGui's
+ * the pointer is over, fainter for what is chosen. The colors of Dear ImGui's
  * widgets are in c, the debugger's own in o and the strength of a segment's
  * color in s. */
 static void rp6_dark(ImVec4 *c, ImVec4 *o, float *s)
@@ -39,6 +39,7 @@ static void rp6_dark(ImVec4 *c, ImVec4 *o, float *s)
     c[ImGuiCol_TextDisabled] = ImVec4(0.6f, 0.6f, 0.6f, 1.0f);
     c[ImGuiCol_HeaderHovered] = rgb(0x6F99CB, 0.45f);
     imgui_theme(c, o, s);
+    o[LOOK_SELECTED] = rgb(0x6F99CB, 0.27f);
 }
 
 static void rp6_light(ImVec4 *c, ImVec4 *o, float *s)
@@ -112,7 +113,7 @@ static void rp6_light(ImVec4 *c, ImVec4 *o, float *s)
     o[LOOK_CHANGED] = rgb(0xC2410C);
     o[LOOK_STOP_ARROW] = rgb(0x7A4B00);
     o[LOOK_STOP_ROW] = rgb(0xFFD21F, 0.7f);
-    o[LOOK_SELECTED] = c[ImGuiCol_HeaderHovered];
+    o[LOOK_SELECTED] = rgb(0x9DB9DE, 0.5f);
     o[LOOK_BREAKPOINT] = rgb(0xE5281E);
     o[LOOK_BREAKPOINT_OFF] = rgb(0xE5281E, 0.35f);
     o[LOOK_EDITOR_BREAKPOINT] = rgb(0x1272D8);
@@ -134,7 +135,8 @@ static void imgui_theme(const ImVec4 *c, ImVec4 *o, float *s)
     o[LOOK_CHANGED] = ImVec4(1.0f, 0.85f, 0.2f, 1.0f);
     o[LOOK_STOP_ARROW] = ImVec4(1.0f, 0.85f, 0.2f, 1.0f);
     o[LOOK_STOP_ROW] = ImVec4(1.0f, 0.85f, 0.2f, 0.18f);
-    o[LOOK_SELECTED] = c[ImGuiCol_HeaderHovered];
+    o[LOOK_SELECTED] = c[ImGuiCol_Header];
+    o[LOOK_SELECTED].w *= 0.5f;
     o[LOOK_BREAKPOINT] = ImVec4(0.9f, 0.2f, 0.2f, 1.0f);
     o[LOOK_BREAKPOINT_OFF] = ImVec4(0.9f, 0.2f, 0.2f, 0.35f);
     o[LOOK_EDITOR_BREAKPOINT] = ImVec4(0.3f, 0.6f, 1.0f, 1.0f);
