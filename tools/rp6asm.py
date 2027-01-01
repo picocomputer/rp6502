@@ -2211,24 +2211,16 @@ class Region(Place):
 
     def unused(self):
         """How many bytes of its room hold nothing, or None if it has no
-        limit. What takes turns counts once."""
+        limit. What takes turns counts once, and a region in it has all of
+        its bytes."""
         left = self.left()
         if left is None:
             return None
         used = last = 0
-        for start, end in sorted(self.filled()):
+        for start, end in sorted((part.start, part.end) for part in self.parts):
             used += max(end - max(start, last), 0)
             last = max(last, end)
         return self.needs + left - used
-
-    def filled(self):
-        """From where up to where each segment and overlay in it lies, and
-        those in the regions in it."""
-        for part in self.parts:
-            if isinstance(part, Region):
-                yield from part.filled()
-            else:
-                yield part.start, part.end
 
     def room(self):
         """The addresses that it may fill, or None if nothing limits it."""

@@ -2692,7 +2692,7 @@ Assets        bytes
             self.assertEqual([row[19:27].strip() for row in rows], left)
 
     def test_what_is_left_of_a_region(self):
-        """The bytes of its room that hold nothing: what lies beside another counts with it, and what takes turns once."""
+        """The bytes of its room that hold nothing: what lies beside another counts with it, what takes turns once, and a region in it with all its bytes."""
         def overlay(name, size, place):
             return f".overlay {name}, {place}\n.segment S{name}\n .byte [0] * {size}\n.end\n.asset \"{name}\", {name}\n"
 
@@ -2700,7 +2700,7 @@ Assets        bytes
         for text, left in (
             (beside + ".segment T2, in=two\n .res 20", ["70", "0", "70"]),
             (overlay("o1", 30, "in=w") + overlay("o2", 50, "in=w"), ["50", "70", "50"]),
-            (".region one, in=w, size=50\n.segment T1, in=one\n .byte 1\n", ["99", "49"]),
+            (".region one, in=w, size=50\n.segment T1, in=one\n .byte 1\n", ["50", "49"]),
             (beside + overlay("o1", 30, "in=two") + overlay("o2", 50, "in=two"), ["40", "0", "40", "60", "40"]),
             (".segment T1, in=w\n .byte [0] * 10\n" + overlay("o1", 30, "in=w, after=T1") + overlay("o2", 50, "in=w, after=T1")
              + overlay("o3", 20, "in=w, end=w.end"), ["20", "40", "20", "20"]),
