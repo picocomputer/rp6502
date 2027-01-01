@@ -57,6 +57,7 @@ static pace_got_t pace_run(const pace_case_t *c)
         pace_add(&p, dt, true);
         before = t;
         int n = 0;
+        pace_step(&p);
         for (; pace_due(&p); n++)
             pace_ran(&p);
         if (grid < 10)
@@ -210,3 +211,22 @@ UTEST(pace, a_display_forgotten_is_measured_from_the_start)
 }
 
 UTEST_MAIN();
+
+/* catches: a step without an end in a machine whose frame takes longer than a
+ * frame, as with a breakpoint whose condition is asked all the time. */
+UTEST(pace, a_slow_machine_ends_its_step)
+{
+    pace_t p = {0};
+    pace_credit(&p, VGA_FRAME_NS);
+    for (int step = 0; step < 3; step++)
+    {
+        int n = 0;
+        pace_step(&p);
+        for (; n < 100 && pace_due(&p); n++)
+        {
+            pace_credit(&p, 2 * VGA_FRAME_NS);
+            pace_ran(&p);
+        }
+        ASSERT_EQ(PACE_MOST, n);
+    }
+}

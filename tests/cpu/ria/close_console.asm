@@ -30,7 +30,7 @@ wrong:  .byte 0
 
 def test_close_console(emu):
     emu(r"""
-        wait .status.exit == 0
-        expect "lost" not in .stdout
+        wait status.exit == 0
+        expect "lost" not in stdout
         expect "ok\n"
         """)

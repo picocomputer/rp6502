@@ -34,7 +34,7 @@ extern "C"
  * in cli.c because cli.c is also linked without script.c. */
 void script_usage(FILE *out);
 
-/* How RAM and XRAM were filled, for .status: one byte, or a random fill from
+/* How RAM and XRAM were filled, for status: one byte, or a random fill from
  * memseed. */
 void script_set_memory(bool memfill_set, uint8_t memfill, uint32_t memseed);
 
@@ -86,11 +86,30 @@ void script_pause(void);
  * there is none. */
 bool script_continue(void);
 
-/* For expr_host_t: whether a name is one of the machine's, without its dot, and its value unless out
- * is NULL. */
+/* ---- one expression of a debugger ----
+ *
+ * It changes nothing, and uses up no text: an assignment is a mistake. Call with the
+ * machine held. What they give is in the pool, which the caller clears, and a failure
+ * leaves its reason there. */
+value_status_t script_value(value_pool_t *pool, const char *text, value_t *out);
+
+/* What is wrong in the text of one, whatever its names are. */
+value_status_t script_syntax(value_pool_t *pool, const char *text);
+
+/* Whether the text is a name of the program alone, which can have .field and [index]
+ * after it. name is then what program_look_up takes, with the number of each index,
+ * and it may be one that the program has not. Otherwise name is NULL. */
+value_status_t script_name(value_pool_t *pool, const char *text, const char **name, size_t *len);
+
+/* to = value, for an editor that changes what it shows. It happens at once, beside a
+ * line that runs, so a register can be set only while the program is stopped. */
+value_status_t script_assign(value_pool_t *pool, const char *to, const char *value);
+
+/* For expr_host_t: whether a name is one of the machine's, and its value unless out is
+ * NULL. */
 bool script_word(value_pool_t *pool, const char *name, size_t len, value_t *out);
 
-/* Where .clipboard is read, for a window, which keeps no clipboard of its own to
+/* Where clipboard is read, for a window, which keeps no clipboard of its own to
  * read. host_clipboard_get by default. */
 void script_set_clipboard(const char *(*get)(void));
 

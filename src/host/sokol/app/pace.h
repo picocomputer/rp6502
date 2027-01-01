@@ -54,6 +54,8 @@
 #define PACE_FAST_NS ((int64_t)(1e9 / PACE_FAST_HZ))
 
 #define PACE_FRAME_NS ((int64_t)VGA_FRAME_NS)
+// The most frames that are owed at once.
+#define PACE_MOST 3
 // A callback further off its display's period than this is not that display.
 #define PACE_QUICK_NS (PACE_FRAME_NS / 100)
 // A display in the range stays in it until this far outside.
@@ -84,6 +86,7 @@ typedef struct
     bool near;         // the fine measure found the display in the range
     bool follows;      // the display is the machine's frame rate
     bool ran;          // a frame has run in this callback
+    uint8_t left;      // the frames that this step can still run
     int64_t frame_ns;  // a frame of the display followed, smoothed
 } pace_t;
 
@@ -123,9 +126,9 @@ static inline void pace_forget(pace_t *p)
  * makes due are a run of their own for pace_due. */
 static inline void pace_credit(pace_t *p, uint64_t ns)
 {
-    p->debt_ns += ns > 3 * VGA_FRAME_NS ? 3 * PACE_FRAME_NS : (int64_t)ns;
-    if (p->debt_ns > 3 * PACE_FRAME_NS)
-        p->debt_ns = 3 * PACE_FRAME_NS;
+    p->debt_ns += ns > PACE_MOST * VGA_FRAME_NS ? PACE_MOST * PACE_FRAME_NS : (int64_t)ns;
+    if (p->debt_ns > PACE_MOST * PACE_FRAME_NS)
+        p->debt_ns = PACE_MOST * PACE_FRAME_NS;
     p->ran = false;
 }
 
@@ -216,17 +219,26 @@ static inline double pace_speed(const pace_t *p)
     return p->follows && p->frame_ns ? (double)PACE_FRAME_NS / (double)p->frame_ns : 1;
 }
 
+/* A step runs no more frames than can be owed at once. What comes to be owed
+ * while they run is for the next step: a machine slower than the wall clock
+ * always owes a frame, and its steps would otherwise have no end. */
+static inline void pace_step(pace_t *p)
+{
+    p->left = PACE_MOST;
+}
+
 // Whether a frame is due, which pace_ran then takes off the debt.
 static inline bool pace_due(const pace_t *p)
 {
     const int64_t period = p->period_ns < PACE_FRAME_NS ? p->period_ns : PACE_FRAME_NS;
-    return p->debt_ns >= PACE_FRAME_NS - period / 2 + (p->ran ? PACE_EDGE_NS : -PACE_EDGE_NS);
+    return p->left && p->debt_ns >= PACE_FRAME_NS - period / 2 + (p->ran ? PACE_EDGE_NS : -PACE_EDGE_NS);
 }
 
 static inline void pace_ran(pace_t *p)
 {
     p->debt_ns -= PACE_FRAME_NS;
     p->ran = true;
+    p->left--;
 }
 
 #endif /* _HOST_SOKOL_APP_PACE_H_ */

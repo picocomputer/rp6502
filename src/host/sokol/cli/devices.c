@@ -203,7 +203,7 @@ static value_status_t devices_set_keyboard(value_pool_t *pool, const value_t *ke
     return VALUE_OK;
 }
 
-/* ---------------- pad ---------------- */
+/* ---------------- gamepad ---------------- */
 
 static const struct
 {
@@ -253,7 +253,7 @@ static value_t devices_pad(value_pool_t *pool, int player)
     entries[n++] = devices_entry("ry", value_number(s.ry));
     entries[n++] = devices_entry("lt", value_number(s.lt));
     entries[n++] = devices_entry("rt", value_number(s.rt));
-    return value_hash("pad", entries, n, true);
+    return value_hash("gamepad", entries, n, true);
 }
 
 void devices_restate(void)
@@ -281,7 +281,7 @@ static value_status_t devices_set_pad(value_pool_t *pool, int player, const valu
         return status;
     }
     if (!pad->id)
-        return value_fail(pool, VALUE_REFUSED, "pad[%d] is not connected", player);
+        return value_fail(pool, VALUE_REFUSED, "gamepad[%d] is not connected", player);
     int8_t *const sticks[] = {&pad->lx, &pad->ly, &pad->rx, &pad->ry};
     uint8_t *const triggers[] = {&pad->lt, &pad->rt};
     static const char *const stick_names[] = {"lx", "ly", "rx", "ry"}, *const trigger_names[] = {"lt", "rt"};
@@ -315,7 +315,7 @@ static value_status_t devices_set_pad(value_pool_t *pool, int player, const valu
         pad->type = (uint8_t)type;
     }
     if (!known)
-        return devices_no(pool, "pad", key);
+        return devices_no(pool, "gamepad", key);
     devices_restate();
     return status;
 }
@@ -537,7 +537,7 @@ typedef enum
     DEVICES_TABLET,
     DEVICES_COUNT,
 } devices_word_t;
-static const char *const devices_words[] = {"keyboard", "pad", "mouse", "tablet"};
+static const char *const devices_words[] = {"keyboard", "gamepad", "mouse", "tablet"};
 
 static int devices_find(const char *name, size_t len)
 {
@@ -575,7 +575,7 @@ bool devices_set(value_pool_t *pool, const expr_part_t *part, const value_t *v, 
     if (part->count != keys)
         *status = value_fail(pool, VALUE_TYPE, "cannot assign to '%s'", devices_words[word]);
     else if (word != DEVICES_PAD ||
-             (*status = value_in_range(pool, "pad index", &part->keys[0], 0, GAMEPAD_PLAYERS - 1, &player)) == VALUE_OK)
+             (*status = value_in_range(pool, "gamepad index", &part->keys[0], 0, GAMEPAD_PLAYERS - 1, &player)) == VALUE_OK)
         *status = word == DEVICES_KEYBOARD ? devices_set_keyboard(pool, &part->keys[0], v)
                   : word == DEVICES_PAD ? devices_set_pad(pool, (int)player, &part->keys[1], v)
                   : word == DEVICES_MOUSE ? devices_set_mouse(pool, &part->keys[0], v)

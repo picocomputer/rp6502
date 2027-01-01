@@ -97,7 +97,7 @@ def test_one_stop_each_turn(emu):
 def test_wai(emu):
     emu("run to main\nprofile start\nuint8(mode) = 1")
     for turn in range(3):
-        emu("run to goes\nexpect uint8(VIA_IFR) & $40 and .status.x == 1")
+        emu("run to goes\nexpect uint8(VIA_IFR) & $40 and status.x == 1")
     ran = rows(emu)
     holds, goes = ran[emu.sym["holds"]], ran[emu.sym["goes"]]
     assert (holds.runs, goes.runs, goes.cycles) == (3, 3, 2 * 2 + 1), ran
@@ -112,17 +112,17 @@ def test_call_while_held(emu):
             uint8(mode) = {mode}
             run 2
             call twice 21
-            expect .status.a == 42 and .status.pc == {after}
+            expect status.a == 42 and status.pc == {after}
             run 2
             call twice 4
-            expect .status.a == 8 and .status.pc == {after}
+            expect status.a == 8 and status.pc == {after}
             run 2
-            expect .status.x == 1 and .status.pc == {after}
+            expect status.x == 1 and status.pc == {after}
         """)
         ran = rows(emu)
         assert emu.sym[after] not in ran and ran[emu.sym[holds]].runs == 1, ran
         if mode == 2:
-            emu("uint8(mode) = 0\ncall once\nrun to goes\nexpect .status.x == 1\nrun to main")
+            emu("uint8(mode) = 0\ncall once\nrun to goes\nexpect status.x == 1\nrun to main")
             # The interrupt comes while the routine runs, and no other one does.
             emu("uint8(mode) = 1\nrun 2\ncall long\nrun to goes\nrun to main")
 

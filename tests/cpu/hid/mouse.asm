@@ -72,26 +72,26 @@ def test_pointer(emu):
         # default 8 MHz clock and ten 60 Hz frames hold twenty interrupts.
         expect uint8(ticks) == 20
 
-        .mouse.left = 1
+        mouse.left = 1
         wait uint8(mirror) == 1
         expect uint8(buttons, 5) == [1, 0, 0, 0, 0]
 
-        .mouse.x += 60
-        .mouse.y += 40
+        mouse.x += 60
+        mouse.y += 40
         wait uint8(mirror+1) == 60
         expect uint8(buttons, 3) == [1, 60, 40]
         expect uint8(mirror, 3) == [1, 60, 40]
 
-        .mouse.x += 60
-        .mouse.y += 40
+        mouse.x += 60
+        mouse.y += 40
         wait uint8(mirror+1) == 120
         expect uint8(mirror, 3) == [1, 120, 80]
 
-        .mouse.wheel += 3
+        mouse.wheel += 3
         wait uint8(mirror+3) == 3
         expect uint8(buttons, 5) == [1, 120, 80, 3, 0]
 
-        .mouse.left = 0
+        mouse.left = 0
         wait uint8(mirror) == 0
         expect uint8(mirror, 5) == [0, 120, 80, 3, 0]
         """)

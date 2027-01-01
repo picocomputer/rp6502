@@ -62,7 +62,7 @@ def test_dir(rom):
 
     with rp6502.Emu(rom) as emu:
         emu("""
-            wait .status.exit == 0 within 20
+            wait status.exit == 0 within 20
             expect uint8(opendir) == 0
             expect uint8(readdir) == 0
             expect uint8(closedir) == 0

@@ -34,6 +34,9 @@ void program_close(void);
 /* Another number after each open and close. */
 unsigned program_generation(void);
 
+/* Whether rp6asm.py made the program, for which the editor has the script language. */
+bool program_rp6asm(void);
+
 /* NULL when the file has no such thing. */
 const dwarf_info_t *program_info(void);
 const dwarf_line_t *program_lines(void);
@@ -101,8 +104,8 @@ void program_where_xram(uint16_t addr, program_where_t *out);
 typedef enum
 {
     PROGRAM_VALUE,
-    PROGRAM_SIZEOF,
-    PROGRAM_COUNTOF,
+    PROGRAM_SIZE,
+    PROGRAM_COUNT,
     PROGRAM_ADDRESS,
     PROGRAM_NAME, /* the value, and what else is known about it */
 } program_form_t;
@@ -119,17 +122,23 @@ typedef struct
     bool define;
     bool function;
     const dtype_t *type; /* NULL when it is not known */
+    bool has_size;
     uint32_t size;       /* 0 when it is not known */
     dwarf_place_t place; /* of a type: the value begins at offset in it */
     uint32_t offset;
 } program_value_t;
 
-/* Looks up a name. A . leads to a part of a struct, and .size is a size. What is in an
+/* Looks up a name. A . leads to a part of a struct, and .size is a size. A number in [ ]
+ * leads to an element of an array, as scores[1] and balls[2].speed. What is in an
  * overlay with a block has the path of that before it, as dialect5.LINNUM,
  * whatever is loaded. Without the path it is the one in what is loaded now. On
  * a failure why says why, with the words of Symbols in rp6502.py. */
 bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size);
+
+/* Whether the program has the name, whatever is loaded: of anything, or before a . that
+ * leads to something. */
+bool program_has(const char *text, size_t len);
 
 /* Where a name is, in RAM or in XRAM. */
 typedef struct

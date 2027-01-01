@@ -52,6 +52,8 @@ static const char *const program_lacks[] = {"", "has no size", "is not an array"
     X(SKIP, program_lacks)
 SST_TABLE(program, PROGRAM_SST)
 
+bool program_rp6asm(void) { return dwarf_info_rp6asm(program.info); }
+
 const dwarf_info_t *program_info(void) { return program.info; }
 const dwarf_line_t *program_lines(void) { return program.lines; }
 const dwarf_frame_t *program_frames(void) { return program.frames; }
@@ -250,7 +252,7 @@ static uint32_t where_size(const dwarf_name_t *name)
 
 static int where_rank(const dwarf_name_t *name)
 {
-    return name->function ? 4 : name->type ? 3 : name->size ? 2 : name->name[0] != '_';
+    return name->function ? 4 : name->type && where_size(name) ? 3 : name->size ? 2 : name->name[0] != '_';
 }
 
 static void where_build(void)
@@ -427,7 +429,7 @@ static const dwarf_name_t *names_of(const char *text, size_t len, int *count)
 
 #define FOUND_MAX 64
 
-/* A name as a lookup reads it. size and count are 0 when it has none. */
+/* A name as a lookup reads it. */
 typedef struct
 {
     const dwarf_name_t *of;
@@ -435,10 +437,19 @@ typedef struct
     int64_t value;
     bool define;
     bool has_value;
-    uint32_t size, count;
+    bool has_size, has_count;
+    uint32_t size, count; /* 0 when it has none */
     const dtype_t *type;
     uint32_t offset;
 } found_t;
+
+static void measure(found_t *f, const dtype_t *type)
+{
+    f->has_size = dwarf_type_measure(type, &f->size);
+    if (!f->has_size)
+        f->size = 0;
+    f->has_count = dwarf_type_count(type, &f->count);
+}
 
 static found_t whole(const dwarf_name_t *n)
 {
@@ -446,58 +457,101 @@ static found_t whole(const dwarf_name_t *n)
                  .has_value = n->has_value};
     f.type = n->type;
     if (n->type)
-    {
-        f.count = dwarf_type_count(n->type);
-        bool open = dwarf_type_kind(n->type) == DW_KIND_ARRAY && !f.count;
-        f.size = open ? 0 : dwarf_type_size(n->type);
-    }
+        measure(&f, n->type);
     else
-        f.size = n->size;
+        f.has_size = f.size = n->size;
     return f;
 }
 
-/* What the parts after a . lead to: "pos.x" of a variable, or of a struct, where
- * the value is the offset. */
-static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, found_t *out)
+/* Why a name was not found, for the first [ ] that leads nowhere, or "". The name
+ * begins at text. */
+typedef struct
+{
+    const char *text;
+    char why[256];
+} lost_t;
+
+/* Takes the [ ] at part, which has a number. type is then that of the element, and
+ * offset where it begins. */
+static bool element_of(const char **part, const char *end, const dtype_t **type, uint32_t *offset, lost_t *lost)
+{
+    const char *s = *part + 1;
+    const int len = (int)(*part - lost->text);
+    const size_t room = lost->why[0] ? 0 : sizeof lost->why;
+    if (dwarf_type_kind(*type) != DW_KIND_ARRAY)
+    {
+        snprintf(lost->why, room, "'%.*s' is not an array", len, lost->text);
+        return false;
+    }
+    /* One without a count can go on to the end of memory. */
+    const uint32_t step = dwarf_type_size(dwarf_type_row(*type));
+    uint32_t most;
+    if (!dwarf_type_count(*type, &most))
+        most = step ? 0x10000 / step : 0;
+    const bool negative = *s == '-';
+    uint64_t index = 0;
+    for (s += negative; s < end && *s != ']'; s++)
+        index = index > most ? index : index * 10 + (uint64_t)(*s - '0');
+    if (negative || index >= most)
+    {
+        snprintf(lost->why, room, "index of '%.*s' must be in range(0, %u), not %.*s", len, lost->text,
+                 (unsigned)most, (int)(s - *part - 1), *part + 1);
+        return false;
+    }
+    *offset += (uint32_t)index * step;
+    *type = dwarf_type_row(*type);
+    *part = s + 1;
+    return true;
+}
+
+/* What the parts after a name lead to: ".pos.x" and "[1]" of a variable, or of a struct,
+ * where the value is the offset. */
+static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, found_t *out, lost_t *lost)
 {
     const dtype_t *type = n->type;
     uint32_t offset = 0;
-    if (!type)
-        return false;
-    for (const char *part = parts; part <= end;)
+    for (const char *part = parts; part < end;)
     {
-        const char *dot = memchr(part, '.', (size_t)(end - part));
-        size_t len = (size_t)((dot ? dot : end) - part);
+        if (*part == '[')
+        {
+            if (!element_of(&part, end, &type, &offset, lost))
+                return false;
+            continue;
+        }
+        size_t len = 0;
+        part++;
+        while (part + len < end && part[len] != '.' && part[len] != '[')
+            len++;
         const dtype_t *in = type;
         if (dwarf_type_kind(in) == DW_KIND_ARRAY) /* the first one has the names */
             in = dwarf_type_element(in, NULL);
         const dtype_t *next;
-        uint32_t in_it;
+        uint32_t in_it, size;
         if (!dwarf_type_find(in, part, len, &in_it, &next))
         {
-            if (dot || len != 4 || memcmp(part, "size", 4) || !dwarf_type_size(type))
+            if (part + len < end || len != 4 || memcmp(part, "size", 4) || !dwarf_type_measure(type, &size))
                 return false;
-            *out = (found_t){.of = n, .block = OVERLAY_NONE, .value = dwarf_type_size(type), .define = true,
+            *out = (found_t){.of = n, .block = OVERLAY_NONE, .value = size, .define = true,
                              .has_value = true};
             return true;
         }
         type = next;
         offset += in_it;
-        part += len + 1;
+        part += len;
     }
     const bool define = n->kind == DWARF_NAME_TYPE;
     uint16_t addr = 0;
     const bool there = dwarf_place_at(&n->place, offset, dwarf_type_extent(type), &addr);
     *out = (found_t){
         .of = n, .block = OVERLAY_NONE, .value = define ? offset : addr, .define = define, .has_value = define || there,
-        .size = dwarf_type_size(type), .count = dwarf_type_count(type),
         .type = define ? NULL : type, .offset = offset};
+    measure(out, type);
     return true;
 }
 
 /* All that a whole name can mean, but not the structs, which are only for their
  * parts and then after a variable of the same name. */
-static int find_whole(const char *name, size_t len, found_t *out, int max)
+static int find_whole(const char *name, size_t len, found_t *out, int max, lost_t *lost)
 {
     int n, kept = 0;
     const dwarf_name_t *names = names_of(name, len, &n);
@@ -506,14 +560,17 @@ static int find_whole(const char *name, size_t len, found_t *out, int max)
             out[kept++] = whole(&names[i]);
     if (kept)
         return kept;
-    for (const char *dot = name; (dot = memchr(dot, '.', (size_t)(name + len - dot))); dot++)
+    for (const char *dot = name; dot < name + len; dot++)
     {
+        if (*dot != '.' && *dot != '[')
+            continue;
         names = names_of(name, (size_t)(dot - name), &n);
         for (int structs = 0; structs < 2 && !kept; structs++)
             for (int i = 0; i < n && kept < max; i++)
                 if ((names[i].kind == DWARF_NAME_TYPE) == structs)
-                    kept += part_of(&names[i], dot + 1, name + len, &out[kept]);
-        if (n)
+                    kept += part_of(&names[i], dot, name + len, &out[kept], lost);
+        /* An overlay is a name too, and what is in it begins with that. */
+        if (kept)
             return kept;
     }
     return 0;
@@ -521,9 +578,10 @@ static int find_whole(const char *name, size_t len, found_t *out, int max)
 
 /* All that a name can mean. A name is a path, as dialect5.LINNUM, and one that
  * is not the whole of any is looked for in each overlay: LINNUM. */
-static int find(const char *name, size_t len, found_t *out)
+static int find(const char *name, size_t len, found_t *out, lost_t *lost)
 {
-    int kept = find_whole(name, len, out, FOUND_MAX);
+    *lost = (lost_t){.text = name};
+    int kept = find_whole(name, len, out, FOUND_MAX, lost);
     char path[512];
     if (kept)
         return kept;
@@ -532,11 +590,42 @@ static int find(const char *name, size_t len, found_t *out)
         const int size = snprintf(path, sizeof path, "%s.%.*s", program.overlays.at[i].name, (int)len, name);
         if (size >= (int)sizeof path)
             continue;
-        const int more = find_whole(path, (size_t)size, out + kept, FOUND_MAX - kept);
+        lost->text = path + size - len;
+        const int more = find_whole(path, (size_t)size, out + kept, FOUND_MAX - kept, lost);
         for (int k = 0; k < more; k++)
             out[kept++].block = i;
     }
     return kept;
+}
+
+/* Whether a name of the program is the text, or begins with it and a dot. */
+static bool has_whole(const char *text, size_t len)
+{
+    int n;
+    const dwarf_name_t *names = dwarf_info_names(program.info, &n);
+    for (int lo = 0, hi = n; lo < hi;)
+    {
+        const int mid = (lo + hi) / 2, c = strncmp(names[mid].name, text, len);
+        if (!c && (!names[mid].name[len] || names[mid].name[len] == '.'))
+            return true;
+        if (c < 0 || (!c && names[mid].name[len] < '.'))
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return false;
+}
+
+bool program_has(const char *text, size_t len)
+{
+    char path[512];
+    bool has = has_whole(text, len);
+    for (int i = 0; i < program.overlays.count && !has; i++)
+    {
+        const int size = snprintf(path, sizeof path, "%s.%.*s", program.overlays.at[i].name, (int)len, text);
+        has = size < (int)sizeof path && has_whole(path, (size_t)size);
+    }
+    return has;
 }
 
 /* Whether an overlay is inside one that is loaded now. */
@@ -574,10 +663,14 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size)
 {
     found_t found[FOUND_MAX];
-    const int n = find_loaded(found, find(text, len, found));
+    lost_t lost;
+    const int n = find_loaded(found, find(text, len, found, &lost));
     if (!n)
     {
-        snprintf(why, why_size, "symbol '%.*s' is not defined", (int)len, text);
+        if (lost.why[0])
+            snprintf(why, why_size, "%s", lost.why);
+        else
+            snprintf(why, why_size, "symbol '%.*s' is not defined", (int)len, text);
         return false;
     }
     int kept = 0;
@@ -592,10 +685,10 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     for (int i = 0; i < kept; i++)
     {
         const found_t *f = &found[i];
-        bool has = form == PROGRAM_SIZEOF ? f->size > 0
-                   : form == PROGRAM_COUNTOF ? f->count > 0
+        bool has = form == PROGRAM_SIZE ? f->has_size
+                   : form == PROGRAM_COUNT ? f->has_count
                    : f->has_value || (form == PROGRAM_NAME && f->of->place.count);
-        int64_t value = form == PROGRAM_SIZEOF ? f->size : form == PROGRAM_COUNTOF ? f->count : f->value;
+        int64_t value = form == PROGRAM_SIZE ? f->size : form == PROGRAM_COUNT ? f->count : f->value;
         if (!has)
         {
             missing++;
@@ -609,19 +702,23 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
         else if (value != first)
             agree = false;
     }
-    bool measure = form == PROGRAM_SIZEOF || form == PROGRAM_COUNTOF;
-    if (!kept || (measure && missing == kept))
-        snprintf(why, why_size, "'%.*s' %s", (int)len, text, program_lacks[form]);
+    const bool measured = form == PROGRAM_SIZE || form == PROGRAM_COUNT;
+    const char *lacks = program_lacks[form];
+    for (int i = 0; i < kept && form == PROGRAM_COUNT; i++)
+        if (dwarf_type_kind(found[i].type) == DW_KIND_ARRAY)
+            lacks = "has no count";
+    if (!kept || (measured && missing == kept))
+        snprintf(why, why_size, "'%.*s' %s", (int)len, text, lacks);
     else if (missing == kept)
         snprintf(why, why_size, "'%.*s' is not in %s", (int)len, text,
                  split ? "memory as it is declared" : "the linked program");
     else if (!missing && agree)
     {
         *out = (program_value_t){
-            .value = first, .address = !measure && !from->define && !from->of->number,
+            .value = first, .address = !measured && !from->define && !from->of->number,
             .xram = from->of->xram, .overlay = from->of->overlay,
             .has_value = from->has_value, .define = from->define, .function = from->of->function,
-            .type = from->type, .size = from->size, .place = from->of->place, .offset = from->offset};
+            .type = from->type, .has_size = from->has_size, .size = from->size, .place = from->of->place, .offset = from->offset};
         return true;
     }
     else
@@ -652,7 +749,8 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
 int program_places(const char *text, size_t len, program_place_t *out, int max, char *why, size_t why_size)
 {
     found_t found[FOUND_MAX];
-    const int n = find(text, len, found);
+    lost_t lost;
+    const int n = find(text, len, found, &lost);
     bool turns = n > 1;
     for (int i = 0; i < n && turns; i++)
     {

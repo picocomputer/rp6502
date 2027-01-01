@@ -23,7 +23,8 @@ draw:   ldx #100                ; 100 turns
 @more:  dex
         bne @more
         rts
-        .byte "the walls of the castle are thick and cold"
+bricks: .int16 5, 6
+words:  .byte "the walls of the castle are thick and "
 .end
 
 .in cave.CAVE
@@ -117,8 +118,17 @@ x:      .res int16
 y:      .res 2
 spin:   .res int8 * 2
 .end
+.struct Status
+pc:     .res uint8
+pad:    .res uint8
+.end
 .segment ROOM
 ball:   .res Ball
+balls:  .res Ball * 3
+one:    .res Ball * 1
+none:   .res int8 * 0
+mouse:  .res uint8
+status: .res Status
 
 def test_canvas_size(emu):
     """A screenshot has the size of the canvas."""
@@ -136,17 +146,17 @@ def test_routines(emu):
     emu("""
         run to main
         call twice 21 1 9
-        expect .status.a == 42 and .status.x == 9 and .status.y == 9
-        call twice .status.a
-        expect .status.a == 84
+        expect status.a == 42 and status.x == 9 and status.y == 9
+        call twice status.a
+        expect status.a == 84
         # The program goes on with the registers that it had.
         run to main
-        expect .status.a == $5A and .status.x == $A5 and .status.y == $3C
+        expect status.a == $5A and status.x == $A5 and status.y == $3C
         run 1
         call twice 1
-        expect .status.a == 2
+        expect status.a == 2
         run to main
-        expect .status.a == $5A and .status.x == $A5 and .status.y == $3C
+        expect status.a == $5A and status.x == $A5 and status.y == $3C
         uint8(deep) = 0
         call recurse 7
         expect uint8(deep) == 7
@@ -155,38 +165,38 @@ def test_routines(emu):
 ; catches: a call that times out and leaves its registers, its stack or its place behind.
 def test_call_that_does_not_return(emu):
     for routine in "main", "forever":
-        before = emu("run to main\n.status")
+        before = emu("run to main\nstatus")
         try:
             emu(f"call {routine} 1 2 3")
         except rp6502.ScriptError as e:
             assert e.reason.startswith(f"call {routine} 1 2 3 timed out after 600 frames at $"), e
         else:
             raise AssertionError("it returned")
-        assert emu(".status") == before
-        emu("run to main\nexpect .status.a == $5A and .status.x == $A5 and .status.y == $3C and .status.sp == %d" % before["sp"])
+        assert emu("status") == before
+        emu("run to main\nexpect status.a == $5A and status.x == $A5 and status.y == $3C and status.sp == %d" % before["sp"])
 
 ; catches: a register that is set in the middle of an instruction, or lost after a call.
 def test_registers_of_the_6502(emu):
     emu("""
         run 1
-        .status.pc = reset
-        expect .status.pc == reset
+        status.pc = reset
+        expect status.pc == reset
         run to main
-        .status.a = 1
-        .status.x = 2
-        .status.y += 3
-        expect .status.pc == main
+        status.a = 1
+        status.x = 2
+        status.y += 3
+        expect status.pc == main
         run to second
-        expect .status.a == 1 and .status.x == 2 and .status.y == $3F
+        expect status.a == 1 and status.x == 2 and status.y == $3F
         call twice 5
-        .status.x = 7
-        .status.sp -= 1
-        .status.p |= 8
+        status.x = 7
+        status.sp -= 1
+        status.p |= 8
         run to main
-        expect .status.a == 1 and .status.x == 7 and .status.sp == $FC and .status.p & 8
+        expect status.a == 1 and status.x == 7 and status.sp == $FC and status.p & 8
     """)
     for turn in range(20):
-        emu("run 1\n.status.a = 77\nexpect .status.a == 77\nrun to main\nexpect .status.a == 77")
+        emu("run 1\nstatus.a = 77\nexpect status.a == 77\nrun to main\nexpect status.a == 77")
 
 ; catches: a savestate made after call that has the routine's registers.
 def test_state_after_call(emu):
@@ -197,29 +207,29 @@ def test_state_after_call(emu):
         call twice 3
         state load "called.sta"
         run to main
-        expect .status.a == $5A and .status.x == $A5 and .status.y == $3C
+        expect status.a == $5A and status.x == $A5 and status.y == $3C
     """)
 
 ; catches: a routine that returns to where the machine before stood.
 def test_call_in_another_machine(emu):
-    rom = emu(".status.rom")
+    rom = emu("status.rom")
     emu(f"""
         run to main
         state save "main.sta"
         run to second
         state load "main.sta"
-        expect .status.pc == main
+        expect status.pc == main
         call twice 3
-        expect .status.a == 6 and .status.pc == main
+        expect status.a == 6 and status.pc == main
         stop
         start
         call twice 3
-        expect .status.a == 6
+        expect status.a == 6
         run to main
         stop
         load "{rom}"
         call twice 3
-        expect .status.a == 6
+        expect status.a == 6
     """)
 
 def profile(emu):
@@ -230,7 +240,7 @@ def profile(emu):
 
 ; catches: counts of the program before kept under the overlays of the next one.
 def test_profile_of_the_next_program(emu):
-    rom = emu(".status.rom")
+    rom = emu("status.rom")
     emu(f"""
         run to main
         profile start
@@ -299,20 +309,62 @@ def test_types(emu):
     for name, kind, value in [
         ("cold", "int16", -5), ("steps", "int8[3]", [-1, 0, 127]), ("depth", "int24", -100000), ("debt", "int64", -2),
         ("stars", "uint64", 2**64 - 1), ("turns", "uint16", emu("uint16(turns)")), ("ball.x", "int16", -3),
-        ("ball.spin", "int8[2]", [-128, 1]), ("ball", "struct Ball", {"x": -3, "y": None, "spin": [-128, 1]}),
+        ("ball.spin", "int8[2]", [-128, 1]), ("ball", "Ball", {"x": -3, "y": None, "spin": [-128, 1]}),
+        ("steps[2]", "int8", 127), ("ball.spin[0]", "int8", -128), ("balls[1]", "Ball", emu("val(balls[1])")),
     ]:
         got = emu(name)
-        assert got == {"address": emu(f"{name} + 0"), "type": kind, "value": value}, got
-    for name, size in ("bare", 2), ("pair", 4), ("ball.y", 2):
+        want = {"addr": emu(f"{name} + 0"), "size": emu(f"size({name})"), "type": kind, "val": value, "overlay": None}
+        assert got == want and list(got) == list(want), got
+        assert [emu(f"{part}({name})") for part in want] == list(want.values()), got
+    for name, size in ("bare", 2), ("pair", 4), ("pair[1]", 2), ("ball.y", 2):
         got = emu(name)
-        assert got == {"address": emu(f"{name} + 0"), "size": size, "type": None}, got
+        assert got == {"addr": emu(f"{name} + 0"), "size": size, "type": None, "val": None, "overlay": None}, got
+    assert emu("type(balls)") == "Ball[3]" and emu("size(balls)") == 18 and emu("[count(balls), count(ball.spin), count(pair)]") == [3, 2, 2]
+    # An array of one element, and one of none.
+    assert emu("[count(one), count(none), size(none)]") == [1, 0, 0] and emu("type(one)") == "Ball[1]" and emu("type(none)") == "int8[0]"
+    assert emu("val(one[0].x) = 3\nval(one)") == [emu("val(one[0])")] and emu("val(none)") == [] and emu("val(one[0].x)") == 3
+    assert emu("balls[2].spin[1] - balls") == 17 and emu("addr(pair[1]) - pair") == 2
+    emu("""
+        val(balls[2].x) = -7
+        val(balls[2].x) += 1
+        expect val(balls[uint8(pair[1])].x) == -6 == int16(balls + 12)
+        val(balls[1].spin) = [4, 6]
+        val(balls[1].spin) = [5]
+        expect val(balls[1].spin) == [5, 6]
+        val(steps) = [7, -8]
+        expect val(steps) == [7, -8, 127] and val(steps)[-1] == 127
+        val(stars) = $FFFFFFFFFFFFFFFF
+        val(debt) = -(2 ** 63)
+        expect val(stars) == 18446744073709551615 and val(debt) == -9223372036854775808
+        # A variable with the name of a part of the machine.
+        val(mouse) = 200
+        mouse.left = 1
+        expect val(mouse) == 200 == uint8(mouse) and mouse.x == 0 and uint8(mouse + 0) == 200
+        expect addr(mouse) != 0 and mouse.left
+        val(status.pad) = 7
+        expect addr(status.pad) == addr(status) + 1 and val(status) == val(status) and val(status).pad == 7 and status.pc == main
+    """)
+    for line, why in [
+        ("val(steps) = [1, 2, 3, 4]", "expected at most 3 elements, got 4"), ("val(steps) = [1, 200]", "int8 must be in range(-128, 128), not 200"),
+        ("val(ball) = 1", "cannot assign to a whole struct: 'ball'"), ("val(balls) = [1]", "cannot assign to a whole struct: 'balls'"),
+        ("val(turns) = -1", "uint16 must be in range(0, 65536), not -1"), ("val(bare)", "'bare' has no type"),
+        ("steps[3]", "index of 'steps' must be in range(0, 3), not 3"), ("cold[0]", "'cold' is not an array"),
+        ("val(steps) += 1", "unsupported operand type(s) for +: 'list' and 'int'"), ("mouse", None),
+        ("one[1]", "index of 'one' must be in range(0, 1), not 1"), ("none[0]", "index of 'none' must be in range(0, 0), not 0"),
+    ]:
+        try:
+            got = emu(line)
+            assert why is None and got == {"left": True}, (line, got)
+        except rp6502.ScriptError as e:
+            assert e.reason == why, (line, e.reason)
+    assert emu("val(steps)") == [7, -8, 127]
 
 def test_memories(emu):
     emu("run to main\ncall to_castle")
     assert emu("uint8(draw)") == 0xA2 and emu("uint8(draw + 1)") == 100
     assert emu("uint8(draw, 2)") == [0xA2, 0x64] and emu("uint16(0x4000)") == 0x64A2
     assert emu("draw + 1") == 0x4001
-    assert emu("draw") == {"address": 0x4000, "type": "function", "overlay": "castle"}
+    assert emu("draw") == {"addr": 0x4000, "size": emu("size(draw)"), "type": "function", "val": None, "overlay": "castle"}
     # Both ways of writing are for an overlay too.
     emu("uint8(draw + 1) = 5\nexpect uint8(draw + 1) == 5\npoke uint8(draw + 1) 6\nexpect uint8(draw + 1) == 6")
     # catches: the first address of an overlay that is read as a number of RAM, whatever is loaded.

@@ -230,7 +230,7 @@ def check_symbols(scratch):
         "hero_t": 0x300, "hero_t.b": 4, "hero_t.high": 7,
     }.items():  # fmt: skip
         same(name, look(symbols, name), wanted)
-    same("sizeof(split)", symbols.sizeof("split"), 8)
+    same("size(split)", symbols.size("split"), 8)
 
     # catches: elements of a size that no number has, an array of one, and no
     # size for a variable of a source that is outside the project folder
@@ -242,7 +242,7 @@ def check_symbols(scratch):
     symbols = rp6502.Symbols(elf)
     same("countof in cc65", [symbols.lines[n][0][3:5] for n in sizes], [(20, 4), (1, 1), (1, None), (6, 3)])
     # catches: bytes among the code without the size that the linker tells
-    same("sizeof in cc65", symbols.sizeof("msg"), 6)
+    same("size in cc65", symbols.size("msg"), 6)
     # catches: no place for what a file with no code defines, the line of the
     # code after a label for the line of the label, and the file of the unit
     # for one that it includes

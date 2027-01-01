@@ -194,7 +194,9 @@ static bool script_crc(const char *name, size_t len, uint32_t *crc)
 }
 
 static const expr_host_t script_host = {
-    .lookup = memory_lookup,
+    .lookup = names_lookup,
+    .has = program_has,
+    .assign = names_assign,
     .word = script_word,
     .read = memory_read,
     .write = memory_write,
@@ -202,6 +204,87 @@ static const expr_host_t script_host = {
     .crc = script_crc,
     .found = capture_found,
 };
+
+/* ---------------- one expression ---------------- */
+
+static void script_unused(const char *end) { (void)end; }
+
+/* What only reads. */
+static const expr_host_t script_reader = {
+    .lookup = names_lookup,
+    .has = program_has,
+    .word = script_word,
+    .read = memory_read,
+    .crc = script_crc,
+    .found = script_unused,
+};
+
+value_status_t script_value(value_pool_t *pool, const char *text, value_t *out)
+{
+    expr_t e;
+    expr_start(&e, &script_reader, pool, text, strlen(text));
+    return expr_read(&e, "", out);
+}
+
+value_status_t script_name(value_pool_t *pool, const char *text, const char **name, size_t *len)
+{
+    expr_t e;
+    expr_only_t only;
+    expr_start(&e, &script_reader, pool, text, strlen(text));
+    const value_status_t status = expr_alone(&e, &only, name, len);
+    if (only != EXPR_ONLY_NAME)
+        *name = NULL;
+    return status;
+}
+
+value_status_t script_syntax(value_pool_t *pool, const char *text)
+{
+    expr_t e;
+    expr_start(&e, &script_reader, pool, text, strlen(text));
+    return expr_syntax(&e);
+}
+
+static value_status_t script_set_now(value_pool_t *pool, const expr_part_t *part, const value_t *value)
+{
+    const bool seed = part->count == 1 && part->keys[0].kind == VALUE_TEXT &&
+                      script_same("seed", part->keys[0].text, part->keys[0].count);
+    if (script_same("status", part->name, part->len) && !seed && !dbg_is_stopped())
+        return value_fail(pool, VALUE_REFUSED, "the program is running");
+    const value_status_t status = script_set(pool, part, value);
+    if (status == VALUE_OK && status_pending() && dbg_is_stopped())
+        status_settle();
+    return status;
+}
+
+/* What uses up no text. */
+static const expr_host_t script_writer = {
+    .lookup = names_lookup,
+    .has = program_has,
+    .assign = names_assign,
+    .word = script_word,
+    .read = memory_read,
+    .write = memory_write,
+    .set = script_set_now,
+    .crc = script_crc,
+    .found = script_unused,
+};
+
+value_status_t script_assign(value_pool_t *pool, const char *to, const char *value)
+{
+    expr_t e;
+    bool assigned;
+    value_t unused;
+    value_status_t status = script_syntax(pool, to);
+    if (status == VALUE_OK)
+        status = script_syntax(pool, value);
+    if (status != VALUE_OK)
+        return status;
+    const size_t size = strlen(to) + strlen(value) + sizeof " = ";
+    char *line = value_alloc(pool, size);
+    snprintf(line, size, "%s = %s", to, value);
+    expr_start(&e, &script_writer, pool, line, size - 1);
+    return expr_statement(&e, &assigned, &unused);
+}
 
 static void script_read(const char *text, size_t len)
 {
@@ -267,7 +350,7 @@ static bool script_waits(void) { return script.elapsed < script.budget; }
 
 /* ---------------- expect and wait ---------------- */
 
-/* Works out the condition. A text alone is one in .stdout. */
+/* Works out the condition. A text alone is one in stdout. */
 static value_status_t script_holds(bool *holds, value_t *v)
 {
     expr_t *e = &script.e;
@@ -392,7 +475,7 @@ static value_status_t script_run(void)
     }
     value_t v;
     int overlay;
-    value_status_t status = expr_read(&script.e, "within", &v);
+    value_status_t status = expr_address(&script.e, "within", &v);
     if (status == VALUE_OK)
         status = memory_code(&script.pool, &v, &script.e.origin, &script.addr, &overlay);
     if (status == VALUE_OK)
@@ -427,7 +510,7 @@ static value_status_t script_call(void)
     value_pool_t *pool = &script.pool;
     value_t v;
     int overlay, registers[3] = {-1, -1, -1};
-    value_status_t status = expr_read(&script.e, NULL, &v);
+    value_status_t status = expr_address(&script.e, NULL, &v);
     if (status == VALUE_OK)
         status = memory_code(pool, &v, &script.e.origin, &script.addr, &overlay);
     static const char *const names[] = {"register a", "register x", "register y"};
@@ -825,7 +908,10 @@ static value_status_t script_statement(void)
     size_t len;
     bool assigned = false;
     script.has_value = true;
-    const expr_only_t only = expr_alone(&script.e, &name, &len);
+    expr_only_t only;
+    value_status_t status = expr_alone(&script.e, &only, &name, &len);
+    if (status != VALUE_OK)
+        return status;
     if (only == EXPR_ONLY_NAME)
         return names_describe(&script.pool, name, len, &script.value);
     const capture_stream_t stream = only == EXPR_ONLY_WORD ? capture_stream(name, len) : CAPTURE_COUNT;
@@ -835,7 +921,7 @@ static value_status_t script_statement(void)
         capture_drop(stream);
         return VALUE_OK;
     }
-    const value_status_t status = expr_statement(&script.e, &assigned, &script.value);
+    status = expr_statement(&script.e, &assigned, &script.value);
     script.has_value = !assigned;
     if (status == VALUE_OK && status_pending() && dbg_is_stopped())
         status_settle();

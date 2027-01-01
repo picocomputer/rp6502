@@ -12,6 +12,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 /* The values of the script language, with the rules that Python 3 has for them:
  * whole numbers, True and False, None, texts, lists, and hashes, which only the
  * machine makes. A number is from -2**63 to 2**64-1, and one that is not is an
@@ -157,5 +162,9 @@ size_t value_character(const char *s, const char *end);
 /* Writes the UTF-8 of a code point and returns its length, or 0 for no
  * character. */
 size_t value_utf8(uint32_t code, char out[4]);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _HOST_SOKOL_CLI_VALUE_H_ */

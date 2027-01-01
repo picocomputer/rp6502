@@ -19,7 +19,7 @@ def test_opl_exit(emu):
     assert max(record(emu).peaks()), "no sound before the exit"
     # The second frame after the exit is silent.
     emu("""
-        wait .status.exit == 0 within 20
+        wait status.exit == 0 within 20
         run 1
         """)
     assert not max(record(emu).peaks()), "sound after the exit"

@@ -58,7 +58,7 @@ def test_savecp(emu):
         wait "in 437\r\n"
         state load "cp.sst"
         uint8(go) = 2
-        wait .status.exit == 0
+        wait status.exit == 0
         expect uint16(count) == 2
         expect uint8(errno) == 0
         expect uint8(text, 2) == ['h', 'i']

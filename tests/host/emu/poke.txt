@@ -4,7 +4,7 @@
 
 run 40
 expect "Disconnected"
-expect "Select" not in .stdout
+expect "Select" not in stdout
 
 # $80 in the first byte is the connected bit and $08 in the fourth is Start.
 uint8(gamepad) = [$80, $00, $00, $08]

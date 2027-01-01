@@ -92,9 +92,9 @@ def test_chain(rom):
             wait "launcher "
             wait "/chain.rp6502\nchild exec\nchild\nlauncher "
             wait "/chain.rp6502\nback 0007\n"
-            wait .status.exit == 0
+            wait status.exit == 0
             run 10
-            expect "launcher" not in .stdout
+            expect "launcher" not in stdout
 
             # Loaded by a relative path, it has its absolute one when it
             # comes back.
@@ -102,7 +102,7 @@ def test_chain(rom):
             wait "launcher "
             wait "/chain.rp6502\nchild exec\nchild\nlauncher "
             wait "/chain.rp6502\nback 0007\n"
-            wait .status.exit == 0
+            wait status.exit == 0
             """)
 
     # A folder with such a name is for POSIX only, as in the libretro
@@ -117,7 +117,7 @@ def test_chain(rom):
             # none of its characters. So the launcher is the null drive's
             # ROM, and it comes back by its ":name".
             wait "launcher :launcher.rp6502\nchild exec\nchild\nlauncher :launcher.rp6502\nback 0007\n"
-            wait .status.exit == 0
+            wait status.exit == 0
 
             # A ROM loaded from a drive leaves the machine with no ROM on
             # no drive, so its savestate names none.
@@ -143,18 +143,18 @@ def test_chain_quit(rom):
             # Alt-F4 in a launcher's child exits it as exit(-1), and the
             # launcher is back with the code, 65535, not the 7 of the ROM that
             # exited before. In the launcher itself, Alt-F4 is an ordinary key.
-            wait .status.exit == 7
+            wait status.exit == 7
             load "chain.rp6502"
             wait "waiting\n"
             input f4+alt
             wait "back FFFF\n"
-            wait .status.exit == 0
+            wait status.exit == 0
 
             # A stop brings the launcher back too.
             load "chain.rp6502"
             wait "waiting\n"
             stop
-            expect .status.exit == None
+            expect status.exit == None
             wait "back 0000\n"
-            wait .status.exit == 0
+            wait status.exit == 0
             """)

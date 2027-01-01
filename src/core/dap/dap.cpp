@@ -711,6 +711,7 @@ struct VarNode
 {
     Where where;
     const dtype_t *type;
+    std::string name; /* the variable with its parts, as in the source */
 };
 std::vector<VarNode> g_varnodes; /* index i -> variablesReference 1000+i */
 /* The same for the debug overlay's windows (dap_view.h), apart from the
@@ -720,9 +721,9 @@ std::vector<VarNode> g_viewnodes;
 std::vector<VarNode> *g_nodes = &g_varnodes;
 std::vector<uint32_t> g_viewsizes; /* the bytes of each variable made for the overlay, in order */
 
-int var_ref(const Where &w, const dtype_t *t)
+int var_ref(const Where &w, const dtype_t *t, const std::string &name)
 {
-    g_nodes->push_back({w, t});
+    g_nodes->push_back({w, t, name});
     return 1000 + (int)g_nodes->size() - 1;
 }
 
@@ -1002,9 +1003,10 @@ bool type_expandable(const dtype_t *t)
 }
 
 /* Build a DAP Variable for (name, where, type). type == nullptr -> an untyped
- * hex word (the cc65 path): `width` bytes wide (1/2/4), defaulting to 2. */
+ * hex word (the cc65 path): `width` bytes wide (1/2/4), defaulting to 2. path is
+ * the whole name of a part. */
 dap::Variable make_var(const std::string &name, const Where &where, const dtype_t *t,
-                       int width = 0)
+                       int width = 0, const std::string &path = "")
 {
     dap::Variable v;
     v.name = name;
@@ -1021,7 +1023,7 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
         else if (parts && type_expandable(t))
         {
             v.value = dwarf_type_name(t);
-            v.variablesReference = var_ref(where, t);
+            v.variablesReference = var_ref(where, t, path.empty() ? name : path);
         }
         else if (dwarf_place_in_caller(&where.place, where.at, dwarf_type_extent(t)))
             v.value = "<in a register that the called function may use>";
@@ -1084,7 +1086,7 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     }
     }
     if (type_expandable(t))
-        v.variablesReference = var_ref(where, t);
+        v.variablesReference = var_ref(where, t, path.empty() ? name : path);
     return v;
 }
 
@@ -1108,7 +1110,7 @@ std::vector<dap::Variable> expand_node(VarNode n, size_t first = 0, size_t count
         {
             char nm[24];
             snprintf(nm, sizeof nm, "[%u]", (unsigned)i);
-            out.push_back(make_var(nm, part_of(n.where, (uint32_t)i * es, e), e));
+            out.push_back(make_var(nm, part_of(n.where, (uint32_t)i * es, e), e, 0, n.name + nm));
         }
         if (c > lim && first <= lim && lim - first < count)
         {
@@ -1135,7 +1137,7 @@ std::vector<dap::Variable> expand_node(VarNode n, size_t first = 0, size_t count
             if (!dwarf_type_member(t, i, &nm, &off, &mt))
                 continue;
             if (at >= first && at - first < count)
-                out.push_back(make_var(nm ? nm : "", part_of(n.where, off, mt), mt));
+                out.push_back(make_var(nm ? nm : "", part_of(n.where, off, mt), mt, 0, n.name + "." + (nm ? nm : "")));
             at++;
         }
         break;
@@ -1155,12 +1157,14 @@ std::vector<dap::Variable> expand_node(VarNode n, size_t first = 0, size_t count
 }
 
 /* ---- expression evaluation --------------------------------------------------
- * A small C-ish evaluator shared by EvaluateRequest (watch/hover),
- * SetVariable/SetExpression (target + RHS), and breakpoint conditions. Reuses the
- * DWARF/cc65 symbol resolvers, the dtype_t graph, and make_var() for formatting.
- * Reads sram[] + the source map, so every caller holds the machine lock: the
- * reader thread's handlers and the condition filter on the machine's. cc65 has no
- * type graph, so member/typed-index there report an honest error. */
+ * The expressions of a program that rp6asm.py made are those of the script language
+ * (script.h). For any other program there is a small C-ish evaluator shared by
+ * EvaluateRequest (watch/hover), SetVariable/SetExpression (target + RHS), and
+ * breakpoint conditions. Reuses the DWARF/cc65 symbol resolvers, the dtype_t graph,
+ * and make_var() for formatting. Both read sram[] + the source map, so every caller
+ * holds the machine lock: the reader thread's handlers and the condition filter on
+ * the machine's. cc65 has no type graph, so member/typed-index there report an honest
+ * error. */
 
 struct EvalResult : Where
 {
@@ -1171,18 +1175,28 @@ struct EvalResult : Where
     const dtype_t *type = nullptr; /* null on the cc65 (untyped) path */
     int width = 2;                 /* byte width when type == null */
     int64_t ival = 0;              /* value of a computed rvalue */
+    bool big = false;              /* ival has the bits of a uint64_t */
     bool has_ival = false;         /* true -> rvalue, not a memory lvalue */
 };
 
-EvalResult ev_rvalue(int64_t v)
+EvalResult ev_rvalue(int64_t v, bool big = false)
 {
     EvalResult r;
     r.ok = true;
     r.has_ival = true;
     r.ival = v;
+    r.big = big;
     r.width = 2;
     return r;
 }
+
+/* A number of C in 64 bits. Only a uint64_t has no sign, and what one is worked out
+ * with has none either. */
+struct Number
+{
+    int64_t bits = 0;
+    bool big = false;
+};
 
 int64_t load_scalar(const EvalResult &e)
 {
@@ -1199,6 +1213,20 @@ int64_t load_scalar(const EvalResult &e)
             return sign_extend(raw, bits);
     }
     return (int64_t)raw;
+}
+
+Number load_number(const EvalResult &e)
+{
+    if (e.has_ival) return {e.ival, e.big};
+    int at;
+    const int bits = dwarf_type_bits(e.type, &at);
+    return {load_scalar(e), dwarf_type_kind(e.type) == DW_KIND_BASE && dwarf_type_encoding(e.type) == DW_ATE_unsigned &&
+                                dwarf_type_size(e.type) == 8 && (!bits || bits == 64)};
+}
+
+std::string number_text(const Number &n)
+{
+    return n.big ? std::to_string((uint64_t)n.bits) : std::to_string(n.bits);
 }
 
 /* Write value to the little-endian bytes of e, or to its bits. */
@@ -1381,7 +1409,8 @@ struct Eval
         if (*p == ')' || *p == ']') fail(std::string("unmatched '") + *p + "'");
         else if (*p) unexpected();
     }
-    int64_t scalar(const EvalResult &v) { return there(v) ? load_scalar(v) : 0; }
+    Number number_of(const EvalResult &v) { return there(v) ? load_number(v) : Number(); }
+    int64_t scalar(const EvalResult &v) { return number_of(v).bits; }
 
     std::string ident()
     {
@@ -1444,7 +1473,7 @@ struct Eval
         for (;;)
         {
             skip();
-            char c0 = p[0], c1 = p[1];
+            char c0 = p[0], c1 = c0 ? p[1] : 0;
             int op = 0; /* 1:<  2:>  3:<=  4:>= */
             if (c0 == '<' && c1 == '=') { op = 3; p += 2; }
             else if (c0 == '>' && c1 == '=') { op = 4; p += 2; }
@@ -1453,8 +1482,10 @@ struct Eval
             else break;
             EvalResult b = add();
             if (err) return a;
-            int64_t x = scalar(a), y = scalar(b);
-            bool r = op == 1 ? x < y : op == 2 ? x > y : op == 3 ? x <= y : x >= y;
+            const Number x = number_of(a), y = number_of(b);
+            const bool less = x.big || y.big ? (uint64_t)x.bits < (uint64_t)y.bits : x.bits < y.bits;
+            const bool same = x.bits == y.bits;
+            bool r = op == 1 ? less : op == 2 ? !less && !same : op == 3 ? less || same : !less;
             a = ev_rvalue(r ? 1 : 0);
         }
         return a;
@@ -1471,8 +1502,9 @@ struct Eval
             p++;
             EvalResult b = mul();
             if (err) return a;
-            uint64_t x = (uint64_t)scalar(a), y = (uint64_t)scalar(b);
-            a = ev_rvalue((int64_t)(op == '+' ? x + y : x - y));
+            const Number m = number_of(a), n = number_of(b);
+            uint64_t x = (uint64_t)m.bits, y = (uint64_t)n.bits;
+            a = ev_rvalue((int64_t)(op == '+' ? x + y : x - y), m.big || n.big);
         }
         return a;
     }
@@ -1487,17 +1519,21 @@ struct Eval
             p++;
             EvalResult b = unary();
             if (err) return a;
-            int64_t x = scalar(a), y = scalar(b);
+            const Number m = number_of(a), n = number_of(b);
+            const bool big = m.big || n.big;
+            int64_t x = m.bits, y = n.bits;
             int64_t res;
             if (op == '*')
                 res = (int64_t)((uint64_t)x * (uint64_t)y);
             else if (y == 0)
                 res = 0;                                  /* keep the existing "div by zero -> 0" */
+            else if (big)
+                res = (int64_t)(op == '/' ? (uint64_t)x / (uint64_t)y : (uint64_t)x % (uint64_t)y);
             else if (x == INT64_MIN && y == -1)
                 res = (op == '/') ? INT64_MIN : 0;        /* the one signed-overflow div/mod case */
             else
                 res = (op == '/') ? x / y : x % y;
-            a = ev_rvalue(res);
+            a = ev_rvalue(res, big);
         }
         return a;
     }
@@ -1507,7 +1543,12 @@ struct Eval
         if (err) return EvalResult{};
         skip();
         char c = *p;
-        if (c == '-') { p++; return ev_rvalue((int64_t)(0 - (uint64_t)scalar(unary()))); }
+        if (c == '-')
+        {
+            p++;
+            const Number n = number_of(unary());
+            return ev_rvalue((int64_t)(0 - (uint64_t)n.bits), n.big);
+        }
         if (c == '+') { p++; return unary(); }
         if (c == '*') { p++; return deref(unary()); }
         if (c == '&')
@@ -1638,10 +1679,9 @@ struct Eval
     EvalResult number()
     {
         char *end = nullptr;
-        long long v = (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-                          ? strtoll(p, &end, 16) : strtoll(p, &end, 10);
+        const unsigned long long v = strtoull(p, &end, p[0] == '0' && (p[1] == 'x' || p[1] == 'X') ? 16 : 10);
         if (end) p = end;
-        return ev_rvalue(v);
+        return ev_rvalue((int64_t)v, v > INT64_MAX);
     }
     EvalResult primary()
     {
@@ -1696,9 +1736,83 @@ EvalResult eval_expr_at(const char *expr, const FrameCtx &fc)
     return r;
 }
 
+/* ---- the script language ----
+ * What its expressions make is in g_values until the next one. The machine lock is held
+ * by whoever uses it. */
+value_pool_t g_values;
+
+/* What a name of the program is for an expression that is only that: the variable, as
+ * the scopes show it, or a number. */
+EvalResult script_named(const std::string &name)
+{
+    EvalResult r;
+    program_value_t v;
+    char why[512];
+    if (!program_look_up(PROGRAM_NAME, name.c_str(), name.size(), &v, why, sizeof why))
+    {
+        r.err = why;
+        return r;
+    }
+    if (v.define || v.function || !v.type)
+        return ev_rvalue(v.value);
+    program_look();
+    if (!overlays_visible(program_overlays(), v.overlay))
+    {
+        r.err = "overlay '" + std::string(program_overlays()->at[v.overlay].name) + "' is not loaded";
+        return r;
+    }
+    Where whole;
+    whole.addr = (addr_t)v.value | (v.xram ? IN_XRAM : 0);
+    if (!v.has_value)
+        whole.place = v.place;
+    static_cast<Where &>(r) = v.has_value ? whole : part_of(whole, v.offset, v.type);
+    r.ok = r.lvalue = true;
+    r.what = name;
+    r.type = v.type;
+    return r;
+}
+
+/* Works out an expression of the script language. One that is only a name is in named,
+ * and v is then not set. */
+bool script_expression(const std::string &text, EvalResult &named, value_t &v, std::string &why)
+{
+    const char *name;
+    size_t len;
+    value_clear(&g_values);
+    value_status_t status = script_name(&g_values, text.c_str(), &name, &len);
+    named = EvalResult();
+    if (status == VALUE_OK && name)
+    {
+        named = script_named(std::string(name, len));
+        why = named.err;
+        return named.ok;
+    }
+    if (status == VALUE_OK)
+        status = script_value(&g_values, text.c_str(), &v);
+    why = g_values.why;
+    return status == VALUE_OK;
+}
+
+/* How the script language writes a variable, to change it. Bytes of which the source
+ * says no type are a number too. */
+std::string script_target(const EvalResult &r)
+{
+    int at;
+    const uint32_t size = dwarf_type_size(r.type);
+    const bool number = dwarf_type_kind(r.type) == DW_KIND_BASE && dwarf_type_encoding(r.type) == DW_ATE_unsigned &&
+                        !dwarf_type_bits(r.type, &at);
+    return (number && size <= 8 ? "uint" + std::to_string(8 * size) : "val") + "(" + r.what + ")";
+}
+
 /* What is wrong with the text of an expression, whatever its names are, or empty. */
 std::string misread(const std::string &expr)
 {
+    if (program_rp6asm())
+    {
+        value_clear(&g_values);
+        script_syntax(&g_values, expr.c_str());
+        return g_values.why;
+    }
     Eval e;
     e.p = expr.c_str();
     e.only_read = true;
@@ -1832,22 +1946,41 @@ bool hit_satisfied(const BpMeta &m)
     }
 }
 
+/* The value of an expression in a logpoint. False when it has none. */
+bool log_value(const std::string &expr, uint16_t pc, std::string &out)
+{
+    EvalResult r;
+    value_t v = value_none();
+    std::string why;
+    if (!program_rp6asm())
+        r = eval_expr(expr.c_str(), pc);
+    else if (!script_expression(expr, r, v, why))
+        return false;
+    else if (!r.ok)
+    {
+        out = value_json(&g_values, &v);
+        return true;
+    }
+    out = r.lvalue ? make_var("", r, r.type, r.width).value : number_text(load_number(r));
+    return r.ok;
+}
+
 /* Splice {expr} occurrences in a logpoint message via the evaluator. */
 std::string interp_log(const std::string &msg, uint16_t pc)
 {
     std::string out;
+    const size_t nodes = g_varnodes.size();
     for (size_t i = 0; i < msg.size();)
     {
         if (msg[i] != '{') { out += msg[i++]; continue; }
         size_t e = msg.find('}', i);
         if (e == std::string::npos) { out += msg.substr(i); break; }
         std::string ex = msg.substr(i + 1, e - i - 1);
-        EvalResult r = eval_expr(ex.c_str(), pc);
-        if (!r.ok) out += "{" + ex + "?}";
-        else if (r.lvalue) out += make_var("", r, r.type, r.width).value;
-        else out += std::to_string(r.ival);
+        std::string value;
+        out += log_value(ex, pc, value) ? value : "{" + ex + "?}";
         i = e + 1;
     }
+    g_varnodes.resize(nodes); /* a text has nothing to open */
     return out;
 }
 
@@ -1866,6 +1999,30 @@ void bp_wrong(BpMeta &m, uint16_t pc, const std::string &wrong)
     out_append("console", msg.data(), msg.size());
 }
 
+/* Works out a condition. False when that failed, and why says why. */
+bool ask_condition(const std::string &condition, uint16_t pc, bool &holds, std::string &why)
+{
+    if (program_rp6asm())
+    {
+        value_t v;
+        value_clear(&g_values);
+        const bool ok = script_value(&g_values, condition.c_str(), &v) == VALUE_OK;
+        if (ok)
+            holds = value_true(&v);
+        else
+            why = g_values.why;
+        return ok;
+    }
+    EvalResult e = eval_expr(condition.c_str(), pc);
+    if (!e.ok || (!e.addr_ok && !e.held))
+    {
+        why = e.ok ? Eval::missing(e) : e.err;
+        return false;
+    }
+    holds = load_scalar(e) != 0;
+    return true;
+}
+
 /* Whether a breakpoint that was reached stops: its condition, hit count and
  * logpoint. */
 bool bp_stops(BpMeta &m, uint16_t pc)
@@ -1874,13 +2031,14 @@ bool bp_stops(BpMeta &m, uint16_t pc)
         return true;
     if (!m.condition.empty())
     {
-        EvalResult e = eval_expr(m.condition.c_str(), pc);
-        if (!e.ok || (!e.addr_ok && !e.held))
+        bool holds = false;
+        std::string why;
+        if (!ask_condition(m.condition, pc, holds, why))
         {
-            bp_wrong(m, pc, condition_wrong(m, e.ok ? Eval::missing(e) : e.err));
+            bp_wrong(m, pc, condition_wrong(m, why));
             return true;
         }
-        if (load_scalar(e) == 0)
+        if (!holds)
             return false; /* not a hit to count */
     }
     if (!m.hitWrong.empty())
@@ -2151,6 +2309,18 @@ struct Typed
 std::deque<Typed *> g_typed; /* whose next line has its turn */
 Typed *g_pausing;            /* its pause has not come yet, and what is typed after it waits */
 
+/* Tells the client to ask again when the program stands elsewhere than it shows. */
+void show_moved()
+{
+    if (g_invalidates && g_shown_stopped && dbg_is_stopped() &&
+        (dbg_stop_pc() != g_shown_pc || w65c02_s(cpu()) != g_shown_sp))
+    {
+        g_shown_pc = dbg_stop_pc();
+        g_shown_sp = w65c02_s(cpu());
+        outbox_send(dap::InvalidatedEvent());
+    }
+}
+
 void said(void *user, bool ok, const char *text)
 {
     Typed *t = static_cast<Typed *>(user);
@@ -2172,13 +2342,7 @@ void said(void *user, bool ok, const char *text)
         answer = dap::Error(t->answers);
     outbox([respond = t->respond, answer]() { respond(answer); });
     delete t;
-    if (g_invalidates && g_shown_stopped && dbg_is_stopped() &&
-        (dbg_stop_pc() != g_shown_pc || w65c02_s(cpu()) != g_shown_sp))
-    {
-        g_shown_pc = dbg_stop_pc();
-        g_shown_sp = w65c02_s(cpu());
-        outbox_send(dap::InvalidatedEvent());
-    }
+    show_moved();
 }
 
 /* Whether the line is only this word. */
@@ -2219,21 +2383,67 @@ void type_lines()
     }
 }
 
-/* Watch, hover and the rest: a C expression, in the frame that the client selected.
- * It runs on the reader thread under the machine lock like VariablesRequest, so sram[]
- * and the registers hold still whether or not the CPU is stopped. */
+/* What changed has its value, and its parts to open. */
+template <typename R>
+R assigned(const EvalResult &e)
+{
+    const dap::Variable v = make_var("", e, e.type, e.width, e.what);
+    R r;
+    r.value = v.value;
+    r.type = v.type;
+    r.variablesReference = v.variablesReference;
+    r.memoryReference = v.memoryReference;
+    return r;
+}
+
+/* A number that was worked out. */
+std::string number_shown(const Number &n)
+{
+    char b[24];
+    snprintf(b, sizeof b, " (0x%llX)", (unsigned long long)n.bits);
+    return number_text(n) + b;
+}
+
+/* The same for what the script language has, where anything else is as the debug
+ * console shows it. */
+std::string value_result(const value_t &v)
+{
+    return v.kind == VALUE_NUMBER ? number_shown({(int64_t)v.bits, !v.negative}) : value_json(&g_values, &v);
+}
+
+/* Watch, hover and the rest: an expression of the script language, or for C one of C
+ * in the frame that the client selected. It runs on the reader thread under the
+ * machine lock like VariablesRequest, so sram[] and the registers hold still whether
+ * or not the CPU is stopped. */
 dap::ResponseOrError<dap::EvaluateResponse> evaluate(const dap::EvaluateRequest &req)
 {
     machine_lock lk; /* the machine and the source maps are the machine thread's */
     if (!program_info())
         return dap::Error("no debug info loaded");
-    EvalResult e = eval_expr_at(req.expression.c_str(), frame_ctx(req.frameId.value(0)));
+    EvalResult e;
+    dap::EvaluateResponse r;
+    if (program_rp6asm())
+    {
+        value_t v = value_none();
+        std::string why;
+        if (req.context.value("") == "hover")
+            e = script_named(req.expression); /* a name in the source is the program's */
+        if (!e.ok && !script_expression(req.expression, e, v, why))
+            return dap::Error(why);
+        if (!e.ok)
+        {
+            r.result = value_result(v);
+            r.variablesReference = 0;
+            return r;
+        }
+    }
+    else
+        e = eval_expr_at(req.expression.c_str(), frame_ctx(req.frameId.value(0)));
     if (!e.ok)
         return dap::Error(e.err);
-    dap::EvaluateResponse r;
     if (e.lvalue)
     {
-        dap::Variable v = make_var("", e, e.type, e.width);
+        dap::Variable v = make_var("", e, e.type, e.width, e.what);
         r.result = v.value;
         r.type = v.type;
         r.variablesReference = v.variablesReference;
@@ -2241,12 +2451,85 @@ dap::ResponseOrError<dap::EvaluateResponse> evaluate(const dap::EvaluateRequest 
     }
     else
     {
-        char b[48];
-        snprintf(b, sizeof b, "%lld (0x%llX)", (long long)e.ival,
-                 (unsigned long long)(uint64_t)e.ival);
-        r.result = b;
+        r.result = number_shown(load_number(e));
         r.variablesReference = 0;
     }
+    return r;
+}
+
+/* to = value in the script language. Empty, or what is wrong. */
+std::string script_change(const std::string &to, const std::string &value)
+{
+    value_clear(&g_values);
+    if (script_assign(&g_values, to.c_str(), value.c_str()) != VALUE_OK)
+        return g_values.why;
+    show_moved();
+    return "";
+}
+
+/* A register as the scope of the registers shows it. */
+std::string register_shown(const std::string &name)
+{
+    w65c02_t *c = cpu();
+    char b[16];
+    if (name == "PC")
+        snprintf(b, sizeof b, "$%04X", w65c02_pc(c));
+    else
+        snprintf(b, sizeof b, "$%02X", name == "A" ? w65c02_a(c) : name == "X" ? w65c02_x(c) : name == "Y" ? w65c02_y(c)
+                                       : name == "P" ? w65c02_p(c) : w65c02_s(c));
+    return b;
+}
+
+/* SetVariable of a program of rp6asm.py. */
+dap::ResponseOrError<dap::SetVariableResponse> script_set_variable(const dap::SetVariableRequest &req)
+{
+    const int64_t ref = req.variablesReference;
+    std::string name = req.name;
+    if (ref == 1)
+    {
+        std::string to = "status.";
+        for (char c : name)
+            to += (char)tolower((unsigned char)c);
+        const std::string wrong = script_change(to, req.value);
+        if (!wrong.empty())
+            return dap::Error(wrong);
+        dap::SetVariableResponse r;
+        r.value = register_shown(name);
+        return r;
+    }
+    if (ref >= 1000)
+    {
+        const size_t idx = (size_t)(ref - 1000);
+        if (idx >= g_varnodes.size())
+            return dap::Error("stale variable reference");
+        name = g_varnodes[idx].name + (name[0] == '[' ? "" : ".") + name;
+    }
+    const EvalResult e = script_named(name);
+    const std::string wrong = e.ok ? script_change(script_target(e), req.value) : e.err;
+    if (!wrong.empty())
+        return dap::Error(wrong);
+    return assigned<dap::SetVariableResponse>(e);
+}
+
+/* SetExpression of one. */
+dap::ResponseOrError<dap::SetExpressionResponse> script_set_expression(const dap::SetExpressionRequest &req)
+{
+    EvalResult e;
+    value_t v = value_none();
+    std::string why;
+    if (!script_expression(req.expression, e, v, why))
+        return dap::Error(why);
+    if (e.ok && !e.lvalue)
+        return dap::Error("cannot assign to '" + req.expression + "'");
+    why = script_change(e.ok ? script_target(e) : req.expression, req.value);
+    if (!why.empty())
+        return dap::Error(why);
+    if (e.ok)
+        return assigned<dap::SetExpressionResponse>(e);
+    if (!script_expression(req.expression, e, v, why))
+        return dap::Error(why);
+    dap::SetExpressionResponse r;
+    r.value = value_result(v);
     return r;
 }
 
@@ -2935,6 +3218,8 @@ extern "C" void dap_start(void)
     g_session->registerHandler(
         [](const dap::SetVariableRequest &req) -> dap::ResponseOrError<dap::SetVariableResponse> {
             machine_lock lk; /* the machine and the source maps are the machine thread's */
+            if (program_rp6asm())
+                return script_set_variable(req);
             int64_t ref = req.variablesReference;
             /* The Locals scope ref encodes the frame (LOCALS_REF_BASE + frameId);
              * resolve both the value expression and the target in that frame. */
@@ -2985,17 +3270,14 @@ extern "C" void dap_start(void)
             if (!tgt.addr_ok)
                 return dap::Error(Eval::missing(tgt));
             store_scalar(tgt, val);
-            dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
-            r.value = nv.value;
-            r.type = nv.type;
-            r.variablesReference = nv.variablesReference;
-            r.memoryReference = nv.memoryReference;
-            return r;
+            return assigned<dap::SetVariableResponse>(tgt);
         });
 
     g_session->registerHandler(
         [](const dap::SetExpressionRequest &req) -> dap::ResponseOrError<dap::SetExpressionResponse> {
             machine_lock lk; /* the machine and the source maps are the machine thread's */
+            if (program_rp6asm())
+                return script_set_expression(req);
             FrameCtx fc = frame_ctx(req.frameId.value(0));
             EvalResult tgt = eval_expr_at(req.expression.c_str(), fc);
             if (!tgt.ok || !tgt.lvalue)
@@ -3008,13 +3290,7 @@ extern "C" void dap_start(void)
             if (!rhs.addr_ok && !rhs.held)
                 return dap::Error(Eval::missing(rhs));
             store_scalar(tgt, load_scalar(rhs));
-            dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
-            dap::SetExpressionResponse r;
-            r.value = nv.value;
-            r.type = nv.type;
-            r.variablesReference = nv.variablesReference;
-            r.memoryReference = nv.memoryReference;
-            return r;
+            return assigned<dap::SetExpressionResponse>(tgt);
         });
 
     g_session->registerHandler([](const dap::WriteMemoryRequest &req) {
@@ -3052,6 +3328,16 @@ extern "C" void dap_start(void)
                 if (idx < g_varnodes.size())
                     e = resolve_child(g_varnodes[idx], req.name);
             }
+            else if (program_rp6asm() && req.variablesReference.has_value())
+                e = script_named(req.name); /* a row of the scopes is a variable */
+            else if (program_rp6asm())
+            {
+                value_t v;
+                std::string why;
+                const bool ok = script_expression(req.name, e, v, why);
+                e.ok = ok;
+                e.err = why;
+            }
             else
             {
                 /* The variable's Locals scope ref (if any) names its frame. */
@@ -3072,7 +3358,7 @@ extern "C" void dap_start(void)
              * a part of another variable: another program has it elsewhere. */
             char id[16];
             snprintf(id, sizeof id, "%04X:%d:", e.addr, w);
-            r.dataId = std::string(id) + (req.variablesReference.has_value() ? "" : req.name);
+            r.dataId = std::string(id) + (req.variablesReference.has_value() ? "" : program_rp6asm() ? e.what : req.name);
             r.description = req.name;
             r.accessTypes = {std::string("read"), std::string("write"), std::string("readWrite")};
             r.canPersist = false;

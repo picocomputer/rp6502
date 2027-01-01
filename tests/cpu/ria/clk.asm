@@ -65,7 +65,7 @@ def test_clk(rom):
         before = int(clock.time()) - 1
         emu("""
             wait "[café -0800]"
-            wait .status.exit == 0
+            wait status.exit == 0
             expect uint16(page) == 437
             # Ten bytes in the code page. Counted in UTF-8 it would be 11.
             expect uint16(length) == 10
@@ -86,6 +86,6 @@ def test_clk(rom):
             # The code page that the program set is gone when it runs again.
             uint16(page) = 0
             start
-            wait .status.exit == 0
+            wait status.exit == 0
             expect uint16(page) == 437
             """)

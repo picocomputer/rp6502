@@ -171,6 +171,11 @@ def adventure():
     shot.add("member", type=either, data_member_location=17)
     unit.add("variable", name="shot", type=shot_t, location=at(0x1900))
     unit.add("variable", name="open", type=unit.array(int16, None), location=at(0x1900))
+    deep = unit.add("array_type", type=int16)
+    for count in 2, 2, 2, 2, 3:
+        deep.add("subrange_type", count=count)
+    unit.add("variable", name="deep", type=deep, location=at(0x1900))
+    unit.add("variable", name="none", type=unit.array(int16, 0), location=at(0x1900))
     unit.add("variable", name="sealed", type=unit.add("structure_type", byte_size=5), location=at(0x1950))
     point = unit.add("structure_type", name="point_t", byte_size=4)
     point.add("member", name="x", type=int16, data_member_location=0)
@@ -188,8 +193,12 @@ def adventure():
         door = {"castle": "door", "cave": "bats"}[name]
         unit.add("variable", name=door, type=unit.number(1), location=at(0x4008))
         if name == "castle":
-            unit.add("variable", name="gate", type=unit.add("base_type", name="char", encoding=8, byte_size=1),
-                     location=at(0x4008))  # fmt: skip
+            char = unit.add("base_type", name="char", encoding=8, byte_size=1)
+            unit.add("variable", name="gate", type=char, location=at(0x4008))
+            brick = unit.add("structure_type", name="Brick", byte_size=2)
+            brick.add("member", name="x", type=char, data_member_location=0)
+            brick.add("member", name="y", type=char, data_member_location=1)
+            unit.add("variable", name="castle.wall", type=unit.array(brick, 3), location=at(0x4010))
             # A name of castle where the overlay inside it is, as one of a segment that overlays share.
             unit.add("variable", name="castle.lobby", type=unit.number(1), location=at(0x4101))
     # An overlay inside castle, which is looked for only while castle is loaded. What is in it has the path of
@@ -211,6 +220,17 @@ def adventure():
 def other():
     p = Program()
     p.define("SPOT", 0x2000)
+    # Numbers of C that are as large as they get, with no unit of assembly beside them.
+    unit = p.unit("src/game.c")
+    kinds = {}
+    for name, kind, encoding, size, addr in [
+        ("big", "unsigned long long", 7, 8, 0x1E00), ("low", "long long", 5, 8, 0x1E08), ("half", "unsigned long", 7, 4, 0x1E10),
+    ]:  # fmt: skip
+        kinds[name] = unit.add("base_type", name=kind, encoding=encoding, byte_size=size)
+        unit.add("variable", name=name, type=kinds[name], location=at(addr))
+    bits = unit.add("structure_type", name="bits", byte_size=8)
+    bits.add("member", name="full", type=kinds["big"], bit_size=64, data_bit_offset=0)
+    unit.add("variable", name="bits", type=bits, location=at(0x1E18))
     return p
 
 

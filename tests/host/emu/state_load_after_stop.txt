@@ -1,14 +1,14 @@
 # A stop leaves the machine with no exit code of its own, and a state load
 # of a running program takes that back: the loaded program runs, and its exit
-# is one that .status.exit tells.
+# is one that status.exit tells.
 
 run 10
 state save "running.sst"
 stop
-expect .status.exit == None
+expect status.exit == None
 state load "running.sst"
 run 1
 input "bb" eof
 wait "bb\neof\n"
-wait not .status.running
-expect .status.exit == EXIT_CODE
+wait not status.running
+expect status.exit == EXIT_CODE

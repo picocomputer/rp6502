@@ -58,5 +58,5 @@ def test_smooth_paced(emu):
         # holding the output, far more would be.
         run 80
         expect "  30  "
-        expect "  40  " not in .stdout
+        expect "  40  " not in stdout
         """)

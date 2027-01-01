@@ -423,7 +423,7 @@ UTEST(dbg, a_breakpoint_in_xram)
     /* catches: a place that is kept and came from what memory or a register held. */
     ASSERT_EQ(dbg_places("uint16(dialect)", &place, 1, why, sizeof why), 0);
     ASSERT_STREQ("an address cannot depend on memory or registers: 'uint16'", why);
-    ASSERT_EQ(dbg_places(".status.pc + 1", &place, 1, why, sizeof why), 0);
+    ASSERT_EQ(dbg_places("status.pc + 1", &place, 1, why, sizeof why), 0);
     ASSERT_STREQ("an address cannot depend on memory or registers: 'status'", why);
     /* catches: a symbol that overlays which take turns have, with a number added, in one of them only. */
     dbg_place_t each[4], moved[4];

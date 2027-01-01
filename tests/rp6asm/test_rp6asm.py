@@ -2615,7 +2615,7 @@ later: nop
             "p": ("address", 0x200, 3)})
         found = names(build(text))
         self.assertEqual([found[n] for n in ("P.x", "P.y", "P.size", "p.x", "p.y", "p.size")], [0, 2, 3, 0x200, 0x202, 3])
-        self.assertEqual((found.sizeof("p.x"), found["p.y"], found["P.y"]), (2, 0x202, 2))
+        self.assertEqual((found.size("p.x"), found["p.y"], found["P.y"]), (2, 0x202, 2))
 
     def test_memory(self):
         text = """
@@ -2801,7 +2801,7 @@ b: .res 2
     def test_a_struct_in_the_symbols(self):
         found = names(build(self.TEXT + "v: .res Point\nw: .res Enemy * 2"))
         self.assertEqual((found["Point.y"], found["v.y"], found["Enemy.inner.b"]), (1, 0x201, 21))
-        self.assertEqual((found["w.pos.y"] - found["w"], found.countof("w")), (1, 2))
+        self.assertEqual((found["w.pos.y"] - found["w"], found.count("w")), (1, 2))
 
     def test_messages(self):
         for text, *wanted in (
@@ -2865,9 +2865,9 @@ class Types(unittest.TestCase):
 
     # catches: a value of a type in the file as one of which only the size is known, or the other way.
     def test_the_symbols(self):
-        program = build(".struct P\nx: .res int16\ny: .res 2\nz: .res int8 * 4\n.end\na1: .int16 -5\nb1: .int16 1, 2\n .int16 3\nc1: .word 1\nd1: .byte 1, 2, 3\n"
+        program = build(".struct P\nx: .res int16\ny: .res 2\nz: .res int8 * 4\nw: .res uint8 * 1\n.end\na1: .int16 -5\nb1: .int16 1, 2\n .int16 3\nc1: .word 1\nd1: .byte 1, 2, 3\n"
                         "e1: .uint8 1\n .int16 2\nf1: .uint64 1\ng1: .dword 1, 2\nh1: .int8 1\n nop\n"
-                        ".segment V\ni1: .res uint24\nj1: .res P * 2\nk1: .res 3\nl1: .res 2\nm1: .res int8 * 3\n")
+                        ".segment V\ni1: .res uint24\nj1: .res P * 2\nk1: .res 3\nq1: .res P * 0\nl1: .res 2\nm1: .res int8 * 3\nn1: .res int8 * 1\no1: .res P * 1\np1: .res int8 * 0\n")
 
         def shown(die):
             about = die.attributes
@@ -2881,9 +2881,13 @@ class Types(unittest.TestCase):
         found = {die.attributes["name"]: shown(die.attributes["type"]) for die in unit.children if die.tag == "variable"}
         self.assertEqual(found, {
             "a1": "int16", "b1": "int16[3]", "c1": "word", "d1": "byte[3]", "e1": "byte[3]", "f1": "uint64", "g1": "dword[2]", "h1": "int8",
-            "i1": "uint24", "j1": "P[2]", "k1": "byte[3]", "l1": "word", "m1": "int8[3]"})
+            "i1": "uint24", "j1": "P[2]", "k1": "byte[3]", "l1": "word", "m1": "int8[3]",
+            # catches: an array of one element that is that element.
+            "n1": "int8[1]", "o1": "P[1]",
+            # catches: one of none that is what comes after it, or nothing at the end of a segment.
+            "q1": "P[0]", "p1": "int8[0]"})
         (struct_,) = (die for die in unit.children if die.tag == "structure_type")
-        self.assertEqual([shown(die.attributes["type"]) for die in struct_.children], ["int16", "word", "int8[4]"])
+        self.assertEqual([shown(die.attributes["type"]) for die in struct_.children], ["int16", "word", "int8[4]", "uint8[1]"])
 
     def test_messages(self):
         for text, *wanted in (
@@ -4538,8 +4542,8 @@ def wave(a, b): return [b, a]
         self.run_script("""
             wait "castle"
             wait "cave"
-            wait .status.exit != None within 60
-            expect .status.exit == 0
+            wait status.exit != None within 60
+            expect status.exit == 0
             expect uint8(picture, 2) == [$30, $31]
             expect uint8(picture_end - 1) == $39
             expect uint8(cave.start + CAVE.size - 1) == 0
@@ -4552,12 +4556,12 @@ def wave(a, b): return [b, a]
             self.assertEqual(self.run_command(f.read()), (0, "", ""))
         self.run_script("""
             wait "Press A"
-            .keyboard.b = 1
+            keyboard.b = 1
             run 5
-            .keyboard.b = 0
-            .keyboard.a = 1
-            wait .status.exit != None within 60
-            expect .status.exit == 0
+            keyboard.b = 0
+            keyboard.a = 1
+            wait status.exit != None within 60
+            expect status.exit == 0
             """)
 
     @unittest.skipUnless(os.path.exists(EMU), "no emulator; set RP6502_EMU")

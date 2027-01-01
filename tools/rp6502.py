@@ -2182,8 +2182,8 @@ class Symbols(dict):
     # What each lookup reads, and why a Line does not have it.
     _FORMS = {
         "": ("value", None),
-        "sizeof": ("size", "has no size"),
-        "countof": ("count", "is not an array"),
+        "size": ("size", "has no size"),
+        "count": ("count", "is not an array"),
     }
 
     def __init__(self, path):
@@ -2276,8 +2276,7 @@ class Symbols(dict):
                 found = [line for line in (self._member(line, name, parts) for line in lines) if line]
                 if found:
                     return found
-            if struct or owner in self.lines:
-                return []
+            # An overlay is a name too, and what is in it begins with that.
             at = name.find(".", at + 1)
         return []
 
@@ -2328,6 +2327,9 @@ class Symbols(dict):
         # A size or a count that one Line has and another has not is
         # ambiguous, so it is refused only when no Line has it.
         if form and values <= {None}:
+            types = [Dwarf.plain(s.type) for s in kept]
+            if form == "count" and any(t and t.tag == "array_type" for t in types):
+                why = "has no count"
             raise KeyError(f"'{text}' {why}")
         if len(values) == 1 and None not in values:
             return values.pop(), kept[0]
@@ -2340,13 +2342,13 @@ class Symbols(dict):
     def __missing__(self, name):
         return self._find("", name)
 
-    def sizeof(self, name):
+    def size(self, name):
         """The size of a variable in bytes."""
-        return self._find("sizeof", name)
+        return self._find("size", name)
 
-    def countof(self, name):
+    def count(self, name):
         """The number of elements of an array."""
-        return self._find("countof", name)
+        return self._find("count", name)
 
     @staticmethod
     def text(value: int) -> str:
@@ -2943,7 +2945,7 @@ class Emu:
             except ScriptError as e:
                 message = [f"{caller.f_code.co_filename}:{n}: error: {e}"]
                 if e.reason:
-                    printed = self._ask(".stdout[-4000:]").replace("\r\n", "\n")
+                    printed = self._ask("stdout[-4000:]").replace("\r\n", "\n")
                     # As escapes, or a program that clears the screen clears the error.
                     printed = re.sub(r"[\0-\x08\x0b-\x1f\x7f]", lambda c: f"\\x{ord(c[0]):02X}", printed)
                     message += [self._status(), *printed.rstrip("\n").split("\n")[-20:]]
@@ -2969,7 +2971,7 @@ class Emu:
 
     def _status(self) -> str:
         """The status as the line that a script which fails prints."""
-        status = self._ask(".status")
+        status = self._ask("status")
         words = [f"PC=${status['pc']:04X}"]
         words += [f"{name.upper()}=${status[name]:02X}" for name in "a x y sp p op busy".split()]
         words.append(f"RESB={status['running']:d}")

@@ -105,6 +105,9 @@ typedef struct
     int line;         /* 1-based; 0 for unknown */
 } dwarf_name_t;
 
+/* Whether rp6asm.py made the program. */
+bool dwarf_info_rp6asm(const dwarf_info_t *di);
+
 /* All of them, sorted by name and path. */
 const dwarf_name_t *dwarf_info_names(const dwarf_info_t *di, int *count);
 
@@ -161,9 +164,13 @@ enum
 dw_kind_t dwarf_type_kind(const dtype_t *t);
 uint32_t dwarf_type_size(const dtype_t *t);    /* in bytes, 0 when unknown */
 uint32_t dwarf_type_extent(const dtype_t *t);  /* the same, but for a bit field the bytes that it is in */
+/* The size, where an array without elements has 0. False when it is not known, as that of
+ * an array without a count. */
+bool dwarf_type_measure(const dtype_t *t, uint32_t *size);
 /* The bits of a bit field and where they begin in its first byte, or 0 for any other type. */
 int dwarf_type_bits(const dtype_t *t, int *at);
 const char *dwarf_type_name(const dtype_t *t); /* built for display, such as "char [256]" */
+const char *dwarf_type_plain(const dtype_t *t); /* the same with a struct, a union and an enum by its name alone */
 int dwarf_type_encoding(const dtype_t *t);     /* a DW_ATE_ for DW_KIND_BASE, else 0 */
 
 /* DW_KIND_POINTER, with NULL for a pointer to void. */
@@ -171,11 +178,8 @@ const dtype_t *dwarf_type_pointee(const dtype_t *t);
 
 /* DW_KIND_ARRAY. count is of all dimensions together. */
 const dtype_t *dwarf_type_element(const dtype_t *t, uint32_t *count);
-uint32_t dwarf_type_count(const dtype_t *t); /* of the first dimension; 0 when it is not known */
-
-/* The count of each dimension, 0 for one that is not known. */
-#define DWARF_DIMENSIONS 4 /* the last one has all that there are more */
-int dwarf_type_dimensions(const dtype_t *t, const uint32_t **dims);
+bool dwarf_type_count(const dtype_t *t, uint32_t *count); /* of the first dimension; false when it is not known */
+const dtype_t *dwarf_type_row(const dtype_t *t); /* what [0] has, which is an array for one of more dimensions */
 
 /* DW_KIND_STRUCT and DW_KIND_UNION. */
 int dwarf_type_member_count(const dtype_t *t);

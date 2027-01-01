@@ -17,14 +17,12 @@ LOOKUPS = [
      "symbol 'LEVELS' is ambiguous: src/shop.c/LEVELS src/upgrades.c/LEVELS"),
     ("", "events",
      "symbol 'events' is ambiguous: src/game.c/events src/main.c/events"),
-    ("sizeof", "hit", "symbol 'hit' is ambiguous: src/game.c/hit src/sound.c/hit"),
-    ("countof", "hit", "symbol 'hit' is ambiguous: src/game.c/hit src/sound.c/hit"),
-    ("countof", "events", "'events' is not an array"),
-    ("sizeof", "XRAM_PSG", "'XRAM_PSG' has no size"),
-    ("sizeof", "main", "'main' has no size"),
-    ("countof", "stdout", "'stdout' is not an array"),
+    ("size", "hit", "symbol 'hit' is ambiguous: src/game.c/hit src/sound.c/hit"),
+    ("count", "hit", "symbol 'hit' is ambiguous: src/game.c/hit src/sound.c/hit"),
+    ("count", "events", "'events' is not an array"),
+    ("count", "stdout", "'stdout' is not an array"),
     ("", "gone", "'gone' is not in the linked program"),
-    ("sizeof", "nope", "symbol 'nope' is not defined"),
+    ("size", "nope", "symbol 'nope' is not defined"),
     ("", "both", "symbol 'both' is ambiguous: src/game.c/both"),
     ("", "L0010", "symbol 'L0010' is ambiguous"),
     ("", "XRAM_PSGG", "symbol 'XRAM_PSGG' is not defined"),
@@ -39,33 +37,41 @@ LOOKUPS = [
     ("", "never", "'never' is not in the linked program"),
     ("", "unused", "'unused' is not in the linked program"),
     ("", "player.z", "symbol 'player.z' is not defined"),
+    ("count", "open", "'open' has no count"),
+    ("", "castle.wall.z", "symbol 'castle.wall.z' is not defined"),
 ]
 
-# The same of a path, which only Python takes.
-PATHS_FAIL = [
-    ("countof", "src/game.c/hit", "'src/game.c/hit' is not an array"),
-    ("sizeof", "src/shop.c/nope", "symbol 'src/shop.c/nope' is not defined"),
+# Lookups that fail only in Python: of a path, which the emulator does not take, and of a
+# size that is None there.
+PYTHON_FAILS = [
+    ("size", "XRAM_PSG", "'XRAM_PSG' has no size"),
+    ("size", "main", "'main' has no size"),
+    ("count", "src/game.c/hit", "'src/game.c/hit' is not an array"),
+    ("size", "src/shop.c/nope", "symbol 'src/shop.c/nope' is not defined"),
     ("", "src/other.c/LEVELS", "symbol 'src/other.c/LEVELS' is not defined"),
 ]
 
 # Lookups that work, as (form, text, value).
 FOUND = [
-    ("sizeof", "table", 14), ("countof", "table", 7),
-    ("sizeof", "src/sound.c/hit", 8), ("countof", "src/sound.c/hit", 8),
-    ("sizeof", "src/game.c/hit", 1), ("", "src/shop.c/LEVELS", 3),
-    ("", "src/upgrades.c/LEVELS", 5), ("sizeof", "events", 1),
+    ("size", "table", 14), ("count", "table", 7),
+    ("size", "src/sound.c/hit", 8), ("count", "src/sound.c/hit", 8),
+    ("size", "src/game.c/hit", 1), ("", "src/shop.c/LEVELS", 3),
+    ("", "src/upgrades.c/LEVELS", 5), ("size", "events", 1),
     ("", "src/game.c/events", 0x1700), ("", "src/main.c/events", 0x1701),
-    ("", "table", 0x1500), ("sizeof", "both", 4), ("sizeof", "gone", 6), ("countof", "gone", 3),
-    ("sizeof", "src/main.c/table", 14), ("", "src/any.c/XRAM_PSG", 0x1200),
+    ("", "table", 0x1500), ("size", "both", 4), ("size", "gone", 6), ("count", "gone", 3),
+    ("size", "src/main.c/table", 14), ("", "src/any.c/XRAM_PSG", 0x1200),
     ("", "src/x.c/stdout", 0x1400), ("", "stdout", 0x1400),
     ("", "NEG", -20),
-    ("", "dude.lives", 0x1800), ("", "dude.at.y", 0x1803), ("sizeof", "dude.at", 4),
+    ("", "dude.lives", 0x1800), ("", "dude.at.y", 0x1803), ("size", "dude.at", 4),
     ("", "dude_t.at.y", 3), ("", "at_t.y", 2), ("", "dude.size", 5),
     ("", "dude_t.at.size", 4), ("", "dudes.at", 0x1811), ("", "dudes.size", 15),
-    ("countof", "dudes", 3), ("", "src/game.c/dude.at.x", 0x1801),
+    ("count", "dudes", 3), ("", "src/game.c/dude.at.x", 0x1801),
     ("", "player.y", 0x1822), ("", "blip", 0x1840), ("", "hero.y", 0x1860),
     ("", "foe.l", 0x1875), ("", "row", 0x1880), ("", "bits.g", 0x18D2),
     ("", "bits.w", 0x18D4), ("", "gone.size", 6),
+    ("count", "deep", 2), ("size", "deep", 96), ("count", "none", 0), ("size", "none", 0),
+    # catches: a name inside an overlay that ends at the name of that.
+    ("", "castle.wall.y", 0x4011), ("count", "castle.wall", 3), ("", "castle.wall.size", 6),
 ]
 
 
@@ -83,7 +89,7 @@ CASES = [
     (["uint8(xram(XRAM_PSGG)) = $00"], "symbol 'XRAM_PSGG' is not defined"),
     (["expect XRAM_PSG // 0"], "division by zero"),
     (["expect XRAM_PSG +"], "expected a value after '+'"),
-    ([".keyboard.NOPE = 1"], "'keyboard' has no attribute 'NOPE'"),
+    (["keyboard.NOPE = 1"], "'keyboard' has no attribute 'NOPE'"),
     (["input NOPE"], "unknown key 'NOPE'"),
     # A character in single quotes is a number, and a # in it begins no comment.
     (["uint8($1000) = ['h', ' ', ')', '#', '\\''] # these", "expect uint8($1000, 5) == [104, 32, 41, 35, 39]",
@@ -91,18 +97,81 @@ CASES = [
      "expected a character, but string of length 4 found"),
     (["expect nope == '('"], "symbol 'nope' is not defined"),
     # catches: a name of the program that is taken for the machine's, and the other way.
-    (["expect stdout == $1400 and .stdout != $1400 and uint8(stdout) == uint8($1400)", "stdout = \"\""],
-     "cannot assign to 'stdout'"),
-    (["expect mouse"], "symbol 'mouse' is not defined"),
-    (["expect .table"], "invalid syntax: '.table'"),
-    (["poke .mouse 1"], "expected memory, not '.mouse'"),
-    (["expect crc(screenshot)"], "symbol 'screenshot' is not defined"),
+    (["expect addr(stdout) == $1400 and stdout != $1400 and uint8(stdout) == uint8($1400)", "stdout = 5"],
+     "expected a string, not 'int'"),
+    (["mouse.left = 1", "expect mouse.left and uint8(tiles + mouse.right) == uint8(tiles)", "expect addr(mouse)"],
+     "symbol 'mouse' is not defined"),
+    (["run to stdout within 1"], "run to stdout timed out after 1 frame"),
+    (["run to mouse"], "expected an integer, not 'dict'"),
+    (["call stdout.x"], "symbol 'stdout.x' is not defined"),
+    (["expect .mouse"], "invalid syntax: '.'"),
+    (["poke mouse 1"], "expected memory, not 'mouse'"),
+    (["poke table[1 + 1] 1"], "expected memory, not 'table[1 + 1]'"),
+    (["expect screenshot"], "symbol 'screenshot' is not defined"),
+    (["expect pad[0]"], "symbol 'pad[0]' is not defined"),
     # A / divides.
     (["expect src/game.c/events"], "expected an integer, not 'float'"),
-    (["expect sizeof(src/game.c/events)"], "invalid syntax: '/'"),
+    (["expect size(src/game.c/events)"], "invalid syntax: '/'"),
     (["expect address(table)"], "invalid syntax: '('"),
-    (["expect sizeof(table"], "'(' was never closed"),
-    (["expect 1 + sizeof( )"], "invalid syntax: ')'"),
+    (["expect sizeof(table)"], "invalid syntax: '('"),
+    # An index is one of an array.
+    (["expect table[7] == 1"], "index of 'table' must be in range(0, 7), not 7"),
+    (["expect uint16(table[-1]) == 1"], "index of 'table' must be in range(0, 7), not -1"),
+    (["expect dudes[2].at.x == dudes + 11 and dudes[3].at.x"], "index of 'dudes' must be in range(0, 3), not 3"),
+    (["expect shot.at[1][2] == $1907 and count(shot.at) == 2 and count(shot.at[1]) == 3 and shot.at[1][3]"],
+     "index of 'shot.at[1]' must be in range(0, 3), not 3"),
+    (["shot.at[1][2][0]"], "'shot.at[1][2]' is not an array"),
+    (["table[2 ** 40]"], "index of 'table' must be in range(0, 7), not 1099511627776"),
+    (["expect dude[0] == 1"], "'dude' is not an array"),
+    (["expect main[0] == 1"], "'main' is not an array"),
+    (["expect XRAM_PSG[0] == 1"], "'XRAM_PSG' is not an array"),
+    (["expect nope[0] == 1"], "symbol 'nope[0]' is not defined"),
+    (["val(open) = [1]"], "'open' has no count"),
+    (["val(none) = []", "expect val(none) == []", "none[0]"], "index of 'none' must be in range(0, 0), not 0"),
+    (["val(deep[1][0][1]) = [[1, 2, 3], [4, 5, 6]]", "expect val(deep[1][0][1][1]) == [4, 5, 6] and count(deep[1][0][1]) == 2",
+      "expect addr(deep[1][1][1][1][2]) == addr(deep) + 94", "deep[1][0][1][1][3]"],
+     "index of 'deep[1][0][1][1]' must be in range(0, 3), not 3"),
+    ([CASTLE, "expect wall[1].y == castle.wall[1].y == $4013 and val(wall[2].x) == $24 and wall.y == $4011",
+      "val(castle.wall[1].y) = 9", "expect uint8(wall[1]) == $22 and uint8($4013) == 9", "wall[3]"],
+     "index of 'wall' must be in range(0, 3), not 3"),
+    ([CAVE, "expect addr(wall[1].x) == $4012", "val(wall[1].x)"], "overlay 'castle' is not loaded"),
+    (["expect open[3] == $1906 and open[$8000]"], "index of 'open' must be in range(0, 32768), not 32768"),
+    (["uint16(table) = [1, 2, 3]", "expect uint16(table, 3)[1] == 2 and uint16(table[1]) == 2 and (table)[1] == table + 2",
+      "expect hits[3] == $18B6 and dude_t.at.y == 3", "expect hero.y[0]"], "'hero.y' is not an array"),
+    (["expect count(dude)"], "'dude' is not an array"),
+    (["expect count(XRAM_PSG)"], "'XRAM_PSG' is not an array"),
+    # What a name has not is None, and val() needs a type.
+    (["expect [addr(XRAM_PSG), size(XRAM_PSG), type(XRAM_PSG), overlay(XRAM_PSG), val(XRAM_PSG)] == [None, None, None, None, $1200]",
+      "expect [size(main), type(main), overlay(main), type(table), addr(apart), addr(main)] == [None, None, None, None, None, $210]",
+      "expect overlay(door) == \"castle\" and type(shot.x) == \"int16\" and type(dude) == \"dude_t\" and size(dudes) == 15",
+      "expect val(table)"], "'table' has no type"),
+    (["expect val(main)"], "'main' has no type"),
+    (["val(table) = 1"], "'table' has no type"),
+    (["val(XRAM_PSG) = 1"], "cannot assign to 'val(XRAM_PSG)'"),
+    # val() by the type of C.
+    (["val(shot.x) = -300", "val(shot.x) -= 1", "expect val(shot.x) == -301 == int16(shot.x)", "val(shot.x) = 32768"],
+     "int16 must be in range(-32768, 32768), not 32768"),
+    (["val(shot.up) = True", "expect val(shot.up) == 1", "val(shot.up) = 2"], "_Bool must be in range(0, 2), not 2"),
+    (["val(shot.kind) = -1", "expect val(shot.kind) == -1", "val(shot.kind) = 200", "expect val(shot.kind) == 200",
+      "val(shot.kind) = -2"], "kind must be in range(0, 256), not -2"),
+    (["val(shot.next) = $1234", "expect val(shot.next) == $1234 and type(shot.next) == \"shot_t *\"", "val(shot.next) = -1"],
+     "shot_t * must be in range(0, 65536), not -1"),
+    # catches: a bit field that changes its neighbor
+    (["uint8($1910) = $A5", "val(shot.low) = 7", "expect uint8($1910) == $A7", "val(shot.high) = -8",
+      "expect uint8($1910) == $87 and val(shot.high) == -8", "val(shot.low) = 16"], "uint8 must be in range(0, 16), not 16"),
+    (["expect val(shot.speed) == None", "val(shot.speed) = 1"], "cannot assign to 'val(shot.speed)'"),
+    (["val(shot.at) = [[3, 2, 1], [0, 5, 6]]", "val(shot.at) = [[1, 2, 3], [4]]", "expect val(shot.at) == [[1, 2, 3], [4, 5, 6]]", "val(shot.at[1]) = [7, 8]", "expect val(shot.at) == [[1, 2, 3], [7, 8, 6]]",
+      "val(shot.at) = [[1], [2, 3, 4, 5]]"], "expected at most 3 elements, got 4"),
+    # catches: a list that is written in part
+    (["val(shot.at) = [[1, 2], [4, 256]]"], "uint8 must be in range(0, 256), not 256"),
+    (["expect val(shot.at[0]) == [1, 2, 3]", "val(shot.at) = [1]"], "expected a list of 3, not 'int'"),
+    (["val(shot.at[1][2]) += 1", "expect val(shot.at[1]) == [7, 8, 7]", "val(shot) = 1"],
+     "cannot assign to a whole struct: 'shot'"),
+    (["val(apart.x) = 259", "expect val(apart) == val(apart) and val(apart).x == 259 and val(apart.y) == None", "val(apart.y) = 1"],
+     "'apart.y' is not in memory as it is declared"),
+    (["expect val(shot).nope"], "'shot_t' has no attribute 'nope'"),
+    (["expect size(table"], "'(' was never closed"),
+    (["expect 1 + size( )"], "invalid syntax: ')'"),
     # A number in memory says its size, and its memory.
     (["poke $1000 1"], "invalid syntax: '$1000'"),
     (["poke table 1"], "expected memory, not 'table'"),
@@ -162,6 +231,11 @@ CASES = [
     # What is in an overlay is there only while that is loaded.
     ([CAVE, "expect uint8(door) == $18"], "overlay 'castle' is not loaded"),
     ([CAVE, "uint8(door + 1) = $18"], "overlay 'castle' is not loaded"),
+    ([CAVE, "expect addr(gate) == $4008 and size(gate) == 1 and type(gate) == \"uint8\" and overlay(gate) == \"castle\"",
+      "expect val(gate) == 1"], "overlay 'castle' is not loaded"),
+    ([CAVE, "val(gate) = 1"], "overlay 'castle' is not loaded"),
+    ([CASTLE, "expect val(gate) == $18", "val(gate) ^= 1", "expect uint8(addr(gate)) == $19", CAVE, "expect uint8(addr(gate))"],
+     "overlay 'castle' is not loaded"),
     ([CASTLE, "expect uint8(bats) == 1"], "overlay 'cave' is not loaded"),
     # catches: an overlay inside one that is not loaded is taken for loaded by its bytes
     ([CAVE, HALL, "expect uint8(castle.torch) == $42"], "overlay 'castle.hall' is not loaded"),
@@ -175,35 +249,47 @@ CASES = [
     (["run to $1000 within 2"], "run to $1000 timed out after 2 frames"),
 ] + [([f"expect {shown(form, text)}"], message) for form, text, message in LOOKUPS]
 
+
+def entry(addr, size=None, type=None, val=None, overlay=None, **memory):
+    return {"addr": addr, "size": size, "type": type, "val": val, "overlay": overlay, **memory}
+
+
 # The lines of a name alone, and their answers.
 NAMES = [
-    ("table", {"address": 0x1500, "size": 14, "type": None}),
-    ("(table)", {"address": 0x1500, "size": 14, "type": None}),
-    ("tiles", {"address": 0x3000, "size": 4, "type": None, "memory": "xram"}),
-    ("main", {"address": 0x210, "type": None}),
-    ("stdout", {"address": 0x1400, "size": 2, "type": None}),
+    ("table", entry(0x1500, 14)),
+    ("(table)", entry(0x1500, 14)),
+    ("tiles", entry(0x3000, 4, memory="xram")),
+    ("main", entry(0x210)),
     ("XRAM_PSG", 0x1200),
     ("dude_t.at.y", 3),
-    ("sizeof(table)", 14),
+    ("size(table)", 14),
+    ("table[3]", entry(0x1506, 2)),
     # A struct with members whose size alone is known, and one that was taken apart.
-    ("dude.at", {"address": 0x1801, "type": "struct at_t", "value": {"x": None, "y": None}}),
-    ("shot", {"address": 0x1900, "type": "shot_t",
-              "value": {"x": -2, "at": [[1, 2, 3], [4, 5, 6]], "up": 1, "kind": -1, "next": 0x1234, "speed": None,
-                        "low": 5, "high": -3, "w": 0x0201, "c": [1, 2]}}),
-    ("shot.x", {"address": 0x1900, "type": "int16", "value": -2}),
-    ("shot.at", {"address": 0x1902, "type": "uint8[2][3]", "value": [[1, 2, 3], [4, 5, 6]]}),
-    ("shot.up", {"address": 0x1908, "type": "_Bool", "value": 1}),
-    ("shot.kind", {"address": 0x1909, "type": "enum kind", "value": -1}),
-    ("shot.next", {"address": 0x190A, "type": "shot_t *", "value": 0x1234}),
-    ("shot.speed", {"address": 0x190C, "type": "float", "value": None}),
-    ("apart", {"address": None, "type": "struct point_t", "value": {"x": 258, "y": None}}),
-    ("apart.x", {"address": 0x1940, "type": "int16", "value": 258}),
-    ("open", {"address": 0x1900, "type": "int16[]", "value": None}),
+    ("dude.at", entry(0x1801, 4, "at_t", {"x": None, "y": None})),
+    ("dudes[1]", entry(0x1815, 5, "dude_t", {"lives": None, "at": {"x": None, "y": None}})),
+    ("dudes[1].at.y", entry(0x1818, 2)),
+    ("shot", entry(0x1900, 19, "shot_t",
+                   {"x": -2, "at": [[1, 2, 3], [4, 5, 6]], "up": 1, "kind": -1, "next": 0x1234, "speed": None,
+                    "low": 5, "high": -3, "w": 0x0201, "c": [1, 2]})),
+    ("shot.x", entry(0x1900, 2, "int16", -2)),
+    ("shot.at", entry(0x1902, 6, "uint8[2][3]", [[1, 2, 3], [4, 5, 6]])),
+    ("shot.at[1]", entry(0x1905, 3, "uint8[3]", [4, 5, 6])),
+    ("( shot.at [ 2 - 1 ] ) [ uint8($1902) ]", entry(0x1906, 1, "uint8", 5)),
+    ("shot.up", entry(0x1908, 1, "_Bool", 1)),
+    ("shot.kind", entry(0x1909, 1, "kind", -1)),
+    ("shot.next", entry(0x190A, 2, "shot_t *", 0x1234)),
+    ("shot.speed", entry(0x190C, 4, "float")),
+    ("apart", entry(None, 4, "point_t", {"x": 258, "y": None})),
+    ("apart.x", entry(0x1940, 2, "int16", 258)),
+    ("open", entry(0x1900, None, "int16[]")),
+    ("none", entry(0x1900, 0, "int16[0]", [])),
+    ("deep[1][1]", entry(0x1948, 24, "int16[2][2][3]", [[[0] * 3] * 2] * 2)),
+    ("open[1]", entry(0x1902, 2, "int16", 0x0201)),
     # A struct of cc65, of which only the size is known.
-    ("sealed", {"address": 0x1950, "size": 5, "type": None}),
+    ("sealed", entry(0x1950, 5)),
 ]
 SHOT = ("uint8($1900) = [$FE, $FF, 1, 2, 3, 4, 5, 6, 1, $FF, $34, $12, 0, 0, $80, $3F, $D5, 1, 2]",
-        "uint16($1940) = 258")
+        "uint16($1940) = 258", f"uint8($1948) = {[0] * 24}")
 
 
 def test_symbols_fail():
@@ -235,8 +321,7 @@ def test_names():
         for line, overlay, door in (CASTLE, "castle", 0x18), (CAVE, "cave", None):
             emu(line)
             got = emu("door"), emu("gate")
-            want = ({"address": 0x4008, "size": 1, "type": None, "overlay": "castle"},
-                    {"address": 0x4008, "type": "uint8", "value": door, "overlay": "castle"})
+            want = entry(0x4008, 1, None, None, "castle"), entry(0x4008, 1, "uint8", door, "castle")
             if got != want:
                 errors.append(f"door and gate with {overlay} are {got}")
     assert not errors, "\n".join(errors)
@@ -262,7 +347,7 @@ def check(sym, found, lookups):
 def test_symbols_python():
     with rp6502.Emu() as emu:
         sym = emu.sym
-    errors = check(sym, FOUND, LOOKUPS + PATHS_FAIL)
+    errors = check(sym, FOUND, LOOKUPS + PYTHON_FAILS)
     # A plain name with one value is in the dict, and only such a name.
     if "table" not in sym or "LEVELS" in sym or "gone" in sym:
         errors.append(f"the dict holds {sorted(sym)}")

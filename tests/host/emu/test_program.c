@@ -102,6 +102,10 @@ UTEST(dwarf5, array_and_struct)
     ASSERT_TRUE(dwarf_type_member(rect->type, 3, &nm, &off, &mt));
     ASSERT_TRUE(strcmp(nm, "tag") == 0 && off == 8);
     ASSERT_EQ(dwarf_type_size(mt), 1u);
+    ASSERT_STREQ("char [8]", dwarf_type_name(msg->type));
+    ASSERT_STREQ("char[8]", dwarf_type_plain(msg->type));
+    ASSERT_TRUE(dwarf_type_row(msg->type) == elem);
+    ASSERT_FALSE(program_rp6asm());
 }
 
 UTEST(dwarf5, enum_values)
@@ -737,6 +741,14 @@ UTEST(overlays, those_that_do_not_meet_are_there_together)
 UTEST(overlays, a_name_is_a_path)
 {
     ASSERT_TRUE(dialects_open());
+    ASSERT_TRUE(program_rp6asm());
+    /* A name that the program has, whole, before a dot, or in an overlay. */
+    static const char *const has[] = {"dialect", "dialect5", "dialect5.words", "words", "CODE"};
+    for (size_t i = 0; i < sizeof has / sizeof *has; i++)
+        ASSERT_TRUE(program_has(has[i], strlen(has[i])));
+    static const char *const has_not[] = {"dialec", "dialect6", "mouse", "dialect5.word", "dialect5.words.x"};
+    for (size_t i = 0; i < sizeof has_not / sizeof *has_not; i++)
+        ASSERT_FALSE(program_has(has_not[i], strlen(has_not[i])));
     const overlays_t *ov = program_overlays();
     program_value_t five, four, bare;
     char why[160];

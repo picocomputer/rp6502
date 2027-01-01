@@ -499,6 +499,7 @@ static mix_hosted_t mix_hosted(const mix_host_t *o)
         pace_add(&pace, dt, true);
         aud_set_speed(pace_speed(&pace));
         entered = t;
+        pace_step(&pace);
         while (pace_due(&pace))
         {
             const uint64_t before = aud_samples();

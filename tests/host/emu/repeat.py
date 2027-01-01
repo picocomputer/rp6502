@@ -19,9 +19,9 @@ def test_repeat():
     for _ in range(3):
         with rp6502.Emu("--memseed", "1", ADVENTURE) as e:
             answers.append(e("""
-                .status.seed = 1
+                status.seed = 1
                 run 20
-                .status
+                status
                 """))
     assert answers[0] == answers[1] == answers[2], f"the runs differ: {answers}"
 

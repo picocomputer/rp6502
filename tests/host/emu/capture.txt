@@ -3,41 +3,41 @@
 # the two streams would fail here.
 
 run 10
-expect "err" not in .stdout
-wait "err" in .stderr
+expect "err" not in stdout
+wait "err" in stderr
 input "bb\r"
-wait "bb\n" in .stdout
-expect "bb" not in .stderr
+wait "bb\n" in stdout
+expect "bb" not in stderr
 
 # console is what reaches the screen: the console puts a CR before each
 # newline from stdout and stderr, the line editor echoes what is typed, and a
 # byte stored to TX goes out as it is.
 
-expect "err\r\n" in .console
+expect "err\r\n" in console
 
 input "zz"
 run 2
-expect "z" not in .stdout
-expect "z" in .console
+expect "z" not in stdout
+expect "z" in console
 input "\r"
-wait "zz\n" in .stdout
-expect "zz\r\n" in .console
+wait "zz\n" in stdout
+expect "zz\r\n" in console
 
 poke uint8(RIA_TX) $71
 poke uint8(RIA_TX) $0A
 run 1
-expect "q\n" in .stdout
-expect "q\n" in .console
+expect "q\n" in stdout
+expect "q\n" in console
 
 # The line editor breaks its own rows: CR LF right after the 80th column,
 # with autowrap never turned on. The program copies the line to stdout whole.
 
 input "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 run 2
-expect "\x1b[?7h" not in .console
-expect "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\naaaaaaaaaaaaaaaaaaaa" in .console
+expect "\x1b[?7h" not in console
+expect "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\naaaaaaaaaaaaaaaaaaaa" in console
 input "\r"
-wait "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" in .stdout
+wait "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" in stdout
 
 # Typing converts the script's UTF-8 to the code page, and the capture
 # converts the program's output back, so a check matches the text as the
@@ -57,17 +57,17 @@ wait "A\0B"
 # Anything else uses nothing.
 
 input "one two three\r"
-wait "two" in .stdout
-expect "one" not in .stdout and " three\n" in .stdout[-9:]
-expect .stdout == ""
-expect "one two" in .console
+wait "two" in stdout
+expect "one" not in stdout and " three\n" in stdout[-9:]
+expect stdout == ""
+expect "one two" in console
 input "four\r"
-wait .stdout == "four\n"
-expect "nothing" not in .stdout and .stdout[:4] == "four" and .stdout
-.stdout
-expect not .stdout
+wait stdout == "four\n"
+expect "nothing" not in stdout and stdout[:4] == "four" and stdout
+stdout
+expect not stdout
 input "five\r" within 60
-wait "five" in .stdout or "never" in .stdout
-.stdout = ""
-.console = ""
-expect .stdout == "" and not .console
+wait "five" in stdout or "never" in stdout
+stdout = ""
+console = ""
+expect stdout == "" and not console

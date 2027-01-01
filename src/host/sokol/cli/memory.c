@@ -16,18 +16,6 @@
 #include <stdio.h>
 #include <string.h>
 
-value_status_t memory_lookup(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin)
-{
-    program_value_t found;
-    if (!program_look_up((program_form_t)form, name, len, &found, pool->why, sizeof pool->why))
-        return VALUE_NAME;
-    *out = value_number(found.value);
-    if (found.address)
-        *origin = (expr_origin_t){name, len, found.xram, found.overlay};
-    return VALUE_OK;
-}
-
 /* Nothing answers a read of $FF00-$FFCF or takes a write there. */
 static bool memory_unassigned(uint32_t addr)
 {
@@ -86,19 +74,25 @@ static void memory_bus_write(bool in_xram, uint16_t addr, uint8_t value)
         via_reg_write(addr, value);
 }
 
+value_status_t memory_loaded(value_pool_t *pool, int overlay)
+{
+    const overlays_t *ov = program_overlays();
+    if (overlay < 0)
+        return VALUE_OK;
+    program_look();
+    return ov->at[overlay].loaded ? VALUE_OK
+                                  : value_fail(pool, VALUE_REFUSED, "overlay '%s' is not loaded", ov->at[overlay].name);
+}
+
 /* Whether numbers can be there, and in which memory: that of the symbol the address
  * is made of, or XRAM for the number of xram(), or RAM. */
 static value_status_t memory_resolve(value_pool_t *pool, const expr_place_t *place, int64_t count, bool *in_xram)
 {
     const expr_origin_t *of = &place->origin;
-    const overlays_t *ov = program_overlays();
     *in_xram = of->xram;
-    if (of->name && of->overlay >= 0)
-    {
-        program_look();
-        if (!ov->at[of->overlay].loaded)
-            return value_fail(pool, VALUE_REFUSED, "overlay '%s' is not loaded", ov->at[of->overlay].name);
-    }
+    const value_status_t status = memory_loaded(pool, of->name ? of->overlay : OVERLAY_NONE);
+    if (status != VALUE_OK)
+        return status;
     if (place->addr < 0 || place->addr > 0xFFFF)
         return value_fail(pool, VALUE_REFUSED, "address must be in range(0, 65536), not %" PRId64, place->addr);
     const int64_t end = place->addr + count * place->size;
@@ -144,25 +138,22 @@ static value_status_t memory_get_all(value_pool_t *pool, const expr_place_t *pla
     return VALUE_OK;
 }
 
-/* Whether a value fits the numbers of a place. */
-static value_status_t memory_fits(value_pool_t *pool, const expr_place_t *place, const value_t *v)
+value_status_t memory_fits(value_pool_t *pool, const char *type, int bits, bool is_signed, const value_t *v)
 {
     if (v->kind != VALUE_NUMBER && v->kind != VALUE_BOOL)
     {
         int64_t unused;
         return value_as_number(pool, "", v, &unused);
     }
-    const int bits = 8 * place->size;
-    const uint64_t most = UINT64_MAX >> (64 - bits + place->is_signed);
-    if (v->negative ? place->is_signed && ~v->bits <= most : v->bits <= most)
+    const uint64_t most = bits > is_signed ? UINT64_MAX >> (64 - bits + is_signed) : 0;
+    if (v->negative ? is_signed && ~v->bits <= most : v->bits <= most)
         return VALUE_OK;
     char low[24] = "0", high[24] = "18446744073709551616";
     if (most < UINT64_MAX)
         snprintf(high, sizeof high, "%" PRIu64, most + 1);
-    if (place->is_signed)
+    if (is_signed)
         snprintf(low, sizeof low, "-%s", high);
-    return value_fail(pool, VALUE_RANGE, "%sint%d must be in range(%s, %s), not %s", place->is_signed ? "" : "u", bits,
-                      low, high, value_shown(pool, v));
+    return value_fail(pool, VALUE_RANGE, "%s must be in range(%s, %s), not %s", type, low, high, value_shown(pool, v));
 }
 
 /* Nothing is written unless all of it can be. */
@@ -177,8 +168,10 @@ static value_status_t memory_set_all(value_pool_t *pool, const expr_place_t *pla
         status = value_fail(pool, VALUE_TYPE, "expected a list of %" PRId64 ", not '%s'", place->count, value_type(value));
     if (status == VALUE_OK && place->is_list && count != place->count)
         status = value_fail(pool, VALUE_RANGE, "expected a list of %" PRId64 ", got %" PRId64, place->count, count);
+    char type[8];
+    snprintf(type, sizeof type, "%sint%d", place->is_signed ? "" : "u", 8 * place->size);
     for (int64_t i = 0; i < count && status == VALUE_OK; i++)
-        status = memory_fits(pool, place, &values[i]);
+        status = memory_fits(pool, type, 8 * place->size, place->is_signed, &values[i]);
     if (status != VALUE_OK)
         return status;
     for (int64_t i = 0; i < count; i++)

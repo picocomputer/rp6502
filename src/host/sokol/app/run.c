@@ -263,10 +263,12 @@ static bool run_one(void)
     return whole;
 }
 
-/* The frames the debt makes due. A debugger hold clears the debt, so the
- * machine does not run a burst of catch-up frames when it resumes. */
+/* The frames the debt makes due. A debugger's requests wait for the end of
+ * the step. A debugger hold clears the debt, so the machine does not run a
+ * burst of catch-up frames when it resumes. */
 static void run_due(void)
 {
+    pace_step(&run.pace);
     while (!run.done && pace_due(&run.pace))
     {
         if (!run_one())

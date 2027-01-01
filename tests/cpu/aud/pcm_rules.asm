@@ -134,5 +134,5 @@ def test_pcm_rules(emu):
         # The close waits out 100 ms.
         expect 5 <= (uint8(vsync_after) - uint8(vsync_before)) % 256 <= 7
         expect uint16(write_exit) == 4096
-        wait .status.exit == 0 within 2
+        wait status.exit == 0 within 2
         """)

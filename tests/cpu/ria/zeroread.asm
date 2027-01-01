@@ -22,5 +22,5 @@ def test_zeroread(emu):
         # Nothing is reading stdin now, so nothing echoes a typed key.
         input "q"
         run 2
-        expect "q" not in .console
+        expect "q" not in console
         """)

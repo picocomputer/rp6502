@@ -7873,12 +7873,13 @@ class ElfWriter:
                 if id(label) in self.routines and after:
                     size, kind = min((r for r in routines if r > start), default=segment.end) - start, "function"
                     die = unit.add("subprogram", name=name, external=True, low_pc=(Dwarf.ADDR, start), high_pc=(Dwarf.DATA4, size))
-                elif not after or label.offset or isinstance(after[0], Instruction):
+                elif label.offset or not struct and (not after or isinstance(after[0], Instruction)):
                     die = unit.add("label", name=name, low_pc=(Dwarf.ADDR, start), address_class=1 if segment.xram else None)
                 else:
                     size, kind = struct._size if struct else sum(item.size for item in after), "object"
-                    each = after[0].unit if isinstance(after[0], Data) else None
-                    of = getattr(after[0], "type", None)
+                    first = after[0] if after else None  # several of none have nothing after them
+                    each = first.unit if isinstance(first, Data) else None
+                    of = None if struct else getattr(first, "type", None)
                     values = [*itertools.takewhile(lambda item: not isinstance(item, Instruction), after)]
                     if of and all(getattr(item, "type", None) is of for item in values):
                         size = sum(item.size for item in values)
@@ -7902,7 +7903,7 @@ class ElfWriter:
             for name, field in of._fields.items():
                 die.add("member", name=name, data_member_location=int(field),
                         type=self.type(unit, field._struct, field._size))  # fmt: skip
-        return unit.types[of] if count == 1 else unit.array(unit.types[of], count)
+        return unit.types[of] if struct is of else unit.array(unit.types[of], count)
 
     def add_names(self, names, before):
         """The names of a Scope: those of the Labels are kept for

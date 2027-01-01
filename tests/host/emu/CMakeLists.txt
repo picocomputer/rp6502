@@ -253,11 +253,11 @@ rp6502_add_test(input LIBS emu_core_test
 # only from a window. Its machine is a fork.
 if(TARGET cppdap AND NOT WIN32)
     rp6502_test_library(cppdap)
-    rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom stdio_rom
+    rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom stdio_rom symbols_roms
         SOURCES test_dap.cpp ${RP6502_SRC}/core/dap/dap.cpp ${RP6502_EMU_SCRIPT}
         INCLUDES ${RP6502_VENDOR}
         DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm" TEST_STDIO="${STDIO_ROM}"
-             TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.rp6502")
+             TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.rp6502" TEST_OTHER="${_folder}/other.rp6502")
 endif()
 
 rp6502_test_rom(overlays host/emu/overlays.asm)

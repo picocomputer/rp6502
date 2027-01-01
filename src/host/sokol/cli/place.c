@@ -7,7 +7,7 @@
 
 #include "host/sokol/cli/place.h"
 #include "core/dap/program.h"
-#include "host/sokol/cli/memory.h"
+#include "host/sokol/cli/names.h"
 #include "host/sokol/cli/script.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -32,11 +32,12 @@ static value_status_t place_lookup(value_pool_t *pool, expr_form_t form, const c
 {
     program_place_t places[PLACE_MOST];
     char why[8];
-    const int n = form == EXPR_NAME ? program_places(name, len, places, PLACE_MOST, why, sizeof why) : 0;
+    const bool at_it = form == EXPR_NAME || form == EXPR_ADDR;
+    const int n = at_it ? program_places(name, len, places, PLACE_MOST, why, sizeof why) : 0;
     place.named = true;
     place.size = n ? places[0].size : 0;
     if (n < 2)
-        return memory_lookup(pool, form, name, len, out, origin);
+        return names_lookup(pool, form, name, len, out, origin);
     if (!place.turns)
         place.turns = n;
     const program_place_t *at = &places[place.turn < n ? place.turn : 0];
@@ -56,6 +57,7 @@ static void place_found(const char *end) { (void)end; }
 
 static const expr_host_t place_host = {
     .lookup = place_lookup,
+    .has = program_has,
     .word = script_word,
     .crc = place_crc,
     .found = place_found,
@@ -88,7 +90,7 @@ static bool place_one(value_pool_t *pool, const char *text, int turn, dbg_place_
 
 int place_typed(const char *text, dbg_place_t *out, int max, char *why, size_t why_size)
 {
-    value_pool_t pool = {0};
+    static value_pool_t pool;
     int count = 0;
     place.turns = 0;
     while (count < max && count < (place.turns ? place.turns : 1) && place_one(&pool, text, count, &out[count]))

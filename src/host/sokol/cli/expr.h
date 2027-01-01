@@ -17,12 +17,16 @@
  * A line is read from left to right: a command takes its parts one after the
  * other. The machine and the program are behind expr_host_t. */
 
-/* A name of the program: by itself, or in sizeof() or countof(). */
+/* A name of the program: by itself, or in addr() and the others. */
 typedef enum
 {
     EXPR_NAME,
-    EXPR_SIZEOF,
-    EXPR_COUNTOF,
+    EXPR_ADDR,
+    EXPR_SIZE,
+    EXPR_TYPE,
+    EXPR_VAL,
+    EXPR_OVERLAY,
+    EXPR_COUNT,
 } expr_form_t;
 
 /* Where an address is: the memory of the first symbol that it is made of, or XRAM
@@ -46,8 +50,7 @@ typedef struct
     int64_t count;
 } expr_place_t;
 
-/* A part of the machine that has a name, as .pad[0].lx: its keys are 0 and "lx". Here
- * and in the calls below, the name of the machine is without its dot. */
+/* A part of the machine that has a name, as gamepad[0].lx: its keys are 0 and "lx". */
 #define EXPR_KEYS 3
 typedef struct
 {
@@ -62,9 +65,17 @@ typedef struct expr expr_t;
 /* What a failure says is set with value_fail(). */
 typedef struct
 {
-    /* The value of a name of the program. One that is an address sets the origin. */
+    /* What is known of a name of the program, which has the parts that follow it with a
+     * number in each [ ], as balls[2].speed. An address sets the origin, and so does a
+     * value that is read from memory. */
     value_status_t (*lookup)(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
                              expr_origin_t *origin);
+
+    /* Whether the program has a name. */
+    bool (*has)(const char *name, size_t len);
+
+    /* val(name) = value. */
+    value_status_t (*assign)(value_pool_t *pool, const char *name, size_t len, const value_t *value);
 
     /* Whether a name is one of the machine's, and its value unless out is NULL. */
     bool (*word)(value_pool_t *pool, const char *name, size_t len, value_t *out);
@@ -74,7 +85,7 @@ typedef struct
 
     value_status_t (*set)(value_pool_t *pool, const expr_part_t *part, const value_t *value);
 
-    /* The CRC-32 of what only crc() can read, as crc(.screenshot). */
+    /* The CRC-32 of what only crc() can read, as crc(screenshot). */
     bool (*crc)(const char *name, size_t len, uint32_t *crc);
 
     /* `in` found a text in another one, where it ends at end. */
@@ -95,6 +106,7 @@ typedef enum
 {
     EXPR_NO_TARGET,
     EXPR_MEMORY,
+    EXPR_VALUE, /* val(), of the name */
     EXPR_PART,
 } expr_target_t;
 
@@ -111,13 +123,17 @@ struct expr
     int before; /* the token before it, and its text */
     const char *before_text;
     size_t before_len;
-    expr_form_t form;
     value_t value;
     bool too_big, is_float;
+
+    int depth; /* how many brackets and operators are around the next token */
 
     bool skip;   /* only the syntax is read */
     bool target; /* the place is wanted, not what is there */
     bool fixed;  /* an address that is worked out once: memory and the machine's names are refused */
+    bool ours;   /* an address: a name is the program's if it has it, and else the machine's */
+    bool naming; /* only the name is wanted, not what it is */
+    bool open;   /* the name that was read last is not looked up yet */
     value_status_t refused; /* the first float */
     expr_origin_t origin;   /* of the value, outside of numbers in memory */
 
@@ -126,7 +142,7 @@ struct expr
     expr_part_t part;
 
     expr_only_t only;
-    const char *name; /* of EXPR_ONLY_NAME and EXPR_ONLY_WORD */
+    const char *name; /* of EXPR_ONLY_NAME, EXPR_ONLY_WORD and EXPR_VALUE */
     size_t name_len;
 
     /* The comparison that was worked out last: x, the operator and y. NULL when what
@@ -137,13 +153,21 @@ struct expr
 
 void expr_start(expr_t *e, const expr_host_t *host, value_pool_t *pool, const char *text, size_t len);
 
-/* From here on nothing of the machine is read: numbers in memory, a name of the
- * machine and crc() of one are refused, so that the value can be kept. */
+/* All of it is an address that is kept, so nothing of the machine is read: numbers in
+ * memory, a name of the machine and crc() of one are refused. */
 void expr_fix(expr_t *e);
+
+/* What is wrong in the text of an expression, which is all that is left, whatever its
+ * names are. Nothing is worked out. */
+value_status_t expr_syntax(expr_t *e);
 
 /* The next expression. until is what can follow it: a word, or the end for "", or
  * anything for NULL. */
 value_status_t expr_read(expr_t *e, const char *until, value_t *out);
+
+/* The same for an address. A name in it is the program's if the program has it, and the
+ * machine's only if not. So it is in the parentheses of uint8(), xram() and addr(). */
+value_status_t expr_address(expr_t *e, const char *until, value_t *out);
 
 /* The numbers in memory that are next, as uint8(lives). Anything can follow. */
 value_status_t expr_place(expr_t *e, expr_place_t *out);
@@ -164,8 +188,9 @@ bool expr_more(expr_t *e);
 value_status_t expr_end(expr_t *e);
 value_status_t expr_wrong(expr_t *e);
 
-/* What all that is left is, with its name when it is only one. */
-expr_only_t expr_alone(expr_t *e, const char **name, size_t *len);
+/* What all that is left is, with its name when it is only one. That of the program has
+ * the parts that follow it, as lookup takes them, and is not looked up. */
+value_status_t expr_alone(expr_t *e, expr_only_t *only, const char **name, size_t *len);
 
 /* The length of a line without its comment, which begins with a # at the start of a
  * word, outside of quotes. */
