@@ -7350,6 +7350,7 @@ class ElfWriter:
         self.segments = [p for p in program._places if isinstance(p, Segment) and p.size]
         for segment in self.segments:
             self.homes[segment] = self.elf.add(segment.path or segment.name, **self.section(segment))
+        self.xram = self.xram_home()
         self.names = {}  # of each Label, by its id
         self.add_names(program._names, "")
         self.walk = StackWalk(self)
@@ -7372,9 +7373,23 @@ class ElfWriter:
             region = self.region(segment)
             names = overlay and overlay.path, region and region.path
             rows.append((home, int(segment.xram), names, places))
+        if self.xram is not None and self.xram not in self.homes.values():
+            rows.append((self.xram, 1, (None, None), [0xFFFFFFFF] * 2))
         self.add_overlays()
         self.elf.add_memory(rows, self.strings)
         self.elf.add_symbols(self.symbols, self.strings)
+
+    def xram_home(self):
+        """The index of the section that the names of a Region of XRAM are
+        in, which tells that they are addresses there: the first of XRAM that
+        is in no Overlay, or an empty one when the program has none. None
+        without such a Region."""
+        if not any(isinstance(p, Region) and p.xram for p in self.program._places):
+            return None
+        for segment in self.segments:
+            if segment.xram and not self.overlay(segment):
+                return self.homes[segment]
+        return self.elf.add(".xram", data=None, size=0, kind=Elf.NOBITS, flags=Elf.WRITE, addr=0)
 
     def entry(self):
         start = self.program._reset
@@ -7603,7 +7618,7 @@ class ElfWriter:
                 if isinstance(item, Overlay) and item.inner:
                     self.add_names(item.inner.names, f"{before}{name}.")
                 part = next(item.segments(), item) if isinstance(item, Overlay) else item
-                home = self.homes.get(part, Elf.ABSOLUTE)
+                home = self.homes.get(part, self.xram if item.xram else Elf.ABSOLUTE)
                 self.symbols.append(Elf.Symbol(before + name, item.start, item.size, None, home))
                 for part in item.has:
                     if part in ("start", "end"):

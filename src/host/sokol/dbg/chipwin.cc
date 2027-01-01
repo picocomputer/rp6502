@@ -164,9 +164,9 @@ void chipwin_cpu_draw(const char *title, bool *open)
     const w65c02_t *cpu = (const w65c02_t *)cpu_chip();
     if (!begin(title, open, 34.0f, 21.0f, g_chip_6502, cpu->PINS))
         return;
-    ImGui::Text("A:  %02X", cpu->A);
-    ImGui::Text("X:  %02X", cpu->X);
-    ImGui::Text("Y:  %02X", cpu->Y);
+    ImGui::Text("A:  $%02X", cpu->A);
+    ImGui::Text("X:  $%02X", cpu->X);
+    ImGui::Text("Y:  $%02X", cpu->Y);
     ImGui::Text("S:  $%04X", 0x100 | cpu->S);
     /* The flags from bit 7 down, each lit when it is set. */
     ImVec4 clear = look_vec4(LOOK_DIM_TEXT);

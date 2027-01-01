@@ -4,11 +4,14 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include "core/api/api.h"
+#include "core/api/std.h"
 #include "core/dap/dbg.h"
 #include "core/dap/program.h"
 #include "core/ria/ria.h"
 #include "host/sokol/app/evq_machine.h"
 #include "core/sys/sys.h"
+#include "core/sys/xram.h"
 #include "core/wdc/sram.h"
 #include "host/host.h"
 #include "core/vga/vga_emu.h"
@@ -338,6 +341,34 @@ static void ria_cycle(uint16_t addr, bool read, uint8_t data)
     ria_tick(addr, read, &data);
 }
 
+/* An OS call of the 6502, its last argument in A, run until it returns. */
+static void os_call(uint8_t op, uint8_t a)
+{
+    ria_cycle(0xFFF4, false, a);
+    ria_cycle(0xFFEF, false, op);
+    while (API_BUSY)
+    {
+        api_task();
+        std_task();
+    }
+}
+
+/* The fixture's file is read, n bytes of it, into XRAM at addr. */
+static void read_into_xram(uint16_t addr, uint16_t n)
+{
+    const char *path = TEST_FIXTURE;
+    for (size_t i = strlen(path); i-- > 0;)
+        ria_cycle(0xFFEC, false, (uint8_t)path[i]);
+    os_call(0x14, 0x01);
+    const uint8_t fd = API_A;
+    ria_cycle(0xFFEC, false, (uint8_t)(addr >> 8));
+    ria_cycle(0xFFEC, false, (uint8_t)addr);
+    ria_cycle(0xFFEC, false, (uint8_t)(n >> 8));
+    ria_cycle(0xFFEC, false, (uint8_t)n);
+    os_call(0x17, fd);
+    os_call(0x15, fd);
+}
+
 /* catches: a breakpoint on a place in XRAM that an access of the same address
  * of RAM stops, or that the program's own through RW0 does not; a symbol of
  * XRAM that is typed and taken for an address of RAM. */
@@ -364,7 +395,7 @@ UTEST(dbg, a_breakpoint_in_xram)
     ASSERT_EQ(dbg_places("xram(dialect5.words)", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == words.addr);
     ASSERT_EQ(dbg_places("xram(dialect)", &place, 1, why, sizeof why), 0);
-    ASSERT_STREQ("'dialect' is not in xram", why);
+    ASSERT_STREQ("'dialect' is not in XRAM", why);
     ASSERT_EQ(dbg_places("xram($C400) + 6", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == 0xC406 && !place.size);
     ASSERT_STREQ("", why); /* catches: a place that is found, and why still says that its whole text is no symbol */
@@ -389,6 +420,16 @@ UTEST(dbg, a_breakpoint_in_xram)
     ria_bus_write(0xFFE4, 1);
     ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
     ria_cycle(0xFFE4, false, 2);
+    ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
+    ASSERT_EQ(dbg_stop_reason(), DBG_REASON_DATA);
+    dbg_continue();
+    /* catches: a file that an OS call reads into XRAM over the place, which
+     * changes and does not stop; one read beside the place that does. */
+    xram[0xC400] = 0;
+    read_into_xram(0xC3FC, 4);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    read_into_xram(0xC3FC, 8);
+    ASSERT_NE(xram[0xC400], 0); /* the file begins "#!RP6502" */
     ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
     ASSERT_EQ(dbg_stop_reason(), DBG_REASON_DATA);
     dbg_continue();

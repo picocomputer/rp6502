@@ -702,7 +702,7 @@ int program_places(const char *text, size_t len, program_place_t *out, int max, 
     {
         const dwarf_name_t *name = found[i].of;
         turns = found[i].block >= 0 && name->overlay >= 0 && found[i].has_value && !found[i].define &&
-                !name->number && !name->xram;
+                !name->number && name->xram == found[0].of->xram;
         for (int k = 0; k < i && turns; k++)
             turns = overlays_take_turns(&program.overlays, found[k].of->overlay, name->overlay);
     }
@@ -710,9 +710,9 @@ int program_places(const char *text, size_t len, program_place_t *out, int max, 
     if (!turns)
     {
         program_value_t value;
-        if (!max || !program_look_up(PROGRAM_ADDRESS, text, len, &value, why, why_size) || !value.address || value.xram)
+        if (!max || !program_look_up(PROGRAM_ADDRESS, text, len, &value, why, why_size) || !value.address)
             return 0;
-        out[0] = (program_place_t){(uint16_t)value.value, value.overlay, value.size ? value.size : 1};
+        out[0] = (program_place_t){(uint16_t)value.value, value.xram, value.overlay, value.size ? value.size : 1};
         return 1;
     }
     /* First what is loaded, then what is inside a loaded one: the group that
@@ -724,7 +724,8 @@ int program_places(const char *text, size_t len, program_place_t *out, int max, 
         {
             const int overlay = found[i].of->overlay;
             if ((program.overlays.at[overlay].loaded ? 2 : in_loaded(overlay)) == rank)
-                out[kept++] = (program_place_t){(uint16_t)found[i].value, overlay, found[i].size ? found[i].size : 1};
+                out[kept++] = (program_place_t){(uint16_t)found[i].value, found[i].of->xram, overlay,
+                                                found[i].size ? found[i].size : 1};
         }
     return kept;
 }

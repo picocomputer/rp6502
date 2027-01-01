@@ -478,15 +478,10 @@ static bool typed_number(const char *text, size_t len, int base, uint16_t *out)
 static int symbol_places(const char *text, size_t len, dbg_place_t *out, int max, char *why, size_t why_size)
 {
     program_place_t places[PLACES];
-    program_value_t value;
     const int count = program_places(text, len, places, max, why, why_size);
     for (int i = 0; i < count; i++)
-        out[i] = (dbg_place_t){places[i].addr, false, places[i].overlay, places[i].size};
-    if (count || why[0] || !program_look_up(PROGRAM_ADDRESS, text, len, &value, why, why_size) ||
-        !value.address || !value.xram)
-        return count;
-    out[0] = (dbg_place_t){(uint16_t)value.value, true, value.overlay, value.size ? value.size : 1};
-    return 1;
+        out[i] = (dbg_place_t){places[i].addr, places[i].xram, places[i].overlay, places[i].size};
+    return count;
 }
 
 /* The places of a symbol, or of xram( ) around a number or a symbol of XRAM.
@@ -509,7 +504,7 @@ static int named_places(const char *at, size_t len, dbg_place_t *out, int max, b
         return count;
     *refused = count > 0;
     if (count)
-        snprintf(why, why_size, "'%.*s' is not in xram", (int)inner, name);
+        snprintf(why, why_size, "'%.*s' is not in XRAM", (int)inner, name);
     else
         why[0] = 0;
     return 0;
@@ -1085,6 +1080,19 @@ void dbg_xram_access(uint16_t addr, bool is_write)
         dbg_bp_t *bp = g_on_memory[i];
         if (bp->kind == DBG_BP_ACCESS && bp->xram && armed(bp) && (is_write ? bp->write : bp->read) &&
             addr >= bp->addr && addr < (uint32_t)bp->addr + bp->width)
+            bp->due = g_data_pending = true;
+    }
+}
+
+void dbg_xram_written(uint16_t addr, uint32_t n)
+{
+    if (!dbg_watch_armed || !g_active)
+        return;
+    for (int i = 0; i < g_on_memory_count; i++)
+    {
+        dbg_bp_t *bp = g_on_memory[i];
+        if (bp->kind == DBG_BP_ACCESS && bp->xram && armed(bp) && bp->write &&
+            bp->addr < addr + n && addr < (uint32_t)bp->addr + bp->width)
             bp->due = g_data_pending = true;
     }
 }

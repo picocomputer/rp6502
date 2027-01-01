@@ -380,7 +380,7 @@ std::string window_text(const dbg_bp_t *bp)
         program_where_xram(bp->addr, &w);
     else
         program_where(bp->addr, &w);
-    const std::string place = w.label ? w.label : (bp->xram ? "xram " : "") + hex16(bp->addr);
+    const std::string place = w.label ? w.label : (bp->xram ? "XRAM " : "") + hex16(bp->addr);
     if (bp->kind == DBG_BP_ACCESS) /* "it is written" */
         return text + ": " + place + (what + 2);
     const std::string kind(what, 4); /* byte or word */
@@ -669,7 +669,26 @@ struct Where
     bool addr_ok = true; /* false -> in no memory, or not in one piece */
     dwarf_place_t place = {};
     uint32_t at = 0;
+    /* Without an address, a number whose bytes are all known: they are in
+     * registers, or the compiler made them constants. */
+    bool held = false;
+    uint64_t value = 0;
 };
+
+/* Finds the value of a number that has no address. */
+void hold(Where &w, const dtype_t *t)
+{
+    const dw_kind_t k = dwarf_type_kind(t);
+    const uint32_t size = dwarf_type_extent(t);
+    uint8_t bytes[8] = {};
+    if (k == DW_KIND_STRUCT || k == DW_KIND_UNION || k == DW_KIND_ARRAY || !size || size > sizeof bytes ||
+        (w.addr & IN_XRAM) || !dwarf_place_read(&w.place, w.at, size, dap_readmem, bytes))
+        return;
+    w.held = true;
+    w.value = 0;
+    for (uint32_t i = 0; i < size; i++)
+        w.value |= (uint64_t)bytes[i] << (8 * i);
+}
 
 /* A member or an element, at an offset. */
 Where part_of(const Where &w, uint32_t offset, const dtype_t *t)
@@ -686,6 +705,8 @@ Where part_of(const Where &w, uint32_t offset, const dtype_t *t)
     r.addr = addr;
     if (r.addr_ok)
         r.place = {};
+    else
+        hold(r, t);
     return r;
 }
 
@@ -736,6 +757,7 @@ struct FrameCtx
     uint16_t base = 0;
     bool base_ok = false;
     bool have_base = false;
+    bool running = true; /* the innermost frame, whose registers the CPU has */
 };
 
 /* Map a client frameId to its resolution context. Falls back to the innermost
@@ -750,6 +772,7 @@ FrameCtx frame_ctx(int64_t frameId)
         fc.base = g_frames[(size_t)frameId].base;
         fc.base_ok = g_frames[(size_t)frameId].base_ok;
         fc.have_base = true;
+        fc.running = frameId == 0;
     }
     else
         fc.pc = dbg_stop_pc();
@@ -870,15 +893,23 @@ int64_t sign_extend(uint64_t raw, int bits)
     return (int64_t)raw;
 }
 
+/* The n bytes of a value, from memory or as they are held. */
+uint64_t where_le(const Where &w, int n)
+{
+    if (w.addr_ok)
+        return mem_le(w.addr, n);
+    return n < 8 ? w.value & ~(~(uint64_t)0 << (8 * n)) : w.value;
+}
+
 /* A number of sz bytes, or the bits of a bit field. */
-uint64_t load_bits(addr_t addr, const dtype_t *t, int sz, int *bits)
+uint64_t load_bits(const Where &w, const dtype_t *t, int sz, int *bits)
 {
     int at;
     *bits = dwarf_type_bits(t, &at);
     if (*bits)
-        return (mem_le(addr, (int)dwarf_type_extent(t)) >> at) & (~(uint64_t)0 >> (64 - *bits));
+        return (where_le(w, (int)dwarf_type_extent(t)) >> at) & (~(uint64_t)0 >> (64 - *bits));
     *bits = sz * 8;
-    return mem_le(addr, sz);
+    return where_le(w, sz);
 }
 
 std::string char_repr(uint8_t c)
@@ -920,7 +951,7 @@ bool is_char_type(const dtype_t *t)
             dwarf_type_encoding(t) == DW_ATE_unsigned_char);
 }
 
-std::string base_value(addr_t addr, const dtype_t *t)
+std::string base_value(const Where &where, const dtype_t *t)
 {
     int enc = dwarf_type_encoding(t);
     int sz = (int)dwarf_type_size(t);
@@ -928,12 +959,12 @@ std::string base_value(addr_t addr, const dtype_t *t)
     char b[48];
     if (enc == DW_ATE_float)
     {
-        if (sz == 8) { uint64_t u = mem_le(addr, 8); double d; memcpy(&d, &u, 8); snprintf(b, sizeof b, "%g", d); }
-        else { uint32_t u = (uint32_t)mem_le(addr, 4); float fv; memcpy(&fv, &u, 4); snprintf(b, sizeof b, "%g", (double)fv); }
+        if (sz == 8) { uint64_t u = where_le(where, 8); double d; memcpy(&d, &u, 8); snprintf(b, sizeof b, "%g", d); }
+        else { uint32_t u = (uint32_t)where_le(where, 4); float fv; memcpy(&fv, &u, 4); snprintf(b, sizeof b, "%g", (double)fv); }
         return b;
     }
     int bits;
-    uint64_t raw = load_bits(addr, t, sz, &bits);
+    uint64_t raw = load_bits(where, t, sz, &bits);
     if (enc == DW_ATE_boolean)
         return raw ? "true" : "false";
     if (enc == DW_ATE_signed || enc == DW_ATE_signed_char)
@@ -984,7 +1015,7 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     if (g_nodes == &g_viewnodes)
         g_viewsizes.push_back(t ? dwarf_type_extent(t) : (uint32_t)((width == 1 || width == 4) ? width : 2));
     if (t) v.type = dwarf_type_name(t);
-    if (!where.addr_ok)
+    if (!where.addr_ok && !where.held)
     {
         dw_kind_t k = dwarf_type_kind(t);
         bool parts = k == DW_KIND_STRUCT || k == DW_KIND_UNION || k == DW_KIND_ARRAY;
@@ -995,12 +1026,15 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
             v.value = dwarf_type_name(t);
             v.variablesReference = var_ref(where, t);
         }
+        else if (dwarf_place_in_caller(&where.place, where.at, dwarf_type_extent(t)))
+            v.value = "<in a register that the called function may use>";
         else
             v.value = "<not in memory as it is declared>";
         return v;
     }
     const addr_t addr = where.addr;
-    v.memoryReference = hex16(addr);
+    if (where.addr_ok)
+        v.memoryReference = hex16(addr);
     if (!t)
     {
         int w = (width == 1 || width == 2 || width == 4) ? width : 2;
@@ -1012,13 +1046,13 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     }
     switch (dwarf_type_kind(t))
     {
-    case DW_KIND_BASE: v.value = base_value(addr, t); break;
+    case DW_KIND_BASE: v.value = base_value(where, t); break;
     case DW_KIND_ENUM:
     {
         int sz = (int)dwarf_type_size(t);
         if (sz <= 0) sz = 2;
         int bits;
-        int64_t val = (int64_t)load_bits(addr, t, sz, &bits);
+        int64_t val = (int64_t)load_bits(where, t, sz, &bits);
         const char *en = dwarf_type_enum_name(t, val);
         char b[48];
         if (en) { snprintf(b, sizeof b, " (%lld)", (long long)val); v.value = std::string(en) + b; }
@@ -1027,7 +1061,7 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     }
     case DW_KIND_POINTER:
     {
-        uint16_t tgt = (uint16_t)mem_le(addr, 2);
+        uint16_t tgt = (uint16_t)where_le(where, 2);
         char b[24];
         snprintf(b, sizeof b, "0x%04X", tgt);
         v.value = b;
@@ -1047,7 +1081,7 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     default:
     {
         char b[24];
-        snprintf(b, sizeof b, "0x%04X", (unsigned)mem_le(addr, 2));
+        snprintf(b, sizeof b, "0x%04X", (unsigned)where_le(where, 2));
         v.value = b;
         break;
     }
@@ -1114,7 +1148,7 @@ std::vector<dap::Variable> expand_node(VarNode n, size_t first = 0, size_t count
         if (first)
             break;
         Where tgt;
-        tgt.addr = (uint16_t)mem_le(n.where.addr, 2);
+        tgt.addr = (uint16_t)where_le(n.where, 2);
         out.push_back(make_var("*", tgt, dwarf_type_pointee(t)));
         break;
     }
@@ -1156,11 +1190,11 @@ EvalResult ev_rvalue(int64_t v)
 int64_t load_scalar(const EvalResult &e)
 {
     if (e.has_ival) return e.ival;
-    if (!e.addr_ok) return 0;
+    if (!e.addr_ok && !e.held) return 0;
     int sz = e.type ? (int)dwarf_type_size(e.type) : e.width;
     if (sz <= 0 || sz > 8) sz = 2;
     int bits;
-    uint64_t raw = load_bits(e.addr, e.type, sz, &bits);
+    uint64_t raw = load_bits(e, e.type, sz, &bits);
     if (e.type && dwarf_type_kind(e.type) == DW_KIND_BASE)
     {
         int enc = dwarf_type_encoding(e.type);
@@ -1204,15 +1238,21 @@ Where where_is(const dwarf_var_t &v)
     w.addr = v.addr | (v.xram ? IN_XRAM : 0);
     w.addr_ok = v.addr_ok;
     if (!v.addr_ok)
+    {
         w.place = v.place;
+        hold(w, v.type);
+    }
     return w;
 }
 
-/* The locals of a function that cover pc, and with them the parameters. */
-std::vector<dwarf_var_t> locals_at(uint16_t pc, uint16_t base, bool base_ok)
+/* The locals of a function that cover pc, and with them the parameters. running
+ * is for the innermost frame, whose registers the CPU has. */
+std::vector<dwarf_var_t> locals_at(uint16_t pc, uint16_t base, bool base_ok, bool running)
 {
     std::vector<dwarf_var_t> found(512);
-    found.resize((size_t)dwarf_info_locals(program_info(), pc, base, base_ok, found.data(), (int)found.size()));
+    const uint8_t axy[3] = {w65c02_a(cpu()), w65c02_x(cpu()), w65c02_y(cpu())};
+    found.resize((size_t)dwarf_info_locals(program_info(), pc, base, base_ok, running ? axy : nullptr,
+                                           found.data(), (int)found.size()));
     return found;
 }
 
@@ -1222,7 +1262,7 @@ bool resolve_variable(const std::string &name, const FrameCtx &fc, EvalResult &r
     uint16_t fb = fc.base;
     bool fb_ok = fc.have_base ? fc.base_ok : live_frame_base(fc.pc, &fb);
     const dwarf_var_t *found = nullptr;
-    std::vector<dwarf_var_t> locals = locals_at(fc.pc, fb, fb_ok);
+    std::vector<dwarf_var_t> locals = locals_at(fc.pc, fb, fb_ok, fc.running);
     for (const dwarf_var_t &v : locals)
         if (!found && name == v.name)
             found = &v;
@@ -1287,14 +1327,16 @@ struct Eval
     void skip() { while (*p == ' ' || *p == '\t') p++; }
     void fail(const std::string &m) { if (!err) { err = true; errmsg = m; } }
 
-    /* Whether a value can be read. */
+    /* Whether a value can be read. One that is held can, though it is not in memory. */
     static std::string missing(const EvalResult &v)
     {
+        if (dwarf_place_in_caller(&v.place, v.at, dwarf_type_extent(v.type)))
+            return "'" + v.what + "' is in a register that the called function may use";
         return "'" + v.what + "' is not in memory" + (v.place.count ? " as it is declared" : "");
     }
     bool there(const EvalResult &v)
     {
-        if (v.addr_ok) return true;
+        if (v.addr_ok || v.held) return true;
         fail(missing(v));
         return false;
     }
@@ -1477,7 +1519,7 @@ struct Eval
             EvalResult v = unary();
             if (only_read) return v;
             if (!v.lvalue) { fail("cannot take the address of an rvalue"); return v; }
-            if (!there(v)) return v;
+            if (!v.addr_ok) { fail(missing(v)); return v; }
             return ev_rvalue(v.addr);
         }
         return postfix();
@@ -1501,7 +1543,7 @@ struct Eval
             {
                 if (!there(v)) return v;
                 EvalResult r; r.ok = r.lvalue = true;
-                r.addr = (uint16_t)mem_le(v.addr, 2);
+                r.addr = (uint16_t)where_le(v, 2);
                 r.type = dwarf_type_pointee(v.type);
                 return r;
             }
@@ -1548,7 +1590,9 @@ struct Eval
         {
             if (dwarf_type_kind(st) != DW_KIND_POINTER) { fail("expected a pointer, not " + type_text(st)); return v; }
             if (!there(v)) return v;
-            v.addr = (uint16_t)mem_le(v.addr, 2);
+            const uint16_t to = (uint16_t)where_le(v, 2);
+            static_cast<Where &>(v) = Where();
+            v.addr = to;
             st = dwarf_type_pointee(st);
         }
         uint32_t off;
@@ -1576,7 +1620,7 @@ struct Eval
             const dtype_t *e = dwarf_type_pointee(v.type);
             int es = e ? (int)dwarf_type_size(e) : 1; if (es <= 0) es = 1;
             EvalResult r; r.ok = r.lvalue = true;
-            r.addr = (uint16_t)((uint16_t)mem_le(v.addr, 2) + i * es); r.type = e;
+            r.addr = (uint16_t)((uint16_t)where_le(v, 2) + i * es); r.type = e;
             return r;
         }
         fail(type_text(v.type) + " object is not subscriptable"); return v;
@@ -1834,7 +1878,7 @@ bool bp_stops(BpMeta &m, uint16_t pc)
     if (!m.condition.empty())
     {
         EvalResult e = eval_expr(m.condition.c_str(), pc);
-        if (!e.ok || !e.addr_ok)
+        if (!e.ok || (!e.addr_ok && !e.held))
         {
             bp_wrong(m, pc, condition_wrong(m, e.ok ? Eval::missing(e) : e.err));
             return true;
@@ -2296,7 +2340,7 @@ std::vector<dap_view_var> dap_view_locals(size_t frame, size_t first, size_t cou
     std::vector<dap_view_var> out;
     if (frame >= g_viewframes.size())
         return out;
-    const std::vector<dwarf_var_t> found = locals_at(g_viewframes[frame].src_pc, g_viewframes[frame].base, g_viewframes[frame].base_ok);
+    const std::vector<dwarf_var_t> found = locals_at(g_viewframes[frame].src_pc, g_viewframes[frame].base, g_viewframes[frame].base_ok, frame == 0);
     for (size_t i = first; i < found.size() && i - first < count; i++)
     {
         const dap::Variable v = make_var(found[i].name, where_is(found[i]), found[i].type);
@@ -2681,7 +2725,7 @@ extern "C" void dap_start(void)
                 uint16_t pc = g_frames[fi].src_pc;
                 uint16_t base = g_frames[fi].base;
                 bool base_ok = g_frames[fi].base_ok;
-                for (const dwarf_var_t &v : locals_at(pc, base, base_ok))
+                for (const dwarf_var_t &v : locals_at(pc, base, base_ok, fi == 0))
                     r.variables.push_back(make_var(v.name, where_is(v), v.type));
             }
         }
@@ -2903,7 +2947,7 @@ extern "C" void dap_start(void)
             EvalResult rhs = eval_expr_at(req.value.c_str(), fc);
             if (!rhs.ok)
                 return dap::Error(rhs.err);
-            if (!rhs.addr_ok)
+            if (!rhs.addr_ok && !rhs.held)
                 return dap::Error(Eval::missing(rhs));
             int64_t val = load_scalar(rhs);
             dap::SetVariableResponse r;
@@ -2964,7 +3008,7 @@ extern "C" void dap_start(void)
             EvalResult rhs = eval_expr_at(req.value.c_str(), fc);
             if (!rhs.ok)
                 return dap::Error(rhs.err);
-            if (!rhs.addr_ok)
+            if (!rhs.addr_ok && !rhs.held)
                 return dap::Error(Eval::missing(rhs));
             store_scalar(tgt, load_scalar(rhs));
             dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);

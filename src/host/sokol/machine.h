@@ -26,6 +26,9 @@
 /* This machine makes savestates: its stdio rows keep their STD_SST parts,
  * and SAVE:'s files and folders keep the paths they are reopened by. */
 #define RP6502_SST
+/* This machine has a debugger, which is told of what an OS call writes into
+ * XRAM. */
+#define RP6502_DBG
 #define TERM_MAX_HEIGHT 30
 #define MANIFOLD_RING_SIZE 256
 /* The size of the typed queue. */

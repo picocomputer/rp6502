@@ -256,14 +256,16 @@ if(TARGET cppdap AND NOT WIN32)
     rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom stdio_rom
         SOURCES test_dap.cpp ${RP6502_SRC}/core/dap/dap.cpp ${RP6502_EMU_SCRIPT}
         INCLUDES ${RP6502_VENDOR}
-        DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm" TEST_STDIO="${STDIO_ROM}")
+        DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm" TEST_STDIO="${STDIO_ROM}"
+             TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.rp6502")
 endif()
 
 rp6502_test_rom(overlays host/emu/overlays.asm)
 # Overlays inside overlays, with loaded= and with=, which overlays.asm has none of.
 rp6502_test_rom(dialects host/emu/dialects.asm)
 rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom
-    SOURCES test_program.c DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}")
+    SOURCES test_program.c DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}"
+        TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.elf")
 
 # With the machine's end of the event queue, which boots a ROM that the window
 # opens, and two ROMs that have an ELF file beside them.

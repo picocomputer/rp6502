@@ -880,16 +880,19 @@ void mem_segments_draw(const char *title, bool *open)
                                                 ImGuiTableFlags_Hideable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_NoHide, em * 15);
-        ImGui::TableSetupColumn("Start", 0, em * 3.5f);
-        ImGui::TableSetupColumn("End", 0, em * 3.5f);
-        ImGui::TableSetupColumn("Bytes", 0, em * 3.5f);
-        ImGui::TableSetupColumn("Loaded", 0, em * 3.5f);
-        ImGui::TableSetupColumn("loaded=", 0, em * 5);
-        ImGui::TableSetupColumn("is=", 0, em * 2);
-        ImGui::TableSetupColumn("now", 0, em * 2);
-        ImGui::TableSetupColumn("with=", 0, em * 4.5f);
-        ImGui::TableSetupColumn("asset", 0, em * 10);
+        /* Each column is as wide as what it holds, and End, which is Start
+         * and Bytes, starts hidden: so the table fits beside the screen in the
+         * starting layout. */
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_NoHide, em * 14.6f);
+        ImGui::TableSetupColumn("Start", 0, em * 2.8f);
+        ImGui::TableSetupColumn("End", ImGuiTableColumnFlags_DefaultHide, em * 2.8f);
+        ImGui::TableSetupColumn("Bytes", 0, em * 2.8f);
+        ImGui::TableSetupColumn("Loaded", 0, em * 3.3f);
+        ImGui::TableSetupColumn("loaded=", 0, em * 3.9f);
+        ImGui::TableSetupColumn("is=", 0, em * 1.7f);
+        ImGui::TableSetupColumn("now", 0, em * 1.7f);
+        ImGui::TableSetupColumn("with=", 0, em * 3.3f);
+        ImGui::TableSetupColumn("asset", 0, em * 6.5f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         ImGui::PushID((int)g_tree_of);

@@ -3336,6 +3336,14 @@ bats:   rts
         self.assertEqual(kinds, {
             "reset": (0x200, go - 0x200, "function"), "go": (go, self.program.value("words") - go + 12, "function"),
             "words": (go + 1, 6, "object"), "points": (go + 7, 6, "object"), "tiles": (2, 256, "object"), "keys": (0x4004, 1, "object")})
+        # catches: a name of a region of XRAM that is a number, as one of RAM is, or that is in an overlay of the region.
+        for label in "first: .bss 1\n", "":
+            elf = Elf(build(f".xram\n{label}.region room, at=$1010, max=$1100\n.end\n.region low, at=$4000, max=$5000\n"
+                            ".overlay o, in=room\n.segment T\n .byte 1, 2\n.end\n.asset \"o\", o\n nop").elf())
+            homes = {s.name: s.section for s in elf.symbols()}
+            memory = {row[0]: tuple(row[1:3]) for row in elf.memory()}
+            self.assertEqual([memory[homes[name]] for name in ("room", "room.start", "room.end")], [(1, None)] * 3)
+            self.assertEqual((memory[homes["o.start"]], homes["low.start"]), ((1, "o"), Elf.ABSOLUTE))
 
     def test_the_memory_table(self):
         memory = self.elf.section(".rp6.memory")

@@ -115,6 +115,7 @@ enum
 {
     DW_AT_str_offsets_base = 0x72,
     DW_AT_addr_base = 0x73,
+    DW_AT_loclists_base = 0x8c,
 };
 enum
 {
@@ -131,6 +132,10 @@ enum
     DW_OP_consts = 0x11,
     DW_OP_pick = 0x15,
     DW_OP_plus_uconst = 0x23,
+    DW_OP_lit0 = 0x30,
+    DW_OP_lit31 = 0x4f,
+    DW_OP_reg0 = 0x50,
+    DW_OP_reg31 = 0x6f,
     DW_OP_bra = 0x28,
     DW_OP_skip = 0x2f,
     DW_OP_breg0 = 0x70,
@@ -143,18 +148,36 @@ enum
     DW_OP_xderef_size = 0x95,
     DW_OP_bit_piece = 0x9d,
     DW_OP_implicit_value = 0x9e,
+    DW_OP_stack_value = 0x9f,
     DW_OP_addrx = 0xa1,
     DW_OP_constx = 0xa2,
     DW_OP_entry_value = 0xa3,
     DW_OP_convert = 0xa8,
     DW_OP_reinterpret = 0xa9,
 };
-/* The DWARF register numbers llvm-mos gives its 16-bit pointer registers, from
- * MOSRegisterInfo.td. RS0, the first of them, is the soft stack pointer. */
+/* The DWARF register numbers llvm-mos gives its registers, from
+ * MOSRegisterInfo.td. A, X and Y are 0, 1 and 2. RCn is a byte of zero page and
+ * RSn is the pair RC2n and RC2n+1. RS0 is the soft stack pointer. */
 enum
 {
+    DW_MOS_Y = 2,
+    DW_MOS_RC0 = 0x20000,
+    DW_MOS_RC_MAX = 0x100,
     DW_MOS_RS0 = 0x30000,
     DW_MOS_IMAG_MAX = 0x80, /* the registers run RS0 to RS127 */
+};
+/* The entries of a location list in .debug_loclists. */
+enum
+{
+    DW_LLE_end_of_list = 0,
+    DW_LLE_base_addressx = 1,
+    DW_LLE_startx_endx = 2,
+    DW_LLE_startx_length = 3,
+    DW_LLE_offset_pair = 4,
+    DW_LLE_default_location = 5,
+    DW_LLE_base_address = 6,
+    DW_LLE_start_end = 7,
+    DW_LLE_start_length = 8,
 };
 
 struct dtype
@@ -191,9 +214,20 @@ struct dwarf_piece
     {
         PIECE_NOWHERE,
         PIECE_ADDRESS,
-        PIECE_FRAME, /* addr is an offset from the frame base */
+        PIECE_FRAME,    /* addr is an offset from the frame base */
+        PIECE_REGISTER, /* an imaginary register: addr is where it is in zero page */
+        PIECE_CPU,      /* addr is 0, 1 or 2 for A, X or Y */
+        PIECE_VALUE,    /* in no memory: its bytes are those of value */
     } at;
     uint16_t addr;
+    int64_t value;
+};
+
+/* Where a variable is while the program counter is from lo up to hi. */
+struct dwarf_range
+{
+    uint32_t lo, hi;
+    int piece, npieces; /* from di->pieces[piece] */
 };
 
 typedef struct
@@ -201,6 +235,7 @@ typedef struct
     char *name;
     struct dtype *type;
     dwarf_place_t place;
+    int range, nranges; /* of a location list, from di->ranges[range]: place is then not used */
     uint32_t lo, hi; /* the scope's PC range: an enclosing block, else the function */
     bool parameter;
 } lvar_t;
@@ -236,6 +271,8 @@ struct dwarf_info
     int nunits;
     struct dwarf_piece *pieces; /* of all variables */
     int npieces;
+    struct dwarf_range *ranges; /* of all location lists */
+    int nranges;
     func_t *funcs;
     int nfuncs;
     /* The zero-page address the linker gave each imaginary register, taken from
@@ -414,6 +451,7 @@ typedef struct
     int unit;
     char *folder, *producer; /* of a compile unit */
     int piece, npieces;      /* where it is, from di->pieces[piece] */
+    int range, nranges;      /* or where at each program counter, from di->ranges[range] */
 } die_t;
 
 /* The DIEs of all units, as link-time optimization makes one unit refer to the
@@ -445,8 +483,10 @@ typedef struct
     const char *dlstr; uint32_t dlstr_size;   /* .debug_line_str */
     const uint8_t *soff; uint32_t soff_size;  /* .debug_str_offsets */
     const uint8_t *daddr; uint32_t daddr_size;/* .debug_addr */
+    const uint8_t *dloc; uint32_t dloc_size;  /* .debug_loclists */
     uint32_t str_offsets_base;                /* byte offset of this CU's slice */
     uint32_t addr_base;                       /* byte offset of this CU's slice */
+    uint32_t loclists_base;                   /* byte offset of this CU's offsets */
 } read_ctx;
 
 static uint32_t read_ux(dwarf_cur *c, int nbytes)
@@ -632,8 +672,53 @@ static const uint8_t *skip_op(const uint8_t *p, const uint8_t *end, int addr_siz
     return n < (uint64_t)(end - p) ? p + n : end;
 }
 
+/* The number that an operation puts on the stack, for those that have it in
+ * their own bytes. */
+static bool constant_op(const uint8_t *p, const uint8_t *end, int64_t *value)
+{
+    const uint8_t op = *p++;
+    uint64_t v = 0;
+    int bytes = 0;
+    if (op >= DW_OP_lit0 && op <= DW_OP_lit31)
+        v = op - DW_OP_lit0;
+    else if (op == DW_OP_constu)
+        v = uleb_raw(p, end, NULL);
+    else if (op == DW_OP_consts)
+        v = (uint64_t)sleb_raw(p, end);
+    else if (op >= DW_OP_const1u && op <= DW_OP_const8s)
+        bytes = 1 << ((op - DW_OP_const1u) / 2);
+    else
+        return false;
+    for (int k = 0; k < bytes && p + k < end; k++)
+        v |= (uint64_t)p[k] << (8 * k);
+    /* The signed ones are the odd ones. */
+    if (bytes && bytes < 8 && (op - DW_OP_const1u) % 2 && v >> (8 * bytes - 1))
+        v |= UINT64_MAX << (8 * bytes);
+    *value = (int64_t)v;
+    return true;
+}
+
+static void add_piece(dwarf_info_t *di, struct dwarf_piece piece)
+{
+    if (di->npieces % 256 == 0)
+    {
+        struct dwarf_piece *pieces = realloc(di->pieces, (size_t)(di->npieces + 256) * sizeof *pieces);
+        if (!pieces)
+            return;
+        di->pieces = pieces;
+    }
+    di->pieces[di->npieces++] = piece;
+}
+
+/* Where the imaginary register RCn is in zero page. */
+static uint16_t rc_place(const dwarf_info_t *di, int n)
+{
+    return di->rc_known[n] ? di->rc_addr[n] : (uint16_t)n;
+}
+
 /* Reads a location into di->pieces and returns how many there are. One without
- * DW_OP_piece is a single piece of any size. 0 when nothing of it is left. */
+ * DW_OP_piece is a single piece: a register of its own size, and anything else
+ * of any size. 0 when nothing of it is left. */
 static int read_place(dwarf_info_t *di, const uint8_t *p, uint32_t len, const read_ctx *rc, bool zero_is_gone)
 {
     const uint8_t *end = p + len;
@@ -645,7 +730,40 @@ static int read_place(dwarf_info_t *di, const uint8_t *p, uint32_t len, const re
         struct dwarf_piece piece = {.offset = offset, .size = UINT32_MAX, .at = PIECE_NOWHERE};
         uint32_t addr = 0;
         bool gone = *p == DW_OP_piece;
-        if (*p == DW_OP_addr || *p == DW_OP_addrx)
+        if (*p == DW_OP_regx || (*p >= DW_OP_reg0 && *p <= DW_OP_reg31))
+        {
+            const uint64_t reg = *p == DW_OP_regx ? uleb_raw(p + 1, end, NULL) : (uint64_t)(*p - DW_OP_reg0);
+            if (reg <= DW_MOS_Y)
+            {
+                piece.at = PIECE_CPU;
+                piece.size = 1;
+                addr = (uint32_t)reg;
+            }
+            else if (reg >= DW_MOS_RC0 && reg < DW_MOS_RC0 + DW_MOS_RC_MAX)
+            {
+                piece.at = PIECE_REGISTER;
+                piece.size = 1;
+                addr = rc_place(di, (int)(reg - DW_MOS_RC0));
+            }
+            else if (reg >= DW_MOS_RS0 && reg < DW_MOS_RS0 + DW_MOS_IMAG_MAX)
+            {
+                piece.at = PIECE_REGISTER;
+                piece.size = 2;
+                addr = rc_place(di, (int)(reg - DW_MOS_RS0) * 2);
+            }
+            p = skip_op(p, end, rc->addr_size);
+        }
+        else if (constant_op(p, end, &piece.value))
+        {
+            /* It is the value and not an address only with DW_OP_stack_value. */
+            const uint8_t *next = skip_op(p, end, rc->addr_size);
+            if (next < end && *next == DW_OP_stack_value)
+            {
+                piece.at = PIECE_VALUE;
+                p = next + 1;
+            }
+        }
+        else if (*p == DW_OP_addr || *p == DW_OP_addrx)
         {
             const uint8_t *next = skip_op(p, end, rc->addr_size);
             if (*p == DW_OP_addrx)
@@ -663,7 +781,7 @@ static int read_place(dwarf_info_t *di, const uint8_t *p, uint32_t len, const re
             piece.at = PIECE_FRAME;
             p = skip_op(p, end, rc->addr_size);
         }
-        if (piece.at != PIECE_NOWHERE && p < end && *p == DW_OP_plus_uconst)
+        if ((piece.at == PIECE_ADDRESS || piece.at == PIECE_FRAME) && p < end && *p == DW_OP_plus_uconst)
         {
             addr += (uint32_t)uleb_raw(p + 1, end, NULL);
             p = skip_op(p, end, rc->addr_size);
@@ -678,18 +796,91 @@ static int read_place(dwarf_info_t *di, const uint8_t *p, uint32_t len, const re
         }
         piece.addr = (uint16_t)addr;
         left = left || !gone;
-        if (di->npieces % 256 == 0)
-        {
-            struct dwarf_piece *pieces = realloc(di->pieces, (size_t)(di->npieces + 256) * sizeof *pieces);
-            if (!pieces)
-                break;
-            di->pieces = pieces;
-        }
-        di->pieces[di->npieces++] = piece;
+        add_piece(di, piece);
     }
     if (!left)
         di->npieces = first;
     return di->npieces - first;
+}
+
+/* An address of rc->addr_size bytes. */
+static uint32_t list_addr(const uint8_t **p, const uint8_t *end, const read_ctx *rc)
+{
+    uint32_t a = 0;
+    for (uint32_t k = 0; k < rc->addr_size && *p < end; k++, (*p)++)
+        if (k < 4)
+            a |= (uint32_t)**p << (8 * k);
+    return a;
+}
+
+/* Reads the location list at an offset of .debug_loclists into di->ranges and
+ * returns how many ranges have something left. */
+static int read_list(dwarf_info_t *di, uint32_t at, const read_ctx *rc, bool zero_is_gone)
+{
+    const int first = di->nranges;
+    const uint8_t *end = rc->dloc + rc->dloc_size;
+    const uint8_t *p = at < rc->dloc_size ? rc->dloc + at : end;
+    uint32_t base = 0;
+    while (p < end)
+    {
+        const uint8_t kind = *p++;
+        struct dwarf_range r = {0, UINT32_MAX, di->npieces, 0};
+        switch (kind)
+        {
+        case DW_LLE_base_addressx:
+            base = resolve_addrx(rc, uleb_raw(p, end, &p));
+            continue;
+        case DW_LLE_base_address:
+            base = list_addr(&p, end, rc);
+            continue;
+        case DW_LLE_startx_endx:
+            r.lo = resolve_addrx(rc, uleb_raw(p, end, &p));
+            r.hi = resolve_addrx(rc, uleb_raw(p, end, &p));
+            break;
+        case DW_LLE_startx_length:
+            r.lo = resolve_addrx(rc, uleb_raw(p, end, &p));
+            r.hi = r.lo + (uint32_t)uleb_raw(p, end, &p);
+            break;
+        case DW_LLE_offset_pair:
+            r.lo = base + (uint32_t)uleb_raw(p, end, &p);
+            r.hi = base + (uint32_t)uleb_raw(p, end, &p);
+            break;
+        case DW_LLE_default_location:
+            break;
+        case DW_LLE_start_end:
+            r.lo = list_addr(&p, end, rc);
+            r.hi = list_addr(&p, end, rc);
+            break;
+        case DW_LLE_start_length:
+            r.lo = list_addr(&p, end, rc);
+            r.hi = r.lo + (uint32_t)uleb_raw(p, end, &p);
+            break;
+        default: /* DW_LLE_end_of_list */
+            return di->nranges - first;
+        }
+        const uint64_t len = uleb_raw(p, end, &p);
+        if (len > (uint64_t)(end - p))
+            break;
+        r.npieces = read_place(di, p, (uint32_t)len, rc, zero_is_gone);
+        p += len;
+        if (!r.npieces)
+            continue;
+        if (di->nranges % 256 == 0)
+        {
+            struct dwarf_range *ranges = realloc(di->ranges, (size_t)(di->nranges + 256) * sizeof *ranges);
+            if (!ranges)
+                break;
+            di->ranges = ranges;
+        }
+        di->ranges[di->nranges++] = r;
+    }
+    return di->nranges - first;
+}
+
+/* Whether a piece is memory of the frame that the place is of. */
+static bool in_memory(const dwarf_place_t *p, const struct dwarf_piece *at)
+{
+    return at->at == PIECE_ADDRESS || at->at == PIECE_FRAME || (at->at == PIECE_REGISTER && p->running);
 }
 
 bool dwarf_place_at(const dwarf_place_t *p, uint32_t offset, uint32_t size, uint16_t *addr)
@@ -704,7 +895,7 @@ bool dwarf_place_at(const dwarf_place_t *p, uint32_t offset, uint32_t size, uint
         const struct dwarf_piece *at = &p->pieces[i];
         const uint32_t skip = have ? 0 : offset - at->offset;
         const uint16_t here = (uint16_t)(at->addr + skip + (at->at == PIECE_FRAME ? p->base : 0));
-        if (at->at == PIECE_NOWHERE || (have && here != next))
+        if (!in_memory(p, at) || (have && here != next))
             return false;
         if (!have)
             *addr = here;
@@ -714,6 +905,42 @@ bool dwarf_place_at(const dwarf_place_t *p, uint32_t offset, uint32_t size, uint
             return true;
     }
     return false;
+}
+
+bool dwarf_place_in_caller(const dwarf_place_t *p, uint32_t offset, uint32_t size)
+{
+    for (int i = 0; i < p->count && !p->running; i++)
+    {
+        const struct dwarf_piece *at = &p->pieces[i];
+        if ((at->at == PIECE_REGISTER || at->at == PIECE_CPU) && at->offset < (uint64_t)offset + size &&
+            offset < (uint64_t)at->offset + at->size)
+            return true;
+    }
+    return false;
+}
+
+bool dwarf_place_read(const dwarf_place_t *p, uint32_t offset, uint32_t size,
+                      uint8_t (*readmem)(uint16_t addr), uint8_t *out)
+{
+    int i = 0;
+    for (uint32_t k = 0; k < size; k++)
+    {
+        while (i < p->count && offset + k - p->pieces[i].offset >= p->pieces[i].size)
+            i++;
+        if (i == p->count)
+            return false;
+        const struct dwarf_piece *at = &p->pieces[i];
+        const uint32_t n = offset + k - at->offset;
+        if (in_memory(p, at))
+            out[k] = readmem((uint16_t)(at->addr + n + (at->at == PIECE_FRAME ? p->base : 0)));
+        else if (at->at == PIECE_CPU && p->running)
+            out[k] = p->axy[at->addr];
+        else if (at->at == PIECE_VALUE)
+            out[k] = n < 8 ? (uint8_t)((uint64_t)at->value >> (8 * n)) : at->value < 0 ? 0xFF : 0;
+        else
+            return false;
+    }
+    return true;
 }
 
 /* The same for all of a variable. */
@@ -976,7 +1203,8 @@ static void parse_cu(cu_ctx *cu, const uint8_t *info, const uint8_t *cu_data,
         d.tag = a->tag;
         d.parent = current_parent;
         const uint8_t *loc = NULL;
-        uint32_t loc_len = 0;
+        uint32_t loc_len = 0, list = 0;
+        bool has_list = false;
 
         for (int i = 0; i < a->nattrs && c.ok; i++)
         {
@@ -995,6 +1223,9 @@ static void parse_cu(cu_ctx *cu, const uint8_t *info, const uint8_t *cu_data,
                 break;
             case DW_AT_addr_base:
                 rc.addr_base = (uint32_t)v.u;
+                break;
+            case DW_AT_loclists_base:
+                rc.loclists_base = (uint32_t)v.u;
                 break;
             case DW_AT_stmt_list:
                 lines = (uint32_t)v.u;
@@ -1024,6 +1255,17 @@ static void parse_cu(cu_ctx *cu, const uint8_t *info, const uint8_t *cu_data,
                 break;
             case DW_AT_location:
                 if (v.kind == FV_BLOCK) { loc = v.block; loc_len = v.blen; }
+                else if (fm == DW_FORM_sec_offset) { list = (uint32_t)v.u; has_list = true; }
+                else if (fm == DW_FORM_loclistx)
+                {
+                    /* An index into this CU's offsets, which are from their own start. */
+                    const uint64_t entry = (uint64_t)rc.loclists_base + v.u * 4;
+                    if (entry + 4 > rc.dloc_size)
+                        break;
+                    const uint8_t *e = rc.dloc + entry;
+                    list = rc.loclists_base + (e[0] | (e[1] << 8) | (e[2] << 16) | ((uint32_t)e[3] << 24));
+                    has_list = true;
+                }
                 break;
             case DW_AT_frame_base:
                 if (v.kind == FV_BLOCK) { d.fb = v.block; d.fb_len = v.blen; }
@@ -1080,6 +1322,8 @@ static void parse_cu(cu_ctx *cu, const uint8_t *info, const uint8_t *cu_data,
                 d.xram = v.u == 1; /* rp6asm.py marks a variable in XRAM so */
                 break;
             case DW_AT_const_value:
+                if (v.kind != FV_I && v.kind != FV_U)
+                    break;
                 d.const_value = (v.kind == FV_I) ? v.s : (int64_t)v.u;
                 d.has_const_value = true;
                 break;
@@ -1102,6 +1346,16 @@ static void parse_cu(cu_ctx *cu, const uint8_t *info, const uint8_t *cu_data,
         d.gone = d.has_low && !d.low_pc && di->units[d.unit].zero_is_gone;
         d.piece = di->npieces;
         d.npieces = loc ? read_place(di, loc, loc_len, &rc, di->units[d.unit].zero_is_gone) : 0;
+        d.range = di->nranges;
+        if (has_list)
+            d.nranges = read_list(di, list, &rc, di->units[d.unit].zero_is_gone);
+        /* A variable that the compiler made a constant of is its value, whole. */
+        else if (!loc && d.has_const_value && (d.tag == DW_TAG_variable || d.tag == DW_TAG_formal_parameter))
+        {
+            d.piece = di->npieces;
+            add_piece(di, (struct dwarf_piece){.size = UINT32_MAX, .at = PIECE_VALUE, .value = d.const_value});
+            d.npieces = di->npieces - d.piece;
+        }
         if (cu->ndies == cu->room)
         {
             die_t *nd = realloc(cu->dies, (size_t)(cu->room * 2 + 256) * sizeof(die_t));
@@ -1292,6 +1546,8 @@ static void collect_functions(cu_ctx *cu)
             lv.name = v->name;
             lv.type = v->has_type ? build_type(cu, die_index_by_off(cu, v->type_ref), 0) : NULL;
             lv.place = place_of(di, v);
+            lv.range = v->range;
+            lv.nranges = v->nranges;
             lv.parameter = v->tag == DW_TAG_formal_parameter;
             lv.lo = lo;
             lv.hi = hi;
@@ -1342,15 +1598,50 @@ static bool has_name(const dwarf_name_t *names, int n, const char *name)
     return false;
 }
 
-/* The symbol table has the names that no unit does, such as those of a library,
- * and where the imaginary registers are. */
+/* The symbol table and its strings. False for an ELF file without them. */
+static bool symbol_table(const elf_image *im, uint32_t *at, uint32_t *size, uint32_t *strings, uint32_t *strings_size)
+{
+    *at = *size = *strings = *strings_size = 0;
+    elf_find_section(im, ".symtab", at, size);
+    elf_find_section(im, ".strtab", strings, strings_size);
+    return *at && *strings && (uint64_t)*at + *size <= (uint64_t)im->size &&
+           (uint64_t)*strings + *strings_size <= (uint64_t)im->size;
+}
+
+/* The n of the name __rcN of an imaginary register, or -1 for another name. */
+static long register_number(const char *text)
+{
+    char *end;
+    const long n = !strncmp(text, "__rc", 4) && text[4] ? strtol(text + 4, &end, 10) : -1;
+    return n >= 0 && n < 256 && !*end ? n : -1;
+}
+
+/* The absolute __rcN symbols give the zero-page address of each imaginary
+ * register. The 16-bit register RSn is the pair rc[2n] and rc[2n+1]. */
+static void collect_registers(dwarf_info_t *di, const elf_image *im)
+{
+    uint32_t at, size, strings, strings_size;
+    if (!symbol_table(im, &at, &size, &strings, &strings_size))
+        return;
+    for (uint32_t o = 0; o + 16 <= size; o += 16)
+    {
+        const uint8_t *s = im->buf + at + o;
+        uint32_t name = s[0] | (s[1] << 8) | (s[2] << 16) | ((uint32_t)s[3] << 24);
+        uint32_t value = s[4] | (s[5] << 8) | (s[6] << 16) | ((uint32_t)s[7] << 24);
+        const long n = name && name < strings_size ? register_number((const char *)im->buf + strings + name) : -1;
+        if (n >= 0)
+        {
+            di->rc_addr[n] = (uint16_t)value;
+            di->rc_known[n] = true;
+        }
+    }
+}
+
+/* The symbol table has the names that no unit does, such as those of a library. */
 static void collect_symbols(dwarf_info_t *di, const elf_image *im)
 {
-    uint32_t at = 0, size = 0, strings = 0, strings_size = 0;
-    elf_find_section(im, ".symtab", &at, &size);
-    elf_find_section(im, ".strtab", &strings, &strings_size);
-    if (!at || !strings || (uint64_t)at + size > (uint64_t)im->size ||
-        (uint64_t)strings + strings_size > (uint64_t)im->size)
+    uint32_t at, size, strings, strings_size;
+    if (!symbol_table(im, &at, &size, &strings, &strings_size))
         return;
     int known = di->nnames;
     if (known)
@@ -1365,17 +1656,7 @@ static void collect_symbols(dwarf_info_t *di, const elf_image *im)
         if (!name || name >= strings_size || kind == 3 /* STT_SECTION */ || kind == 4 /* STT_FILE */)
             continue;
         const char *text = (const char *)im->buf + strings + name;
-        /* The absolute __rcN symbols give the zero-page address of each
-         * imaginary register. The 16-bit register RSn is the pair rc[2n] and
-         * rc[2n+1]. */
-        char *end;
-        long n = !strncmp(text, "__rc", 4) && text[4] ? strtol(text + 4, &end, 10) : -1;
-        const bool reg = n >= 0 && n < 256 && !*end;
-        if (reg)
-        {
-            di->rc_addr[n] = (uint16_t)value;
-            di->rc_known[n] = true;
-        }
+        const bool reg = register_number(text) >= 0;
         /* Link-time optimization gives a static that has the name of another a
          * number, as in hit.6. No name of C has a dot. */
         char *base = intern(di, text);
@@ -1411,6 +1692,8 @@ dwarf_info_t *dwarf_info_load(const elf_image *im, const overlays_t *ov)
     uint32_t info_off = 0, info_size = 0, abbrev_off = 0, abbrev_size = 0;
     uint32_t str_off = 0, str_size = 0, lstr_off = 0, lstr_size = 0;
     uint32_t soff_off = 0, soff_size = 0, addr_off = 0, addr_size_sec = 0;
+    uint32_t loc_off = 0, loc_size = 0;
+    elf_find_section(im, ".debug_loclists", &loc_off, &loc_size);
     elf_find_section(im, ".debug_info", &info_off, &info_size);
     elf_find_section(im, ".debug_abbrev", &abbrev_off, &abbrev_size);
     elf_find_section(im, ".debug_str", &str_off, &str_size);
@@ -1433,11 +1716,14 @@ dwarf_info_t *dwarf_info_load(const elf_image *im, const overlays_t *ov)
         soff_off = soff_size = 0;
     if (addr_off && (uint64_t)addr_off + addr_size_sec > (uint64_t)im->size)
         addr_off = addr_size_sec = 0;
+    if (!loc_off || (uint64_t)loc_off + loc_size > (uint64_t)im->size)
+        loc_off = loc_size = 0;
 
     dwarf_info_t *di = calloc(1, sizeof *di);
     if (!di)
         return NULL;
     di->ov = ov;
+    collect_registers(di, im);
     cu_ctx cu = {.di = di};
 
     const char *dstr = str_off ? (const char *)(im->buf + str_off) : "";
@@ -1490,10 +1776,12 @@ dwarf_info_t *dwarf_info_load(const elf_image *im, const overlays_t *ov)
         rc.dlstr = dlstr; rc.dlstr_size = lstr_size;
         rc.soff = soff; rc.soff_size = soff_size;
         rc.daddr = daddr; rc.daddr_size = addr_size_sec;
+        rc.dloc = im->buf + loc_off; rc.dloc_size = loc_size;
         /* Without an explicit base, a CU's slice starts just past the eight-byte
          * section header. */
         rc.str_offsets_base = 8;
         rc.addr_base = 8;
+        rc.loclists_base = 12;
         parse_cu(&cu, info, c.p, unit_end, &ab, rc);
         abbrev_free(&ab);
 
@@ -1541,6 +1829,7 @@ void dwarf_info_free(dwarf_info_t *di)
     free(di->names);
     free(di->units);
     free(di->pieces);
+    free(di->ranges);
     free(di);
 }
 
@@ -1608,7 +1897,7 @@ uint16_t dwarf_info_rs(const dwarf_info_t *di, int n, uint8_t (*readmem)(uint16_
 }
 
 int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
-                      bool base_ok, dwarf_var_t *out, int max)
+                      bool base_ok, const uint8_t *axy, dwarf_var_t *out, int max)
 {
     if (!di)
         return 0;
@@ -1629,7 +1918,21 @@ int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
         r.xram = false;
         r.overlay = fn->overlay;
         r.place = v->place;
+        /* Of a location list, the range that pc is in, and the narrowest of
+         * them, as a default covers everything. */
+        const struct dwarf_range *in = NULL;
+        for (int k = 0; k < v->nranges; k++)
+        {
+            const struct dwarf_range *range = &di->ranges[v->range + k];
+            if (pc >= range->lo && pc < range->hi && (!in || range->hi - range->lo < in->hi - in->lo))
+                in = range;
+        }
+        if (in)
+            r.place = (dwarf_place_t){.pieces = di->pieces + in->piece, .count = in->npieces};
         r.place.base = frame_base;
+        r.place.running = axy != NULL;
+        if (axy)
+            memcpy(r.place.axy, axy, sizeof r.place.axy);
         for (int k = 0; !base_ok && k < r.place.count; k++)
             if (r.place.pieces[k].at == PIECE_FRAME)
                 r.place.count = 0;

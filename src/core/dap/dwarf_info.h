@@ -12,8 +12,12 @@
  * compiler may keep the members of a struct apart. A global or a static is
  * DW_OP_addr with an absolute address, or DW_OP_addrx with an index into
  * .debug_addr. A local is DW_OP_fbreg with an offset from the frame base, which
- * llvm-mos gives as DW_OP_regx RS0, the soft stack pointer, or RS15. A location
- * that computes a value is in no memory.
+ * llvm-mos gives as DW_OP_regx RS0, the soft stack pointer, or RS15. With
+ * optimization a local is in registers: an imaginary one, RCn or RSn, is memory
+ * in zero page, and A, X and Y are not. A location list of .debug_loclists has
+ * a location for each range of the program counter. DW_OP_stack_value after a
+ * constant, and DW_AT_const_value, are a value that is in no memory. Any other
+ * location that computes a value is not read.
  */
 
 #ifndef _CORE_DAP_DWARF_INFO_H_
@@ -38,11 +42,25 @@ typedef struct
     const struct dwarf_piece *pieces; /* owned by di */
     int count;
     uint16_t base; /* the frame base of a local */
+    /* Of a local: its frame is the one that runs, so the registers are its
+     * own, and axy is what A, X and Y hold. The registers of a caller are not
+     * known. */
+    bool running;
+    uint8_t axy[3];
 } dwarf_place_t;
 
 /* The address of size bytes at an offset. False when they are not all in
  * memory, one after the other. */
 bool dwarf_place_at(const dwarf_place_t *p, uint32_t offset, uint32_t size, uint16_t *addr);
+
+/* Whether one of the size bytes at an offset is in a register of a frame that
+ * does not run. */
+bool dwarf_place_in_caller(const dwarf_place_t *p, uint32_t offset, uint32_t size);
+
+/* The size bytes at an offset, wherever each is: in memory, in A, X or Y, or a
+ * constant. False when one of them is not known. */
+bool dwarf_place_read(const dwarf_place_t *p, uint32_t offset, uint32_t size,
+                      uint8_t (*readmem)(uint16_t addr), uint8_t *out);
 
 typedef struct
 {
@@ -96,9 +114,12 @@ int dwarf_info_line_owner(const dwarf_info_t *di, uint32_t lines, bool *zero_is_
 
 /* The locals and parameters whose function and whose lexical block both cover
  * pc. Pass base_ok false when the frame base is not known: the locals held at an offset from it are then
- * reported unresolvable, while the statics among them still resolve. */
+ * reported unresolvable, while the statics among them still resolve. axy is
+ * what A, X and Y hold when the frame is the one that runs, and NULL for a
+ * caller. One with a location list is where the list says for pc, and gone
+ * where it says nothing. */
 int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
-                      bool base_ok, dwarf_var_t *out, int max);
+                      bool base_ok, const uint8_t *axy, dwarf_var_t *out, int max);
 
 /* The n of the register RSn that the frame base of the function at pc is offset
  * from: 0, or 15 with a variable-sized array. -1 when no function of the ELF is

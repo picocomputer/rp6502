@@ -170,8 +170,8 @@ typedef struct
     int overlay;   /* that a symbol is in, or OVERLAY_NONE */
     uint32_t size; /* of a symbol, 1 with a number after it; 0 for a number */
 } dbg_place_t;
-/* The places that a text means, as program_places has them for a symbol of
- * RAM. Returns how many of out[] it set, up to max; 0 for none, and why says
+/* The places that a text means, as program_places has them for a symbol, in
+ * RAM or in XRAM. Returns how many of out[] it set, up to max; 0 for none, and why says
  * why. */
 int dbg_places(const char *text, dbg_place_t *out, int max, char *why, size_t why_size);
 
@@ -268,6 +268,11 @@ void dbg_watch_access(uint16_t addr, uint8_t val, bool is_write);
 /* The same for a byte of XRAM that the 6502 read or wrote through RW0 or RW1
  * of the RIA. What the video and the sound read there is not told. */
 void dbg_xram_access(uint16_t addr, bool is_write);
+/* And for the n bytes of XRAM from addr that an OS call wrote for the program,
+ * as a read of a file into XRAM does. The 6502 is then waiting for the call, so
+ * the machine stops there, before the call returns. What an input device keeps
+ * up to date in XRAM is not told. */
+void dbg_xram_written(uint16_t addr, uint32_t n);
 
 /* One observer only. The on-screen debugger polls dbg_is_stopped instead, which
  * leaves this callback to the DAP adapter. */

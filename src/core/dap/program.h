@@ -130,20 +130,21 @@ typedef struct
 bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size);
 
-/* Where a name is in RAM. */
+/* Where a name is, in RAM or in XRAM. */
 typedef struct
 {
     uint16_t addr;
+    bool xram;
     int overlay;   /* OVERLAY_NONE when it is in none */
     uint32_t size; /* 1 when it is not known */
 } program_place_t;
 
-/* The places in RAM that a name means. A name without a path that only
- * overlays which take turns have is in each of them, loaded or not, and where
- * it is in the ones that are loaded comes first: ov_on of both dialects. Any
- * other name has the one place that program_look_up gives it. Returns how many
- * of out[] it set, up to max. 0 for what is no address of RAM, with why from
- * program_look_up, which is empty for a name that is something else. */
+/* The places that a name means. A name without a path that only overlays
+ * which take turns have is in each of them, loaded or not, and where it is in
+ * the ones that are loaded comes first: ov_on of both dialects. Any other name
+ * has the one place that program_look_up gives it. Returns how many of out[] it
+ * set, up to max. 0 for what is no address, with why from program_look_up,
+ * which is empty for a name that is something else. */
 int program_places(const char *text, size_t len, program_place_t *out, int max, char *why, size_t why_size);
 
 #endif /* _CORE_DAP_PROGRAM_H_ */

@@ -721,6 +721,29 @@ static float timing_at(double ms)
     return at < 1.0 ? (float)at : 1.0f;
 }
 
+/* How many frames the machine made in a second of wall time, measured over
+ * half a second of it. Held, the machine makes none. */
+static float timing_fps(void)
+{
+    static uint64_t start_ns;
+    static unsigned long start_frames;
+    static float fps;
+    const uint64_t now = os_mono_ns();
+    if (!start_ns)
+    {
+        start_ns = now;
+        start_frames = vga_frame_count();
+    }
+    else if (now - start_ns >= 500000000ull)
+    {
+        const unsigned long frames = vga_frame_count();
+        fps = (float)((double)(frames - start_frames) * 1e9 / (double)(now - start_ns));
+        start_ns = now;
+        start_frames = frames;
+    }
+    return fps;
+}
+
 static void timing_draw(const char *title, bool *open)
 {
     if (!*open)
@@ -734,7 +757,9 @@ static void timing_draw(const char *title, bool *open)
     }
     static const int job = sched_job(title, timing_work);
     sched_on_screen(job);
-    ImGui::TextUnformatted("milliseconds per frame, over the last seconds");
+    ImGui::TextUnformatted("milliseconds");
+    ImGui::SameLine(0, em * 2);
+    ImGui::Text("%.1f FPS", timing_fps());
     if (ImGui::BeginTable("##timing", 5,
                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                               ImGuiTableFlags_Hideable | ImGuiTableFlags_BordersInnerV |
@@ -759,14 +784,24 @@ static void timing_draw(const char *title, bool *open)
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const float w = ImGui::GetContentRegionAvail().x;
             ImGui::TableHeader("##Scale");
+            /* As many of them as have room beside each other: all, or every
+             * other one, or the two at the ends, or none. */
+            char label[SCALE_DECADES][16];
+            float wide = 0;
             double ms = SCALE_LOW;
             for (int i = 1; i < SCALE_DECADES; i++)
             {
-                char label[16];
-                std::snprintf(label, sizeof label, "%g", ms *= 10);
-                dl->AddText(ImVec2(p.x + w * (float)i / SCALE_DECADES - ImGui::CalcTextSize(label).x * 0.5f, p.y),
-                            text, label);
+                std::snprintf(label[i], sizeof label[i], "%g", ms *= 10);
+                wide = std::max(wide, ImGui::CalcTextSize(label[i]).x);
             }
+            wide += ImGui::CalcTextSize(" ").x;
+            const float apart = w / SCALE_DECADES;
+            const int step = wide <= apart ? 1 : wide <= apart * 2 ? 2 : wide <= apart * (SCALE_DECADES - 2) ? SCALE_DECADES - 2 : 0;
+            ImGui::PushClipRect(p, ImVec2(p.x + w, p.y + ImGui::GetTextLineHeight()), true);
+            for (int i = 1; step && i < SCALE_DECADES; i += step)
+                dl->AddText(ImVec2(p.x + apart * (float)i - ImGui::CalcTextSize(label[i]).x * 0.5f, p.y), text,
+                            label[i]);
+            ImGui::PopClipRect();
         }
         const float indent = ImGui::GetStyle().IndentSpacing;
         const float line_h = ImGui::GetTextLineHeight();

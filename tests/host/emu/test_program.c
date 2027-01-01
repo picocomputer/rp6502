@@ -156,7 +156,7 @@ UTEST(dwarf5, frame_base_and_locals)
     ASSERT_EQ((int)fb, 0x9000);
 
     dwarf_var_t v[64];
-    int n = dwarf_info_locals(di, 0x0900, fb, true, v, 64);
+    int n = dwarf_info_locals(di, 0x0900, fb, true, NULL, v, 64);
     const dwarf_var_t *s = find(v, n, "s");
     ASSERT_TRUE(s != NULL && s->addr_ok);
     ASSERT_EQ((int)s->addr, 0x9000); /* s is at DW_OP_fbreg +0 */
@@ -164,10 +164,114 @@ UTEST(dwarf5, frame_base_and_locals)
     ASSERT_TRUE(a != NULL && a->addr_ok);
     ASSERT_EQ((int)a->addr, 0x900a); /* a is at DW_OP_fbreg +10 */
 
-    n = dwarf_info_locals(di, 0x0900, fb, false, v, 64);
+    n = dwarf_info_locals(di, 0x0900, fb, false, NULL, v, 64);
     const dwarf_var_t *su = find(v, n, "s");
     ASSERT_TRUE(su != NULL);
     ASSERT_FALSE(su->addr_ok);
+}
+
+/* Each byte of this memory is the low byte of its address, so what is read says
+ * where it was read. */
+static uint8_t own_address(uint16_t a)
+{
+    return (uint8_t)a;
+}
+
+/* Where a function of dwopt.c begins. */
+static uint16_t begins_at(const char *name)
+{
+    program_value_t value = {0};
+    char why[96];
+    program_look_up(PROGRAM_ADDRESS, name, strlen(name), &value, why, sizeof why);
+    return (uint16_t)value.value;
+}
+
+/* catches: a local of an optimized program that is gone for the reader while a
+ * register has it, that is read from another register or another range of the
+ * program counter than the compiler says, or that is there outside every range;
+ * and a constant of the compiler that has no value. The places in the comments
+ * are what llvm-dwarfdump --debug-info dwopt.elf says. */
+UTEST(dwarf5, optimized_locals)
+{
+    ASSERT_TRUE(program_open(TEST_OPTIMIZED));
+    const dwarf_info_t *di = program_info();
+    ASSERT_TRUE(di != NULL);
+    /* RSn is RC2n and RC2n+1, so its low byte in own_address is where RC2n is. */
+    const uint16_t rc2 = dwarf_info_rs(di, 1, own_address) & 0xFF;
+    const uint16_t rc20 = dwarf_info_rs(di, 10, own_address) & 0xFF;
+    const uint16_t rc22 = dwarf_info_rs(di, 11, own_address) & 0xFF;
+    const uint8_t axy[3] = {0xA1, 0xB2, 0xC3};
+    dwarf_var_t v[16];
+    uint16_t addr = 0;
+    uint8_t b[4];
+
+    /* by_pointer: p is DW_OP_regx RS1 and has no list. */
+    int n = dwarf_info_locals(di, begins_at("by_pointer"), 0, false, axy, v, 16);
+    const dwarf_var_t *p = find(v, n, "p");
+    ASSERT_TRUE(p != NULL && p->addr_ok);
+    ASSERT_EQ((int)p->addr, (int)rc2);
+    /* The registers of a caller are not known. */
+    n = dwarf_info_locals(di, begins_at("by_pointer"), 0, false, NULL, v, 16);
+    p = find(v, n, "p");
+    ASSERT_TRUE(p != NULL && !p->addr_ok);
+    ASSERT_TRUE(dwarf_place_in_caller(&p->place, 0, 2));
+    ASSERT_FALSE(dwarf_place_read(&p->place, 0, 2, own_address, b));
+
+    /* locals, from 0x307: l_pt is RC22, RC23, RC20, RC21, a byte each, and
+     * l_untouched is DW_OP_lit5, DW_OP_stack_value, DW_OP_piece 2. */
+    const uint16_t locals = begins_at("locals");
+    n = dwarf_info_locals(di, locals + 0x37, 0, false, axy, v, 16);
+    const dwarf_var_t *pt = find(v, n, "l_pt");
+    ASSERT_TRUE(pt != NULL && !pt->addr_ok);
+    ASSERT_TRUE(dwarf_place_at(&pt->place, 0, 2, &addr));
+    ASSERT_EQ((int)addr, (int)rc22);
+    ASSERT_TRUE(dwarf_place_at(&pt->place, 2, 2, &addr));
+    ASSERT_EQ((int)addr, (int)rc20);
+    ASSERT_FALSE(dwarf_place_at(&pt->place, 0, 4, &addr));
+    ASSERT_TRUE(dwarf_place_read(&pt->place, 0, 4, own_address, b));
+    ASSERT_EQ((int)b[1], (int)rc22 + 1);
+    ASSERT_EQ((int)b[2], (int)rc20);
+    const dwarf_var_t *untouched = find(v, n, "l_untouched");
+    ASSERT_TRUE(untouched != NULL);
+    ASSERT_FALSE(dwarf_place_in_caller(&untouched->place, 0, 2));
+    ASSERT_TRUE(dwarf_place_read(&untouched->place, 0, 2, own_address, b));
+    ASSERT_EQ((int)b[0], 5);
+    ASSERT_EQ((int)b[1], 0);
+    ASSERT_FALSE(dwarf_place_read(&untouched->place, 2, 2, own_address, b));
+
+    /* From 0x2ff to 0x307 the parameter n is RC22 and Y, and l_pt begins with
+     * them. The list of l_untouched begins at 0x2f9, and before it says nothing. */
+    n = dwarf_info_locals(di, locals + 0x26, 0, false, axy, v, 16);
+    const dwarf_var_t *arg = find(v, n, "n");
+    ASSERT_TRUE(arg != NULL && !arg->addr_ok);
+    ASSERT_TRUE(dwarf_place_read(&arg->place, 0, 2, own_address, b));
+    ASSERT_EQ((int)b[0], (int)rc22);
+    ASSERT_EQ((int)b[1], 0xC3);
+    n = dwarf_info_locals(di, locals + 0x0c, 0, false, axy, v, 16);
+    untouched = find(v, n, "l_untouched");
+    ASSERT_TRUE(untouched != NULL);
+    ASSERT_EQ(untouched->place.count, 0);
+
+    /* make: x is A and X, and y is DW_AT_const_value 2, in any frame. */
+    n = dwarf_info_locals(di, begins_at("make"), 0, false, axy, v, 16);
+    const dwarf_var_t *x = find(v, n, "x");
+    ASSERT_TRUE(x != NULL && !x->addr_ok);
+    ASSERT_TRUE(dwarf_place_read(&x->place, 0, 2, own_address, b));
+    ASSERT_EQ((int)b[0], 0xA1);
+    ASSERT_EQ((int)b[1], 0xB2);
+    n = dwarf_info_locals(di, begins_at("make"), 0, false, NULL, v, 16);
+    const dwarf_var_t *y = find(v, n, "y");
+    ASSERT_TRUE(y != NULL && !y->addr_ok);
+    ASSERT_TRUE(dwarf_place_read(&y->place, 0, 2, own_address, b));
+    ASSERT_EQ((int)b[0], 2);
+    ASSERT_EQ((int)b[1], 0);
+
+    /* k_limit is a static that the compiler made the constant 7. */
+    const dwarf_var_t *g = dwarf_info_globals(di, &n);
+    const dwarf_var_t *limit = find(g, n, "k_limit");
+    ASSERT_TRUE(limit != NULL && !limit->addr_ok);
+    ASSERT_TRUE(dwarf_place_read(&limit->place, 0, 2, own_address, b));
+    ASSERT_EQ((int)b[0], 7);
 }
 
 UTEST(dwarf5, line_mapping)
@@ -790,6 +894,14 @@ UTEST(overlays, a_breakpoint_on_a_symbol_of_two_is_in_both)
     /* A group of each dialect takes turns with the other's, as the dialects do. */
     ASSERT_EQ(program_places("ov_own", 6, places, 4, why, sizeof why), 2);
     ASSERT_STREQ(program_overlays()->at[places[0].overlay].name, "dialect4.groupA");
+    /* catches: a symbol of XRAM that both dialects have is only in the dialect that is loaded; a name of a
+     * region of XRAM is a number, which is read as an address of RAM. */
+    ASSERT_EQ(program_places("words", 5, places, 4, why, sizeof why), 2);
+    ASSERT_TRUE(places[0].xram && places[1].xram);
+    ASSERT_STREQ(program_overlays()->at[places[0].overlay].name, "dialect4.tables");
+    ASSERT_STREQ(program_overlays()->at[places[1].overlay].name, "dialect5.tables");
+    ASSERT_EQ(program_places("xr_tab.start", 12, places, 4, why, sizeof why), 1);
+    ASSERT_TRUE(places[0].xram && places[0].addr == 0xC400 && places[0].overlay == OVERLAY_NONE);
     /* A path is one place, and so is what is in no overlay. */
     ASSERT_EQ(program_places("dialect5.LINNUM", 15, places, 4, why, sizeof why), 1);
     ASSERT_EQ(places[0].overlay, five.overlay);

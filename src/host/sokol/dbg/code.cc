@@ -844,7 +844,7 @@ static void stopped_by(char *out, size_t size)
         else if (w.label)
             std::snprintf(out, size, " (%s: %s)", w.label, what);
         else
-            std::snprintf(out, size, " (%s$%04X: %s)", bp->xram ? "xram " : "", bp->addr, what);
+            std::snprintf(out, size, " (%s$%04X: %s)", bp->xram ? "XRAM " : "", bp->addr, what);
         return;
     }
 }
@@ -1058,6 +1058,18 @@ void code_draw(const char *title, bool *open)
 
 /* ---- Execution History ---- */
 
+/* A column of the table made as wide as `want` when that is wider than
+ * `widest`, the widest it has been made. Dear ImGui takes a width between the
+ * columns' set-up and the first row of a frame, from the frame after the
+ * table's first layout, and fits a column to what is in it first. */
+static void history_column(int column, float want, float *widest)
+{
+    const ImGuiTable *table = ImGui::GetCurrentTable();
+    if (want <= *widest || table->MinColumnWidth <= 0.0f || table->Columns[column].AutoFitQueue)
+        return;
+    ImGui::TableSetColumnWidth(column, *widest = want);
+}
+
 void code_history_draw(const char *title, bool *open)
 {
     if (!*open)
@@ -1078,7 +1090,6 @@ void code_history_draw(const char *title, bool *open)
         ImGui::TableSetupColumn("Address");
         ImGui::TableSetupColumn("Cycles");
         ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide);
-        ImGui::TableHeadersRow();
         /* The newest first, each with how many instructions ago it began. */
         const unsigned count = g_history_at < HISTORY ? g_history_at : HISTORY;
         const unsigned newest = g_history_at;
@@ -1108,16 +1119,11 @@ void code_history_draw(const char *title, bool *open)
         char text[256];
         std::snprintf(text, sizeof text, "%llu", (unsigned long long)before);
         static float ago_w, addr_w, cycles_w;
-        float want = ImGui::CalcTextSize(text).x;
-        if (want > ago_w)
-            ImGui::TableSetColumnWidth(0, ago_w = want);
-        want = ImGui::CalcTextSize("Address").x;
-        if (want > addr_w)
-            ImGui::TableSetColumnWidth(1, addr_w = want);
+        history_column(0, ImGui::CalcTextSize(text).x, &ago_w);
+        history_column(1, ImGui::CalcTextSize("Address").x, &addr_w);
         std::snprintf(text, sizeof text, "%llu", (unsigned long long)longest);
-        want = std::max(ImGui::CalcTextSize(text).x, ImGui::CalcTextSize("Cycles").x);
-        if (want > cycles_w)
-            ImGui::TableSetColumnWidth(2, cycles_w = want);
+        history_column(2, std::max(ImGui::CalcTextSize(text).x, ImGui::CalcTextSize("Cycles").x), &cycles_w);
+        ImGui::TableHeadersRow();
         ImGuiListClipper clipper;
         clipper.Begin((int)count);
         while (clipper.Step())
@@ -1147,12 +1153,12 @@ void code_history_draw(const char *title, bool *open)
 
 /* ---- Breakpoints ---- */
 
-/* A place in XRAM, in words: "xram $C400  mote". */
+/* A place in XRAM, in words: "XRAM $C400  mote". */
 static void xram_where(uint16_t addr, char *out, size_t size)
 {
     program_where_t w;
     program_where_xram(addr, &w);
-    const int n = std::snprintf(out, size, "xram $%04X", addr);
+    const int n = std::snprintf(out, size, "XRAM $%04X", addr);
     if (w.base && n < (int)size)
         w.offset ? std::snprintf(out + n, size - (size_t)n, "  %s+%u", w.base, (unsigned)w.offset)
                  : std::snprintf(out + n, size - (size_t)n, "  %s", w.base);
@@ -1221,7 +1227,7 @@ void code_breakpoints_draw(const char *title, bool *open)
             else if (is == DBG_BP_ACCESS)
                 dbg_bp_window_access_xram(place.addr, place.overlay, width, read, !read, from);
             else if (is == DBG_BP_RUN)
-                std::snprintf(why, sizeof why, "'%s' is in xram", at);
+                std::snprintf(why, sizeof why, "'%s' is in XRAM", at);
             else
                 dbg_bp_window_add_xram(is, place.addr, place.overlay, cond, (int)v, from);
             if (!why[0])
@@ -1302,7 +1308,7 @@ void code_breakpoints_draw(const char *title, bool *open)
                 {
                     /* What is at the address now is not what it is for. */
                     const overlays_t *ov = program_overlays();
-                    const size_t n = (size_t)std::snprintf(text, sizeof text, "%s$%04X", now->xram ? "xram " : "", now->addr);
+                    const size_t n = (size_t)std::snprintf(text, sizeof text, "%s$%04X", now->xram ? "XRAM " : "", now->addr);
                     if (ov && now->overlay < ov->count)
                         std::snprintf(text + n, sizeof text - n, "  overlay '%s' is not loaded", ov->at[now->overlay].name);
                     else

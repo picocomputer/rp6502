@@ -548,6 +548,53 @@ UTEST(dap, a_function_breakpoint_has_a_condition)
     ASSERT_TEXT(std::to_string(there.id.value(0)) + " ", Client::ids(ev));
 }
 
+/* catches: a variable of an optimized C program that is in registers or is a
+ * constant and is shown as not in memory, or with an address, or takes a new
+ * value; a struct behind a pointer in a register that does not open; and a
+ * register of a caller read as if the function that runs had not used it. */
+UTEST(dap, a_value_in_registers_is_shown)
+{
+    Client c(TEST_OPTIMIZED);
+    dap::SetFunctionBreakpointsRequest r;
+    for (const char *name : {"make", "by_pointer"})
+    {
+        dap::FunctionBreakpoint bp;
+        bp.name = name;
+        r.breakpoints.push_back(bp);
+    }
+    c.send(r);
+    c.configured();
+    ASSERT_TEXT("function breakpoint", c.stop().reason);
+    /* The value in a frame, and @ with its address when it has one. */
+    auto in_frame = [&c](int frame, const std::string &expression) {
+        dap::StackTraceRequest frames;
+        frames.threadId = 1;
+        dap::EvaluateRequest ask;
+        ask.expression = expression;
+        ask.frameId = c.send(frames).stackFrames.at((size_t)frame).id;
+        auto got = c.session->send(ask).get();
+        if (got.error)
+            return "!" + got.error.message;
+        return got.response.result + (got.response.memoryReference.has_value() ? " @" : "");
+    };
+    /* make(sink, 2): the compiler made y the constant 2, and x is in A and X. */
+    ASSERT_TEXT("2", in_frame(0, "y"));
+    ASSERT_TEXT("0", in_frame(0, "x"));
+    ASSERT_TEXT("2 (0x2)", in_frame(0, "r.y + x"));
+    dap::SetExpressionRequest set;
+    set.expression = "y";
+    set.value = "1";
+    ASSERT_TRUE(c.session->send(set).get().error);
+    ASSERT_TEXT("2", in_frame(0, "y"));
+    /* by_pointer(&l_player): p is in RS1, which is memory, and locals has n in
+     * registers that by_pointer may use. */
+    ASSERT_TEXT("function breakpoint", c.next().reason);
+    ASSERT_TEXT("20 @", in_frame(0, "p->at.y"));
+    ASSERT_TEXT("'\\x03' (3) @", in_frame(0, "p->lives"));
+    ASSERT_TEXT("<in a register that the called function may use>", in_frame(1, "n"));
+    ASSERT_TEXT("5", in_frame(1, "l_untouched.x"));
+}
+
 /* catches: a breakpoint that the overlay makes on a line of the source and that
  * the editor never shows, or shows without the file, the line or the id that a
  * stop there names; and word to the editor of one where no line is. */
