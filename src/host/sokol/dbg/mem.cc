@@ -199,8 +199,8 @@ static void mem_menu(void)
     std::snprintf(place, sizeof place, in_xram ? "xram($%04X)" : "$%04X", a);
     for (int read = 0; read < 2; read++)
     {
-        std::snprintf(text, sizeof text, "Stop on %s at %s", read ? "read" : "write", place);
-        if (!ImGui::MenuItem(text))
+        std::snprintf(text, sizeof text, "at %s", place);
+        if (!ImGui::MenuItem(read ? "Stop on read" : "Stop on write", text))
             continue;
         /* As the Breakpoints window adds one at a place that was typed. */
         dbg_place_t at;
@@ -428,9 +428,7 @@ void mem_draw(const char *title, bool *open)
     const float now = (float)ImGui::GetTime();
     const ImU32 col_changed = look(LOOK_CHANGED);
     const ImU32 col_dim = look(LOOK_DIM_TEXT);
-    /* Behind the bytes of what is chosen: the theme's color of what the pointer
-     * is over, which nothing in this table uses. */
-    const ImU32 col_selected = ImGui::GetColorU32(ImGuiCol_HeaderHovered);
+    const ImU32 col_selected = look(LOOK_SELECTED);
     const ImU32 col_text = ImGui::GetColorU32(ImGuiCol_Text);
     if (ImGui::BeginTable("##memory", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit |
                                              ImGuiTableFlags_Hideable | ImGuiTableFlags_Resizable))
