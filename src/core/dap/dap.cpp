@@ -21,6 +21,8 @@
 #include "dap/protocol.h"
 #include "dap/session.h"
 
+#include "core/dap/dap_view.h"
+
 extern "C"
 {
 #include "core/str/oem.h"
@@ -35,6 +37,9 @@ extern "C"
 #include "core/sys/debug_log.h"
 #include "core/dap/program.h"
 #include "core/sys/xram.h"
+#include "host/sokol/cli/class.h"
+#include "host/sokol/cli/complete.h"
+#include "host/sokol/cli/names.h"
 #include "host/sokol/cli/script.h"
 }
 #include "chips/chips/w65c02.h"
@@ -45,12 +50,14 @@ extern "C"
 #include <io.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -58,6 +65,7 @@ extern "C"
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #include <unistd.h>
@@ -145,91 +153,75 @@ void outbox_send(const T &ev)
 struct BpMeta
 {
     std::string condition, logMessage;
-    std::string hitWrong;       /* what is wrong with the hit count, or empty */
+    std::string hit;            /* the hit count as the client wrote it */
+    std::string hitWrong;       /* what is wrong with it, or empty */
     std::set<std::string> told; /* the errors that the debug console has */
     enum HitOp { HIT_NONE, HIT_EQ, HIT_GE, HIT_GT, HIT_LT, HIT_LE, HIT_MULT } hitOp = HIT_NONE;
     long hitN = 0;
     unsigned long hits = 0;
     bool plain() const { return condition.empty() && logMessage.empty() && hitOp == HIT_NONE && hitWrong.empty(); }
 };
-/* A breakpoint in an overlay waits until that is loaded: it is set at once, and
- * bp_filter() looks what is in memory when the 6502 gets there. */
+/* What the editor asked for. Its place, and whether the program has one for
+ * it, is in the table of dbg.c under its id, which the client has too. */
 struct Bp
 {
-    uint16_t addr;
-    int overlay = OVERLAY_NONE;
+    int id = 0;
     BpMeta meta;
     int line = 0;         /* of a source breakpoint, as it was asked for */
+    bool here = false;    /* the overlay made it, on an instruction of that line, where it stays */
     std::string function; /* of a function breakpoint */
+    uint16_t addr = 0;    /* of an instruction breakpoint */
 };
 std::map<std::string, std::vector<Bp>> g_src_bps; /* source breakpoints, per file */
 std::vector<Bp> g_instr_bps, g_func_bps;
-std::vector<uint16_t> g_published; /* those that dbg.c has from here */
 
 /* Data breakpoints (watchpoints): a store/load into [addr, addr+width) trips a
- * stop. Owned by the machine thread (SetDataBreakpoints post lambda + the bus hook). */
+ * stop. */
 struct Watch
 {
-    uint16_t addr;
-    int width;
-    bool on_read, on_write;
-    bool hit = false; /* since the last instruction boundary */
+    int id = 0;
     BpMeta meta = {};
+    std::string name; /* what it watches, when that is a name of the program */
 };
 std::vector<Watch> g_watches;
 
-template <typename F>
-void each_bp(F fn)
+/* What the client gave the breakpoint with that id, or NULL for one that is
+ * not the editor's. */
+BpMeta *meta_of(int id)
 {
     for (auto &kv : g_src_bps)
         for (Bp &bp : kv.second)
-            fn(bp);
+            if (bp.id == id)
+                return &bp.meta;
     for (Bp &bp : g_instr_bps)
-        fn(bp);
+        if (bp.id == id)
+            return &bp.meta;
     for (Bp &bp : g_func_bps)
-        fn(bp);
+        if (bp.id == id)
+            return &bp.meta;
+    for (Watch &w : g_watches)
+        if (w.id == id)
+            return &w.meta;
+    return nullptr;
 }
 
-/* Gives dbg.c the addresses, after one of the lists changed. Those that the
- * window's debugger set stay. */
-void publish_bps()
+/* Takes the breakpoints of a request that is replaced out of the table. */
+template <typename T>
+void drop(std::vector<T> &bps)
 {
-    for (uint16_t a : g_published)
-        dbg_remove_breakpoint(a);
-    g_published.clear();
-    each_bp([](Bp &bp) {
-        g_published.push_back(bp.addr);
-        dbg_add_breakpoint(bp.addr);
-    });
+    for (T &bp : bps)
+        dbg_bp_remove(bp.id);
+    bps.clear();
 }
 
-/* Finds the place of a source or a function breakpoint. bound is the line that it is
- * on. */
-bool bp_place(const std::string &path, Bp &bp, int *bound)
+void drop_all()
 {
-    const dwarf_line_t *lines = program_lines();
-    if (bp.line ? !dwarf_line_src_to_addr(lines, path.c_str(), bp.line, &bp.addr, &bp.overlay, bound)
-                : !dwarf_line_func_addr(lines, bp.function.c_str(), &bp.addr, &bp.overlay))
-        return false;
-    bp.addr = dwarf_line_after_prologue(lines, bp.addr, bp.overlay);
-    return true;
-}
-
-/* Another program was opened. */
-void replace_bps()
-{
-    auto place = [](const std::string &path, std::vector<Bp> &bps) {
-        std::vector<Bp> placed;
-        int bound;
-        for (Bp &bp : bps)
-            if (bp_place(path, bp, &bound))
-                placed.push_back(bp);
-        bps = placed;
-    };
     for (auto &kv : g_src_bps)
-        place(kv.first, kv.second);
-    place("", g_func_bps);
-    publish_bps();
+        drop(kv.second);
+    g_src_bps.clear();
+    drop(g_instr_bps);
+    drop(g_func_bps);
+    drop(g_watches);
 }
 
 /* Read a byte of 6502 memory — the callback the variable resolvers use to fetch
@@ -247,7 +239,10 @@ void mem_write(addr_t a, uint8_t v)
     if (a & IN_XRAM)
         xram[a & 0xFFFF] = v;
     else
+    {
+        overlays_wrote(program_overlays(), (uint16_t)a, v);
         sram[a & 0xFFFF] = v;
+    }
 }
 /* Moves an address without leaving its memory. */
 addr_t mem_at(addr_t a, uint32_t offset) { return (a & IN_XRAM) | ((a + offset) & 0xFFFF); }
@@ -272,6 +267,7 @@ std::string base_name(const std::string &p)
 }
 
 std::atomic<bool> g_configured{false};
+std::atomic<bool> g_client{false}; /* a client has said that it is there */
 std::atomic<bool> g_quit{false};
 bool g_reached_entry = false;
 bool g_launch_done = false;
@@ -317,6 +313,22 @@ const char *reason_str(int r)
     }
 }
 
+/* The reason of a stop at a breakpoint of the editor, by how it was set there. */
+const char *origin_str(int origin)
+{
+    switch (origin)
+    {
+    case DBG_BP_FUNCTION:
+        return "function breakpoint";
+    case DBG_BP_INSTRUCTION:
+        return "instruction breakpoint";
+    case DBG_BP_DATA:
+        return "data breakpoint";
+    default:
+        return "breakpoint";
+    }
+}
+
 void out_flush();
 
 std::string g_stop_wrong; /* the error of a breakpoint that this stop is for */
@@ -333,7 +345,8 @@ void show_running()
     outbox_send(ev);
 }
 
-void show_stopped(const std::string &reason, const std::string &description)
+void show_stopped(const std::string &reason, const std::string &description,
+                  const dap::array<dap::integer> &ids = {})
 {
     g_stop_gen++; /* a new stop: expandable-variable refs from the last one are stale */
     show_running();
@@ -344,16 +357,60 @@ void show_stopped(const std::string &reason, const std::string &description)
     ev.allThreadsStopped = true;
     if (!description.empty())
         ev.description = description;
+    if (!ids.empty())
+        ev.hitBreakpointIds = ids;
     outbox_send(ev);
     g_shown_stopped = true;
     g_shown_pc = dbg_stop_pc();
     g_shown_sp = w65c02_s(cpu());
 }
 
+std::string address_text(addr_t v);
+
+/* A breakpoint of the overlay in the words of a stop. The client has no mark
+ * for one, so the stop says whose it is. */
+std::string window_text(const dbg_bp_t *bp)
+{
+    std::string text = "breakpoint of the emulator";
+    if (bp->kind == DBG_BP_RUN)
+        return text;
+    if (bp->kind == DBG_BP_IRQ || bp->kind == DBG_BP_NMI)
+        return text + (bp->kind == DBG_BP_IRQ ? ": IRQ" : ": NMI");
+    char what[64];
+    dbg_bp_what(bp, what, sizeof what);
+    program_where_t w;
+    if (bp->xram)
+        program_where_xram(bp->addr, &w);
+    else
+        program_where(bp->addr, &w);
+    const std::string place = w.label ? w.label : (bp->xram ? "XRAM " : "") + address_text(bp->addr);
+    return text + ": " + place + ": " + what; /* "turns: Byte == $05", "turns: Written" */
+}
+
+/* A stop at breakpoints names those of the editor by their ids, and has the
+ * reason of one of them. One at breakpoints of the overlay alone says so. */
 void send_stopped(int reason)
 {
     program_look();
-    show_stopped(reason_str(reason), g_stop_wrong);
+    std::string why = reason_str(reason), description = g_stop_wrong, local;
+    dap::array<dap::integer> ids;
+    for (int i = 0; (reason == DBG_REASON_BREAKPOINT || reason == DBG_REASON_DATA) && i < dbg_bp_count(); i++)
+    {
+        const dbg_bp_t *bp = dbg_bp_at(i);
+        if (!bp->stopped)
+            continue;
+        if (bp->origin == DBG_BP_WINDOW)
+            local = window_text(bp);
+        else
+        {
+            if (ids.empty())
+                why = origin_str(bp->origin);
+            ids.push_back(bp->of ? bp->of : bp->id);
+        }
+    }
+    if (ids.empty() && description.empty())
+        description = local;
+    show_stopped(why, description, ids);
     g_stop_wrong.clear();
 }
 
@@ -561,6 +618,17 @@ std::string hex16(addr_t v)
     return b;
 }
 
+/* An address in a text for people, in the syntax of the language of the program.
+ * The fields of the protocol have hex16. */
+std::string address_text(addr_t v)
+{
+    if (!program_rp6asm())
+        return hex16(v);
+    char b[16];
+    snprintf(b, sizeof b, "$%04X", (unsigned)v);
+    return b;
+}
+
 std::string b64(const uint8_t *data, size_t n)
 {
     static const char *T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -612,7 +680,26 @@ struct Where
     bool addr_ok = true; /* false -> in no memory, or not in one piece */
     dwarf_place_t place = {};
     uint32_t at = 0;
+    /* Without an address, a number whose bytes are all known: they are in
+     * registers, or the compiler made them constants. */
+    bool held = false;
+    uint64_t value = 0;
 };
+
+/* Finds the value of a number that has no address. */
+void hold(Where &w, const dtype_t *t)
+{
+    const dw_kind_t k = dwarf_type_kind(t);
+    const uint32_t size = dwarf_type_extent(t);
+    uint8_t bytes[8] = {};
+    if (k == DW_KIND_STRUCT || k == DW_KIND_UNION || k == DW_KIND_ARRAY || !size || size > sizeof bytes ||
+        (w.addr & IN_XRAM) || !dwarf_place_read(&w.place, w.at, size, dap_readmem, bytes))
+        return;
+    w.held = true;
+    w.value = 0;
+    for (uint32_t i = 0; i < size; i++)
+        w.value |= (uint64_t)bytes[i] << (8 * i);
+}
 
 /* A member or an element, at an offset. */
 Where part_of(const Where &w, uint32_t offset, const dtype_t *t)
@@ -629,6 +716,8 @@ Where part_of(const Where &w, uint32_t offset, const dtype_t *t)
     r.addr = addr;
     if (r.addr_ok)
         r.place = {};
+    else
+        hold(r, t);
     return r;
 }
 
@@ -636,13 +725,20 @@ struct VarNode
 {
     Where where;
     const dtype_t *type;
+    std::string name; /* the variable with its parts, as in the source */
 };
 std::vector<VarNode> g_varnodes; /* index i -> variablesReference 1000+i */
+/* The same for the debug overlay's windows (dap_view.h), apart from the
+ * editor's, and where var_ref puts a node: the editor's but while the overlay
+ * asks. */
+std::vector<VarNode> g_viewnodes;
+std::vector<VarNode> *g_nodes = &g_varnodes;
+std::vector<uint32_t> g_viewsizes; /* the bytes of each variable made for the overlay, in order */
 
-int var_ref(const Where &w, const dtype_t *t)
+int var_ref(const Where &w, const dtype_t *t, const std::string &name)
 {
-    g_varnodes.push_back({w, t});
-    return 1000 + (int)g_varnodes.size() - 1;
+    g_nodes->push_back({w, t, name});
+    return 1000 + (int)g_nodes->size() - 1;
 }
 
 /* A call-stack frame, rebuilt each StackTrace: src_pc is the address whose source
@@ -673,6 +769,7 @@ struct FrameCtx
     uint16_t base = 0;
     bool base_ok = false;
     bool have_base = false;
+    bool running = true; /* the innermost frame, whose registers the CPU has */
 };
 
 /* Map a client frameId to its resolution context. Falls back to the innermost
@@ -687,6 +784,7 @@ FrameCtx frame_ctx(int64_t frameId)
         fc.base = g_frames[(size_t)frameId].base;
         fc.base_ok = g_frames[(size_t)frameId].base_ok;
         fc.have_base = true;
+        fc.running = frameId == 0;
     }
     else
         fc.pc = dbg_stop_pc();
@@ -733,10 +831,17 @@ bool scan_for_caller(dwarf_regs_t *regs)
     return false;
 }
 
+void unwind_into(std::vector<Frame> &g_frames);
+
 /* Fills g_frames, outward from the stopped instruction. A frame that llvm-mos or
  * rp6asm.py described is left exactly; only code without call frame information,
  * which is all of cc65's, is scanned. Caller holds the machine lock. */
 void unwind_stack()
+{
+    unwind_into(g_frames);
+}
+
+void unwind_into(std::vector<Frame> &g_frames)
 {
     dwarf_regs_t regs = {};
     regs.pc = regs.at = dbg_stop_pc();
@@ -800,15 +905,23 @@ int64_t sign_extend(uint64_t raw, int bits)
     return (int64_t)raw;
 }
 
+/* The n bytes of a value, from memory or as they are held. */
+uint64_t where_le(const Where &w, int n)
+{
+    if (w.addr_ok)
+        return mem_le(w.addr, n);
+    return n < 8 ? w.value & ~(~(uint64_t)0 << (8 * n)) : w.value;
+}
+
 /* A number of sz bytes, or the bits of a bit field. */
-uint64_t load_bits(addr_t addr, const dtype_t *t, int sz, int *bits)
+uint64_t load_bits(const Where &w, const dtype_t *t, int sz, int *bits)
 {
     int at;
     *bits = dwarf_type_bits(t, &at);
     if (*bits)
-        return (mem_le(addr, (int)dwarf_type_extent(t)) >> at) & (~(uint64_t)0 >> (64 - *bits));
+        return (where_le(w, (int)dwarf_type_extent(t)) >> at) & (~(uint64_t)0 >> (64 - *bits));
     *bits = sz * 8;
-    return mem_le(addr, sz);
+    return where_le(w, sz);
 }
 
 std::string char_repr(uint8_t c)
@@ -850,7 +963,7 @@ bool is_char_type(const dtype_t *t)
             dwarf_type_encoding(t) == DW_ATE_unsigned_char);
 }
 
-std::string base_value(addr_t addr, const dtype_t *t)
+std::string base_value(const Where &where, const dtype_t *t)
 {
     int enc = dwarf_type_encoding(t);
     int sz = (int)dwarf_type_size(t);
@@ -858,12 +971,12 @@ std::string base_value(addr_t addr, const dtype_t *t)
     char b[48];
     if (enc == DW_ATE_float)
     {
-        if (sz == 8) { uint64_t u = mem_le(addr, 8); double d; memcpy(&d, &u, 8); snprintf(b, sizeof b, "%g", d); }
-        else { uint32_t u = (uint32_t)mem_le(addr, 4); float fv; memcpy(&fv, &u, 4); snprintf(b, sizeof b, "%g", (double)fv); }
+        if (sz == 8) { uint64_t u = where_le(where, 8); double d; memcpy(&d, &u, 8); snprintf(b, sizeof b, "%g", d); }
+        else { uint32_t u = (uint32_t)where_le(where, 4); float fv; memcpy(&fv, &u, 4); snprintf(b, sizeof b, "%g", (double)fv); }
         return b;
     }
     int bits;
-    uint64_t raw = load_bits(addr, t, sz, &bits);
+    uint64_t raw = load_bits(where, t, sz, &bits);
     if (enc == DW_ATE_boolean)
         return raw ? "true" : "false";
     if (enc == DW_ATE_signed || enc == DW_ATE_signed_char)
@@ -904,15 +1017,31 @@ bool type_expandable(const dtype_t *t)
 }
 
 /* Build a DAP Variable for (name, where, type). type == nullptr -> an untyped
- * hex word (the cc65 path): `width` bytes wide (1/2/4), defaulting to 2. */
+ * hex word (the cc65 path): `width` bytes wide (1/2/4), defaulting to 2. path is
+ * the whole name of a part. */
+/* What a structure or an array of assembly has, for the line that it is on. Empty when it
+ * cannot be read. */
+std::string contents_shown(const Where &where, const dtype_t *t)
+{
+    value_pool_t pool = {};
+    const value_place_t at = {.there = true, .xram = (where.addr & IN_XRAM) != 0, .overlay = OVERLAY_NONE};
+    const value_t v = value_symbol((uint16_t)where.addr, t, &at);
+    const char *text = names_contents(&pool, &v, true);
+    const std::string shown = text ? text : "";
+    value_clear(&pool);
+    return shown;
+}
+
 dap::Variable make_var(const std::string &name, const Where &where, const dtype_t *t,
-                       int width = 0)
+                       int width = 0, const std::string &path = "")
 {
     dap::Variable v;
     v.name = name;
     v.variablesReference = 0;
+    if (g_nodes == &g_viewnodes)
+        g_viewsizes.push_back(t ? dwarf_type_extent(t) : (uint32_t)((width == 1 || width == 4) ? width : 2));
     if (t) v.type = dwarf_type_name(t);
-    if (!where.addr_ok)
+    if (!where.addr_ok && !where.held)
     {
         dw_kind_t k = dwarf_type_kind(t);
         bool parts = k == DW_KIND_STRUCT || k == DW_KIND_UNION || k == DW_KIND_ARRAY;
@@ -921,14 +1050,17 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
         else if (parts && type_expandable(t))
         {
             v.value = dwarf_type_name(t);
-            v.variablesReference = var_ref(where, t);
+            v.variablesReference = var_ref(where, t, path.empty() ? name : path);
         }
+        else if (dwarf_place_in_caller(&where.place, where.at, dwarf_type_extent(t)))
+            v.value = "<in a register that the called function may use>";
         else
             v.value = "<not in memory as it is declared>";
         return v;
     }
     const addr_t addr = where.addr;
-    v.memoryReference = hex16(addr);
+    if (where.addr_ok)
+        v.memoryReference = hex16(addr);
     if (!t)
     {
         int w = (width == 1 || width == 2 || width == 4) ? width : 2;
@@ -940,13 +1072,13 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     }
     switch (dwarf_type_kind(t))
     {
-    case DW_KIND_BASE: v.value = base_value(addr, t); break;
+    case DW_KIND_BASE: v.value = base_value(where, t); break;
     case DW_KIND_ENUM:
     {
         int sz = (int)dwarf_type_size(t);
         if (sz <= 0) sz = 2;
         int bits;
-        int64_t val = (int64_t)load_bits(addr, t, sz, &bits);
+        int64_t val = (int64_t)load_bits(where, t, sz, &bits);
         const char *en = dwarf_type_enum_name(t, val);
         char b[48];
         if (en) { snprintf(b, sizeof b, " (%lld)", (long long)val); v.value = std::string(en) + b; }
@@ -955,7 +1087,7 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     }
     case DW_KIND_POINTER:
     {
-        uint16_t tgt = (uint16_t)mem_le(addr, 2);
+        uint16_t tgt = (uint16_t)where_le(where, 2);
         char b[24];
         snprintf(b, sizeof b, "0x%04X", tgt);
         v.value = b;
@@ -975,17 +1107,22 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     default:
     {
         char b[24];
-        snprintf(b, sizeof b, "0x%04X", (unsigned)mem_le(addr, 2));
+        snprintf(b, sizeof b, "0x%04X", (unsigned)where_le(where, 2));
         v.value = b;
         break;
     }
     }
     if (type_expandable(t))
-        v.variablesReference = var_ref(where, t);
+        v.variablesReference = var_ref(where, t, path.empty() ? name : path);
+    if (program_rp6asm() && v.variablesReference)
+        if (const std::string shown = contents_shown(where, t); !shown.empty())
+            v.value = shown;
     return v;
 }
 
-std::vector<dap::Variable> expand_node(VarNode n)
+/* The parts of a node: count of them from the one numbered first, and all of
+ * them without the two. */
+std::vector<dap::Variable> expand_node(VarNode n, size_t first = 0, size_t count = SIZE_MAX)
 {
     std::vector<dap::Variable> out;
     const dtype_t *t = n.type;
@@ -999,13 +1136,13 @@ std::vector<dap::Variable> expand_node(VarNode n)
         uint32_t es = e ? dwarf_type_size(e) : 1;
         if (!es) es = 1;
         uint32_t lim = c > 256 ? 256 : c;
-        for (uint32_t i = 0; i < lim; i++)
+        for (size_t i = first; i < lim && i - first < count; i++)
         {
             char nm[24];
-            snprintf(nm, sizeof nm, "[%u]", i);
-            out.push_back(make_var(nm, part_of(n.where, i * es, e), e));
+            snprintf(nm, sizeof nm, "[%u]", (unsigned)i);
+            out.push_back(make_var(nm, part_of(n.where, (uint32_t)i * es, e), e, 0, n.name + nm));
         }
-        if (c > lim)
+        if (c > lim && first <= lim && lim - first < count)
         {
             dap::Variable more;
             more.name = "...";
@@ -1021,20 +1158,26 @@ std::vector<dap::Variable> expand_node(VarNode n)
     case DW_KIND_UNION:
     {
         int m = dwarf_type_member_count(t);
+        size_t at = 0; /* the number of the next one */
         for (int i = 0; i < m; i++)
         {
             const char *nm;
             uint32_t off;
             const dtype_t *mt;
-            if (dwarf_type_member(t, i, &nm, &off, &mt))
-                out.push_back(make_var(nm ? nm : "", part_of(n.where, off, mt), mt));
+            if (!dwarf_type_member(t, i, &nm, &off, &mt))
+                continue;
+            if (at >= first && at - first < count)
+                out.push_back(make_var(nm ? nm : "", part_of(n.where, off, mt), mt, 0, n.name + "." + (nm ? nm : "")));
+            at++;
         }
         break;
     }
     case DW_KIND_POINTER:
     {
+        if (first)
+            break;
         Where tgt;
-        tgt.addr = (uint16_t)mem_le(n.where.addr, 2);
+        tgt.addr = (uint16_t)where_le(n.where, 2);
         out.push_back(make_var("*", tgt, dwarf_type_pointee(t)));
         break;
     }
@@ -1044,12 +1187,14 @@ std::vector<dap::Variable> expand_node(VarNode n)
 }
 
 /* ---- expression evaluation --------------------------------------------------
- * A small C-ish evaluator shared by EvaluateRequest (watch/hover),
- * SetVariable/SetExpression (target + RHS), and breakpoint conditions. Reuses the
- * DWARF/cc65 symbol resolvers, the dtype_t graph, and make_var() for formatting.
- * Reads sram[] + the source map, so every caller holds the machine lock: the
- * reader thread's handlers and the condition filter on the machine's. cc65 has no
- * type graph, so member/typed-index there report an honest error. */
+ * The expressions of a program that rp6asm.py made are those of the script language
+ * (script.h). For any other program there is a small C-ish evaluator shared by
+ * EvaluateRequest (watch/hover), SetVariable/SetExpression (target + RHS), and
+ * breakpoint conditions. Reuses the DWARF/cc65 symbol resolvers, the dtype_t graph,
+ * and make_var() for formatting. Both read sram[] + the source map, so every caller
+ * holds the machine lock: the reader thread's handlers and the condition filter on
+ * the machine's. cc65 has no type graph, so member/typed-index there report an honest
+ * error. */
 
 struct EvalResult : Where
 {
@@ -1060,27 +1205,37 @@ struct EvalResult : Where
     const dtype_t *type = nullptr; /* null on the cc65 (untyped) path */
     int width = 2;                 /* byte width when type == null */
     int64_t ival = 0;              /* value of a computed rvalue */
+    bool big = false;              /* ival has the bits of a uint64_t */
     bool has_ival = false;         /* true -> rvalue, not a memory lvalue */
 };
 
-EvalResult ev_rvalue(int64_t v)
+EvalResult ev_rvalue(int64_t v, bool big = false)
 {
     EvalResult r;
     r.ok = true;
     r.has_ival = true;
     r.ival = v;
+    r.big = big;
     r.width = 2;
     return r;
 }
 
+/* A number of C in 64 bits. Only a uint64_t has no sign, and what one is worked out
+ * with has none either. */
+struct Number
+{
+    int64_t bits = 0;
+    bool big = false;
+};
+
 int64_t load_scalar(const EvalResult &e)
 {
     if (e.has_ival) return e.ival;
-    if (!e.addr_ok) return 0;
+    if (!e.addr_ok && !e.held) return 0;
     int sz = e.type ? (int)dwarf_type_size(e.type) : e.width;
     if (sz <= 0 || sz > 8) sz = 2;
     int bits;
-    uint64_t raw = load_bits(e.addr, e.type, sz, &bits);
+    uint64_t raw = load_bits(e, e.type, sz, &bits);
     if (e.type && dwarf_type_kind(e.type) == DW_KIND_BASE)
     {
         int enc = dwarf_type_encoding(e.type);
@@ -1088,6 +1243,20 @@ int64_t load_scalar(const EvalResult &e)
             return sign_extend(raw, bits);
     }
     return (int64_t)raw;
+}
+
+Number load_number(const EvalResult &e)
+{
+    if (e.has_ival) return {e.ival, e.big};
+    int at;
+    const int bits = dwarf_type_bits(e.type, &at);
+    return {load_scalar(e), dwarf_type_kind(e.type) == DW_KIND_BASE && dwarf_type_encoding(e.type) == DW_ATE_unsigned &&
+                                dwarf_type_size(e.type) == 8 && (!bits || bits == 64)};
+}
+
+std::string number_text(const Number &n)
+{
+    return n.big ? std::to_string((uint64_t)n.bits) : std::to_string(n.bits);
 }
 
 /* Write value to the little-endian bytes of e, or to its bits. */
@@ -1124,15 +1293,21 @@ Where where_is(const dwarf_var_t &v)
     w.addr = v.addr | (v.xram ? IN_XRAM : 0);
     w.addr_ok = v.addr_ok;
     if (!v.addr_ok)
+    {
         w.place = v.place;
+        hold(w, v.type);
+    }
     return w;
 }
 
-/* The locals of a function that cover pc, and with them the parameters. */
-std::vector<dwarf_var_t> locals_at(uint16_t pc, uint16_t base, bool base_ok)
+/* The locals of a function that cover pc, and with them the parameters. running
+ * is for the innermost frame, whose registers the CPU has. */
+std::vector<dwarf_var_t> locals_at(uint16_t pc, uint16_t base, bool base_ok, bool running)
 {
     std::vector<dwarf_var_t> found(512);
-    found.resize((size_t)dwarf_info_locals(program_info(), pc, base, base_ok, found.data(), (int)found.size()));
+    const uint8_t axy[3] = {w65c02_a(cpu()), w65c02_x(cpu()), w65c02_y(cpu())};
+    found.resize((size_t)dwarf_info_locals(program_info(), pc, base, base_ok, running ? axy : nullptr,
+                                           found.data(), (int)found.size()));
     return found;
 }
 
@@ -1142,7 +1317,7 @@ bool resolve_variable(const std::string &name, const FrameCtx &fc, EvalResult &r
     uint16_t fb = fc.base;
     bool fb_ok = fc.have_base ? fc.base_ok : live_frame_base(fc.pc, &fb);
     const dwarf_var_t *found = nullptr;
-    std::vector<dwarf_var_t> locals = locals_at(fc.pc, fb, fb_ok);
+    std::vector<dwarf_var_t> locals = locals_at(fc.pc, fb, fb_ok, fc.running);
     for (const dwarf_var_t &v : locals)
         if (!found && name == v.name)
             found = &v;
@@ -1167,17 +1342,22 @@ bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
         return true;
     program_value_t value;
     char why[256];
-    if (!program_look_up(PROGRAM_VALUE, name.c_str(), name.size(), &value, why, sizeof why))
+    if (!program_look_up(name.c_str(), name.size(), &value, why, sizeof why))
     {
         r.err = why;
         return false;
     }
-    if (value.address && !overlays_visible(program_overlays(), value.overlay))
+    if (value.is_class || !value.has_value)
+    {
+        r.err = value.is_class ? "symbol '" + name + "' is not defined" : "'" + name + "' is not in the linked program";
+        return false;
+    }
+    if (!value.define && !overlays_visible(program_overlays(), value.overlay))
     {
         r.err = "overlay '" + std::string(program_overlays()->at[value.overlay].name) + "' is not loaded";
         return false;
     }
-    r = ev_rvalue(value.value | (value.address && value.xram ? IN_XRAM : 0));
+    r = ev_rvalue(value.value | (!value.define && value.xram ? IN_XRAM : 0));
     return true;
 }
 
@@ -1207,14 +1387,16 @@ struct Eval
     void skip() { while (*p == ' ' || *p == '\t') p++; }
     void fail(const std::string &m) { if (!err) { err = true; errmsg = m; } }
 
-    /* Whether a value can be read. */
+    /* Whether a value can be read. One that is held can, though it is not in memory. */
     static std::string missing(const EvalResult &v)
     {
+        if (dwarf_place_in_caller(&v.place, v.at, dwarf_type_extent(v.type)))
+            return "'" + v.what + "' is in a register that the called function may use";
         return "'" + v.what + "' is not in memory" + (v.place.count ? " as it is declared" : "");
     }
     bool there(const EvalResult &v)
     {
-        if (v.addr_ok) return true;
+        if (v.addr_ok || v.held) return true;
         fail(missing(v));
         return false;
     }
@@ -1262,7 +1444,8 @@ struct Eval
         if (*p == ')' || *p == ']') fail(std::string("unmatched '") + *p + "'");
         else if (*p) unexpected();
     }
-    int64_t scalar(const EvalResult &v) { return there(v) ? load_scalar(v) : 0; }
+    Number number_of(const EvalResult &v) { return there(v) ? load_number(v) : Number(); }
+    int64_t scalar(const EvalResult &v) { return number_of(v).bits; }
 
     std::string ident()
     {
@@ -1325,7 +1508,7 @@ struct Eval
         for (;;)
         {
             skip();
-            char c0 = p[0], c1 = p[1];
+            char c0 = p[0], c1 = c0 ? p[1] : 0;
             int op = 0; /* 1:<  2:>  3:<=  4:>= */
             if (c0 == '<' && c1 == '=') { op = 3; p += 2; }
             else if (c0 == '>' && c1 == '=') { op = 4; p += 2; }
@@ -1334,8 +1517,10 @@ struct Eval
             else break;
             EvalResult b = add();
             if (err) return a;
-            int64_t x = scalar(a), y = scalar(b);
-            bool r = op == 1 ? x < y : op == 2 ? x > y : op == 3 ? x <= y : x >= y;
+            const Number x = number_of(a), y = number_of(b);
+            const bool less = x.big || y.big ? (uint64_t)x.bits < (uint64_t)y.bits : x.bits < y.bits;
+            const bool same = x.bits == y.bits;
+            bool r = op == 1 ? less : op == 2 ? !less && !same : op == 3 ? less || same : !less;
             a = ev_rvalue(r ? 1 : 0);
         }
         return a;
@@ -1352,8 +1537,9 @@ struct Eval
             p++;
             EvalResult b = mul();
             if (err) return a;
-            uint64_t x = (uint64_t)scalar(a), y = (uint64_t)scalar(b);
-            a = ev_rvalue((int64_t)(op == '+' ? x + y : x - y));
+            const Number m = number_of(a), n = number_of(b);
+            uint64_t x = (uint64_t)m.bits, y = (uint64_t)n.bits;
+            a = ev_rvalue((int64_t)(op == '+' ? x + y : x - y), m.big || n.big);
         }
         return a;
     }
@@ -1368,17 +1554,21 @@ struct Eval
             p++;
             EvalResult b = unary();
             if (err) return a;
-            int64_t x = scalar(a), y = scalar(b);
+            const Number m = number_of(a), n = number_of(b);
+            const bool big = m.big || n.big;
+            int64_t x = m.bits, y = n.bits;
             int64_t res;
             if (op == '*')
                 res = (int64_t)((uint64_t)x * (uint64_t)y);
             else if (y == 0)
                 res = 0;                                  /* keep the existing "div by zero -> 0" */
+            else if (big)
+                res = (int64_t)(op == '/' ? (uint64_t)x / (uint64_t)y : (uint64_t)x % (uint64_t)y);
             else if (x == INT64_MIN && y == -1)
                 res = (op == '/') ? INT64_MIN : 0;        /* the one signed-overflow div/mod case */
             else
                 res = (op == '/') ? x / y : x % y;
-            a = ev_rvalue(res);
+            a = ev_rvalue(res, big);
         }
         return a;
     }
@@ -1388,7 +1578,12 @@ struct Eval
         if (err) return EvalResult{};
         skip();
         char c = *p;
-        if (c == '-') { p++; return ev_rvalue((int64_t)(0 - (uint64_t)scalar(unary()))); }
+        if (c == '-')
+        {
+            p++;
+            const Number n = number_of(unary());
+            return ev_rvalue((int64_t)(0 - (uint64_t)n.bits), n.big);
+        }
         if (c == '+') { p++; return unary(); }
         if (c == '*') { p++; return deref(unary()); }
         if (c == '&')
@@ -1397,7 +1592,7 @@ struct Eval
             EvalResult v = unary();
             if (only_read) return v;
             if (!v.lvalue) { fail("cannot take the address of an rvalue"); return v; }
-            if (!there(v)) return v;
+            if (!v.addr_ok) { fail(missing(v)); return v; }
             return ev_rvalue(v.addr);
         }
         return postfix();
@@ -1421,7 +1616,7 @@ struct Eval
             {
                 if (!there(v)) return v;
                 EvalResult r; r.ok = r.lvalue = true;
-                r.addr = (uint16_t)mem_le(v.addr, 2);
+                r.addr = (uint16_t)where_le(v, 2);
                 r.type = dwarf_type_pointee(v.type);
                 return r;
             }
@@ -1468,7 +1663,9 @@ struct Eval
         {
             if (dwarf_type_kind(st) != DW_KIND_POINTER) { fail("expected a pointer, not " + type_text(st)); return v; }
             if (!there(v)) return v;
-            v.addr = (uint16_t)mem_le(v.addr, 2);
+            const uint16_t to = (uint16_t)where_le(v, 2);
+            static_cast<Where &>(v) = Where();
+            v.addr = to;
             st = dwarf_type_pointee(st);
         }
         uint32_t off;
@@ -1496,7 +1693,7 @@ struct Eval
             const dtype_t *e = dwarf_type_pointee(v.type);
             int es = e ? (int)dwarf_type_size(e) : 1; if (es <= 0) es = 1;
             EvalResult r; r.ok = r.lvalue = true;
-            r.addr = (uint16_t)((uint16_t)mem_le(v.addr, 2) + i * es); r.type = e;
+            r.addr = (uint16_t)((uint16_t)where_le(v, 2) + i * es); r.type = e;
             return r;
         }
         fail(type_text(v.type) + " object is not subscriptable"); return v;
@@ -1517,10 +1714,31 @@ struct Eval
     EvalResult number()
     {
         char *end = nullptr;
-        long long v = (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-                          ? strtoll(p, &end, 16) : strtoll(p, &end, 10);
+        const unsigned long long v = strtoull(p, &end, p[0] == '0' && (p[1] == 'x' || p[1] == 'X') ? 16 : 10);
         if (end) p = end;
-        return ev_rvalue(v);
+        return ev_rvalue((int64_t)v, v > INT64_MAX);
+    }
+    /* sizeof(name): of a variable, or of any other name of the program, such as a struct. */
+    EvalResult size_of()
+    {
+        const char *from = ++p;
+        const EvalResult v = expr();
+        uint32_t bytes;
+        if (only_read || (!err && dwarf_type_measure(v.type, &bytes)))
+        {
+            close('(', ')');
+            return ev_rvalue(only_read ? 0 : bytes);
+        }
+        err = false;
+        p = from;
+        skip();
+        from = p;
+        p += strcspn(p, " \t)");
+        bytes = 0;
+        char why[256];
+        if (!program_size(from, (size_t)(p - from), &bytes, why, sizeof why)) fail(why);
+        close('(', ')');
+        return ev_rvalue(bytes);
     }
     EvalResult primary()
     {
@@ -1546,6 +1764,8 @@ struct Eval
                 p++;
                 nm += "." + ident();
             }
+            skip();
+            if (nm == "sizeof" && *p == '(') return size_of();
             if (only_read) return ev_rvalue(0);
             EvalResult r;
             for (size_t n = nm.size(); n != std::string::npos; n = nm.rfind('.', n - 1))
@@ -1575,9 +1795,73 @@ EvalResult eval_expr_at(const char *expr, const FrameCtx &fc)
     return r;
 }
 
+/* ---- the script language ----
+ * What its expressions make is in g_values until the next one. The machine lock is held
+ * by whoever uses it. */
+value_pool_t g_values;
+
+/* The variable at a symbol that has a class, as the scopes show it. Anything else is not ok,
+ * and has no error when it is a number. */
+EvalResult script_variable(const value_t &v)
+{
+    EvalResult r;
+    if (v.kind != VALUE_SYMBOL || !class_known(v.type))
+        return r;
+    const value_place_t &at = *v.where;
+    program_look();
+    if (!overlays_visible(program_overlays(), at.overlay))
+    {
+        r.err = "overlay '" + std::string(program_overlays()->at[at.overlay].name) + "' is not loaded";
+        return r;
+    }
+    Where whole;
+    whole.addr = (addr_t)v.bits | (at.xram ? IN_XRAM : 0);
+    if (!at.there)
+        whole.place = at.place;
+    static_cast<Where &>(r) = at.there ? whole : part_of(whole, at.offset, v.type);
+    r.ok = r.lvalue = true;
+    r.what = std::string(at.name, at.len);
+    r.type = v.type;
+    return r;
+}
+
+/* Works out an expression of the script language, or an address. One that is a variable is
+ * in named too. */
+bool script_expression(const std::string &text, EvalResult &named, value_t &v, std::string &why, bool address = false)
+{
+    value_clear(&g_values);
+    named = EvalResult();
+    const bool ok = (address ? script_address : script_value)(&g_values, text.c_str(), &v) == VALUE_OK;
+    why = g_values.why;
+    if (ok)
+        named = script_variable(v);
+    if (ok && !named.err.empty())
+        why = named.err;
+    return ok && named.err.empty();
+}
+
+/* A row of the scopes is a name of the program. */
+EvalResult script_named(const std::string &name)
+{
+    EvalResult r;
+    value_t v;
+    std::string why;
+    if (!script_expression(name, r, v, why, true))
+        r.err = why;
+    return r;
+}
+
+/* How the script language writes what is in a variable, to change it. */
+std::string script_target(const EvalResult &r) { return "val(" + r.what + ")"; }
+
 /* What is wrong with the text of an expression, whatever its names are, or empty. */
 std::string misread(const std::string &expr)
 {
+    if (program_rp6asm())
+    {
+        value_clear(&g_values);
+        return script_syntax(&g_values, expr.c_str()) == VALUE_OK ? "" : g_values.why;
+    }
     Eval e;
     e.p = expr.c_str();
     e.only_read = true;
@@ -1602,6 +1886,7 @@ EvalResult resolve_child(const VarNode &pn, const std::string &name)
     static_cast<Where &>(base) = pn.where;
     base.ok = base.lvalue = true;
     base.type = pn.type;
+    base.what = pn.name;
     Eval e;
     e.p = "";
     e.fc.pc = dbg_stop_pc();
@@ -1671,13 +1956,10 @@ std::string condition_wrong(const BpMeta &m, const std::string &why)
     return "condition \"" + m.condition + "\": " + why;
 }
 
-/* The condition and the hit count that the client gave a breakpoint. One that
- * cannot be read shows as unverified, and stops when it is reached. */
-template <typename B>
-void set_meta(const B &from, BpMeta &m, dap::Breakpoint &shown)
+/* A condition or a hit count that cannot be read shows as unverified, and the
+ * breakpoint stops when it is reached. */
+void show_wrong(const BpMeta &m, dap::Breakpoint &shown)
 {
-    m.condition = from.condition.value("");
-    parse_hit(from.hitCondition.value(""), m);
     std::string wrong = m.hitWrong;
     std::string why = m.condition.empty() ? "" : misread(m.condition);
     if (!why.empty())
@@ -1686,6 +1968,16 @@ void set_meta(const B &from, BpMeta &m, dap::Breakpoint &shown)
         return;
     shown.verified = false;
     shown.message = wrong;
+}
+
+/* The condition and the hit count that the client gave a breakpoint. */
+template <typename B>
+void set_meta(const B &from, BpMeta &m, dap::Breakpoint &shown)
+{
+    m.condition = from.condition.value("");
+    m.hit = from.hitCondition.value("");
+    parse_hit(m.hit, m);
+    show_wrong(m, shown);
 }
 
 /* Hit-count test, after the condition held and m.hits was bumped. */
@@ -1704,22 +1996,41 @@ bool hit_satisfied(const BpMeta &m)
     }
 }
 
+/* The value of an expression in a logpoint. False when it has none. */
+bool log_value(const std::string &expr, uint16_t pc, std::string &out)
+{
+    EvalResult r;
+    value_t v = value_none();
+    std::string why;
+    if (!program_rp6asm())
+        r = eval_expr(expr.c_str(), pc);
+    else if (!script_expression(expr, r, v, why))
+        return false;
+    else if (!r.ok)
+    {
+        out = value_python(&g_values, &v);
+        return true;
+    }
+    out = r.lvalue ? make_var("", r, r.type, r.width).value : number_text(load_number(r));
+    return r.ok;
+}
+
 /* Splice {expr} occurrences in a logpoint message via the evaluator. */
 std::string interp_log(const std::string &msg, uint16_t pc)
 {
     std::string out;
+    const size_t nodes = g_varnodes.size();
     for (size_t i = 0; i < msg.size();)
     {
         if (msg[i] != '{') { out += msg[i++]; continue; }
         size_t e = msg.find('}', i);
         if (e == std::string::npos) { out += msg.substr(i); break; }
         std::string ex = msg.substr(i + 1, e - i - 1);
-        EvalResult r = eval_expr(ex.c_str(), pc);
-        if (!r.ok) out += "{" + ex + "?}";
-        else if (r.lvalue) out += make_var("", r, r.type, r.width).value;
-        else out += std::to_string(r.ival);
+        std::string value;
+        out += log_value(ex, pc, value) ? value : "{" + ex + "?}";
         i = e + 1;
     }
+    g_varnodes.resize(nodes); /* a text has nothing to open */
     return out;
 }
 
@@ -1733,9 +2044,33 @@ void bp_wrong(BpMeta &m, uint16_t pc, const std::string &wrong)
     int line;
     std::string msg = src_addr_to_line(pc, &file, &line)
                           ? base_name(file) + ":" + std::to_string(line)
-                          : hex16(pc);
+                          : address_text(pc);
     msg += ": " + wrong + "\n";
     out_append("console", msg.data(), msg.size());
+}
+
+/* Works out a condition. False when that failed, and why says why. */
+bool ask_condition(const std::string &condition, uint16_t pc, bool &holds, std::string &why)
+{
+    if (program_rp6asm())
+    {
+        value_t v;
+        value_clear(&g_values);
+        const bool ok = script_value(&g_values, condition.c_str(), &v) == VALUE_OK;
+        if (ok)
+            holds = value_true(&v);
+        else
+            why = g_values.why;
+        return ok;
+    }
+    EvalResult e = eval_expr(condition.c_str(), pc);
+    if (!e.ok || (!e.addr_ok && !e.held))
+    {
+        why = e.ok ? Eval::missing(e) : e.err;
+        return false;
+    }
+    holds = load_scalar(e) != 0;
+    return true;
 }
 
 /* Whether a breakpoint that was reached stops: its condition, hit count and
@@ -1746,13 +2081,14 @@ bool bp_stops(BpMeta &m, uint16_t pc)
         return true;
     if (!m.condition.empty())
     {
-        EvalResult e = eval_expr(m.condition.c_str(), pc);
-        if (!e.ok || !e.addr_ok)
+        bool holds = false;
+        std::string why;
+        if (!ask_condition(m.condition, pc, holds, why))
         {
-            bp_wrong(m, pc, condition_wrong(m, e.ok ? Eval::missing(e) : e.err));
+            bp_wrong(m, pc, condition_wrong(m, why));
             return true;
         }
-        if (load_scalar(e) == 0)
+        if (!holds)
             return false; /* not a hit to count */
     }
     if (!m.hitWrong.empty())
@@ -1775,52 +2111,236 @@ bool bp_stops(BpMeta &m, uint16_t pc)
     return true;
 }
 
-/* The machine thread's gate registered via dbg_set_break_filter: dbg.c has an
- * address of the breakpoints. Runs while the CPU is live at an instruction
- * boundary, so eval reads the about-to-execute frame/registers directly, under the
- * machine lock, which every writer holds, the reader thread's Set and Write
- * handlers too. */
+/* The machine thread's gate registered via dbg_set_break_filter, for each
+ * breakpoint of the table that is reached: one of the editor's stops by what the
+ * client gave it. Runs while the CPU is live at an instruction boundary, so eval
+ * reads the about-to-execute frame/registers directly, under the machine lock,
+ * which every writer holds, the reader thread's Write handlers too. */
 bool bp_filter(uint16_t pc)
 {
-    bool ours = false, stop = false, looked = false;
-    each_bp([&](Bp &bp) {
-        if (bp.addr != pc)
-            return;
-        ours = true;
-        if (!looked)
-            program_look();
-        looked = true;
-        stop = (overlays_visible(program_overlays(), bp.overlay) && bp_stops(bp.meta, pc)) || stop;
-    });
-    return stop || !ours; /* the window's debugger has its own */
-}
-
-/* Runs on the machine thread mid-cycle; the store has already landed, so we latch a
- * stop for the next instruction boundary (standard watchpoint semantics). */
-void dbg_watch_on_access(uint16_t addr, uint8_t val, bool is_write)
-{
-    (void)val;
-    for (Watch &w : g_watches)
-    {
-        if (is_write ? !w.on_write : !w.on_read) continue;
-        if (addr < w.addr || addr >= (uint32_t)w.addr + w.width) continue;
-        w.hit = true;
-        dbg_note_data_stop(addr);
-    }
-}
-
-/* Whether one of the data breakpoints that were hit stops. */
-bool watch_filter(uint16_t pc)
-{
+    dbg_bp_t *bp = dbg_bp_asked();
+    BpMeta *m = meta_of(bp->of ? bp->of : bp->id);
+    if (!m || m->plain())
+        return true;
     program_look();
-    bool stop = false;
-    for (Watch &w : g_watches)
-        if (w.hit)
+    const bool stops = bp_stops(*m, pc);
+    bp->hits = m->hits;
+    return stops;
+}
+
+/* What the table shows of what the client gave a breakpoint. */
+void meta_texts(const BpMeta &m, dbg_bp_t &e)
+{
+    e.condition = const_cast<char *>(m.condition.c_str());
+    e.hit_rule = const_cast<char *>(m.hit.c_str());
+    e.log = const_cast<char *>(m.logMessage.c_str());
+}
+
+/* Finds the place of a breakpoint of the editor in the program that is open and
+ * has the table know it, a new one too. What the client is to show for it: one
+ * without a place stays, unverified, for a program that has one. */
+dap::Breakpoint bp_settle(Bp &bp, const std::string &path)
+{
+    const dwarf_line_t *lines = program_lines();
+    uint16_t addr = bp.addr;
+    int overlay = OVERLAY_NONE, bound = bp.line;
+    bool placed = true;
+    if (bp.line)
+        placed = dwarf_line_src_to_addr(lines, path.c_str(), bp.line, &addr, &overlay, &bound);
+    else if (!bp.function.empty())
+        placed = dwarf_line_func_addr(lines, bp.function.c_str(), &addr, &overlay);
+    if (placed && (bp.line || !bp.function.empty()))
+        addr = dwarf_line_after_prologue(lines, addr, overlay);
+    if (bp.id)
+    {
+        dbg_bp_place(bp.id, placed, addr, overlay);
+        bp.here = false;
+    }
+    else
+    {
+        const std::string name = bp.line ? base_name(path) + ":" + std::to_string(bp.line) : bp.function;
+        dbg_bp_t e = {};
+        e.kind = DBG_BP_RUN;
+        e.origin = bp.line ? DBG_BP_SOURCE : bp.function.empty() ? DBG_BP_INSTRUCTION : DBG_BP_FUNCTION;
+        e.enabled = true;
+        e.placed = placed;
+        e.addr = addr;
+        e.overlay = overlay;
+        e.name = const_cast<char *>(name.c_str());
+        meta_texts(bp.meta, e);
+        bp.id = dbg_bp_add(&e);
+    }
+    /* A line that is in several overlays stops in each of them. */
+    const int most = program_overlays()->count + 1;
+    std::vector<uint16_t> addrs(most);
+    std::vector<int> overlays(most);
+    const int places = bp.line && placed ? dwarf_line_src_places(lines, path.c_str(), bound, addrs.data(), overlays.data(), most) : 0;
+    for (int i = 0; i < places; i++)
+        if (overlays[i] != overlay)
+            dbg_bp_also(bp.id, dwarf_line_after_prologue(lines, addrs[i], overlays[i]), overlays[i]);
+    dap::Breakpoint shown;
+    shown.id = bp.id;
+    shown.verified = placed;
+    if (bp.line)
+        shown.line = placed ? bound : bp.line;
+    if (placed)
+        shown.instructionReference = hex16(addr);
+    else
+        shown.message = bp.line ? "line " + std::to_string(bp.line) + " has no code"
+                                : "function '" + bp.function + "' is not defined";
+    show_wrong(bp.meta, shown);
+    return shown;
+}
+
+/* Where the name of a data breakpoint is: of a program of rp6asm.py any address. */
+bool watch_place(const std::string &name, program_value_t &v, std::string &why)
+{
+    char text[256] = "it was set in another program";
+    bool ok = !name.empty();
+    if (ok && program_rp6asm())
+    {
+        value_t at;
+        value_clear(&g_values);
+        ok = script_address(&g_values, name.c_str(), &at) == VALUE_OK && value_place(&g_values, &at, &at) == VALUE_OK;
+        why = g_values.why;
+        if (ok)
         {
-            w.hit = false;
-            stop = bp_stops(w.meta, pc) || stop;
+            v = {};
+            v.value = (int64_t)at.bits;
+            v.xram = at.where->xram;
+            v.overlay = at.where->overlay;
         }
-    return stop;
+        return ok;
+    }
+    ok = ok && program_look_up(name.c_str(), name.size(), &v, text, sizeof text);
+    if (ok && (v.define || v.is_class || !v.has_value))
+        ok = false, snprintf(text, sizeof text, "not a memory location");
+    why = text;
+    return ok;
+}
+
+/* The same for a data breakpoint after another program was opened: it goes
+ * where its name is in that. */
+dap::Breakpoint watch_settle(Watch &w)
+{
+    program_value_t v;
+    std::string why;
+    const bool placed = watch_place(w.name, v, why);
+    if (placed)
+        dbg_bp_find(w.id)->xram = v.xram;
+    dbg_bp_place(w.id, placed, placed ? (uint16_t)v.value : dbg_bp_find(w.id)->addr, placed ? v.overlay : OVERLAY_NONE);
+    dap::Breakpoint shown;
+    shown.id = w.id;
+    shown.verified = placed;
+    if (!placed)
+        shown.message = why;
+    show_wrong(w.meta, shown);
+    return shown;
+}
+
+/* Whether two paths are of one file. */
+bool same_file(const std::string &a, const std::string &b)
+{
+    std::error_code failed;
+    return a == b || std::filesystem::equivalent(a, b, failed);
+}
+
+/* The overlay made a breakpoint where an instruction runs (dbg_editor_t). On
+ * a line of the source, where the editor has none yet, it becomes a source
+ * breakpoint of the editor, which is told of it as a new one: a client adds
+ * that to its own, and has it in the next list that it sends of the file. */
+bool overlay_made(int id)
+{
+    const dbg_bp_t *bp = dbg_bp_find(id);
+    const dwarf_line_t *lines = program_lines();
+    const char *file = nullptr;
+    int line = 0;
+    if (!g_client.load() || g_quit.load() || !dwarf_line_src_in(lines, bp->addr, bp->overlay, &file, &line) || !line)
+        return false;
+    for (int i = 0; i < dbg_bp_count(); i++)
+    {
+        const dbg_bp_t *has = dbg_bp_at(i);
+        const char *its_file = nullptr;
+        int its_line = 0;
+        if (has->origin == DBG_BP_SOURCE && has->placed &&
+            dwarf_line_src_in(lines, has->addr, has->overlay, &its_file, &its_line) && its_line == line &&
+            !strcmp(its_file, file))
+            return false;
+    }
+    char path[1024];
+    program_source(file, path, sizeof path);
+    Bp made;
+    made.id = id;
+    made.line = line;
+    made.here = true;
+    g_src_bps[path].push_back(made);
+    dbg_bp_give(id, DBG_BP_SOURCE, (base_name(file) + ":" + std::to_string(line)).c_str());
+    dap::Source source;
+    source.path = path;
+    source.name = base_name(file);
+    dap::BreakpointEvent ev;
+    ev.reason = "new";
+    ev.breakpoint.id = id;
+    ev.breakpoint.verified = true;
+    ev.breakpoint.source = source;
+    ev.breakpoint.line = line;
+    ev.breakpoint.instructionReference = hex16(bp->addr);
+    outbox_send(ev);
+    return true;
+}
+
+/* The overlay takes a breakpoint of the editor away (dbg_editor_t): one on a
+ * line, a function or data, which a client removes from its own when it is
+ * told so by the id. An instruction breakpoint is not removed that way. */
+bool overlay_removed(int id)
+{
+    const auto gone = [id](auto &bps) {
+        for (auto bp = bps.begin(); bp != bps.end(); bp++)
+            if (bp->id == id)
+            {
+                bps.erase(bp);
+                return true;
+            }
+        return false;
+    };
+    bool found = gone(g_func_bps) || gone(g_watches);
+    for (auto &kv : g_src_bps)
+        found = found || gone(kv.second);
+    if (!found)
+        return false;
+    dap::BreakpointEvent ev;
+    ev.reason = "removed";
+    ev.breakpoint.id = id;
+    ev.breakpoint.verified = false;
+    outbox_send(ev);
+    return true;
+}
+
+/* Another program was opened: each breakpoint of the editor is where that has
+ * its line, its function or its name, and the client is told of those that are
+ * elsewhere now or nowhere. */
+void program_changed()
+{
+    if (program_generation() == g_program)
+        return;
+    g_program = program_generation();
+    g_varnodes.clear();
+    auto settle = [](int id, const std::function<dap::Breakpoint()> &again) {
+        const dbg_bp_t was = *dbg_bp_find(id);
+        dap::BreakpointEvent ev;
+        ev.reason = "changed";
+        ev.breakpoint = again();
+        const dbg_bp_t *is = dbg_bp_find(id);
+        if (is->placed != was.placed || is->addr != was.addr || is->overlay != was.overlay)
+            outbox_send(ev);
+    };
+    for (auto &kv : g_src_bps)
+        for (Bp &bp : kv.second)
+            settle(bp.id, [&]() { return bp_settle(bp, kv.first); });
+    for (Bp &bp : g_func_bps)
+        settle(bp.id, [&]() { return bp_settle(bp, ""); });
+    for (Watch &w : g_watches)
+        settle(w.id, [&]() { return watch_settle(w); });
 }
 
 /* ---- the debug console ----
@@ -1864,15 +2384,22 @@ struct Typed
 std::deque<Typed *> g_typed; /* whose next line has its turn */
 Typed *g_pausing;            /* its pause has not come yet, and what is typed after it waits */
 
+/* Tells the client to ask again when the program stands elsewhere than it shows. */
+void show_moved()
+{
+    if (g_invalidates && g_shown_stopped && dbg_is_stopped() &&
+        (dbg_stop_pc() != g_shown_pc || w65c02_s(cpu()) != g_shown_sp))
+    {
+        g_shown_pc = dbg_stop_pc();
+        g_shown_sp = w65c02_s(cpu());
+        outbox_send(dap::InvalidatedEvent());
+    }
+}
+
 void said(void *user, bool ok, const char *text)
 {
     Typed *t = static_cast<Typed *>(user);
-    if (program_generation() != g_program)
-    {
-        g_program = program_generation();
-        g_varnodes.clear();
-        replace_bps();
-    }
+    program_changed();
     t->answers += (t->next ? "\n" : "") + std::string(text ? text : "ok");
     if (ok && ++t->next < t->lines.size())
     {
@@ -1890,13 +2417,7 @@ void said(void *user, bool ok, const char *text)
         answer = dap::Error(t->answers);
     outbox([respond = t->respond, answer]() { respond(answer); });
     delete t;
-    if (g_invalidates && g_shown_stopped && dbg_is_stopped() &&
-        (dbg_stop_pc() != g_shown_pc || w65c02_s(cpu()) != g_shown_sp))
-    {
-        g_shown_pc = dbg_stop_pc();
-        g_shown_sp = w65c02_s(cpu());
-        outbox_send(dap::InvalidatedEvent());
-    }
+    show_moved();
 }
 
 /* Whether the line is only this word. */
@@ -1937,21 +2458,91 @@ void type_lines()
     }
 }
 
-/* Watch, hover and the rest: a C expression, in the frame that the client selected.
- * It runs on the reader thread under the machine lock like VariablesRequest, so sram[]
- * and the registers hold still whether or not the CPU is stopped. */
+/* What changed has its value, and its parts to open. */
+template <typename R>
+R assigned(const EvalResult &e)
+{
+    const dap::Variable v = make_var("", e, e.type, e.width, e.what);
+    R r;
+    r.value = v.value;
+    r.type = v.type;
+    r.variablesReference = v.variablesReference;
+    r.memoryReference = v.memoryReference;
+    return r;
+}
+
+/* A number that was worked out, with its hexadecimal in the syntax of the language of
+ * the program. In assembly a negative number has none. */
+std::string number_shown(const Number &n)
+{
+    char b[24];
+    if (!program_rp6asm())
+        snprintf(b, sizeof b, " (0x%llX)", (unsigned long long)n.bits);
+    else if (n.big || n.bits >= 0)
+        snprintf(b, sizeof b, " ($%0*llX)", (uint64_t)n.bits > 0xFF ? 4 : 2, (unsigned long long)n.bits);
+    else
+        return number_text(n);
+    return number_text(n) + b;
+}
+
+/* The same for what the script language has, where anything else is as the debug
+ * console shows it. */
+std::string value_result(const value_t &v)
+{
+    return v.kind == VALUE_NUMBER || v.kind == VALUE_SYMBOL ? number_shown({(int64_t)v.bits, !v.negative})
+                                                            : value_python(&g_values, &v);
+}
+
+/* Watch, hover and the rest: an expression of the script language, or for C one of C
+ * in the frame that the client selected. It runs on the reader thread under the
+ * machine lock like VariablesRequest, so sram[] and the registers hold still whether
+ * or not the CPU is stopped. */
 dap::ResponseOrError<dap::EvaluateResponse> evaluate(const dap::EvaluateRequest &req)
 {
     machine_lock lk; /* the machine and the source maps are the machine thread's */
     if (!program_info())
         return dap::Error("no debug info loaded");
-    EvalResult e = eval_expr_at(req.expression.c_str(), frame_ctx(req.frameId.value(0)));
+    EvalResult e;
+    dap::EvaluateResponse r;
+    if (program_rp6asm())
+    {
+        value_t v = value_none();
+        std::string why;
+        if (req.context.value("") == "hover")
+        {
+            /* A name in the source is the program's: where it is and what is there. */
+            const bool ok = script_expression(req.expression, e, v, why, true);
+            const char *shown = v.kind == VALUE_SYMBOL || v.kind == VALUE_CLASS ? names_shown(&g_values, &v, false, true) : nullptr;
+            if (shown)
+            {
+                r.result = shown;
+                r.variablesReference = 0;
+                if (ok && e.ok)
+                {
+                    const dap::Variable of = make_var("", e, e.type, e.width, e.what);
+                    r.type = of.type;
+                    r.variablesReference = of.variablesReference;
+                    r.memoryReference = of.memoryReference;
+                }
+                return r;
+            }
+        }
+        if (!e.ok && !script_expression(req.expression, e, v, why))
+            return dap::Error(why);
+        if (!e.ok)
+        {
+            r.result = value_result(v);
+            r.variablesReference = 0;
+            return r;
+        }
+    }
+    else
+        e = eval_expr_at(req.expression.c_str(), frame_ctx(req.frameId.value(0)));
     if (!e.ok)
         return dap::Error(e.err);
-    dap::EvaluateResponse r;
     if (e.lvalue)
     {
-        dap::Variable v = make_var("", e, e.type, e.width);
+        dap::Variable v = make_var("", e, e.type, e.width, e.what);
         r.result = v.value;
         r.type = v.type;
         r.variablesReference = v.variablesReference;
@@ -1959,12 +2550,85 @@ dap::ResponseOrError<dap::EvaluateResponse> evaluate(const dap::EvaluateRequest 
     }
     else
     {
-        char b[48];
-        snprintf(b, sizeof b, "%lld (0x%llX)", (long long)e.ival,
-                 (unsigned long long)(uint64_t)e.ival);
-        r.result = b;
+        r.result = number_shown(load_number(e));
         r.variablesReference = 0;
     }
+    return r;
+}
+
+/* to = value in the script language. Empty, or what is wrong. */
+std::string script_change(const std::string &to, const std::string &value)
+{
+    value_clear(&g_values);
+    if (script_assign(&g_values, to.c_str(), value.c_str()) != VALUE_OK)
+        return g_values.why;
+    show_moved();
+    return "";
+}
+
+/* A register as the scope of the registers shows it. */
+std::string register_shown(const std::string &name)
+{
+    w65c02_t *c = cpu();
+    char b[16];
+    if (name == "PC")
+        snprintf(b, sizeof b, "$%04X", w65c02_pc(c));
+    else
+        snprintf(b, sizeof b, "$%02X", name == "A" ? w65c02_a(c) : name == "X" ? w65c02_x(c) : name == "Y" ? w65c02_y(c)
+                                       : name == "P" ? w65c02_p(c) : w65c02_s(c));
+    return b;
+}
+
+/* SetVariable of a program of rp6asm.py. */
+dap::ResponseOrError<dap::SetVariableResponse> script_set_variable(const dap::SetVariableRequest &req)
+{
+    const int64_t ref = req.variablesReference;
+    const std::string name = req.name;
+    EvalResult e;
+    if (ref == 1)
+    {
+        std::string to = "status.";
+        for (char c : name)
+            to += (char)tolower((unsigned char)c);
+        const std::string wrong = script_change(to, req.value);
+        if (!wrong.empty())
+            return dap::Error(wrong);
+        dap::SetVariableResponse r;
+        r.value = register_shown(name);
+        return r;
+    }
+    if (ref >= 1000)
+    {
+        const size_t idx = (size_t)(ref - 1000);
+        if (idx >= g_varnodes.size())
+            return dap::Error("stale variable reference");
+        e = resolve_child(g_varnodes[idx], name);
+    }
+    else
+        e = script_named(name);
+    const std::string wrong = e.ok ? script_change(script_target(e), req.value) : e.err;
+    if (!wrong.empty())
+        return dap::Error(wrong);
+    return assigned<dap::SetVariableResponse>(e);
+}
+
+/* SetExpression of one. */
+dap::ResponseOrError<dap::SetExpressionResponse> script_set_expression(const dap::SetExpressionRequest &req)
+{
+    EvalResult e;
+    value_t v = value_none();
+    std::string why;
+    if (!script_expression(req.expression, e, v, why))
+        return dap::Error(why);
+    why = script_change(e.ok ? script_target(e) : req.expression, req.value);
+    if (!why.empty())
+        return dap::Error(why);
+    if (e.ok)
+        return assigned<dap::SetExpressionResponse>(e);
+    if (!script_expression(req.expression, e, v, why))
+        return dap::Error(why);
+    dap::SetExpressionResponse r;
+    r.value = value_result(v);
     return r;
 }
 
@@ -1999,7 +2663,117 @@ private:
     std::atomic<bool> closed{false};
 };
 
+/* ---- the debug overlay's view (dap_view.h) ---- */
+
+std::vector<Frame> g_viewframes;
+
+/* What make_var made, which has size bytes. */
+dap_view_var view_var(const dap::Variable &v, uint32_t size)
+{
+    dap_view_var o;
+    o.size = size;
+    o.loaded = true;
+    o.name = v.name;
+    o.value = v.value;
+    o.type = v.type.value("");
+    o.parts = v.variablesReference >= 1000 ? (int)(v.variablesReference - 1000) : -1;
+    const std::string mem = v.memoryReference.value("");
+    o.has_addr = !mem.empty();
+    o.addr = o.has_addr ? (uint16_t)parse_addr(mem) : 0;
+    o.xram = o.has_addr && (parse_addr(mem) & IN_XRAM);
+    return o;
+}
+
+/* While it lives, var_ref hands out the overlay's nodes. */
+struct view_nodes
+{
+    view_nodes()
+    {
+        g_nodes = &g_viewnodes;
+        g_viewsizes.clear();
+    }
+    ~view_nodes() { g_nodes = &g_varnodes; }
+};
+
 } // namespace
+
+void dap_view_begin(void) { g_viewnodes.clear(); }
+
+std::vector<dap_view_frame> dap_view_frames(void)
+{
+    std::vector<dap_view_frame> out;
+    if (!dbg_is_stopped())
+    {
+        g_viewframes.clear();
+        return out;
+    }
+    unwind_into(g_viewframes);
+    for (const Frame &f : g_viewframes)
+        out.push_back({f.src_pc});
+    return out;
+}
+
+std::vector<dap_view_var> dap_view_locals(size_t frame, size_t first, size_t count)
+{
+    view_nodes nodes;
+    std::vector<dap_view_var> out;
+    if (frame >= g_viewframes.size())
+        return out;
+    const std::vector<dwarf_var_t> found = locals_at(g_viewframes[frame].src_pc, g_viewframes[frame].base, g_viewframes[frame].base_ok, frame == 0);
+    for (size_t i = first; i < found.size() && i - first < count; i++)
+    {
+        const dap::Variable v = make_var(found[i].name, where_is(found[i]), found[i].type);
+        out.push_back(view_var(v, g_viewsizes.back()));
+    }
+    return out;
+}
+
+std::vector<dap_view_var> dap_view_globals(size_t first, size_t count)
+{
+    view_nodes nodes;
+    std::vector<dap_view_var> out;
+    int n;
+    const dwarf_var_t *globals = dwarf_info_globals(program_info(), &n);
+    for (size_t i = first; i < (size_t)n && i - first < count; i++)
+    {
+        if (visible(globals[i]))
+        {
+            const dap::Variable v = make_var(globals[i].name, where_is(globals[i]), globals[i].type);
+            out.push_back(view_var(v, g_viewsizes.back()));
+            continue;
+        }
+        out.emplace_back();
+        out.back().parts = -1;
+        out.back().loaded = false;
+    }
+    return out;
+}
+
+std::vector<dap_view_var> dap_view_parts(int parts, size_t first, size_t count)
+{
+    view_nodes nodes;
+    std::vector<dap_view_var> out;
+    if (parts < 0 || (size_t)parts >= g_viewnodes.size())
+        return out;
+    const std::vector<dap::Variable> vars = expand_node(g_viewnodes[(size_t)parts], first, count);
+    /* What make_var made has its size; a row that says how many more has none. */
+    for (size_t i = 0; i < vars.size(); i++)
+        out.push_back(view_var(vars[i], i < g_viewsizes.size() ? g_viewsizes[i] : 0));
+    return out;
+}
+
+void dap_view_step_out(void)
+{
+    dwarf_regs_t regs = {};
+    regs.at = dbg_stop_pc();
+    regs.s = (uint16_t)(0x100 | w65c02_s(cpu()));
+    /* As the editor's Step Out: what the function saved on the stack comes off
+     * it before it returns, so the depth alone does not tell when it did. */
+    if (dbg_is_stopped() && dwarf_frame_step(program_frames(), &regs, dap_readmem))
+        dbg_step_out((uint8_t)regs.s);
+    else
+        dbg_step(DBG_STEP_LINE_OUT);
+}
 
 extern "C" void dap_set_default_args(int argc, char **argv)
 {
@@ -2016,8 +2790,8 @@ extern "C" void dap_start(void)
     dbg_set_stopped_cb(on_stopped);
     dbg_set_line_lookup(line_lookup);
     dbg_set_break_filter(bp_filter);
-    dbg_set_watch_cb(dbg_watch_on_access);
-    dbg_set_data_filter(watch_filter);
+    static const dbg_editor_t editor = {overlay_made, overlay_removed};
+    dbg_set_editor(&editor);
     manifold_set_std_tap(std_tap);
     script_open();
 
@@ -2025,6 +2799,7 @@ extern "C" void dap_start(void)
     g_session->onError([](const char *msg) { RP6502_LOG(dap, ERROR, "%s", msg); });
 
     g_session->registerHandler([](const dap::InitializeRequest &req) {
+        g_client.store(true);
         g_invalidates = req.supportsInvalidatedEvent.value(false);
         dap::InitializeResponse r;
         r.supportsConfigurationDoneRequest = true;
@@ -2040,6 +2815,7 @@ extern "C" void dap_start(void)
         r.supportsConditionalBreakpoints = true;
         r.supportsHitConditionalBreakpoints = true;
         r.supportsLogPoints = true;
+        r.supportsCompletionsRequest = true;
         r.supportsDataBreakpoints = true;
         r.supportsFunctionBreakpoints = true;
         /* Variable.type + Variable.memoryReference are gated on CLIENT caps
@@ -2100,13 +2876,7 @@ extern "C" void dap_start(void)
             g_reached_entry = false;
             g_launch_done = false;
             g_terminated = false;
-            dbg_clear_breakpoints();
-            g_published.clear();
-            g_instr_bps.clear();
-            g_src_bps.clear();
-            g_func_bps.clear();
-            g_watches.clear();
-            dbg_watch_armed = 0;
+            drop_all(); /* the client sends its breakpoints again; the overlay's stay */
             dbg_stop_at_entry();   /* hold at the first instruction for config */
             if (!program.empty())
             {
@@ -2136,31 +2906,47 @@ extern "C" void dap_start(void)
          * respond() is thread-safe and may fire after we return. */
         post([path, sbs, respond]() {
             dap::SetBreakpointsResponse r;
-            std::vector<Bp> bps;
+            /* This request has all of the file, and so the breakpoints that the
+             * overlay made in it, which are under the path that the client was
+             * told. */
+            std::vector<Bp> was;
+            for (auto &kv : g_src_bps)
+                if (same_file(kv.first, path))
+                {
+                    was.insert(was.end(), kv.second.begin(), kv.second.end());
+                    kv.second.clear();
+                }
+            std::vector<Bp> &bps = g_src_bps[path];
             for (auto &sb : sbs)
             {
-                dap::Breakpoint ob;
-                Bp bp = {};
-                int bound = 0;
+                dap::Breakpoint unused;
+                Bp bp;
                 bp.line = (int)sb.line;
-                if (bp_place(path, bp, &bound))
-                {
-                    ob.verified = true;
-                    ob.line = bound;
-                    ob.instructionReference = hex16(bp.addr);
-                    set_meta(sb, bp.meta, ob);
-                    bp.meta.logMessage = sb.logMessage.value("");
-                    bps.push_back(bp);
-                }
+                set_meta(sb, bp.meta, unused);
+                bp.meta.logMessage = sb.logMessage.value("");
+                /* One that the overlay made on the line is that one still, with
+                 * its id, and stays on its instruction. */
+                const auto made = std::find_if(was.begin(), was.end(),
+                                               [&](const Bp &b) { return b.here && b.line == bp.line; });
+                if (made == was.end())
+                    r.breakpoints.push_back(bp_settle(bp, path));
                 else
                 {
-                    ob.verified = false;
-                    ob.line = sb.line;
+                    bp.id = made->id;
+                    bp.here = true;
+                    was.erase(made);
+                    dbg_bp_texts(bp.id, bp.meta.condition.c_str(), bp.meta.hit.c_str(), bp.meta.logMessage.c_str());
+                    dap::Breakpoint shown;
+                    shown.id = bp.id;
+                    shown.verified = true;
+                    shown.line = bp.line;
+                    shown.instructionReference = hex16(dbg_bp_find(bp.id)->addr);
+                    show_wrong(bp.meta, shown);
+                    r.breakpoints.push_back(shown);
                 }
-                r.breakpoints.push_back(ob);
+                bps.push_back(bp);
             }
-            g_src_bps[path] = bps; /* this request has all of the file */
-            publish_bps();
+            drop(was);
             outbox([respond, r]() { respond(r); });
         });
     });
@@ -2219,8 +3005,11 @@ extern "C" void dap_start(void)
                 int line = 0;
                 if (src_addr_to_line(g_frames[(size_t)i].src_pc, &file, &line))
                 {
+                    /* The editor opens the file where it is now. */
+                    char path[1024];
+                    program_source(file, path, sizeof path);
                     dap::Source src;
-                    src.path = file;
+                    src.path = path;
                     src.name = base_name(file);
                     f.source = src;
                     f.line = line;
@@ -2249,10 +3038,11 @@ extern "C" void dap_start(void)
         have_map = program_info() != nullptr;
         /* Locals apply to any frame (the Variables handler resolves them against
          * that frame's reconstructed base, marking unresolvable ones unavailable).
+         * A program of rp6asm.py has none.
          * Globals are frame-independent (fixed addresses). Registers are the live
          * top frame only — a caller's registers aren't recoverable without CFI. */
         bool valid_frame = req.frameId >= 0 && (size_t)req.frameId < g_frames.size();
-        if (have_map && valid_frame)
+        if (have_map && valid_frame && !program_rp6asm())
         {
             dap::Scope loc;
             loc.name = "Locals";
@@ -2316,7 +3106,7 @@ extern "C" void dap_start(void)
                 uint16_t pc = g_frames[fi].src_pc;
                 uint16_t base = g_frames[fi].base;
                 bool base_ok = g_frames[fi].base_ok;
-                for (const dwarf_var_t &v : locals_at(pc, base, base_ok))
+                for (const dwarf_var_t &v : locals_at(pc, base, base_ok, fi == 0))
                     r.variables.push_back(make_var(v.name, where_is(v), v.type));
             }
         }
@@ -2337,6 +3127,36 @@ extern "C" void dap_start(void)
             size_t idx = (size_t)(ref - 1000);
             if (idx < g_varnodes.size())
                 r.variables = expand_node(g_varnodes[idx]);
+        }
+        return r;
+    });
+
+    /* What can end the line of the Debug Console that is typed up to column. */
+    g_session->registerHandler([](const dap::CompletionsRequest &req) {
+        dap::CompletionsResponse r;
+        std::istringstream lines(req.text);
+        std::string line;
+        for (int64_t i = req.line.value(1); i > 0 && std::getline(lines, line); i--) {}
+        line.resize(std::min<size_t>(line.size(), (size_t)std::max<int64_t>(req.column - 1, 0)));
+        struct Found
+        {
+            std::map<std::string, complete_kind_t> names;
+        } found;
+        machine_lock lk;
+        value_pool_t pool = {};
+        const size_t typed = complete(&pool, line.data(), line.size(), [](void *user, complete_kind_t kind, const char *name, size_t len) {
+            static_cast<Found *>(user)->names.emplace(std::string(name, len), kind);
+        }, &found);
+        value_clear(&pool);
+        static const char *const kinds[] = {"keyword", "function", "class", "variable", "field"};
+        for (const auto &[name, kind] : found.names)
+        {
+            dap::CompletionItem item;
+            item.label = name;
+            item.type = kinds[kind];
+            item.start = (int64_t)(line.size() - typed + 1);
+            item.length = (int64_t)typed;
+            r.targets.push_back(item);
         }
         return r;
     });
@@ -2382,29 +3202,27 @@ extern "C" void dap_start(void)
         return dap::StepOutResponse();
     });
 
-    g_session->registerHandler([](const dap::SetInstructionBreakpointsRequest &req) {
-        machine_lock lk; /* the machine and the source maps are the machine thread's */
-        dap::SetInstructionBreakpointsResponse r;
-        /* DAP replace-semantics: this request carries the full instruction-bp set. */
-        auto addrs = std::make_shared<std::vector<Bp>>();
-        for (auto &bp : req.breakpoints)
-        {
-            long a = (long)parse_addr(bp.instructionReference);
-            if (bp.offset.has_value())
-                a += bp.offset.value();
-            uint16_t addr = (uint16_t)(a & 0xFFFF);
-            dap::Breakpoint ob;
-            ob.verified = true;
-            ob.instructionReference = hex16(addr);
-            addrs->push_back(Bp{addr});
-            set_meta(bp, addrs->back().meta, ob);
-            r.breakpoints.push_back(ob);
-        }
-        post([addrs]() {
-            g_instr_bps = *addrs;
-            publish_bps();
+    /* As SetBreakpoints: on the machine thread, after a launch that waits there. */
+    g_session->registerHandler([](const dap::SetInstructionBreakpointsRequest &req,
+                                  std::function<void(dap::SetInstructionBreakpointsResponse)> respond) {
+        auto ibs = req.breakpoints;
+        post([ibs, respond]() {
+            dap::SetInstructionBreakpointsResponse r;
+            drop(g_instr_bps); /* DAP replace-semantics: this request carries the full instruction-bp set. */
+            for (auto &ib : ibs)
+            {
+                long a = (long)parse_addr(ib.instructionReference);
+                if (ib.offset.has_value())
+                    a += ib.offset.value();
+                dap::Breakpoint unused;
+                Bp bp;
+                bp.addr = (uint16_t)(a & 0xFFFF);
+                set_meta(ib, bp.meta, unused);
+                r.breakpoints.push_back(bp_settle(bp, ""));
+                g_instr_bps.push_back(bp);
+            }
+            outbox([respond, r]() { respond(r); });
         });
-        return r;
     });
 
     g_session->registerHandler([](const dap::ReadMemoryRequest &req) {
@@ -2531,6 +3349,8 @@ extern "C" void dap_start(void)
     g_session->registerHandler(
         [](const dap::SetVariableRequest &req) -> dap::ResponseOrError<dap::SetVariableResponse> {
             machine_lock lk; /* the machine and the source maps are the machine thread's */
+            if (program_rp6asm())
+                return script_set_variable(req);
             int64_t ref = req.variablesReference;
             /* The Locals scope ref encodes the frame (LOCALS_REF_BASE + frameId);
              * resolve both the value expression and the target in that frame. */
@@ -2540,7 +3360,7 @@ extern "C" void dap_start(void)
             EvalResult rhs = eval_expr_at(req.value.c_str(), fc);
             if (!rhs.ok)
                 return dap::Error(rhs.err);
-            if (!rhs.addr_ok)
+            if (!rhs.addr_ok && !rhs.held)
                 return dap::Error(Eval::missing(rhs));
             int64_t val = load_scalar(rhs);
             dap::SetVariableResponse r;
@@ -2581,17 +3401,14 @@ extern "C" void dap_start(void)
             if (!tgt.addr_ok)
                 return dap::Error(Eval::missing(tgt));
             store_scalar(tgt, val);
-            dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
-            r.value = nv.value;
-            r.type = nv.type;
-            r.variablesReference = nv.variablesReference;
-            r.memoryReference = nv.memoryReference;
-            return r;
+            return assigned<dap::SetVariableResponse>(tgt);
         });
 
     g_session->registerHandler(
         [](const dap::SetExpressionRequest &req) -> dap::ResponseOrError<dap::SetExpressionResponse> {
             machine_lock lk; /* the machine and the source maps are the machine thread's */
+            if (program_rp6asm())
+                return script_set_expression(req);
             FrameCtx fc = frame_ctx(req.frameId.value(0));
             EvalResult tgt = eval_expr_at(req.expression.c_str(), fc);
             if (!tgt.ok || !tgt.lvalue)
@@ -2601,16 +3418,10 @@ extern "C" void dap_start(void)
             EvalResult rhs = eval_expr_at(req.value.c_str(), fc);
             if (!rhs.ok)
                 return dap::Error(rhs.err);
-            if (!rhs.addr_ok)
+            if (!rhs.addr_ok && !rhs.held)
                 return dap::Error(Eval::missing(rhs));
             store_scalar(tgt, load_scalar(rhs));
-            dap::Variable nv = make_var("", tgt, tgt.type, tgt.width);
-            dap::SetExpressionResponse r;
-            r.value = nv.value;
-            r.type = nv.type;
-            r.variablesReference = nv.variablesReference;
-            r.memoryReference = nv.memoryReference;
-            return r;
+            return assigned<dap::SetExpressionResponse>(tgt);
         });
 
     g_session->registerHandler([](const dap::WriteMemoryRequest &req) {
@@ -2648,6 +3459,21 @@ extern "C" void dap_start(void)
                 if (idx < g_varnodes.size())
                     e = resolve_child(g_varnodes[idx], req.name);
             }
+            else if (program_rp6asm())
+            {
+                /* Any address, of which one without a class is a byte. */
+                value_t v;
+                value_clear(&g_values);
+                e.ok = e.lvalue = script_address(&g_values, req.name.c_str(), &v) == VALUE_OK &&
+                                  value_place(&g_values, &v, &v) == VALUE_OK;
+                e.err = g_values.why;
+                if (e.ok)
+                {
+                    e.addr = (addr_t)v.bits | (v.where->xram ? IN_XRAM : 0);
+                    e.type = class_known(v.type) ? v.type : dwarf_type_number(1, false);
+                    e.what = v.where->name ? std::string(v.where->name, v.where->len) : req.name;
+                }
+            }
             else
             {
                 /* The variable's Locals scope ref (if any) names its frame. */
@@ -2663,51 +3489,60 @@ extern "C" void dap_start(void)
                 return r;
             }
             int w = e.type ? (int)dwarf_type_extent(e.type) : e.width;
-            if (e.addr & IN_XRAM)
-            {
-                r.dataId = dap::null();
-                r.description = "the 6502 does not reach XRAM by an address";
-                return r;
-            }
             if (w <= 0 || w > 256) w = 1;
+            /* The name comes too when it is one of the program and not of a frame or
+             * a part of another variable: another program has it elsewhere. A program
+             * of rp6asm.py has no frames, and each row is an address expression. */
             char id[16];
-            snprintf(id, sizeof id, "%04X:%d", e.addr, w);
-            r.dataId = std::string(id);
+            snprintf(id, sizeof id, "%04X:%d:", e.addr, w);
+            r.dataId = std::string(id) + (program_rp6asm() ? e.what : req.variablesReference.has_value() ? "" : req.name);
             r.description = req.name;
             r.accessTypes = {std::string("read"), std::string("write"), std::string("readWrite")};
             r.canPersist = false;
             return r;
         });
 
-    g_session->registerHandler([](const dap::SetDataBreakpointsRequest &req) {
-        machine_lock lk; /* the machine and the source maps are the machine thread's */
-        dap::SetDataBreakpointsResponse r;
-        auto watches = std::make_shared<std::vector<Watch>>();
-        for (auto &db : req.breakpoints)
-        {
-            dap::Breakpoint ob;
-            unsigned addr = 0, width = 1;
-            if (sscanf(db.dataId.c_str(), "%x:%u", &addr, &width) == 2)
+    g_session->registerHandler([](const dap::SetDataBreakpointsRequest &req,
+                                  std::function<void(dap::SetDataBreakpointsResponse)> respond) {
+        auto dbs = req.breakpoints;
+        post([dbs, respond]() {
+            dap::SetDataBreakpointsResponse r;
+            drop(g_watches);
+            for (auto &db : dbs)
             {
-                Watch w;
-                w.addr = (uint16_t)addr;
-                w.width = (int)(width ? width : 1);
-                std::string acc = db.accessType.value("write");
-                w.on_write = (acc == "write" || acc == "readWrite");
-                w.on_read = (acc == "read" || acc == "readWrite");
-                ob.verified = true;
-                set_meta(db, w.meta, ob);
-                watches->push_back(w);
+                dap::Breakpoint ob;
+                unsigned addr = 0, width = 1;
+                int name = 0;
+                if (sscanf(db.dataId.c_str(), "%x:%u:%n", &addr, &width, &name) >= 2)
+                {
+                    Watch w;
+                    w.name = name ? db.dataId.substr((size_t)name) : "";
+                    const std::string acc = db.accessType.value("write");
+                    dbg_bp_t e = {};
+                    e.kind = DBG_BP_ACCESS;
+                    e.origin = DBG_BP_DATA;
+                    e.enabled = e.placed = true;
+                    e.xram = addr & IN_XRAM;
+                    e.addr = (uint16_t)addr;
+                    e.width = (uint16_t)(width ? width : 1);
+                    program_value_t at;
+                    std::string why;
+                    e.overlay = watch_place(w.name, at, why) ? at.overlay : OVERLAY_NONE;
+                    e.write = (acc == "write" || acc == "readWrite");
+                    e.read = (acc == "read" || acc == "readWrite");
+                    e.name = const_cast<char *>(w.name.c_str());
+                    ob.verified = true;
+                    set_meta(db, w.meta, ob);
+                    meta_texts(w.meta, e);
+                    ob.id = w.id = dbg_bp_add(&e);
+                    g_watches.push_back(w);
+                }
+                else
+                    ob.verified = false;
+                r.breakpoints.push_back(ob);
             }
-            else
-                ob.verified = false;
-            r.breakpoints.push_back(ob);
-        }
-        post([watches]() {
-            g_watches = *watches;
-            dbg_watch_armed = (int)g_watches.size();
+            outbox([respond, r]() { respond(r); });
         });
-        return r;
     });
 
     /* Function breakpoints: resolve each name to its entry on the machine thread
@@ -2719,24 +3554,16 @@ extern "C" void dap_start(void)
             auto fbs = req.breakpoints;
             post([fbs, respond]() {
                 dap::SetFunctionBreakpointsResponse r;
-                g_func_bps.clear();
+                drop(g_func_bps);
                 for (auto &fb : fbs)
                 {
-                    dap::Breakpoint ob;
-                    Bp bp = {};
+                    dap::Breakpoint unused;
+                    Bp bp;
                     bp.function = fb.name;
-                    if (bp_place("", bp, nullptr))
-                    {
-                        ob.verified = true;
-                        ob.instructionReference = hex16(bp.addr);
-                        set_meta(fb, bp.meta, ob);
-                        g_func_bps.push_back(bp);
-                    }
-                    else
-                        ob.verified = false;
-                    r.breakpoints.push_back(ob);
+                    set_meta(fb, bp.meta, unused);
+                    r.breakpoints.push_back(bp_settle(bp, ""));
+                    g_func_bps.push_back(bp);
                 }
-                publish_bps();
                 outbox([respond, r]() { respond(r); });
             });
         });
@@ -2797,6 +3624,7 @@ extern "C" void dap_pump(void)
         }
     }
 
+    program_changed();
     if (g_launch_done)
         type_lines();
     if (!dbg_is_stopped())

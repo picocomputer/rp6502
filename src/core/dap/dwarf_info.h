@@ -12,8 +12,12 @@
  * compiler may keep the members of a struct apart. A global or a static is
  * DW_OP_addr with an absolute address, or DW_OP_addrx with an index into
  * .debug_addr. A local is DW_OP_fbreg with an offset from the frame base, which
- * llvm-mos gives as DW_OP_regx RS0, the soft stack pointer, or RS15. A location
- * that computes a value is in no memory.
+ * llvm-mos gives as DW_OP_regx RS0, the soft stack pointer, or RS15. With
+ * optimization a local is in registers: an imaginary one, RCn or RSn, is memory
+ * in zero page, and A, X and Y are not. A location list of .debug_loclists has
+ * a location for each range of the program counter. DW_OP_stack_value after a
+ * constant, and DW_AT_const_value, are a value that is in no memory. Any other
+ * location that computes a value is not read.
  */
 
 #ifndef _CORE_DAP_DWARF_INFO_H_
@@ -38,11 +42,25 @@ typedef struct
     const struct dwarf_piece *pieces; /* owned by di */
     int count;
     uint16_t base; /* the frame base of a local */
+    /* Of a local: its frame is the one that runs, so the registers are its
+     * own, and axy is what A, X and Y hold. The registers of a caller are not
+     * known. */
+    bool running;
+    uint8_t axy[3];
 } dwarf_place_t;
 
 /* The address of size bytes at an offset. False when they are not all in
  * memory, one after the other. */
 bool dwarf_place_at(const dwarf_place_t *p, uint32_t offset, uint32_t size, uint16_t *addr);
+
+/* Whether one of the size bytes at an offset is in a register of a frame that
+ * does not run. */
+bool dwarf_place_in_caller(const dwarf_place_t *p, uint32_t offset, uint32_t size);
+
+/* The size bytes at an offset, wherever each is: in memory, in A, X or Y, or a
+ * constant. False when one of them is not known. */
+bool dwarf_place_read(const dwarf_place_t *p, uint32_t offset, uint32_t size,
+                      uint8_t (*readmem)(uint16_t addr), uint8_t *out);
 
 typedef struct
 {
@@ -67,7 +85,7 @@ typedef enum
 {
     DWARF_NAME_ADDRESS, /* a variable, a function, a label */
     DWARF_NAME_DEFINE,  /* a #define of C or a constant of assembly */
-    DWARF_NAME_TYPE,    /* a struct */
+    DWARF_NAME_TYPE,    /* a struct or a union */
 } dwarf_name_kind_t;
 typedef struct
 {
@@ -77,13 +95,22 @@ typedef struct
     int64_t value;
     bool has_value; /* false for what is not in the linked program, or not as its type says */
     dwarf_place_t place; /* of a variable */
-    bool number; /* an equate of assembly, which can be an address in any memory */
+    bool number; /* an equate of assembly, which can be an address in any memory; not a register __rcN of llvm-mos */
     bool function;
     bool xram;
     int overlay;
     uint32_t size; /* what the symbol table says, for a name without a type */
+    bool made;       /* rp6asm.py made it for a segment, a region or an overlay */
+    bool artificial; /* another name for a place that has one */
+    bool sized;      /* rp6asm.py says how many bytes a place in the code is */
+    uint32_t extent; /* and how many */
     const dtype_t *type;
+    const char *file; /* where the source defines it, as dwarf_line_addr_to_src names a file; NULL for unknown */
+    int line;         /* 1-based; 0 for unknown */
 } dwarf_name_t;
+
+/* Whether rp6asm.py made the program. */
+bool dwarf_info_rp6asm(const dwarf_info_t *di);
 
 /* All of them, sorted by name and path. */
 const dwarf_name_t *dwarf_info_names(const dwarf_info_t *di, int *count);
@@ -94,9 +121,12 @@ int dwarf_info_line_owner(const dwarf_info_t *di, uint32_t lines, bool *zero_is_
 
 /* The locals and parameters whose function and whose lexical block both cover
  * pc. Pass base_ok false when the frame base is not known: the locals held at an offset from it are then
- * reported unresolvable, while the statics among them still resolve. */
+ * reported unresolvable, while the statics among them still resolve. axy is
+ * what A, X and Y hold when the frame is the one that runs, and NULL for a
+ * caller. One with a location list is where the list says for pc, and gone
+ * where it says nothing. */
 int dwarf_info_locals(const dwarf_info_t *di, uint16_t pc, uint16_t frame_base,
-                      bool base_ok, dwarf_var_t *out, int max);
+                      bool base_ok, const uint8_t *axy, dwarf_var_t *out, int max);
 
 /* The n of the register RSn that the frame base of the function at pc is offset
  * from: 0, or 15 with a variable-sized array. -1 when no function of the ELF is
@@ -138,9 +168,17 @@ enum
 dw_kind_t dwarf_type_kind(const dtype_t *t);
 uint32_t dwarf_type_size(const dtype_t *t);    /* in bytes, 0 when unknown */
 uint32_t dwarf_type_extent(const dtype_t *t);  /* the same, but for a bit field the bytes that it is in */
+/* The size, where an array without elements has 0. False when it is not known, as that of
+ * an array without a count. */
+bool dwarf_type_measure(const dtype_t *t, uint32_t *size);
 /* The bits of a bit field and where they begin in its first byte, or 0 for any other type. */
 int dwarf_type_bits(const dtype_t *t, int *at);
+/* Whether only the size of a type is known. rp6502.py makes byte, word and dword of the
+ * sizes of cc65, and a struct without members of a struct of cc65. No compiler has a base
+ * type with such a name. */
+bool dwarf_type_only_size(const dtype_t *t);
 const char *dwarf_type_name(const dtype_t *t); /* built for display, such as "char [256]" */
+const char *dwarf_type_plain(const dtype_t *t); /* the same with a struct, a union and an enum by its name alone */
 int dwarf_type_encoding(const dtype_t *t);     /* a DW_ATE_ for DW_KIND_BASE, else 0 */
 
 /* DW_KIND_POINTER, with NULL for a pointer to void. */
@@ -148,11 +186,8 @@ const dtype_t *dwarf_type_pointee(const dtype_t *t);
 
 /* DW_KIND_ARRAY. count is of all dimensions together. */
 const dtype_t *dwarf_type_element(const dtype_t *t, uint32_t *count);
-uint32_t dwarf_type_count(const dtype_t *t); /* of the first dimension; 0 when it is not known */
-
-/* The count of each dimension, 0 for one that is not known. */
-#define DWARF_DIMENSIONS 4 /* the last one has all that there are more */
-int dwarf_type_dimensions(const dtype_t *t, const uint32_t **dims);
+bool dwarf_type_count(const dtype_t *t, uint32_t *count); /* of the first dimension; false when it is not known */
+const dtype_t *dwarf_type_row(const dtype_t *t); /* what [0] has, which is an array for one of more dimensions */
 
 /* DW_KIND_STRUCT and DW_KIND_UNION. */
 int dwarf_type_member_count(const dtype_t *t);
@@ -164,5 +199,11 @@ bool dwarf_type_find(const dtype_t *t, const char *name, size_t len,
 
 /* DW_KIND_ENUM: the name of the enumerator with this value, or NULL. */
 const char *dwarf_type_enum_name(const dtype_t *t, int64_t value);
+
+/* The number of 1 to 8 bytes: uint8 to uint64, int8 to int64. */
+const dtype_t *dwarf_type_number(int size, bool is_signed);
+
+/* count of row, one after the other. room gives the memory for it, where it stays. */
+const dtype_t *dwarf_type_array(const dtype_t *row, uint32_t count, void *(*room)(void *user, size_t size), void *user);
 
 #endif /* _CORE_DAP_DWARF_INFO_H_ */

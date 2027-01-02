@@ -42,7 +42,7 @@ show_errno:
 
 ; ATTR_ERRNO_OPT is set first. Every errno is -1 until a program selects an
 ; errno map, so without it every failed call below would print the same errno.
-start:  attr    RIA_ATTR_ERRNO_OPT, 1   ; cc65
+reset:  attr    RIA_ATTR_ERRNO_OPT, 1   ; cc65
 
 ; These reads come before any call that fails. RIA_ERRNO is zero when a program
 ; starts and a successful call leaves it unchanged, so this is the only point
@@ -195,5 +195,5 @@ frame:  lda     RIA_VSYNC
         jsr     putc
         stp
 
-first:  .res 4
-second: .res 4
+first:  uint32(0)
+second: uint32(0)

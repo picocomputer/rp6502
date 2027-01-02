@@ -10,20 +10,18 @@ FROM_XSTACK = [1, 2, 3, 5, 7, 4, 6, 1, 3]
 def stream(at, count):
     return [(i * 7 + 3) & 0xFF for i in range(at, at + count)]
 
-        .xram
-        * = $1000
+        .segment STREAM, at=$1000, in=XRAM
 bytes_xram: .byte stream(0, sum(FROM_XRAM))
-        .end
 
-        * = $00
-fd:     .res 1
+        .org $00
+fd:     uint8(0)
 
-        * = $0200
-counts: .res 2 * len(FROM_XRAM + FROM_XSTACK)   ; what each write returns
-done:   .res 1
+        .org $0200
+counts: int16([0] * len(FROM_XRAM + FROM_XSTACK))   ; what each write returns
+done:   uint8(0)
 
-        * = $0300
-start:  open_file "PCM:1,8,1", #O_WRONLY
+        .org $0300
+reset:  open_file "PCM:1,8,1", #O_WRONLY
         sta     fd
 .for i, count in enumerate(FROM_XRAM)
         write_xram #bytes_xram+sum(FROM_XRAM[:i]), #count, fd

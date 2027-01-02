@@ -6,6 +6,8 @@
  */
 
 #include "host/sokol/cli/expr.h"
+#include "host/sokol/cli/class.h"
+#include <stdio.h>
 #include <string.h>
 
 typedef enum
@@ -22,6 +24,7 @@ typedef enum
     EXPR_T_AND,
     EXPR_T_NOT,
     EXPR_T_IN,
+    EXPR_T_IS,
     EXPR_T_DIV,
     EXPR_T_INV,
     EXPR_T_OPEN,
@@ -90,6 +93,7 @@ static const struct
     expr_tok_t tok;
 } expr_words[] = {
     {"or", EXPR_T_OR}, {"and", EXPR_T_AND}, {"not", EXPR_T_NOT}, {"in", EXPR_T_IN},
+    {"is", EXPR_T_IS},
     {"True", EXPR_T_TRUE}, {"False", EXPR_T_FALSE}, {"None", EXPR_T_NONE},
 };
 
@@ -153,7 +157,7 @@ static const char *expr_digits(const char *s, const char *end, int base,
     return need ? NULL : s;
 }
 
-/* Reads a number in Python's syntax, or hex with a leading $. Returns the end,
+/* Reads a number in Python's syntax, or hex with a leading $ or binary with a %. Returns the end,
  * or NULL with why set if the number is invalid. A float such as 1.5 sets
  * is_float. */
 static const char *expr_number(const char *s, const char *end, uint64_t *whole,
@@ -164,6 +168,8 @@ static const char *expr_number(const char *s, const char *end, uint64_t *whole,
     int base = 0;
     if (*s == '$')
         base = 16, s++;
+    else if (*s == '%')
+        base = 2, s++;
     else if (*s == '0' && end - s > 1)
     {
         if (s[1] == 'x' || s[1] == 'X')
@@ -215,11 +221,11 @@ static const char *expr_number(const char *s, const char *end, uint64_t *whole,
     return s;
 }
 
-/* The escape of C after a backslash. Hex takes one or two digits and octal one to
+/* The escape of Python after a backslash. Hex takes two digits and octal one to
  * three. NULL for no escape. */
 static const char *expr_escape(const char *s, const char *end, uint32_t *code)
 {
-    static const char names[] = "\\'\"?abfnrtv", codes[] = "\\'\"?\a\b\f\n\r\t\v";
+    static const char names[] = "\\'\"abfnrtv", codes[] = "\\'\"\a\b\f\n\r\t\v";
     if (s == end)
         return NULL;
     const char *name = *s ? strchr(names, *s) : NULL;
@@ -228,13 +234,13 @@ static const char *expr_escape(const char *s, const char *end, uint32_t *code)
         *code = (uint32_t)codes[name - names];
         return s + 1;
     }
-    int base = 16, least = 1, most = 2;
+    int base = 16, least = 2, most = 2;
     if (*s == 'u')
         least = most = 4;
     else if (*s == 'U')
         least = most = 8;
     else if (*s != 'x')
-        base = 8, most = 3;
+        base = 8, least = 1, most = 3;
     if (base == 16)
         s++;
     int digits = 0;
@@ -351,8 +357,28 @@ static void expr_no_character(expr_t *e, const char *s)
         value_fail(e->pool, VALUE_SYNTAX, "expected a character, but string of length %d found", count);
 }
 
+/* Whether a value comes next, after the token that is next now: a % is then a number. */
+static bool expr_begins(const expr_t *e)
+{
+    switch (e->tok)
+    {
+    case EXPR_T_NUM:
+    case EXPR_T_TEXT:
+    case EXPR_T_NAME:
+    case EXPR_T_TRUE:
+    case EXPR_T_FALSE:
+    case EXPR_T_NONE:
+    case EXPR_T_CLOSE:
+    case EXPR_T_CLOSE_LIST:
+        return false;
+    default:
+        return true;
+    }
+}
+
 static void expr_next(expr_t *e)
 {
+    const bool begins = expr_begins(e);
     const char *s = expr_past_spaces(e->s, e->end);
     e->before = e->tok;
     e->before_text = e->text;
@@ -363,7 +389,7 @@ static void expr_next(expr_t *e)
     if (s == e->end)
         e->tok = EXPR_T_END;
     else if (expr_digit(*s, 10) >= 0 || *s == '$' ||
-             (*s == '.' && s + 1 < e->end && expr_digit(s[1], 10) >= 0))
+             (*s == '%' && begins) || (*s == '.' && s + 1 < e->end && expr_digit(s[1], 10) >= 0))
     {
         uint64_t whole;
         const char *why;
@@ -465,13 +491,9 @@ static value_status_t expr_extra(expr_t *e)
     return expr_unexpected(e);
 }
 
-/* Whether the next token is the bracket that closes, which is not taken. A comma can
- * be before it. */
+/* Whether the next token is the bracket that closes, which is not taken. */
 static value_status_t expr_closed(expr_t *e, expr_tok_t close)
 {
-    const char *after = expr_past_spaces(e->s, e->end);
-    if (e->tok == EXPR_T_COMMA && close == EXPR_T_CLOSE && after < e->end && *after == ')')
-        expr_next(e);
     if (e->tok == (int)close)
         return VALUE_OK;
     const char open = close == EXPR_T_CLOSE ? '(' : '[';
@@ -488,6 +510,20 @@ static value_status_t expr_closed(expr_t *e, expr_tok_t close)
 static value_status_t expr_or(expr_t *e, value_t *v);
 static value_status_t expr_unary(expr_t *e, value_t *v);
 
+/* The most brackets, and operators in front of a value, one in another. */
+#define EXPR_DEPTH 256
+
+/* Reads what is in something else with one of the functions. */
+static value_status_t expr_inside(expr_t *e, value_status_t (*read)(expr_t *e, value_t *v), value_t *v)
+{
+    if (e->depth == EXPR_DEPTH)
+        return value_fail(e->pool, VALUE_SYNTAX, "maximum recursion depth exceeded");
+    e->depth++;
+    const value_status_t st = read(e, v);
+    e->depth--;
+    return st;
+}
+
 /* What was read is more than one name, text or place. */
 static void expr_compound(expr_t *e)
 {
@@ -495,188 +531,282 @@ static void expr_compound(expr_t *e)
     e->target_kind = EXPR_NO_TARGET;
 }
 
-/* uint8 to uint64 and int8 to int64, every 8 bits. */
-static bool expr_type(const char *s, size_t len, expr_place_t *place)
+/* Whether a part of a command ends before the next token, which a space is before. */
+static bool expr_ends(const expr_t *e)
 {
-    const char *end = s + len;
-    place->is_signed = len && *s == 'i';
-    if (len && *s == 'u')
-        s++;
-    if (end - s < 4 || end - s > 5 || memcmp(s, "int", 3) || s[3] == '0')
+    if (!e->parts || e->inside || !expr_space(e->text[-1]))
         return false;
-    int bits = 0;
-    for (s += 3; s < end; s++)
+    switch (e->tok)
     {
-        if (*s < '0' || *s > '9')
-            return false;
-        bits = bits * 10 + (*s - '0');
+    case EXPR_T_OPEN:
+    case EXPR_T_OPEN_LIST:
+        return true;
+    case EXPR_OP(VALUE_ADD):
+    case EXPR_OP(VALUE_SUB):
+    case EXPR_OP(VALUE_LT):
+    case EXPR_OP(VALUE_GT):
+    case EXPR_OP(VALUE_MOD):
+        return e->s < e->end && !expr_space(*e->s);
+    default:
+        return false;
     }
-    place->size = bits / 8;
-    return bits % 8 == 0 && bits <= 64;
 }
 
-/* (address) or (address, count), after the type. */
-static value_status_t expr_memory(expr_t *e, expr_place_t place, value_t *v)
+/* What a fixed expression is refused for: the name of what it would read. */
+static value_status_t expr_not_fixed(expr_t *e, const char *name, size_t len)
 {
-    const bool target = e->target;
-    const expr_origin_t outer = e->origin;
+    return value_fail(e->pool, VALUE_REFUSED, "an address cannot depend on memory or registers: '%.*s'", (int)len, name);
+}
+
+/* A value in brackets, which is for something else than what is around them. */
+static value_status_t expr_within(expr_t *e, bool ours, expr_for_t use, value_t *v)
+{
+    const bool was_ours = e->ours, target = e->target;
+    const expr_for_t was = e->use;
+    e->ours = was_ours || ours;
     e->target = false;
-    e->origin.name = NULL;
-    value_t addr, count = value_none();
-    expr_next(e); /* the ( */
-    expr_next(e);
-    value_status_t st = expr_or(e, &addr);
-    place.origin = e->origin;
-    const char *after = expr_past_spaces(e->s, e->end);
-    if (st == VALUE_OK && e->tok == EXPR_T_COMMA && !(after < e->end && *after == ')'))
-    {
-        place.is_list = true;
-        expr_next(e);
-        st = expr_or(e, &count);
-    }
-    if (st == VALUE_OK)
-        st = expr_closed(e, EXPR_T_CLOSE);
-    e->origin = outer;
-    if (st == VALUE_OK && !e->skip)
-        st = value_as_number(e->pool, "address", &addr, &place.addr);
-    if (st == VALUE_OK && !e->skip && place.is_list)
-        st = value_in_range(e->pool, "count", &count, 0, 0x10000, &place.count);
-    if (st == VALUE_OK && !e->skip && !target)
-        st = e->host->read(e->pool, &place, v);
-    e->only = EXPR_MORE;
-    e->target_kind = EXPR_MEMORY;
-    e->place = place;
+    e->use = use;
+    e->inside++;
+    const value_status_t st = expr_inside(e, expr_or, v);
+    e->inside--;
+    e->ours = was_ours;
+    e->target = target;
+    e->use = was;
     return st;
 }
 
-static value_status_t expr_program(expr_t *e, expr_form_t form, const char *name, size_t len, value_t *v)
+typedef struct
 {
-    expr_origin_t unused, *origin = e->origin.name ? &unused : &e->origin;
-    return e->skip ? VALUE_OK : e->host->lookup(e->pool, form, name, len, v, origin);
+    value_t *at;
+    size_t count, room;
+} expr_values_t;
+
+static void expr_add(expr_t *e, expr_values_t *values, const value_t *v)
+{
+    if (e->skip)
+        return;
+    if (values->count == values->room)
+    {
+        values->room = values->room ? values->room * 2 : 8;
+        value_t *more = value_alloc(e->pool, values->room * sizeof *more);
+        if (values->count)
+            memcpy(more, values->at, values->count * sizeof *more);
+        values->at = more;
+    }
+    values->at[values->count++] = *v;
 }
 
-/* address(), define(), sizeof() and countof() take the text up to the ),
- * without the spaces around it, so a path's / and . are not operators. */
-static value_status_t expr_lookup(expr_t *e, expr_form_t form, value_t *v)
+/* The values up to the bracket that closes, which is not taken. */
+static value_status_t expr_values(expr_t *e, expr_tok_t close, bool ours, expr_for_t use, expr_values_t *values)
 {
-    const char *open = expr_past_spaces(e->s, e->end) + 1;
-    const char *close = memchr(open, ')', (size_t)(e->end - open));
-    if (!close)
-        return expr_unclosed(e, '(');
-    e->s = close + 1;
-    const char *s = expr_past_spaces(open, close);
-    while (close > s && expr_space(close[-1]))
-        close--;
-    if (s == close)
-        return value_fail(e->pool, VALUE_SYNTAX, "invalid syntax: ')'");
-    expr_compound(e);
-    return expr_program(e, form, s, (size_t)(close - s), v);
-}
-
-static value_status_t expr_crc(expr_t *e, value_t *v)
-{
-    uint32_t crc;
-    expr_next(e); /* the ( */
-    expr_next(e);
-    if (e->tok == EXPR_T_NAME)
-    {
-        const char *after = expr_past_spaces(e->s, e->end);
-        if (after < e->end && *after == ')' && e->host->crc(e->text, e->len, e->skip ? NULL : &crc))
-        {
-            expr_next(e);
-            expr_compound(e);
-            *v = value_unsigned(e->skip ? 0 : crc);
-            return VALUE_OK;
-        }
-    }
-    value_status_t st = expr_or(e, v);
-    if (st == VALUE_OK)
-        st = expr_closed(e, EXPR_T_CLOSE);
-    if (st == VALUE_OK && !e->skip)
-    {
-        st = value_crc(e->pool, v, &crc);
-        *v = value_unsigned(crc);
-    }
-    expr_compound(e);
-    return st;
-}
-
-/* A name, with what a . leads to in the program, or a function and its
- * parentheses. The last token of it is not taken yet. */
-static value_status_t expr_name(expr_t *e, value_t *v)
-{
-    static const char *const forms[] = {"address", "define", "sizeof", "countof"};
-    const char *text = e->text, *last = text, *s = text + e->len;
-    while (e->end - s > 1 && *s == '.' && expr_name_start(s[1]))
-    {
-        last = s + 1;
-        s = expr_name_end(last, e->end);
-    }
-    const char *after = expr_past_spaces(s, e->end);
-    if (after < e->end && *after == '(')
-    {
-        expr_place_t place = {.space = text, .space_len = last > text ? (size_t)(last - 1 - text) : 0};
-        if (expr_type(last, (size_t)(s - last), &place))
-        {
-            e->s = s;
-            return expr_memory(e, place, v);
-        }
-        for (int i = 0; i < 4; i++)
-            if (expr_same(forms[i], text, (size_t)(s - text)))
-                return expr_lookup(e, (expr_form_t)(EXPR_ADDRESS + i), v);
-        if (expr_same("crc", text, (size_t)(s - text)))
-            return expr_crc(e, v);
-    }
-    expr_compound(e);
-    if (e->host->word(e->pool, text, e->len, e->skip || e->target ? NULL : v))
-    {
-        e->target_kind = EXPR_PART;
-        e->part = (expr_part_t){.name = text, .len = e->len};
-        s = text + e->len;
-    }
-    else
-    {
-        const value_status_t st = expr_program(e, EXPR_NAME, text, (size_t)(s - text), v);
-        if (st != VALUE_OK)
-            return st;
-    }
-    e->s = s;
-    e->only = EXPR_ONLY_NAME;
-    e->name = text;
-    e->name_len = (size_t)(s - text);
-    return VALUE_OK;
-}
-
-static value_status_t expr_list(expr_t *e, value_t *v)
-{
-    size_t count = 0, room = 0;
-    value_t *list = NULL;
-    expr_next(e);
-    while (e->tok != EXPR_T_CLOSE_LIST && e->tok != EXPR_T_END)
+    while (e->tok != (int)close && e->tok != EXPR_T_END)
     {
         value_t item;
-        const value_status_t st = expr_or(e, &item);
+        const value_status_t st = expr_within(e, ours, use, &item);
         if (st != VALUE_OK)
             return st;
-        if (count == room && !e->skip)
-        {
-            room = room ? room * 2 : 8;
-            value_t *more = value_alloc(e->pool, room * sizeof *more);
-            if (count)
-                memcpy(more, list, count * sizeof *more);
-            list = more;
-        }
-        if (!e->skip)
-            list[count++] = item;
+        expr_add(e, values, &item);
         if (e->tok != EXPR_T_COMMA)
             break;
         expr_next(e);
     }
-    *v = value_list(list, count);
-    expr_compound(e);
-    return expr_closed(e, EXPR_T_CLOSE_LIST);
+    return expr_closed(e, close);
 }
 
+/* What is in a list is no address: a name there is the machine's, also in the parentheses
+ * of len(). */
+static value_status_t expr_list(expr_t *e, value_t *v)
+{
+    expr_values_t values = {0};
+    const bool ours = e->ours;
+    expr_next(e);
+    e->ours = e->fixed;
+    const value_status_t st = expr_values(e, EXPR_T_CLOSE_LIST, false, EXPR_FOR_NUMBER, &values);
+    e->ours = ours;
+    *v = value_list(values.at, values.count);
+    expr_compound(e);
+    return st;
+}
+
+/* What is in ( ): a value, or a tuple, which has a comma or nothing. */
+static value_status_t expr_parentheses(expr_t *e, value_t *v)
+{
+    expr_values_t values = {0};
+    expr_next(e);
+    if (e->tok != EXPR_T_CLOSE)
+    {
+        e->inside++;
+        const value_status_t st = expr_inside(e, expr_or, v);
+        e->inside--;
+        if (st != VALUE_OK || e->tok != EXPR_T_COMMA)
+            return st == VALUE_OK ? expr_closed(e, EXPR_T_CLOSE) : st;
+        expr_add(e, &values, v);
+        expr_next(e);
+    }
+    const value_status_t st = expr_values(e, EXPR_T_CLOSE, false, EXPR_FOR_NUMBER, &values);
+    *v = value_tuple(values.at, values.count, NULL);
+    expr_compound(e);
+    return st;
+}
+
+/* The functions. The first three are about what is at an address. */
+typedef enum { EXPR_VAL, EXPR_SIZEOF, EXPR_LEN, EXPR_HEX, EXPR_CRC, EXPR_FUNCTIONS } expr_function_t;
+static const char *const expr_functions[] = {"val", "sizeof", "len", "hex", "crc"};
+
+/* val(x) and val(x, class). text is that of x. */
+static value_status_t expr_val(expr_t *e, const value_t *args, size_t count, const char *text, int len, value_t *v)
+{
+    value_t at = args[0];
+    value_status_t st = at.kind == VALUE_SYMBOL && !at.where->there ? VALUE_OK : value_place(e->pool, &args[0], &at);
+    if (st == VALUE_OK && count > 1 && args[1].kind != VALUE_CLASS)
+        st = value_fail(e->pool, VALUE_TYPE, "expected a class, not '%s'", value_type(&args[1]));
+    if (st == VALUE_OK && count > 1)
+        at.type = args[1].type;
+    /* One that the compiler took apart has a value by its own class only. */
+    if (st == VALUE_OK && (count > 1 || !at.where->place.count))
+        st = value_there(e->pool, &at);
+    if (st == VALUE_OK && !class_known(at.type))
+        st = value_fail(e->pool, VALUE_TYPE, "'%.*s' has no type: val(%.*s, uint8)", len, text, len, text);
+    if (st == VALUE_OK && e->fixed)
+        st = expr_not_fixed(e, "val", 3);
+    if (st == VALUE_OK && !e->target)
+        st = e->host->read(e->pool, &at, v);
+    e->place = at;
+    return st;
+}
+
+static value_status_t expr_sizeof(expr_t *e, const value_t *arg, const char *text, int len, value_t *v)
+{
+    uint32_t size;
+    if (!class_size(arg, &size))
+        return arg->kind == VALUE_SYMBOL ? value_fail(e->pool, VALUE_TYPE, "'%.*s' has no size", len, text)
+                                         : value_fail(e->pool, VALUE_TYPE, "object of type '%s' has no sizeof()", value_type(arg));
+    *v = value_unsigned(size);
+    return VALUE_OK;
+}
+
+/* Takes the name of a function and its parentheses. */
+static value_status_t expr_function(expr_t *e, expr_function_t f, value_t *v)
+{
+    uint32_t crc;
+    expr_values_t args = {0};
+    expr_next(e); /* the ( */
+    expr_next(e);
+    const char *text = e->text, *after = expr_past_spaces(e->s, e->end);
+    const size_t name_len = e->len;
+    /* What only crc() can read. */
+    const bool picture = f == EXPR_CRC && e->tok == EXPR_T_NAME && after < e->end && *after == ')' &&
+                         e->host->crc(text, name_len, NULL) && !(e->ours && e->host->has(text, name_len));
+    value_status_t st = VALUE_OK;
+    if (picture)
+        expr_next(e);
+    else
+        st = expr_values(e, EXPR_T_CLOSE, f <= EXPR_LEN,
+                         f == EXPR_SIZEOF ? EXPR_FOR_SIZE : f <= EXPR_LEN ? EXPR_FOR_PLACE : EXPR_FOR_NUMBER, &args);
+    const char *end = e->text;
+    while (end > text && expr_space(end[-1]))
+        end--;
+    const int len = (int)(end - text);
+    expr_compound(e);
+    if (f == EXPR_VAL)
+        e->target_kind = EXPR_MEMORY;
+    if (st != VALUE_OK || e->skip)
+        return st;
+    if (picture && e->fixed)
+        return expr_not_fixed(e, text, name_len);
+    if (picture)
+    {
+        e->host->crc(text, name_len, &crc);
+        *v = value_unsigned(crc);
+        return VALUE_OK;
+    }
+    if (args.count != 1 && !(f == EXPR_VAL && args.count == 2))
+        return value_fail(e->pool, VALUE_TYPE, "%s() takes %s (%zu given)", expr_functions[f],
+                          f == EXPR_VAL ? "1 or 2 arguments" : "exactly one argument", args.count);
+    switch (f)
+    {
+    case EXPR_VAL:
+        return expr_val(e, args.at, args.count, text, len, v);
+    case EXPR_SIZEOF:
+        return expr_sizeof(e, &args.at[0], text, len, v);
+    case EXPR_LEN:
+        *v = args.at[0];
+        return value_len(e->pool, v);
+    case EXPR_HEX:
+        *v = args.at[0];
+        return value_hex(e->pool, v);
+    default:
+        st = value_crc(e->pool, &args.at[0], &crc);
+        *v = value_unsigned(crc);
+        return st;
+    }
+}
+
+static bool expr_is_word(const expr_t *e, const char *name, size_t len)
+{
+    return e->host->word(e->pool, name, len, NULL) && !(e->ours && e->host->has(name, len));
+}
+
+/* A name of the machine. */
+static value_status_t expr_machine(expr_t *e, value_t *v)
+{
+    if (e->fixed && !e->skip)
+        return expr_not_fixed(e, e->text, e->len);
+    e->host->word(e->pool, e->text, e->len, e->skip || e->target ? NULL : v);
+    e->target_kind = EXPR_PART;
+    e->part = (expr_part_t){.name = e->text, .len = e->len};
+    e->only = EXPR_ONLY_WORD;
+    return VALUE_OK;
+}
+
+/* The name after a . is the next token. One of C can be a word of Python. */
+static value_status_t expr_attribute(expr_t *e)
+{
+    expr_next(e);
+    return e->tok == EXPR_T_NAME || (e->target_kind != EXPR_PART && e->len && expr_name_start(*e->text)) ? VALUE_OK
+                                                                                                        : expr_unexpected(e);
+}
+
+/* name, a dot and what is next. Where they are one after the other in the line, nothing is
+ * copied. */
+static void expr_join(expr_t *e, const char **name, size_t *len)
+{
+    if (*name + *len + 1 != e->text)
+    {
+        char *both = value_alloc(e->pool, *len + 1 + e->len);
+        memcpy(both, *name, *len);
+        both[*len] = '.';
+        memcpy(both + *len + 1, e->text, e->len);
+        *name = both;
+    }
+    *len += 1 + e->len;
+}
+
+/* A name of the program, with what the dots after it lead to. */
+static value_status_t expr_program(expr_t *e, value_t *v)
+{
+    const char *name = e->text;
+    size_t len = e->len;
+    expr_compound(e);
+    const dtype_t *number = class_number(name, len);
+    expr_next(e);
+    if (number)
+    {
+        *v = value_class(number);
+        return VALUE_OK;
+    }
+    while (e->tok == EXPR_T_DOT)
+    {
+        const value_status_t st = expr_attribute(e);
+        if (st != VALUE_OK)
+            return st;
+        expr_join(e, &name, &len);
+        expr_next(e);
+    }
+    return e->skip ? VALUE_OK : e->host->lookup(e->pool, name, len, e->use == EXPR_FOR_SIZE, v);
+}
+
+/* A value, which is taken with its last token. */
 static value_status_t expr_atom(expr_t *e, value_t *v)
 {
     value_status_t st = VALUE_OK;
@@ -703,18 +833,21 @@ static value_status_t expr_atom(expr_t *e, value_t *v)
         expr_compound(e);
         break;
     case EXPR_T_NAME:
-        st = expr_name(e, v);
+    {
+        const char *after = expr_past_spaces(e->s, e->end);
+        int f = after < e->end && *after == '(' ? 0 : EXPR_FUNCTIONS;
+        while (f < EXPR_FUNCTIONS && !expr_same(expr_functions[f], e->text, e->len))
+            f++;
+        if (f == EXPR_FUNCTIONS && !expr_is_word(e, e->text, e->len))
+            return expr_program(e, v);
+        st = f < EXPR_FUNCTIONS ? expr_function(e, (expr_function_t)f, v) : expr_machine(e, v);
         break;
+    }
     case EXPR_T_OPEN_LIST:
         st = expr_list(e, v);
         break;
     case EXPR_T_OPEN:
-        expr_next(e);
-        st = expr_or(e, v);
-        if (st == VALUE_OK && e->tok == EXPR_T_COMMA)
-            st = expr_unexpected(e);
-        if (st == VALUE_OK)
-            st = expr_closed(e, EXPR_T_CLOSE);
+        st = expr_parentheses(e, v);
         break;
     default:
         return expr_unexpected(e);
@@ -745,7 +878,7 @@ static value_status_t expr_index(expr_t *e, bool keys, value_t *v, expr_part_t *
     for (;; expr_next(e))
     {
         if (e->tok != EXPR_T_COLON && !(n && e->tok == EXPR_T_CLOSE_LIST))
-            st = expr_or(e, &parts[n]);
+            st = expr_within(e, false, EXPR_FOR_NUMBER, &parts[n]);
         if (st != VALUE_OK || e->tok != EXPR_T_COLON || n == 2)
             break;
         n++;
@@ -758,50 +891,76 @@ static value_status_t expr_index(expr_t *e, bool keys, value_t *v, expr_part_t *
         expr_key(part, &parts[0]);
     if (st != VALUE_OK || e->skip || keys)
         return st;
+    /* An element of an array of the program has an address, or begins somewhere in its class. */
+    if (!n && (v->kind == VALUE_SYMBOL || (v->kind == VALUE_NUMBER && dwarf_type_kind(v->type) == DW_KIND_ARRAY)))
+        return class_element(e->pool, v, &parts[0]);
     return n ? value_slice(e->pool, v, parts) : value_index(e->pool, v, &parts[0]);
 }
 
-/* pad[0].a and "text"[1:3]. */
+/* The . and a name after a value, or with keys only what it adds to the part. */
+static value_status_t expr_dot(expr_t *e, bool keys, value_t *v, expr_part_t *part)
+{
+    const value_status_t st = expr_attribute(e);
+    if (st != VALUE_OK)
+        return st;
+    const value_t key = value_text(e->text, e->len);
+    expr_key(part, &key);
+    if (e->skip || keys)
+        return VALUE_OK;
+    if (v->kind == VALUE_HASH)
+        return value_index(e->pool, v, &key);
+    if (class_part(e->pool, v, e->text, e->len))
+        return VALUE_OK;
+    if (v->kind == VALUE_TUPLE && v->type)
+        return value_fail(e->pool, VALUE_KEY, "'%s' has no field '%.*s'", class_text(e->pool, v->type), (int)e->len, e->text);
+    if (v->kind != VALUE_SYMBOL || !v->where->name)
+        return value_fail(e->pool, VALUE_TYPE, "'%s' object has no attribute '%.*s'", value_type(v), (int)e->len, e->text);
+    const char *name = v->where->name;
+    size_t len = v->where->len;
+    expr_join(e, &name, &len);
+    return e->host->lookup(e->pool, name, len, e->use == EXPR_FOR_SIZE, v);
+}
+
+/* The ( ) after a class, which makes a value of it. */
+static value_status_t expr_make(expr_t *e, value_t *v)
+{
+    expr_values_t args = {0};
+    expr_next(e);
+    const value_status_t st = expr_values(e, EXPR_T_CLOSE, false, EXPR_FOR_NUMBER, &args);
+    return st != VALUE_OK || e->skip ? st : class_call(e->pool, v, args.at, args.count);
+}
+
+/* gamepad[0].a, "text"[1:3], balls[2].speed and Ball(1, 2). */
 static value_status_t expr_postfix(expr_t *e, value_t *v)
 {
     value_status_t st = expr_atom(e, v);
-    if (st != VALUE_OK || (e->tok != EXPR_T_OPEN_LIST && e->tok != EXPR_T_DOT))
-        return st;
     const bool target = e->target;
+    bool more = false;
     expr_part_t part = e->part;
     if (e->target_kind != EXPR_PART)
         part.count = -1;
-    while (st == VALUE_OK && (e->tok == EXPR_T_OPEN_LIST || e->tok == EXPR_T_DOT))
+    while (st == VALUE_OK && (e->tok == EXPR_T_OPEN_LIST || e->tok == EXPR_T_DOT || e->tok == EXPR_T_OPEN) && !expr_ends(e))
     {
-        if (e->tok == EXPR_T_OPEN_LIST)
+        more = true;
+        if (e->tok == EXPR_T_OPEN)
         {
-            e->target = false;
-            st = expr_index(e, target, v, &part);
-            e->target = target;
+            part.count = -1;
+            st = expr_make(e, v);
         }
         else
-        {
-            expr_next(e);
-            if (e->tok != EXPR_T_NAME)
-                return expr_unexpected(e);
-            const value_t key = value_text(e->text, e->len);
-            expr_key(&part, &key);
-            if (!e->skip && !target)
-            {
-                if (v->kind != VALUE_HASH)
-                    st = value_fail(e->pool, VALUE_TYPE, "'%s' object has no attribute '%.*s'",
-                                    value_type(v), (int)e->len, e->text);
-                else
-                    st = value_index(e->pool, v, &key);
-            }
-        }
+            st = e->tok == EXPR_T_DOT ? expr_dot(e, target, v, &part) : expr_index(e, target, v, &part);
         if (st == VALUE_OK)
             expr_next(e);
     }
-    expr_compound(e);
-    if (part.count >= 0)
-        e->target_kind = EXPR_PART;
-    e->part = part;
+    if (more)
+    {
+        expr_compound(e);
+        if (part.count >= 0)
+            e->target_kind = EXPR_PART;
+        e->part = part;
+    }
+    if (st == VALUE_OK && !e->skip && e->use == EXPR_FOR_NUMBER)
+        st = value_there(e->pool, v);
     return st;
 }
 
@@ -814,23 +973,34 @@ static value_status_t expr_power(expr_t *e, value_t *v)
         return st;
     expr_next(e);
     value_t r;
-    st = expr_unary(e, &r);
+    st = expr_inside(e, expr_unary, &r);
     expr_compound(e);
     if (st != VALUE_OK || e->skip)
         return st;
     return value_binary(e->pool, VALUE_POW, v, &r);
 }
 
+/* <v and >v: the low and the high byte of an address. */
+static value_status_t expr_byte(expr_t *e, bool high, value_t *v)
+{
+    const value_t eight = value_number(8), mask = value_number(0xFF);
+    const value_status_t st = high ? value_binary(e->pool, VALUE_SHR, v, &eight) : VALUE_OK;
+    return st == VALUE_OK ? value_binary(e->pool, VALUE_AND, v, &mask) : st;
+}
+
 static value_status_t expr_unary(expr_t *e, value_t *v)
 {
     const int op = e->tok;
-    if (op != EXPR_OP(VALUE_SUB) && op != EXPR_OP(VALUE_ADD) && op != EXPR_T_INV)
+    const bool low = op == EXPR_OP(VALUE_LT), high = op == EXPR_OP(VALUE_GT);
+    if (op != EXPR_OP(VALUE_SUB) && op != EXPR_OP(VALUE_ADD) && op != EXPR_T_INV && !low && !high)
         return expr_power(e, v);
     expr_next(e);
-    const value_status_t st = expr_unary(e, v);
+    const value_status_t st = expr_inside(e, expr_unary, v);
     expr_compound(e);
     if (st != VALUE_OK || e->skip)
         return st;
+    if (low || high)
+        return expr_byte(e, high, v);
     return op == EXPR_T_INV ? value_invert(e->pool, v)
            : op == EXPR_OP(VALUE_SUB) ? value_negate(e->pool, v) : value_plus(e->pool, v);
 }
@@ -867,7 +1037,7 @@ static value_status_t expr_arith(expr_t *e, value_t *v, int min)
 {
     value_status_t st = expr_unary(e, v);
     int prec;
-    while (st == VALUE_OK && (prec = expr_prec(e->tok)) >= min)
+    while (st == VALUE_OK && (prec = expr_prec(e->tok)) >= min && !expr_ends(e))
     {
         const int op = e->tok - EXPR_T_OP;
         expr_next(e);
@@ -880,23 +1050,54 @@ static value_status_t expr_arith(expr_t *e, value_t *v, int min)
     return st;
 }
 
-/* Takes a comparison, with in and not in, or nothing. */
-static bool expr_comparison(expr_t *e, int *op, bool *in, bool *not_in)
+/* A comparison: a value_op_t, or one of these. */
+enum { EXPR_IN = VALUE_NE + 1, EXPR_NOT_IN, EXPR_IS, EXPR_IS_NOT };
+
+static const char *expr_comparison_text(int op)
+{
+    static const char *const words[] = {"in", "not in", "is", "is not"};
+    return op < EXPR_IN ? value_op_text((value_op_t)op) : words[op - EXPR_IN];
+}
+
+/* Takes a comparison, or nothing. */
+static bool expr_comparison(expr_t *e, int *op)
 {
     *op = e->tok - EXPR_T_OP;
-    *not_in = false;
+    if (expr_ends(e))
+        return false;
     if (e->tok == EXPR_T_NOT)
     {
         const char *s = expr_past_spaces(e->s, e->end);
-        *not_in = expr_same("in", s, (size_t)(expr_name_end(s, e->end) - s));
-        if (*not_in)
-            expr_next(e);
+        if (!expr_same("in", s, (size_t)(expr_name_end(s, e->end) - s)))
+            return false;
+        expr_next(e);
+        *op = EXPR_NOT_IN;
     }
-    *in = e->tok == EXPR_T_IN;
-    if (!*in && (e->tok < EXPR_OP(VALUE_LT) || e->tok > EXPR_OP(VALUE_NE)))
+    else if (e->tok == EXPR_T_IN)
+        *op = EXPR_IN;
+    else if (e->tok == EXPR_T_IS)
+        *op = EXPR_IS;
+    else if (*op < VALUE_LT || *op > VALUE_NE)
         return false;
     expr_next(e);
+    if (*op == EXPR_IS && e->tok == EXPR_T_NOT)
+    {
+        expr_next(e);
+        *op = EXPR_IS_NOT;
+    }
     return true;
+}
+
+/* What a comparison has on its right: after is only None. */
+static value_status_t expr_compared(expr_t *e, int op, value_t *v)
+{
+    if (op < EXPR_IS)
+        return expr_arith(e, v, 1);
+    if (e->tok != EXPR_T_NONE)
+        return expr_unexpected(e);
+    *v = value_none();
+    expr_next(e);
+    return VALUE_OK;
 }
 
 /* a < b < c is a < b and b < c, with b worked out once and c skipped when
@@ -909,27 +1110,28 @@ static value_status_t expr_compare(expr_t *e, value_t *v)
     const bool skip = e->skip;
     value_t x = *v;
     int op;
-    bool in, not_in;
-    while (st == VALUE_OK && expr_comparison(e, &op, &in, &not_in))
+    while (st == VALUE_OK && expr_comparison(e, &op))
     {
         value_t y;
-        st = expr_arith(e, &y, 1);
+        st = expr_compared(e, op, &y);
         expr_compound(e);
         if (st != VALUE_OK || e->skip)
             continue;
         *v = x;
-        if (in)
+        if (op == EXPR_IN || op == EXPR_NOT_IN)
         {
             bool is_in;
             const char *end;
             st = value_in(e->pool, &x, &y, &is_in, &end);
-            *v = value_bool(is_in != not_in);
-            if (end && !not_in)
+            *v = value_bool(is_in == (op == EXPR_IN));
+            if (end && op == EXPR_IN)
                 e->host->found(end);
         }
+        else if (op >= EXPR_IS)
+            *v = value_bool((x.kind == VALUE_NONE) == (op == EXPR_IS));
         else
             st = value_binary(e->pool, (value_op_t)op, v, &y);
-        e->compared = in ? (not_in ? "not in" : "in") : value_op_text((value_op_t)op);
+        e->compared = expr_comparison_text(op);
         e->x = x;
         e->y = y;
         e->skip = !v->bits;
@@ -944,7 +1146,7 @@ static value_status_t expr_not(expr_t *e, value_t *v)
     if (e->tok != EXPR_T_NOT)
         return expr_compare(e, v);
     expr_next(e);
-    const value_status_t st = expr_not(e, v);
+    const value_status_t st = expr_inside(e, expr_not, v);
     expr_compound(e);
     if (st == VALUE_OK && !e->skip)
         *v = value_bool(!value_true(v));
@@ -1000,6 +1202,8 @@ void expr_start(expr_t *e, const expr_host_t *host, value_pool_t *pool, const ch
     e->end = text + len;
 }
 
+void expr_fix(expr_t *e) { e->fixed = e->ours = true; }
+
 /* The syntax of an expression alone, so that a mistake in it is reported before
  * anything is worked out, and then a float. */
 static value_status_t expr_check(expr_t *e)
@@ -1020,20 +1224,28 @@ static value_status_t expr_checked(expr_t *e)
 
 static value_status_t expr_work_out(expr_t *e, value_t *out)
 {
-    e->origin.name = NULL;
+    e->tok = EXPR_T_END;
     expr_next(e);
     return expr_or(e, out);
 }
 
-value_status_t expr_read(expr_t *e, const char *until, value_t *out)
+/* The syntax of an expression with what can follow it. */
+static value_status_t expr_check_until(expr_t *e, const char *until)
 {
-    const char *start = e->s;
     value_status_t st = expr_check(e);
     if (st == VALUE_OK && until && e->tok != EXPR_T_END &&
         !(*until && expr_same(until, e->text, e->len)))
         st = expr_extra(e);
-    if (st == VALUE_OK)
-        st = expr_checked(e);
+    return st == VALUE_OK ? expr_checked(e) : st;
+}
+
+value_status_t expr_syntax(expr_t *e) { return expr_check_until(e, ""); }
+
+value_status_t expr_read(expr_t *e, const char *until, value_t *out)
+{
+    const char *start = e->s;
+    e->parts = !until;
+    value_status_t st = expr_check_until(e, until);
     e->s = start;
     if (st == VALUE_OK)
         st = expr_work_out(e, out);
@@ -1041,28 +1253,11 @@ value_status_t expr_read(expr_t *e, const char *until, value_t *out)
     return st;
 }
 
-value_status_t expr_place(expr_t *e, expr_place_t *out)
+value_status_t expr_address(expr_t *e, const char *until, value_t *out)
 {
-    const char *start = e->s;
-    value_t unused = value_none();
-    value_status_t st = VALUE_OK;
-    for (int pass = 0; pass < 2 && st == VALUE_OK; pass++)
-    {
-        e->s = start;
-        e->skip = pass == 0;
-        e->refused = VALUE_OK;
-        e->target = true;
-        expr_next(e);
-        e->target_kind = EXPR_NO_TARGET;
-        st = e->tok == EXPR_T_NAME ? expr_name(e, &unused) : expr_unexpected(e);
-        e->target = false;
-        if (st == VALUE_OK && e->target_kind != EXPR_MEMORY)
-            st = value_fail(e->pool, VALUE_SYNTAX, "expected memory, not '%.*s'",
-                            (int)(e->s - e->text), e->text);
-        if (st == VALUE_OK && !pass)
-            st = expr_checked(e);
-    }
-    *out = e->place;
+    e->ours = true;
+    const value_status_t st = expr_read(e, until, out);
+    e->ours = false;
     return st;
 }
 
@@ -1095,7 +1290,10 @@ value_status_t expr_statement(expr_t *e, bool *assigned, value_t *out)
 
     e->s = start;
     if (!*assigned)
+    {
+        e->use = EXPR_FOR_PLACE;
         return expr_work_out(e, out);
+    }
     value_t was, value;
     if (set != EXPR_T_SET)
     {
@@ -1108,7 +1306,7 @@ value_status_t expr_statement(expr_t *e, bool *assigned, value_t *out)
     st = expr_work_out(e, &value);
     e->target = false;
     const expr_target_t kind = e->target_kind;
-    const expr_place_t place = e->place;
+    const value_t place = e->place;
     const expr_part_t part = e->part;
     e->s = after;
     if (st == VALUE_OK)
@@ -1172,16 +1370,6 @@ value_status_t expr_wrong(expr_t *e)
 }
 
 value_status_t expr_end(expr_t *e) { return expr_more(e) ? expr_wrong(e) : VALUE_OK; }
-
-bool expr_name_alone(expr_t *e, const char **name, size_t *len)
-{
-    const char *start = e->s;
-    const value_status_t st = expr_check(e);
-    e->s = start;
-    *name = e->name;
-    *len = e->name_len;
-    return st == VALUE_OK && e->tok == EXPR_T_END && e->only == EXPR_ONLY_NAME;
-}
 
 size_t expr_length(const char *text, size_t len)
 {

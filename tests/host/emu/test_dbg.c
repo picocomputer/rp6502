@@ -4,10 +4,17 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include "core/api/api.h"
+#include "core/api/std.h"
 #include "core/dap/dbg.h"
+#include "core/dap/program.h"
+#include "core/ria/ria.h"
+#include "host/sokol/app/evq_machine.h"
 #include "core/sys/sys.h"
+#include "core/sys/xram.h"
 #include "core/wdc/sram.h"
 #include "host/host.h"
+#include "host/sokol/cli/place.h"
 #include "core/vga/vga_emu.h"
 #include "core/hid/paste_host.h"
 #include "core/aud/mix.h"
@@ -20,8 +27,10 @@ static uint16_t entry_pc(void)
     return (uint16_t)(sram[0xFFFC] | (sram[0xFFFD] << 8));
 }
 
+/* A place that is typed is an expression of the host, as in the window. */
 static bool load(void)
 {
+    dbg_places = place_typed;
     return emu_restart(TEST_FIXTURE);
 }
 
@@ -294,6 +303,191 @@ UTEST(dbg, continue_runs_to_exit)
     ASSERT_FALSE(sys_running());
     ASSERT_FALSE(dbg_is_stopped());
 
+    disarm();
+}
+
+/* catches: a ROM that the window opens, or that is dropped on it, runs under
+ * the names of the program before it, with a breakpoint on a symbol where
+ * that program had the symbol, or is held where that program was stopped. */
+UTEST(dbg, an_opened_rom_brings_its_own_program)
+{
+    ASSERT_TRUE(load());
+    dbg_clear_breakpoints();
+    dbg_set_active(true);
+    ASSERT_TRUE(program_open_beside(TEST_OVERLAYS));
+    program_value_t was, is;
+    char why[128];
+    ASSERT_EQ(program_places("reset", 5, &was, 1, why, sizeof why), 1);
+    const int id = dbg_bp_window_add(DBG_BP_BYTE, was.value, was.overlay, DBG_BP_EQ, 0, "reset");
+    const int sum = dbg_bp_window_add(DBG_BP_BYTE, was.value + 2, was.overlay, DBG_BP_EQ, 0, "(reset + 1) * 1 + 1");
+    dbg_request_pause();
+    emu_frames(1);
+    ASSERT_TRUE(dbg_is_stopped());
+    ASSERT_TRUE(machine_boot_rom(TEST_DIALECTS));
+    ASSERT_FALSE(dbg_is_stopped());
+    ASSERT_TRUE(program_path() && strstr(program_path(), "dialects.elf"));
+    ASSERT_EQ(program_places("reset", 5, &is, 1, why, sizeof why), 1);
+    ASSERT_NE(is.value, was.value);
+    ASSERT_EQ(dbg_bp_find(id)->addr, is.value);
+    /* catches: an expression that keeps the place it was worked out to when another build moves its symbol. */
+    ASSERT_EQ(dbg_bp_find(sum)->addr, is.value + 2);
+    /* A ROM with no ELF file beside it has no names. */
+    ASSERT_TRUE(machine_boot_rom(TEST_FIXTURE));
+    ASSERT_TRUE(program_path() == NULL);
+    ASSERT_FALSE(dbg_bp_find(id)->placed);
+    ASSERT_TRUE(machine_boot_rom(TEST_DIALECTS));
+    ASSERT_TRUE(dbg_bp_find(id)->placed);
+    program_close();
+    disarm();
+}
+
+/* A cycle of the bus of the 6502 at a register of the RIA. */
+static void ria_cycle(uint16_t addr, bool read, uint8_t data)
+{
+    ria_tick(addr, read, &data);
+}
+
+/* An OS call of the 6502, its last argument in A, run until it returns. */
+static void os_call(uint8_t op, uint8_t a)
+{
+    ria_cycle(0xFFF4, false, a);
+    ria_cycle(0xFFEF, false, op);
+    while (API_BUSY)
+    {
+        api_task();
+        std_task();
+    }
+}
+
+/* The fixture's file is read, n bytes of it, into XRAM at addr. */
+static void read_into_xram(uint16_t addr, uint16_t n)
+{
+    const char *path = TEST_FIXTURE;
+    for (size_t i = strlen(path); i-- > 0;)
+        ria_cycle(0xFFEC, false, (uint8_t)path[i]);
+    os_call(0x14, 0x01);
+    const uint8_t fd = API_A;
+    ria_cycle(0xFFEC, false, (uint8_t)(addr >> 8));
+    ria_cycle(0xFFEC, false, (uint8_t)addr);
+    ria_cycle(0xFFEC, false, (uint8_t)(n >> 8));
+    ria_cycle(0xFFEC, false, (uint8_t)n);
+    os_call(0x17, fd);
+    os_call(0x15, fd);
+}
+
+/* catches: a breakpoint on a place in XRAM that an access of the same address
+ * of RAM stops, or that the program's own through RW0 does not; a symbol of
+ * XRAM that is typed and taken for an address of RAM. */
+UTEST(dbg, a_breakpoint_in_xram)
+{
+    ASSERT_TRUE(load());
+    dbg_clear_breakpoints();
+    dbg_set_active(true);
+    ASSERT_TRUE(program_open_beside(TEST_DIALECTS));
+    const uint16_t pc = entry_pc();
+    dbg_place_t words, place;
+    char why[128];
+    ASSERT_EQ(dbg_places("dialect5.words", &words, 1, why, sizeof why), 1);
+    ASSERT_TRUE(words.xram);
+    ASSERT_EQ(dbg_places(" dialect5.words + 2", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == words.addr + 2);
+    ASSERT_EQ(dbg_places("XRAM+$C400", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == 0xC400 && !place.size);
+    ASSERT_EQ(dbg_places("$C400", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(!place.xram && place.addr == 0xC400);
+    ASSERT_EQ(dbg_places("XRAM + nope", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("symbol 'nope' is not defined", why);
+    /* catches: an address of RAM that is added to one of XRAM. */
+    ASSERT_EQ(dbg_places("XRAM + dialect", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("cannot add two addresses", why);
+    ASSERT_EQ(dbg_places("$C400 + XRAM + 6", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == 0xC406 && !place.size);
+    ASSERT_STREQ("", why); /* catches: a place that is found, and why still says that its whole text is no symbol */
+    /* catches: a box that reads a place by other rules than a script does: a number
+     * without a $ in hex, no product or brackets. */
+    ASSERT_EQ(dbg_places("512", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(!place.xram && place.addr == 0x200 && !place.size && !place.named);
+    ASSERT_EQ(dbg_places("$0200 + 6 * 4", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(!place.xram && place.addr == 0x218 && !place.named);
+    ASSERT_EQ(dbg_places("(dialect5.words + 3 * 2) - 2", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == words.addr + 4 && place.size == 1 && place.named);
+    ASSERT_EQ(place.overlay, words.overlay);
+    ASSERT_EQ(dbg_places("XRAM+$C400 + 6 * 4", &place, 1, why, sizeof why), 1);
+    ASSERT_TRUE(place.xram && place.addr == 0xC418);
+    ASSERT_EQ(dbg_places("0200", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("leading zeros in decimal integer literals are not permitted: '0200'", why);
+    ASSERT_EQ(dbg_places("$FFFF + 1", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("address must be in range(0, 65536), not 65536", why);
+    /* catches: a place that is kept and came from what memory or a register held. */
+    ASSERT_EQ(dbg_places("val(dialect)", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("an address cannot depend on memory or registers: 'val'", why);
+    ASSERT_EQ(dbg_places("status.pc + 1", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("an address cannot depend on memory or registers: 'status'", why);
+    /* catches: a symbol that overlays which take turns have, with a number added, in one of them only. */
+    dbg_place_t each[4], moved[4];
+    ASSERT_EQ(dbg_places("DIALECT", each, 4, why, sizeof why), 0);
+    const int turns = dbg_places("ov_on", each, 4, why, sizeof why);
+    ASSERT_GT(turns, 1);
+    ASSERT_EQ(dbg_places("ov_on + 1", moved, 4, why, sizeof why), turns);
+    for (int i = 0; i < turns; i++)
+        ASSERT_TRUE(moved[i].addr == each[i].addr + 1 && moved[i].overlay == each[i].overlay);
+    ASSERT_NE(each[0].overlay, each[1].overlay);
+
+    /* One from a symbol stays in XRAM when the program is opened again. */
+    const int on_symbol = dbg_bp_window_add_xram(DBG_BP_BYTE, words.addr, words.overlay, DBG_BP_EQ, 0, "dialect5.words");
+    ASSERT_TRUE(program_open_beside(TEST_DIALECTS));
+    ASSERT_TRUE(dbg_bp_find(on_symbol)->placed && dbg_bp_find(on_symbol)->xram);
+    ASSERT_EQ(dbg_bp_find(on_symbol)->addr, words.addr);
+    ASSERT_TRUE(dbg_bp_window_remove(on_symbol));
+
+    /* RW0 is the byte at $C400, and stays there. */
+    ria_cycle(0xFFE6, false, 0x00);
+    ria_cycle(0xFFE7, false, 0xC4);
+    ria_cycle(0xFFE5, false, 0);
+    const int written = dbg_bp_window_access_xram(0xC400, OVERLAY_NONE, 1, false, true, NULL);
+    dbg_watch_access(0xC400, 1, true);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    ria_cycle(0xFFE4, true, 0);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    /* What a script writes there is not the program's. */
+    ria_bus_write(0xFFE4, 1);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    ria_cycle(0xFFE4, false, 2);
+    ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
+    ASSERT_EQ(dbg_stop_reason(), DBG_REASON_DATA);
+    dbg_continue();
+    /* catches: a file that an OS call reads into XRAM over the place, which
+     * changes and does not stop; one read beside the place that does. */
+    xram[0xC400] = 0;
+    read_into_xram(0xC3FC, 4);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    read_into_xram(0xC3FC, 8);
+    ASSERT_NE(xram[0xC400], 0); /* the file begins "#!RP6502" */
+    ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
+    ASSERT_EQ(dbg_stop_reason(), DBG_REASON_DATA);
+    dbg_continue();
+    ASSERT_TRUE(dbg_bp_window_remove(written));
+
+    const int read = dbg_bp_window_access_xram(0xC400, OVERLAY_NONE, 1, true, false, NULL);
+    ria_cycle(0xFFE4, false, 3);
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    ria_cycle(0xFFE4, true, 0);
+    ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
+    dbg_continue();
+    ASSERT_TRUE(dbg_bp_window_remove(read));
+
+    /* The word at $C400 of XRAM, and not the one of RAM. */
+    const int word = dbg_bp_window_add_xram(DBG_BP_WORD, 0xC400, OVERLAY_NONE, DBG_BP_EQ, 0x0509, NULL);
+    sram[0xC400] = 9;
+    sram[0xC401] = 5;
+    ASSERT_FALSE(dbg_at_instruction(pc, 0xFF, true));
+    ria_cycle(0xFFE4, false, 9);
+    ria_cycle(0xFFE6, false, 0x01);
+    ria_cycle(0xFFE4, false, 5);
+    ASSERT_TRUE(dbg_at_instruction(pc, 0xFF, true));
+    ASSERT_EQ(dbg_stop_reason(), DBG_REASON_BREAKPOINT);
+    ASSERT_TRUE(dbg_bp_find(word)->stopped);
+    program_close();
     disarm();
 }
 

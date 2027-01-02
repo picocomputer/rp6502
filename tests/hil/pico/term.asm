@@ -18,13 +18,13 @@ LOAD = 0
 
 TERM_LOOPS = 4
 
-.segment ZEROPAGE, at=$00, bss
-text:   .bss    2               ; the next byte for the terminal
-number: .bss    1               ; of the op
-loops:  .bss    1               ; left to do
+.segment ZEROPAGE, at=$00
+text:   uint16                  ; the next byte for the terminal
+number: uint8                   ; of the op
+loops:  uint8                   ; left to do
 
 .segment CODE
-start:
+reset:
 .if LOAD
         jsr     load
 .end
@@ -66,7 +66,7 @@ probe:  say     "\33[2;1H" + "x" * 200 + "\33[6n"
 
 ; Prints the op if the answer is not the right one.
 check:  ldy     length
-        cpy     #size(right, right_end)
+        cpy     #sizeof(right)
         bne     @wrong
 @loop:  lda     answer-1,y
         cmp     right-1,y
@@ -81,7 +81,6 @@ check:  ldy     length
         rts
 
 right:  .byte   "\33[4;41R"
-right_end:
 
 .include "answer.inc"
 
@@ -92,21 +91,18 @@ right_end:
 
 WIDTH, HEIGHT = 640, 100
 
-        .xram
-        * = $0000
-bitmap: .bss    WIDTH * HEIGHT
-        * = $FC00
+        .segment BITMAP, at=$0000, in=XRAM
+bitmap: uint8 * (WIDTH * HEIGHT)
+        .segment PALETTE, at=$FC00, in=XRAM
 palette:                        ; no blue, so that a late scanline shows
-.for i in range(256)
-        .word   (i & $07) << 8 | i | $20  ; opaque, with the red and green of i
-.end
-        * = $FF00
+        uint16([(i & $07) << 8 | i | $20 for i in range(256)])      ; opaque, with the red and green of i
+        .segment CONFIG, at=$FF00, in=XRAM
 config: .byte   1, 1            ; repeats across and down
-        .word   0, 0            ; its place
-        .word   WIDTH, HEIGHT
+        int16([0, 0])           ; its place
+        int16([WIDTH, HEIGHT])
         .word   bitmap, palette
-        .end
 
+.segment CODE
 load:   xreg    1, 0, 0, 3
 
         ; Each byte of the bitmap is the low byte of its address, so every
@@ -130,8 +126,4 @@ load:   xreg    1, 0, 0, 3
 
 ; Each op ends with a 0, and all of them with one more.
 .segment OPS
-ops:
-.for op in TERM_OPS
-        .byte   op, 0
-.end
-        .byte   0
+ops:    .byte   [(op, 0) for op in TERM_OPS], 0

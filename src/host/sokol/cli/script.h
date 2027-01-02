@@ -8,6 +8,7 @@
 #ifndef _HOST_SOKOL_CLI_SCRIPT_H_
 #define _HOST_SOKOL_CLI_SCRIPT_H_
 
+#include "host/sokol/cli/value.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -21,12 +22,14 @@ extern "C"
  * which reads and works the machine as its user and its 6502 do. The lines come from
  * a file, from a program at the other end of stdin, or from a debugger.
  *
- * A file prints its values as JSON and ends at the first line that fails: that says
- * where, and what the program printed that nothing used follows on stdout. On stdin
- * each line is answered, once it is finished, with a line on stdout: `ok` and the
- * value, or `fail` and the reason, both as JSON. A failure ends nothing there.
+ * A file prints its values and ends at the first line that fails: that says where, and
+ * what the program printed that nothing used follows on stdout. On stdin each line is
+ * answered, once it is finished, with a line on stdout: `ok` and the value, or `fail` and
+ * the reason, both as literals of Python. A failure ends nothing there. A value is always
+ * as Python writes it, but for a symbol alone: that is the object where a person
+ * reads it, and its address on stdin.
  *
- * script.c has the lines and the commands, expr.c and value.c the language, and
+ * script.c has the lines and the commands, expr.c, value.c and class.c the language, and
  * memory.c, names.c, status.c, devices.c and capture.c what it reads and sets. */
 
 /* What a command, an operator and the rest are, for --help. Printed here rather than
@@ -69,7 +72,7 @@ bool script_is_open(void);
 void script_output(int fd, const char *buf, int len);
 
 /* Takes a line, which runs after those before it. answer is called when it is
- * finished: with ok and its value as JSON, or NULL for none, or without ok and with the
+ * finished: with ok and its value, or NULL for none, or without ok and with the
  * reason. */
 typedef void (*script_answer_t)(void *user, bool ok, const char *text);
 void script_line(const char *line, script_answer_t answer, void *user);
@@ -85,7 +88,31 @@ void script_pause(void);
  * there is none. */
 bool script_continue(void);
 
-/* Where `clipboard` is read, for a window, which keeps no clipboard of its own to
+/* The word that a command begins with, of each in turn, and NULL after the last. */
+const char *script_command(size_t index);
+
+/* ---- one expression of a debugger ----
+ *
+ * It changes nothing, and uses up no text: an assignment is a mistake. Call with the
+ * machine held. What they give is in the pool, which the caller clears, and a failure
+ * leaves its reason there. */
+value_status_t script_value(value_pool_t *pool, const char *text, value_t *out);
+
+/* What is wrong in the text of one, whatever its names are. */
+value_status_t script_syntax(value_pool_t *pool, const char *text);
+
+/* The same for an address, where a name that the machine has too is the program's. */
+value_status_t script_address(value_pool_t *pool, const char *text, value_t *out);
+
+/* to = value, for an editor that changes what it shows. It happens at once, beside a
+ * line that runs, so a register can be set only while the program is stopped. */
+value_status_t script_assign(value_pool_t *pool, const char *to, const char *value);
+
+/* For expr_host_t: whether a name is one of the machine's, and its value unless out is
+ * NULL. */
+bool script_word(value_pool_t *pool, const char *name, size_t len, value_t *out);
+
+/* Where clipboard is read, for a window, which keeps no clipboard of its own to
  * read. host_clipboard_get by default. */
 void script_set_clipboard(const char *(*get)(void));
 

@@ -8,7 +8,7 @@ rp6502_submodule(vendor/sokol SENTINEL sokol_app.h
 
 # The script language, which a test links too.
 set(RP6502_EMU_SCRIPT)
-foreach(_part capture devices expr help hold memory names png script state status value wav)
+foreach(_part capture class complete devices expr help hold memory names place png script state status value wav)
     list(APPEND RP6502_EMU_SCRIPT ${CMAKE_CURRENT_LIST_DIR}/cli/${_part}.c)
 endforeach()
 
@@ -61,14 +61,22 @@ function(rp6502_emu_debugger tgt)
         ${RP6502_SRC}/core/dap/dap.cpp
         ${RP6502_SOKOL}/dbg/dbgui_layout.cc
         ${RP6502_SOKOL}/dbg/dbgui.cc
+        ${RP6502_SOKOL}/dbg/look.cc
+        ${RP6502_SOKOL}/dbg/code.cc
+        ${RP6502_SOKOL}/dbg/vars.cc
+        ${RP6502_SOKOL}/dbg/mem.cc
+        ${RP6502_SOKOL}/dbg/chipwin.cc
+        ${RP6502_SOKOL}/dbg/audio.cc
+        ${RP6502_SOKOL}/dbg/prof.cc
+        ${RP6502_SOKOL}/dbg/heat.cc
+        ${RP6502_SOKOL}/dbg/sched.cc
         ${RP6502_SOKOL}/dbg/imgui_impl.cc
         ${RP6502_VENDOR}/imgui/imgui_draw.cpp
         ${RP6502_VENDOR}/imgui/imgui_tables.cpp
         ${RP6502_VENDOR}/imgui/imgui_widgets.cpp
         ${RP6502_VENDOR}/imgui/imgui.cpp)
     target_include_directories(${tgt} PRIVATE ${RP6502_VENDOR}/imgui)
-    target_compile_definitions(${tgt} PRIVATE EMU_WITH_DEBUGGER UI_DBG_USE_W65C02 UI_DASM_USE_W65C02
-        IMGUI_DISABLE_DEFAULT_FONT_VECTOR)
+    target_compile_definitions(${tgt} PRIVATE EMU_WITH_DEBUGGER UI_DBG_USE_W65C02 UI_DASM_USE_W65C02)
     target_link_libraries(${tgt} PRIVATE cppdap)
     set_source_files_properties(${RP6502_SOKOL}/dbg/imgui_impl.cc
         PROPERTIES COMPILE_DEFINITIONS "SOKOL_IMGUI_IMPL")

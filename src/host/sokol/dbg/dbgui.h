@@ -28,12 +28,29 @@ bool dbgui_window_size(int *w, int *h);
  * starts when the layout has none saved. */
 void dbgui_init(float display_scale);
 void dbgui_discard(void); /* before sg_shutdown */
-/* dpi_scale is ImGui's framebuffer scale. app_frame passes 1.0, so ImGui units
- * are framebuffer pixels. */
-void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale);
-void dbgui_draw(void);   /* between new_frame and flush */
-void dbgui_flush(void);  /* after draw, outside any sokol-gfx pass */
-void dbgui_render(void); /* into the current sokol-gfx pass */
+
+/* A callback of the display, at now, and whether it has a frame of the
+ * machine's that no callback had before. True when the overlay has work in
+ * it (sched.h): dbgui_frame is then called, with the machine held. */
+bool dbgui_frame_due(uint64_t now, bool machine_frame);
+
+/* The overlay's work of this callback: what its windows show is worked out,
+ * and they are drawn, or one of the two. width and height are the window's,
+ * in framebuffer pixels, which are ImGui's units. */
+void dbgui_frame(int width, int height);
+
+/* File > Open ROM was chosen, once for each time. The dialog is the desktop's,
+ * which is not asked for under the machine's lock, so the window layer opens
+ * it after dbgui_frame. */
+bool dbgui_open_asked(void);
+
+/* Outside any sokol-gfx pass, at every callback: windows that were drawn in
+ * it go into the overlay's texture. */
+void dbgui_flush(void);
+
+/* Into the current sokol-gfx pass, at every callback: the overlay as it was
+ * drawn last. */
+void dbgui_render(void);
 
 /* One CPU cycle of the chips ui_dbg view, so its disassembly, heatmap and
  * history stay current. This is the only entry on the CPU's per-cycle path,
@@ -43,7 +60,7 @@ void dbgui_tick(uint64_t pins);
 
 /* The height of the overlay's top menu bar in ImGui points, so the window
  * layer can lay the emulated canvas out below the bar rather than under it.
- * Valid after the first dbgui_draw, and 0 before it. */
+ * Valid once the overlay was drawn, and 0 before it. */
 float dbgui_menu_height(void);
 
 /* An estimate of that height, for sizing the window before the first frame has
@@ -61,8 +78,8 @@ bool dbgui_handle_event(const void *sapp_event_ptr);
 
 /* The rect the emulated canvas should fill, in framebuffer pixels with x and y
  * from the top left: the dockspace central node, which shrinks as panels dock
- * beside it. False before the first dbgui_draw, and the caller then falls back
- * to the whole window. */
+ * beside it. False before the overlay was drawn, and the caller then falls
+ * back to the whole window. */
 bool dbgui_canvas_rect(int *x, int *y, int *w, int *h);
 
 /* True when the pointer is over a debugger panel or widget, so the caller

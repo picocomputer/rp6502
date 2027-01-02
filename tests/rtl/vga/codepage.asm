@@ -12,8 +12,8 @@ KEPT = 0
 ; Sets a code page, and returns the one in force
 code_page = ria_op($03, page=uint16, returns=uint16)
 
-        * = $0200
-start:
+        .org $0200
+reset:
 .if KEPT
         code_page #866
         jsr     print_ax

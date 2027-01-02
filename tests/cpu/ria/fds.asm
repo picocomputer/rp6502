@@ -13,12 +13,12 @@ from rp6asm import Program
 .end
 
 .macro exec_child
-        xstack_push child_argv, #size(child_argv, child_argv_end)
+        xstack_push child_argv
         ria_exec
 .end
 
-        * = $0200
-start:  isatty  #1
+        .org $0200
+reset:  isatty  #1
         want    1
 
 ; An open file on SAVE: refuses an EXEC.
@@ -31,7 +31,7 @@ start:  isatty  #1
 
         open_file "CON:2", #O_RDWR
         sta     fd
-        dup2    uint8(fd), #1
+        dup2    fd, #1
         want    1
         close_file fd
         isatty  #1
@@ -41,16 +41,15 @@ start:  isatty  #1
         bne     failed
         exec_child
         inc     wrong           ; EXEC does not come back
-failed: ria_exit uint8(wrong)
+failed: ria_exit wrong
 
 ; A table, with argv[0] at 4 and then the end, and the text of argv[0].
 child_argv:
         .word   4, 0
         .byte   "fds_child.rp6502", 0
-child_argv_end:
 
-wrong:  .res 1
-fd:     .res 1
+wrong:  uint8(0)
+fd:     uint8(0)
 
 def fds_child(path):
     p = Program()
@@ -58,14 +57,14 @@ def fds_child(path):
         .include "test.inc"
 
         ; Exits with 0 when all six bytes were written.
-        start:  xstack_push "child\\n"
+        reset:  xstack_push "child\\n"
                 write_xstack #1
                 sec
                 sbc     #6
                 sta     missing
-                ria_exit uint8(missing)
+                ria_exit missing
 
-        missing: .res 1
+        missing: uint8(0)
         """)
     p.write(path)
 

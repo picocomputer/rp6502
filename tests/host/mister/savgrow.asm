@@ -31,8 +31,8 @@ B_BYTES = 20 * 1024
         jsr     check
 .end
 
-        * = $0200
-start:  fill    "A.TMP", A_BYTE, A_BYTES
+        .org $0200
+reset:  fill    "A.TMP", A_BYTE, A_BYTES
         remove  "A.TMP"
         jsr     check
         fill    "B.TMP", B_BYTE, B_BYTES
@@ -48,5 +48,5 @@ check:  cpx     #$FF
         say     "\r\n"
         stp
 
-fd:     .res 1
-chunks: .res 1
+fd:     uint8(0)
+chunks: uint8(0)

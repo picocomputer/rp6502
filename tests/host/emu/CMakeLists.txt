@@ -68,11 +68,16 @@ rp6502_add_script_test(NAME options COMMAND options.py
     --miss 5 --memse 1234 ${ADVENTURE_ROM})
 
 foreach(_test routines registers_of_the_6502 canvas_size call_that_does_not_return state_after_call call_in_another_machine profile profile_of_a_swap
-    profile_of_the_next_program memories)
+    profile_of_the_next_program types parts_of_the_memory_map memories)
     rp6502_add_script_test(NAME ${_test} COMMAND routines.asm)
 endforeach()
 foreach(_test one_stop_each_turn wai call_while_held store_to_the_vector)
     rp6502_add_script_test(NAME ${_test} COMMAND interrupts.asm)
+endforeach()
+
+# Overlays that the ROM loads in part.
+foreach(_test stages stages_with_a_sentinel stages_of_rom_and_data stages_inside stages_without_a_segment stages_apart stages_loaded_later stages_of_room stages_of_three stages_in_extended_ram)
+    rp6502_add_script_test(NAME ${_test} COMMAND stages.asm)
 endforeach()
 
 rp6502_add_script_test(NAME symbols_keys COMMAND symbols_keys.txt ${KEYBOARD_ROM})
@@ -190,6 +195,10 @@ rp6502_add_test(div64 SOURCES test_div64.c ${RP6502_SRC}/core/sys/div64.c
 rp6502_add_test(pace SOURCES test_pace.c
     INCLUDES ${RP6502_SRC}/host/sokol)
 
+# The debugger's scheduler has no ImGui in it, and is run alone here.
+rp6502_add_test(sched SOURCES test_sched.c ${RP6502_SRC}/host/sokol/dbg/sched.cc
+    INCLUDES ${RP6502_SRC}/host/sokol)
+
 rp6502_add_test(ring SOURCES test_ring.c ${RP6502_SRC}/core/sys/ring.c
     INCLUDES ${RP6502_SRC}/host/sokol)
 
@@ -245,21 +254,35 @@ rp6502_add_test(input LIBS emu_core_test
     SOURCES test_input.c ${RP6502_SRC}/host/sokol/app/input.c ${EVQ_SOURCES}
     INCLUDES ${RP6502_VENDOR})
 
-rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM})
-
 # An executable of its own because the emulator serves the Debug Adapter Protocol
 # only from a window. Its machine is a fork.
 if(TARGET cppdap AND NOT WIN32)
     rp6502_test_library(cppdap)
-    rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom stdio_rom
+    rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom stdio_rom symbols_roms
         SOURCES test_dap.cpp ${RP6502_SRC}/core/dap/dap.cpp ${RP6502_EMU_SCRIPT}
         INCLUDES ${RP6502_VENDOR}
-        DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm" TEST_STDIO="${STDIO_ROM}")
+        DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm" TEST_STDIO="${STDIO_ROM}"
+             TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.rp6502" TEST_OTHER="${_folder}/other.rp6502")
 endif()
 
 rp6502_test_rom(overlays host/emu/overlays.asm)
-rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom
-    SOURCES test_program.c DEFS TEST_OVERLAYS="${OVERLAYS_ROM}")
+# Overlays inside overlays, with sentinel=, which overlays.asm has none of.
+rp6502_test_rom(dialects host/emu/dialects.asm)
+# Segments of XRAM, with and without a name.
+rp6502_test_rom(xsegments host/emu/xsegments.asm)
+# Overlays that the ROM loads in part.
+rp6502_test_rom(stages host/emu/stages.asm)
+rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom xsegments_rom stages_rom symbols_roms
+    SOURCES test_program.c ${RP6502_EMU_SCRIPT} DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}"
+        TEST_XSEGMENTS="${XSEGMENTS_ROM}" TEST_STAGES="${STAGES_ROM}" TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.elf"
+        TEST_SYMBOLS="${_folder}/adventure.elf")
+
+# With the machine's end of the event queue, which boots a ROM that the window
+# opens, two ROMs that have an ELF file beside them, and the script language,
+# whose expressions are the places that are typed.
+rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM} DEPENDS overlays_rom dialects_rom
+    SOURCES test_dbg.c ${EVQ_SOURCES} ${RP6502_EMU_SCRIPT}
+    DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}")
 
 rp6502_add_test(dwarf_frame LIBS emu_core_test
     INCLUDES ${RP6502_VENDOR} ROM host/emu/dwtest.rp6502
@@ -275,6 +298,6 @@ add_custom_command(OUTPUT ${EXPR_CASES}
     COMMENT "Generating the expression test cases"
     VERBATIM)
 add_custom_target(expr_cases DEPENDS ${EXPR_CASES})
-rp6502_add_test(expr ROM ${EXPR_CASES} DEPENDS expr_cases
-    SOURCES test_expr.c ${RP6502_SRC}/host/sokol/cli/expr.c
+rp6502_add_test(expr LIBS emu_core_test ROM ${EXPR_CASES} DEPENDS expr_cases
+    SOURCES test_expr.c ${RP6502_SRC}/host/sokol/cli/class.c ${RP6502_SRC}/host/sokol/cli/expr.c
         ${RP6502_SRC}/host/sokol/cli/value.c)

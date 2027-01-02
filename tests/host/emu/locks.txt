@@ -4,7 +4,7 @@ run 20
 expect not keyboard.num
 expect not keyboard.caps
 expect not keyboard.scroll
-expect xram.uint8($FF10) == $01
+expect val(XRAM+$FF10, uint8) == $01
 
 keyboard.num = 1
 keyboard["caps"] = 5
@@ -12,14 +12,14 @@ keyboard.scroll = True
 expect keyboard.num == True
 expect keyboard.caps == True
 expect keyboard.scroll == True
-expect xram.uint8($FF10) == $0F
+expect val(XRAM+$FF10, uint8) == $0F
 
 keyboard.num = 1
 expect keyboard.num
 keyboard.caps = 0
 keyboard.caps = False
 expect not keyboard.caps
-expect xram.uint8($FF10) == $0B
+expect val(XRAM+$FF10, uint8) == $0B
 
 keyboard.num ^= 1
 expect not keyboard.num
@@ -27,7 +27,7 @@ keyboard.caps ^= 1
 expect keyboard.caps
 keyboard.scroll = not keyboard.scroll
 expect not keyboard.scroll
-expect xram.uint8($FF10) == $05
+expect val(XRAM+$FF10, uint8) == $05
 
 # A saved machine loads back with its locks.
 state save "locks.sst"
@@ -36,4 +36,4 @@ keyboard.num = 1
 state load "locks.sst"
 expect keyboard.caps
 expect not keyboard.num
-expect xram.uint8($FF10) == $05
+expect val(XRAM+$FF10, uint8) == $05

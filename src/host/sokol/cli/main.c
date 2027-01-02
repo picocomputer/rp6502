@@ -61,6 +61,7 @@ static void apply_window_options(const cli_options *o)
         gfx_set_bgcolor((uint8_t)o->bg_r, (uint8_t)o->bg_g, (uint8_t)o->bg_b);
     gfx_set_filter(o->scale_filter);
     gfx_set_fixed_aspect(o->fixed_aspect);
+    app_set_fullscreen(o->fullscreen);
 }
 
 static void apply_options(const cli_options *o)

@@ -2,17 +2,16 @@
 
 .include "test.inc"
 
-.xram
-pixels: .res 40 * 240, $55      ; stripes, 1 bit for each pixel
-        .align 2
-config: .byte 0, 0              ; does not repeat across or down
-        .word 0, 0              ; its place on the canvas
-        .word 320, 240          ; its size
-        .word pixels, $FFFF     ; the built-in palette
-.end
+        .segment PICTURE, in=XRAM
+pixels: uint8([$55] * (40 * 240))   ; stripes, 1 bit for each pixel
+        .align  2
+config: .byte   0, 0                ; does not repeat across or down
+        int16([0, 0])               ; its place on the canvas
+        int16([320, 240])           ; its size
+        .word   pixels, $FFFF       ; the built-in palette
 
-        * = $0200
-start:  xreg    1, 0, 0, 1              ; the 320x240 canvas
+        .org $0200
+reset:  xreg    1, 0, 0, 1              ; the 320x240 canvas
         xreg    1, 0, 1, 3, 0, config   ; mode 3 with 2 colors
         halt
 

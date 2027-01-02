@@ -5,13 +5,11 @@
 
 .include "test.inc"
 
-.xram
-        * = $FF10
-keyboard: .bss 32
-.end
+        .segment KEYBOARD, at=$FF10, in=XRAM
+keyboard: uint8 * 32
 
-        * = $0200
-start:  xreg    0, 0, 0, keyboard
+        .org $0200
+reset:  xreg    0, 0, 0, keyboard
         stz     RIA_STEP0
         store   RIA_ADDR0, <keyboard
         store   RIA_ADDR0+1, >keyboard

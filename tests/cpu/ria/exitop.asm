@@ -4,7 +4,7 @@
 
 .include "test.inc"
 
-start:  store   RIA_TX, 'A'
+reset:  store   RIA_TX, 'A'
         store   RIA_OP, ria_exit.op
         store   RIA_TX, '!'
         stp

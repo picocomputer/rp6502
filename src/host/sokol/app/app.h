@@ -12,6 +12,9 @@
 
 struct sapp_event;
 
+/* The longest text the desktop's clipboard hands over, with its end. */
+#define APP_CLIPBOARD_SIZE 65536
+
 /* Seed the application from the launch options and report the window's initial
  * size in pixels: the canvas aspect at the requested scale plus the debugger's
  * menu strip, or the size the last debug session was left at when the debugger
@@ -22,6 +25,9 @@ void app_prepare(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt,
 /* --phi2 0: run without pacing, a frame after another as fast as the host
  * runs them, while the window shows the newest. Call before sokol starts. */
 void app_set_unpaced(bool on);
+
+/* The window opens fullscreen. Call before sokol starts. */
+void app_set_fullscreen(bool on);
 
 /* The four sokol lifecycle callbacks each platform's sapp_desc points at. */
 void app_init(void);

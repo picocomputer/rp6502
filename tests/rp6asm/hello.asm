@@ -2,9 +2,9 @@
 
 .include "rp6asm.inc"
 
-        * = $0200
+        .org $0200
 
-start:  ldx #0
+reset:  ldx #0
 loop:   lda message,x
         beq done
 wait:   bit RIA_READY       ; bit 7 set: ready to send

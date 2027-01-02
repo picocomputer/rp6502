@@ -2,16 +2,14 @@
 
 .include "sound.inc"
 
-        .xram
-        * = $F000
-opl:    .bss    256
-        .end
+        .segment OPL, at=$F000, in=XRAM
+opl:    uint8 * 256
 
-        * = $0200
-bell:   .res 1                  ; the test sets it before the program starts
+        .org $0200
+bell:   uint8(0)                ; the test sets it before the program starts
 
-        * = $0300
-start:  xreg    0, 1, 1, opl
+        .org $0300
+reset:  xreg    0, 1, 1, opl
         opl_note
         lda     bell
         beq     quiet
@@ -24,7 +22,7 @@ def test_opl_bel(rom):
     with rp6502.Emu(rom) as emu:
         alone = record(emu, 4)
     with rp6502.Emu(rom) as emu:
-        emu("uint8(bell) = 1")
+        emu("val(bell) = 1")
         both = record(emu, 4)
     bell = Sound([x - y for x, y in zip(both.left, alone.left)],
                  [x - y for x, y in zip(both.right, alone.right)])

@@ -3,7 +3,6 @@
 # Copyright (c) 2026 Rumbledethumps
 #
 # SPDX-License-Identifier: BSD-3-Clause
-# SPDX-License-Identifier: Unlicense
 
 # RP6502-RIA Developer tool
 
@@ -17,6 +16,7 @@ import binascii
 import codecs
 import collections
 import argparse
+import ast
 import configparser
 import contextlib
 import platform
@@ -1158,12 +1158,13 @@ class Elf:
     # What llvm-mos writes for a W65C02S.
     FLAGS = 0x3B
     SYMTAB, STRTAB, NOBITS = 2, 3, 8
-    MEMORY = 0x80006502  # of .mos.memory, a kind for the use of programs
+    MEMORY = 0x80006502  # of .rp6.memory, a kind for the use of programs
     WRITE, ALLOC, EXEC, ZEROPAGE = 1, 2, 4, 0x10000000
+    LATER = 0x20000000  # its bytes are not in memory at reset: the program loads them
     ABSOLUTE = 0xFFF1  # the section of a symbol that is only a number
 
     class Section:
-        """data is None for one that has only a size, as bss."""
+        """data is None for one that has only a size, as room."""
 
         def __init__(self, name, data, kind=1, flags=0, addr=0, size=None, link=0, info=0, align=1, entry=0):
             self.name, self.data, self.kind, self.flags, self.addr = name, data, kind, flags, addr
@@ -1249,7 +1250,7 @@ class Elf:
         self.add(".strtab", bytes(strings.data), kind=Elf.STRTAB)
 
     def add_memory(self, rows, strings):
-        """Adds .mos.memory, which says of each section what the ELF
+        """Adds .rp6.memory, which says of each section what the ELF
         standard has no place for. A row is six 32-bit words: the index of the
         section; its memory, 0 for RAM and 1 for XRAM; the names of the overlay
         and of the region that it is in, 0 without; and where the unit in .debug_info and the CIE in .debug_frame
@@ -1259,12 +1260,81 @@ class Elf:
             struct.pack("<6I", section, memory, *(strings.add(n) if n else 0 for n in names), *offsets)
             for section, memory, names, offsets in rows
         )
-        self.add(".mos.memory", data, kind=Elf.MEMORY, link=len(self.sections) + 2, align=4, entry=24)
+        self.add(".rp6.memory", data, kind=Elf.MEMORY, link=len(self.sections) + 2, align=4, entry=24)
+
+    def add_overlays(self, rows, strings):
+        """Adds .rp6.overlays, which says of each overlay and each region
+        of the program what .rp6.memory, a row for each section, has no
+        place for. A record is twelve 32-bit words, and one that is in
+        another comes after it:
+
+         0  what it is: 0 an overlay, 1 a region
+         1  its name with those of the overlays around it, as dialect5.sound.
+            The rows of .rp6.memory that name it have the same number here.
+         2  the record of the overlay that it is in, the innermost one,
+            0xFFFFFFFF without
+         3  the record of the region that it is in: of an overlay, the one
+            that it takes its turn in, and of a region, the one around it;
+            0xFFFFFFFF without
+         4  its first address
+         5  the address after its last
+         6  bits: 1 its addresses are in XRAM; 2 the ROM loads bytes of it,
+            or of what is in it, with the program: those of its sections
+            that are not LATER; 4 words 7 and 8 say when it is
+            there; 8 that is while the byte equals word 8, and without this
+            bit while the byte is not zero; 16 its bytes wait in the asset of
+            word 9; 32 they wait in the section of word 9; 64 that section
+            is in XRAM; 128 the byte of word 7 is in XRAM
+         7  the address of the byte that tells whether it is there
+         8  the value of that byte
+         9  where its bytes wait until the program loads them: the name of an
+            asset, or the index of a section
+        10  where they begin in that
+        11  how many they are
+
+        A dict for each gives name, region (whether it is one), overlay and
+        holder (indexes or None), start, end, xram, and for some at_start,
+        sentinel (the address, $10000 up in XRAM, and the value or None) and waits
+        (the name or the index, whether in XRAM or None for an asset, the offset
+        and the count). Call it right before add_memory()."""
+        data = b""
+        for row in rows:
+            bits = row["xram"] | 2 * row.get("at_start", False)
+            at, value = row.get("sentinel") or (0, None)
+            bits |= 4 * ("sentinel" in row) | 8 * (value is not None) | 128 * (at > 0xFFFF)
+            place, xram, offset, count = row.get("waits") or (0, None, 0, 0)
+            if row.get("waits"):
+                bits |= 16 if xram is None else 32 | 64 * xram
+                place = strings.add(place) if xram is None else place
+            links = [0xFFFFFFFF if row[word] is None else row[word] for word in ("overlay", "holder")]
+            data += struct.pack("<12I", row["region"], strings.add(row["name"]), *links, row["start"], row["end"], bits,
+                                at & 0xFFFF, value or 0, place, offset, count)  # fmt: skip
+        self.add(".rp6.overlays", data, kind=Elf.MEMORY, link=len(self.sections) + 3, info=len(rows), align=4, entry=48)
+
+    def overlays(self):
+        """The records of .rp6.overlays as add_overlays() takes them."""
+        table = self.section(".rp6.overlays")
+        rows = []
+        for kind, name, overlay, holder, start, end, bits, at, value, place, offset, count in struct.iter_unpack(
+                "<12I", table.data if table else b""):
+            strings = self.sections[table.link].data
+            row = dict(name=Elf._string(strings, name), region=bool(kind), overlay=None if overlay == 0xFFFFFFFF else overlay,
+                       holder=None if holder == 0xFFFFFFFF else holder, start=start, end=end, xram=bool(bits & 1))  # fmt: skip
+            if not kind:
+                row["at_start"] = bool(bits & 2)
+            if bits & 4:
+                row["sentinel"] = at + 0x10000 * bool(bits & 128), value if bits & 8 else None
+            if bits & 16:
+                row["waits"] = Elf._string(strings, place), None, offset, count
+            elif bits & 32:
+                row["waits"] = place, bool(bits & 64), offset, count
+            rows.append(row)
+        return rows
 
     def memory(self):
-        """The rows of .mos.memory, with the names of the overlay and of the
+        """The rows of .rp6.memory, with the names of the overlay and of the
         region as text or None."""
-        table = self.section(".mos.memory")
+        table = self.section(".rp6.memory")
         rows = []
         for home, memory, overlay, region, *places in struct.iter_unpack("<6I", table.data if table else b""):
             strings = self.sections[table.link].data
@@ -1330,10 +1400,10 @@ class Dwarf:
                       language=0x13, comp_dir=0x1B, const_value=0x1C, producer=0x25, count=0x37, upper_bound=0x2F, declaration=0x3C,
                       specification=0x47,
                       data_member_location=0x38, bit_size=0x0D, data_bit_offset=0x6B, decl_file=0x3A, decl_line=0x3B, encoding=0x3E,
-                      external=0x3F, frame_base=0x40, address_class=0x33, type=0x49, ranges=0x55)  # fmt: skip
+                      external=0x3F, frame_base=0x40, address_class=0x33, type=0x49, ranges=0x55, artificial=0x34)  # fmt: skip
     ADDR, DATA2, DATA4, DATA8, STRING, UDATA, SDATA = 0x01, 0x05, 0x06, 0x07, 0x08, 0x0F, 0x0D
     REF4, SEC_OFFSET, EXPRLOC, FLAG_PRESENT = 0x13, 0x17, 0x18, 0x19
-    UNSIGNED = 0x07  # an encoding of a base type
+    SIGNED, UNSIGNED = 0x05, 0x07  # encodings of a base type
     # Operations of an expression, and the operands of all that have some: the
     # bytes of a number, "u" and "s" for a LEB128, and "b" for a block.
     OP_ADDR, OP_PLUS_UCONST, OP_PIECE, OP_ADDRX = 0x03, 0x23, 0x93, 0xA1
@@ -1370,15 +1440,25 @@ class Dwarf:
                              name=name, comp_dir=directory)  # fmt: skip
             self.types = {}
             self.lines = []
+            self.files = []  # those that define something, with code or without
             self.at = None  # where it is in .debug_info, once it is written
 
+        def file_names(self):
+            """The files of the line number program, each at its number:
+            first that of the unit, then those of the lines as they come,
+            then the others."""
+            used = (file for rows, _ in self.lines for _, file, _ in rows)
+            return [*dict.fromkeys(filter(None, [self.attributes.get("name"), *used, *self.files]))]
+
         def number(self, size, each=None):
-            """The type of an unsigned number, or of an array of them for a
-            size that no number has. each is the size of an element."""
+            """The type of what has only a size: byte, word or dword, or an
+            array of them for a size that none has. each is the size of an
+            element."""
             if each not in (1, 2, 4) or size % each:
                 each = size if size in (1, 2, 4) and not each else 1
             if each not in self.types:
-                self.types[each] = self.add("base_type", name=f"uint{each * 8}", encoding=Dwarf.UNSIGNED, byte_size=each)
+                name = {1: "byte", 2: "word", 4: "dword"}[each]
+                self.types[each] = self.add("base_type", name=name, encoding=Dwarf.UNSIGNED, byte_size=each)
             return self.types[each] if size == each else self.array(self.types[each], size // each)
 
         def array(self, of, count):
@@ -1386,6 +1466,17 @@ class Dwarf:
                 self.types[of, count] = array = self.add("array_type", type=of)
                 array.add("subrange_type", count=count)
             return self.types[of, count]
+
+    @staticmethod
+    def file_name(path, directory):
+        """How a unit of a directory names a file: from that directory, with
+        /, when the file is in it, and else the whole path."""
+        path = os.path.abspath(os.path.join(directory, path))
+        try:
+            inside = os.path.relpath(path, directory)
+        except ValueError:  # on another drive
+            return path
+        return path if inside.split(os.sep)[0] == os.pardir else inside.replace(os.sep, "/")
 
     def __init__(self):
         self.units = []
@@ -1511,8 +1602,7 @@ class Dwarf:
     @staticmethod
     def _lines(unit):
         """The line number program of a unit."""
-        used = (file for rows, _ in unit.lines for _, file, _ in rows)
-        files = [*dict.fromkeys(filter(None, [unit.attributes.get("name"), *used]))]
+        files = unit.file_names()
         number = {file: i for i, file in enumerate(files)}
         base, span, first = -5, 14, 13
         program = bytearray()
@@ -1533,8 +1623,9 @@ class Dwarf:
                 program.append(step * span + more - base + first)
                 at, line = addr, to
             program += b"\2" + Dwarf.uleb(end - at) + b"\0\1\1"  # DW_LNE_end_sequence
-        # A path, and the directory that it is from: always the first. File 0
-        # is that of the unit.
+        # A path, and the directory that it is from: always the first, that
+        # of the unit. A path that is not in it is whole, and a reader joins
+        # no directory to it. File 0 is that of the unit.
         table = b"\1\1\x08\1" + unit.attributes["comp_dir"].encode() + b"\0"
         table += b"\2\1\x08\2\x0b" + Dwarf.uleb(len(files))
         for file in files:
@@ -1737,8 +1828,8 @@ class Dwarf:
 
     @staticmethod
     def member(die, name):
-        """The member of a struct with a name, and its offset in bits, or None.
-        The members of one without a name count as those of the struct."""
+        """The member of a structure with a name, and its offset in bits, or None.
+        The members of one without a name count as those of the structure."""
         for part in die.children if die else ():
             if part.tag != "member":
                 continue
@@ -1783,7 +1874,8 @@ class Dwarf:
                 values = {None: next(iter(values.values()))}
             for source, value in values.items():
                 if source not in units:
-                    units[source] = self.unit(source, root, "rp6502.py", Dwarf.C89)
+                    file = source and Dwarf.file_name(source, root).replace(os.sep, "/")
+                    units[source] = self.unit(file, root, "rp6502.py", Dwarf.C89)
                 if -(1 << 63) <= value < 1 << 63:
                     units[source].add("constant", name=name, const_value=value)
 
@@ -1792,7 +1884,7 @@ class Dwarf:
         abbrevs = elf.section(".debug_abbrev")
         abbrevs = abbrevs.size if abbrevs else 0
         for unit in self.units:
-            if unit.lines:
+            if unit.lines or unit.files:
                 unit.attributes["stmt_list"] = Dwarf.SEC_OFFSET, elf.append(".debug_line", self._lines(unit))
             # Twice, as a Die can refer to a later one.
             for _ in range(2):
@@ -1827,7 +1919,11 @@ class Cc65:
                 fields = {k: v.strip('"') for k, v in re.findall(r'(\w+)=("[^"]*"|[^,\n]*)', rest)}
                 if "id" in fields:
                     self.records[kind][int(fields["id"])] = fields
-        self.sizes = sizes
+        # By the name that a unit has for its source.
+        self.sizes = {
+            name: {Dwarf.file_name(source, root).replace(os.sep, "/"): size for source, size in by.items()}
+            for name, by in sizes.items()
+        }
         self.elf = Elf()
         self.dwarf = Dwarf()
         self.root = root
@@ -1836,9 +1932,11 @@ class Cc65:
         self.sources = self.find_sources()
         self.units = {}  # by source
         self.strings, self.symbols = Strings(), []
+        self.declared = []  # a Die and the sym that it describes
         self.add_names()
         for source, runs in self.lines().items():
             self.unit(source).lines = runs
+        self.add_declarations()
 
     def write_to(self):
         """Adds what the units have, and returns the Elf."""
@@ -1894,9 +1992,7 @@ class Cc65:
     def path(self, file):
         """The path of a file from the project folder, with /."""
         path = os.path.realpath(os.path.join(self.root, file["name"]))
-        with contextlib.suppress(ValueError):  # on another drive
-            path = os.path.relpath(path, self.root)
-        return path.replace(os.sep, "/")
+        return Dwarf.file_name(path, self.root).replace(os.sep, "/")
 
     def unit(self, source):
         if source not in self.units:
@@ -1907,6 +2003,32 @@ class Cc65:
     def source(self, record):
         """The source that a sym or a csym is in."""
         return self.sources.get(int(self.records["scope"][int(record["scope"])]["mod"]))
+
+    def defined(self, sym):
+        """The path and the line that define a sym of assembly, or None. Of
+        C, cc65 tells only the line of the assembly that it made, and no
+        source of a library is here to show."""
+        source = self.source(sym)
+        if source and not source.endswith(".c"):
+            for id in self.ids(sym, "def"):
+                line = self.records["line"].get(id, {})
+                if line.get("type", "0") == "0" and int(line.get("line", 0)):
+                    return self.path(self.records["file"][int(line["file"])]), int(line["line"])
+        return None
+
+    def add_declarations(self):
+        """Tells of each Die the file and the line that define it. The file
+        is a number in the files of the lines of its unit, and one that has
+        no code gets its number after those."""
+        names = {}  # the files of each unit, once one is added to them
+        for die, sym in self.declared:
+            place = self.defined(sym)
+            if place:
+                unit = self.unit(self.source(sym))
+                if place[0] not in unit.files:
+                    unit.files.append(place[0])
+                    names[id(unit)] = unit.file_names()
+                die.attributes.update(decl_file=names[id(unit)].index(place[0]), decl_line=place[1])
 
     def lines(self):
         """The runs of code by source, as Dwarf.Unit has them. The lines of C
@@ -1963,11 +2085,17 @@ class Cc65:
                 self.add_routine(c_name or name, value, size, routines[id], parts, labels)
             elif sym.get("type") == "lab" and self.elf.sections[home % 0xFFF1].flags & Elf.EXEC:
                 kind = "function" if c_name else None
+                if self.defined(sym):
+                    die = self.unit(self.source(sym)).add("label", name=c_name or name, low_pc=(Dwarf.ADDR, value))
+                    self.declared.append((die, sym))
             elif sym.get("type") == "lab" and c_name and re.match("[A-Za-z]", c_name):
                 kind = "object"
                 size = self.add_variable(c_name, value, size, seg, labels, sym)
             elif name == "c_sp":
                 self.symbols += [Elf.Symbol(f"__rc{i}", value + i, 0, None, Elf.ABSOLUTE) for i in (0, 1)]
+            elif sym.get("type") == "lab" and seg is not None and self.defined(sym):
+                # A place of assembly that C has no name for.
+                size = self.add_variable(name, value, size, seg, labels, sym)
             for text in (name, c_name):
                 if text:
                     self.strings.add(text)
@@ -1983,8 +2111,9 @@ class Cc65:
                 form = unit.add("structure_type", byte_size=size)  # nothing tells what is in it
             else:
                 form = unit.array(unit.number(size // count), count) if count else unit.number(size)
-            unit.add("variable", name=name, type=form, external=True,
-                     location=b"\x03" + value.to_bytes(4, "little"))  # fmt: skip
+            die = unit.add("variable", name=name, type=form, external=True,
+                           location=b"\x03" + value.to_bytes(4, "little"))  # fmt: skip
+            self.declared.append((die, sym))
         return size
 
     def room(self, value, seg, labels):
@@ -2002,6 +2131,7 @@ class Cc65:
         base = b"\x92\x80\x80\x0c" + Dwarf.sleb(room)
         die = unit.add("subprogram", name=name, external=True, low_pc=(Dwarf.ADDR, start),
                             high_pc=(Dwarf.DATA4, size), frame_base=base)  # fmt: skip
+        self.declared.append((die, self.records["sym"][int(scope["sym"])]))
         places = sorted({offset for _, offset in autos if offset is not None} | {0})
         for auto, offset in autos:
             # A parameter in a register has no place, and the leftmost one on
@@ -2028,8 +2158,7 @@ class Symbols(dict):
     A lookup takes a name, or a source file's path from the project folder,
     a /, and a name, as in "src/game.c/events". A path picks the Lines of
     that file. A name with no Line of its own in the file is the name of
-    the whole program. A . leads to a part of a struct, as in "player.x",
-    and .size is the size."""
+    the whole program. A . leads to a part of a structure, as in "player.x"."""
 
     # kind is "define" or "address". value is None for a variable that is not
     # in the program or not in one place, path for what is the same in every
@@ -2042,10 +2171,8 @@ class Symbols(dict):
     # What each lookup reads, and why a Line does not have it.
     _FORMS = {
         "": ("value", None),
-        "address": ("value", "is a #define"),
-        "define": ("value", "is not a #define"),
-        "sizeof": ("size", "has no size"),
-        "countof": ("count", "is not an array"),
+        "size": ("size", "has no size"),
+        "len": ("count", None),
     }
 
     def __init__(self, path):
@@ -2053,7 +2180,7 @@ class Symbols(dict):
         super().__init__()
         self.lines = {}
         self.overlays = {}  # the name of the region of each
-        self.types = {}  # the structs, by name
+        self.types = {}  # the structures and unions, by name
         try:
             self._read(path if isinstance(path, Elf) else Elf.read(path))
         except FileNotFoundError:
@@ -2073,11 +2200,13 @@ class Symbols(dict):
                 self.overlays[overlay] = region
                 owners[unit] = overlay
         units = Dwarf.read(elf)
+        labels = set()  # the names that cc65 has only a place for
+        whole = False  # whether rp6asm.py made it, where each other name is a segment, a region or an overlay
         of = [u.attributes.get("comp_dir") for u in units if u.attributes.get("producer") == "rp6502.py"]
         for unit in units:
             folder, path = unit.attributes.get("comp_dir", ""), unit.attributes.get("name")
             if unit.attributes.get("producer") == "rp6asm.py":
-                path = None  # it is all one program
+                path, whole = None, True  # it is all one program
             if path:
                 with contextlib.suppress(ValueError):  # on another drive
                     path = os.path.relpath(os.path.join(folder, path), of[0] if of else folder)
@@ -2087,13 +2216,19 @@ class Symbols(dict):
             gone = None if unit.attributes.get("producer") in ("rp6asm.py", "cc65") else 0
             for die in unit.children:
                 self._add_die(die, path, owners.get(unit.at), gone)
+                if die.tag == "label" and unit.attributes.get("producer") == "cc65":
+                    labels.add(die.attributes.get("name"))
         known = set(self.lines)
         for name, value, size, _, home in elf.symbols():
             # Link-time optimization gives a static that has the name of
             # another a number, as in hit.6. No name of C has a dot.
             name = re.sub(r"\.\d+$", "", name)
             if name not in known:
-                self._add(Symbols.Line(name, "address", value, size or None, None, None, *homes.get(home, (None if home == Elf.ABSOLUTE else "ram", None))))
+                self._add(Symbols.Line(name, "address", value, size if size or whole else None, None, None, *homes.get(home, (None if home == Elf.ABSOLUTE else "ram", None))))
+            elif size and name in labels:
+                # Bytes among the code: the linker tells their size.
+                self.lines[name] = [line._replace(size=size) if line.value == value and line.size is None else line
+                                    for line in self.lines[name]]  # fmt: skip
 
     def _add(self, line):
         lines = self.lines.setdefault(line.name, [])
@@ -2116,37 +2251,33 @@ class Symbols(dict):
         elif die.tag in ("subprogram", "label") and "low_pc" in have:
             memory = "xram" if have.get("address_class") == 1 else "ram"
             value = None if have["low_pc"] == gone else have["low_pc"]
-            self._add(Symbols.Line(name, "address", value, None, None, path, memory, overlay))
-        elif die.tag in ("structure_type", "typedef") and Dwarf.measure(die)[0]:
+            self._add(Symbols.Line(name, "address", value, have.get("byte_size"), None, path, memory, overlay))
+        elif die.tag in ("structure_type", "union_type", "typedef") and Dwarf.measure(die)[0]:
             self.types.setdefault(name, die)
 
     def _part(self, name):
-        """The Lines of a name with a . that leads to a part of a struct."""
+        """The Lines of a name with a . that leads to a part of a structure."""
         at = name.find(".")
         while at > 0:
             owner, parts = name[:at], name[at + 1 :].split(".")
-            # Of a name without the part, as a routine, the struct can have it.
+            # Of a name without the part, as a routine, the structure can have it.
             struct = [Symbols.Line(owner, "define", 0, type=self.types[owner])] if owner in self.types else []
             for lines in self.lines.get(owner, []), struct:
                 found = [line for line in (self._member(line, name, parts) for line in lines) if line]
                 if found:
                     return found
-            if struct or owner in self.lines:
-                return []
+            # An overlay is a name too, and what is in it begins with that.
             at = name.find(".", at + 1)
         return []
 
     @staticmethod
     def _member(line, name, parts):
         form, offset, width = line.type, 0, None
-        for i, part in enumerate(parts):
+        for part in parts:
             struct = Dwarf.plain(form)
             if struct and struct.tag == "array_type":  # the first one has the names
                 struct = Dwarf.plain(struct.attributes.get("type"))
             found = Dwarf.member(struct, part)
-            if part == "size" and not found and i + 1 == len(parts):
-                size = Dwarf.measure(form)[0]
-                return size and Symbols.Line(name, "define", size, None, None, line.path)
             if not found:
                 return None
             member, start = found
@@ -2169,6 +2300,8 @@ class Symbols(dict):
         """The value, and the Line that it is from."""
         where, slash, name = text.rpartition("/")
         lines = self.lines.get(name) or self._part(name)
+        if form and not lines and name in self.types:
+            lines = [Symbols.Line(name, "define", None, *Dwarf.measure(self.types[name]))]
         if slash:
             own = [s for s in lines if s.path == where]
             lines = own or [s for s in lines if s.path is None] or lines[: len(lines) == 1]
@@ -2176,15 +2309,14 @@ class Symbols(dict):
             raise KeyError(f"symbol '{text}' is not defined")
         field, why = Symbols._FORMS[form]
         if form:
-            kind = "define" if form == "define" else "address"
-            kept = [s for s in lines if s.kind == kind]
+            kept = [s for s in lines if s.kind == "address" or getattr(s, field) is not None]
         else:
             kept = lines
         values = {getattr(s, field) for s in kept}
         # A size or a count that one Line has and another has not is
         # ambiguous, so it is refused only when no Line has it.
-        if not kept or values == {None} and form in ("sizeof", "countof"):
-            raise KeyError(f"'{text}' {why}")
+        if form and values <= {None}:
+            raise KeyError(f"'{text}' {why}" if why else "object of type 'int' has no len()")
         if len(values) == 1 and None not in values:
             return values.pop(), kept[0]
         if values == {None}:
@@ -2196,21 +2328,13 @@ class Symbols(dict):
     def __missing__(self, name):
         return self._find("", name)
 
-    def address(self, name):
-        """The address of a variable, a function or a label."""
-        return self._find("address", name)
-
-    def define(self, name):
-        """The value of a #define."""
-        return self._find("define", name)
-
     def sizeof(self, name):
-        """The size of a variable in bytes."""
-        return self._find("sizeof", name)
+        """The size of a variable, a structure, a segment and the like in bytes."""
+        return self._find("size", name)
 
-    def countof(self, name):
+    def len(self, name):
         """The number of elements of an array."""
-        return self._find("countof", name)
+        return self._find("len", name)
 
     @staticmethod
     def text(value: int) -> str:
@@ -2548,7 +2672,9 @@ Ran = collections.namedtuple("Ran", "stdout stderr code")
 
 class Emu:
     """An emulator that a test drives with the lines of a script, as
-    emu("run 5"). sym is the Symbols of the program. The command is
+    emu("run 5"), and a value comes back as Python has it: emu("lives") is
+    an address, and emu("val(lives)") what is there, a tuple for a structure.
+    sym is the Symbols of the program. The command is
     $RP6502_EMU --script - <args> <the emulator's words of sys.argv[1:]>,
     with the ROM arguments after -- from one of the two. A with statement
     closes the emulator, or kills it when the block raises.
@@ -2826,7 +2952,7 @@ class Emu:
         if not reply:
             raise ScriptError("the emulator has exited")
         word, _, value = reply.partition(" ")
-        value = json.loads(value)
+        value = ast.literal_eval(value)
         if word == "fail":
             raise ScriptError(value, value)
         return value

@@ -19,6 +19,7 @@
 #include "sokol/util/sokol_gl.h"
 #ifdef EMU_WITH_DEBUGGER
 #include "host/sokol/dbg/dbgui.h"
+#include "host/sokol/dbg/sched.h"
 #include "core/dap/dap.h"
 #endif
 #include "host/sokol/app/entry.h"
@@ -44,6 +45,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef __linux__
+#include <EGL/egl.h>
+#include <X11/Xlib.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 static struct
 {
@@ -64,6 +72,13 @@ void app_set_break(bool (*asked)(void), void (*leave)(void))
 {
     app_break_asked = asked;
     app_break_leave = leave;
+}
+
+static bool app_fullscreen;
+
+void app_set_fullscreen(bool on)
+{
+    app_fullscreen = on;
 }
 
 void app_set_unpaced(bool on)
@@ -89,24 +104,37 @@ static void app_flag(evq_kind_t kind, bool on)
     evq_to_machine(kind, &b, 1);
 }
 
-/* Whether the last present waited for the display, and when the callbacks came
- * and went, for the display ticks the machine is paced by (run.h). */
+/* Whether the window presents at the display's callbacks, which it does
+ * until the display is known not to pace them at a rate the machine follows,
+ * and when the callbacks came and went, for the display ticks the machine is
+ * paced by (run.h). */
 static uint64_t entered_ns, returned_ns;
-static bool paced, shown_new;
+static bool paced = true, shown_new;
 /* How long the window's own work after its wait for the machine took last
  * time, which the wait leaves room for before the display wants the next
  * present. */
 static uint64_t work_ns;
 #define WORK_MARGIN_NS 1000000
-/* Callbacks whose present does not wait, and every how many of them one goes
- * at once: a half second's. */
+/* Callbacks that are not the display's, and out of every how many of them, a
+ * half second's, the last UNPACED_RUN go at once: what those took, and
+ * whether the present of each waited. */
 static unsigned unpaced_presents;
+static uint64_t probe_ns;
+static bool probe_waited;
 #define UNPACED_PROBE 30
+#define UNPACED_RUN 2
 /* A present that waits for the display holds the thread for milliseconds and
  * one that waits for nothing returns in microseconds, so two milliseconds
  * between the stamp taken before the upload and the next callback tells the
  * two apart. */
 #define PRESENT_WAIT_NS 2000000
+
+#ifdef EMU_WITH_DEBUGGER
+/* For the debugger's Timing window: when the last callback left, and what
+ * the sound device's thread spent making sound. */
+static uint64_t left_ns;
+static _Atomic uint64_t sound_ns;
+#endif
 
 /* The title says what the window is doing with the pointer, and whether the
  * program has stopped, as the machine last told it. */
@@ -143,9 +171,16 @@ static void update_title(int v)
  * web player has its own sound (host/web/audio.c). */
 static void app_sound(float *dst, int frames, uint32_t rate)
 {
+#ifdef EMU_WITH_DEBUGGER
+    const uint64_t t0 = dbg_is_active() ? os_mono_ns() : 0;
+#endif
     aud_set_sink_rate(rate);
     aud_render(dst, frames);
     wav_play(dst, frames, rate);
+#ifdef EMU_WITH_DEBUGGER
+    if (dbg_is_active())
+        atomic_fetch_add(&sound_ns, os_mono_ns() - t0);
+#endif
 }
 #endif
 
@@ -168,6 +203,9 @@ void app_init(void)
 #endif
     gfx_setup();
     host_window_init();
+#ifndef __EMSCRIPTEN__
+    prompt_open_setup();
+#endif
     input_locks();
 #ifdef EMU_WITH_DEBUGGER
     if (dbg_is_active())
@@ -191,9 +229,52 @@ void app_frame(void)
      * and while the machine follows the display, whose callbacks at 240 Hz are
      * so close that one late leaves the next present little to wait for. A
      * display that stops pacing is seen by the pace first. */
-    paced = !returned_ns || now - returned_ns >= PRESENT_WAIT_NS || (paced && (shown_new || input_status()->follows));
+    const bool blocked = !returned_ns || now - returned_ns >= PRESENT_WAIT_NS;
     const uint64_t dt = entered_ns ? now - entered_ns : VGA_FRAME_NS;
     entered_ns = now;
+    /* Which of a run of UNPACED_PROBE callbacks that are not the display's
+     * this one is: the last UNPACED_RUN go at once, and the ones after each
+     * of those come a display's period later, if a display paces them. */
+    const unsigned nth = paced ? 0 : unpaced_presents++ % UNPACED_PROBE;
+    const bool probe = !paced && nth >= UNPACED_PROBE - UNPACED_RUN;
+    if (paced)
+    {
+        paced = blocked || shown_new || input_status()->follows;
+#ifndef __EMSCRIPTEN__
+        /* A display the machine does not follow would have each of the
+         * machine's frames presented as often as it calls back: 2.4 times at
+         * 144 Hz, and more where a present is a copy of the window that
+         * takes as long as a fast display's wait. The window shows each
+         * frame once instead, as where no display paces. A page cannot keep
+         * its callback waiting, so the web player has no such choice. */
+        if (run_display_other())
+            paced = false;
+#endif
+        unpaced_presents = 0;
+    }
+    else if (nth == 0 || nth > UNPACED_PROBE - UNPACED_RUN)
+    {
+        /* A callback after one that went at once. Past the last of them the
+         * run says what display there is, and one that a whole number of
+         * times makes a machine frame is the display's callbacks again, to
+         * be measured from the start. */
+        probe_ns = (nth == 0 ? probe_ns : 0) + dt;
+        probe_waited = blocked && (nth != 0 || probe_waited);
+        if (nth == 0 && unpaced_presents > 1 && probe_waited && pace_fits((int64_t)probe_ns / UNPACED_RUN))
+        {
+            paced = true;
+            run_display_forget();
+        }
+    }
+#ifdef EMU_WITH_DEBUGGER
+    /* From when the last callback left until this one came the window was
+     * in its present. Where the machine follows the display that is the
+     * display's wait, which costs nothing; anywhere else it is counted
+     * whole, because a present that copies the window for milliseconds and
+     * one that waits that long look the same from here. */
+    if (dbg_is_active() && left_ns && !input_status()->follows)
+        sched_spent(SCHED_PRESENT, now - left_ns);
+#endif
 
     /* What the frames due at this callback read is sent first, so they see it
      * at the age the events before the callback have: the lock keys and the
@@ -203,6 +284,9 @@ void app_frame(void)
     gamepad_input_poll();
 #endif
     input_locks();
+#ifdef EMU_WITH_DEBUGGER
+    uint64_t input_ns = os_mono_ns() - now;
+#endif
 
     /* The machine runs the frames due, and the window waits for them as long
      * as it can and still make the display's next present. A present that
@@ -214,10 +298,10 @@ void app_frame(void)
         const int64_t left = period - (int64_t)work_ns - WORK_MARGIN_NS;
         room = (uint64_t)(left > period / 4 ? left : period / 4);
     }
-    else if (++unpaced_presents % UNPACED_PROBE == 0)
-        /* A present made at the machine's rate never waits on a display
-         * faster than it, so a display that does pace would never be seen
-         * to: now and then one goes straight after the last, to find out. */
+    else if (probe)
+        /* A present made at the machine's rate says nothing of the display,
+         * so one that could be followed would never be seen: now and then a
+         * few go straight after the last, to find out. */
         room = 0;
     else
     {
@@ -232,6 +316,12 @@ void app_frame(void)
             os_sleep_ns(soonest - now);
 #endif
         room = VGA_FRAME_NS;
+        /* A machine that is held makes no frame to wait for, and the
+         * callbacks are the debugger's, a frame apart: the wait is a
+         * frame's less what the last callback's work and present took. */
+        const uint64_t rest = work_ns + (now - returned_ns);
+        if (run_held())
+            room = rest < VGA_FRAME_NS ? VGA_FRAME_NS - rest : 0;
     }
     run_display(now, dt, paced, room);
     const uint64_t waited = os_mono_ns();
@@ -244,24 +334,31 @@ void app_frame(void)
     const bool quit = run_quit_asked();
 #ifdef EMU_WITH_DEBUGGER
     /* The debugger windows are built before the upload below, because
-     * dbgui_canvas_rect reports the dockspace central node only after a
-     * dbgui_draw and the canvas viewport is fitted into that rect.
-     *
-     * A dpi_scale of 1.0 makes ImGui units framebuffer pixels, so the UI scale,
-     * rather than a fractional display scale, sizes the bitmap font, and at a
-     * whole-multiple UI scale each texel lands on one pixel. */
+     * dbgui_canvas_rect reports the dockspace central node only once they
+     * are and the canvas viewport is fitted into that rect. */
+    uint64_t debugged = os_mono_ns();
+    input_ns += debugged - waited;
     if (dbg_is_active())
     {
         /* The debugger's windows read the machine as it stands, the one thing
-         * that takes the machine's lock (run.h). */
-        run_lock();
-        dbgui_new_frame(sapp_width(), sapp_height(), (double)dt / 1e9, 1.0f);
-        dbgui_draw();
-        run_unlock();
+         * that takes the machine's lock (run.h), and only in the callbacks
+         * that the overlay has work in. */
+        if (dbgui_frame_due(now, shown_new))
+        {
+            run_lock();
+            dbgui_frame(sapp_width(), sapp_height());
+            run_unlock();
+        }
+        if (dbgui_open_asked())
+            prompt_open();
+        debugged = os_mono_ns();
     }
 #endif
-    /* After dbgui_draw, because ImGui knows which item the pointer is over only
-     * once the windows for this frame are built. */
+#ifndef __EMSCRIPTEN__
+    prompt_open_task();
+#endif
+    /* After dbgui_frame, because ImGui knows which item the pointer is over only
+     * once its windows are built. */
     input_cursor_task();
     input_apply();
     update_title(title_variant());
@@ -289,8 +386,13 @@ void app_frame(void)
     work_ns = returned_ns - waited;
     gfx_upload(shown_new);
 #ifdef EMU_WITH_DEBUGGER
+    uint64_t flushed = 0;
     if (dbg_is_active())
+    {
+        const uint64_t t0 = os_mono_ns();
         dbgui_flush();
+        flushed = os_mono_ns() - t0;
+    }
 #endif
     gfx_begin_pass();
     gfx_blit();
@@ -300,6 +402,18 @@ void app_frame(void)
         dbgui_render();
 #endif
     gfx_end_pass();
+#ifdef EMU_WITH_DEBUGGER
+    if (dbg_is_active())
+    {
+        static uint64_t sound_was;
+        const uint64_t sound = atomic_load(&sound_ns);
+        left_ns = os_mono_ns();
+        sched_spent(SCHED_SOUND, sound - sound_was);
+        sound_was = sound;
+        sched_spent(SCHED_INPUT, input_ns + returned_ns - debugged);
+        sched_spent(SCHED_PRESENT, left_ns - returned_ns - flushed);
+    }
+#endif
 }
 
 
@@ -444,6 +558,7 @@ void app_cleanup(void)
     gamepad_input_stop();
 #endif
 #ifndef __EMSCRIPTEN__
+    prompt_open_end();
     if (aud_enabled())
         host_audio_close();
 #endif
@@ -473,6 +588,34 @@ void app_prepare(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt,
     gfx_prepare(scale, have_scale, out_w, out_h);
 }
 
+#ifdef __linux__
+/* Under WSL the GPU is reached through Mesa's D3D12 driver, which Mesa takes
+ * only when GALLIUM_DRIVER names it, and draws in software otherwise. EGL
+ * does not start at all with a driver that is not installed, so a child
+ * starts it first, with the driver named and no window, on a display that it
+ * opened as the window's is, and the name is set here only when that worked.
+ * The child's warnings are the ones EGL gives again when the window starts
+ * it. A driver that the user chose stays as it is. */
+static void app_wsl_gpu(void)
+{
+    if (getenv("GALLIUM_DRIVER") || getenv("MESA_LOADER_DRIVER_OVERRIDE") || getenv("LIBGL_ALWAYS_SOFTWARE") ||
+        access("/dev/dxg", F_OK))
+        return;
+    const pid_t pid = fork();
+    if (pid == 0)
+    {
+        setenv("GALLIUM_DRIVER", "d3d12", 1);
+        dup2(open("/dev/null", O_WRONLY), STDERR_FILENO);
+        Display *x11 = XOpenDisplay(NULL);
+        const EGLDisplay display = x11 ? eglGetDisplay((EGLNativeDisplayType)x11) : EGL_NO_DISPLAY;
+        _exit(display != EGL_NO_DISPLAY && eglInitialize(display, NULL, NULL) ? 0 : 1);
+    }
+    int status;
+    if (pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status))
+        setenv("GALLIUM_DRIVER", "d3d12", 1);
+}
+#endif
+
 #ifndef __EMSCRIPTEN__
 /* Every desktop's window. high_dpi asks for a backbuffer at the display's own
  * resolution, where without it the compositor stretches one at the logical
@@ -482,6 +625,9 @@ int entry_run(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt)
 {
     int win_w, win_h;
     app_prepare(fb, scale, have_scale, exit_on_halt, &win_w, &win_h);
+#ifdef __linux__
+    app_wsl_gpu();
+#endif
     sapp_run(&(sapp_desc){
         .init_cb = app_init,
         .frame_cb = app_frame,
@@ -490,11 +636,14 @@ int entry_run(uint32_t *fb, double scale, bool have_scale, bool exit_on_halt)
         .width = win_w,
         .height = win_h,
         .high_dpi = true,
+        .fullscreen = app_fullscreen,
         .swap_interval = 1,
         .window_title = "Picocomputer 6502",
         .enable_dragndrop = true,
         .enable_clipboard = true,
-        .clipboard_size = 65536,
+        .clipboard_size = APP_CLIPBOARD_SIZE,
+        /* Nothing here draws with depth. */
+        .depth_format = SAPP_PIXELFORMAT_NONE,
         .logger.func = app_log,
 #ifdef SOKOL_GLES3
         /* GLES 3.0 is all the drawing here needs. On Linux sokol would ask

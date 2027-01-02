@@ -145,11 +145,26 @@ void aud_set_stretch(double stretch);
  * debugger, the level repeats. Both return 0 then. */
 int aud_render(float *dst, int samples);
 
-/* Copies the rolling mono downmix of what was rendered, for waveform
- * display, and returns the slot the next sample goes to. dst holds
- * AUD_VIZ_SAMPLES. */
-#define AUD_VIZ_SAMPLES 4096
-int aud_viz_take(float *dst);
+/* A debugger's tap: the last AUD_TAP_SAMPLES native samples of each source
+ * as the mix summed it, and of the sum. The PSG's are the program's eight
+ * voices, the bell's is its voice alone. Off, the default, nothing is kept. */
+enum
+{
+    AUD_TAP_PCM_L,
+    AUD_TAP_PCM_R,
+    AUD_TAP_PSG_L,
+    AUD_TAP_PSG_R,
+    AUD_TAP_OPL,
+    AUD_TAP_BEL,
+    AUD_TAP_MIX_L,
+    AUD_TAP_MIX_R,
+    AUD_TAP_COUNT
+};
+#define AUD_TAP_SAMPLES 2048
+void aud_tap_set(bool on);
+
+/* Copies them, the oldest sample of each first. */
+void aud_tap_take(int16_t dst[AUD_TAP_COUNT][AUD_TAP_SAMPLES]);
 
 /* The mix as it stands: the two resamplers whose phase is continuous across
  * runs, the native samples made, the OPL2's drops, the PCM: device's

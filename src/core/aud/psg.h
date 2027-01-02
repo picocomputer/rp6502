@@ -31,6 +31,9 @@ void psg_sample(int16_t *left, int16_t *right);
 /* True while the bell steps to the same state every sample. */
 bool psg_bel_idle(void);
 
+/* The bell's share of the sample that psg_sample makes next. */
+void psg_bel_sample(int16_t *left, int16_t *right);
+
 /* Byte offset of the nine voices' structures: the program's eight at 0 to
  * 63, where the machine found the write in the block, then the bell's from
  * PSG_REGS_SIZE, from its sequencer. A write to a gate byte strikes or

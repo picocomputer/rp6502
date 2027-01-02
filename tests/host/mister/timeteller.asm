@@ -3,7 +3,7 @@
 
 .include "test.inc"
 
-start:  say     "asking the time\n"
+reset:  say     "asking the time\n"
 again:  time
         xstack_drop                     ; the time, which nothing reads
         bra     again

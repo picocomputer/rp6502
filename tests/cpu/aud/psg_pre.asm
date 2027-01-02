@@ -4,10 +4,8 @@
 
 .include "sound.inc"
 
-        .xram
-        * = $8000
-psg:    .bss    64
-        .end
+        .segment PSG, at=$8000, in=XRAM
+psg:    uint8 * 64
 
 ; Sets the frequency, 440 Hz times 3, and the duty.
 .macro tone
@@ -24,8 +22,8 @@ psg:    .bss    64
         jsr     delay
 .end
 
-        * = $0300
-start:  tone
+        .org $0300
+reset:  tone
         poke    psg+3, $00
         poke    psg+4, $00
         poke    psg+5, $00

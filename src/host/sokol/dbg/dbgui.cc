@@ -4,20 +4,21 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * On-screen machine debugger overlay, shown only in debug mode (--debug/--dap).
- * Hosts floooh/chips ui_dbg (disassembly), a forked ui_m6502 (CPU; our ui_w65c02.h,
- * with the 6510 I/O-port panel removed) and ui_m6522 (VIA) as VIEWS, plus small native
- * windows (run/step/breakpoints, RIA) that drive the one engine in dbg.c. Layout
- * persistence lives in dbgui_layout.cc. The DAP adapter drives the same dbg.c, so VS Code and
- * this overlay stay consistent. We never let ui_dbg drive the CPU: ui_dbg_tick
- * runs every cycle (heatmap/history/PC plus its breakpoint engine, the only
- * evaluator of the non-EXEC types), but a trap only files a break request with
- * dbg.c, which gates the CPU; we reflect its stop-state into ui_dbg for display.
- * We never set ui_dbg's step_mode, so it never self-steps.
+ * The Disassembler, Execution History and Breakpoints windows are ours (code.cc),
+ * as are the CPU's, the VIA's and the RIA's (chipwin.cc) and the small native
+ * ones here. The rest are floooh/chips views:
+ * the memory editor and map, and of ui_dbg its heatmap and stopwatch. All of
+ * them drive or read the one engine in dbg.c, which the DAP adapter drives too,
+ * so VS Code and this overlay stay consistent. ui_dbg never drives the CPU:
+ * ui_dbg_tick runs every cycle for its heatmap and stopwatch, we reflect dbg.c's
+ * stop-state into it, and we never set its step_mode, so it never self-steps.
+ * Layout persistence lives in dbgui_layout.cc.
  */
 
 #include "imgui.h"
 #include <string>
 #include "imgui_internal.h" /* chips ui_*.h reach a few internal ImGui APIs */
+#include "host/sokol/dbg/look.h"
 
 #include <algorithm>
 #include <vector>
@@ -27,31 +28,33 @@ extern "C"
 #include "core/aud/mix.h"
 #include "core/dap/program.h"
 #include "core/dap/dbg.h"
+#include "host/sokol/cli/place.h"
 #include "core/wdc/cpu.h"
 #include "core/wdc/phi2.h"
 #include "core/sys/sys.h"
 #include "core/ria/regs.h"
 #include "core/wdc/sram.h"
 #include "core/sys/xram.h"
-#include "core/str/oem.h" /* oem_get_code_page_run (RIA panel status) */
 #include "core/api/proc.h"
 #include "core/vga/vga_emu.h"
-#include "core/wdc/via.h"
 #include "host/host.h"
 #include "host/sokol/dbg/dbgui.h"        /* the C-callable entry points this TU defines */
 #include "host/sokol/dbg/dbgui_layout.h" /* ImGui-owned layout persistence (file side) */
+#include "host/sokol/dbg/code.h"         /* our Disassembler */
+#include "host/sokol/dbg/sched.h"        /* what hands out the overlay's work */
 #include "host/sokol/app/app.h"
 #include "host/sokol/app/gfx.h"      /* window-scale presets */
+#include "host/sokol/app/prompt.h"   /* the Open dialog */
 #include "host/sokol/app/run.h"      /* run_machine_ns */
 #include "osal/os.h"
 #include "core/rom/rom.h"        /* rom_read_asset (ROM Help viewer) */
 }
+#include "host/sokol/dbg/imgui_impl.h" /* the overlay's texture */
 #include "host/sokol/credits.h" /* EMU_CREDITS */
 #include "core/sys/version.h"
 #include "host/sokol/app/icon.h"    /* icon_desc() - Credits masthead icon */
 
 #include "chips/chips/w65c02.h" /* w65c02_t (type + macros; CHIPS_IMPL is in wdc/w65c02.c) */
-#include "chips/chips/m6522.h"  /* m6522_t (type; CHIPS_IMPL is in via.c) */
 
 #include "sokol/sokol_app.h"
 #include "sokol/sokol_gfx.h"
@@ -59,20 +62,13 @@ extern "C"
 
 /* chips UI headers — CHIPS_UI_IMPL is set by CMake on this TU only. Order per
  * ui_dbg.h's "include before the implementation" note. All come from
- * vendor/chips; only ui_ria.h/ui_ini.h below are ours. */
+ * vendor/chips; only ui_ini.h below is ours. */
 #include "chips/ui/ui_util.h"
 #include "chips/ui/ui_settings.h"
 #include "chips/ui/ui_chip.h"
-#include "chips/ui/ui_memedit.h"
-#include "chips/ui/ui_memmap.h"
-#include "chips/ui/ui_audio.h"
 #define CHIPS_UTIL_IMPL        /* emit w65c02dasm_op (the disassembler ui_dbg calls) */
 #include "chips/util/w65c02dasm.h"   /* WDC 65C02 disassembler */
-#include "chips/ui/ui_dasm.h"        /* after w65c02dasm.h (impl calls w65c02dasm_op) */
-#include "chips/ui/ui_w65c02.h"      /* CPU register window */
-#include "host/sokol/dbg/ui_ria.h"  /* our RIA debug window (bespoke, not a chips fork) */
 #include "host/sokol/dbg/ui_ini.h"  /* dummy elements: [RP6502][PICO] + [Window][Manager] */
-#include "chips/ui/ui_m6522.h"
 #include "chips/ui/ui_dbg.h"         /* disassembly/breakpoints */
 
 #include <cstdio>  /* snprintf, sscanf */
@@ -82,24 +78,34 @@ extern "C"
 static ui_dbg_t g_dbg;
 /* The desktop's clipboard as it was at the last paste into a debugger field. */
 static std::string g_clipboard_in;
-static ui_w65c02_t g_cpuwin;
-static ui_m6522_t g_viawin;
-static ui_memedit_t g_memedit;
-static ui_memmap_t g_memmap;
-static ui_ria_t g_ria;
-static ui_dasm_t g_dasm;
-static ui_audio_t g_audio;
-static float g_audio_samples[AUD_VIZ_SAMPLES];
+static bool g_cpu_open = false;      /* our "MOS 65C02 (CPU)" (chipwin.cc) */
+static bool g_via_open = false;      /* our "MOS 65C22 (VIA)" (chipwin.cc) */
+static bool g_mem_open = false;      /* our "Memory" (mem.cc) */
+static bool g_segments_open = false; /* our "Memory Segments" (mem.cc) */
+static bool g_ria_open = false;      /* our "RP6502 (RIA)" (chipwin.cc) */
+static bool g_audio_open = false;    /* our "Audio" (audio.cc) */
 static bool g_inited;
-static bool g_control_open = false;  /* the native "Debug Control" window */
+static bool g_source_open = false;   /* our "Source" (code.cc) */
+static bool g_stack_open = false;    /* our "Call Stack" (vars.cc) */
+static bool g_vars_open = false;     /* our "Variables" (vars.cc) */
+static bool g_prof_open = false;     /* our "Profiler" (prof.cc) */
+static bool g_heat_open = false;     /* our "Memory Heatmap" (heat.cc) */
+static bool g_history_open = false;  /* our "Execution History" (code.cc) */
+static bool g_breaks_open = false;   /* our "Breakpoints" (code.cc) */
+static bool g_code_open = false;     /* our "Disassembler" (code.cc) */
+static bool g_timing_open = false;   /* our "Timing" */
+static bool g_open_asked;            /* File > Open ROM, for after the machine's lock */
+static bool g_step_keys;             /* a window with the step keys has the focus */
 static bool g_credits_open = false;  /* the native "Credits" about box */
 static bool g_rom_help_open = false; /* the loaded ROM's "help" asset viewer */
 static float g_menu_h;              /* main-menu-bar height in ImGui points (see dbgui_menu_height) */
 
-/* UI scale. Native ProggyClean is DBGUI_FONT_BASE px; the Options menu offers these
- * multipliers, applied as style.FontSizeBase = base * scale each frame (font, in
- * dbgui_new_frame) and via style.ScaleAllSizes (widget spacing/padding/rounding,
- * rebuilt from g_style_base on change). Persisted via the [RP6502UI][Scale] ini section. */
+/* UI scale. The font is DBGUI_FONT_BASE px at 1.0x; the Options menu offers these
+ * multipliers, applied as style.FontScaleMain each frame (font, in dbgui_new_frame)
+ * and via style.ScaleAllSizes (widget spacing/padding/rounding, rebuilt from
+ * g_style_base on change). ProggyClean, a bitmap, is sharp only at whole multiples,
+ * so the scales between them take ProggyForever, the same letters as outlines.
+ * Persisted via the [RP6502UI][Look] ini section. */
 static const float DBGUI_FONT_BASE = 13.0f;
 static const struct
 {
@@ -110,11 +116,16 @@ static const struct
     {1.75f, "1.75x"}, {2.0f, "2.0x"}, {2.5f, "2.5x"},
 };
 static float g_ui_scale = 1.0f;
+static ImFont *g_font_bitmap, *g_font_vector;
 /* Pristine (unscaled) style captured in dbgui_init; dbgui_apply_ui_scale re-derives the
  * scaled sizes from it so repeated changes don't accumulate ScaleAllSizes' truncation. */
 static ImGuiStyle g_style_base;
 static bool g_style_base_valid = false;
-static int g_theme = 0; /* Options > Theme: 0=Dark 1=Light 2=Classic (session-only) */
+static int g_theme = LOOK_RP6_DARK; /* Options > Theme */
+static float g_alpha = 1.0f; /* Options > UI Alpha */
+static float g_bg_alpha;     /* Options > BG Alpha; 0 is the theme's own */
+static bool g_laid_out;      /* the windows were given their first places */
+static bool g_ini_windows;   /* the layout file named a window in [Chips] */
 
 /* Rebuild the widget metrics (spacing/padding/rounding/...) from the pristine base at
  * g_ui_scale, preserving the live theme colors + alpha. ScaleAllSizes truncates every
@@ -135,18 +146,40 @@ static void dbgui_apply_ui_scale(void)
     style.Alpha = alpha;
 }
 
-/* Select the UI scale, snapping to one of the offered multipliers; mark the ini dirty
- * so the choice survives a restart (a style change alone doesn't dirty ImGui). */
-static void dbgui_set_ui_scale(float scale)
+/* Select the UI scale, snapping to one of the offered multipliers. True when it
+ * changed, and the caller then marks the ini dirty so the choice survives a
+ * restart (a style change alone doesn't dirty ImGui). */
+static bool dbgui_set_ui_scale(float scale)
 {
     for (auto &e : DBGUI_UI_SCALES)
         if (fabsf(e.scale - scale) < 0.01f && g_ui_scale != e.scale)
         {
             g_ui_scale = e.scale;
             dbgui_apply_ui_scale();
-            ImGui::GetIO().WantSaveIniSettings = true;
-            return;
+            return true;
         }
+    return false;
+}
+
+/* The theme's colors, then the two alphas of the Options menu over them. */
+static void dbgui_apply_theme(void)
+{
+    look_apply(g_theme);
+    ImGuiStyle &style = ImGui::GetStyle();
+    style.Alpha = g_alpha;
+    if (g_bg_alpha > 0.0f)
+        style.Colors[ImGuiCol_WindowBg].w = g_bg_alpha;
+}
+
+/* A text that can be selected and copied, which fills the rest of the window. */
+static void dbgui_text_block(const char *id, const char *text)
+{
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+    ImGui::InputTextMultiline(id, const_cast<char *>(text), std::strlen(text) + 1, ImVec2(-FLT_MIN, -FLT_MIN),
+                              ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 }
 
 /* Credits masthead: 64x64 icon + RP6502-EMU title (integer-scaled bitmap font). */
@@ -253,119 +286,25 @@ static uint8_t mem_read(int layer, uint16_t addr, void *user)
     return mem_peek(addr);
 }
 
-/* ui_memedit callbacks. Layer 0 is RAM ($0000-$FFEF of the 6502 space; the RIA
- * register file lives in it at $FFE0); layer 1 is XRAM, which the system maps at $10000-$1FFFF (its
- * own 64KB bank — the 6502 reaches it only through the RIA's RW0/RW1 windows);
- * layer 2 is the 512-byte RIA xstack ($000-$1FF, a top-down LIFO). dbgui_draw
- * scopes the window's max_addr to 512 while that layer is selected, so the editor
- * only addresses $000-$1FF there; the bound below is a defensive guard. */
-static uint8_t memedit_read(int layer, uint16_t addr, void *user)
-{
-    (void)user;
-    switch (layer)
-    {
-    case 1:
-        return xram[addr];
-    case 2:
-        return addr < XSTACK_SIZE ? xstack[addr] : 0;
-    default:
-        return mem_peek(addr);
-    }
-}
-
-static void memedit_write(int layer, uint16_t addr, uint8_t data, void *user)
-{
-    (void)user;
-    switch (layer)
-    {
-    case 1:
-        xram[addr] = data;
-        break;
-    case 2:
-        if (addr < XSTACK_SIZE)
-            xstack[addr] = data;
-        break;
-    default:
-        mem_poke(addr, data);
-        break;
-    }
-}
-
-/* The native control window: run state + step/continue/pause + breakpoints, all
- * driving dbg.c (the same engine VS Code drives over DAP). */
-static void draw_control(void)
-{
-    if (!g_control_open)
-        return;
-    if (ImGui::Begin("Debug Control", &g_control_open))
-    {
-        const bool stopped = dbg_is_stopped();
-        if (!sys_running())
-            ImGui::Text("exited (code %d)", proc_get_exit_code()); /* no CPU to step/pause */
-        else if (stopped)
-            ImGui::Text("STOPPED at $%04X", dbg_stop_pc());
-        else
-            ImGui::TextUnformatted("running");
-
-        if (stopped)
-        {
-            if (ImGui::Button("Continue"))
-                dbg_continue();
-            ImGui::SameLine();
-            if (ImGui::Button("Step Into"))
-                dbg_step(DBG_STEP_INSTR);
-            ImGui::SameLine();
-            if (ImGui::Button("Step Over"))
-                dbg_step(DBG_STEP_LINE_OVER);
-        }
-        else if (sys_running() && ImGui::Button("Pause"))
-            dbg_request_pause();
-
-        ImGui::Separator();
-        static char bpbuf[8] = "";
-        ImGui::SetNextItemWidth(80);
-        ImGui::InputText("hex", bpbuf, sizeof bpbuf, ImGuiInputTextFlags_CharsHexadecimal);
-        unsigned a = 0;
-        ImGui::SameLine();
-        if (ImGui::Button("Add BP") && std::sscanf(bpbuf, "%x", &a) == 1)
-            dbg_add_breakpoint((uint16_t)a);
-        ImGui::SameLine();
-        if (ImGui::Button("Del BP") && std::sscanf(bpbuf, "%x", &a) == 1)
-            dbg_remove_breakpoint((uint16_t)a);
-
-        ImGui::TextUnformatted("Breakpoints:");
-        bool first_bp = true;
-        for (int addr = 0; addr <= 0xFFFF; addr++)
-            if (dbg_has_breakpoint((uint16_t)addr))
-            {
-                if (!first_bp)
-                    ImGui::SameLine();
-                first_bp = false;
-                ImGui::Text("$%04X", addr);
-            }
-    }
-    ImGui::End();
-}
-
 /* Third-party credits, the same text --credits prints. */
 static void draw_credits(void)
 {
     if (!g_credits_open)
         return;
-    ImGui::SetNextWindowSize(ImVec2(620, 420), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(620 * g_ui_scale, 420 * g_ui_scale), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Credits", &g_credits_open))
     {
         const float icon = 64.0f * g_ui_scale;
         ImGui::Image(g_credits_icon_texid, ImVec2(icon, icon));
         ImGui::SameLine();
         /* Title tracks the UI scale so it stays balanced with the (also scaled) icon. */
-        ImGui::PushFont(nullptr, DBGUI_FONT_BASE * CREDITS_TITLE_SCALE * g_ui_scale);
+        ImGui::PushFont(nullptr, DBGUI_FONT_BASE * CREDITS_TITLE_SCALE);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (icon - ImGui::GetTextLineHeight()) * 0.5f);
         ImGui::TextUnformatted("RP6502-EMU");
         ImGui::PopFont();
         ImGui::TextUnformatted(version_string());
         ImGui::Spacing();
-        ImGui::TextUnformatted(EMU_CREDITS);
+        dbgui_text_block("##credits", EMU_CREDITS);
     }
     ImGui::End();
 }
@@ -386,84 +325,13 @@ static void draw_rom_help(void)
     }
     if (!g_rom_help_open)
         return;
-    ImGui::SetNextWindowSize(ImVec2(560, 480), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(560 * g_ui_scale, 480 * g_ui_scale), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("ROM Help", &g_rom_help_open))
     {
-        ImGui::PushTextWrapPos(0.0f); /* wrap at the window's right edge */
-        ImGui::TextUnformatted(have_help ? help : "This ROM has no help.");
-        ImGui::PopTextWrapPos();
+        dbgui_text_block("##help", have_help ? help : "This ROM has no help.");
     }
     ImGui::End();
 }
-
-/* Pin diagrams for the chip windows. ui_chip requires a named desc with pins. */
-static const ui_chip_pin_t pins_6502[] = {
-    {"D0", 0, W65C02_D0},
-    {"D1", 1, W65C02_D1},
-    {"D2", 2, W65C02_D2},
-    {"D3", 3, W65C02_D3},
-    {"D4", 4, W65C02_D4},
-    {"D5", 5, W65C02_D5},
-    {"D6", 6, W65C02_D6},
-    {"D7", 7, W65C02_D7},
-    {"RW", 9, W65C02_RW},
-    {"SYNC", 10, W65C02_SYNC},
-    {"RDY", 11, W65C02_RDY},
-    {"IRQ", 12, W65C02_IRQ},
-    {"NMI", 13, W65C02_NMI},
-    {"RES", 14, W65C02_RES},
-    {"A0", 16, W65C02_A0},
-    {"A1", 17, W65C02_A1},
-    {"A2", 18, W65C02_A2},
-    {"A3", 19, W65C02_A3},
-    {"A4", 20, W65C02_A4},
-    {"A5", 21, W65C02_A5},
-    {"A6", 22, W65C02_A6},
-    {"A7", 23, W65C02_A7},
-    {"A8", 24, W65C02_A8},
-    {"A9", 25, W65C02_A9},
-    {"A10", 26, W65C02_A10},
-    {"A11", 27, W65C02_A11},
-    {"A12", 28, W65C02_A12},
-    {"A13", 29, W65C02_A13},
-    {"A14", 30, W65C02_A14},
-    {"A15", 31, W65C02_A15},
-};
-
-static const ui_chip_pin_t pins_6522[] = {
-    {"D0", 0, M6522_D0},
-    {"D1", 1, M6522_D1},
-    {"D2", 2, M6522_D2},
-    {"D3", 3, M6522_D3},
-    {"D4", 4, M6522_D4},
-    {"D5", 5, M6522_D5},
-    {"D6", 6, M6522_D6},
-    {"D7", 7, M6522_D7},
-    {"RS0", 9, M6522_RS0},
-    {"RS1", 10, M6522_RS1},
-    {"RS2", 11, M6522_RS2},
-    {"RS3", 12, M6522_RS3},
-    {"RW", 14, M6522_RW},
-    {"CS1", 15, M6522_CS1},
-    {"CS2", 16, M6522_CS2},
-    {"IRQ", 17, M6522_IRQ},
-    {"PA0", 20, M6522_PA0},
-    {"PA1", 21, M6522_PA1},
-    {"PA2", 22, M6522_PA2},
-    {"PA3", 23, M6522_PA3},
-    {"PA4", 24, M6522_PA4},
-    {"PA5", 25, M6522_PA5},
-    {"PA6", 26, M6522_PA6},
-    {"PA7", 27, M6522_PA7},
-    {"PB0", 28, M6522_PB0},
-    {"PB1", 29, M6522_PB1},
-    {"PB2", 30, M6522_PB2},
-    {"PB3", 31, M6522_PB3},
-    {"PB4", 32, M6522_PB4},
-    {"PB5", 33, M6522_PB5},
-    {"PB6", 34, M6522_PB6},
-    {"PB7", 35, M6522_PB7},
-};
 
 /* ---- Layout persistence: the config file is owned by ImGui's settings system.
  * Two custom ImGuiSettingsHandlers (registered in dbgui_init) ride in that ini:
@@ -479,14 +347,21 @@ static void dbgui_collect_settings(void)
 {
     ui_settings_init(&g_settings);
     ui_dbg_save_settings(&g_dbg, &g_settings);
-    ui_w65c02_save_settings(&g_cpuwin, &g_settings);
-    ui_m6522_save_settings(&g_viawin, &g_settings);
-    ui_memedit_save_settings(&g_memedit, &g_settings);
-    ui_memmap_save_settings(&g_memmap, &g_settings);
-    ui_ria_save_settings(&g_ria, &g_settings);
-    ui_dasm_save_settings(&g_dasm, &g_settings);
-    ui_audio_save_settings(&g_audio, &g_settings);
-    ui_settings_add(&g_settings, "Debug Control", g_control_open);
+    ui_settings_add(&g_settings, "MOS 65C02 (CPU)", g_cpu_open);
+    ui_settings_add(&g_settings, "MOS 65C22 (VIA)", g_via_open);
+    ui_settings_add(&g_settings, "Memory", g_mem_open);
+    ui_settings_add(&g_settings, "Memory Segments", g_segments_open);
+    ui_settings_add(&g_settings, "RP6502 (RIA)", g_ria_open);
+    ui_settings_add(&g_settings, "Audio", g_audio_open);
+    ui_settings_add(&g_settings, "Source", g_source_open);
+    ui_settings_add(&g_settings, "Call Stack", g_stack_open);
+    ui_settings_add(&g_settings, "Variables", g_vars_open);
+    ui_settings_add(&g_settings, "Profiler", g_prof_open);
+    ui_settings_add(&g_settings, "Memory Heatmap", g_heat_open);
+    ui_settings_add(&g_settings, "Execution History", g_history_open);
+    ui_settings_add(&g_settings, "Breakpoints", g_breaks_open);
+    ui_settings_add(&g_settings, "Disassembler", g_code_open);
+    ui_settings_add(&g_settings, "Timing", g_timing_open);
     ui_settings_add(&g_settings, "Credits", g_credits_open);
     ui_settings_add(&g_settings, "ROM Help", g_rom_help_open);
 }
@@ -509,6 +384,7 @@ static int g_chips_cur_slot = -1;
 static void chips_ini_clear(ImGuiContext *, ImGuiSettingsHandler *) { ui_settings_init(&g_settings); }
 static void *chips_ini_readopen(ImGuiContext *, ImGuiSettingsHandler *, const char *name)
 {
+    g_ini_windows = true;
     g_chips_cur_slot = ui_settings_add(&g_settings, name, false) ? g_settings.num_slots - 1 : -1;
     return (void *)&g_settings; /* any non-null: this section has lines to read */
 }
@@ -521,14 +397,21 @@ static void chips_ini_readline(ImGuiContext *, ImGuiSettingsHandler *, void *, c
 static void chips_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *)
 {
     ui_dbg_load_settings(&g_dbg, &g_settings);
-    ui_w65c02_load_settings(&g_cpuwin, &g_settings);
-    ui_m6522_load_settings(&g_viawin, &g_settings);
-    ui_memedit_load_settings(&g_memedit, &g_settings);
-    ui_memmap_load_settings(&g_memmap, &g_settings);
-    ui_ria_load_settings(&g_ria, &g_settings);
-    ui_dasm_load_settings(&g_dasm, &g_settings);
-    ui_audio_load_settings(&g_audio, &g_settings);
-    g_control_open = ui_settings_isopen(&g_settings, "Debug Control");
+    g_cpu_open = ui_settings_isopen(&g_settings, "MOS 65C02 (CPU)");
+    g_via_open = ui_settings_isopen(&g_settings, "MOS 65C22 (VIA)");
+    g_mem_open = ui_settings_isopen(&g_settings, "Memory");
+    g_segments_open = ui_settings_isopen(&g_settings, "Memory Segments");
+    g_ria_open = ui_settings_isopen(&g_settings, "RP6502 (RIA)");
+    g_audio_open = ui_settings_isopen(&g_settings, "Audio");
+    g_source_open = ui_settings_isopen(&g_settings, "Source");
+    g_stack_open = ui_settings_isopen(&g_settings, "Call Stack");
+    g_vars_open = ui_settings_isopen(&g_settings, "Variables");
+    g_prof_open = ui_settings_isopen(&g_settings, "Profiler");
+    g_heat_open = ui_settings_isopen(&g_settings, "Memory Heatmap");
+    g_history_open = ui_settings_isopen(&g_settings, "Execution History");
+    g_breaks_open = ui_settings_isopen(&g_settings, "Breakpoints");
+    g_code_open = ui_settings_isopen(&g_settings, "Disassembler");
+    g_timing_open = ui_settings_isopen(&g_settings, "Timing");
     g_credits_open = ui_settings_isopen(&g_settings, "Credits");
     g_rom_help_open = ui_settings_isopen(&g_settings, "ROM Help");
 }
@@ -544,24 +427,46 @@ static void chips_ini_writeall(ImGuiContext *, ImGuiSettingsHandler *handler, Im
     }
 }
 
-/* [RP6502UI][Scale] handler: persists the menu's UI scale choice. "Font" is the legacy
- * subsection name (pre "scale everything"), still read so an old dbgui.ini migrates. */
+/* [RP6502UI][Look] handler: the Options menu's UI scale, theme and alphas. "Scale"
+ * and "Font" are the section's older names, still read so an old dbgui.ini migrates. */
 static void rp6502ui_ini_clear(ImGuiContext *, ImGuiSettingsHandler *) {}
 static void *rp6502ui_ini_readopen(ImGuiContext *, ImGuiSettingsHandler *, const char *name)
 {
-    return (std::strcmp(name, "Scale") == 0 || std::strcmp(name, "Font") == 0)
+    return (std::strcmp(name, "Look") == 0 || std::strcmp(name, "Scale") == 0 || std::strcmp(name, "Font") == 0)
                ? (void *)1
                : nullptr; /* non-null: read lines */
 }
 static void rp6502ui_ini_readline(ImGuiContext *, ImGuiSettingsHandler *, void *, const char *line)
 {
-    float scale = 0.0f;
-    if (std::sscanf(line, "Scale=%f", &scale) == 1)
-        dbgui_set_ui_scale(scale); /* snaps to / ignores an out-of-set value */
+    float f = 0.0f;
+    int i = 0;
+    if (std::sscanf(line, "Scale=%f", &f) == 1)
+        dbgui_set_ui_scale(f); /* snaps to / ignores an out-of-set value */
+    else if (std::strncmp(line, "Theme=", 6) == 0)
+    {
+        /* A theme by its name, and Dark, Light and Classic by the numbers they
+         * were once saved as. */
+        static const char *const numbers[] = {"0", "1", "2"};
+        for (int t = 0; t < LOOK_THEMES; t++)
+            if (std::strcmp(line + 6, look_theme_name(t)) == 0 ||
+                (t >= LOOK_DARK && std::strcmp(line + 6, numbers[t - LOOK_DARK]) == 0))
+                g_theme = t;
+    }
+    else if (std::sscanf(line, "Alpha=%f", &f) == 1 && f >= 0.1f && f <= 1.0f)
+        g_alpha = f;
+    else if (std::sscanf(line, "BgAlpha=%f", &f) == 1 && f >= 0.1f && f <= 1.0f)
+        g_bg_alpha = f;
+    else if (std::sscanf(line, "LaidOut=%d", &i) == 1)
+        g_laid_out = i != 0;
 }
+static void rp6502ui_ini_applyall(ImGuiContext *, ImGuiSettingsHandler *) { dbgui_apply_theme(); }
 static void rp6502ui_ini_writeall(ImGuiContext *, ImGuiSettingsHandler *handler, ImGuiTextBuffer *buf)
 {
-    buf->appendf("[%s][Scale]\nScale=%g\n\n", handler->TypeName, g_ui_scale);
+    buf->appendf("[%s][Look]\nScale=%g\nTheme=%s\nAlpha=%g\nLaidOut=%d\n", handler->TypeName, g_ui_scale,
+                 look_theme_name(g_theme), g_alpha, g_laid_out);
+    if (g_bg_alpha > 0.0f)
+        buf->appendf("BgAlpha=%g\n", g_bg_alpha);
+    buf->append("\n");
 }
 
 /* The [RP6502][PICO] block and the dummy [Window][Manager] entry ride in
@@ -607,39 +512,11 @@ static void dbgui_register_settings_handlers(void)
     ui_h.ClearAllFn = rp6502ui_ini_clear;
     ui_h.ReadOpenFn = rp6502ui_ini_readopen;
     ui_h.ReadLineFn = rp6502ui_ini_readline;
+    ui_h.ApplyAllFn = rp6502ui_ini_applyall;
     ui_h.WriteAllFn = rp6502ui_ini_writeall;
     ImGui::AddSettingsHandler(&ui_h);
 
     ui_ini_register(&g_ini);
-}
-
-/* The two numbers on the menu bar, measured over half-second windows of wall
- * time: how many frames the machine ran a second, and what one cost. Held at
- * a breakpoint, both read zero. */
-static void dbgui_pace(float *fps, float *ms)
-{
-    static uint64_t win_start_ns, win_machine_ns;
-    static unsigned long win_frames;
-    static float last_fps, last_ms;
-    const uint64_t now = os_mono_ns();
-    if (!win_start_ns)
-    {
-        win_start_ns = now;
-        win_frames = vga_frame_count();
-        win_machine_ns = run_machine_ns();
-    }
-    else if (now - win_start_ns >= 500000000ull)
-    {
-        const unsigned long frames = vga_frame_count() - win_frames;
-        const uint64_t machine_ns = run_machine_ns() - win_machine_ns;
-        last_fps = (float)((double)frames * 1e9 / (double)(now - win_start_ns));
-        last_ms = frames ? (float)((double)machine_ns / 1e6 / (double)frames) : 0.0f;
-        win_start_ns = now;
-        win_frames += frames;
-        win_machine_ns += machine_ns;
-    }
-    *fps = last_fps;
-    *ms = last_ms;
 }
 
 /* The menu bar: each item toggles a window's open flag, so a window closed with
@@ -651,33 +528,41 @@ static void dbgui_draw_menu(void)
         /* Record the bar's drawn height so the window layer can reserve a strip
          * for it and lay the emulated canvas out below it (dbgui_menu_height). */
         g_menu_h = ImGui::GetWindowSize().y;
+        if (ImGui::BeginMenu("File"))
+        {
+            /* Greyed out where the desktop has no dialog to show. */
+            if (ImGui::MenuItem("Open ROM...", nullptr, false, prompt_can_open()))
+                g_open_asked = true;
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Hardware"))
         {
-            ImGui::MenuItem("MOS 65C02 (CPU)", nullptr, &g_cpuwin.open);
-            ImGui::MenuItem("MOS 65C22 (VIA)", nullptr, &g_viawin.open);
-            ImGui::MenuItem("RP6502 (RIA)", nullptr, &g_ria.open);
-            ImGui::MenuItem("Audio", nullptr, &g_audio.open);
+            ImGui::MenuItem("MOS 65C02 (CPU)", nullptr, &g_cpu_open);
+            ImGui::MenuItem("MOS 65C22 (VIA)", nullptr, &g_via_open);
+            ImGui::MenuItem("RP6502 (RIA)", nullptr, &g_ria_open);
+            ImGui::MenuItem("Audio", nullptr, &g_audio_open);
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Debug"))
         {
-            ImGui::MenuItem("Debug Control", nullptr, &g_control_open);
+            ImGui::MenuItem("Source", nullptr, &g_source_open);
+            ImGui::MenuItem("Disassembler", nullptr, &g_code_open);
+            ImGui::MenuItem("Call Stack", nullptr, &g_stack_open);
+            ImGui::MenuItem("Variables", nullptr, &g_vars_open);
+            ImGui::MenuItem("Execution History", nullptr, &g_history_open);
             ImGui::Separator();
-            ImGui::MenuItem("Disassembler", nullptr, &g_dbg.ui.open);
-            ImGui::MenuItem("Disassembly Browser", nullptr, &g_dasm.open);
-            ImGui::MenuItem("Execution History", nullptr, &g_dbg.ui.history.open);
-            ImGui::Separator();
-            ImGui::MenuItem("Breakpoints", nullptr, &g_dbg.ui.breakpoints.open);
+            ImGui::MenuItem("Breakpoints", nullptr, &g_breaks_open);
+            ImGui::MenuItem("Profiler", nullptr, &g_prof_open);
             ImGui::MenuItem("Stopwatch", nullptr, &g_dbg.ui.stopwatch.open);
+            ImGui::MenuItem("Timing", nullptr, &g_timing_open);
             ImGui::Separator();
-            ImGui::MenuItem("Memory", nullptr, &g_memedit.open);
-            ImGui::MenuItem("Memory Heatmap", nullptr, &g_dbg.ui.heatmap.open);
-            ImGui::MenuItem("Memory Segments", nullptr, &g_memmap.open);
+            ImGui::MenuItem("Memory", nullptr, &g_mem_open);
+            ImGui::MenuItem("Memory Heatmap", nullptr, &g_heat_open);
+            ImGui::MenuItem("Memory Segments", nullptr, &g_segments_open);
             ImGui::EndMenu();
         }
-        /* Our own Options (replaces vendor ui_util_options_menu, whose trailing
-         * SameLine(width-120) fought the FPS readout): all display/appearance
-         * settings as submenus, then the info windows. */
+        /* Our own Options (replaces vendor ui_util_options_menu): all
+         * display/appearance settings as submenus, then the info windows. */
         if (ImGui::BeginMenu("Options"))
         {
             if (ImGui::BeginMenu("Window Scale"))
@@ -699,144 +584,303 @@ static void dbgui_draw_menu(void)
             if (ImGui::BeginMenu("UI Scale"))
             {
                 for (auto &e : DBGUI_UI_SCALES)
-                    if (ImGui::MenuItem(e.label, nullptr, g_ui_scale == e.scale))
-                        dbgui_set_ui_scale(e.scale);
+                    if (ImGui::MenuItem(e.label, nullptr, g_ui_scale == e.scale) && dbgui_set_ui_scale(e.scale))
+                        ImGui::MarkIniSettingsDirty();
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Theme"))
             {
-                if (ImGui::MenuItem("Dark", nullptr, g_theme == 0))
-                {
-                    g_theme = 0;
-                    ImGui::StyleColorsDark();
-                }
-                if (ImGui::MenuItem("Light", nullptr, g_theme == 1))
-                {
-                    g_theme = 1;
-                    ImGui::StyleColorsLight();
-                }
-                if (ImGui::MenuItem("Classic", nullptr, g_theme == 2))
-                {
-                    g_theme = 2;
-                    ImGui::StyleColorsClassic();
-                }
+                for (int i = 0; i < LOOK_THEMES; i++)
+                    if (ImGui::MenuItem(look_theme_name(i), nullptr, g_theme == i))
+                    {
+                        g_theme = i;
+                        dbgui_apply_theme();
+                        ImGui::MarkIniSettingsDirty();
+                    }
                 ImGui::EndMenu();
             }
-            ImGui::SliderFloat("UI Alpha", &ImGui::GetStyle().Alpha, 0.1f, 1.0f);
-            ImGui::SliderFloat("BG Alpha", &ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w, 0.1f, 1.0f);
+            /* The sliders act as they move, and are saved when let go. */
+            float bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w;
+            if (ImGui::SliderFloat("UI Alpha", &g_alpha, 0.1f, 1.0f))
+                dbgui_apply_theme();
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                ImGui::MarkIniSettingsDirty();
+            if (ImGui::SliderFloat("BG Alpha", &bg, 0.1f, 1.0f))
+            {
+                g_bg_alpha = bg;
+                dbgui_apply_theme();
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                ImGui::MarkIniSettingsDirty();
+            if (ImGui::MenuItem("Fullscreen", nullptr, sapp_is_fullscreen()))
+                sapp_toggle_fullscreen();
             ImGui::Separator();
             ImGui::MenuItem("ROM Help", nullptr, &g_rom_help_open);
             ImGui::MenuItem("Credits", nullptr, &g_credits_open);
             ImGui::EndMenu();
         }
-        /* Right-aligned, held a few pixels off the window edge: "1.4 ms  60.0 FPS". */
-        float fps, ms;
-        dbgui_pace(&fps, &ms);
-        char stats[24];
-        std::snprintf(stats, sizeof stats, "%.1f ms  %.1f FPS", ms, fps);
-        float pad = ImGui::GetStyle().ItemSpacing.x + ImGui::GetFontSize() * 0.5f;
-        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats).x - pad);
-        ImGui::TextUnformatted(stats);
         ImGui::EndMainMenuBar();
     }
 }
 
-/* The memory map: the sections in no region, a layer for each region of
- * sections, then one for each region where overlays take turns, with the one that is loaded lit. ui_memmap holds
- * UI_MEMMAP_MAX_REGIONS bands a layer, so a program with more sections gets
- * another layer. */
-static unsigned g_memmap_gen = (unsigned)-1; /* force the first build */
-static void dbgui_build_memmap(void)
+/* ---- Timing ---- */
+
+/* How long the bytes of each overlay took to compare in a look, for the
+ * overlays that are told by their bytes. */
+static std::vector<sched_meter_t> g_compare;
+static std::vector<uint64_t> g_compare_ns;  /* of each, in this frame */
+static std::vector<uint64_t> g_compared_ns; /* overlay_t.compared_ns, as of the last look */
+static unsigned g_compare_of = ~0u;         /* the program_generation() that they are of */
+
+/* The look for the overlays of the program in memory, for every window. */
+static void dbgui_check(void)
 {
-    static std::vector<dwarf_section_t> sections;
-    ui_memmap_reset(&g_memmap);
-    g_memmap_gen = program_generation();
-    sections.resize(256);
-    sections.resize((size_t)dwarf_line_sections(program_lines(), sections.data(), (int)sections.size()));
-    /* What is in no region, then each region that holds segments. */
-    std::vector<const char *> rows{nullptr};
-    for (const dwarf_section_t &s : sections)
-        if (s.overlay == OVERLAY_NONE && s.region &&
-            std::none_of(rows.begin(), rows.end(), [&](const char *r) { return r && !strcmp(r, s.region); }))
-            rows.push_back(s.region);
-    int bands;
-    for (const char *row : rows)
-    {
-        bands = UI_MEMMAP_MAX_REGIONS;
-        for (const dwarf_section_t &s : sections)
-        {
-            if (s.overlay != OVERLAY_NONE || (row && s.region ? strcmp(row, s.region) != 0 : row != s.region))
-                continue;
-            if (bands == UI_MEMMAP_MAX_REGIONS)
-            {
-                if (g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
-                    return;
-                ui_memmap_layer(&g_memmap, row ? row : "(anonymous)");
-                bands = 0;
-            }
-            ui_memmap_region(&g_memmap, s.name, s.addr, (int)std::min(s.size, (uint32_t)0x10000), true);
-            bands++;
-        }
-    }
     const overlays_t *ov = program_overlays();
+    if (g_compare_of != program_generation() || g_compare.size() != (size_t)ov->count)
+    {
+        g_compare_of = program_generation();
+        g_compare.assign((size_t)ov->count, {});
+        g_compare_ns.assign((size_t)ov->count, 0);
+        g_compared_ns.resize((size_t)ov->count);
+        for (int i = 0; i < ov->count; i++)
+            g_compared_ns[(size_t)i] = ov->at[i].compared_ns;
+    }
+    program_look_timed(os_mono_ns);
     for (int i = 0; i < ov->count; i++)
     {
-        bool first = !ov->at[i].xram;
-        for (int j = 0; j < i; j++)
-            first = first && strcmp(ov->at[j].region, ov->at[i].region);
-        if (!first || g_memmap.num_layers == UI_MEMMAP_MAX_LAYERS)
-            continue;
-        ui_memmap_layer(&g_memmap, ov->at[i].region);
-        /* A band covers those before it, so the loaded one comes last. */
-        bands = 0;
-        for (int pass = 0; pass < 2; pass++)
-            for (int j = i; j < ov->count && bands < UI_MEMMAP_MAX_REGIONS - 1 + pass; j++)
-            {
-                if (ov->at[j].loaded != (pass == 1) || strcmp(ov->at[j].region, ov->at[i].region))
-                    continue;
-                uint32_t low = 0x10000, high = 0;
-                for (const dwarf_section_t &s : sections)
-                    if (s.overlay == j)
-                    {
-                        low = std::min(low, (uint32_t)s.addr);
-                        high = std::max(high, s.addr + s.size);
-                    }
-                if (low >= high)
-                    continue;
-                ui_memmap_region(&g_memmap, ov->at[j].name, (uint16_t)low, (int)(high - low), pass == 1);
-                bands++;
-            }
+        g_compare_ns[(size_t)i] += ov->at[i].compared_ns - g_compared_ns[(size_t)i];
+        g_compared_ns[(size_t)i] = ov->at[i].compared_ns;
     }
 }
 
-/* What is loaded changes while the program runs. A look compares every overlay
- * with memory, so it is a few times a second, and only for an open window. */
-static void dbgui_follow_memmap(void)
+/* At each frame of the overlay's: what the bytes of each overlay took in the
+ * frame before, to its numbers. */
+static void compare_frame(uint64_t now)
 {
-    static int wait;
-    if (g_memmap.open && program_overlays()->count && !wait--)
+    for (size_t i = 0; i < g_compare.size(); i++)
     {
-        wait = 15;
-        program_look();
-        dbgui_build_memmap();
+        if (g_compare_ns[i])
+            sched_meter_add(&g_compare[i], (double)g_compare_ns[i] / 1e6, now);
+        g_compare_ns[i] = 0;
     }
-    if (program_generation() != g_memmap_gen)
-        dbgui_build_memmap();
+}
+
+/* A row of the window: what takes time, and its three numbers as they were
+ * when the window last worked. */
+struct timing_row
+{
+    std::string name;
+    int depth;
+    bool kids; /* the rows after it that are deeper are under it */
+    sched_meter_t meter;
+};
+static std::vector<timing_row> g_timing;
+
+/* The job of Timing: the rows that there are now, with their numbers. */
+static void timing_work(void)
+{
+    static const char *const engine[SCHED_ENGINE_COUNT] = {"6502 and chips", "Video", "Sound", "Input", "Present"};
+    g_timing.clear();
+    g_timing.push_back({"Engine", 0, true, *sched_engine_total()});
+    for (int i = 0; i < SCHED_ENGINE_COUNT; i++)
+        g_timing.push_back({engine[i], 1, false, *sched_engine_meter((sched_engine_t)i)});
+    g_timing.push_back({"Debug", 0, true, *sched_debug_total()});
+    g_timing.push_back({"Draw the overlay", 1, false, *sched_draw_meter()});
+    g_timing.push_back({"Overlay check", 1, false, *sched_check_meter()});
+    const overlays_t *ov = program_overlays();
+    for (size_t i = 0; i < g_compare.size() && g_compare_of == program_generation(); i++)
+        if (g_compare[i].any)
+        {
+            g_timing.back().kids = g_timing.back().depth == 1;
+            g_timing.push_back({ov->at[i].name, 2, false, g_compare[i]});
+        }
+    for (int i = 0; i < sched_job_count(); i++)
+        if (sched_job_on_screen(i))
+            g_timing.push_back({sched_job_title(i), 1, false, *sched_job_meter(i)});
+}
+
+/* A number of a row, at the right of its column. */
+static void timing_number(double ms)
+{
+    char text[24];
+    std::snprintf(text, sizeof text, "%.3f", ms);
+    ImGui::TableNextColumn();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(text).x);
+    ImGui::TextUnformatted(text);
+}
+
+/* The scale of the marks, the same in every row: the logarithm of the
+ * milliseconds, from SCALE_LOW of them at the left to SCALE_DECADES powers of
+ * ten above it at the right. */
+#define SCALE_LOW 0.001
+#define SCALE_DECADES 5
+
+/* Where a time is on the scale, from 0 at the left to 1. */
+static float timing_at(double ms)
+{
+    const double at = ms > SCALE_LOW ? std::log10(ms / SCALE_LOW) / SCALE_DECADES : 0.0;
+    return at < 1.0 ? (float)at : 1.0f;
+}
+
+/* How many frames the machine made in a second of wall time, measured over
+ * half a second of it. Held, the machine makes none. */
+static float timing_fps(void)
+{
+    static uint64_t start_ns;
+    static unsigned long start_frames;
+    static float fps;
+    const uint64_t now = os_mono_ns();
+    if (!start_ns)
+    {
+        start_ns = now;
+        start_frames = vga_frame_count();
+    }
+    else if (now - start_ns >= 500000000ull)
+    {
+        const unsigned long frames = vga_frame_count();
+        fps = (float)((double)(frames - start_frames) * 1e9 / (double)(now - start_ns));
+        start_ns = now;
+        start_frames = frames;
+    }
+    return fps;
+}
+
+static void timing_draw(const char *title, bool *open)
+{
+    if (!*open)
+        return;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(em * 48, em * 24), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(title, open))
+    {
+        ImGui::End();
+        return;
+    }
+    static const int job = sched_job(title, timing_work);
+    sched_on_screen(job);
+    ImGui::TextUnformatted("milliseconds");
+    ImGui::SameLine(0, em * 2);
+    ImGui::Text("%.1f FPS", timing_fps());
+    if (ImGui::BeginTable("##timing", 5,
+                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
+                              ImGuiTableFlags_Hideable | ImGuiTableFlags_BordersInnerV |
+                              ImGuiTableFlags_SizingFixedFit))
+    {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_NoHide, em * 19);
+        ImGui::TableSetupColumn("Average", 0, em * 5);
+        ImGui::TableSetupColumn("Low", 0, em * 5);
+        ImGui::TableSetupColumn("High", 0, em * 5);
+        ImGui::TableSetupColumn("Scale", ImGuiTableColumnFlags_WidthStretch);
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
+        /* The headings, and in the last the powers of ten of the scale, each
+         * over its place. */
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        for (int c = 0; c < 4; c++)
+            if (ImGui::TableSetColumnIndex(c))
+                ImGui::TableHeader(ImGui::TableGetColumnName(c));
+        if (ImGui::TableSetColumnIndex(4))
+        {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            ImGui::TableHeader("##Scale");
+            /* As many of them as have room beside each other: all, or every
+             * other one, or the two at the ends, or none. */
+            char label[SCALE_DECADES][16];
+            float wide = 0;
+            double ms = SCALE_LOW;
+            for (int i = 1; i < SCALE_DECADES; i++)
+            {
+                std::snprintf(label[i], sizeof label[i], "%g", ms *= 10);
+                wide = std::max(wide, ImGui::CalcTextSize(label[i]).x);
+            }
+            wide += ImGui::CalcTextSize(" ").x;
+            const float apart = w / SCALE_DECADES;
+            const int step = wide <= apart ? 1 : wide <= apart * 2 ? 2 : wide <= apart * (SCALE_DECADES - 2) ? SCALE_DECADES - 2 : 0;
+            ImGui::PushClipRect(p, ImVec2(p.x + w, p.y + ImGui::GetTextLineHeight()), true);
+            for (int i = 1; step && i < SCALE_DECADES; i += step)
+                dl->AddText(ImVec2(p.x + apart * (float)i - ImGui::CalcTextSize(label[i]).x * 0.5f, p.y), text,
+                            label[i]);
+            ImGui::PopClipRect();
+        }
+        const float indent = ImGui::GetStyle().IndentSpacing;
+        const float line_h = ImGui::GetTextLineHeight();
+        int closed = -1; /* the depth of a row that is closed, while the rows under it go by */
+        for (size_t i = 0; i < g_timing.size(); i++)
+        {
+            const timing_row &r = g_timing[i];
+            if (closed >= 0 && r.depth > closed)
+                continue;
+            closed = -1;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if (r.depth)
+                ImGui::Indent(indent * (float)r.depth);
+            ImGui::PushID((int)i);
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            flags |= r.kids ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_Bullet;
+            if (!ImGui::TreeNodeEx(r.name.c_str(), flags) && r.kids)
+                closed = r.depth;
+            ImGui::PopID();
+            if (r.depth)
+                ImGui::Unindent(indent * (float)r.depth);
+            if (!r.meter.any)
+                continue;
+            timing_number(r.meter.average);
+            timing_number(r.meter.fastest);
+            timing_number(r.meter.slowest);
+            if (!ImGui::TableNextColumn())
+                continue;
+            /* The powers of ten faintly, and over them a line from the low to
+             * the high with a cap at each end, and a mark at the average. */
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            const float top = p.y + line_h * 0.25f, bottom = p.y + line_h * 0.75f, middle = p.y + line_h * 0.5f;
+            const ImU32 grid = ImGui::GetColorU32(ImGuiCol_TableBorderLight);
+            for (int t = 1; t < SCALE_DECADES; t++)
+                dl->AddLine(ImVec2(p.x + w * (float)t / SCALE_DECADES, p.y),
+                            ImVec2(p.x + w * (float)t / SCALE_DECADES, p.y + line_h), grid);
+            if (r.meter.average > 0.0 || r.meter.fastest > 0.0 || r.meter.slowest > 0.0)
+            {
+                const float average = std::floor(p.x + w * timing_at(r.meter.average));
+                const float low = std::floor(p.x + w * timing_at(r.meter.fastest)) + 0.5f;
+                const float high = std::floor(p.x + w * timing_at(r.meter.slowest)) + 0.5f;
+                const ImU32 range = ImGui::GetColorU32(ImGuiCol_PlotHistogram);
+                dl->AddLine(ImVec2(low, middle), ImVec2(high, middle), range);
+                dl->AddLine(ImVec2(low, top), ImVec2(low, bottom), range);
+                dl->AddLine(ImVec2(high, top), ImVec2(high, bottom), range);
+                dl->AddRectFilled(ImVec2(average - 1.0f, p.y + line_h * 0.05f),
+                                  ImVec2(average + 2.0f, p.y + line_h * 0.95f), text);
+            }
+            ImGui::Dummy(ImVec2(w, line_h));
+        }
+        ImGui::EndTable();
+    }
+    ImGui::End();
 }
 
 void dbgui_init(float display_scale)
 {
     if (g_inited)
         return;
-    /* Leave the pixel formats at 0: sokol-gfx then defaults them to the same
-     * swapchain formats the canvas pipelines use, so the ImGui pipeline matches
-     * in the final (swapchain) pass. (Setting them explicitly mismatched.) */
+    /* ImGui draws into the overlay's own texture (imgui_impl.h), and these
+     * are its formats. */
     simgui_desc_t sd{};
+    sd.color_format = SG_PIXELFORMAT_RGBA8;
+    sd.depth_format = SG_PIXELFORMAT_NONE;
+    sd.sample_count = 1;
+    sd.write_alpha_channel = true;
     sd.no_default_font = true; /* we add the bitmap default ourselves */
     sd.disable_set_mouse_cursor = true; /* the input layer's update_cursor is the sole
                                          * cursor writer; a second per-frame setter
                                          * double-applies and flickers on X11/WSLg */
     simgui_setup(&sd);
+    dbg_xram_written_told = heat_xram_written;
+    dbg_places = place_typed;
+    over_setup();
+    sched_reset(os_mono_ns);
+    sched_set_check(dbgui_check);
     /* The debugger's windows are built under the machine's lock, which no call
      * to the desktop's clipboard may be made under: the OS may keep one
      * waiting on another program. A copy goes where the machine's do, to be
@@ -862,7 +906,8 @@ void dbgui_init(float display_scale)
      * each frame, and app_frame renders the overlay at a dpi_scale of 1.0, so
      * at a whole-multiple UI scale each glyph texel lands on one framebuffer
      * pixel. */
-    ImGui::GetIO().Fonts->AddFontDefaultBitmap();
+    g_font_bitmap = ImGui::GetIO().Fonts->AddFontDefaultBitmap();
+    g_font_vector = ImGui::GetIO().Fonts->AddFontDefaultVector();
 
     /* Static icon for the Credits masthead: pixels at creation, unlike the
      * ui_dbg heatmap in tex_create, which is written again each update. */
@@ -888,14 +933,13 @@ void dbgui_init(float display_scale)
     dbgui_register_settings_handlers();
 
     w65c02_t *cpu = (w65c02_t *)cpu_chip();
-    m6522_t *via = (m6522_t *)via_chip();
 
     uint32_t freq = (uint32_t)phi2_get_khz_run() * 1000u;
     if (freq == 0)
         freq = 8000000u;
 
     ui_dbg_desc_t dd{};
-    dd.title = "Disassembler";
+    dd.title = "Disassembler (chips)"; /* its own window is not offered: code.cc is the Disassembler */
     dd.w65c02 = cpu;
     dd.freq_hz = freq;
     dd.frame_ticks = freq / VGA_HZ;
@@ -919,86 +963,17 @@ void dbgui_init(float display_scale)
     dd.keys.step_tick = {ImGuiKey_F8, "F8"};
     dd.keys.toggle_breakpoint = {ImGuiKey_F9, "F9"};
     ui_dbg_init(&g_dbg, &dd);
+    /* Of ui_dbg only the stopwatch is offered. The names of its other windows
+     * are ours now (code.cc, heat.cc), so its own get others. */
+    g_dbg.ui.heatmap.title = "Memory Heatmap (chips)";
+    g_dbg.ui.history.title = "Execution History (chips)";
+    g_dbg.ui.breakpoints.title = "Breakpoints (chips)";
     /* We own stepping/breakpoints via dbg.c; tell ui_dbg an external debugger is
      * in control so it doesn't steal window focus on every stop. */
     ui_dbg_external_debugger_connected(&g_dbg);
 
-    ui_w65c02_desc_t cd{};
-    cd.title = "MOS 65C02 (CPU)";
-    cd.cpu = cpu;
-    cd.x = 10;
-    cd.y = 360;
-    cd.open = false;
-    UI_CHIP_INIT_DESC(&cd.chip_desc, "6502", 32, pins_6502);
-    ui_w65c02_init(&g_cpuwin, &cd);
-
-    ui_m6522_desc_t vd{};
-    vd.title = "MOS 65C22 (VIA)";
-    vd.via = via;
-    vd.regs_base = VIA_MMAP_LO;
-    vd.x = 420;
-    vd.y = 360;
-    vd.open = false;
-    UI_CHIP_INIT_DESC(&vd.chip_desc, "6522", 40, pins_6522);
-    ui_m6522_init(&g_viawin, &vd);
-
-    ui_ria_desc_t rd{};
-    rd.title = "RP6502 (RIA)";
-    rd.x = 860;
-    rd.y = 30;
-    ui_ria_init(&g_ria, &rd);
-
-    /* Memory editor: three layers (the 6502 space, the XRAM bank, and the RIA
-     * xstack). The layer names carry the system address ranges, since the editor
-     * itself addresses each layer 0..max_addr-1 (its read/write callbacks are
-     * 16-bit). */
-    ui_memedit_desc_t med{};
-    med.title = "Memory";
-    med.layers[0] = "RAM";
-    med.layers[1] = "XRAM";
-    med.layers[2] = "XSTACK";
-    med.read_cb = memedit_read;
-    med.write_cb = memedit_write;
-    med.max_addr = 0x10000;
-    med.x = 430;
-    med.y = 30;
-    med.h = 200;
-    med.open = false;
-    ui_memedit_init(&g_memedit, &med);
-
-    /* Memory Segments: the sections of the program and its overlays, one band each,
-     * from program.h. dbgui_build_memmap fills it; dbgui_draw rebuilds it
-     * when another program is there, or another overlay. */
-    ui_memmap_desc_t mmd{};
-    mmd.title = "Memory Segments";
-    mmd.x = 430;
-    mmd.y = 250;
-    mmd.open = false;
-    ui_memmap_init(&g_memmap, &mmd);
-    dbgui_build_memmap();
-
-    /* Free-browsing disassembler, decoupled from the CPU PC (the Disassembler
-     * window follows execution; this one navigates anywhere, following jumps). */
-    ui_dasm_desc_t dsd{};
-    dsd.title = "Disassembly Browser";
-    dsd.layers[0] = "RAM";
-    dsd.cpu_type = UI_DASM_CPUTYPE_W65C02;
-    dsd.start_addr = 0x0200; /* the RP6502 program org */
-    dsd.read_cb = mem_read;
-    dsd.x = 620;
-    dsd.y = 30;
-    dsd.open = false;
-    ui_dasm_init(&g_dasm, &dsd);
-
-    /* Waveform of the produced audio (aud.c's mono viz tap). */
-    ui_audio_desc_t ad{};
-    ad.title = "Audio";
-    ad.sample_buffer = g_audio_samples;
-    ad.num_samples = AUD_VIZ_SAMPLES;
-    ad.x = 620;
-    ad.y = 480;
-    ad.open = false;
-    ui_audio_init(&g_audio, &ad);
+    /* The Audio window's samples, kept by the mix from here on. */
+    aud_tap_set(true);
 
     /* Restore geometry + open flags from the config file (ImGui settings + our
      * Chips/RP6502 handlers). After all windows are initialized, so ApplyAll can
@@ -1016,64 +991,35 @@ void dbgui_discard(void)
         return;
     cpu_dbg_cycle_cb = nullptr; /* stop feeding ui_dbg before it is destroyed */
     dbgui_layout_save();        /* final flush of geometry + open flags */
-    ui_audio_discard(&g_audio);
-    ui_dasm_discard(&g_dasm);
-    ui_memmap_discard(&g_memmap);
-    ui_memedit_discard(&g_memedit);
-    ui_ria_discard(&g_ria);
-    ui_m6522_discard(&g_viawin);
-    ui_w65c02_discard(&g_cpuwin);
     ui_dbg_discard(&g_dbg);
     sg_destroy_view(g_credits_icon_view);
     sg_destroy_image(g_credits_icon_img);
+    over_discard();
     simgui_shutdown();
     g_inited = false;
 }
 
-void dbgui_new_frame(int width, int height, double delta_time, float dpi_scale)
+/* A frame of ImGui's. A dpi_scale of 1.0 makes its units framebuffer pixels,
+ * so the UI scale, rather than a fractional display scale, sizes the bitmap
+ * font, and at a whole-multiple UI scale each texel lands on one pixel. */
+static void dbgui_new_frame(int width, int height)
 {
+    static uint64_t last;
+    const uint64_t now = os_mono_ns();
+    const double delta_time = last ? (double)(now - last) / 1e9 : 1.0 / VGA_HZ;
+    last = now;
     /* Set before simgui_new_frame: ImGui::NewFrame latches style.FontSizeBase for
      * the whole frame (UpdateFontsNewFrame), so this applies without a frame lag. */
-    ImGui::GetStyle().FontSizeBase = DBGUI_FONT_BASE * g_ui_scale;
+    ImGui::GetStyle().FontSizeBase = DBGUI_FONT_BASE;
+    ImGui::GetStyle().FontScaleMain = g_ui_scale;
+    ImGui::GetIO().FontDefault = g_ui_scale == floorf(g_ui_scale) ? g_font_bitmap : g_font_vector;
     simgui_frame_desc_t fd{};
     fd.width = width;
     fd.height = height;
     fd.delta_time = delta_time;
-    fd.dpi_scale = dpi_scale;
+    fd.dpi_scale = 1.0f;
     simgui_new_frame(&fd);
 }
-
-/* Does ui_dbg's breakpoint list hold an execution breakpoint at addr? */
-static bool ui_has_exec_bp(uint16_t addr)
-{
-    for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-        if (g_dbg.dbg.breakpoints[i].type == UI_DBG_BREAKTYPE_EXEC &&
-            g_dbg.dbg.breakpoints[i].addr == addr)
-            return true;
-    return false;
-}
-
-/* Does ui_dbg's list hold an ENABLED execution breakpoint at addr? Only enabled
- * ones are armed in dbg.c; a disabled one lives in ui_dbg's list alone. */
-static bool ui_has_enabled_exec_bp(uint16_t addr)
-{
-    for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-        if (g_dbg.dbg.breakpoints[i].type == UI_DBG_BREAKTYPE_EXEC &&
-            g_dbg.dbg.breakpoints[i].enabled &&
-            g_dbg.dbg.breakpoints[i].addr == addr)
-            return true;
-    return false;
-}
-
-/* Delete-breakpoint fix, kept out of the vendored ui_dbg.h: its "Delete?" modal
- * deletes breakpoints[delete_breakpoint_index], but the per-frame mirror below
- * reshuffles that list, so a click-frame index is stale by the time the user
- * confirms. Track the target by identity (addr+type) and re-point the index each
- * frame the modal is open (see the two blocks around ui_dbg_draw). */
-static bool g_del_bp_pending;
-static uint16_t g_del_bp_addr;
-static int g_del_bp_type;
-static int g_del_bp_prev_index = -1; /* ui_dbg_init sets delete_breakpoint_index to -1 */
 
 /* Dockspace central-node rect in framebuffer pixels, refreshed each dbgui_draw and
  * read by the window layer to size the emulated canvas (see dbgui_canvas_rect). */
@@ -1116,8 +1062,20 @@ int dbgui_mouse_cursor(void)
     }
 }
 
-void dbgui_draw(void)
+/* Draws a window, and when it is open the time is the window's own
+ * (sched.h). */
+template <class Draw> static void window(const char *title, bool open, Draw draw)
 {
+    if (open)
+        sched_window_begin(sched_window(title));
+    draw();
+    if (open)
+        sched_window_end();
+}
+
+static void dbgui_draw(void)
+{
+    sched_draw_begin();
     /* Persist layout changes. ImGui sets WantSaveIniSettings (after its timer) for
      * geometry moves/resizes; window open-flags don't dirty ImGui's settings, so we
      * watch them with a cheap signature and flush on any change too. The signature
@@ -1163,16 +1121,42 @@ void dbgui_draw(void)
     }
     prev_stopped = stopped;
 
-    /* Refresh the memory-map segments if the DAP launch loaded a new program. */
-    dbgui_follow_memmap();
-
     dbgui_draw_menu();
     /* Host dockspace over the main viewport; PassthruCentralNode leaves the empty
      * center transparent so the emulated canvas shows through it. The window layer
      * sizes the canvas to that central node, so docked panels take space beside the
      * screen rather than over it. */
     ImGuiID dockspace_id = ImGui::DockSpaceOverViewport(
-        0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+        0, ImGui::GetMainViewport(),
+        ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
+    /* Once, for a layout file that has never had them: the places the windows
+     * of the program take when they are first opened, beside and below the
+     * screen and not over it. From then on they are where the user leaves them.
+     * Where the file says nothing of which windows are open, as when there is
+     * no file, the windows that show a program are open. */
+    if (!g_laid_out)
+    {
+        g_laid_out = true;
+        ImGui::MarkIniSettingsDirty();
+        const ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspace_id);
+        if (root && !root->IsSplitNode())
+        {
+            ImGuiID center = dockspace_id;
+            ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.42f, nullptr, &center);
+            const ImGuiID below = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, nullptr, &center);
+            const ImGuiID right_low = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.38f, nullptr, &right);
+            for (const char *name : {"Source", "Disassembler"})
+                ImGui::DockBuilderDockWindow(name, right);
+            for (const char *name : {"Variables", "Call Stack", "Breakpoints"})
+                ImGui::DockBuilderDockWindow(name, right_low);
+            for (const char *name : {"Timing", "Memory", "Memory Segments", "Profiler", "Execution History"})
+                ImGui::DockBuilderDockWindow(name, below);
+            ImGui::DockBuilderFinish(dockspace_id);
+            if (!g_ini_windows)
+                g_code_open = g_source_open = g_vars_open = g_stack_open = g_breaks_open = g_mem_open = g_segments_open =
+                    g_timing_open = true;
+        }
+    }
     if (const ImGuiDockNode *central = ImGui::DockBuilderGetCentralNode(dockspace_id))
     {
         const float s = ImGui::GetIO().DisplayFramebufferScale.x; /* points -> fb px */
@@ -1184,81 +1168,41 @@ void dbgui_draw(void)
     }
     else
         g_canvas_valid = false;
-    draw_control();
-    draw_credits();
-    draw_rom_help();
-    ui_ria_draw(&g_ria);
-
-    /* dbg.c is the authoritative run/stop engine + EXEC breakpoint store (shared
-     * with the DAP adapter); ui_dbg's gutter/toolbar/hotkeys are a front-end
-     * bridged to it. The non-EXEC types (Byte/Word/IRQ/NMI) live only in ui_dbg's
-     * list: its tick engine evaluates them and dbgui_tick bridges a trap into a
-     * dbg.c stop. Mirror dbg.c's breakpoints into ui_dbg's list so the disassembly
-     * gutter shows them (and remember the set), let ui_dbg draw — during which the
-     * user may toggle a gutter dot, press F9, or click a toolbar button — then
-     * push the resulting EXEC deltas back to dbg.c after the draw. ui_dbg's list
-     * is fixed at UI_DBG_MAX_BREAKPOINTS; mirror only the breakpoints in the
-     * displayed disassembly window (line_array) so every visible dot shows even
-     * when dbg.c holds more than that across the 64K space. */
-    uint16_t before[UI_DBG_MAX_BREAKPOINTS];
-    int n_before = 0;
-    /* Drop last frame's ENABLED-EXEC mirror (rebuilt from dbg.c below), but keep
-     * the user's non-EXEC entries AND any user-disabled EXEC entries — dbg.c only
-     * holds armed (enabled) addresses, so a disabled EXEC bp exists only here and
-     * must survive the wipe or the user's disable is reverted every frame. */
-    int keep = 0;
-    for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-        if (g_dbg.dbg.breakpoints[i].type != UI_DBG_BREAKTYPE_EXEC ||
-            !g_dbg.dbg.breakpoints[i].enabled)
-            g_dbg.dbg.breakpoints[keep++] = g_dbg.dbg.breakpoints[i];
-    g_dbg.dbg.num_breakpoints = keep;
-    for (int li = 0; li < UI_DBG_NUM_LINES && g_dbg.dbg.num_breakpoints < UI_DBG_MAX_BREAKPOINTS; li++)
-    {
-        uint16_t a = g_dbg.ui.line_array[li].addr;
-        if (dbg_has_breakpoint(a) && !ui_has_exec_bp(a)) /* line_array repeats addr in the backtrace half */
-        {
-            before[n_before++] = a;
-            ui_dbg_add_breakpoint(&g_dbg, a);
-        }
-    }
-
-    /* The mirror just rebuilt breakpoints[]; re-resolve a pending delete's row
-     * index from its captured identity. A vanished target -> -1, so upstream's
-     * `index >= 0` guard closes the modal without deleting (fail-safe). */
-    if (g_del_bp_pending)
-    {
-        int idx = -1;
-        for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-            if (g_dbg.dbg.breakpoints[i].addr == g_del_bp_addr &&
-                g_dbg.dbg.breakpoints[i].type == g_del_bp_type)
-            {
-                idx = i;
-                break;
-            }
-        g_dbg.dbg.delete_breakpoint_index = idx;
-    }
+    /* The step keys are the debugger's while one of the two windows that act on
+     * them has the focus, and the program's otherwise. */
+    window("Disassembler", g_code_open, [] { code_draw("Disassembler", &g_code_open); });
+    g_step_keys = code_focused();
+    window("Source", g_source_open, [] { code_source_draw("Source", &g_source_open); });
+    window("Call Stack", g_stack_open, [] { vars_stack_draw("Call Stack", &g_stack_open); });
+    window("Variables", g_vars_open, [] { vars_draw("Variables", &g_vars_open); });
+    window("Profiler", g_prof_open, [] { prof_draw("Profiler", &g_prof_open); });
+    window("Memory Heatmap", g_heat_open, [] { heat_draw("Memory Heatmap", &g_heat_open); });
+    window("Execution History", g_history_open, [] { code_history_draw("Execution History", &g_history_open); });
+    window("Breakpoints", g_breaks_open, [] { code_breakpoints_draw("Breakpoints", &g_breaks_open); });
+    window("Credits", g_credits_open, draw_credits);
+    window("ROM Help", g_rom_help_open, draw_rom_help);
+    window("RP6502 (RIA)", g_ria_open, [] { chipwin_ria_draw("RP6502 (RIA)", &g_ria_open); });
 
     /* ui_dbg's own toolbar (Continue/Over/Into/Tick/Break) and hotkeys
      * (F5/F10/F11/F8/F6) record their action in ui_dbg's state; translate it into
      * dbg.c after the draw. dbg_step is a no-op unless stopped, so a stray step is
      * harmless. */
     bool ui_was_stopped = ui_dbg_stopped(&g_dbg);
-    ui_dbg_draw(&g_dbg);
-    /* Snapshot the delete target's identity on the frame the modal opens (index
-     * went -1 -> >=0; no mirror ran between the click and here, so the row is
-     * exact), and clear when it closes (index back to -1). */
+    const bool stopwatch = g_dbg.ui.stopwatch.open;
+    /* ui_dbg fits the stopwatch's window to the ticks that it has counted when
+     * it is first opened, which are few: its first width is of a count of
+     * twelve digits. */
+    if (stopwatch && !ImGui::FindWindowByName(g_dbg.ui.stopwatch.title))
     {
-        int cur = g_dbg.dbg.delete_breakpoint_index;
-        if (cur >= 0 && g_del_bp_prev_index < 0 && cur < g_dbg.dbg.num_breakpoints)
-        {
-            g_del_bp_addr = g_dbg.dbg.breakpoints[cur].addr;
-            g_del_bp_type = g_dbg.dbg.breakpoints[cur].type;
-            g_del_bp_pending = true;
-        }
-        if (cur < 0)
-            g_del_bp_pending = false;
-        g_del_bp_prev_index = cur;
+        const ImGuiStyle &style = ImGui::GetStyle();
+        ImGui::SetNextWindowSize(ImVec2(ImGui::CalcTextSize("Reset").x + ImGui::CalcTextSize("000000000000 ticks").x +
+                                            style.FramePadding.x * 2 + style.ItemSpacing.x + style.WindowPadding.x * 2,
+                                        0),
+                                 ImGuiCond_FirstUseEver);
+        ImGui::Begin(g_dbg.ui.stopwatch.title, &g_dbg.ui.stopwatch.open);
+        ImGui::End();
     }
+    window("Stopwatch", stopwatch, [] { ui_dbg_draw(&g_dbg); });
     if (g_dbg.dbg.step_mode == UI_DBG_STEPMODE_OVER)
         dbg_step(DBG_STEP_LINE_OVER);
     else if (g_dbg.dbg.step_mode != UI_DBG_STEPMODE_NONE) /* INTO / TICK -> one instruction */
@@ -1269,38 +1213,80 @@ void dbgui_draw(void)
         dbg_request_pause();                    /* Break button / F6 */
     g_dbg.dbg.step_mode = UI_DBG_STEPMODE_NONE; /* consumed; ui_dbg's own stepper stays idle */
 
-    /* Breakpoint edits the user just made in ui_dbg -> dbg.c: a removed gutter dot
-     * was in 'before' but is gone now; an added one is an exec bp dbg.c still lacks.
-     * dbg.c is unchanged since the mirror above (only ui_dbg's list moved), so the
-     * deltas are exactly the user's edits (Debug Control / DAP edits already landed
-     * in dbg.c and were mirrored in). */
-    for (int i = 0; i < n_before; i++)
-        if (!ui_has_enabled_exec_bp(before[i])) /* removed OR disabled -> disarm in dbg.c */
-            dbg_remove_breakpoint(before[i]);
-    for (int i = 0; i < g_dbg.dbg.num_breakpoints; i++)
-    {
-        const ui_dbg_breakpoint_t *bp = &g_dbg.dbg.breakpoints[i];
-        if (bp->type == UI_DBG_BREAKTYPE_EXEC && bp->enabled && !dbg_has_breakpoint(bp->addr))
-            dbg_add_breakpoint(bp->addr);
-    }
-
-    ui_w65c02_draw(&g_cpuwin);
-    ui_m6522_draw(&g_viawin);
-    /* The hex editor shares one max_addr across all layers; scope each: XSTACK
-     * (layer 2) to its 512 bytes, RAM (layer 0) to $0000-$FFEF, else XRAM's full
-     * 64KB bank. CurLayer was chosen last frame and also keys the read/write
-     * callbacks, so the window size and the layer's data switch together. */
-    g_memedit.max_addr = (g_memedit.ed->CurLayer == 2)   ? XSTACK_SIZE
-                         : (g_memedit.ed->CurLayer == 0) ? 0xFFF0 /* RAM: $0000-$FFEF */
-                                                         : 0x10000;
-    ui_memedit_draw(&g_memedit);
-    ui_memmap_draw(&g_memmap);
-    ui_dasm_draw(&g_dasm);
-    ui_audio_draw(&g_audio, g_audio.open ? aud_viz_take(g_audio_samples) : 0);
+    window("MOS 65C02 (CPU)", g_cpu_open, [] { chipwin_cpu_draw("MOS 65C02 (CPU)", &g_cpu_open); });
+    window("MOS 65C22 (VIA)", g_via_open, [] { chipwin_via_draw("MOS 65C22 (VIA)", &g_via_open); });
+    window("Timing", g_timing_open, [] { timing_draw("Timing", &g_timing_open); });
+    window("Memory", g_mem_open, [] { mem_draw("Memory", &g_mem_open); });
+    window("Memory Segments", g_segments_open, [] { mem_segments_draw("Memory Segments", &g_segments_open); });
+    window("Audio", g_audio_open, [] { audio_draw("Audio", &g_audio_open); });
 }
 
-void dbgui_flush(void) { simgui_flush(); }
-void dbgui_render(void) { simgui_draw(); }
+static unsigned g_program_seen = ~0u; /* the program_generation() that the overlay last worked for */
+static bool g_drawn;                  /* the windows were drawn in this callback */
+static uint64_t g_draw_ns;            /* and how long that took so far */
+
+bool dbgui_frame_due(uint64_t now, bool machine_frame)
+{
+    /* What the machine's thread spent since the last callback. */
+    static uint64_t machine_ns, video_ns;
+    static uint32_t made;
+    const uint64_t video = run_video_ns(), machine = run_machine_ns();
+    const uint64_t lines = video - video_ns, all = machine - machine_ns;
+    sched_spent(SCHED_VIDEO, lines);
+    sched_spent(SCHED_CPU, all > lines ? all - lines : 0);
+    video_ns = video;
+    machine_ns = machine;
+    unsigned frames = 0;
+    if (machine_frame)
+    {
+        const uint32_t now_made = run_frames_made();
+        frames = now_made != made ? now_made - made : 1;
+        made = now_made;
+    }
+    const bool due = sched_frame(now, frames, run_held());
+    static uint64_t frame_at;
+    if (frame_at != sched_frame_at())
+        compare_frame(frame_at = sched_frame_at());
+    return due;
+}
+
+void dbgui_frame(int width, int height)
+{
+    /* A program that was loaded is answered at once. */
+    if (g_program_seen != program_generation())
+    {
+        g_program_seen = program_generation();
+        sched_everything();
+    }
+    sched_work();
+    /* A window that is minimized can have no size, and then no texture. */
+    g_drawn = sched_draws() && width > 0 && height > 0;
+    if (!g_drawn)
+        return;
+    const uint64_t t0 = os_mono_ns();
+    dbgui_new_frame(width, height);
+    dbgui_draw();
+    g_draw_ns = os_mono_ns() - t0;
+}
+
+bool dbgui_open_asked(void)
+{
+    const bool asked = g_open_asked;
+    g_open_asked = false;
+    return asked;
+}
+
+void dbgui_flush(void)
+{
+    if (!g_drawn)
+        return;
+    g_drawn = false;
+    const uint64_t t0 = os_mono_ns();
+    over_draw(sapp_width(), sapp_height());
+    sched_drew(g_draw_ns + os_mono_ns() - t0);
+}
+
+void dbgui_render(void) { over_show(); }
 
 /* Per-cycle view update. This is the chips-native way to keep the disassembly
  * view honest: ui_dbg_tick records
@@ -1317,6 +1303,8 @@ void dbgui_tick(uint64_t pins)
     if (!g_inited)
         return;
     ui_dbg_tick(&g_dbg, pins);
+    code_tick(pins);
+    heat_tick(pins);
     /* Only ui_dbg's own kinds of breakpoint stop here: memory, IRQ and NMI.
      * The EXEC ones in its list are dbg.c's, mirrored for the gutter, and dbg.c
      * stops on them itself, past a DAP client's condition, hit count or
@@ -1359,15 +1347,24 @@ void dbgui_clipboard_read(const void *evp)
         g_clipboard_in = sapp_get_clipboard_string();
 }
 
-bool dbgui_handle_event(const void *evp)
+/* Whether an event is the overlay's and not the machine's. */
+static bool dbgui_takes(const sapp_event *e)
 {
-    const sapp_event *e = (const sapp_event *)evp;
-    simgui_handle_event(e);
     ImGuiIO &io = ImGui::GetIO();
     switch (e->type)
     {
     case SAPP_EVENTTYPE_KEY_DOWN:
     case SAPP_EVENTTYPE_KEY_UP:
+        if (g_step_keys)
+            switch (e->key_code)
+            {
+            case SAPP_KEYCODE_F5: case SAPP_KEYCODE_F6: case SAPP_KEYCODE_F8:
+            case SAPP_KEYCODE_F9: case SAPP_KEYCODE_F10: case SAPP_KEYCODE_F11:
+                return true;
+            default:
+                break;
+            }
+        return io.WantCaptureKeyboard;
     case SAPP_EVENTTYPE_CHAR:
     case SAPP_EVENTTYPE_CLIPBOARD_PASTED:
         return io.WantCaptureKeyboard;
@@ -1379,4 +1376,17 @@ bool dbgui_handle_event(const void *evp)
     default:
         return false;
     }
+}
+
+bool dbgui_handle_event(const void *evp)
+{
+    const sapp_event *e = (const sapp_event *)evp;
+    simgui_handle_event(e);
+    const bool taken = dbgui_takes(e);
+    /* What the user does to the overlay is answered at once (sched.h): a key
+     * or a button that is the overlay's, the wheel over it, and the pointer
+     * while a button is down. A window of another size moves every panel. */
+    if (e->type == SAPP_EVENTTYPE_RESIZED || (taken && (e->type != SAPP_EVENTTYPE_MOUSE_MOVE || ImGui::IsAnyMouseDown())))
+        sched_input();
+    return taken;
 }

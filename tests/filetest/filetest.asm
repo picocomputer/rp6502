@@ -63,12 +63,14 @@ chdrive     = ria_op($2A, name="string", returns=int8)
 def pattern(count):
     return bytes((i * 7 + (i >> 8) * 37 + 3) & 0xFF for i in range(count))
 
-.asset "payload", pattern(384)
-
-.xram
-payload: .byte  pattern(COPY)
-copied: .bss    COPY
+.asset "payload"
+        .byte   pattern(384)
 .end
+
+.segment PAYLOAD, in=XRAM
+payload: .byte  pattern(COPY)
+.segment COPIED, in=XRAM
+copied: uint8 * COPY
 
 .segment TESTS
 head:   .byte   pattern(512)            ; how the payload begins, in RAM
@@ -83,42 +85,42 @@ name_sub: .byte SUBDIR, 0
 label_test: .byte LABEL, 0
 
 .segment ZEROPAGE
-fd_a:   .bss    1
-fd_b:   .bss    1
-fd_x:   .bss    1
-des:    .bss    1
-is_save: .bss   1                       ; whether the target is on SAVE:
-failed: .bss    1                       ; whether a run had a failure
-count:  .bss    1
-place:  .bss    2
-rounds: .bss    1
-last:   .bss    1
-first:  .bss    1
-second: .bss    1
-clean_errno: .bss 1
-label_length: .bss 1
-source:   .bss    2
-into:     .bss    2
+fd_a:   uint8
+fd_b:   uint8
+fd_x:   uint8
+des:    uint8
+is_save: uint8                          ; whether the target is on SAVE:
+failed: uint8                           ; whether a run had a failure
+count:  uint8
+place:  uint16
+rounds: uint8
+last:   uint8
+first:  uint8
+second: uint8
+clean_errno: uint8
+label_length: uint8
+source: uint16                          ; where the text routines read
+into:   uint16                          ; and write
 
 .segment BUFFERS
-target: .bss    256
-drive:  .bss    256                     ; of the target, as SAVE:
-base:   .bss    256                     ; the paths of what it makes
-file_a: .bss    256
-file_b: .bss    256
-file_c: .bss    256
-sub:    .bss    256
-file_d: .bss    256                     ; in sub
-path:   .bss    256
-cwd_start: .bss 256                     ; the working directory at the start
-cwd_drive: .bss 256                     ; and that of the target's drive
-cwd:    .bss    256
-label_old: .bss 16
-label_new: .bss 16
-typed:  .bss    256
-args:   .bss    512
-got:    .bss    512
-entry:  .bss    f_stat_t
+target: uint8 * 256
+drive:  uint8 * 256                     ; of the target, as SAVE:
+base:   uint8 * 256                     ; the paths of what it makes
+file_a: uint8 * 256
+file_b: uint8 * 256
+file_c: uint8 * 256
+sub:    uint8 * 256
+file_d: uint8 * 256                     ; in sub
+path:   uint8 * 256
+cwd_start: uint8 * 256                  ; the working directory at the start
+cwd_drive: uint8 * 256                  ; and that of the target's drive
+cwd:    uint8 * 256
+label_old: uint8 * 16
+label_new: uint8 * 16
+typed:  uint8 * 256
+args:   uint8 * 512
+got:    uint8 * 512
+entry:  f_stat_t
 
 .segment CODE
 
@@ -180,7 +182,7 @@ def exec_of(path: raw):
     """)
 
 
-start:  ldx     #$FF
+reset:  ldx     #$FF
         txs
         jsr     log_start
         errno_opt #2
@@ -192,7 +194,7 @@ start:  ldx     #$FF
         jsr     run_target
         lda     #1
         jsr     log_status
-        ria_exit uint8(failed)
+        ria_exit failed
 
 defaults:
         copy    target, cwd_start
@@ -361,7 +363,7 @@ same_text:
         xstack_drop
         f_stat  name
         expect
-        xstack_pop entry, #f_stat_t.size
+        xstack_pop entry, #sizeof(entry)
 .end
 
 ; The attributes in the entry, of these bits: expect_bits AM_DIR, value=AM_DIR
@@ -389,7 +391,7 @@ same_text:
         xstack_drop
         f_readdir des
         expect
-        xstack_pop entry, #f_stat_t.size
+        xstack_pop entry, #sizeof(entry)
         jsr     entry_kind
 .end
 
@@ -836,17 +838,17 @@ run_target:
         expect  value=8
 
         test    "dup2.ok", needs="dup.ok"
-        dup2    uint8(fd_a), #14
+        dup2    fd_a, #14
         expect  value=14
 
         test    "dup2.same", needs="dup.ok"
-        dup2    uint8(fd_a), fd_a
+        dup2    fd_a, fd_a
         expect
         cmp     fd_a
         expect_equal
 
         test    "dup2.range", needs="dup.ok"
-        dup2    uint8(fd_a), #16
+        dup2    fd_a, #16
         expect  fails=EBADF
 
         test    "dup.close", needs="dup.shared"

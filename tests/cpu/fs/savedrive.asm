@@ -7,8 +7,8 @@
 
 .include "test.inc"
 
-        * = $0200
-start:  open_file "SAVE:/x", #O_RDONLY
+        .org $0200
+reset:  open_file "SAVE:/x", #O_RDONLY
         sta     fd
         bmi     write           ; -1: no save yet
 
@@ -46,7 +46,7 @@ result: pha
         lda     RIA_ERRNO
         jmp     puthex
 
-fd:     .res 1
+fd:     uint8(0)
 
 import shutil
 import sys

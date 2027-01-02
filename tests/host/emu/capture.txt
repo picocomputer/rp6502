@@ -23,8 +23,8 @@ input "\r"
 wait "zz\n" in stdout
 expect "zz\r\n" in console
 
-poke uint8(RIA_TX) $71
-poke uint8(RIA_TX) $0A
+poke RIA_TX $71
+poke RIA_TX $0A
 run 1
 expect "q\n" in stdout
 expect "q\n" in console
@@ -48,9 +48,9 @@ wait "café ─\n"
 
 # A zero byte written, and what comes after it can still be matched.
 
-poke uint8(RIA_TX) $41
-poke uint8(RIA_TX) $00
-poke uint8(RIA_TX) $42
+poke RIA_TX $41
+poke RIA_TX $00
+poke RIA_TX $42
 wait "A\0B"
 
 # What was found is used up to its end, in that stream only, and so is a stream alone.
@@ -64,6 +64,8 @@ expect "one two" in console
 input "four\r"
 wait stdout == "four\n"
 expect "nothing" not in stdout and stdout[:4] == "four" and stdout
+expect len(stdout) == 5
+len(stdout)
 stdout
 expect not stdout
 input "five\r" within 60

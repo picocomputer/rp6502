@@ -19,14 +19,14 @@ STALL     = 60                  ; frames without a finished call, to give up
 CODE_PAGE = 437
 
 .segment zeropage, at=$10
-calls:  .word CALLS             ; still to finish
-frames: .word FRAMES            ; still to run
-taken:  .word 0                 ; interrupts of finished calls
-bad:    .byte 0                 ; $FF at most, as is same
-same:   .byte 0                 ; VSYNCs taken twice
-last:   .byte 0                 ; RIA_VSYNC at the last one
-flags:  .byte 0                 ; the handler's RIA_IRQ
-stall:  .byte 0                 ; frames since the last finished call
+calls:  uint16(CALLS)           ; still to finish
+frames: uint16(FRAMES)          ; still to run
+taken:  uint16(0)               ; interrupts of finished calls
+bad:    uint8(0)                ; $FF at most, as is same
+same:   uint8(0)                ; VSYNCs taken twice
+last:   uint8(0)                ; RIA_VSYNC at the last one
+flags:  uint8(0)                ; the handler's RIA_IRQ
+stall:  uint8(0)                ; frames since the last finished call
 
 .macro count address            ; stops at $FF
         inc     address
@@ -86,7 +86,7 @@ vsync:  bit     flags
 done:   pla
         rti
 
-start:  lda     RIA_VSYNC
+reset:  lda     RIA_VSYNC
         sta     last
         ; The write clears what is pending, so the calls start after it.
         store   RIA_IRQ, SOURCES
@@ -134,5 +134,5 @@ tail:   lda     RIA_VSYNC
         say     "\r\n"
         stp
 
-        * = IRQ_VECTOR
+        .org IRQ_VECTOR
         .word   irq

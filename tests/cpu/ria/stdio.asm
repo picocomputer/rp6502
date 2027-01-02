@@ -5,7 +5,7 @@
 
 EXIT_CODE = 3
 
-start:  xstack_push "err\n"
+reset:  xstack_push "err\n"
         write_xstack #2
 
 more:   read_xstack #1, #0      ; one byte

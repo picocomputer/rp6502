@@ -228,6 +228,9 @@ function(rp6502_asm target source)
         DEPENDS "${path}" ${depends}
             "${RP6502_TOOLS_DIR}/rp6asm.py" "${RP6502_TOOLS_DIR}/rp6502.py"
         DEPFILE "${out}.d"
+        # From the project's directory, so the ELF file names the sources from
+        # there, and they are found when the project is somewhere else.
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         COMMENT "Assembling ${name}"
         COMMAND_EXPAND_LISTS
         VERBATIM

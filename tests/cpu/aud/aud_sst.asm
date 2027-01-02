@@ -10,18 +10,15 @@ from math import pi, sin
 
 def two_tones(count):
     """Stereo, 21 samples a cycle on the left and 34 on the right."""
-    return [round(peak * sin(2 * pi * i / period)) & 0xFFFF
+    return [round(peak * sin(2 * pi * i / period))
             for i in range(count) for peak, period in ((12000, 21), (9000, 34))]
 
-        .xram
-        * = $2000
-samples: .word  two_tones(768)
-samples_end:
-        * = $8000
-psg:    .bss    64
-        * = $F000
-opl:    .bss    256
-        .end
+        .segment SAMPLES, at=$2000, in=XRAM
+samples: int16(two_tones(768))
+        .segment PSG, at=$8000, in=XRAM
+psg:    uint8 * 64
+        .segment OPL, at=$F000, in=XRAM
+opl:    uint8 * 256
 
 ; The registers of the OPL2 and their values.
 OPL_SETUP = [
@@ -52,12 +49,12 @@ TUNE = tune()
 
 PERIOD = 2048                   ; of the loop: 256 us at 8 MHz
 
-        * = $00
-fd:     .res 1
-count:  .res 1
+        .org $00
+fd:     uint8(0)
+count:  uint8(0)
 
-        * = $0300
-start:  xreg    0, 1, 0, psg
+        .org $0300
+reset:  xreg    0, 1, 0, psg
         poke    psg+0, $28      ; channel 0, a square wave of 440 Hz
         poke    psg+1, $05
         poke    psg+2, $80
@@ -85,7 +82,7 @@ start:  xreg    0, 1, 0, psg
 
         open_file "PCM:22050,16,2", #O_WRONLY
         sta     fd
-        write_xram #samples, #size(samples, samples_end), fd
+        write_xram #samples, #sizeof(samples), fd
 
         lda     #'W'
         jsr     putc

@@ -128,3 +128,12 @@ FILE *os_fopen(const char *path, const char *mode)
 {
     return fopen(path, mode);
 }
+
+bool os_file_time(const char *path, int64_t *seconds)
+{
+    struct stat st;
+    if (stat(path, &st))
+        return false;
+    *seconds = (int64_t)st.st_mtime;
+    return true;
+}

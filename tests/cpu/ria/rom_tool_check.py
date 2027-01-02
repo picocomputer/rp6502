@@ -93,13 +93,63 @@ def check(scratch):
 
 CC65 = """\
 file\tid=0,name="a.c",mod=0
+file\tid=1,name="b.s",mod=1
+file\tid=2,name="ram.inc",mod=1
+file\tid=3,name="../up.c",mod=2
+line\tid=0,file=1,line=7
+line\tid=1,file=1,line=8,span=0
+line\tid=2,file=2,line=4
+line\tid=3,file=1,line=9
 mod\tid=0,name="a.o",file=0
+mod\tid=1,name="b.o",file=1
+mod\tid=2,name="up.o",file=3
 scope\tid=0,name="",mod=0
-seg\tid=0,name="BSS",start=0x001000,size=0x0016,type=rw
+scope\tid=1,name="",mod=1
+scope\tid=2,name="",mod=2
+seg\tid=0,name="BSS",start=0x001000,size=0x001E,type=rw
+seg\tid=1,name="CODE",start=0x000200,size=0x0007,type=ro
+span\tid=0,seg=1,start=0,size=1
 sym\tid=0,name="_pts",scope=0,val=0x1000,seg=0,type=lab
 sym\tid=1,name="_one",scope=0,val=0x1014,seg=0,type=lab
 sym\tid=2,name="_byte",scope=0,val=0x1015,seg=0,type=lab
+sym\tid=3,name="LINNUM",scope=1,def=2,val=0x1016,seg=0,type=lab
+sym\tid=4,name="loop",scope=1,def=0,val=0x200,seg=1,type=lab
+sym\tid=5,name="msg",scope=1,def=3,val=0x201,seg=1,size=6,type=lab
+sym\tid=6,name="_far",scope=2,val=0x1018,seg=0,type=lab
 """
+
+
+def declared(elf):
+    """Where each Die at the top of a unit says that it is defined: the file
+    that its number has in the line number program of the unit, and the line."""
+    lines, found = getattr(elf.section(".debug_line"), "data", b""), {}
+
+    def texts(at):
+        """The strings of a table of directories or of files: the count of
+        the forms of an entry, the forms, the count of the entries, and of
+        each a string and what the other forms have, a byte each."""
+        forms = lines[at]
+        at += 1 + 2 * forms
+        count, out = lines[at], []
+        at += 1
+        for _ in range(count):
+            end = lines.index(0, at)
+            out.append(lines[at:end].decode())
+            at = end + forms
+        return out, at
+
+    for unit in rp6502.Dwarf.read(elf):
+        files = []
+        if "stmt_list" in unit.attributes:
+            at = unit.attributes["stmt_list"] + 17  # the fixed part, up to the count of the opcodes
+            _, at = texts(at + lines[at])
+            files, _ = texts(at)
+        for die in unit.children:
+            if "decl_line" in die.attributes:
+                number = die.attributes["decl_file"]
+                file = files[number] if number < len(files) else None
+                found[die.attributes["name"]] = file, die.attributes["decl_line"]
+    return found
 
 
 def linked(name):
@@ -173,21 +223,31 @@ def check_symbols(scratch):
         # catches: the bytes that a value is computed from, for the value
         "computed": apart, "computed.x": apart, "partly.x": apart, "partly.y": 0x1510,
         # catches: the address 0 that the linker gives to what it drops
-        "dropped": gone, "dropped.y": gone, "unused": gone, "dropped.size": 8, "split.size": 8,
+        "dropped": gone, "dropped.y": gone, "unused": gone,
         # catches: a member that has only a bit offset, or is of a union without a name
-        "whole.low": 0x1506, "whole.high": 0x1507, "whole.b": 0x1504, "whole.b.size": 2,
+        "whole.low": 0x1506, "whole.high": 0x1507, "whole.b": 0x1504,
         # catches: a struct behind the routine of its name
         "hero_t": 0x300, "hero_t.b": 4, "hero_t.high": 7,
     }.items():  # fmt: skip
         same(name, look(symbols, name), wanted)
-    same("sizeof(split)", symbols.sizeof("split"), 8)
+    for name, wanted in {"split": 8, "dropped": 8, "whole.b": 2}.items():
+        same(f"sizeof({name})", symbols.sizeof(name), wanted)
 
-    # catches: elements of a size that no number has, and an array of one
+    # catches: elements of a size that no number has, an array of one, and no
+    # size for a variable of a source that is outside the project folder
     path = os.path.join(scratch, "rom_tool.dbg")
     Path(path).write_text(CC65)
-    sizes = {"pts": {"a.c": (20, 4)}, "one": {"a.c": (1, 1)}, "byte": {"a.c": (1, None)}}
-    symbols = rp6502.Symbols(rp6502.Elf(rp6502.Cc65(path, sizes, os.path.realpath(scratch)).write_to().to_bytes()))
-    same("countof in cc65", [symbols.lines[n][0][3:5] for n in sizes], [(20, 4), (1, 1), (1, None)])
+    sizes = {"pts": {"a.c": (20, 4)}, "one": {"a.c": (1, 1)}, "byte": {"a.c": (1, None)},
+             "far": {"../up.c": (6, 3)}}  # fmt: skip
+    elf = rp6502.Elf(rp6502.Cc65(path, sizes, os.path.realpath(scratch)).write_to().to_bytes())
+    symbols = rp6502.Symbols(elf)
+    same("countof in cc65", [symbols.lines[n][0][3:5] for n in sizes], [(20, 4), (1, 1), (1, None), (6, 3)])
+    # catches: bytes among the code without the size that the linker tells
+    same("size in cc65", symbols.sizeof("msg"), 6)
+    # catches: no place for what a file with no code defines, the line of the
+    # code after a label for the line of the label, and the file of the unit
+    # for one that it includes
+    same("defined in cc65", declared(elf), {"LINNUM": ("ram.inc", 4), "loop": ("b.s", 7), "msg": ("b.s", 9)})
 
     # catches: other paths for the variables than for the #defines, in a
     # project that is opened through a link

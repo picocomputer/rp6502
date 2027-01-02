@@ -6,8 +6,8 @@
 
 FURTHER = $2000
 
-        * = $0200
-start:  open_file "twice.dat", #O_WRONLY | O_CREAT | O_TRUNC
+        .org $0200
+reset:  open_file "twice.dat", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "old!"
         write_xstack fd
@@ -35,4 +35,4 @@ show:   read_xstack #4, fd
         bne     :-
         rts
 
-fd:     .res 1
+fd:     uint8(0)

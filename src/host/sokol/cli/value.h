@@ -12,10 +12,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+#include "core/dap/dwarf_info.h"
+
 /* The values of the script language, with the rules that Python 3 has for them:
- * whole numbers, True and False, None, texts, lists, and hashes, which only the
- * machine makes. A number is from -2**63 to 2**64-1, and one that is not is an
- * error. */
+ * whole numbers, True and False, None, texts, lists, tuples, and hashes, which only
+ * the machine makes. A number is from -2**63 to 2**64-1, and one that is not is an
+ * error. A class is a type of the program or a number, as uint8. A symbol is an
+ * address, which knows what is there: to everything but + and - it is the number. */
 typedef enum
 {
     VALUE_NONE,
@@ -23,19 +31,46 @@ typedef enum
     VALUE_NUMBER,
     VALUE_TEXT,
     VALUE_LIST,
+    VALUE_TUPLE,
     VALUE_HASH,
+    VALUE_CLASS,
+    VALUE_SYMBOL,
 } value_kind_t;
 
 typedef struct value value_t;
 typedef struct value_entry value_entry_t;
+
+/* Where a symbol is. */
+typedef struct
+{
+    const char *name; /* as it is written, balls[1].x, or NULL for one that was worked out */
+    size_t len;
+    bool there; /* false for what has no address, which has no number either */
+    bool xram;
+    int overlay;
+    bool code;     /* an instruction is there */
+    bool made;     /* it is a segment, a region or an overlay */
+    bool has_size; /* without a class it can have one */
+    uint32_t size;
+    dwarf_place_t place; /* of a variable, which begins at offset in it */
+    uint32_t offset;
+} value_place_t;
+
 struct value
 {
     value_kind_t kind;
-    bool negative;    /* of a number */
-    bool sparse;      /* a hash that shows only what is true */
-    uint8_t bytes;    /* the size of a number that comes from memory, or 0 */
-    const char *name; /* of a hash, for messages */
-    size_t count;     /* the bytes of a text, the values of a list, the entries of a hash */
+    bool negative; /* of a number */
+    bool sparse;   /* a hash that shows only what is true */
+    size_t count;  /* the bytes of a text, the values of a list, the entries of a hash */
+    /* The class: of what is at a symbol, of a tuple that is a struct, of a number that
+     * comes from memory or from uint8(), and of the part of a class that a number is the
+     * offset of. NULL for none. */
+    const dtype_t *type;
+    union
+    {
+        const char *name;           /* of a hash, for messages */
+        const value_place_t *where; /* of a symbol */
+    };
     union
     {
         uint64_t bits; /* a number in two's complement; 0 or 1 for a bool */
@@ -88,10 +123,22 @@ value_t value_unsigned(uint64_t number);
 value_t value_text(const char *text, size_t len); /* the text stays with the caller */
 value_t value_string(const char *text);
 value_t value_list(const value_t *values, size_t count);
+value_t value_tuple(const value_t *values, size_t count, const dtype_t *type);
+value_t value_class(const dtype_t *type);
+value_t value_symbol(uint16_t addr, const dtype_t *type, const value_place_t *where);
 value_t value_hash(const char *name, const value_entry_t *entries, size_t count, bool sparse);
 
 /* The number of size bytes whose low byte is at data. */
 value_t value_from_memory(const uint8_t *data, int size, bool is_signed);
+
+/* An address as a symbol: a number is one of RAM. Without an address it fails. */
+value_status_t value_place(value_pool_t *pool, const value_t *v, value_t *out);
+
+/* What a symbol without an address is not in. */
+const char *value_missing(const value_t *v);
+
+/* Fails for a symbol that has no address. */
+value_status_t value_there(value_pool_t *pool, const value_t *v);
 
 /* Its type by the name that Python has for it. */
 const char *value_type(const value_t *v);
@@ -141,14 +188,20 @@ value_status_t value_in(value_pool_t *pool, const value_t *a, const value_t *b, 
 value_status_t value_index(value_pool_t *pool, value_t *v, const value_t *index);
 value_status_t value_slice(value_pool_t *pool, value_t *v, const value_t parts[3]);
 
+/* How many characters a text has, or values a list or a tuple, or elements an array. */
+value_status_t value_len(value_pool_t *pool, value_t *v);
+
+/* A whole number as Python's hex() writes it. */
+value_status_t value_hex(value_pool_t *pool, value_t *v);
+
 /* CRC-32 as zlib has it: of the UTF-8 of a text, and of numbers as they are in
- * memory, where one that comes from no memory is a byte. */
+ * memory, where one without a class is a byte. */
 value_status_t value_crc(value_pool_t *pool, const value_t *v, uint32_t *crc);
 
-/* The value as one line of JSON, made in the pool. */
-const char *value_json(value_pool_t *pool, const value_t *v);
+/* The value as one line of Python, made in the pool: a literal, where a class is its name. */
+const char *value_python(value_pool_t *pool, const value_t *v);
 
-/* The value as an expression has it, cut short after about 100 bytes. */
+/* The same, cut short after about 100 bytes. */
 const char *value_shown(value_pool_t *pool, const value_t *v);
 
 /* The bytes of the UTF-8 character at s, or 0 when none is there. */
@@ -157,5 +210,9 @@ size_t value_character(const char *s, const char *end);
 /* Writes the UTF-8 of a code point and returns its length, or 0 for no
  * character. */
 size_t value_utf8(uint32_t code, char out[4]);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _HOST_SOKOL_CLI_VALUE_H_ */

@@ -18,9 +18,14 @@
 #include "sokol/sokol_gfx.h"
 #include "sokol/util/sokol_debugtext.h"
 #include "sokol/util/sokol_gl.h"
+#include "sokol/sokol_filedialog.h"
 #include "core/sys/version.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 
 static void prompt_round_rect(float x, float y, float w, float h, float rad,
                               uint8_t r, uint8_t g, uint8_t b)
@@ -350,6 +355,72 @@ void host_window_menu_draw(void)
 void host_window_files_dropped(void)
 {
     evq_text_to_machine(EVQ_BOOT, sapp_get_dropped_file_path(0));
+}
+
+#ifdef __linux__
+/* Whether a program is on the PATH. */
+static bool prompt_on_path(const char *name)
+{
+    const char *path = getenv("PATH");
+    char file[1024];
+    while (path && *path)
+    {
+        size_t n = strcspn(path, ":");
+        if (n && n + strlen(name) + 2 <= sizeof file)
+        {
+            memcpy(file, path, n);
+            file[n] = '/';
+            strcpy(file + n + 1, name);
+            if (access(file, X_OK) == 0)
+                return true;
+        }
+        path += n + (path[n] == ':');
+    }
+    return false;
+}
+#endif
+
+static bool prompt_dialog;
+
+void prompt_open_setup(void)
+{
+#ifdef __linux__
+    prompt_dialog = prompt_on_path("zenity") || prompt_on_path("kdialog");
+#else
+    prompt_dialog = true;
+#endif
+    sfdlg_setup(&(sfdlg_desc_t){.logger.func = app_log});
+}
+
+void prompt_open_task(void)
+{
+    sfdlg_dowork();
+}
+
+void prompt_open_end(void)
+{
+    sfdlg_shutdown();
+}
+
+bool prompt_can_open(void)
+{
+    return prompt_dialog && !sfdlg_busy();
+}
+
+static void prompt_opened(const sfdlg_load_response_t *r)
+{
+    if (r->success && r->path && r->path[0])
+        evq_text_to_machine(EVQ_BOOT, r->path);
+}
+
+void prompt_open(void)
+{
+    sfdlg_load(&(sfdlg_load_desc_t){
+        .title = "Open ROM",
+        .parent_window = sapp_get_platform_window(),
+        .max_size = (size_t)1 << 30, /* the dialog reads the file, whatever its size */
+        .callback = prompt_opened,
+    });
 }
 
 void prompt_booted(void)

@@ -10,7 +10,7 @@
 @good:
 .end
 
-start:  close_file #1
+reset:  close_file #1
         check   0
         xstack_push "lost\n"
         write_xstack #1
@@ -24,9 +24,9 @@ start:  close_file #1
         xstack_push "ok\n"
         write_xstack #1
 
-        ria_exit uint8(wrong)
+        ria_exit wrong
 
-wrong:  .byte 0
+wrong:  uint8(0)
 
 def test_close_console(emu):
     emu(r"""

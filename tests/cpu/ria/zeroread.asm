@@ -3,12 +3,12 @@
 
 .include "test.inc"
 
-        * = $0200
-done:   .res 1
-ret:    .res 2
+        .org $0200
+done:   uint8(0)
+ret:    int16(0)
 
-        * = $0300
-start:  read_xstack #0, #0
+        .org $0300
+reset:  read_xstack #0, #0
         sta     ret
         stx     ret+1
         store   done, 1
@@ -16,8 +16,8 @@ start:  read_xstack #0, #0
 
 def test_zeroread(emu):
     emu("""
-        wait uint8(done) == 1 within 10
-        expect uint16(ret) == 0
+        wait val(done) == 1 within 10
+        expect val(ret) == 0
 
         # Nothing is reading stdin now, so nothing echoes a typed key.
         input "q"

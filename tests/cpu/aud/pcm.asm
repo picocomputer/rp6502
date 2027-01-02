@@ -10,22 +10,20 @@ PEAK = 16000
 
 def tone(samples):
     """A sine of 21 samples a cycle."""
-    return [round(PEAK * sin(2 * pi * i / 21)) & 0xFFFF for i in range(samples)]
+    return [round(PEAK * sin(2 * pi * i / 21)) for i in range(samples)]
 
-        .xram
-        * = $1000
-table:  .word   tone(97 * 21)   ; whole cycles, so it repeats without a click
+        .segment TABLE, at=$1000, in=XRAM
+table:  int16(tone(97 * 21))    ; whole cycles, so it repeats without a click
 table_end:
-        .end
 
-        * = $00
-place:  .res 2                  ; the next sample, in the table
-rest:   .res 2                  ; the bytes from there to its end
-fd:     .res 1
-frame:  .res 1
+        .org $00
+place:  .word 0                 ; the next sample, in the table
+rest:   uint16(0)               ; the bytes from there to its end
+fd:     uint8(0)
+frame:  uint8(0)
 
-        * = $0300
-start:  open_file "PCM:22050,16,1", #O_WRONLY
+        .org $0300
+reset:  open_file "PCM:22050,16,1", #O_WRONLY
         sta     fd
         store   place, <table
         store   place+1, >table

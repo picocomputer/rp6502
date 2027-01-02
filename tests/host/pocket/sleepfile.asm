@@ -24,15 +24,17 @@ CHUNK   = len(UNIT)
 NAME    = "ø.dat".encode(f"cp{CODE_PAGE}")      ; the cent sign in 437
 WHERE   = f"in {CODE_PAGE}"
 UNITS   = 16
-.asset "unit", UNIT * 4
+.asset "unit"
+        .byte   UNIT * 4
+.end
 .else
 NAME    = "probe.dat"
 WHERE   = NAME
 UNITS   = 64
 .end
 
-        * = $0200
-start:
+        .org $0200
+reset:
 .if CODE_PAGE
         ria_attr_set #CODE_PAGE, #RIA_ATTR_CODE_PAGE
 .end
@@ -118,10 +120,10 @@ show_errno:
         say     "\r\n"
         rts
 
-fd:     .res 1                  ; the file that is read next
+fd:     uint8(0)                ; the file that is read next
 .if CODE_PAGE
-other:  .res 1
+other:  uint8(0)
 .end
-left:   .byte UNITS             ; to write
-head:   .res 1                  ; the first byte of a read
-counter: .res 2
+left:   uint8(UNITS)            ; to write
+head:   .byte 0                 ; the first byte of a read
+counter: uint16(0)

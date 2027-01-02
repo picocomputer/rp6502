@@ -2,39 +2,34 @@
 
 .include "rp6asm.inc"
 
-.xram
-        * = $1000
+.segment PICTURE, at=$1000, in=XRAM
 picture: .byte file("picture.bin")
 picture_end:
-.end
 
-.segment ZEROPAGE, at=$00, bss
-target: .bss 2
-fd:     .bss 1
+.segment ZEROPAGE, at=$00, init=none
+target: uint16
+fd:     uint8
 
 .region level, at=$4000, max=$6000      ; the levels take turns here
-.overlay castle, in=level, holds=CASTLE
-.overlay cave, in=level, holds=CAVE
 
-        * = IRQ_VECTOR
+        .org IRQ_VECTOR
         .word ignore
 
 .segment CODE, at=$0200
 .macro enter name               ; loads a level and calls it
-        ldx #size(text, text_end) - 1
+        ldx #sizeof(text) - 1
 @push:  lda text,x              ; the end of the name goes first
         sta RIA_XSTACK
         dex
         bpl @push
         jsr load
-        jsr level.start
+        jsr level
         bra done
 text:   .byte "ROM:", name
-text_end:
 done:
 .end
 
-start:  enter "castle"
+reset:  enter "castle"
         enter "cave"
         stz RIA_A
         stz RIA_X
@@ -48,9 +43,9 @@ load:   lda #1                  ; only to read; the name is on XSTACK
         sta RIA_OP
         jsr RIA_SPIN
         sta fd
-        lda #<level.start
+        lda #<level
         sta target
-        lda #>level.start
+        lda #>level
         sta target+1
 @more:  lda #128                ; bytes to read at a time
         sta RIA_XSTACK
@@ -99,13 +94,21 @@ show:   ldy #0                  ; prints the text at target
 string: .byte text, 0
 .end
 
+.overlay castle, in=level
 .segment CASTLE
         say "A castle.\n"
-        .res 300                ; more than one read
+        .byte [0] * 300         ; more than one read
+.end
 
+.overlay cave, in=level
 .segment CAVE
         nop
         say "A cave.\n"
+.end
 
-.asset "castle", castle
-.asset "cave", cave
+.asset "castle"
+        .byte   bytes(castle)
+.end
+.asset "cave"
+        .byte   bytes(cave)
+.end

@@ -4,8 +4,8 @@
 
 .include "test.inc"
 
-        * = $0200
-start:  open_file "SAVE:T.DAT", #O_WRONLY | O_CREAT | O_TRUNC
+        .org $0200
+reset:  open_file "SAVE:T.DAT", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "pocket file ok\r\n"
         write_xstack fd
@@ -23,4 +23,4 @@ show:   lda     RIA_XSTACK
 done:   close_file fd
         halt
 
-fd:     .res 1
+fd:     uint8(0)

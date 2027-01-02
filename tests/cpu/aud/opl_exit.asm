@@ -3,13 +3,11 @@
 
 .include "sound.inc"
 
-        .xram
-        * = $F000
-opl:    .bss    256
-        .end
+        .segment OPL, at=$F000, in=XRAM
+opl:    uint8 * 256
 
-        * = $0300
-start:  xreg    0, 1, 1, opl
+        .org $0300
+reset:  xreg    0, 1, 1, opl
         opl_note
         ldy     #128
         jsr     delay

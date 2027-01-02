@@ -8,11 +8,11 @@
 PACED   = 0                     ; 1: at 1200 baud, so the words take several frames
 .end
 
-        * = $0200
-leave:  .res 1
+        .org $0200
+leave:  uint8(0)
 
-        * = $0300
-start:
+        .org $0300
+reset:
 .if PACED
         say     "\x1b[;3*r"     ; DECSCS: the console's speed
 .end

@@ -11,3 +11,6 @@
 #include "sokol/util/sokol_letterbox.h"
 #include "sokol/util/sokol_debugtext.h"
 #include "sokol/util/sokol_gl.h"
+#ifndef __EMSCRIPTEN__
+#include "sokol/sokol_filedialog.h" /* the Open dialog of app/prompt.c */
+#endif

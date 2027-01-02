@@ -81,7 +81,7 @@ static bool bus_sst_get_at(sst_cursor_t *c, unsigned flags)
     (void)flags;
     bus_at_khz = phi2_get_khz_run();
     bus_at_next();
-    overlays_unseen(program_overlays());
+    overlays_restart(program_overlays());
     return true;
 }
 
@@ -109,7 +109,7 @@ void bus_reset(void)
     bus_read = true;
     bus_via_irq = false;
     bus_ria_irq = false;
-    overlays_unseen(program_overlays());
+    overlays_restart(program_overlays());
 }
 
 /* The load may leave bus_lines far from the beam, which owes the 6502 a debt

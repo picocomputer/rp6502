@@ -8,8 +8,8 @@ from rp6asm import Program
 
 CHILD = "child.rp6502"
 
-        * = $0200
-start:  say     "launcher "
+        .org $0200
+reset:  say     "launcher "
         argv                    ; a table of four bytes and argv[0]
         ldx     #4
 table:  lda     RIA_XSTACK
@@ -35,7 +35,7 @@ named:  say     "\n"
         ria_exit #0
 
 first:  ria_attr_set #1, #RIA_ATTR_LAUNCHER
-        xstack_push child_argv, #size(child_argv, child_argv_end)
+        xstack_push child_argv
         ria_exec
         ria_exit #1
 
@@ -44,7 +44,6 @@ child_argv:
         .word   @path - child_argv, @arg - child_argv, 0
 @path:  .byte   CHILD, 0
 @arg:   .byte   "exec", 0
-child_argv_end:
 
 def child(path):
     """With an argv[1], it EXECs itself without one. Then it exits with 7."""
@@ -52,7 +51,7 @@ def child(path):
     p.asm("""
         .include "test.inc"
 
-        start:  argv
+        reset:  argv
                 lda     RIA_XSTACK      ; where argv[0] is
                 lda     RIA_XSTACK
                 lda     RIA_XSTACK      ; where argv[1] is, 0 if there is none
@@ -63,14 +62,13 @@ def child(path):
 
         again:  xstack_drop
                 say     "child exec\\n"
-                xstack_push own_argv, #size(own_argv, own_argv_end)
+                xstack_push own_argv
                 ria_exec
                 ria_exit #1
 
         own_argv:
                 .word   4, 0
                 .byte   "child.rp6502", 0
-        own_argv_end:
         """)
     p.write(path)
 
@@ -79,7 +77,7 @@ def waiter(path):
     p.asm("""
         .include "test.inc"
 
-        start:  say     "waiting\\n"
+        reset:  say     "waiting\\n"
                 halt
         """)
     p.write(path)

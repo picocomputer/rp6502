@@ -6,6 +6,7 @@
  */
 
 #include "host/sokol/cli/memory.h"
+#include "host/sokol/cli/class.h"
 #include "core/dap/program.h"
 #include "core/ria/regs.h"
 #include "core/ria/ria.h"
@@ -13,20 +14,6 @@
 #include "core/wdc/sram.h"
 #include "core/wdc/via.h"
 #include <inttypes.h>
-#include <stdio.h>
-#include <string.h>
-
-value_status_t memory_lookup(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                             expr_origin_t *origin)
-{
-    program_value_t found;
-    if (!program_look_up((program_form_t)form, name, len, &found, pool->why, sizeof pool->why))
-        return VALUE_NAME;
-    *out = value_number(found.value);
-    if (found.address)
-        *origin = (expr_origin_t){name, len, found.xram, found.overlay};
-    return VALUE_OK;
-}
 
 /* Nothing answers a read of $FF00-$FFCF or takes a write there. */
 static bool memory_unassigned(uint32_t addr)
@@ -86,160 +73,127 @@ static void memory_bus_write(bool in_xram, uint16_t addr, uint8_t value)
         via_reg_write(addr, value);
 }
 
-/* Whether numbers can be there, and in which memory. */
-static value_status_t memory_resolve(value_pool_t *pool, const expr_place_t *place, int64_t count, bool *in_xram)
+static value_status_t memory_loaded(value_pool_t *pool, int overlay)
 {
-    const expr_origin_t *of = &place->origin;
-    const int len = (int)of->len;
     const overlays_t *ov = program_overlays();
-    if (ov->count)
-        program_look();
-    *in_xram = place->space_len == 4 && !memcmp(place->space, "xram", 4);
-    int overlay = OVERLAY_NONE;
-    if (place->space_len && !*in_xram)
-    {
-        for (int i = 0; i < ov->count; i++)
-            if (strlen(ov->at[i].name) == place->space_len && !memcmp(ov->at[i].name, place->space, place->space_len))
-                overlay = i;
-        if (overlay < 0)
-            return value_fail(pool, VALUE_REFUSED, "unknown memory '%.*s'", (int)place->space_len, place->space);
-        *in_xram = ov->at[overlay].xram;
-    }
-    if (of->name && of->xram != *in_xram)
-        return value_fail(pool, VALUE_REFUSED, *in_xram ? "'%.*s' is not in XRAM" : "'%.*s' is in XRAM", len, of->name);
-    if (overlay >= 0 && of->name && of->overlay != overlay)
-        return value_fail(pool, VALUE_REFUSED, "'%.*s' is not in overlay '%s'", len, of->name, ov->at[overlay].name);
-    if (overlay < 0 && of->name)
-        overlay = of->overlay;
-    if (overlay >= 0 && !ov->at[overlay].loaded)
-        return value_fail(pool, VALUE_REFUSED, "overlay '%s' is not loaded", ov->at[overlay].name);
-    if (place->addr < 0 || place->addr > 0xFFFF)
-        return value_fail(pool, VALUE_REFUSED, "address must be in range(0, 65536), not %" PRId64, place->addr);
-    const int64_t end = place->addr + count * place->size;
-    if (end > 0x10000)
-        return value_fail(pool, VALUE_REFUSED, "memory out of range: %" PRId64 " bytes at $%04X", count * place->size,
-                          (unsigned)place->addr);
-    for (int64_t addr = place->addr; addr < end && !*in_xram; addr++)
-        if (memory_unassigned((uint32_t)addr))
+    if (overlay < 0)
+        return VALUE_OK;
+    program_look();
+    return ov->at[overlay].loaded ? VALUE_OK
+                                  : value_fail(pool, VALUE_REFUSED, "overlay '%s' is not loaded", ov->at[overlay].name);
+}
+
+/* A variable that the compiler took apart has each part in its place. */
+static bool memory_at(const class_bytes_t *at, uint32_t offset, uint32_t size, uint16_t *addr)
+{
+    const value_place_t *where = at->symbol->where;
+    *addr = (uint16_t)(at->symbol->bits + offset);
+    return where->there || dwarf_place_at(&where->place, where->offset + offset, size, addr);
+}
+
+static bool memory_there(const class_bytes_t *at, uint32_t offset, uint32_t size)
+{
+    uint16_t addr;
+    return memory_at(at, offset, size, &addr);
+}
+
+static void memory_get(const class_bytes_t *at, uint32_t offset, uint32_t size, uint8_t *data)
+{
+    const bool in_xram = at->symbol->where->xram;
+    uint16_t addr = 0;
+    memory_at(at, offset, size, &addr);
+    for (uint32_t i = 0; i < size; i++, addr++)
+        if (at->bus)
+            data[i] = memory_bus_read(in_xram, addr);
+        else
+            memory_peek(in_xram, addr, &data[i]);
+}
+
+static void memory_put(const class_bytes_t *at, uint32_t offset, uint32_t size, const uint8_t *data)
+{
+    const bool in_xram = at->symbol->where->xram;
+    uint16_t addr = 0;
+    memory_at(at, offset, size, &addr);
+    for (uint32_t i = 0; i < size; i++, addr++)
+        if (at->bus)
+            memory_bus_write(in_xram, addr, data[i]);
+        else
+            memory_poke(in_xram, addr, data[i]);
+}
+
+static class_bytes_t memory_bytes(const value_t *symbol, bool bus)
+{
+    return (class_bytes_t){.there = memory_there, .get = memory_get, .put = memory_put, .symbol = symbol, .bus = bus};
+}
+
+/* Whether what is at a symbol can be there. */
+static value_status_t memory_check(value_pool_t *pool, const value_t *symbol)
+{
+    uint32_t size;
+    const value_place_t *where = symbol->where;
+    const value_status_t status = memory_loaded(pool, where->overlay);
+    if (status != VALUE_OK || !where->there)
+        return status;
+    dwarf_type_measure(symbol->type, &size);
+    const uint32_t start = (uint32_t)symbol->bits;
+    if (start + (uint64_t)size > 0x10000)
+        return value_fail(pool, VALUE_REFUSED, "memory out of range: %" PRIu32 " bytes at $%04X", size, (unsigned)start);
+    for (uint32_t addr = start; addr < start + size && !where->xram; addr++)
+        if (memory_unassigned(addr))
             return value_fail(pool, VALUE_REFUSED, "address $%04X is unassigned", (unsigned)addr);
     return VALUE_OK;
 }
 
-static value_t memory_get(const expr_place_t *place, int64_t i, bool in_xram, bool bus)
+static value_status_t memory_get_all(value_pool_t *pool, const value_t *symbol, value_t *out, bool bus)
 {
-    uint8_t data[8] = {0};
-    for (int k = 0; k < place->size; k++)
-    {
-        const uint16_t addr = (uint16_t)(place->addr + i * place->size + k);
-        if (bus)
-            data[k] = memory_bus_read(in_xram, addr);
-        else
-            memory_peek(in_xram, addr, &data[k]);
-    }
-    return value_from_memory(data, place->size, place->is_signed);
+    const class_bytes_t at = memory_bytes(symbol, bus);
+    const value_status_t status = memory_check(pool, symbol);
+    return status == VALUE_OK ? class_read(pool, &at, symbol->type, out) : status;
 }
 
-static value_status_t memory_get_all(value_pool_t *pool, const expr_place_t *place, value_t *out, bool bus)
+static value_status_t memory_set_all(value_pool_t *pool, const value_t *symbol, const value_t *value, bool bus)
 {
-    const int64_t count = place->is_list ? place->count : 1;
-    bool in_xram;
-    const value_status_t status = memory_resolve(pool, place, count, &in_xram);
+    const class_bytes_t at = memory_bytes(symbol, bus);
+    value_status_t status = memory_check(pool, symbol);
+    if (status == VALUE_OK)
+        status = class_write(pool, &at, symbol->type, value);
+    if (status == VALUE_OK)
+        overlays_unseen(program_overlays());
+    return status;
+}
+
+value_status_t memory_read(value_pool_t *pool, const value_t *symbol, value_t *out)
+{
+    return memory_get_all(pool, symbol, out, false);
+}
+
+value_status_t memory_load(value_pool_t *pool, const value_t *symbol, value_t *out)
+{
+    return memory_get_all(pool, symbol, out, true);
+}
+
+value_status_t memory_write(value_pool_t *pool, const value_t *symbol, const value_t *value)
+{
+    return memory_set_all(pool, symbol, value, false);
+}
+
+value_status_t memory_store(value_pool_t *pool, const value_t *symbol, const value_t *value)
+{
+    return memory_set_all(pool, symbol, value, true);
+}
+
+value_status_t memory_code(value_pool_t *pool, const value_t *v, uint16_t *addr, int *overlay)
+{
+    value_t at;
+    const value_status_t status = value_place(pool, v, &at);
     if (status != VALUE_OK)
         return status;
-    if (!place->is_list)
-    {
-        *out = memory_get(place, 0, in_xram, bus);
-        return VALUE_OK;
-    }
-    value_t *list = value_alloc(pool, (size_t)count * sizeof *list);
-    for (int64_t i = 0; i < count; i++)
-        list[i] = memory_get(place, i, in_xram, bus);
-    *out = value_list(list, (size_t)count);
-    return VALUE_OK;
-}
-
-/* Whether a value fits the numbers of a place. */
-static value_status_t memory_fits(value_pool_t *pool, const expr_place_t *place, const value_t *v)
-{
-    if (v->kind != VALUE_NUMBER && v->kind != VALUE_BOOL)
-    {
-        int64_t unused;
-        return value_as_number(pool, "", v, &unused);
-    }
-    const int bits = 8 * place->size;
-    const uint64_t most = UINT64_MAX >> (64 - bits + place->is_signed);
-    if (v->negative ? place->is_signed && ~v->bits <= most : v->bits <= most)
-        return VALUE_OK;
-    char low[24] = "0", high[24] = "18446744073709551616";
-    if (most < UINT64_MAX)
-        snprintf(high, sizeof high, "%" PRIu64, most + 1);
-    if (place->is_signed)
-        snprintf(low, sizeof low, "-%s", high);
-    return value_fail(pool, VALUE_RANGE, "%sint%d must be in range(%s, %s), not %s", place->is_signed ? "" : "u", bits,
-                      low, high, value_shown(pool, v));
-}
-
-/* Nothing is written unless all of it can be. */
-static value_status_t memory_set_all(value_pool_t *pool, const expr_place_t *place, const value_t *value, bool bus)
-{
-    const bool list = value->kind == VALUE_LIST;
-    const value_t *values = list ? value->list : value;
-    const int64_t count = list ? (int64_t)value->count : place->is_list ? place->count : 1;
-    bool in_xram;
-    value_status_t status = memory_resolve(pool, place, count, &in_xram);
-    if (status == VALUE_OK && place->is_list && !list)
-        status = value_fail(pool, VALUE_TYPE, "expected a list of %" PRId64 ", not '%s'", place->count, value_type(value));
-    if (status == VALUE_OK && place->is_list && count != place->count)
-        status = value_fail(pool, VALUE_RANGE, "expected a list of %" PRId64 ", got %" PRId64, place->count, count);
-    for (int64_t i = 0; i < count && status == VALUE_OK; i++)
-        status = memory_fits(pool, place, &values[i]);
-    if (status != VALUE_OK)
-        return status;
-    for (int64_t i = 0; i < count; i++)
-        for (int k = 0; k < place->size; k++)
-        {
-            const uint16_t addr = (uint16_t)(place->addr + i * place->size + k);
-            const uint8_t byte = (uint8_t)(values[i].bits >> (8 * k));
-            if (bus)
-                memory_bus_write(in_xram, addr, byte);
-            else
-                memory_poke(in_xram, addr, byte);
-        }
-    overlays_unseen(program_overlays());
-    return VALUE_OK;
-}
-
-value_status_t memory_read(value_pool_t *pool, const expr_place_t *place, value_t *out)
-{
-    return memory_get_all(pool, place, out, false);
-}
-
-value_status_t memory_load(value_pool_t *pool, const expr_place_t *place, value_t *out)
-{
-    return memory_get_all(pool, place, out, true);
-}
-
-value_status_t memory_write(value_pool_t *pool, const expr_place_t *place, const value_t *value)
-{
-    return memory_set_all(pool, place, value, false);
-}
-
-value_status_t memory_store(value_pool_t *pool, const expr_place_t *place, const value_t *value)
-{
-    return memory_set_all(pool, place, value, true);
-}
-
-value_status_t memory_code(value_pool_t *pool, const value_t *v, const expr_origin_t *of, uint16_t *addr, int *overlay)
-{
-    int64_t number;
-    const value_status_t status = value_as_number(pool, "address", v, &number);
-    if (status != VALUE_OK)
-        return status;
-    if (number < 0 || number > 0xFFFF)
-        return value_fail(pool, VALUE_REFUSED, "address must be in range(0, 65536), not %" PRId64, number);
-    if (of->name && of->xram)
-        return value_fail(pool, VALUE_REFUSED, "'%.*s' is in XRAM", (int)of->len, of->name);
-    *addr = (uint16_t)number;
-    *overlay = of->name ? of->overlay : OVERLAY_NONE;
+    const value_place_t *where = at.where;
+    if (where->xram && where->name)
+        return value_fail(pool, VALUE_REFUSED, "'%.*s' is in XRAM", (int)where->len, where->name);
+    if (where->xram)
+        return value_fail(pool, VALUE_REFUSED, "address $%04X is in XRAM", (unsigned)at.bits);
+    *addr = (uint16_t)at.bits;
+    *overlay = where->overlay;
     return VALUE_OK;
 }

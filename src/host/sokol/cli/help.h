@@ -10,7 +10,7 @@
 #include <stdio.h>
 
 /* What the script language says of itself: of a word that begins the text, as run,
- * pad[0] or status.pc, or of all of it when there is none. NULL when there is no such
+ * gamepad[0] or status, or of all of it when there is none. NULL when there is no such
  * word. */
 const char *help_about(const char *text);
 

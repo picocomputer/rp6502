@@ -7,10 +7,10 @@ expect "Disconnected"
 expect "Select" not in stdout
 
 # $80 in the first byte is the connected bit and $08 in the fourth is Start.
-xram.uint8(gamepad) = [$80, $00, $00, $08]
+val(gamepad, uint8 * 4) = [$80, $00, $00, $08]
 run 20
 expect "Select"
-expect xram.uint8(gamepad, 4) == [$80, $00, $00, $08]
+expect val(gamepad, uint8 * 4) == [$80, $00, $00, $08]
 
-uint8($0200) = [$12, 34, 0x56]
-expect uint8($0200, 3) == [18, $22, 86]
+val($0200, uint8 * 3) = [$12, 34, 0x56]
+expect val($0200, uint8 * 3) == [18, $22, 86]

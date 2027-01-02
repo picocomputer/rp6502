@@ -7,7 +7,7 @@
 
 .include "test.inc"
 
-.segment ZEROPAGE, at=$00, bss
+.segment ZEROPAGE, at=$00, init=none
 
 ; Asks the terminal for its size, or where the cursor is.
 .macro ask query
@@ -19,7 +19,7 @@ SIZE   = "\33[18t"
 CURSOR = "\33[6n"
 
 .segment CODE
-start:  ask     SIZE
+reset:  ask     SIZE
 
         ; The 320x240 canvas, with mode 0 over all of it, and then 22 rows.
         xreg    1, 0, 0, 1, 0, 0, 0, 0

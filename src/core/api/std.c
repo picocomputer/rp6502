@@ -16,6 +16,9 @@
 #include "osal/fs.h"
 #include "machine.h"
 #include "drivers.h"
+#ifdef RP6502_DBG
+#include "core/dap/dbg.h"
+#endif
 
 #include <assert.h>
 #include <stdio.h>
@@ -693,6 +696,9 @@ bool std_api_read_xram(void)
             std_rw_result result = std_reader(std_fd_active)(std_fd_active->desc,
                                                              &std_buf[std_pos], want,
                                                              &bytes_read, &err);
+#ifdef RP6502_DBG
+            dbg_xram_written((uint16_t)(std_xram_lo + std_pos), bytes_read);
+#endif
             std_pos += bytes_read;
             std_xram_end = std_xram_lo + std_pos;
             if (result == STD_PENDING)

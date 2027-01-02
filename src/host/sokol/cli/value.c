@@ -6,6 +6,7 @@
  */
 
 #include "host/sokol/cli/value.h"
+#include "host/sokol/cli/class.h"
 #include "host/host.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -94,6 +95,18 @@ value_t value_list(const value_t *values, size_t count)
     return (value_t){.kind = VALUE_LIST, .list = values, .count = count};
 }
 
+value_t value_tuple(const value_t *values, size_t count, const dtype_t *type)
+{
+    return (value_t){.kind = VALUE_TUPLE, .list = values, .count = count, .type = type};
+}
+
+value_t value_class(const dtype_t *type) { return (value_t){.kind = VALUE_CLASS, .type = type}; }
+
+value_t value_symbol(uint16_t addr, const dtype_t *type, const value_place_t *where)
+{
+    return (value_t){.kind = VALUE_SYMBOL, .type = type, .where = where, .bits = addr};
+}
+
 value_t value_hash(const char *name, const value_entry_t *entries, size_t count, bool sparse)
 {
     return (value_t){.kind = VALUE_HASH, .name = name, .hash = entries, .count = count, .sparse = sparse};
@@ -107,20 +120,47 @@ value_t value_from_memory(const uint8_t *data, int size, bool is_signed)
     const bool negative = is_signed && data[size - 1] & 0x80;
     if (negative && size < 8)
         bits |= UINT64_MAX << (8 * size);
-    return (value_t){.kind = VALUE_NUMBER, .negative = negative, .bytes = (uint8_t)size, .bits = bits};
+    return (value_t){.kind = VALUE_NUMBER, .negative = negative, .bits = bits};
 }
 
 /* ---------------- numbers ---------------- */
 
 const char *value_type(const value_t *v)
 {
-    static const char *const types[] = {"NoneType", "bool", "int", "str", "list", "dict"};
+    static const char *const types[] = {"NoneType", "bool", "int", "str", "list", "tuple", "dict", "type", "int"};
     return types[v->kind];
 }
 
 static bool value_numeric(const value_t *v)
 {
-    return v->kind == VALUE_NUMBER || v->kind == VALUE_BOOL;
+    return v->kind == VALUE_NUMBER || v->kind == VALUE_BOOL || v->kind == VALUE_SYMBOL;
+}
+
+static bool value_several(const value_t *v) { return v->kind == VALUE_LIST || v->kind == VALUE_TUPLE; }
+
+const char *value_missing(const value_t *v)
+{
+    return v->where->place.count ? "memory as it is declared" : "the linked program";
+}
+
+value_status_t value_there(value_pool_t *pool, const value_t *v)
+{
+    if (v->kind != VALUE_SYMBOL || v->where->there)
+        return VALUE_OK;
+    return value_fail(pool, VALUE_NAME, "'%.*s' is not in %s", (int)v->where->len, v->where->name,
+                      value_missing(v));
+}
+
+value_status_t value_place(value_pool_t *pool, const value_t *v, value_t *out)
+{
+    static const value_place_t ram = {.there = true, .overlay = OVERLAY_NONE};
+    int64_t addr;
+    value_status_t status = value_as_number(pool, "address", v, &addr);
+    if (status == VALUE_OK && (addr < 0 || addr > 0xFFFF))
+        status = value_fail(pool, VALUE_REFUSED, "address must be in range(0, 65536), not %" PRId64, addr);
+    if (status == VALUE_OK)
+        *out = v->kind == VALUE_SYMBOL ? *v : value_symbol((uint16_t)addr, NULL, &ram);
+    return status;
 }
 
 static uint64_t value_size(const value_t *v) { return v->negative ? 0 - v->bits : v->bits; }
@@ -212,8 +252,41 @@ static int value_order(const value_t *a, const value_t *b)
     return (a->bits > b->bits) - (a->bits < b->bits);
 }
 
+/* What a symbol is moved by, or how far two are apart. */
+static value_status_t value_move(value_pool_t *pool, value_op_t op, value_t *a, const value_t *b)
+{
+    const value_t *symbol = a->kind == VALUE_SYMBOL ? a : b;
+    const value_place_t from = *symbol->where;
+    const bool both = a->kind == VALUE_SYMBOL && b->kind == VALUE_SYMBOL;
+    if (both && op == VALUE_ADD)
+        return value_fail(pool, VALUE_TYPE, "cannot add two addresses");
+    if (both && from.xram != b->where->xram)
+        return value_fail(pool, VALUE_TYPE, "cannot subtract addresses in different memories");
+    const value_status_t status = value_add(pool, a, b->negative != (op == VALUE_SUB), value_size(b));
+    if (status != VALUE_OK || both || (op == VALUE_SUB && symbol == b))
+        return status;
+    value_place_t *to = value_alloc(pool, sizeof *to);
+    *to = (value_place_t){.there = true, .xram = from.xram, .overlay = from.overlay};
+    a->kind = VALUE_SYMBOL;
+    a->where = to;
+    return VALUE_OK;
+}
+
 value_status_t value_binary(value_pool_t *pool, value_op_t op, value_t *a, const value_t *b)
 {
+    value_status_t status = value_there(pool, a);
+    if (status == VALUE_OK)
+        status = value_there(pool, b);
+    if (status != VALUE_OK)
+        return status;
+    if (op == VALUE_MUL && a->kind == VALUE_CLASS && value_numeric(b))
+        return class_array(pool, a, b);
+    if (op == VALUE_MUL && b->kind == VALUE_CLASS && value_numeric(a))
+    {
+        const value_t count = *a;
+        *a = *b;
+        return class_array(pool, a, &count);
+    }
     if (op == VALUE_EQ || op == VALUE_NE)
     {
         *a = value_bool(value_equal(a, b) == (op == VALUE_EQ));
@@ -223,9 +296,10 @@ value_status_t value_binary(value_pool_t *pool, value_op_t op, value_t *a, const
         return value_fail(pool, VALUE_TYPE, op >= VALUE_LT ? "'%s' not supported between instances of '%s' and '%s'"
                                                            : "unsupported operand type(s) for %s: '%s' and '%s'",
                           value_ops[op], value_type(a), value_type(b));
+    if (op <= VALUE_SUB && (a->kind == VALUE_SYMBOL || b->kind == VALUE_SYMBOL))
+        return value_move(pool, op, a, b);
     const bool bools = a->kind == VALUE_BOOL && b->kind == VALUE_BOOL;
     const uint64_t x = value_size(a), y = value_size(b);
-    value_status_t status = VALUE_OK;
     switch (op)
     {
     case VALUE_ADD:
@@ -279,7 +353,7 @@ value_status_t value_binary(value_pool_t *pool, value_op_t op, value_t *a, const
 
 static value_status_t value_unary(value_pool_t *pool, const char *op, const value_t *v)
 {
-    return value_numeric(v) ? VALUE_OK
+    return value_numeric(v) ? value_there(pool, v)
                             : value_fail(pool, VALUE_TYPE, "bad operand type for unary %s: '%s'", op, value_type(v));
 }
 
@@ -298,9 +372,7 @@ value_status_t value_invert(value_pool_t *pool, value_t *v)
 value_status_t value_plus(value_pool_t *pool, value_t *v)
 {
     const value_status_t status = value_unary(pool, "+", v);
-    if (status == VALUE_OK)
-        v->kind = VALUE_NUMBER;
-    return status;
+    return status == VALUE_OK ? value_make(pool, v, v->negative, value_size(v)) : status;
 }
 
 value_status_t value_in_range(value_pool_t *pool, const char *what, const value_t *v, int64_t low, int64_t high,
@@ -308,6 +380,9 @@ value_status_t value_in_range(value_pool_t *pool, const char *what, const value_
 {
     if (!value_numeric(v))
         return value_fail(pool, VALUE_TYPE, "expected an integer, not '%s'", value_type(v));
+    const value_status_t status = value_there(pool, v);
+    if (status != VALUE_OK)
+        return status;
     *out = (int64_t)v->bits;
     if ((!v->negative && v->bits > (uint64_t)INT64_MAX) || *out < low || *out > high)
         return value_fail(pool, VALUE_RANGE, "%s must be in range(%" PRId64 ", %" PRIu64 "), not %s", what,
@@ -326,6 +401,8 @@ bool value_true(const value_t *v)
 {
     if (value_numeric(v))
         return v->bits != 0;
+    if (v->kind == VALUE_CLASS)
+        return true;
     if (v->kind != VALUE_HASH || !v->sparse)
         return v->count != 0;
     for (size_t i = 0; i < v->count; i++)
@@ -342,9 +419,11 @@ bool value_equal(const value_t *a, const value_t *b)
         return false;
     if (a->kind == VALUE_TEXT)
         return !memcmp(a->text, b->text, a->count);
+    if (a->kind == VALUE_CLASS)
+        return class_same(a->type, b->type);
     for (size_t i = 0; i < a->count; i++)
     {
-        if (a->kind == VALUE_LIST ? !value_equal(&a->list[i], &b->list[i])
+        if (value_several(a) ? !value_equal(&a->list[i], &b->list[i])
                                   : strcmp(a->hash[i].key, b->hash[i].key) ||
                                         !value_equal(&a->hash[i].value, &b->hash[i].value))
             return false;
@@ -425,7 +504,7 @@ value_status_t value_in(value_pool_t *pool, const value_t *a, const value_t *b, 
 {
     *in = false;
     *end = NULL;
-    if (b->kind == VALUE_LIST)
+    if (value_several(b))
     {
         for (size_t i = 0; i < b->count && !*in; i++)
             *in = value_equal(a, &b->list[i]);
@@ -463,15 +542,16 @@ value_status_t value_index(value_pool_t *pool, value_t *v, const value_t *index)
 {
     if (v->kind == VALUE_HASH)
         return value_entry(pool, v, index);
-    if (v->kind != VALUE_TEXT && v->kind != VALUE_LIST)
+    if (v->kind != VALUE_TEXT && !value_several(v))
         return value_fail(pool, VALUE_TYPE, "'%s' object is not subscriptable", value_type(v));
-    const bool list = v->kind == VALUE_LIST;
+    const bool list = value_several(v);
+    const char *what = list ? value_type(v) : "string";
     if (!value_numeric(index))
-        return value_fail(pool, VALUE_TYPE, list ? "list indices must be integers or slices, not %s"
-                                                 : "string indices must be integers, not '%s'", value_type(index));
+        return value_fail(pool, VALUE_TYPE, list ? "%s indices must be integers or slices, not %s"
+                                                 : "%s indices must be integers, not '%s'", what, value_type(index));
     const uint64_t length = value_length(v), size = value_size(index);
     if (index->negative ? size > length : size >= length)
-        return value_fail(pool, VALUE_INDEX, "%s index out of range", list ? "list" : "string");
+        return value_fail(pool, VALUE_INDEX, "%s index out of range", what);
     const uint64_t at = index->negative ? length - size : size;
     if (list)
     {
@@ -503,8 +583,9 @@ static value_status_t value_bound(value_pool_t *pool, const value_t *v, int64_t 
 
 value_status_t value_slice(value_pool_t *pool, value_t *v, const value_t parts[3])
 {
-    if (v->kind != VALUE_TEXT && v->kind != VALUE_LIST)
+    if (v->kind != VALUE_TEXT && !value_several(v))
         return value_fail(pool, VALUE_TYPE, "'%s' object is not subscriptable", value_type(v));
+    v->type = NULL; /* a part of a struct is none */
     const int64_t length = (int64_t)value_length(v);
     bool down = false;
     uint64_t step = 1;
@@ -527,7 +608,7 @@ value_status_t value_slice(value_pool_t *pool, value_t *v, const value_t parts[3
     const size_t count = span > 0 ? (size_t)(((uint64_t)span - 1) / step + 1) : 0;
     if (step == 1 && !down)
     {
-        if (v->kind == VALUE_LIST)
+        if (value_several(v))
             v->list += from, v->count = count;
         else
         {
@@ -536,12 +617,13 @@ value_status_t value_slice(value_pool_t *pool, value_t *v, const value_t parts[3
         }
         return VALUE_OK;
     }
-    if (v->kind == VALUE_LIST)
+    if (value_several(v))
     {
         value_t *list = value_alloc(pool, count * sizeof *list);
         for (size_t i = 0; i < count; i++)
             list[i] = v->list[down ? (uint64_t)from - i * step : (uint64_t)from + i * step];
-        *v = value_list(list, count);
+        v->list = list;
+        v->count = count;
         return VALUE_OK;
     }
     /* Where each character starts. */
@@ -563,19 +645,51 @@ value_status_t value_slice(value_pool_t *pool, value_t *v, const value_t parts[3
     return VALUE_OK;
 }
 
+value_status_t value_len(value_pool_t *pool, value_t *v)
+{
+    uint32_t count;
+    if ((v->kind == VALUE_SYMBOL || v->kind == VALUE_CLASS) && dwarf_type_count(v->type, &count))
+    {
+        *v = value_unsigned(count);
+        return VALUE_OK;
+    }
+    if (v->kind != VALUE_TEXT && !value_several(v))
+        return value_fail(pool, VALUE_TYPE, "object of type '%s' has no len()", value_type(v));
+    *v = value_unsigned(value_length(v));
+    return VALUE_OK;
+}
+
+value_status_t value_hex(value_pool_t *pool, value_t *v)
+{
+    enum { MOST = sizeof "-0x8000000000000000" };
+    if (!value_numeric(v))
+        return value_fail(pool, VALUE_TYPE, "expected an integer, not '%s'", value_type(v));
+    char *text = value_alloc(pool, MOST);
+    snprintf(text, MOST, "%s0x%" PRIx64, v->negative ? "-" : "", value_size(v));
+    *v = value_string(text);
+    return VALUE_OK;
+}
+
 /* ---------------- CRC-32 ---------------- */
 
-static value_status_t value_crc_number(value_pool_t *pool, const value_t *v, uint32_t *crc)
+static value_status_t value_crc_add(value_pool_t *pool, const value_t *v, uint32_t *crc)
 {
-    if (!v->bytes)
+    value_status_t status = VALUE_OK;
+    if (value_several(v))
+    {
+        for (size_t i = 0; i < v->count && status == VALUE_OK; i++)
+            status = value_crc_add(pool, &v->list[i], crc);
+        return status;
+    }
+    const int size = v->kind == VALUE_NUMBER && v->type ? (int)dwarf_type_extent(v->type) : 1;
+    if (v->kind != VALUE_NUMBER || !v->type)
     {
         int64_t number;
-        const value_status_t status = value_in_range(pool, "byte", v, 0, 255, &number);
+        status = value_in_range(pool, "byte", v, 0, 255, &number);
         if (status != VALUE_OK)
             return status;
     }
     uint8_t data[8];
-    const int size = v->bytes ? v->bytes : 1;
     for (int i = 0; i < size; i++)
         data[i] = (uint8_t)(v->bits >> (8 * i));
     *crc = host_crc32(*crc, data, (size_t)size);
@@ -590,12 +704,7 @@ value_status_t value_crc(value_pool_t *pool, const value_t *v, uint32_t *crc)
         *crc = host_crc32(0, v->text, v->count);
         return VALUE_OK;
     }
-    if (v->kind != VALUE_LIST)
-        return value_crc_number(pool, v, crc);
-    value_status_t status = VALUE_OK;
-    for (size_t i = 0; i < v->count && status == VALUE_OK; i++)
-        status = value_crc_number(pool, &v->list[i], crc);
-    return status;
+    return value_crc_add(pool, v, crc);
 }
 
 /* ---------------- writing ---------------- */
@@ -603,9 +712,9 @@ value_status_t value_crc(value_pool_t *pool, const value_t *v, uint32_t *crc)
 /* With no buffer it only counts. */
 typedef struct
 {
+    value_pool_t *pool;
     char *out;
     size_t len;
-    bool json;
     size_t most; /* it can stop once it has this many */
 } value_writer_t;
 
@@ -630,7 +739,7 @@ static void value_write_text(value_writer_t *w, const char *text, size_t len)
         if (code)
             snprintf(escape, sizeof escape, "\\%c", names[code - codes]);
         else if (c < ' ' || c == 0x7F)
-            snprintf(escape, sizeof escape, w->json ? "\\u%04x" : "\\x%02x", c);
+            snprintf(escape, sizeof escape, "\\x%02x", c);
         else
         {
             value_put(w, &text[i], 1);
@@ -647,12 +756,13 @@ static void value_write(value_writer_t *w, const value_t *v)
     switch (v->kind)
     {
     case VALUE_NONE:
-        value_puts(w, w->json ? "null" : "None");
+        value_puts(w, "None");
         break;
     case VALUE_BOOL:
-        value_puts(w, w->json ? (v->bits ? "true" : "false") : (v->bits ? "True" : "False"));
+        value_puts(w, v->bits ? "True" : "False");
         break;
     case VALUE_NUMBER:
+    case VALUE_SYMBOL:
         snprintf(number, sizeof number, "%s%" PRIu64, v->negative ? "-" : "", value_size(v));
         value_puts(w, number);
         break;
@@ -660,14 +770,20 @@ static void value_write(value_writer_t *w, const value_t *v)
         value_write_text(w, v->text, v->count);
         break;
     case VALUE_LIST:
-        value_puts(w, "[");
+    case VALUE_TUPLE:
+        value_puts(w, v->kind == VALUE_LIST ? "[" : "(");
         for (size_t i = 0; i < v->count && w->len < w->most; i++)
         {
             if (i)
                 value_puts(w, ", ");
             value_write(w, &v->list[i]);
         }
-        value_puts(w, "]");
+        value_puts(w, v->kind == VALUE_LIST ? "]" : v->count == 1 ? ",)" : ")");
+        break;
+    case VALUE_CLASS:
+        value_puts(w, "\"");
+        value_puts(w, class_text(w->pool, v->type));
+        value_puts(w, "\"");
         break;
     case VALUE_HASH:
         value_puts(w, "{");
@@ -687,9 +803,9 @@ static void value_write(value_writer_t *w, const value_t *v)
     }
 }
 
-static char *value_written(value_pool_t *pool, const value_t *v, bool json, size_t most)
+static char *value_written(value_pool_t *pool, const value_t *v, size_t most)
 {
-    value_writer_t w = {.json = json, .most = most};
+    value_writer_t w = {.pool = pool, .most = most};
     value_write(&w, v);
     w.out = value_alloc(pool, w.len + 1);
     w.len = 0;
@@ -698,15 +814,15 @@ static char *value_written(value_pool_t *pool, const value_t *v, bool json, size
     return w.out;
 }
 
-const char *value_json(value_pool_t *pool, const value_t *v)
+const char *value_python(value_pool_t *pool, const value_t *v)
 {
-    return value_written(pool, v, true, SIZE_MAX);
+    return value_written(pool, v, SIZE_MAX);
 }
 
 const char *value_shown(value_pool_t *pool, const value_t *v)
 {
     enum { MOST = 100 };
-    char *text = value_written(pool, v, false, MOST + 8);
+    char *text = value_written(pool, v, MOST + 8);
     size_t len = strlen(text);
     if (len <= MOST)
         return text;

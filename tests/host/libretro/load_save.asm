@@ -2,11 +2,11 @@
 
 .include "test.inc"
 
-start:  open_file "SAVE:fe.sav", #O_WRONLY | O_CREAT | O_TRUNC
+reset:  open_file "SAVE:fe.sav", #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "ok"
         write_xstack fd
         close_file fd
         stp
 
-fd:     .res 1
+fd:     uint8(0)

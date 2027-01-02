@@ -43,7 +43,9 @@ bool machine_has_window(void);
  * the running program running. It returns false without booting while a DAP
  * client controls the machine. A failed load leaves the machine stopped,
  * because rom_load streams records into live RAM before it can fail, as on
- * hardware where a failed LOAD leaves the CPU stopped in the monitor. */
+ * hardware where a failed LOAD leaves the CPU stopped in the monitor. While
+ * the debugger is on, it gets the ELF file beside the ROM, or none
+ * (program_open_beside), and the program runs from a stop of the one before. */
 bool machine_boot_rom(const char *path);
 
 /* The name to boot a ROM file by, from its host path in UTF-8, allocated for

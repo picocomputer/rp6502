@@ -19,9 +19,9 @@ static const char help_intro[] =
     "\n"
     "Expressions show you things: memory, registers, and what the program printed. "
     "This shows how many lives are left in a game.\n"
-    "> uint8(lives)\n"
+    "> val(lives)\n"
     "Use = to change it. This gives you 99 lives.\n"
-    "> uint8(lives) = 99\n"
+    "> val(lives) = 99\n"
     "\n"
     "Anything in parentheses is an expression. If your program has something called "
     "pause, which is also a command, this shows yours.\n"
@@ -42,8 +42,8 @@ static const char help_commands[] =
     "pause                           - Pause the program, in your editor.\n"
     "continue                        - Continue the program after a pause.\n"
     "input \"text\"|key ...            - Type into the console.\n"
-    "peek memory                     - Read memory the way the 6502 does.\n"
-    "poke memory value               - Write memory the way the 6502 does.\n"
+    "peek address(, class)           - Read memory the way the 6502 does.\n"
+    "poke address value              - Write memory the way the 6502 does.\n"
     "load \"rom\"                      - Load a ROM and start it.\n"
     "start                           - Start the program again.\n"
     "stop                            - Stop the program.\n"
@@ -51,32 +51,38 @@ static const char help_commands[] =
     "screenshot \"file.png\"           - Save the picture.\n"
     "wav \"file.wav\" frames           - Run and record the sound.\n"
     "profile start                   - Start counting instructions.\n"
-    "profile stop \"file.json\"        - Stop, and save the counts.\n";
+    "profile stop \"file.txt\"         - Stop, and save the counts.\n";
 
 static const char help_expressions[] =
     "Expressions:\n"
     "name                            - A name in your program, such as lives.\n"
-    "uint8(address)                  - Memory. 8 to 64 bits, uint or int.\n"
-    "uint8(address, count)           - Memory, as a list.\n"
-    "xram.uint8(address)             - Extended RAM.\n"
+    "val(name)                       - What is in memory there.\n"
+    "val(address, class)             - What is in memory at any address.\n"
+    "sizeof(name)                    - Its size in bytes.\n"
+    "uint8 int16                     - Classes: 8 to 64 bits, uint or int.\n"
+    "XRAM                            - Where extended RAM begins.\n"
     "stdout stderr console           - What the program printed.\n"
     "clipboard                       - The text on the clipboard.\n"
     "status                          - The 6502 registers, exit code, and more.\n"
     "keyboard                        - The keys that are down.\n"
-    "pad[0]                          - A gamepad, from pad[0] to pad[3].\n"
+    "gamepad[0]                      - A gamepad, from gamepad[0] to gamepad[3].\n"
     "mouse                           - The mouse.\n"
     "tablet                          - The pointer and touch.\n"
+    "len(value)                      - The length of an array, a list, or text.\n"
+    "hex(number)                     - The number in hex, as text.\n"
     "crc(value)                      - The CRC-32 of anything.\n"
     "\n"
     "Expressions are the same as in Python: + - * // % for math, == != < > to "
-    "compare, and, or, not, and in. Text goes in double quotes, a list in [ ], and "
-    "hex is $FF. A character in single quotes is its number.\n"
-    "> uint8(lives) * 2 + 1\n"
+    "compare, and, or, not, in, and is None. Text goes in double quotes, a list in [ ], and "
+    "a tuple in ( ). Some things are as in assembly: $FF is hex, %1010 is binary, and "
+    "< and > in front of an address are its low and its high byte. A character in single "
+    "quotes is its number.\n"
+    "> val(lives) * 2 + 1\n"
     "> \"error\" in stdout\n"
     "Use [ ] to take one part of a list or text.\n"
     "> stdout[-20:]\n"
     "Use = to change memory, a register, or a device. Also += and the others.\n"
-    "> uint8(lives) += 1\n";
+    "> val(lives) += 1\n";
 
 /* The words of a topic have a space before and after each. */
 static const struct
@@ -96,8 +102,8 @@ static const struct
      "                    in stdout, after the text that was found last.\n"
      "\n"
      "Examples:\n"
-     "  expect uint8(lives) == 3\n"
-     "  expect uint8(board, 3) == [1, 2, 0]\n"
+     "  expect val(lives) == 3\n"
+     "  expect val(board) == [1, 2, 0]\n"
      "  expect \"Ready\"\n"
      "  expect \"error\" not in stderr\n"},
     {" wait within ",
@@ -113,7 +119,7 @@ static const struct
      "Examples:\n"
      "  wait \"Ready\"\n"
      "  wait \"login:\" in console\n"
-     "  wait uint8(lives) == 0 within 60\n"},
+     "  wait val(lives) == 0 within 60\n"},
     {" run to ",
      "Usage:\n"
      "  run <frames>\n"
@@ -173,17 +179,22 @@ static const struct
      "  input c+ctrl\n"},
     {" peek poke ",
      "Usage:\n"
-     "  peek <memory>\n"
-     "  poke <memory> <value>\n"
+     "  peek <address>(, <class>)\n"
+     "  poke <address> <value>\n"
      "\n"
      "Reads and writes memory the way the 6502 does, so the RIA and VIA registers do what they do for a program. Nothing else here triggers a register.\n"
      "\n"
-     "  <memory>          Such as uint8($FFE2) or xram.uint8($0000, 4).\n"
-     "  <value>           A number, or a list of numbers.\n"
+     "  <address>         A symbol such as lives, or a number such as $FFE2. Its\n"
+     "                    class says how many bytes it is. Without one it is uint8.\n"
+     "  <class>           Another class, such as uint16 or uint8 * 4.\n"
+     "  <value>           What the class takes. A list goes to one element after the\n"
+     "                    other.\n"
      "\n"
      "Examples:\n"
-     "  peek uint8($FFE2)         # takes a character from RX\n"
-     "  poke uint8($FFE1) 'A'     # sends a character to TX\n"},
+     "  peek $FFE2                # takes a character from RX\n"
+     "  poke $FFE1 'A'            # sends a character to TX\n"
+     "  peek $FFE6, uint16\n"
+     "  poke XRAM+$1000 5\n"},
     {" load start stop ",
      "Usage:\n"
      "  load \"<rom>\"\n"
@@ -240,42 +251,56 @@ static const struct
      "  profile start\n"
      "  profile stop \"<file>\"\n"
      "\n"
-     "Counts the instructions that run between start and stop, and saves the counts as a JSON file: how often each instruction ran, its cycles, and its line in your source.\n"
+     "Counts the instructions that run between start and stop, and saves the counts as a list that Python reads: how often each instruction ran, its cycles, and its line in your source.\n"
      "\n"
      "  <file>            The path of the file.\n"
      "\n"
      "Examples:\n"
      "  profile start\n"
      "  run 600\n"
-     "  profile stop \"game.json\"\n"},
-    {" name names symbol symbols address define sizeof countof ",
-     "A symbol of your program. The symbol of a variable or a function is an address. By itself on a line, it shows everything that is known about it.\n"
+     "  profile stop \"game.txt\"\n"},
+    {" name names symbol symbols address addresses val sizeof RAM XRAM ",
+     "A symbol of your program is an address, and it knows what is there. By itself on a line, it shows all of that, with its value.\n"
      "\n"
-     "  <name>            The address, or the number of a constant.\n"
-     "  <name>.<member>   The address of a member of a struct.\n"
-     "  address(<name>)   The address, also of a name that means something else here.\n"
-     "  define(<name>)    The number of a #define or an assembly constant.\n"
-     "  sizeof(<name>)    The size in bytes.\n"
-     "  countof(<name>)   The number of elements in an array.\n"
+     "  <name>               The address, or the number of a constant.\n"
+     "  <name>.<field>       The address of a field of a structure.\n"
+     "  <name>[<index>]      The address of an element of an array. The first is\n"
+     "                       [0]. [-1] is the last.\n"
+     "  <segment>.<name>     A name in a segment, a region, or an overlay.\n"
+     "  <name> + 1           An address in the same memory.\n"
+     "  XRAM+$1000           An address in extended RAM. RAM is the other memory.\n"
+     "  val(<address>)       What is in memory there: a number, a list for an\n"
+     "                       array, and a tuple for a structure.\n"
+     "  val(<address>, <class>)\n"
+     "                       The same for what has no class, or for another one.\n"
+     "  sizeof(<address>)    The size in bytes, also of a class.\n"
+     "  len(<address>)       The number of elements in an array.\n"
+     "\n"
+     "In the parentheses, and where a command takes an address, a name that is also a word here, such as mouse, is the one of your program.\n"
      "\n"
      "Examples:\n"
      "  lives\n"
-     "  uint8(lives)\n"
-     "  uint16(player.x)\n"},
-    {" uint8 uint16 uint24 uint32 uint40 uint48 uint56 uint64"
-     " int8 int16 int24 int32 int40 int48 int56 int64 xram ",
-     "Numbers in memory. The name has the size in bits: 8, 16, 24, 32, 40, 48, 56, or 64. The ones that begin with int can be negative.\n"
+     "  val(lives)\n"
+     "  val(lives) = 99\n"
+     "  val(scores) = [10, 20, 30]\n"
+     "  val(balls[2].speed) += 1\n"
+     "  val($0200, uint16)\n"
+     "  val(XRAM+$FF00, uint8 * 32)\n"},
+    {" class classes uint8 uint16 uint24 uint32 uint40 uint48 uint56 uint64"
+     " int8 int16 int24 int32 int40 int48 int56 int64 ",
+     "A class says what is at an address. These are the numbers, with their size in bits: 8, 16, 24, 32, 40, 48, 56, or 64. The ones that begin with int can be negative. The structures of your program are classes too.\n"
      "\n"
-     "  uint8(<address>)            A number.\n"
-     "  uint8(<address>, <count>)   A list of numbers.\n"
-     "  xram.uint8(<address>)       The same in extended RAM.\n"
+     "  <class> * <count>    So many of them, one after the other.\n"
+     "  <class>(<value>)     A value of the class. It fails when it does not fit.\n"
+     "  <class>(<a>, <b>)    The same for a structure, with each field.\n"
+     "  <class>([<a>, <b>])  Several of them, as a list.\n"
+     "  <class>.<field>      Where the field begins in a structure.\n"
      "\n"
      "Examples:\n"
-     "  uint8(lives)\n"
-     "  int16($0200)\n"
-     "  xram.uint8(tiles, 32)\n"
-     "  uint8(lives) = 99\n"
-     "  uint8(board) = [1, 2, 0]\n"},
+     "  val($0200, int16)\n"
+     "  val(tiles, uint8 * 32)\n"
+     "  sizeof(uint16 * 4)\n"
+     "  uint8(200)\n"},
     {" stdout stderr console ",
      "What the program printed. By itself on a line, it shows the text and clears it. When wait or expect finds a text, everything up to the end of that text is cleared.\n"
      "\n"
@@ -327,8 +352,8 @@ static const struct
      "  keyboard.space = 1\n"
      "  keyboard.space = 0\n"
      "  keyboard[\"1\"] = 1\n"},
-    {" pad gamepad ",
-     "The gamepads, pad[0] to pad[3]. Connect one before you use it. A button is 1 while it is down.\n"
+    {" gamepad ",
+     "The gamepads, gamepad[0] to gamepad[3]. Connect one before you use it. A button is 1 while it is down.\n"
      "\n"
      "  connected         1 connects the gamepad, and 0 disconnects it.\n"
      "  type              \"western\", \"eastern\", or \"playstation\".\n"
@@ -339,9 +364,9 @@ static const struct
      "  lt rt             The triggers, 0 to 255.\n"
      "\n"
      "Examples:\n"
-     "  pad[0].connected = 1\n"
-     "  pad[0].start = 1\n"
-     "  pad[0].lx = -128\n"},
+     "  gamepad[0].connected = 1\n"
+     "  gamepad[0].start = 1\n"
+     "  gamepad[0].lx = -128\n"},
     {" mouse ",
      "The mouse. It reports how far it moved, so add to x and y. A button is 1 while it is down.\n"
      "\n"
@@ -367,23 +392,39 @@ static const struct
     {" crc ",
      "The CRC-32 of anything, a number that tells you if it changed.\n"
      "\n"
-     "  crc(<value>)      Text, numbers in memory, or a list of bytes.\n"
+     "  crc(<value>)      Text, what is in memory, or a list of bytes.\n"
      "  crc(screenshot)   The picture.\n"
      "\n"
      "Examples:\n"
      "  crc(screenshot)\n"
      "  crc(stdout)\n"
-     "  crc(uint8(level, 256))\n"},
+     "  crc(val(level))\n"},
+    {" len ",
+     "How long something is.\n"
+     "\n"
+     "  len(<name>)       The number of elements in an array of your program.\n"
+     "  len(<value>)      The number of values in a list or a tuple, or of\n"
+     "                    characters in text.\n"
+     "\n"
+     "Examples:\n"
+     "  len(scores)\n"
+     "  len(stdout)\n"},
+    {" hex ",
+     "A number in hex, as text.\n"
+     "\n"
+     "Examples:\n"
+     "  hex(255)\n"
+     "  hex(lives)\n"},
 };
 
 const char *help_about(const char *text)
 {
     text += strspn(text, " \t\r\n");
+    if (!*text)
+        return help_intro;
     size_t len = 0;
     while (isalnum((unsigned char)text[len]) || text[len] == '_')
         len++;
-    if (!*text)
-        return help_intro;
     for (size_t i = 0; len && i < sizeof help_topics / sizeof *help_topics; i++)
         for (const char *s = help_topics[i].words; (s = strchr(s, ' ')) != NULL; s++)
             if (!strncmp(s + 1, text, len) && s[1 + len] == ' ')

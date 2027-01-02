@@ -3,19 +3,19 @@
 
 .include "test.inc"
 
-        * = $0200
-go:     .res 1
-fd:     .res 1
-count:  .res 2                  ; what the read returned
-errno:  .res 1
-text:   .res 2                  ; and what it read
+        .org $0200
+go:     uint8(0)
+fd:     uint8(0)
+count:  uint16(0)               ; what the read returned
+errno:  uint8(0)
+text:   .byte 0, 0              ; and what it read
 
 ; $9B is o-slash in 850 and the cent sign in 437, the page the machine starts
 ; in, so the name is another name in either page.
 name:   .byte "SAVE:/", $9B, ".dat", 0
 
-        * = $0300
-start:  ria_attr_set #850, #RIA_ATTR_CODE_PAGE
+        .org $0300
+reset:  ria_attr_set #850, #RIA_ATTR_CODE_PAGE
         open_file name, #O_WRONLY | O_CREAT | O_TRUNC
         sta     fd
         xstack_push "hi"
@@ -54,12 +54,12 @@ def test_savecp(emu):
 
         wait "ready\r\n"
         state save "cp.sst"
-        uint8(go) = 1
+        val(go) = 1
         wait "in 437\r\n"
         state load "cp.sst"
-        uint8(go) = 2
+        val(go) = 2
         wait status.exit == 0
-        expect uint16(count) == 2
-        expect uint8(errno) == 0
-        expect uint8(text, 2) == ['h', 'i']
+        expect val(count) == 2
+        expect val(errno) == 0
+        expect val(text) == ['h', 'i']
         """)

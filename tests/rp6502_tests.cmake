@@ -194,7 +194,8 @@ endforeach()
 # tb_sym.h, the addresses in a test's ROM, for a test that asks for one.
 add_library(rp6502_bench_sym STATIC EXCLUDE_FROM_ALL ${RP6502_BENCH}/tb_sym.c
     ${RP6502_SRC}/core/dap/overlay.c ${RP6502_SRC}/core/dap/dwarf_info.c
-    ${RP6502_SRC}/core/dap/dwarf_cursor.c ${RP6502_SRC}/core/dap/dwarf_elf.c)
+    ${RP6502_SRC}/core/dap/dwarf_line.c ${RP6502_SRC}/core/dap/dwarf_cursor.c
+    ${RP6502_SRC}/core/dap/dwarf_elf.c)
 target_include_directories(rp6502_bench_sym PUBLIC ${RP6502_BENCH} PRIVATE ${RP6502_SRC})
 if(COMMAND rp6502_msvc_dialect)
     rp6502_msvc_dialect(rp6502_bench_sym)

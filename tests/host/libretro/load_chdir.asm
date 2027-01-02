@@ -3,13 +3,12 @@
 
 .include "test.inc"
 
-        .xram
-        * = $0100
-made:   .bss 1
-moved:  .bss 1
-        .end
+        .segment MADE, at=$0100, in=XRAM
+made:   uint8
+moved:  uint8
 
-start:  store   RIA_STEP0, 1
+        .segment CODE
+reset:  store   RIA_STEP0, 1
         store   RIA_ADDR0, <made
         store   RIA_ADDR0+1, >made
         f_mkdir "SAVE:sub"

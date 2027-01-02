@@ -54,6 +54,8 @@
 #define PACE_FAST_NS ((int64_t)(1e9 / PACE_FAST_HZ))
 
 #define PACE_FRAME_NS ((int64_t)VGA_FRAME_NS)
+// The most frames that are owed at once.
+#define PACE_MOST 3
 // A callback further off its display's period than this is not that display.
 #define PACE_QUICK_NS (PACE_FRAME_NS / 100)
 // A display in the range stays in it until this far outside.
@@ -84,6 +86,7 @@ typedef struct
     bool near;         // the fine measure found the display in the range
     bool follows;      // the display is the machine's frame rate
     bool ran;          // a frame has run in this callback
+    uint8_t left;      // the frames that this step can still run
     int64_t frame_ns;  // a frame of the display followed, smoothed
 } pace_t;
 
@@ -92,15 +95,40 @@ static inline int64_t pace_round(int64_t ns, int64_t of)
     return (ns + (ns < 0 ? -of : of) / 2) / of;
 }
 
+/* The callbacks to a frame, were period_ns a display the machine follows. */
+static inline int64_t pace_each(int64_t period_ns)
+{
+    const int64_t each = pace_round(PACE_FRAME_NS, period_ns);
+    return each < 1 ? 1 : each > 4 ? 4 : each;
+}
+
+/* Whether a display of this period is worth the fine measure: a whole
+ * number of its callbacks come within a hundredth of a frame. */
+static inline bool pace_fits(int64_t period_ns)
+{
+    const int64_t apart = period_ns * pace_each(period_ns) - PACE_FRAME_NS;
+    return apart < PACE_QUICK_NS && apart > -PACE_QUICK_NS;
+}
+
+/* The display is to be measured from the start, as one never seen: its
+ * callbacks have not been the display's for a while. The debt stays. */
+static inline void pace_forget(pace_t *p)
+{
+    p->period_ns = p->carry_ns = p->span_ns = 0;
+    p->periods = p->folds = p->shorts = 0;
+    p->out = 0;
+    p->measured = p->quick = p->near = p->follows = false;
+}
+
 /* Wall time owed to the machine, from the time it was last owed to now. More
  * than three frames owed, by one gap or by many that a machine that did not
  * get to run let pile up, is dropped, not replayed as a burst. The frames it
  * makes due are a run of their own for pace_due. */
 static inline void pace_credit(pace_t *p, uint64_t ns)
 {
-    p->debt_ns += ns > 3 * VGA_FRAME_NS ? 3 * PACE_FRAME_NS : (int64_t)ns;
-    if (p->debt_ns > 3 * PACE_FRAME_NS)
-        p->debt_ns = 3 * PACE_FRAME_NS;
+    p->debt_ns += ns > PACE_MOST * VGA_FRAME_NS ? PACE_MOST * PACE_FRAME_NS : (int64_t)ns;
+    if (p->debt_ns > PACE_MOST * PACE_FRAME_NS)
+        p->debt_ns = PACE_MOST * PACE_FRAME_NS;
     p->ran = false;
 }
 
@@ -138,9 +166,7 @@ static inline void pace_add(pace_t *p, uint64_t dt_ns, bool paced)
         p->span_ns += dt;
         p->periods = (uint16_t)(p->periods + n);
     }
-    /* The callbacks to a frame, were this a display the machine follows. */
-    int64_t each = pace_round(PACE_FRAME_NS, p->period_ns);
-    each = each < 1 ? 1 : each > 4 ? 4 : each;
+    const int64_t each = pace_each(p->period_ns);
     if (p->periods >= PACE_SPAN * each)
     {
         const int64_t mean = p->span_ns * each / p->periods;
@@ -179,6 +205,13 @@ static inline void pace_add(pace_t *p, uint64_t dt_ns, bool paced)
     }
 }
 
+/* Whether the fine measure has found the display outside the range: one the
+ * machine does not follow, whatever its callbacks do next. */
+static inline bool pace_other(const pace_t *p)
+{
+    return p->measured && !p->near;
+}
+
 /* The machine's speed against the wall clock: the display's, while the
  * machine follows it. */
 static inline double pace_speed(const pace_t *p)
@@ -186,17 +219,26 @@ static inline double pace_speed(const pace_t *p)
     return p->follows && p->frame_ns ? (double)PACE_FRAME_NS / (double)p->frame_ns : 1;
 }
 
+/* A step runs no more frames than can be owed at once. What comes to be owed
+ * while they run is for the next step: a machine slower than the wall clock
+ * always owes a frame, and its steps would otherwise have no end. */
+static inline void pace_step(pace_t *p)
+{
+    p->left = PACE_MOST;
+}
+
 // Whether a frame is due, which pace_ran then takes off the debt.
 static inline bool pace_due(const pace_t *p)
 {
     const int64_t period = p->period_ns < PACE_FRAME_NS ? p->period_ns : PACE_FRAME_NS;
-    return p->debt_ns >= PACE_FRAME_NS - period / 2 + (p->ran ? PACE_EDGE_NS : -PACE_EDGE_NS);
+    return p->left && p->debt_ns >= PACE_FRAME_NS - period / 2 + (p->ran ? PACE_EDGE_NS : -PACE_EDGE_NS);
 }
 
 static inline void pace_ran(pace_t *p)
 {
     p->debt_ns -= PACE_FRAME_NS;
     p->ran = true;
+    p->left--;
 }
 
 #endif /* _HOST_SOKOL_APP_PACE_H_ */

@@ -33,11 +33,21 @@ typedef struct
 typedef struct
 {
     const char *name;
+    bool xram;
     uint16_t addr;
     uint32_t size;
+    const char *init;
     int overlay;
     const char *region;
 } dl_section;
+
+/* The rows or the symbols of each overlay, which a lookup among what is loaded
+ * goes through in place of every one below an address. */
+typedef struct
+{
+    uint32_t *index; /* their numbers, by overlay and then rising */
+    uint32_t *first; /* where those of an overlay begin in index: of none at [0], of overlay i at [i + 1] */
+} dl_group;
 
 struct dwarf_line
 {
@@ -47,8 +57,11 @@ struct dwarf_line
     size_t nstrs;
     dl_func *funcs; /* sorted by address, which dwarf_line_addr_to_func binary-searches */
     size_t nfuncs;
+    dl_group row_group, func_group;
     dl_section *sections;
     int nsections;
+    const char *dirs[64]; /* the directories that file names were joined to */
+    int ndirs;
     const overlays_t *ov;
     int16_t overlay; /* of the unit that is being read */
     bool zero_is_gone;
@@ -317,9 +330,28 @@ static void run_line_program(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit
     }
 }
 
-/* The directory strings point into the ELF image, so each full file path is
- * interned on dl before that image closes. */
-static void parse_v5_tables(dwarf_line_t *dl, dwarf_cur *c, const char **files,
+/* Whether a path names its place whole, in the way of POSIX or of Windows, so
+ * that no directory is joined to it. */
+static bool path_is_whole(const char *p)
+{
+    return p[0] == '/' || p[0] == '\\' || (p[0] && p[1] == ':');
+}
+
+/* Remembers a directory that a file name was joined to. */
+static void add_dir(dwarf_line_t *dl, const char *dir)
+{
+    for (int i = 0; i < dl->ndirs; i++)
+        if (!strcmp(dl->dirs[i], dir))
+            return;
+    if (dl->ndirs < (int)(sizeof dl->dirs / sizeof dl->dirs[0]))
+        dl->dirs[dl->ndirs++] = intern(dl, dir);
+}
+
+/* The directory strings point into the ELF image, so keep copies each full
+ * file path for the caller before that image closes. into is the table that
+ * gets the directories, or NULL. */
+static void parse_v5_tables(const char *(*keep)(void *user, const char *path), void *user,
+                            dwarf_line_t *into, dwarf_cur *c, const char **files,
                             const uint8_t *lstr, uint32_t lstr_size,
                             const uint8_t *str, uint32_t str_size)
 {
@@ -369,12 +401,60 @@ static void parse_v5_tables(dwarf_line_t *dl, dwarf_cur *c, const char **files,
             else if (ct == DW_LNCT_directory_index) didx = u;
         }
         char full[1024];
-        if (fp[0] == '/' || didx >= (uint64_t)ndirs || didx >= 64)
+        if (path_is_whole(fp) || didx >= (uint64_t)ndirs || didx >= 64)
             snprintf(full, sizeof full, "%s", fp);
         else
+        {
             snprintf(full, sizeof full, "%s/%s", dirs[didx], fp);
-        if (fi < 256) files[fi] = intern(dl, full);
+            if (into)
+                add_dir(into, dirs[didx]);
+        }
+        if (fi < 256) files[fi] = keep(user, full);
     }
+}
+
+/* What the header of a unit says before its tables of directories and files. */
+typedef struct
+{
+    const uint8_t *prog; /* the first byte of the line-number program */
+    uint8_t min_inst, default_is_stmt, line_range, opcode_base;
+    int8_t line_base;
+    uint8_t std_len[256];
+} line_header;
+
+/* Leaves c at the tables. False for a unit that is not read. */
+static bool read_header(dwarf_cur *c, const uint8_t *unit_end, line_header *h)
+{
+    uint16_t version = dwarf_u16(c);
+    if (version != 5) /* version 5 is what llvm-mos emits */
+        return false;
+
+    (void)dwarf_u8(c); /* address_size */
+    (void)dwarf_u8(c); /* segment_selector_size */
+    uint32_t header_len = dwarf_u32(c);
+    if (!c->ok || c->p > unit_end || header_len > (uint32_t)(unit_end - c->p))
+        return false;
+    /* header_length is measured from just past its own field, so it lands on the
+     * first byte of the line-number program. */
+    h->prog = c->p + header_len;
+
+    h->min_inst = dwarf_u8(c);
+    (void)dwarf_u8(c); /* maximum_operations_per_instruction */
+    h->default_is_stmt = dwarf_u8(c);
+    h->line_base = (int8_t)dwarf_u8(c);
+    h->line_range = dwarf_u8(c);
+    h->opcode_base = dwarf_u8(c);
+    if (!c->ok || h->min_inst == 0 || h->line_range == 0)
+        return false;
+    memset(h->std_len, 0, sizeof h->std_len);
+    for (int i = 1; i < h->opcode_base && i < 256; i++)
+        h->std_len[i] = dwarf_u8(c);
+    return true;
+}
+
+static const char *keep_in_dl(void *user, const char *path)
+{
+    return intern(user, path);
 }
 
 static void parse_unit(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit_end,
@@ -385,39 +465,16 @@ static void parse_unit(dwarf_line_t *dl, dwarf_cur *c, const uint8_t *unit_end,
     for (int i = 0; i < 256; i++)
         files[i] = "";
 
-    uint16_t version = dwarf_u16(c);
-    if (version != 5) /* version 5 is what llvm-mos emits */
+    line_header h;
+    if (!read_header(c, unit_end, &h))
         return;
-
-    (void)dwarf_u8(c); /* address_size */
-    (void)dwarf_u8(c); /* segment_selector_size */
-    uint32_t header_len = dwarf_u32(c);
-    if (!c->ok || c->p > unit_end || header_len > (uint32_t)(unit_end - c->p))
-        return;
-    /* header_length is measured from just past its own field, so it lands on the
-     * first byte of the line-number program. */
-    const uint8_t *prog = c->p + header_len;
-
-    uint8_t min_inst = dwarf_u8(c);
-    (void)dwarf_u8(c); /* maximum_operations_per_instruction */
-    uint8_t default_is_stmt = dwarf_u8(c);
-    int8_t line_base = (int8_t)dwarf_u8(c);
-    uint8_t line_range = dwarf_u8(c);
-    uint8_t opcode_base = dwarf_u8(c);
-    if (!c->ok || min_inst == 0 || line_range == 0)
-        return;
-    uint8_t std_len[256];
-    memset(std_len, 0, sizeof std_len);
-    for (int i = 1; i < opcode_base && i < 256; i++)
-        std_len[i] = dwarf_u8(c);
-
-    parse_v5_tables(dl, c, files, lstr, lstr_size, str, str_size);
+    parse_v5_tables(keep_in_dl, dl, dl, c, files, lstr, lstr_size, str, str_size);
     if (!c->ok)
         return;
 
-    c->p = prog;
-    run_line_program(dl, c, unit_end, files, min_inst, default_is_stmt,
-                     line_base, line_range, opcode_base, std_len);
+    c->p = h.prog;
+    run_line_program(dl, c, unit_end, files, h.min_inst, h.default_is_stmt,
+                     h.line_base, h.line_range, h.opcode_base, h.std_len);
 }
 
 static int row_cmp(const void *a, const void *b)
@@ -436,6 +493,27 @@ static int func_cmp(const void *a, const void *b)
 {
     uint32_t x = ((const dl_func *)a)->addr, y = ((const dl_func *)b)->addr;
     return (x > y) - (x < y);
+}
+
+static int row_overlay(const dwarf_line_t *dl, size_t i) { return dl->rows[i].overlay; }
+static int func_overlay(const dwarf_line_t *dl, size_t i) { return dl->funcs[i].overlay; }
+
+/* Sorts the numbers 0 to n - 1 by the overlay of each, and keeps their order
+ * within one. */
+static void group(const dwarf_line_t *dl, dl_group *g, size_t n, int (*overlay)(const dwarf_line_t *dl, size_t i))
+{
+    const size_t groups = (size_t)dl->ov->count + 1;
+    g->index = malloc(n * sizeof *g->index);
+    g->first = calloc(groups + 1, sizeof *g->first);
+    for (size_t i = 0; i < n; i++)
+        g->first[overlay(dl, i) + 2]++;
+    for (size_t o = 1; o <= groups; o++)
+        g->first[o] += g->first[o - 1];
+    for (size_t i = 0; i < n; i++)
+        g->index[g->first[overlay(dl, i) + 1]++] = (uint32_t)i;
+    for (size_t o = groups; o > 0; o--)
+        g->first[o] = g->first[o - 1];
+    g->first[0] = 0;
 }
 
 static void parse_symbols(dwarf_line_t *dl, const uint8_t *buf, long sz,
@@ -474,30 +552,71 @@ static void parse_symbols(dwarf_line_t *dl, const uint8_t *buf, long sz,
         qsort(dl->funcs, dl->nfuncs, sizeof(dl_func), func_cmp);
 }
 
+/* Where .debug_line and the two string tables of its paths are in the image.
+ * False without a line table. */
+static bool line_sections(const elf_image *im, uint32_t *dl_off, uint32_t *dl_size,
+                          const uint8_t **lstr, uint32_t *lstr_size,
+                          const uint8_t **dstr, uint32_t *dstr_size)
+{
+    uint32_t lstr_off = 0, dstr_off = 0;
+    *dl_off = *dl_size = *lstr_size = *dstr_size = 0;
+    elf_find_section(im, ".debug_line", dl_off, dl_size);
+    elf_find_section(im, ".debug_line_str", &lstr_off, lstr_size);
+    elf_find_section(im, ".debug_str", &dstr_off, dstr_size);
+    if (*dl_off == 0 || *dl_size == 0 || (uint64_t)*dl_off + *dl_size > (uint64_t)im->size)
+        return false;
+    /* A string table that runs past the end of the file would let a version 5
+     * path form read outside the image, so drop it and let those paths resolve
+     * to the empty string. */
+    if (lstr_off && (uint64_t)lstr_off + *lstr_size > (uint64_t)im->size)
+        lstr_off = *lstr_size = 0;
+    if (dstr_off && (uint64_t)dstr_off + *dstr_size > (uint64_t)im->size)
+        dstr_off = *dstr_size = 0;
+    *lstr = lstr_off ? im->buf + lstr_off : NULL;
+    *dstr = dstr_off ? im->buf + dstr_off : NULL;
+    return true;
+}
+
+int dwarf_line_files(const elf_image *im, uint32_t offset, const char **files, int max,
+                     const char *(*keep)(void *user, const char *path), void *user)
+{
+    uint32_t dl_off, dl_size, lstr_size, dstr_size;
+    const uint8_t *lstr, *dstr;
+    if (!line_sections(im, &dl_off, &dl_size, &lstr, &lstr_size, &dstr, &dstr_size) ||
+        offset >= dl_size || dl_size - offset < 4)
+        return 0;
+    dwarf_cur c = {im->buf + dl_off + offset, im->buf + dl_off + dl_size, true};
+    uint32_t unit_len = dwarf_u32(&c);
+    if (unit_len == 0 || unit_len == 0xffffffffu)
+        return 0;
+    if (unit_len < (uint32_t)(c.end - c.p))
+        c.end = c.p + unit_len;
+    const char *all[256];
+    for (int i = 0; i < 256; i++)
+        all[i] = NULL;
+    line_header h;
+    if (!read_header(&c, c.end, &h))
+        return 0;
+    parse_v5_tables(keep, user, NULL, &c, all, lstr, lstr_size, dstr, dstr_size);
+    int count = 0;
+    for (int i = 0; i < 256 && i < max; i++)
+        if ((files[i] = all[i]) != NULL)
+            count = i + 1;
+    return count;
+}
+
 dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
                               int (*owner)(void *user, uint32_t offset, bool *zero_is_gone), void *user)
 {
     /* The fields of a section header, by byte offset: name 0, type 4, flags 8,
      * addr 12, offset 16, size 20. */
-    uint32_t dl_off = 0, dl_size = 0;
+    uint32_t dl_off, dl_size, lstr_size, dstr_size;
     uint32_t sym_off = 0, sym_size = 0, str_off = 0, str_size = 0;
-    uint32_t lstr_off = 0, lstr_size = 0, dstr_off = 0, dstr_size = 0;
-    elf_find_section(im, ".debug_line", &dl_off, &dl_size);
-    elf_find_section(im, ".debug_line_str", &lstr_off, &lstr_size);
-    elf_find_section(im, ".debug_str", &dstr_off, &dstr_size);
+    const uint8_t *lstr, *dstr;
     elf_find_section(im, ".symtab", &sym_off, &sym_size);
     elf_find_section(im, ".strtab", &str_off, &str_size);
-    if (dl_off == 0 || dl_size == 0 || (uint64_t)dl_off + dl_size > (uint64_t)im->size)
+    if (!line_sections(im, &dl_off, &dl_size, &lstr, &lstr_size, &dstr, &dstr_size))
         return NULL;
-    /* A string table that runs past the end of the file would let a version 5
-     * path form read outside the image, so drop it and let those paths resolve
-     * to the empty string. */
-    if (lstr_off && (uint64_t)lstr_off + lstr_size > (uint64_t)im->size)
-        lstr_off = lstr_size = 0;
-    if (dstr_off && (uint64_t)dstr_off + dstr_size > (uint64_t)im->size)
-        dstr_off = dstr_size = 0;
-    const uint8_t *lstr = lstr_off ? im->buf + lstr_off : NULL;
-    const uint8_t *dstr = dstr_off ? im->buf + dstr_off : NULL;
 
     dwarf_line_t *dl = calloc(1, sizeof *dl);
     if (!dl)
@@ -505,16 +624,20 @@ dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
     dl->ov = ov;
     dl->sections = calloc((size_t)elf_section_count(im), sizeof *dl->sections);
 
-    /* The allocatable sections, which are those with SHF_ALLOC in flags bit 1.
-     * Their names are interned because the image is freed below. */
+    /* The sections that are segments: of RAM, which are those with SHF_ALLOC
+     * in flags bit 1, and of XRAM, which .rp6.memory says. Their names are
+     * interned because the image is freed below. */
     for (int i = 0; dl->sections && i < elf_section_count(im); i++)
     {
         uint32_t flags = elf_shdr_u32(im, i, 8), saddr = elf_shdr_u32(im, i, 12), ssize = elf_shdr_u32(im, i, 20);
-        if (!(flags & 0x2) || ssize == 0)
+        const bool in_xram = overlays_section_in_xram(ov, i);
+        if (!((flags & 0x2) || in_xram) || ssize == 0)
             continue;
         dl->sections[dl->nsections].name = intern(dl, elf_section_name(im, i));
+        dl->sections[dl->nsections].xram = in_xram;
         dl->sections[dl->nsections].addr = (uint16_t)saddr;
         dl->sections[dl->nsections].size = ssize;
+        dl->sections[dl->nsections].init = elf_shdr_u32(im, i, 4) == 8 /* SHT_NOBITS */ ? "none" : flags & 0x20000000 ? "bytes" : "rom";
         dl->sections[dl->nsections].overlay = overlays_of_section(ov, i);
         const char *region = overlays_region_of_section(ov, i);
         dl->sections[dl->nsections].region = region ? intern(dl, region) : NULL;
@@ -544,6 +667,8 @@ dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
         return NULL;
     }
     qsort(dl->rows, dl->nrows, sizeof(dl_row), row_cmp);
+    group(dl, &dl->row_group, dl->nrows, row_overlay);
+    group(dl, &dl->func_group, dl->nfuncs, func_overlay);
     return dl;
 }
 
@@ -556,6 +681,10 @@ void dwarf_line_free(dwarf_line_t *dl)
     free(dl->strs);
     free(dl->rows);
     free(dl->funcs);
+    free(dl->row_group.index);
+    free(dl->row_group.first);
+    free(dl->func_group.index);
+    free(dl->func_group.first);
     free(dl->sections);
     free(dl);
 }
@@ -568,8 +697,10 @@ int dwarf_line_sections(const dwarf_line_t *dl, dwarf_section_t *out, int max)
     for (int i = 0; i < dl->nsections && n < max; i++)
     {
         out[n].name = dl->sections[i].name;
+        out[n].xram = dl->sections[i].xram;
         out[n].addr = dl->sections[i].addr;
         out[n].size = dl->sections[i].size;
+        out[n].init = dl->sections[i].init;
         out[n].overlay = dl->sections[i].overlay;
         out[n].region = dl->sections[i].region;
         n++;
@@ -582,6 +713,36 @@ int dwarf_line_sections(const dwarf_line_t *dl, dwarf_section_t *out, int max)
 static bool wanted(const dwarf_line_t *dl, int in, int overlay)
 {
     return in == ANY_LOADED ? overlays_visible(dl->ov, overlay) : overlay == in;
+}
+
+/* The last row or symbol that is wanted, at best or below it, or -1. */
+static size_t last_wanted(const dwarf_line_t *dl, const dl_group *g, int in, size_t best, int overlay_of_best)
+{
+    if (best == (size_t)-1 || wanted(dl, in, overlay_of_best))
+        return best;
+    size_t last = (size_t)-1;
+    for (int o = in == ANY_LOADED ? OVERLAY_NONE : in; o < dl->ov->count; o++)
+    {
+        if (wanted(dl, in, o))
+        {
+            /* The last of this overlay that is below best. */
+            size_t lo = g->first[o + 1], hi = g->first[o + 2];
+            const size_t none = lo;
+            while (lo < hi)
+            {
+                const size_t mid = (lo + hi) / 2;
+                if (g->index[mid] < best)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            if (lo > none && (last == (size_t)-1 || g->index[lo - 1] > last))
+                last = g->index[lo - 1];
+        }
+        if (in != ANY_LOADED)
+            break;
+    }
+    return last;
 }
 
 static bool addr_to_src(const dwarf_line_t *dl, uint16_t addr, int in, const char **file, int *line)
@@ -602,8 +763,7 @@ static bool addr_to_src(const dwarf_line_t *dl, uint16_t addr, int in, const cha
         else
             hi = mid;
     }
-    while (best != (size_t)-1 && !wanted(dl, in, dl->rows[best].overlay))
-        best--;
+    best = last_wanted(dl, &dl->row_group, in, best, best == (size_t)-1 ? OVERLAY_NONE : dl->rows[best].overlay);
     if (best == (size_t)-1)
         return false;
     const dl_row *r = &dl->rows[best];
@@ -616,13 +776,29 @@ static bool addr_to_src(const dwarf_line_t *dl, uint16_t addr, int in, const cha
     return true;
 }
 
+int dwarf_line_dirs(const dwarf_line_t *dl, const char **dirs, int max)
+{
+    int n = 0;
+    for (; dl && n < dl->ndirs && n < max; n++)
+        dirs[n] = dl->dirs[n];
+    return n;
+}
+
+/* Of two rows of one line, the one in what is loaded now, then the lowest
+ * address: a source that is in two overlays has its lines in both. */
+static bool nearer(const dwarf_line_t *dl, const dl_row *r, uint32_t addr, int overlay)
+{
+    const bool is = overlays_visible(dl->ov, r->overlay), was = overlays_visible(dl->ov, overlay);
+    return is != was ? is : r->addr < addr;
+}
+
 bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
                             uint16_t *addr, int *overlay, int *bound_line)
 {
     if (!dl || !file)
         return false;
     /* Of the rows at or after the requested line, the lowest line and then the
-     * lowest address wins, so a breakpoint on a blank line binds forward to the
+     * one that nearer() prefers wins, so a breakpoint on a blank line binds forward to the
      * next line with code. A path suffix match is preferred because it tells two
      * files of the same name apart, and a basename match is accepted so that a
      * client's absolute path still binds to a build-relative DWARF path. */
@@ -638,12 +814,12 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
             continue;
         if (strcmp(base_name(r->file), want) != 0)
             continue;
-        if (!bfound || r->line < bline || (r->line == bline && r->addr < baddr))
+        if (!bfound || r->line < bline || (r->line == bline && nearer(dl, r, baddr, boverlay)))
         {
             bfound = true; bline = r->line; baddr = r->addr; boverlay = r->overlay;
         }
         if (path_suffix_match(r->file, file) &&
-            (!sfound || r->line < sline || (r->line == sline && r->addr < saddr)))
+            (!sfound || r->line < sline || (r->line == sline && nearer(dl, r, saddr, soverlay))))
         {
             sfound = true; sline = r->line; saddr = r->addr; soverlay = r->overlay;
         }
@@ -657,6 +833,70 @@ bool dwarf_line_src_to_addr(const dwarf_line_t *dl, const char *file, int line,
     if (bound_line)
         *bound_line = sfound ? sline : bline;
     return true;
+}
+
+int dwarf_line_src_places(const dwarf_line_t *dl, const char *file, int line,
+                          uint16_t *addrs, int *overlays, int max)
+{
+    if (!dl || !file)
+        return 0;
+    const char *want = base_name(file);
+    bool whole = false;
+    for (size_t i = 0; i < dl->nrows && !whole; i++)
+    {
+        const dl_row *r = &dl->rows[i];
+        whole = !r->end_seq && r->file && r->line == line && path_suffix_match(r->file, file);
+    }
+    /* The rows are in the order of their addresses, so the first of an
+     * overlay is its lowest. */
+    int n = 0;
+    for (size_t i = 0; i < dl->nrows && n < max; i++)
+    {
+        const dl_row *r = &dl->rows[i];
+        if (r->end_seq || !r->file || r->line != line)
+            continue;
+        if (whole ? !path_suffix_match(r->file, file) : strcmp(base_name(r->file), want) != 0)
+            continue;
+        int k = 0;
+        while (k < n && overlays[k] != r->overlay)
+            k++;
+        if (k < n)
+            continue;
+        addrs[n] = (uint16_t)r->addr;
+        overlays[n++] = r->overlay;
+    }
+    return n;
+}
+
+bool dwarf_line_row(const dwarf_line_t *dl, size_t i, const char **file, int *line, uint16_t *addr, int *overlay)
+{
+    if (!dl || i >= dl->nrows)
+        return false;
+    const dl_row *r = &dl->rows[i];
+    *file = r->end_seq ? NULL : r->file;
+    *line = r->line;
+    *addr = (uint16_t)r->addr;
+    *overlay = r->overlay;
+    return true;
+}
+
+bool dwarf_line_starts(const dwarf_line_t *dl, uint16_t addr)
+{
+    if (!dl)
+        return false;
+    size_t lo = 0, hi = dl->nrows;
+    while (lo < hi)
+    {
+        size_t mid = (lo + hi) / 2;
+        if (dl->rows[mid].addr < addr)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    for (; lo < dl->nrows && dl->rows[lo].addr == addr; lo++)
+        if (!dl->rows[lo].end_seq && dl->rows[lo].file && wanted(dl, ANY_LOADED, dl->rows[lo].overlay))
+            return true;
+    return false;
 }
 
 bool dwarf_line_addr_to_src(const dwarf_line_t *dl, uint16_t addr, const char **file, int *line)
@@ -700,8 +940,7 @@ static const char *addr_to_func(const dwarf_line_t *dl, uint16_t addr, int in)
         else
             hi = mid;
     }
-    while (best != (size_t)-1 && !wanted(dl, in, dl->funcs[best].overlay))
-        best--;
+    best = last_wanted(dl, &dl->func_group, in, best, best == (size_t)-1 ? OVERLAY_NONE : dl->funcs[best].overlay);
     if (best == (size_t)-1)
         return NULL;
     const dl_func *fn = &dl->funcs[best];

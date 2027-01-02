@@ -24,13 +24,18 @@
 #include <stdint.h>
 
 /* Opens the ELF file, or the one beside a ROM: the same path with .elf. False
- * when there is none, and then nothing is known. What was open is closed. */
+ * when there is none, and then nothing is known. What was open is closed, and
+ * the breakpoints go where the program that is open now has them
+ * (dbg_program_opened). */
 bool program_open(const char *elf_path);
 bool program_open_beside(const char *rom_path);
 void program_close(void);
 
 /* Another number after each open and close. */
 unsigned program_generation(void);
+
+/* Whether rp6asm.py made the program, for which the editor has the script language. */
+bool program_rp6asm(void);
 
 /* NULL when the file has no such thing. */
 const dwarf_info_t *program_info(void);
@@ -43,38 +48,96 @@ const overlays_t *program_overlays(void);
 void program_look(void);
 void program_look_at(uint16_t pc);
 
-/* What a name is asked for. */
-typedef enum
-{
-    PROGRAM_VALUE,
-    PROGRAM_ADDRESS,
-    PROGRAM_DEFINE,
-    PROGRAM_SIZEOF,
-    PROGRAM_COUNTOF,
-    PROGRAM_NAME, /* the value, and what else is known about it */
-} program_form_t;
+/* The first of them, with the time that the bytes of each overlay took to
+ * compare added to its compared_ns, by a clock that gives nanoseconds. */
+void program_look_timed(uint64_t (*clock)(void));
 
+/* The same from the writes that the machine reported alone, for what is asked
+ * before each instruction. */
+void program_look_reported(void);
+
+/* The path of the ELF file that is open, or NULL. */
+const char *program_path(void);
+
+/* Where a source file is now: path gets the name that the ELF file has for it
+ * when that is a file, and else, for a name in a directory of the build, the
+ * rest of it from the directory of the ELF file or from one of the few above
+ * it. So a project that was moved or copied still has its sources. False when
+ * there is no such file, and path is then the name. */
+bool program_source(const char *file, char *path, size_t size);
+
+/* Whether that file was written after the ELF file, so that its lines may not
+ * be the ones the program was made from. */
+bool program_source_changed(const char *file);
+
+/* What the ELF file says about an address of 6502 RAM, as memory is now. Where
+ * an overlay is loaded, it is what that overlay has there. */
 typedef struct
 {
-    int64_t value;
-    bool address; /* it is an address in a memory that is known */
+    const char *label;  /* a symbol that is this address; NULL for none */
+    const char *base;   /* the symbol at or before it that it belongs to; NULL for none */
+    uint32_t offset;    /* how far past base */
+    bool function;      /* base is a function */
+    uint32_t size;      /* of label; 0 when it is not known */
+    const dtype_t *type; /* of label; NULL when it is not known */
+    const char *file;   /* the source line of its instruction; NULL for none */
+    int line;
+    bool starts;        /* that line's first instruction is here */
+    const char *decl_file; /* the source line that defines label; NULL for unknown */
+    int decl_line;
+    const char *section; /* NULL for none */
+    int overlay;        /* OVERLAY_NONE when it is in none */
+} program_where_t;
+void program_where(uint16_t addr, program_where_t *out);
+
+/* The name of an address of RAM as the source of an overlay has it: of the
+ * symbols there, one of the innermost overlay around it that has any, without
+ * the path of that overlay. NULL for none. */
+const char *program_name_in(int overlay, uint16_t addr);
+
+/* What the ELF file says about an address of XRAM, as memory is now: its
+ * segment, its overlay and its names, as program_where has them. No
+ * instruction is there, so it has no line and is in no function. */
+void program_where_xram(uint16_t addr, program_where_t *out);
+
+/* What a name of the program is. */
+typedef struct
+{
+    int64_t value;     /* the address, or the number of a constant */
+    bool has_value;    /* false for what is not in the linked program, or not in one piece */
+    bool define;       /* a constant. That of a part of a class is where the part begins */
+    bool is_class;     /* a struct or a union, which is its type */
     bool xram;
     int overlay;
-
-    /* For PROGRAM_NAME. A variable that the compiler took apart has no value. */
-    bool has_value;
-    bool define;
-    bool function;
+    bool code;         /* a function, or another place among the instructions */
+    bool made;         /* the assembler made it for a segment, a region or an overlay */
     const dtype_t *type; /* NULL when it is not known */
-    uint32_t size;       /* 0 when it is not known */
+    bool has_size;
+    uint32_t size;
     dwarf_place_t place; /* of a type: the value begins at offset in it */
     uint32_t offset;
 } program_value_t;
 
-/* Looks up a name, or the path of a source from the project folder, a / and a
- * name. A . leads to a part of a struct, and .size is a size. On a failure why
- * says why, with the words of Symbols in rp6502.py. */
-bool program_look_up(program_form_t form, const char *text, size_t len,
-                     program_value_t *out, char *why, size_t why_size);
+/* Looks up a name. A . leads to a part of a struct, which is that of the first element for
+ * an array, and to what is in a segment, a region or an overlay. What is in an overlay with
+ * a block has the path of that before it, as dialect5.LINNUM, whatever is loaded. Without
+ * the path it is the one in what is loaded now. On a failure why says why, with the words of
+ * Symbols in rp6502.py. */
+bool program_look_up(const char *text, size_t len, program_value_t *out, char *why, size_t why_size);
+
+/* The size of a name, which those that are not the same can have together. */
+bool program_size(const char *text, size_t len, uint32_t *size, char *why, size_t why_size);
+
+/* Whether the program has the name, whatever is loaded: of anything, or before a . that
+ * leads to something. */
+bool program_has(const char *text, size_t len);
+
+/* The places that a name means. A name without a path that only overlays
+ * which take turns have is in each of them, loaded or not, and where it is in
+ * the ones that are loaded comes first: ov_on of both dialects. Any other name
+ * has the one place that program_look_up gives it. Returns how many of out[] it
+ * set, up to max. 0 for what is no address, with why from program_look_up,
+ * which is empty for a name that is something else. */
+int program_places(const char *text, size_t len, program_value_t *out, int max, char *why, size_t why_size);
 
 #endif /* _CORE_DAP_PROGRAM_H_ */

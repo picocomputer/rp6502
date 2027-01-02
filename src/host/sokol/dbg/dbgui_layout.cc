@@ -56,34 +56,25 @@ static char *dbgui_config_path(void)
     return path;
 }
 
-/* Read a file into buf (NUL-terminated, up to cap-1 bytes), or -1 if absent. */
-static long dbgui_read_file(const char *path, char *buf, size_t cap)
-{
-    FILE *f = os_fopen(path, "rb");
-    if (!f)
-        return -1;
-    std::fseek(f, 0, SEEK_END);
-    long sz = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-    size_t want = (sz < 0) ? cap - 1 : (size_t)sz;
-    size_t lim = want < cap - 1 ? want : cap - 1;
-    size_t n = std::fread(buf, 1, lim, f);
-    std::fclose(f);
-    buf[n] = 0;
-    return (long)n;
-}
-
 void dbgui_layout_load(void)
 {
     char *path = dbgui_config_path();
     if (!path)
         return;
-    static char buf[16384]; /* the ini's contents, not a path */
-    long n = dbgui_read_file(path, buf, sizeof buf);
+    FILE *f = os_fopen(path, "rb");
     std::free(path);
-    if (n < 0)
+    if (!f)
         return; /* no file yet: windows keep their compile-time defaults */
-    ImGui::LoadIniSettingsFromMemory(buf, (size_t)n);
+    /* The whole of it, however long the layout has made it. */
+    size_t n = 0, cap = 16384;
+    char *buf = (char *)std::malloc(cap);
+    for (size_t got; buf && (got = std::fread(buf + n, 1, cap - n, f)) > 0;)
+        if ((n += got) == cap)
+            buf = (char *)std::realloc(buf, cap *= 2);
+    std::fclose(f);
+    if (buf)
+        ImGui::LoadIniSettingsFromMemory(buf, n);
+    std::free(buf);
 }
 
 void dbgui_layout_save(void)

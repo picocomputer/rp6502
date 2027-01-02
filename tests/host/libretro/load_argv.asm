@@ -3,12 +3,11 @@
 
 .include "test.inc"
 
-        .xram
-        * = $0100
-table:  .bss 256
-        .end
+        .segment TABLE, at=$0100, in=XRAM
+table:  uint8 * 256
 
-start:  argv
+        .segment CODE
+reset:  argv
         store   RIA_STEP0, 1
         store   RIA_ADDR0, <table
         store   RIA_ADDR0+1, >table

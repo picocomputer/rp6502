@@ -57,6 +57,7 @@ static pace_got_t pace_run(const pace_case_t *c)
         pace_add(&p, dt, true);
         before = t;
         int n = 0;
+        pace_step(&p);
         for (; pace_due(&p); n++)
             pace_ran(&p);
         if (grid < 10)
@@ -183,4 +184,49 @@ UTEST(pace, a_window_moved_and_let_go_keeps_time)
     ASSERT_NEAR(1.0, g.speed, 0.0005);
 }
 
+/* The window shows a display that is not followed the machine's frames as
+ * they come, and its callbacks are then the machine's, which measure as a
+ * display in the range. A display found to fit afterwards is measured from
+ * the start: it is not the other display any more, and is followed at its
+ * first fine measure.
+ * catches: a forgotten measure that is still believed. */
+UTEST(pace, a_display_forgotten_is_measured_from_the_start)
+{
+    static const double fits[] = {59.79, 60.02, 119.88, 180, 240}, other[] = {50, 64, 75, 100, 144, 165, 288};
+    for (unsigned i = 0; i < sizeof fits / sizeof *fits; i++)
+        ASSERT_TRUE(pace_fits((int64_t)(1e9 / fits[i])));
+    for (unsigned i = 0; i < sizeof other / sizeof *other; i++)
+        ASSERT_FALSE(pace_fits((int64_t)(1e9 / other[i])));
+    pace_t p = {0};
+    for (int k = 0; !p.measured; k++)
+        pace_add(&p, 1000000000 / 288, true);
+    ASSERT_TRUE(pace_other(&p));
+    for (int k = 0; k < 600; k++)
+        pace_add(&p, VGA_FRAME_NS, false);
+    pace_forget(&p);
+    ASSERT_FALSE(pace_other(&p));
+    while (!p.measured)
+        pace_add(&p, 1000000000 / 120, true);
+    ASSERT_TRUE(p.follows);
+}
+
 UTEST_MAIN();
+
+/* catches: a step without an end in a machine whose frame takes longer than a
+ * frame, as with a breakpoint whose condition is asked all the time. */
+UTEST(pace, a_slow_machine_ends_its_step)
+{
+    pace_t p = {0};
+    pace_credit(&p, VGA_FRAME_NS);
+    for (int step = 0; step < 3; step++)
+    {
+        int n = 0;
+        pace_step(&p);
+        for (; n < 100 && pace_due(&p); n++)
+        {
+            pace_credit(&p, 2 * VGA_FRAME_NS);
+            pace_ran(&p);
+        }
+        ASSERT_EQ(PACE_MOST, n);
+    }
+}

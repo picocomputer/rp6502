@@ -33,8 +33,8 @@
         jsr     close_fd
 .end
 
-        * = $0200
-start:  show_length "L0=", "t2.bin"
+        .org $0200
+reset:  show_length "L0=", "t2.bin"
         open_file   "n2.bin", #O_WRONLY | O_CREAT
         show_number "N="
         show_length "L1=", "n2.bin"
@@ -51,4 +51,4 @@ close_fd:
         close_file fd
 @done:  rts
 
-fd:     .res 1
+fd:     uint8(0)

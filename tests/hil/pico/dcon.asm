@@ -4,14 +4,14 @@
 .include "test.inc"
 from texts import DCON_LINES, DCON_TEXT
 
-start:  ldy     #0              ; the number of the line
+reset:  ldy     #0              ; the number of the line
 line:   tya
         jsr     puthex
         ldx     #0
 @next:  lda     text,x
         jsr     putc
         inx
-        cpx     #size(text, text_end)
+        cpx     #sizeof(text)
         bne     @next
         iny
         cpy     #DCON_LINES
@@ -20,4 +20,3 @@ line:   tya
         ria_exit #0
 
 text:   .byte   DCON_TEXT
-text_end:

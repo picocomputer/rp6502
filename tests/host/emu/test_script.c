@@ -5,6 +5,7 @@
  */
 
 #include "host/sokol/cli/script.h"
+#include "host/sokol/cli/place.h"
 #include "core/hid/keyboard.h"
 #include "core/hid/usage.h"
 #include "core/dap/dbg.h"
@@ -108,8 +109,8 @@ UTEST(script, a_full_capture_keeps_its_newest_whole_characters)
 UTEST(script, checks_are_free)
 {
     ASSERT_EQ(frames_for("# nothing but a comment\n\n"), 0ul);
-    ASSERT_EQ(frames_for("pad[0].connected = 1\npad[0].start = 1\npad[0].connected = 0\n"), 0ul);
-    ASSERT_EQ(frames_for("run 5\nxram.uint8($0000) = $A5\nexpect xram.uint8($0000) == $A5\nrun 5\n"), 10ul);
+    ASSERT_EQ(frames_for("gamepad[0].connected = 1\ngamepad[0].start = 1\ngamepad[0].connected = 0\n"), 0ul);
+    ASSERT_EQ(frames_for("run 5\nval(XRAM, uint8) = $A5\nexpect val(XRAM+$0000, uint8) == $A5\nrun 5\n"), 10ul);
     ASSERT_EQ(frames_for("run 5\nexpect status.running\nstop\nexpect not status.running\nrun 5\n"), 10ul);
     ASSERT_EQ(frames_for("status.seed = 5\nstdout = \"\"\nexpect status.seed == 5\n"), 0ul);
     ASSERT_EQ(script_exit_code(), 0);
@@ -136,23 +137,23 @@ UTEST(script, budget_is_exact)
 
 UTEST(script, waiting_on_memory_is_exact)
 {
-    ASSERT_EQ(frames_for("uint8($0200) = $A5\nwait uint8($0200) == $A5 within 9\n"), 0ul);
-    ASSERT_EQ(frames_for("uint8($0200) = $00\nwait uint8($0200) == $A5 within 5\n"), 5ul);
+    ASSERT_EQ(frames_for("val($0200, uint8) = $A5\nwait val($0200, uint8) == $A5 within 9\n"), 0ul);
+    ASSERT_EQ(frames_for("val($0200, uint8) = $00\nwait val($0200, uint8) == $A5 within 5\n"), 5ul);
 }
 
 UTEST(script, the_render_gate_keeps_the_count)
 {
     ASSERT_EQ(frames_for("run 30\n"), 30ul);
-    ASSERT_EQ(frames_for("run 10\nuint8($0200) = $01\nrun 10\nrun 10\n"), 30ul);
+    ASSERT_EQ(frames_for("run 10\nval($0200, uint8) = $01\nrun 10\nrun 10\n"), 30ul);
 }
 
 /* catches: a line that is cut where a buffer ends. */
 UTEST(script, a_line_has_any_length)
 {
-    static char text[32768] = "uint8($8000) = [0";
+    static char text[32768] = "val($8000, uint8 * 4096) = [0";
     for (int i = 1; i < 4096; i++)
         snprintf(text + strlen(text), 8, ", %d", i & 0xFF);
-    strcat(text, "]\nexpect uint8($8FFF) == 255 and uint8($8800, 3) == [0, 1, 2]\n");
+    strcat(text, "]\nexpect val($8FFF, uint8) == 255 and val($8800, uint8 * 3) == [0, 1, 2]\n");
     ASSERT_EQ(frames_for(text), 0ul);
     ASSERT_EQ(script_exit_code(), 0);
 }
@@ -226,7 +227,7 @@ static uint16_t address(const char *name)
 {
     program_value_t v;
     char why[128];
-    return program_look_up(PROGRAM_ADDRESS, name, strlen(name), &v, why, sizeof why) ? (uint16_t)v.value : 0;
+    return program_look_up(name, strlen(name), &v, why, sizeof why) ? (uint16_t)v.value : 0;
 }
 
 /* A session of the debugger, with the machine free or held. */
@@ -255,12 +256,15 @@ UTEST(debugger, a_free_machine_goes_on)
 {
     ASSERT_TRUE(session(false));
     unsigned long frames;
-    ask((const char *const[]){"1 + 2", "uint8(turns) == uint8(turns)", "", "# nothing", "\"a\\n\"", "nope", "uint8(deep) = 9",
-                              "uint8(deep)", NULL}, 1, &frames);
-    ASSERT_STREQ(answers, "3\ntrue\n-\n-\n\"a\\n\"\n!symbol 'nope' is not defined\n-\n9\n");
+    ask((const char *const[]){"1 + 2", "val(turns) == val(turns)", "", "# nothing", "\"a\\n\"", "nope", "val(deep) = 9",
+                              "val(deep)", "steps", "main", "(1, None)", NULL}, 1, &frames);
+    char want[256];
+    snprintf(want, sizeof want, "3\nTrue\n-\n-\n\"a\\n\"\n!symbol 'nope' is not defined\n-\n9\nSymbol(name=\"steps\", address=0x%04X, value=int8([-1, 0, 127]))\n"
+             "Symbol(name=\"main\", address=0x%04X)\n(1, None)\n", address("steps"), address("main"));
+    ASSERT_STREQ(answers, want);
     ASSERT_EQ(frames, 0ul);
     ASSERT_STREQ(ASK("status.a = 5", "status.running", "expect 0", "run nope", "wait nope", "wait -\"a\"", "input \"a\""),
-                 "-\ntrue\n!expected 0, got 0\n!symbol 'nope' is not defined\n!symbol 'nope' is not defined\n"
+                 "-\nTrue\n!expected 0, got 0\n!symbol 'nope' is not defined\n!symbol 'nope' is not defined\n"
                  "!bad operand type for unary -: 'str'\n-\n");
     ASSERT_FALSE(dbg_is_stopped());
     ASSERT_EQ(reported, 0);
@@ -279,7 +283,7 @@ UTEST(debugger, what_runs_a_free_machine_holds_it)
         const char *line, *look, *want;
     } cases[] = {
         {"run 3", "1", "-\n1\n"},
-        {"run to second", "status.pc == second", "-\ntrue\n"},
+        {"run to second", "status.pc == second", "-\nTrue\n"},
         {"call twice 4", "status.a", "-\n8\n"},
         {"call twice 4 within 9", "status.a", "-\n8\n"},
         {"call forever within 2", "1", "!call forever timed out after 2 frames at $"},
@@ -307,33 +311,33 @@ UTEST(debugger, a_held_machine_is_held_again)
     const uint16_t main_at = address("main"), second = address("second");
     ASSERT_EQ(dbg_stop_pc(), main_at);
     /* What needs no frame leaves it where it is. */
-    ASSERT_STREQ(ASK("status.pc == main", "expect 1", "wait 1", "uint8(deep) = 1"), "true\n-\n-\n-\n");
+    ASSERT_STREQ(ASK("status.pc == main", "expect 1", "wait 1", "val(deep) = 1"), "True\n-\n-\n-\n");
     ASSERT_EQ(reported, 0);
     ASSERT_STREQ(ASK("run 2"), "-\n");
     ASSERT_TRUE(dbg_is_stopped());
     ASSERT_EQ(reported, 1);
-    ASSERT_STREQ(ASK("run to main", "status.pc == main"), "-\ntrue\n");
+    ASSERT_STREQ(ASK("run to main", "status.pc == main"), "-\nTrue\n");
     ASSERT_EQ(reported, 2);
     ASSERT_EQ(reported_at, main_at);
     /* The routine's registers are there until the program goes on, also when it is
      * the debugger that lets it. */
     dbg_add_breakpoint(main_at);
-    ASSERT_STREQ(ASK("call twice 21 1 9", "status.a", "status.pc == main"), "-\n42\ntrue\n");
+    ASSERT_STREQ(ASK("call twice 21 1 9", "status.a", "status.pc == main"), "-\n42\nTrue\n");
     ASSERT_EQ(reported, 3);
     dbg_clear_breakpoints();
     dbg_add_breakpoint(second);
     dbg_continue();
     turn();
     ASSERT_TRUE(dbg_is_stopped());
-    ASSERT_STREQ(ASK("status.a == $5A and status.pc == second"), "true\n");
+    ASSERT_STREQ(ASK("status.a == $5A and status.pc == second"), "True\n");
     /* A failure holds it too. */
     dbg_clear_breakpoints();
     reported = 0;
     ASSERT_STREQ(ASK("wait 0 within 3"), "!wait 0 timed out after 3 frames, got 0\n");
     ASSERT_TRUE(dbg_is_stopped());
     ASSERT_EQ(reported, 1);
-    ASSERT_STREQ(ASK("status.a = 3", "status.a", "status.pc = start", "status.pc == start"), "-\n3\n-\ntrue\n");
-    ASSERT_EQ(dbg_stop_pc(), address("start"));
+    ASSERT_STREQ(ASK("status.a = 3", "status.a", "status.pc = reset", "status.pc == reset"), "-\n3\n-\nTrue\n");
+    ASSERT_EQ(dbg_stop_pc(), address("reset"));
 }
 
 /* catches: a wait that goes on for ever where a breakpoint of the user stopped it. */
@@ -374,6 +378,89 @@ UTEST(debugger, a_stop_ends_a_wav)
         const int bytes = header[4] | header[5] << 8;
         ASSERT_TRUE(cut ? bytes == 36 : abs(bytes - (36 + 3 * 800 * 4)) <= 3 * 4);
     }
+}
+
+/* What an expression of a debugger gives, or why it fails. */
+static const char *look(const char *text)
+{
+    static value_pool_t pool;
+    value_t v;
+    value_clear(&pool);
+    return script_value(&pool, text, &v) == VALUE_OK ? value_python(&pool, &v) : pool.why;
+}
+
+/* The symbol that the text is, or "", or why there is none. */
+static const char *named(const char *text)
+{
+    static value_pool_t pool;
+    static char name[64];
+    value_t v;
+    value_clear(&pool);
+    if (script_address(&pool, text, &v) != VALUE_OK)
+        return pool.why;
+    const bool symbol = v.kind == VALUE_SYMBOL && v.where->name;
+    snprintf(name, sizeof name, "%.*s", symbol ? (int)v.where->len : 0, symbol ? v.where->name : "");
+    return name;
+}
+
+/* catches: a watch that changes the program, or that takes the text that a script waits for. */
+UTEST(debugger, one_expression_changes_nothing)
+{
+    ASSERT_TRUE(session(true));
+    put_stdout("Ready", 5);
+    ASSERT_STREQ(look("\"Ready\" in stdout"), "True");
+    ASSERT_STREQ(look("stdout"), "\"Ready\"");
+    ASSERT_STREQ(ASK("expect \"Ready\"", "stdout"), "-\n\"\"\n");
+    ASSERT_STREQ(look("val(cold) + 1"), "-4");
+    ASSERT_STREQ(look("status.pc == main and val(pair + 2, uint8) == 2"), "True");
+    ASSERT_STREQ(look("steps == steps[0] and val(steps)[-1] == 127"), "True");
+    ASSERT_STREQ(look("crc(screenshot) == crc(screenshot)"), "True");
+    ASSERT_STREQ(look("val(turns) = 5"), "invalid syntax: '='");
+    ASSERT_STREQ(look("val(turns) += 5"), "invalid syntax: '+='");
+    ASSERT_STREQ(look("status.a = 5"), "invalid syntax: '='");
+    ASSERT_STREQ(look("nope"), "symbol 'nope' is not defined");
+    ASSERT_STREQ(look(""), "missing required argument");
+
+    ASSERT_STREQ(named("turns"), "turns");
+    ASSERT_STREQ(named(" (balls)[val(pair + 2, uint8)] . spin[0]"), "balls[2].spin[0]");
+    ASSERT_STREQ(named("nope"), "symbol 'nope' is not defined");
+    ASSERT_STREQ(named("steps[9]"), "list index out of range");
+    ASSERT_STREQ(named("turns + 1"), "");
+    ASSERT_STREQ(named("val(turns)"), "");
+    /* The program's, as it is an address. */
+    ASSERT_STREQ(named("status"), "status");
+    ASSERT_STREQ(named("turns = 1"), "invalid syntax: '='");
+}
+
+/* catches: a name of the machine in a box for an address that hides the one of the program, or
+ * that is refused where the program has no such name. */
+UTEST(debugger, a_box_for_an_address_has_the_names_of_the_program)
+{
+    ASSERT_TRUE(session(true));
+    dbg_place_t at;
+    char why[128];
+    ASSERT_EQ(place_typed("mouse", &at, 1, why, sizeof why), 1);
+    ASSERT_EQ(at.addr, address("mouse"));
+    ASSERT_EQ(at.size, 1u);
+    ASSERT_EQ(place_typed("status.pad", &at, 1, why, sizeof why), 1);
+    ASSERT_EQ(at.addr, address("status") + 1);
+    ASSERT_EQ(place_typed("balls[1] + 2", &at, 1, why, sizeof why), 1);
+    ASSERT_EQ(at.addr, address("balls") + 8);
+    ASSERT_EQ(at.size, 1u);
+    ASSERT_EQ(place_typed("balls[1]", &at, 1, why, sizeof why), 1);
+    ASSERT_EQ(at.size, 6u);
+    ASSERT_TRUE(at.named);
+    ASSERT_EQ(place_typed("keyboard", &at, 1, why, sizeof why), 0);
+    ASSERT_STREQ("an address cannot depend on memory or registers: 'keyboard'", why);
+    ASSERT_EQ(place_typed("val(turns)", &at, 1, why, sizeof why), 0);
+    ASSERT_STREQ("an address cannot depend on memory or registers: 'val'", why);
+    ASSERT_EQ(place_typed("steps[-1]", &at, 1, why, sizeof why), 1);
+    ASSERT_EQ(at.addr, address("steps") + 2);
+    ASSERT_EQ(at.size, 1u);
+    ASSERT_EQ(place_typed("steps + len(steps)", &at, 1, why, sizeof why), 1);
+    ASSERT_EQ(at.addr, address("steps") + 3);
+    ASSERT_EQ(place_typed("steps[3]", &at, 1, why, sizeof why), 0);
+    ASSERT_STREQ("list index out of range", why);
 }
 
 UTEST_MAIN_EMU();

@@ -17,10 +17,10 @@
 
 .once
 
-.segment ZEROPAGE, at=$00, bss
+.segment ZEROPAGE, at=$00, init=none
 .segment CODE
 .segment TESTS                          ; what each test expects
-.segment BUFFERS, bss
+.segment BUFFERS, init=none
 
 .weak
 PREFIX  = "FILETEST"                    ; what each line begins with
@@ -31,18 +31,16 @@ STATUS  = $FF00                         ; not 0 when all is done
 
 ANY, VALUE, RANGE, FAILS = 0, 1, 2, 3
 
-.struct Test
-name:   .res    2
-passed: .res    1
-needs:  .res    1                       ; how many, and after it their addresses
-.end
+class Test(Struct):
+    name: uint16                        # where the text is
+    passed: uint8
+    needs: uint8                        # how many, and after it their addresses
 
-.struct Right                           ; what is expected
-kind:   .res    1
-digits: .res    1                       ; of a value in hex, or 0 for decimal
-low:    .res    4                       ; or the value, or the errno
-high:   .res    4
-.end
+class Right(Struct):                    # what is expected
+    kind: uint8
+    digits: uint8                       # of a value in hex, or 0 for decimal
+    low: uint32                         # or the value, or the errno
+    high: uint32
 
 tests = []                              ; the names of all, in order
 needed = []                             ; what every test needs now
@@ -73,8 +71,7 @@ def test(name, needs=None):
     asm("""
     .in TESTS
     {"test_" + running[0]}:
-            .word   text
-            .byte   0, len(before)
+            Test(text, 0, len(before))
     .for other in before
             .word   {"test_" + label(other)}
     .end
@@ -115,8 +112,7 @@ def expect(value=None, low=0, high=0, fails=0, digits=0, at=None, size=4):
     first = fails or value or low
     asm("""
     .in TESTS
-    right:  .byte   kind, digits
-            .dword  first, high
+    right:  Right(kind, digits, first & $FFFFFFFF, high & $FFFFFFFF)
     .end
             lda     #<right
             ldx     #>right
@@ -196,24 +192,24 @@ def line(text):
 
 
 .segment ZEROPAGE
-tst:        .bss 2                      ; the Test
-chk:        .bss 2                      ; the Right
-chk_text:   .bss 2
-chk_one:    .bss 2
-chk_two:    .bss 2
-chk_value:  .bss 4                      ; what the operation returned
-chk_errno:  .bss 1                      ; why it failed, or 0
-chk_number: .bss 4
-chk_digits: .bss 1
-chk_count:  .bss 1
-chk_length: .bss 1                      ; of the line
-chk_log:    .bss 2
-passes:     .bss 1
-fails:      .bss 1
-skips:      .bss 1
+tst:        uint16                      ; where the Test is
+chk:        uint16                      ; where the Right is
+chk_text:   uint16
+chk_one:    uint16
+chk_two:    uint16
+chk_value:  int32                       ; what the operation returned
+chk_errno:  uint8                       ; why it failed, or 0
+chk_number: uint32
+chk_digits: uint8
+chk_count:  uint8
+chk_length: uint8                       ; of the line
+chk_log:    uint16
+passes:     uint8
+fails:      uint8
+skips:      uint8
 
 .segment BUFFERS
-chk_line:   .bss 256
+chk_line:   uint8 * 256
 
 .segment CODE
 ; Empties the log. The status is 0 while it runs.
@@ -677,7 +673,7 @@ line_end:
         bcc     :+
         inc     chk_log+1
 :       xstack_drop
-        xstack_push chk_line, uint8(chk_length)
+        xstack_push chk_line, chk_length
         write_xstack #1
         rts
 
@@ -689,15 +685,9 @@ errnos:
         .byte   {name}
 .end
 errno_low:
-.for i in range(len(ERRNOS))
-        .byte   <(errno_names + sum(len(n) + 1 for n in ERRNOS[:i]))
-.end
+        .byte   [<(errno_names + sum(len(n) + 1 for n in ERRNOS[:i])) for i in range(len(ERRNOS))]
 errno_high:
-.for i in range(len(ERRNOS))
-        .byte   >(errno_names + sum(len(n) + 1 for n in ERRNOS[:i]))
-.end
+        .byte   [>(errno_names + sum(len(n) + 1 for n in ERRNOS[:i])) for i in range(len(ERRNOS))]
 errno_names:
-.for name in ERRNOS
-        .byte   name, 0
-.end
+        .byte   [(name, 0) for name in ERRNOS]
 .segment CODE

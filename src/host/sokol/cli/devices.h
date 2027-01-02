@@ -14,7 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* keyboard, pad, mouse and tablet of the script language, as they are, whoever uses
+/* keyboard, gamepad, mouse and tablet of the script language, as they are, whoever uses
  * them. Like the other hosts, it raises the events of core/sys/event.h that a real
  * device would. */
 
