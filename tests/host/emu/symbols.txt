@@ -5,14 +5,14 @@
 # Everywhere else stdout is what the program prints.
 wait "Would you like instructions?" in stdout
 expect "NOPE" not in stdout
-expect addr(stdout) == $1400 and stdout != $1400
+expect val(stdout, uint8) == val($1400, uint8) and sizeof(stdout) == 2 and stdout != $1400
 
-uint8(xram(SPOT)) = $A5
-expect uint8(xram($1000)) == $A5
-uint8(xram(draw.image+1)) = 7
-expect uint8(xram(draw.image+1)) == 3 + 4
-uint8(xram(SPOT + 2)) = $09
-expect uint8(xram($1002)) == 9
+val(XRAM+SPOT, uint8) = $A5
+expect val(XRAM+$1000, uint8) == $A5
+val(XRAM+draw.image+1, uint8) = 7
+expect val(XRAM+draw.image+1, uint8) == 3 + 4
+val(XRAM + SPOT + 2, uint8) = $09
+expect val(XRAM+$1002, uint8) == 9
 
 gamepad[1 - 1].connected = 1
 gamepad[0].start = 1
@@ -23,106 +23,106 @@ keyboard[HID_A] = 0
 
 # Each expression below tests an edge case. The script pokes the result and
 # reads it back, and each value of the check is the answer that Python gives.
-poke uint8(xram(SPOT)) [(-1 << 63) == INT64_MIN, INT64_MIN % -1, (-2) ** 63 == INT64_MIN, 2 ** 62 >> 61, -7 // 2 & 255, 7 % -2 & 255, -1 >> 100 & 255, ~INT64_MIN == INT64_MAX]
-expect uint8(xram(SPOT), 8) == [1, 0, 1, 2, $FC, $FF, $FF, 1]
-uint8(xram(SPOT)) = [1 < 2 < 3, 0 and 1 // 0, 1 or NOPE, 2 or 3 and 0, not 5, 2 ** 53 + 1 == 2 ** 53, 7 // -2 == -4, 7 // 2 == 3]
-expect uint8(xram(SPOT), 8) == [1, 0, 1, 2, 0, 0, 1, 1]
-uint8(xram(SPOT)) = [0x_FF, 1_000 % 256, $FF_FF & 255, 0b1010, 0o17, 0X1F, 0B11, 00]
-expect uint8(xram(SPOT), 8) == [$FF, $E8, $FF, 10, 15, $1F, 3, 0]
+poke XRAM+SPOT [(-1 << 63) == INT64_MIN, INT64_MIN % -1, (-2) ** 63 == INT64_MIN, 2 ** 62 >> 61, -7 // 2 & 255, 7 % -2 & 255, -1 >> 100 & 255, ~INT64_MIN == INT64_MAX]
+expect val(XRAM+SPOT, uint8 * 8) == [1, 0, 1, 2, $FC, $FF, $FF, 1]
+val(XRAM+SPOT, uint8 * 8) = [1 < 2 < 3, 0 and 1 // 0, 1 or NOPE, 2 or 3 and 0, not 5, 2 ** 53 + 1 == 2 ** 53, 7 // -2 == -4, 7 // 2 == 3]
+expect val(XRAM+SPOT, uint8 * 8) == [1, 0, 1, 2, 0, 0, 1, 1]
+val(XRAM+SPOT, uint8 * 8) = [0x_FF, 1_000 % 256, $FF_FF & 255, %1010, 0o17, 0X1F, 0B11, 00]
+expect val(XRAM+SPOT, uint8 * 8) == [$FF, $E8, $FF, 10, 15, $1F, 3, 0]
 
-# size() and len() take a name.
-expect [size(table), len(table), size(events), size(both)] == [14, 7, 1, 4]
-expect [size(gone), len( gone ), size (stdout)] == [6, 3, 2]
-uint8(xram(SPOT+1)) = size(stdout) + len(both)
-expect uint8(xram($1001)) == 4
+# How many bytes, which two names can have together, and how many elements.
+expect [sizeof(table), len(table), sizeof(events), sizeof(both)] == [14, 7, 1, 4]
+expect [sizeof(gone), len( gone ), sizeof (stdout)] == [6, 3, 2]
+val(XRAM+SPOT+1, uint8) = sizeof(stdout) + len(table)
+expect val(XRAM+$1001, uint8) == 9
 
 # A stopped machine runs nothing, so its RAM is safe to write.
 stop
-uint8(SPOT) = (1 + 2) * 3
-expect uint8(SPOT) == 9
+val(SPOT, uint8) = (1 + 2) * 3
+expect val(SPOT, uint8) == 9
 expect INT64_MIN == -9223372036854775807 - 1
-uint8(stdout) = $42
-wait uint8(stdout) == $42
-wait uint8(stdout) == $42 within 5
+val(stdout, uint8) = $42
+wait val(stdout, uint8) == $42
+wait val(stdout, uint8) == $42 within 5
 
 # Each size, with and without a sign.
-uint8(table) = [1, 255, 254]
-expect uint8(table, 3) == [1, 255, 254]
-expect int8(table, 3) == [1, -1, -2]
-int16(table) = [437, -437]
-uint16(table + 4) = $FFFF
-expect int16(table, 3) == [437, -437, -1]
-expect uint8(table, 6) == [$B5, $01, $4B, $FE, $FF, $FF]
-expect uint16(table) == 437 and int16(table + 2) == -437 and uint16(table + 4) == 65535
-int32($1600, 2) = [-100000, -1]
-expect int32($1600) == -100000
-expect uint32($1604) == 4294967295
-expect not int32($1604) > 0
-uint16(tiles) = [500, 501]
-expect uint16(tiles + 2) == 501
-expect uint8(table) == $B5
-uint24(table) = [$123456, $FFFFFF]
-expect uint8(table, 6) == [$56, $34, $12, $FF, $FF, $FF] and int24(table, 2) == [$123456, -1]
-int40(table) = -2
-expect uint40(table) == $FFFFFFFFFE and uint48(table) == $FFFFFFFFFFFE and int56(table) & $FFFFFFFFFF == $FFFFFFFFFE
-uint64(table) = 0xFFFF_FFFF_FFFF_FFFF
-expect uint64(table) == 2 ** 63 + (2 ** 63 - 1) and int64(table) == -1
-uint8(table) = [1, 2, 3]
-uint8(table + 1) += 40
-expect uint8(table, 3) == [1, 42, 3]
+val(table, uint8 * 3) = [1, 255, 254]
+expect val(table, uint8 * 3) == [1, 255, 254]
+expect val(table, int8 * 3) == [1, -1, -2]
+val(table, int16 * 2) = [437, -437]
+val(table + 4, uint16) = $FFFF
+expect val(table, int16 * 3) == [437, -437, -1]
+expect val(table, uint8 * 6) == [$B5, $01, $4B, $FE, $FF, $FF]
+expect val(table, uint16) == 437 and val(table + 2, int16) == -437 and val(table + 4, uint16) == 65535
+val($1600, int32 * 2) = [-100000, -1]
+expect val($1600, int32) == -100000
+expect val($1604, uint32) == 4294967295
+expect not val($1604, int32) > 0
+val(tiles, uint16 * 2) = [500, 501]
+expect val(tiles + 2, uint16) == 501
+expect val(table, uint8) == $B5
+val(table, uint24 * 2) = [$123456, $FFFFFF]
+expect val(table, uint8 * 6) == [$56, $34, $12, $FF, $FF, $FF] and val(table, int24 * 2) == [$123456, -1]
+val(table, int40) = -2
+expect val(table, uint40) == $FFFFFFFFFE and val(table, uint48) == $FFFFFFFFFFFE and val(table, int56) & $FFFFFFFFFF == $FFFFFFFFFE
+val(table, uint64) = 0xFFFF_FFFF_FFFF_FFFF
+expect val(table, uint64) == 2 ** 63 + (2 ** 63 - 1) and val(table, int64) == -1
+val(table, uint8 * 3) = [1, 2, 3]
+val(table + 1, uint8) += 40
+expect val(table, uint8 * 3) == [1, 42, 3]
 
 # The bytes of a CRC are those of the memory.
-uint16(table) = [$3231, $3433]
-expect crc(uint16(table, 2)) == crc("1234") == crc(uint8(table, 4)) == crc(['1', '2', '3', '4'])
+val(table, uint16 * 2) = [$3231, $3433]
+expect crc(val(table, uint16 * 2)) == crc("1234") == crc(val(table, uint8 * 4)) == crc(['1', '2', '3', '4'])
 
-# The address of a number can be a number in memory, as a pointer is.
-uint16(table) = tiles
-expect uint16(xram(uint16(table))) == 500
-uint16($1500) = [tiles, bats]
-uint16(xram($1000)) = table
-poke uint16($1504) tiles
-expect uint16(table, 3) == [tiles, bats, tiles] and uint16(xram(SPOT)) == table
+# An address can be a number in memory, as a pointer is.
+val(table, uint16) = tiles
+expect val(XRAM + val(table, uint16), uint16) == 500
+val($1500, uint16 * 2) = [tiles, bats]
+val(XRAM+$1000, uint16) = table
+poke $1504 [<tiles, >tiles]
+expect val(table, uint16 * 3) == [tiles, bats, tiles] and val(XRAM+SPOT, uint16) == table
 
 # The parts of a struct.
-uint8(dude.lives) = 3
-int16(dude.at.x) = [-10, 20]
-expect int16(dude.at.y) == 20 and int16(dude + dude_t.at.x) == -10
-expect size(dude_t) == 5 and size(dude_t.at) == 4 and size(at_t.y) == 2
+val(dude.lives, uint8) = 3
+val(dude.at, int16 * 2) = [-10, 20]
+expect val(dude.at.y, int16) == 20 and val(dude + dude_t.at.x, int16) == -10
+expect sizeof(dude_t) == 5 and sizeof(dude_t.at) == 4 and sizeof(at_t.y) == 2
 
 # A variable that has the name of its struct, and a struct that has the name
 # of a routine.
-expect player.y == $1822 and player.x == $1820 and size(player) == 4
+expect player.y == $1822 and player.x == $1820 and sizeof(player) == 4
 expect blip == $1840
 
 # The parts of a struct that the compiler took apart are each in their place.
-expect hero.x == $1850 and hero.y == $1860 and hero.l == $1855 and size(hero) == 5
-expect foe.x == $1870 and foe.l == $1875 and team.y == $1892 and size(foe.y) == 2
+expect hero.x == $1850 and hero.y == $1860 and hero.l == $1855 and sizeof(hero) == 5
+expect foe.x == $1870 and foe.l == $1875 and team.y == $1892 and sizeof(foe.y) == 2
 expect row == $1880 and row.l == $1884 and tail.y == $18A2 and merged == $18C4
-expect size(speed) == 2 and size(gone) == 6 and len(hits) == 4
+expect sizeof(speed) == 2 and sizeof(gone) == 6 and len(hits) == 4
 
 # A bit field is at the first byte that has bits of it, and the members of a
 # union without a name are those of the struct.
-expect bits.f == $18D1 and bits.g == $18D2 and bits_t.g == 2 and size(bits.g) == 2
-expect bits.w == $18D4 and bits_t.c == 4 and len(bits.c) == 2
+expect bits.f == $18D1 and bits.g == $18D2 and bits_t.g == 2 and sizeof(bits.g) == 2
+expect bits.w == $18D4 and bits_t.c == 4 and len(bits.c) == 2 and bits_t.c[1] == 5
 expect far.g == $18E2 and far.c == $18F0
 
 # What is in an overlay is there while that is loaded, and it is loaded while
 # most of its bytes are in memory: here one of them is another.
-uint8($4000) = [16, 17, 18, 19, 20, 21, 22, 23, 99, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
-expect uint8(door) == 99
-expect uint8(door + 1) == 25
+val($4000, uint8 * 32) = [16, 17, 18, 19, 20, 21, 22, 23, 99, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
+expect val(door, uint8) == 99
+expect val(door + 1, uint8) == 25
 # An overlay inside another has a path, and so has a name in it. The name alone
 # finds it too.
-uint8($4100) = [64, 65, 66, 67, 68, 69, 70, 71]
-expect uint8(castle.torch) == 66 and uint8(castle.torch + 1) == 67
-expect uint8(torch) == 66 and uint8(lobby) == 65
-uint8($4000) = [128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159]
-expect uint8(bats) == 136
+val($4100, uint8 * 8) = [64, 65, 66, 67, 68, 69, 70, 71]
+expect val(castle.torch, uint8) == 66 and val(castle.torch + 1, uint8) == 67
+expect val(torch, uint8) == 66 and val(lobby, uint8) == 65
+val($4000, uint8 * 32) = [128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159]
+expect val(bats, uint8) == 136
 
 # Loading the other ROM replaces the names with its own.
 load "../symbols/other.rp6502"
-uint8(xram(SPOT)) = $77
-expect uint8(xram($2000)) == $77
+val(XRAM+SPOT, uint8) = $77
+expect val(XRAM+$2000, uint8) == $77
 wait "Would you like instructions?"
 
 # The 6502 stands where it was asked to, until a command waits again. A name of a

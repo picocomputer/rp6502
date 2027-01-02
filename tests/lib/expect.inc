@@ -31,18 +31,16 @@ STATUS  = $FF00                         ; not 0 when all is done
 
 ANY, VALUE, RANGE, FAILS = 0, 1, 2, 3
 
-.struct Test
-name:   .res    2
-passed: .res    uint8
-needs:  .res    uint8                   ; how many, and after it their addresses
-.end
+class Test(Struct):
+    name: uint16                        # where the text is
+    passed: uint8
+    needs: uint8                        # how many, and after it their addresses
 
-.struct Right                           ; what is expected
-kind:   .res    uint8
-digits: .res    uint8                   ; of a value in hex, or 0 for decimal
-low:    .res    4                       ; or the value, or the errno
-high:   .res    4
-.end
+class Right(Struct):                    # what is expected
+    kind: uint8
+    digits: uint8                       # of a value in hex, or 0 for decimal
+    low: uint32                         # or the value, or the errno
+    high: uint32
 
 tests = []                              ; the names of all, in order
 needed = []                             ; what every test needs now
@@ -73,8 +71,7 @@ def test(name, needs=None):
     asm("""
     .in TESTS
     {"test_" + running[0]}:
-            .word   text
-            .byte   0, len(before)
+            Test(text, 0, len(before))
     .for other in before
             .word   {"test_" + label(other)}
     .end
@@ -115,8 +112,7 @@ def expect(value=None, low=0, high=0, fails=0, digits=0, at=None, size=4):
     first = fails or value or low
     asm("""
     .in TESTS
-    right:  .byte   kind, digits
-            uint32  first & $FFFFFFFF, high & $FFFFFFFF
+    right:  Right(kind, digits, first & $FFFFFFFF, high & $FFFFFFFF)
     .end
             lda     #<right
             ldx     #>right
@@ -196,24 +192,24 @@ def line(text):
 
 
 .segment ZEROPAGE
-tst:        .res 2                      ; the Test
-chk:        .res 2                      ; the Right
-chk_text:   .res 2
-chk_one:    .res 2
-chk_two:    .res 2
-chk_value:  .res int32                  ; what the operation returned
-chk_errno:  .res uint8                  ; why it failed, or 0
-chk_number: .res uint32
-chk_digits: .res uint8
-chk_count:  .res uint8
-chk_length: .res uint8                  ; of the line
-chk_log:    .res 2
-passes:     .res uint8
-fails:      .res uint8
-skips:      .res uint8
+tst:        uint16                      ; where the Test is
+chk:        uint16                      ; where the Right is
+chk_text:   uint16
+chk_one:    uint16
+chk_two:    uint16
+chk_value:  int32                       ; what the operation returned
+chk_errno:  uint8                       ; why it failed, or 0
+chk_number: uint32
+chk_digits: uint8
+chk_count:  uint8
+chk_length: uint8                       ; of the line
+chk_log:    uint16
+passes:     uint8
+fails:      uint8
+skips:      uint8
 
 .segment BUFFERS
-chk_line:   .res 256
+chk_line:   uint8 * 256
 
 .segment CODE
 ; Empties the log. The status is 0 while it runs.
@@ -677,7 +673,7 @@ line_end:
         bcc     :+
         inc     chk_log+1
 :       xstack_drop
-        xstack_push chk_line, uint8(chk_length)
+        xstack_push chk_line, chk_length
         write_xstack #1
         rts
 

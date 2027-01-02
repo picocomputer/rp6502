@@ -4,21 +4,19 @@
 
 .include "test.inc"
 
-.xram
-        .segment MOUSE, at=$FF00
-mouse:                          ; its five bytes
-buttons: .res uint8
-x_moves: .res uint8
-y_moves: .res uint8
-wheel:  .res uint8
-pan:    .res uint8
-mouse_end:
+class Mouse(Struct):
+    buttons: uint8
+    x: uint8                    # these four count the moves
+    y: uint8
+    wheel: uint8
+    pan: uint8
 
-        .segment MIRROR, at=$FF50
-mirror: .res mouse_end - mouse
-        .segment TICKS, at=MIRROR.end
-ticks:  uint8  0
-.end
+        .segment MOUSE, at=$FF00, in=XRAM
+mouse:  Mouse
+        .segment MIRROR, at=$FF50, in=XRAM
+mirror: Mouse
+        .segment TICKS, at=MIRROR+sizeof(MIRROR), in=XRAM
+ticks:  uint8(0)
 
 PERIOD  = $FFFF                 ; about 8.2 ms at 8 MHz
 
@@ -43,7 +41,7 @@ irq:    pha
         store   RIA_STEP1, 1
         store   RIA_ADDR1, <mirror
         store   RIA_ADDR1+1, >mirror
-        ldx     #mouse_end - mouse
+        ldx     #sizeof(mouse)
 copy:   lda     RIA_RW0
         sta     RIA_RW1
         dex
@@ -66,32 +64,32 @@ def test_pointer(emu):
         # has read the new values.
 
         run 10
-        expect uint8(buttons, 5) == [0, 0, 0, 0, 0]
+        expect val(mouse) == (0, 0, 0, 0, 0)
 
         # Timer 1 free-runs from $FFFF, so it interrupts about every 8 ms at the
         # default 8 MHz clock and ten 60 Hz frames hold twenty interrupts.
-        expect uint8(ticks) == 20
+        expect val(ticks) == 20
 
         mouse.left = 1
-        wait uint8(mirror) == 1
-        expect uint8(buttons, 5) == [1, 0, 0, 0, 0]
+        wait val(mirror.buttons) == 1
+        expect val(mouse) == (1, 0, 0, 0, 0)
 
         mouse.x += 60
         mouse.y += 40
-        wait uint8(mirror+1) == 60
-        expect uint8(buttons, 3) == [1, 60, 40]
-        expect uint8(mirror, 3) == [1, 60, 40]
+        wait val(mirror.x) == 60
+        expect val(mouse) == (1, 60, 40, 0, 0)
+        expect val(mirror) == (1, 60, 40, 0, 0)
 
         mouse.x += 60
         mouse.y += 40
-        wait uint8(mirror+1) == 120
-        expect uint8(mirror, 3) == [1, 120, 80]
+        wait val(mirror.x) == 120
+        expect val(mirror) == (1, 120, 80, 0, 0)
 
         mouse.wheel += 3
-        wait uint8(mirror+3) == 3
-        expect uint8(buttons, 5) == [1, 120, 80, 3, 0]
+        wait val(mirror.wheel) == 3
+        expect val(mouse) == (1, 120, 80, 3, 0)
 
         mouse.left = 0
-        wait uint8(mirror) == 0
-        expect uint8(mirror, 5) == [0, 120, 80, 3, 0]
+        wait val(mirror.buttons) == 0
+        expect val(mirror) == (0, 120, 80, 3, 0)
         """)

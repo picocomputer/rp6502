@@ -187,7 +187,7 @@ static uint16_t begins_at(const char *name)
 {
     program_value_t value = {0};
     char why[96];
-    program_look_up(PROGRAM_ADDRESS, name, strlen(name), &value, why, sizeof why);
+    program_look_up(name, strlen(name), &value, why, sizeof why);
     return (uint16_t)value.value;
 }
 
@@ -355,9 +355,9 @@ UTEST(program, an_address_means_what_is_loaded)
     int in_castle, in_cave;
     program_value_t value;
     char why[128];
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "door", 4, &value, why, sizeof why));
+    ASSERT_TRUE(program_look_up("door", 4, &value, why, sizeof why));
     door = (uint16_t)value.value, in_castle = value.overlay;
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "bats", 4, &value, why, sizeof why));
+    ASSERT_TRUE(program_look_up("bats", 4, &value, why, sizeof why));
     bats = (uint16_t)value.value, in_cave = value.overlay;
     ASSERT_EQ(door, bats);
     ASSERT_NE(in_castle, in_cave);
@@ -456,7 +456,7 @@ static uint16_t address_of(const char *name)
 {
     program_value_t value = {0};
     char why[128];
-    program_look_up(PROGRAM_ADDRESS, name, strlen(name), &value, why, sizeof why);
+    program_look_up(name, strlen(name), &value, why, sizeof why);
     return (uint16_t)value.value;
 }
 
@@ -785,17 +785,40 @@ UTEST(overlays, a_name_is_a_path)
     const overlays_t *ov = program_overlays();
     program_value_t five, four, bare;
     char why[160];
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.LINNUM", 15, &five, why, sizeof why));
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect4.LINNUM", 15, &four, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect5.LINNUM", 15, &five, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect4.LINNUM", 15, &four, why, sizeof why));
     ASSERT_NE(five.value, four.value);
     ASSERT_STREQ(ov->at[five.overlay].name, "dialect5");
     ASSERT_STREQ(ov->at[four.overlay].name, "dialect4");
-    ASSERT_FALSE(program_look_up(PROGRAM_ADDRESS, "LINNUM", 6, &bare, why, sizeof why));
+    ASSERT_FALSE(program_look_up("LINNUM", 6, &bare, why, sizeof why));
     ASSERT_STREQ(why, "symbol 'LINNUM' is ambiguous: dialect5.LINNUM dialect4.LINNUM");
-    ASSERT_TRUE(program_look_up(PROGRAM_VALUE, "dialect4.DIALECT", 16, &bare, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect4.DIALECT", 16, &bare, why, sizeof why));
     ASSERT_EQ(bare.value, 4);
-    ASSERT_FALSE(program_look_up(PROGRAM_ADDRESS, "dialect4.DIALECT", 16, &bare, why, sizeof why));
-    ASSERT_STREQ(why, "'dialect4.DIALECT' is a constant");
+    ASSERT_TRUE(bare.define);
+    /* A segment, a region and an overlay lead to what is in them, and only to that. */
+    static const struct
+    {
+        const char *in, *name;
+    } in[] = {
+        {"dialect5.CODE.LINNUM", "dialect5.LINNUM"}, {"dialect5.LINNUM", "dialect5.LINNUM"}, {"dialect4.tables.TABLE.words", "dialect4.words"},
+        {"LOADER.reset", "reset"}, {"boot.BOOT.boot_run", "boot.boot_run"}, {"dialect5.CODE.g_mode", NULL}, {"LOADER.LINNUM", NULL},
+        {"LOADER.DIALECT", NULL}, {"reset.reset", NULL}, {"LOADER.nope", NULL},
+    };
+    for (size_t i = 0; i < sizeof in / sizeof *in; i++)
+    {
+        ASSERT_EQ(program_look_up(in[i].in, strlen(in[i].in), &bare, why, sizeof why), in[i].name != NULL);
+        if (!in[i].name)
+            continue;
+        program_value_t same;
+        ASSERT_TRUE(program_look_up(in[i].name, strlen(in[i].name), &same, why, sizeof why));
+        ASSERT_TRUE(bare.value == same.value && bare.overlay == same.overlay && bare.xram == same.xram && !bare.made);
+    }
+    /* catches: a region, which has no section, that is in RAM or in no overlay. */
+    ASSERT_TRUE(program_look_up("xr_tab", 6, &bare, why, sizeof why));
+    ASSERT_TRUE(bare.made && bare.xram && bare.overlay == OVERLAY_NONE && bare.has_size);
+    ASSERT_TRUE(program_look_up("dialect5.zpcode", 15, &bare, why, sizeof why));
+    ASSERT_TRUE(bare.made && !bare.xram && bare.value == 0xE7);
+    ASSERT_STREQ(ov->at[bare.overlay].name, "dialect5");
 
     int line, bound, overlay;
     const char *file;
@@ -805,13 +828,13 @@ UTEST(overlays, a_name_is_a_path)
         const program_value_t *in = d == 5 ? &five : &four;
         set("dialect", (uint8_t)d);
         put(d == 5 ? "dialect5" : "dialect4");
-        ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "LINNUM", 6, &bare, why, sizeof why));
+        ASSERT_TRUE(program_look_up("LINNUM", 6, &bare, why, sizeof why));
         ASSERT_EQ(bare.value, in->value);
         ASSERT_EQ(bare.overlay, in->overlay);
-        ASSERT_TRUE(program_look_up(PROGRAM_VALUE, "DIALECT", 7, &bare, why, sizeof why));
+        ASSERT_TRUE(program_look_up("DIALECT", 7, &bare, why, sizeof why));
         ASSERT_EQ(bare.value, d);
         /* A name that only a group has, before the dialect reads the group. */
-        ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "ov_own", 6, &bare, why, sizeof why));
+        ASSERT_TRUE(program_look_up("ov_own", 6, &bare, why, sizeof why));
         ASSERT_STREQ(ov->at[bare.overlay].name, d == 5 ? "dialect5.groupA" : "dialect4.groupA");
         /* Both have a segment CODE, at other addresses. */
         program_where_t w;
@@ -854,8 +877,8 @@ UTEST(overlays, a_breakpoint_on_a_line_of_two_is_in_both)
     ASSERT_TRUE(dialects_open());
     program_value_t five, four;
     char why[160];
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.LINNUM", 15, &five, why, sizeof why));
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect4.LINNUM", 15, &four, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect5.LINNUM", 15, &five, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect4.LINNUM", 15, &four, why, sizeof why));
     for (int from_other = 0; from_other < 2; from_other++)
     {
         const dbg_bp_t bp = {.kind = DBG_BP_RUN, .origin = DBG_BP_SOURCE, .enabled = true, .placed = true,
@@ -877,7 +900,7 @@ UTEST(overlays, a_breakpoint_on_a_line_of_two_is_in_both)
     /* One on a write of a symbol of a dialect counts while that dialect is in,
      * also after the program is opened again. */
     program_value_t on;
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.ov_on", 14, &on, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect5.ov_on", 14, &on, why, sizeof why));
     const int written = dbg_bp_window_access((uint16_t)on.value, on.overlay, 1, false, true, "dialect5.ov_on");
     for (int again = 0; again < 2; again++)
     {
@@ -934,29 +957,28 @@ UTEST(overlays, a_breakpoint_on_a_symbol_of_two_is_in_both)
 {
     ASSERT_TRUE(dialects_open());
     program_value_t five, four;
-    program_place_t places[4];
+    program_value_t places[4];
     char why[160];
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.LINNUM", 15, &five, why, sizeof why));
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect4.LINNUM", 15, &four, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect5.LINNUM", 15, &five, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect4.LINNUM", 15, &four, why, sizeof why));
     /* With neither dialect loaded the name alone is still both places. */
     ASSERT_EQ(program_places("LINNUM", 6, places, 4, why, sizeof why), 2);
     set("dialect", 4);
     ASSERT_EQ(program_places("LINNUM", 6, places, 4, why, sizeof why), 2);
-    ASSERT_EQ(places[0].addr, four.value);
+    ASSERT_EQ(places[0].value, four.value);
     ASSERT_EQ(places[0].overlay, four.overlay);
-    ASSERT_EQ(places[1].addr, five.value);
+    ASSERT_EQ(places[1].value, five.value);
     ASSERT_EQ(places[1].overlay, five.overlay);
     /* A group of each dialect takes turns with the other's, as the dialects do. */
     ASSERT_EQ(program_places("ov_own", 6, places, 4, why, sizeof why), 2);
     ASSERT_STREQ(program_overlays()->at[places[0].overlay].name, "dialect4.groupA");
-    /* catches: a symbol of XRAM that both dialects have is only in the dialect that is loaded; a name of a
-     * region of XRAM is a number, which is read as an address of RAM. */
+    /* catches: a symbol of XRAM that both dialects have is only in the dialect that is loaded. */
     ASSERT_EQ(program_places("words", 5, places, 4, why, sizeof why), 2);
     ASSERT_TRUE(places[0].xram && places[1].xram);
     ASSERT_STREQ(program_overlays()->at[places[0].overlay].name, "dialect4.tables");
     ASSERT_STREQ(program_overlays()->at[places[1].overlay].name, "dialect5.tables");
     ASSERT_EQ(program_places("xr_tab", 6, places, 4, why, sizeof why), 1);
-    ASSERT_TRUE(places[0].xram && places[0].addr == 0xC400 && places[0].overlay == OVERLAY_NONE);
+    ASSERT_TRUE(places[0].xram && places[0].value == 0xC400 && places[0].overlay == OVERLAY_NONE);
     /* A path is one place, and so is what is in no overlay. */
     ASSERT_EQ(program_places("dialect5.LINNUM", 15, places, 4, why, sizeof why), 1);
     ASSERT_EQ(places[0].overlay, five.overlay);
@@ -993,7 +1015,7 @@ UTEST(overlays, a_breakpoint_on_a_symbol_of_two_is_in_both)
 
     /* One on a value is for the byte of its dialect. */
     program_value_t on;
-    ASSERT_TRUE(program_look_up(PROGRAM_ADDRESS, "dialect5.ov_on", 14, &on, why, sizeof why));
+    ASSERT_TRUE(program_look_up("dialect5.ov_on", 14, &on, why, sizeof why));
     const uint16_t idle = address_of("reset");
     sram[on.value] = 0;
     const int byte = dbg_bp_window_add(DBG_BP_BYTE, (uint16_t)on.value, on.overlay, DBG_BP_EQ, 2, "dialect5.ov_on");
@@ -1069,6 +1091,18 @@ UTEST(where, names_an_address)
     ASSERT_TRUE(w.label == NULL && w.base == NULL && w.file == NULL);
 }
 
+/* catches: another name for a place that is shown instead of the one of the source. */
+UTEST(overlays, a_place_has_its_own_name)
+{
+    program_where_t w;
+    ASSERT_TRUE(program_open(TEST_SYMBOLS));
+    for (int i = 0; i < 32; i++)
+        sram[0x4000 + i] = (uint8_t)(0x10 + i); /* the overlay castle */
+    program_look();
+    program_where(0x4010, &w);
+    ASSERT_STREQ(w.label, "castle.wall");
+}
+
 /* The section of a memory with a name, or NULL. */
 static const dwarf_section_t *section_of(const dwarf_section_t *sections, int n, bool in_xram, const char *name)
 {
@@ -1079,16 +1113,16 @@ static const dwarf_section_t *section_of(const dwarf_section_t *sections, int n,
 }
 
 /* catches: a segment of XRAM that Memory Segments does not list or lists as
- * RAM, and of two segments with one name and one address, one in each memory,
- * the wrong one named for an address */
+ * RAM, and of two segments with one address, one in each memory, the wrong one
+ * named for an address */
 UTEST(where, segments_of_xram_are_listed_apart)
 {
     ASSERT_TRUE(program_open_beside(TEST_XSEGMENTS));
     dwarf_section_t sections[16];
     const int n = dwarf_line_sections(program_lines(), sections, 16);
-    ASSERT_EQ(5, n);
+    ASSERT_EQ(7, n);
     const dwarf_section_t *code = section_of(sections, n, false, "org_0200");
-    const dwarf_section_t *lines = section_of(sections, n, true, "org_0200");
+    const dwarf_section_t *lines = section_of(sections, n, true, "SHADES");
     const dwarf_section_t *sprites = section_of(sections, n, true, "SPRITES");
     const dwarf_section_t *picture = section_of(sections, n, true, "PICTURE");
     ASSERT_TRUE(code && lines && sprites && picture);
@@ -1096,7 +1130,7 @@ UTEST(where, segments_of_xram_are_listed_apart)
     ASSERT_EQ(5u, code->size);
     ASSERT_EQ(0x0200, lines->addr);
     ASSERT_EQ(4u, lines->size);
-    /* A segment with no bytes in the file, and what was added to it outside .xram. */
+    /* A segment with no bytes in the file, and what was added to it from another one. */
     ASSERT_EQ(0x8000, sprites->addr);
     ASSERT_EQ(24u, sprites->size);
     ASSERT_STREQ("res", sprites->init);
@@ -1113,12 +1147,12 @@ UTEST(where, segments_of_xram_are_listed_apart)
     ASSERT_STREQ("org_0200", w.section);
     ASSERT_STREQ("reset", w.label);
     program_where_xram(0x0200, &w);
-    ASSERT_STREQ("org_0200", w.section);
+    ASSERT_STREQ("SHADES", w.section);
     ASSERT_STREQ("shade", w.label);
     ASSERT_EQ(OVERLAY_NONE, w.overlay);
     ASSERT_TRUE(w.file == NULL && !w.function);
     program_where_xram(0x0202, &w);
-    ASSERT_STREQ("org_0200", w.section);
+    ASSERT_STREQ("SHADES", w.section);
     ASSERT_STREQ("shade", w.base);
     ASSERT_EQ(2u, w.offset);
     program_where(0x0204, &w);
@@ -1128,7 +1162,7 @@ UTEST(where, segments_of_xram_are_listed_apart)
     ASSERT_EQ(0x0204, lines[1].addr);
     ASSERT_STREQ("res", lines[1].init);
     program_where_xram(0x0204, &w);
-    ASSERT_STREQ("org_0200", w.section);
+    ASSERT_STREQ("SHADES", w.section);
     ASSERT_STREQ("shade", w.base);
     ASSERT_EQ(4u, w.offset);
     program_where_xram(0x0208, &w);
@@ -1147,6 +1181,20 @@ UTEST(where, segments_of_xram_are_listed_apart)
     ASSERT_TRUE(w.section == NULL && w.base == NULL);
     program_where(0x0001, &w);
     ASSERT_TRUE(w.section == NULL && w.base == NULL);
+    program_close();
+}
+
+/* catches: a name of two overlays with one address, one in each memory, that is
+ * taken for the one in RAM */
+UTEST(where, a_name_in_both_memories_is_ambiguous)
+{
+    program_value_t v;
+    char why[128];
+    ASSERT_TRUE(program_open_beside(TEST_XSEGMENTS));
+    ASSERT_FALSE(program_look_up("lamp", 4, &v, why, sizeof why));
+    ASSERT_STREQ("symbol 'lamp' is ambiguous: cellar.lamp attic.lamp", why);
+    ASSERT_TRUE(program_look_up("attic.lamp", 10, &v, why, sizeof why));
+    ASSERT_TRUE(v.xram && v.value == 0x1000);
     program_close();
 }
 

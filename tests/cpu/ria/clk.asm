@@ -18,7 +18,7 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         ria_attr_get #RIA_ATTR_CODE_PAGE
         keep    page
 
-        xstack_push july, #size(tm)
+        xstack_push july
         strftime "café %z".encode("cp437")
         keep    length
         say     "["
@@ -33,29 +33,29 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
 
         time
         keep    got
-        xstack_pop now, #8
+        xstack_pop now, #sizeof(now)
 
         gmtime  #SET_TIME
-        xstack_pop utc, #size(tm)
+        xstack_pop utc, #sizeof(utc)
         localtime #SET_TIME
-        xstack_pop local, #size(tm)
+        xstack_pop local, #sizeof(local)
 
         ria_attr_set #850, #RIA_ATTR_CODE_PAGE
         ria_attr_get #RIA_ATTR_CODE_PAGE
         keep    new_page
         ria_exit #0
 
-july:       int16  0, 0, 12, 1, 6, 125, 2, 181, 0    ; 2025-07-01 12:00:00, a Tuesday
+july:       tm(0, 0, 12, 1, 6, 125, 2, 181, 0)      ; 2025-07-01 12:00:00, a Tuesday
 
-page:       uint16  0
-length:     uint16  0
-refused:    int16  0
-errno:      uint16  0
-got:        int16  0
-now:        int64  0            ; seconds
-utc:        .byte [0] * size(tm)
-local:      .byte [0] * size(tm)
-new_page:   uint16  0
+page:       uint16(0)
+length:     uint16(0)
+refused:    int16(0)
+errno:      uint16(0)
+got:        int16(0)
+now:        int64(0)            ; seconds
+utc:        tm(0, 0, 0, 0, 0, 0, 0, 0, 0)
+local:      tm(0, 0, 0, 0, 0, 0, 0, 0, 0)
+new_page:   uint16(0)
 
 def test_clk(rom):
     os.environ["TZ"] = "PST8"
@@ -66,26 +66,26 @@ def test_clk(rom):
         emu("""
             wait "[café -0800]"
             wait status.exit == 0
-            expect uint16(page) == 437
+            expect val(page) == 437
             # Ten bytes in the code page. Counted in UTF-8 it would be 11.
-            expect uint16(length) == 10
+            expect val(length) == 10
             # Setting the time is refused, because the clock is the host's.
-            expect int16(refused) == -1
-            expect uint16(errno) == EACCES
-            expect uint16(got) == 0
+            expect val(refused) == -1
+            expect val(errno) == EACCES
+            expect val(got) == 0
             # 12:00 UTC is 04:00 in PST8.
-            expect uint8(utc+tm.tm_hour) == 12
-            expect uint8(local+tm.tm_hour) == 4
-            expect uint16(new_page) == 850
+            expect val(utc.tm_hour) == 12
+            expect val(local.tm_hour) == 4
+            expect val(new_page) == 850
             """)
         after = int(clock.time())
-        now = emu("int64(now)")
+        now = emu("val(now)")
         assert before <= now <= after, \
             f"time_get read {now}, not between {before} and {after}"
         emu("""
             # The code page that the program set is gone when it runs again.
-            uint16(page) = 0
+            val(page) = 0
             start
             wait status.exit == 0
-            expect uint16(page) == 437
+            expect val(page) == 437
             """)

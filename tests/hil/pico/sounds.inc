@@ -18,7 +18,7 @@ sounds_start:
 :       lda     psg_voices,x
         sta     RIA_RW0
         inx
-        cpx     #size(psg_voices)
+        cpx     #sizeof(psg_voices)
         bne     :-
 
         xreg    0, 1, 1, opl
@@ -30,7 +30,7 @@ sounds_start:
         sta     RIA_RW0
         inx
         inx
-        cpx     #size(opl_registers)
+        cpx     #sizeof(opl_registers)
         bne     :-
 
         open_file "PCM:48000,16,2", #O_WRONLY
@@ -40,7 +40,7 @@ WAVES = (0, 1, 2, 4, 0, 1, 4, 3)        ; of the PSG's voices; 4 is noise
 
 psg_voices:
         .byte   [(
-            word(600 + 350 * voice),        ; the frequency, in hertz times 3
+            uint16(600 + 350 * voice),      ; the frequency, in hertz times 3
             $80,                            ; the duty, half of each cycle
             $00, $00,                       ; attack and decay to full volume
             WAVES[voice] << 4,              ; the wave, the fastest release

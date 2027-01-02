@@ -3,26 +3,24 @@
 
 .include "sound.inc"
 
-        .xram
-        .org $1000
-silence: uint8  [128] * 480     ; 10 ms at 48000 Hz
-        .segment OPL, at=$F000
-opl:    .res    256
-        .end
+class Answers(Struct):
+    first: uint16               # the attribute, read twice
+    second: uint16
+    set: int16                  # what a write to it returns
+    errno: uint8                # and why
+    done: uint8
+
+        .segment SILENCE, at=$1000, in=XRAM
+silence: uint8([128] * 480)     ; 10 ms at 48000 Hz
+        .segment OPL, at=$F000, in=XRAM
+opl:    uint8 * 256
 
         .org $00
-fd:     uint8  0
+fd:     uint8(0)
 
         .org $0200
-.struct Answers
-first:  .res uint16             ; the attribute, read twice
-second: .res uint16
-set:    .res int16              ; what a write to it returns
-errno:  .res uint8              ; and why
-done:   .res uint8
-.end
-overruns:  .res Answers
-underruns: .res Answers
+overruns:  Answers
+underruns: Answers
 
 .macro ask attribute, answers
         ria_attr_get #attribute
@@ -54,7 +52,7 @@ reset:  xreg    0, 1, 1, opl
 ; The silence plays out within a frame. Three frames later is after it.
         open_file "PCM:48000,8,1", #O_WRONLY
         sta     fd
-        write_xram #silence, #size(silence), fd
+        write_xram #silence, #sizeof(silence), fd
         ldx     #3
 frame:  lda     RIA_VSYNC
 :       cmp     RIA_VSYNC

@@ -9,4 +9,4 @@ reset:  open_file "SAVE:fe.sav", #O_WRONLY | O_CREAT | O_TRUNC
         close_file fd
         stp
 
-fd:     uint8  0
+fd:     uint8(0)

@@ -12,9 +12,7 @@
  * no name. A name is a whole path: dialect5.sound is sound in dialect5.
  *
  * In the symbol table the name of a segment, an overlay or a region has its
- * address and its size, and castle.end is the address after its last.
- * castle.res, how many bytes of an overlay are room, is a constant in the
- * debug information.
+ * address and its size. No unit of the debug information has it.
  *
  * .rp6.memory has a row of 6 words (sh_entsize 24) for each section that has
  * bytes or room, and for an empty one of each overlay with no other section

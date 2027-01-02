@@ -5,10 +5,8 @@
 
 .include "test.inc"
 
-.xram
-        .segment KEYBOARD, at=$FF10
-keyboard: .res 32
-.end
+        .segment KEYBOARD, at=$FF10, in=XRAM
+keyboard: uint8 * 32
 
         .org $0200
 reset:  xreg    0, 0, 0, keyboard

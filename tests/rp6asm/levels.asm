@@ -2,15 +2,13 @@
 
 .include "rp6asm.inc"
 
-.xram
-        .org $1000
+.segment PICTURE, at=$1000, in=XRAM
 picture: .byte file("picture.bin")
 picture_end:
-.end
 
 .segment ZEROPAGE, at=$00, init=res
-target: .res uint16
-fd:     .res uint8
+target: uint16
+fd:     uint8
 
 .region level, at=$4000, max=$6000      ; the levels take turns here
 
@@ -19,7 +17,7 @@ fd:     .res uint8
 
 .segment CODE, at=$0200
 .macro enter name               ; loads a level and calls it
-        ldx #size(text) - 1
+        ldx #sizeof(text) - 1
 @push:  lda text,x              ; the end of the name goes first
         sta RIA_XSTACK
         dex
@@ -108,5 +106,9 @@ string: .byte text, 0
         say "A cave.\n"
 .end
 
-.asset "castle", castle.data
-.asset "cave", cave.data
+.asset "castle"
+        .byte   bytes(castle)
+.end
+.asset "cave"
+        .byte   bytes(cave)
+.end

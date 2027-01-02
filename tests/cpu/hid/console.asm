@@ -9,7 +9,7 @@ PACED   = 0                     ; 1: at 1200 baud, so the words take several fra
 .end
 
         .org $0200
-leave:  uint8  0
+leave:  uint8(0)
 
         .org $0300
 reset:

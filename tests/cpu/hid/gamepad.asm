@@ -3,11 +3,17 @@
 .include "test.inc"
 
 PLAYERS = 4
-RECORD  = 10
-        .xram
-        .segment GAMEPAD, at=$FF00
-gamepad: .res PLAYERS * RECORD
-        .end
+
+class Pad(Struct):
+    dpad: uint8
+    sticks: uint8
+    btn0: uint8
+    btn1: uint8
+    axes: int8 * 4              # the left stick's x and y, and the right one's
+    triggers: uint8 * 2
+
+        .segment GAMEPAD, at=$FF00, in=XRAM
+gamepad: Pad * PLAYERS
 
         .org $0300
 reset:  xreg    0, 0, 2, gamepad
@@ -23,7 +29,7 @@ more:   ldx     #0
 fetch:  lda     RIA_RW0
         sta     pad,x
         inx
-        cpx     #RECORD
+        cpx     #sizeof(Pad)
         bne     fetch
 
         say     "P"
@@ -49,8 +55,8 @@ drawn:  say     "\x1b[K\n"
         jne     more
         jmp     again
 
-pad:    .byte [0] * RECORD
-player: uint8 0
+pad:    uint8([0] * sizeof(Pad))
+player: uint8(0)
 
 def test_gamepad(rom):
     with rp6502.Emu("--memfill", "$55", rom) as emu:
@@ -60,23 +66,23 @@ def test_gamepad(rom):
             expect "Select" not in stdout
             # The memory was all $55, so these read zero only because the
             # program's xreg cleared all four records.
-            expect uint8(gamepad, RECORD) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-            expect uint8(gamepad+3*RECORD, RECORD) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            expect val(gamepad[0], uint8 * 10) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            expect val(gamepad[3], uint8 * 10) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
             gamepad[0].connected = 1
             gamepad[0].start = 1
             run 20
             expect "Select"
-            expect uint8(gamepad, 4) == [$80, $00, $00, $08]
+            expect val(gamepad[0], uint8 * 4) == [$80, $00, $00, $08]
 
             gamepad[0].start = 0
             gamepad[0].up = 1
             gamepad[0].a = 1
             run 10
-            expect uint8(gamepad, 4) == [$81, $00, $01, $00]
+            expect val(gamepad[0], uint8 * 4) == [$81, $00, $01, $00]
 
-            # Each player's record is ten bytes, so player 1's starts at gamepad+RECORD.
-            expect uint8(gamepad+RECORD) == 0
+            # Each player has a record of ten bytes.
+            expect val(gamepad[1].dpad) == 0
 
             # The sticks byte holds the left stick's direction in its low nibble and the
             # right stick's in its high nibble, and up is bit 0 of each nibble, so the byte
@@ -84,38 +90,38 @@ def test_gamepad(rom):
             # centered.
             gamepad[0].ly = -127
             run 10
-            expect uint8(gamepad, 2) == [$81, $01]
+            expect val(gamepad[0], uint8 * 2) == [$81, $01]
 
             # Left is 4 in the dpad nibble, and letting it go keeps the connected bit.
             gamepad[0].up = 0
             gamepad[0].left = 1
-            expect uint8(gamepad) == $84
+            expect val(gamepad[0].dpad) == $84
             gamepad[0].left = 0
-            expect uint8(gamepad) == $80
+            expect val(gamepad[0].dpad) == $80
 
             gamepad[0].connected = 0
             run 20
             expect "Disconnected"
-            expect uint8(gamepad, RECORD) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            expect val(gamepad[0], uint8 * 10) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
             gamepad[1].connected = 1
             gamepad[1].type = "playstation"
             gamepad[1].sticks = 1
             run 10
-            expect uint8(gamepad+RECORD) == $F0
+            expect val(gamepad[1].dpad) == $F0
             gamepad[1].connected = 1
             gamepad[1].type = "eastern"
             run 10
-            expect uint8(gamepad+RECORD) == $A0
+            expect val(gamepad[1].dpad) == $A0
             gamepad[1].connected = 1
             run 10
-            expect uint8(gamepad+RECORD) == $80
+            expect val(gamepad[1].dpad) == $80
 
             # A stop leaves XRAM alone and drops the block, so a pad writes nothing there.
-            uint8(gamepad) = $AB
+            val(gamepad[0].dpad) = $AB
             stop
             gamepad[0].connected = 1
-            expect uint8(gamepad) == $AB
+            expect val(gamepad[0].dpad) == $AB
             """)
 
 def test_gamepad_held(emu):
@@ -127,5 +133,5 @@ def test_gamepad_held(emu):
         gamepad[0].start = 1
         run 40
         expect "Select"
-        expect uint8(gamepad, 4) == [$80, $00, $00, $08]
+        expect val(gamepad[0], uint8 * 4) == [$80, $00, $00, $08]
         """)

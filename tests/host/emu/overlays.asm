@@ -9,8 +9,12 @@
 .overlay cave, in=level
 .segment CAVE
 .end
-.asset "castle", castle.data
-.asset "cave", cave.data
+.asset "castle"
+        .byte   bytes(castle)
+.end
+.asset "cave"
+        .byte   bytes(cave)
+.end
 
 .segment CODE, at=$0200
 reset:  jsr level

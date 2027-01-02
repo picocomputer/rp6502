@@ -3,17 +3,16 @@
 
 .include "test.inc"
 
-        .xram
-        .segment BEFORE, at=$0100
-before: .res uint8
-after:  .res uint8
-        .end
+        .segment BEFORE, at=$0100, in=XRAM
+before: uint8
+after:  uint8
 
+        .segment CODE
 reset:  store   RIA_STEP0, 1
         store   RIA_ADDR0, <before
         store   RIA_ADDR0+1, >before
         store   RIA_RW0, $EE
-        xstack_push args, #size(args)
+        xstack_push args
         ria_exec
         store   RIA_RW0, $77    ; only after a refusal
         stp

@@ -25,14 +25,14 @@ bool prof_is_on(void);
  * is gone, and a profile that is on begins again. */
 void prof_program(void);
 
-/* A JSON list with an object for each instruction that ran while the profile was on, in
+/* A list of Python with a dict for each instruction that ran while the profile was on, in
  * rising address order:
  *
  *   {"address": 16387, "runs": 120, "taken": 119, "cycles": 356, "overlay": "castle",
  *    "function": "draw", "line": "src/castle.asm:41"}
  *
  * the times it ran, the times a branch was taken, its cycles, and where it is in the
- * source. null is where there is none. */
+ * source. None is where there is none. */
 void prof_write(FILE *out);
 
 /* The counts of one instruction that ran while the profile was on. */

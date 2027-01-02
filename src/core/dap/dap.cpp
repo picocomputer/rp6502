@@ -37,6 +37,7 @@ extern "C"
 #include "core/sys/debug_log.h"
 #include "core/dap/program.h"
 #include "core/sys/xram.h"
+#include "host/sokol/cli/class.h"
 #include "host/sokol/cli/script.h"
 }
 #include "chips/chips/w65c02.h"
@@ -1323,17 +1324,22 @@ bool resolve_ident(const std::string &name, const FrameCtx &fc, EvalResult &r)
         return true;
     program_value_t value;
     char why[256];
-    if (!program_look_up(PROGRAM_VALUE, name.c_str(), name.size(), &value, why, sizeof why))
+    if (!program_look_up(name.c_str(), name.size(), &value, why, sizeof why))
     {
         r.err = why;
         return false;
     }
-    if (value.address && !overlays_visible(program_overlays(), value.overlay))
+    if (value.is_class || !value.has_value)
+    {
+        r.err = value.is_class ? "symbol '" + name + "' is not defined" : "'" + name + "' is not in the linked program";
+        return false;
+    }
+    if (!value.define && !overlays_visible(program_overlays(), value.overlay))
     {
         r.err = "overlay '" + std::string(program_overlays()->at[value.overlay].name) + "' is not loaded";
         return false;
     }
-    r = ev_rvalue(value.value | (value.address && value.xram ? IN_XRAM : 0));
+    r = ev_rvalue(value.value | (!value.define && value.xram ? IN_XRAM : 0));
     return true;
 }
 
@@ -1661,9 +1667,7 @@ struct Eval
             uint32_t c;
             const dtype_t *e = dwarf_type_element(v.type, &c);
             int es = e ? (int)dwarf_type_size(e) : 1; if (es <= 0) es = 1;
-            /* What has no type has no elements in the script language. */
-            const bool untyped = program_rp6asm() && dwarf_type_only_size(e);
-            return part(v, (uint32_t)(i * es), e, untyped ? " + " + std::to_string(i * es) : "[" + std::to_string(i) + "]");
+            return part(v, (uint32_t)(i * es), e, "[" + std::to_string(i) + "]");
         }
         if (k == DW_KIND_POINTER)
         {
@@ -1696,9 +1700,8 @@ struct Eval
         if (end) p = end;
         return ev_rvalue((int64_t)v, v > INT64_MAX);
     }
-    /* size(name), as in the script language: of a variable, or of any other name of the
-     * program, such as a struct. */
-    EvalResult size()
+    /* sizeof(name): of a variable, or of any other name of the program, such as a struct. */
+    EvalResult size_of()
     {
         const char *from = ++p;
         const EvalResult v = expr();
@@ -1713,11 +1716,11 @@ struct Eval
         skip();
         from = p;
         p += strcspn(p, " \t)");
-        program_value_t found = {};
+        bytes = 0;
         char why[256];
-        if (!program_look_up(PROGRAM_SIZE, from, (size_t)(p - from), &found, why, sizeof why)) fail(why);
+        if (!program_size(from, (size_t)(p - from), &bytes, why, sizeof why)) fail(why);
         close('(', ')');
-        return ev_rvalue(found.value);
+        return ev_rvalue(bytes);
     }
     EvalResult primary()
     {
@@ -1744,7 +1747,7 @@ struct Eval
                 nm += "." + ident();
             }
             skip();
-            if (nm == "size" && *p == '(') return size();
+            if (nm == "sizeof" && *p == '(') return size_of();
             if (only_read) return ev_rvalue(0);
             EvalResult r;
             for (size_t n = nm.size(); n != std::string::npos; n = nm.rfind('.', n - 1))
@@ -1779,68 +1782,59 @@ EvalResult eval_expr_at(const char *expr, const FrameCtx &fc)
  * by whoever uses it. */
 value_pool_t g_values;
 
-/* What a name of the program is for an expression that is only that: the variable, as
- * the scopes show it, or a number. */
-EvalResult script_named(const std::string &name)
+/* The variable at a symbol that has a class, as the scopes show it. Anything else is not ok,
+ * and has no error when it is a number. */
+EvalResult script_variable(const value_t &v)
 {
     EvalResult r;
-    program_value_t v;
-    char why[512];
-    if (!program_look_up(PROGRAM_NAME, name.c_str(), name.size(), &v, why, sizeof why))
-    {
-        r.err = why;
+    if (v.kind != VALUE_SYMBOL || !class_known(v.type))
         return r;
-    }
-    if (v.define || v.function || !v.type)
-        return ev_rvalue(v.value);
+    const value_place_t &at = *v.where;
     program_look();
-    if (!overlays_visible(program_overlays(), v.overlay))
+    if (!overlays_visible(program_overlays(), at.overlay))
     {
-        r.err = "overlay '" + std::string(program_overlays()->at[v.overlay].name) + "' is not loaded";
+        r.err = "overlay '" + std::string(program_overlays()->at[at.overlay].name) + "' is not loaded";
         return r;
     }
     Where whole;
-    whole.addr = (addr_t)v.value | (v.xram ? IN_XRAM : 0);
-    if (!v.has_value)
-        whole.place = v.place;
-    static_cast<Where &>(r) = v.has_value ? whole : part_of(whole, v.offset, v.type);
+    whole.addr = (addr_t)v.bits | (at.xram ? IN_XRAM : 0);
+    if (!at.there)
+        whole.place = at.place;
+    static_cast<Where &>(r) = at.there ? whole : part_of(whole, at.offset, v.type);
     r.ok = r.lvalue = true;
-    r.what = name;
+    r.what = std::string(at.name, at.len);
     r.type = v.type;
     return r;
 }
 
-/* Works out an expression of the script language. One that is only a name is in named,
- * and v is then not set. */
-bool script_expression(const std::string &text, EvalResult &named, value_t &v, std::string &why)
+/* Works out an expression of the script language, or an address. One that is a variable is
+ * in named too. */
+bool script_expression(const std::string &text, EvalResult &named, value_t &v, std::string &why, bool address = false)
 {
-    const char *name;
-    size_t len;
     value_clear(&g_values);
-    value_status_t status = script_name(&g_values, text.c_str(), &name, &len);
     named = EvalResult();
-    if (status == VALUE_OK && name)
-    {
-        named = script_named(std::string(name, len));
-        why = named.err;
-        return named.ok;
-    }
-    if (status == VALUE_OK)
-        status = script_value(&g_values, text.c_str(), &v);
+    const bool ok = (address ? script_address : script_value)(&g_values, text.c_str(), &v) == VALUE_OK;
     why = g_values.why;
-    return status == VALUE_OK;
+    if (ok)
+        named = script_variable(v);
+    if (ok && !named.err.empty())
+        why = named.err;
+    return ok && named.err.empty();
 }
 
-/* How the script language writes a variable, to change it. Bytes of which the source
- * says no type are a number too. */
-std::string script_target(const EvalResult &r)
+/* A row of the scopes is a name of the program. */
+EvalResult script_named(const std::string &name)
 {
-    int at;
-    const uint32_t size = dwarf_type_size(r.type);
-    const bool number = dwarf_type_kind(r.type) == DW_KIND_BASE && dwarf_type_encoding(r.type) == DW_ATE_unsigned &&
-                        !dwarf_type_bits(r.type, &at);
-    return (number && size <= 8 ? "uint" + std::to_string(8 * size) : "val") + "(" + r.what + ")";
+    EvalResult r;
+    value_t v;
+    std::string why;
+    if (!script_expression(name, r, v, why, true))
+        r.err = why;
+    return r;
 }
+
+/* How the script language writes what is in a variable, to change it. */
+std::string script_target(const EvalResult &r) { return "val(" + r.what + ")"; }
 
 /* What is wrong with the text of an expression, whatever its names are, or empty. */
 std::string misread(const std::string &expr)
@@ -1996,7 +1990,7 @@ bool log_value(const std::string &expr, uint16_t pc, std::string &out)
         return false;
     else if (!r.ok)
     {
-        out = value_json(&g_values, &v);
+        out = value_python(&g_values, &v);
         return true;
     }
     out = r.lvalue ? make_var("", r, r.type, r.width).value : number_text(load_number(r));
@@ -2180,18 +2174,43 @@ dap::Breakpoint bp_settle(Bp &bp, const std::string &path)
     return shown;
 }
 
+/* Where the name of a data breakpoint is: of a program of rp6asm.py any address. */
+bool watch_place(const std::string &name, program_value_t &v, std::string &why)
+{
+    char text[256] = "it was set in another program";
+    bool ok = !name.empty();
+    if (ok && program_rp6asm())
+    {
+        value_t at;
+        value_clear(&g_values);
+        ok = script_address(&g_values, name.c_str(), &at) == VALUE_OK && value_place(&g_values, &at, &at) == VALUE_OK;
+        why = g_values.why;
+        if (ok)
+        {
+            v = {};
+            v.value = (int64_t)at.bits;
+            v.xram = at.where->xram;
+            v.overlay = at.where->overlay;
+        }
+        return ok;
+    }
+    ok = ok && program_look_up(name.c_str(), name.size(), &v, text, sizeof text);
+    if (ok && (v.define || v.is_class || !v.has_value))
+        ok = false, snprintf(text, sizeof text, "not a memory location");
+    why = text;
+    return ok;
+}
+
 /* The same for a data breakpoint after another program was opened: it goes
  * where its name is in that. */
 dap::Breakpoint watch_settle(Watch &w)
 {
     program_value_t v;
-    char why[128] = "it was set in another program";
-    const bool placed = !w.name.empty() &&
-                        program_look_up(PROGRAM_ADDRESS, w.name.data(), w.name.size(), &v, why, sizeof why) &&
-                        v.address;
+    std::string why;
+    const bool placed = watch_place(w.name, v, why);
     if (placed)
         dbg_bp_find(w.id)->xram = v.xram;
-    dbg_bp_place(w.id, placed, placed ? (uint16_t)v.value : dbg_bp_find(w.id)->addr, OVERLAY_NONE);
+    dbg_bp_place(w.id, placed, placed ? (uint16_t)v.value : dbg_bp_find(w.id)->addr, placed ? v.overlay : OVERLAY_NONE);
     dap::Breakpoint shown;
     shown.id = w.id;
     shown.verified = placed;
@@ -2452,7 +2471,8 @@ std::string number_shown(const Number &n)
  * console shows it. */
 std::string value_result(const value_t &v)
 {
-    return v.kind == VALUE_NUMBER ? number_shown({(int64_t)v.bits, !v.negative}) : value_json(&g_values, &v);
+    return v.kind == VALUE_NUMBER || v.kind == VALUE_SYMBOL ? number_shown({(int64_t)v.bits, !v.negative})
+                                                            : value_python(&g_values, &v);
 }
 
 /* Watch, hover and the rest: an expression of the script language, or for C one of C
@@ -2565,8 +2585,6 @@ dap::ResponseOrError<dap::SetExpressionResponse> script_set_expression(const dap
     std::string why;
     if (!script_expression(req.expression, e, v, why))
         return dap::Error(why);
-    if (e.ok && !e.lvalue)
-        return dap::Error("cannot assign to '" + req.expression + "'");
     why = script_change(e.ok ? script_target(e) : req.expression, req.value);
     if (!why.empty())
         return dap::Error(why);
@@ -3375,15 +3393,20 @@ extern "C" void dap_start(void)
                 if (idx < g_varnodes.size())
                     e = resolve_child(g_varnodes[idx], req.name);
             }
-            else if (program_rp6asm() && req.variablesReference.has_value())
-                e = script_named(req.name); /* a row of the scopes is a variable */
             else if (program_rp6asm())
             {
+                /* Any address, of which one without a class is a byte. */
                 value_t v;
-                std::string why;
-                const bool ok = script_expression(req.name, e, v, why);
-                e.ok = ok;
-                e.err = why;
+                value_clear(&g_values);
+                e.ok = e.lvalue = script_address(&g_values, req.name.c_str(), &v) == VALUE_OK &&
+                                  value_place(&g_values, &v, &v) == VALUE_OK;
+                e.err = g_values.why;
+                if (e.ok)
+                {
+                    e.addr = (addr_t)v.bits | (v.where->xram ? IN_XRAM : 0);
+                    e.type = class_known(v.type) ? v.type : dwarf_type_number(1, false);
+                    e.what = v.where->name ? std::string(v.where->name, v.where->len) : req.name;
+                }
             }
             else
             {
@@ -3402,10 +3425,11 @@ extern "C" void dap_start(void)
             int w = e.type ? (int)dwarf_type_extent(e.type) : e.width;
             if (w <= 0 || w > 256) w = 1;
             /* The name comes too when it is one of the program and not of a frame or
-             * a part of another variable: another program has it elsewhere. */
+             * a part of another variable: another program has it elsewhere. A program
+             * of rp6asm.py has no frames, and each row is an address expression. */
             char id[16];
             snprintf(id, sizeof id, "%04X:%d:", e.addr, w);
-            r.dataId = std::string(id) + (req.variablesReference.has_value() ? "" : program_rp6asm() ? e.what : req.name);
+            r.dataId = std::string(id) + (program_rp6asm() ? e.what : req.variablesReference.has_value() ? "" : req.name);
             r.description = req.name;
             r.accessTypes = {std::string("read"), std::string("write"), std::string("readWrite")};
             r.canPersist = false;
@@ -3435,7 +3459,9 @@ extern "C" void dap_start(void)
                     e.xram = addr & IN_XRAM;
                     e.addr = (uint16_t)addr;
                     e.width = (uint16_t)(width ? width : 1);
-                    e.overlay = OVERLAY_NONE;
+                    program_value_t at;
+                    std::string why;
+                    e.overlay = watch_place(w.name, at, why) ? at.overlay : OVERLAY_NONE;
                     e.write = (acc == "write" || acc == "readWrite");
                     e.read = (acc == "read" || acc == "readWrite");
                     e.name = const_cast<char *>(w.name.c_str());

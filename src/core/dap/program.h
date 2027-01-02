@@ -100,55 +100,37 @@ const char *program_name_in(int overlay, uint16_t addr);
  * instruction is there, so it has no line and is in no function. */
 void program_where_xram(uint16_t addr, program_where_t *out);
 
-/* What a name is asked for. */
-typedef enum
-{
-    PROGRAM_VALUE,
-    PROGRAM_SIZE,
-    PROGRAM_LEN, /* of an array */
-    PROGRAM_ADDRESS,
-    PROGRAM_NAME, /* the value, and what else is known about it */
-} program_form_t;
-
+/* What a name of the program is. */
 typedef struct
 {
-    int64_t value;
-    bool address; /* it is an address in a memory that is known */
+    int64_t value;     /* the address, or the number of a constant */
+    bool has_value;    /* false for what is not in the linked program, or not in one piece */
+    bool define;       /* a constant. That of a part of a class is where the part begins */
+    bool is_class;     /* a struct or a union, which is its type */
     bool xram;
     int overlay;
-
-    /* For PROGRAM_NAME. A variable that the compiler took apart has no value. */
-    bool has_value;
-    bool define;
-    bool function;
+    bool code;         /* a function, or another place among the instructions */
+    bool made;         /* the assembler made it for a segment, a region or an overlay */
     const dtype_t *type; /* NULL when it is not known */
-    const char *made;    /* "segment", "overlay" or "region", for a name of one; else NULL */
     bool has_size;
-    uint32_t size;       /* 0 when it is not known */
+    uint32_t size;
     dwarf_place_t place; /* of a type: the value begins at offset in it */
     uint32_t offset;
 } program_value_t;
 
-/* Looks up a name. A . leads to a part of a struct. A number in [ ]
- * leads to an element of an array, as scores[1] and balls[2].speed, and a negative one
- * counts from its end. What is in an overlay with a block has the path of that before
- * it, as dialect5.LINNUM, whatever is loaded. Without the path it is the one in what is
- * loaded now. On a failure why says why, with the words of Symbols in rp6502.py. */
-bool program_look_up(program_form_t form, const char *text, size_t len,
-                     program_value_t *out, char *why, size_t why_size);
+/* Looks up a name. A . leads to a part of a struct, which is that of the first element for
+ * an array, and to what is in a segment, a region or an overlay. What is in an overlay with
+ * a block has the path of that before it, as dialect5.LINNUM, whatever is loaded. Without
+ * the path it is the one in what is loaded now. On a failure why says why, with the words of
+ * Symbols in rp6502.py. */
+bool program_look_up(const char *text, size_t len, program_value_t *out, char *why, size_t why_size);
+
+/* The size of a name, which those that are not the same can have together. */
+bool program_size(const char *text, size_t len, uint32_t *size, char *why, size_t why_size);
 
 /* Whether the program has the name, whatever is loaded: of anything, or before a . that
  * leads to something. */
 bool program_has(const char *text, size_t len);
-
-/* Where a name is, in RAM or in XRAM. */
-typedef struct
-{
-    uint16_t addr;
-    bool xram;
-    int overlay;   /* OVERLAY_NONE when it is in none */
-    uint32_t size; /* 1 when it is not known */
-} program_place_t;
 
 /* The places that a name means. A name without a path that only overlays
  * which take turns have is in each of them, loaded or not, and where it is in
@@ -156,6 +138,6 @@ typedef struct
  * has the one place that program_look_up gives it. Returns how many of out[] it
  * set, up to max. 0 for what is no address, with why from program_look_up,
  * which is empty for a name that is something else. */
-int program_places(const char *text, size_t len, program_place_t *out, int max, char *why, size_t why_size);
+int program_places(const char *text, size_t len, program_value_t *out, int max, char *why, size_t why_size);
 
 #endif /* _CORE_DAP_PROGRAM_H_ */

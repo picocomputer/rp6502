@@ -253,7 +253,7 @@ static void mem_menu(void)
     const uint32_t a = (uint32_t)g_at;
     /* The place as every box takes it. */
     char place[16], text[80];
-    std::snprintf(place, sizeof place, in_xram ? "xram($%04X)" : "$%04X", a);
+    std::snprintf(place, sizeof place, in_xram ? "XRAM+$%04X" : "$%04X", a);
     for (int read = 0; read < 2; read++)
     {
         std::snprintf(text, sizeof text, "at %s", place);

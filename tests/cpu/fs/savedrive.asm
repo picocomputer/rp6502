@@ -46,7 +46,7 @@ result: pha
         lda     RIA_ERRNO
         jmp     puthex
 
-fd:     uint8  0
+fd:     uint8(0)
 
 import shutil
 import sys

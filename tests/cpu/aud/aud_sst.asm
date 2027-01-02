@@ -13,14 +13,12 @@ def two_tones(count):
     return [round(peak * sin(2 * pi * i / period))
             for i in range(count) for peak, period in ((12000, 21), (9000, 34))]
 
-        .xram
-        .org $2000
-samples: int16  two_tones(768)
-        .segment PSG, at=$8000
-psg:    .res    64
-        .segment OPL, at=$F000
-opl:    .res    256
-        .end
+        .segment SAMPLES, at=$2000, in=XRAM
+samples: int16(two_tones(768))
+        .segment PSG, at=$8000, in=XRAM
+psg:    uint8 * 64
+        .segment OPL, at=$F000, in=XRAM
+opl:    uint8 * 256
 
 ; The registers of the OPL2 and their values.
 OPL_SETUP = [
@@ -52,8 +50,8 @@ TUNE = tune()
 PERIOD = 2048                   ; of the loop: 256 us at 8 MHz
 
         .org $00
-fd:     uint8  0
-count:  uint8  0
+fd:     uint8(0)
+count:  uint8(0)
 
         .org $0300
 reset:  xreg    0, 1, 0, psg
@@ -84,7 +82,7 @@ reset:  xreg    0, 1, 0, psg
 
         open_file "PCM:22050,16,2", #O_WRONLY
         sta     fd
-        write_xram #samples, #size(samples), fd
+        write_xram #samples, #sizeof(samples), fd
 
         lda     #'W'
         jsr     putc

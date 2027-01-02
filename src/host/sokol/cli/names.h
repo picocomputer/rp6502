@@ -8,19 +8,21 @@
 #ifndef _HOST_SOKOL_CLI_NAMES_H_
 #define _HOST_SOKOL_CLI_NAMES_H_
 
-#include "host/sokol/cli/expr.h"
+#include "core/dap/program.h"
+#include "host/sokol/cli/value.h"
 
-/* All that is known about a name of the program: a hash with its address, its size, its
- * type, its value and its overlay, or the number of a constant. */
-value_status_t names_describe(value_pool_t *pool, const char *name, size_t len, value_t *out);
+/* What a name of the program is for an expression: a symbol, a class or a number. */
+value_t names_value(value_pool_t *pool, const program_value_t *found, const char *name, size_t len);
 
-/* For expr_host_t: one of those, or the length of an array. The value of a number in an
- * overlay that is not loaded is a mistake, as is that of something without a type. That
- * of a segment, a region or an overlay is None. */
-value_status_t names_lookup(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                            expr_origin_t *origin);
+/* RAM and XRAM, which are as long as they can be and are in any program. False for another
+ * name. */
+bool names_memory(value_pool_t *pool, const char *name, size_t len, value_t *out);
 
-/* val(name) = value. Nothing is written unless all of it can be. */
-value_status_t names_assign(value_pool_t *pool, const char *name, size_t len, const value_t *value);
+/* For expr_host_t. */
+value_status_t names_lookup(value_pool_t *pool, const char *name, size_t len, bool size, value_t *out);
+
+/* A symbol as its source declares it, with what is there and where, or a class with its
+ * size. NULL for any other value. */
+const char *names_declared(value_pool_t *pool, const value_t *v);
 
 #endif /* _HOST_SOKOL_CLI_NAMES_H_ */

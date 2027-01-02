@@ -19,7 +19,7 @@ echo:   lda     RIA_XSTACK
 done:   close_file fd
         stp
 
-fd:     uint8  0
+fd:     uint8(0)
 
 def test_tty_keys(emu):
     emu(r"""

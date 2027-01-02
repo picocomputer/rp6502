@@ -22,12 +22,14 @@ extern "C"
  * which reads and works the machine as its user and its 6502 do. The lines come from
  * a file, from a program at the other end of stdin, or from a debugger.
  *
- * A file prints its values as JSON and ends at the first line that fails: that says
- * where, and what the program printed that nothing used follows on stdout. On stdin
- * each line is answered, once it is finished, with a line on stdout: `ok` and the
- * value, or `fail` and the reason, both as JSON. A failure ends nothing there.
+ * A file prints its values and ends at the first line that fails: that says where, and
+ * what the program printed that nothing used follows on stdout. On stdin each line is
+ * answered, once it is finished, with a line on stdout: `ok` and the value, or `fail` and
+ * the reason, both as literals of Python. A failure ends nothing there. A value is always
+ * as Python writes it, but for a symbol alone: that is its declaration where a person
+ * reads it, and its address on stdin.
  *
- * script.c has the lines and the commands, expr.c and value.c the language, and
+ * script.c has the lines and the commands, expr.c, value.c and class.c the language, and
  * memory.c, names.c, status.c, devices.c and capture.c what it reads and sets. */
 
 /* What a command, an operator and the rest are, for --help. Printed here rather than
@@ -70,7 +72,7 @@ bool script_is_open(void);
 void script_output(int fd, const char *buf, int len);
 
 /* Takes a line, which runs after those before it. answer is called when it is
- * finished: with ok and its value as JSON, or NULL for none, or without ok and with the
+ * finished: with ok and its value, or NULL for none, or without ok and with the
  * reason. */
 typedef void (*script_answer_t)(void *user, bool ok, const char *text);
 void script_line(const char *line, script_answer_t answer, void *user);
@@ -96,10 +98,8 @@ value_status_t script_value(value_pool_t *pool, const char *text, value_t *out);
 /* What is wrong in the text of one, whatever its names are. */
 value_status_t script_syntax(value_pool_t *pool, const char *text);
 
-/* Whether the text is a name of the program alone, which can have .field and [index]
- * after it. name is then what program_look_up takes, with the number of each index,
- * and it may be one that the program has not. Otherwise name is NULL. */
-value_status_t script_name(value_pool_t *pool, const char *text, const char **name, size_t *len);
+/* The same for an address, where a name that the machine has too is the program's. */
+value_status_t script_address(value_pool_t *pool, const char *text, value_t *out);
 
 /* to = value, for an editor that changes what it shows. It happens at once, beside a
  * line that runs, so a register can be set only while the program is stopped. */

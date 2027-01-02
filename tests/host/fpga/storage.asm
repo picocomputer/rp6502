@@ -38,28 +38,28 @@ def payload(count):
     returns the wrong part of the file shows."""
     return [(13 + 7 * i + 37 * (i // 128)) % 256 for i in range(count)]
 
-.xram
+.segment SENT, in=XRAM
 sent:   .byte   payload(HEAD + BIG)
-.segment BACK
-back:   .res    BIG
+.segment BACK, in=XRAM
+back:   uint8 * BIG
+
+.asset "payload"
+        .byte   payload(ASSET)
 .end
-
-.asset "payload", payload(ASSET)
-
 
 .segment TESTS
 head:   .byte   payload(HEAD)           ; how the file begins, in RAM
 zeros:  .byte   [0] * GAP
 
 .segment ZEROPAGE
-fd:     .res    uint8
-des:    .res    uint8
-tries:  .res    uint8
-frames: .res    uint8
+fd:     uint8
+des:    uint8
+tries:  uint8
+frames: uint8
 
 .segment BUFFERS
-got:    .res    HEAD
-entry:  .res    f_stat_t
+got:    uint8 * HEAD
+entry:  f_stat_t
 
 .segment CODE
 reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
@@ -153,7 +153,7 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         test    "stat"
         f_stat  "BIG.DAT"
         expect
-        xstack_pop entry, #size(f_stat_t)
+        xstack_pop entry, #sizeof(entry)
         expect  at=entry.fsize, value=SIZE
 
         test    "chmod.set"

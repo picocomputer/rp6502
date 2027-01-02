@@ -1,15 +1,15 @@
 ; The sources of one dialect, and its assets.
 .once
 .segment ZEROPAGE
-g_mode: .res uint8
-ov_on:  .res uint8
-snd_in: .res uint8
+g_mode: uint8
+ov_on:  uint8
+snd_in: uint8
 .in CHRGETZP.CHRCODE
 chrget: inc chrget + 5
         rts
 .end
 .segment LINEBUFS
-linbuf: .res 80
+linbuf: uint8 * 80
 .segment HEADER
         .byte "BASIC", DIALECT
 .segment CODE
@@ -21,7 +21,7 @@ five:   nop
 .end
         rts
 .segment GVARS
-gvars:  .res 4
+gvars:  uint8 * 4
 .for m in "ABC"
 .in mode{m}.DRAW
 draw{m}: .byte [DIALECT] * (300 + 100 * "ABC".index(m))
@@ -32,7 +32,7 @@ init:   lda #DIALECT
         sta dialect
         stz snd_in
 .in startup.INITFD
-        .byte CHRGETZP.data
+        .byte bytes(CHRGETZP)
 .end
         rts
 .end
@@ -41,7 +41,7 @@ sound_on: inc snd_in
         .byte [0] * 700
 .end
 .in sound.SVZ
-voices: .res 40
+voices: uint8 * 40
 .end
 .in music.MSZ
 tune:   .byte [$60 + DIALECT] * 600
@@ -58,11 +58,24 @@ ov_own:                         ; a name that only the group has
 ov{g}:  .byte [DIALECT] * (520 + 30 * "AB".index(g))
 .end
 .end
-.asset f"dialect-{DIALECT}", word(startup), startup.data, dialect{DIALECT}.data
-.for m in "ABC"
-.asset f"mode-{DIALECT}{m.lower()}", mode{m}.data
+.asset f"dialect-{DIALECT}"
+        .word   startup
+        .byte   bytes(startup), bytes(dialect{DIALECT})
 .end
-.asset f"sound-{DIALECT}", sound.data
-.asset f"music-{DIALECT}", music.data
-.asset f"groups-{DIALECT}", groupA.data, groupB.data
-.asset f"tables-{DIALECT}", tables.data
+.for m in "ABC"
+.asset f"mode-{DIALECT}{m.lower()}"
+        .byte   bytes(mode{m})
+.end
+.end
+.asset f"sound-{DIALECT}"
+        .byte   bytes(sound)
+.end
+.asset f"music-{DIALECT}"
+        .byte   bytes(music)
+.end
+.asset f"groups-{DIALECT}"
+        .byte   bytes(groupA), bytes(groupB)
+.end
+.asset f"tables-{DIALECT}"
+        .byte   bytes(tables)
+.end

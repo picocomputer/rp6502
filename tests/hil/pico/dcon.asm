@@ -11,7 +11,7 @@ line:   tya
 @next:  lda     text,x
         jsr     putc
         inx
-        cpx     #size(text)
+        cpx     #sizeof(text)
         bne     @next
         iny
         cpy     #DCON_LINES

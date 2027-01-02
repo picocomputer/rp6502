@@ -19,7 +19,7 @@ reset:  ria_attr_get #RIA_ATTR_LRAND
         say     "drew\n"
         ria_exit #EXIT_CODE
 
-got:    uint32  0
+got:    uint32(0)
 
 def lrand(seed):
     """The draw that sys_random gives first after a seed, masked to 31 bits as
@@ -34,7 +34,7 @@ def lrand(seed):
     return x & 0x7FFFFFFF
 
 def drew(emu):
-    return emu("uint32(got)")
+    return emu("val(got)")
 
 def quoted(path):
     """A path as a script string, where a backslash would be an escape. Windows

@@ -15,8 +15,7 @@ def pixels(row):
 
 SHAPES  = 4
 
-.xram
-        .org $E000
+        .segment TARGET, at=$E000, in=XRAM
 target: .byte pixels(".....111111.....")
         .byte pixels("...1133333311...")
         .byte pixels("..133......331..")
@@ -33,7 +32,7 @@ target: .byte pixels(".....111111.....")
         .byte pixels("..133......331..")
         .byte pixels("...1133333311...")
         .byte pixels(".....111111.....")
-        .org $E100
+        .segment ARROW, at=$E100, in=XRAM
 arrow:  .byte pixels("2...............")
         .byte pixels("22..............")
         .byte pixels("212.............")
@@ -53,31 +52,37 @@ arrow:  .byte pixels("2...............")
 
 ; Clear, then white, black, red, green, blue and yellow, each with the alpha
 ; bit, bit 5, set.
-        .org $F000
-palette: uint16 $0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF
+        .segment PALETTE, at=$F000, in=XRAM
+palette: uint16([$0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF])
 
-        .segment TABLET, at=$FF10
-tablet: .res 4                  ; its first byte is the shape
-buttons: .res 4 * 8             ; the contacts, each with its flags first
+        .segment TABLET, at=$FF10, in=XRAM
+tablet: uint8 * 4               ; its first byte is the shape
+buttons: uint8 * 32             ; the contacts, four bytes each, with the flags first
 
 ; Each shape is where its hot spot is, its image, its palette, its size, 16x16
 ; at 4 bits a pixel, and its options. The array ends two bytes short of the end
 ; of XRAM, so shape 4 runs past it and draws nothing.
-        .org $FFE0
-shapes: .word   8, 8, target, palette   ; the hot spot in the middle
-        .byte   $33, $02
-        .word   0, 0, arrow, palette    ; doubled to 32x32, the tip at 0,0
-        .byte   $33, $C2
-        .word   15, 0, arrow, palette   ; flipped, the tip at the top right
-        .byte   $33, $12
-.end
+class Shape(Struct):
+    x: int16
+    y: int16
+    image: uint16
+    palette: uint16
+    size: uint8
+    options: uint8
+
+        .segment POINTERS, at=$FFE0, in=XRAM
+shapes: Shape([
+            (8, 8, target, palette, $33, $02),      ; the hot spot in the middle
+            (0, 0, arrow, palette, $33, $C2),       ; doubled to 32x32, the tip at 0,0
+            (15, 0, arrow, palette, $33, $12)       ; flipped, the tip at the top right
+        ])
 
         .org $00
-shape:  uint8  1
-before: uint8 0                 ; the buttons, the last time
-now:    uint8  0
-pressed: uint8  0
-canvas: uint8 1                 ; 320x240
+shape:  uint8(1)
+before: uint8(0)                ; the buttons, the last time
+now:    uint8(0)
+pressed: uint8(0)
+canvas: uint8(1)                ; 320x240
 
         .org $0200
 reset:  xreg    0, 0, 3, tablet

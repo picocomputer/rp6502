@@ -8,7 +8,9 @@
 MARK    = 4                     ; the letters at the start of a line
 CHUNK   = 64
 
-.asset "song", [f"AAAA asset line {i:02d} AAAA\r\n" for i in range(24)]
+.asset "song"
+        .byte   [f"AAAA asset line {i:02d} AAAA\r\n" for i in range(24)]
+.end
 
         .org $0200
 reset:  open_file "ROM:song", #O_RDONLY
@@ -75,7 +77,7 @@ show_errno:
         say     "\r\n"
         rts
 
-fd:     uint8  0
+fd:     uint8(0)
 letter: .byte 0                 ; what this pass read
 last:   .byte 'A'
-passes: uint16  0
+passes: uint16(0)

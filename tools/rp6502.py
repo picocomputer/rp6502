@@ -16,6 +16,7 @@ import binascii
 import codecs
 import collections
 import argparse
+import ast
 import configparser
 import contextlib
 import platform
@@ -1399,7 +1400,7 @@ class Dwarf:
                       language=0x13, comp_dir=0x1B, const_value=0x1C, producer=0x25, count=0x37, upper_bound=0x2F, declaration=0x3C,
                       specification=0x47,
                       data_member_location=0x38, bit_size=0x0D, data_bit_offset=0x6B, decl_file=0x3A, decl_line=0x3B, encoding=0x3E,
-                      external=0x3F, frame_base=0x40, address_class=0x33, type=0x49, ranges=0x55)  # fmt: skip
+                      external=0x3F, frame_base=0x40, address_class=0x33, type=0x49, ranges=0x55, artificial=0x34)  # fmt: skip
     ADDR, DATA2, DATA4, DATA8, STRING, UDATA, SDATA = 0x01, 0x05, 0x06, 0x07, 0x08, 0x0F, 0x0D
     REF4, SEC_OFFSET, EXPRLOC, FLAG_PRESENT = 0x13, 0x17, 0x18, 0x19
     SIGNED, UNSIGNED = 0x05, 0x07  # encodings of a base type
@@ -1827,8 +1828,8 @@ class Dwarf:
 
     @staticmethod
     def member(die, name):
-        """The member of a struct with a name, and its offset in bits, or None.
-        The members of one without a name count as those of the struct."""
+        """The member of a structure with a name, and its offset in bits, or None.
+        The members of one without a name count as those of the structure."""
         for part in die.children if die else ():
             if part.tag != "member":
                 continue
@@ -2157,15 +2158,15 @@ class Symbols(dict):
     A lookup takes a name, or a source file's path from the project folder,
     a /, and a name, as in "src/game.c/events". A path picks the Lines of
     that file. A name with no Line of its own in the file is the name of
-    the whole program. A . leads to a part of a struct, as in "player.x"."""
+    the whole program. A . leads to a part of a structure, as in "player.x"."""
 
     # kind is "define" or "address". value is None for a variable that is not
     # in the program or not in one place, path for what is the same in every
     # source. memory is "ram", "xram", or None when nothing tells, and overlay
     # the name of one or None. pieces are those of a variable in the program,
-    # as Dwarf.pieces() has them. rp6asm is whether rp6asm.py made it.
-    Line = collections.namedtuple("Line", "name kind value size count path memory overlay type pieces rp6asm")
-    Line.__new__.__defaults__ = (None,) * 8
+    # as Dwarf.pieces() has them.
+    Line = collections.namedtuple("Line", "name kind value size count path memory overlay type pieces")
+    Line.__new__.__defaults__ = (None,) * 7
 
     # What each lookup reads, and why a Line does not have it.
     _FORMS = {
@@ -2179,7 +2180,7 @@ class Symbols(dict):
         super().__init__()
         self.lines = {}
         self.overlays = {}  # the name of the region of each
-        self.types = {}  # the structs, by name
+        self.types = {}  # the structures and unions, by name
         try:
             self._read(path if isinstance(path, Elf) else Elf.read(path))
         except FileNotFoundError:
@@ -2200,11 +2201,12 @@ class Symbols(dict):
                 owners[unit] = overlay
         units = Dwarf.read(elf)
         labels = set()  # the names that cc65 has only a place for
+        whole = False  # whether rp6asm.py made it, where each other name is a segment, a region or an overlay
         of = [u.attributes.get("comp_dir") for u in units if u.attributes.get("producer") == "rp6502.py"]
         for unit in units:
             folder, path = unit.attributes.get("comp_dir", ""), unit.attributes.get("name")
             if unit.attributes.get("producer") == "rp6asm.py":
-                path = None  # it is all one program
+                path, whole = None, True  # it is all one program
             if path:
                 with contextlib.suppress(ValueError):  # on another drive
                     path = os.path.relpath(os.path.join(folder, path), of[0] if of else folder)
@@ -2213,18 +2215,16 @@ class Symbols(dict):
             # and cc65 leave nothing out, and can have something there.
             gone = None if unit.attributes.get("producer") in ("rp6asm.py", "cc65") else 0
             for die in unit.children:
-                self._add_die(die, path, owners.get(unit.at), gone, unit.attributes.get("producer") == "rp6asm.py")
+                self._add_die(die, path, owners.get(unit.at), gone)
                 if die.tag == "label" and unit.attributes.get("producer") == "cc65":
                     labels.add(die.attributes.get("name"))
         known = set(self.lines)
-        symbols = elf.symbols()
-        places = {symbol.name[:-4] for symbol in symbols if symbol.name.endswith(".end")}  # which rp6asm.py made
-        for name, value, size, _, home in symbols:
+        for name, value, size, _, home in elf.symbols():
             # Link-time optimization gives a static that has the name of
             # another a number, as in hit.6. No name of C has a dot.
             name = re.sub(r"\.\d+$", "", name)
             if name not in known:
-                self._add(Symbols.Line(name, "address", value, size if size or name in places else None, None, None, *homes.get(home, (None if home == Elf.ABSOLUTE else "ram", None))))
+                self._add(Symbols.Line(name, "address", value, size if size or whole else None, None, None, *homes.get(home, (None if home == Elf.ABSOLUTE else "ram", None))))
             elif size and name in labels:
                 # Bytes among the code: the linker tells their size.
                 self.lines[name] = [line._replace(size=size) if line.value == value and line.size is None else line
@@ -2235,7 +2235,7 @@ class Symbols(dict):
         if line not in lines:
             lines.append(line)
 
-    def _add_die(self, die, path, overlay, gone, rp6asm):
+    def _add_die(self, die, path, overlay, gone):
         have = die.attributes
         name = have.get("name")
         if not name or "declaration" in have:
@@ -2244,23 +2244,23 @@ class Symbols(dict):
             self._add(Symbols.Line(name, "define", have["const_value"], None, None, path))
         elif die.tag == "variable":
             pieces, form = Dwarf.pieces(have.get("location", b""), gone), have.get("type")
-            size, count = Symbols._measure(form, rp6asm)
+            size, count = Dwarf.measure(form)
             value = Dwarf.place(pieces, 0, size)
             memory = "xram" if have.get("address_class") == 1 else "ram"
-            self._add(Symbols.Line(name, "address", value, size, count, path, memory, overlay, form, pieces, rp6asm))
+            self._add(Symbols.Line(name, "address", value, size, count, path, memory, overlay, form, pieces))
         elif die.tag in ("subprogram", "label") and "low_pc" in have:
             memory = "xram" if have.get("address_class") == 1 else "ram"
             value = None if have["low_pc"] == gone else have["low_pc"]
             self._add(Symbols.Line(name, "address", value, have.get("byte_size"), None, path, memory, overlay))
-        elif die.tag in ("structure_type", "typedef") and Dwarf.measure(die)[0]:
+        elif die.tag in ("structure_type", "union_type", "typedef") and Dwarf.measure(die)[0]:
             self.types.setdefault(name, die)
 
     def _part(self, name):
-        """The Lines of a name with a . that leads to a part of a struct."""
+        """The Lines of a name with a . that leads to a part of a structure."""
         at = name.find(".")
         while at > 0:
             owner, parts = name[:at], name[at + 1 :].split(".")
-            # Of a name without the part, as a routine, the struct can have it.
+            # Of a name without the part, as a routine, the structure can have it.
             struct = [Symbols.Line(owner, "define", 0, type=self.types[owner])] if owner in self.types else []
             for lines in self.lines.get(owner, []), struct:
                 found = [line for line in (self._member(line, name, parts) for line in lines) if line]
@@ -2269,16 +2269,6 @@ class Symbols(dict):
             # An overlay is a name too, and what is in it begins with that.
             at = name.find(".", at + 1)
         return []
-
-    @staticmethod
-    def _measure(form, rp6asm):
-        """The size and the count of a type. Bytes of no type of rp6asm.py
-        are an array only to show them, and have no count."""
-        size, count = Dwarf.measure(form)
-        while form and form.tag == "array_type":
-            form = Dwarf.plain(form.attributes.get("type"))
-        bare = rp6asm and form and form.tag == "base_type" and form.attributes.get("name") in ("byte", "word", "dword")
-        return size, None if bare else count
 
     @staticmethod
     def _member(line, name, parts):
@@ -2293,7 +2283,7 @@ class Symbols(dict):
             member, start = found
             form, width = member.attributes.get("type"), member.attributes.get("bit_size")
             offset += start
-        size, count = Symbols._measure(form, line.rp6asm)
+        size, count = Dwarf.measure(form)
         first = offset // 8
         if line.kind == "define":
             value = line.value + first
@@ -2311,7 +2301,7 @@ class Symbols(dict):
         where, slash, name = text.rpartition("/")
         lines = self.lines.get(name) or self._part(name)
         if form and not lines and name in self.types:
-            lines = [Symbols.Line(name, "define", None, *Symbols._measure(self.types[name], False))]
+            lines = [Symbols.Line(name, "define", None, *Dwarf.measure(self.types[name]))]
         if slash:
             own = [s for s in lines if s.path == where]
             lines = own or [s for s in lines if s.path is None] or lines[: len(lines) == 1]
@@ -2338,8 +2328,8 @@ class Symbols(dict):
     def __missing__(self, name):
         return self._find("", name)
 
-    def size(self, name):
-        """The size of a variable, a struct, a segment and the like in bytes."""
+    def sizeof(self, name):
+        """The size of a variable, a structure, a segment and the like in bytes."""
         return self._find("size", name)
 
     def len(self, name):
@@ -2682,7 +2672,9 @@ Ran = collections.namedtuple("Ran", "stdout stderr code")
 
 class Emu:
     """An emulator that a test drives with the lines of a script, as
-    emu("run 5"). sym is the Symbols of the program. The command is
+    emu("run 5"), and a value comes back as Python has it: emu("lives") is
+    an address, and emu("val(lives)") what is there, a tuple for a structure.
+    sym is the Symbols of the program. The command is
     $RP6502_EMU --script - <args> <the emulator's words of sys.argv[1:]>,
     with the ROM arguments after -- from one of the two. A with statement
     closes the emulator, or kills it when the block raises.
@@ -2960,7 +2952,7 @@ class Emu:
         if not reply:
             raise ScriptError("the emulator has exited")
         word, _, value = reply.partition(" ")
-        value = json.loads(value)
+        value = ast.literal_eval(value)
         if word == "fail":
             raise ScriptError(value, value)
         return value

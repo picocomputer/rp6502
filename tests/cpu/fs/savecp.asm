@@ -4,10 +4,10 @@
 .include "test.inc"
 
         .org $0200
-go:     uint8  0
-fd:     uint8  0
-count:  uint16  0               ; what the read returned
-errno:  uint8  0
+go:     uint8(0)
+fd:     uint8(0)
+count:  uint16(0)               ; what the read returned
+errno:  uint8(0)
 text:   .byte 0, 0              ; and what it read
 
 ; $9B is o-slash in 850 and the cent sign in 437, the page the machine starts
@@ -54,12 +54,12 @@ def test_savecp(emu):
 
         wait "ready\r\n"
         state save "cp.sst"
-        uint8(go) = 1
+        val(go) = 1
         wait "in 437\r\n"
         state load "cp.sst"
-        uint8(go) = 2
+        val(go) = 2
         wait status.exit == 0
-        expect uint16(count) == 2
-        expect uint8(errno) == 0
-        expect uint8(text, 2) == ['h', 'i']
+        expect val(count) == 2
+        expect val(errno) == 0
+        expect val(text) == ['h', 'i']
         """)

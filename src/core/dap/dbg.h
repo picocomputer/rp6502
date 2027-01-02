@@ -161,15 +161,15 @@ bool dbg_bp_removable(const dbg_bp_t *bp);
 
 /* A place as it is typed in a box of the overlay: an expression of the script
  * language, which the host works out once. A symbol says which memory it is
- * in, a number alone is an address of the 6502, and xram( ) makes it one of
- * XRAM: mote, sprites + 6 * 4, $0200, xram($C400 + 6). */
+ * in, a number alone is an address of the 6502, and XRAM is the symbol at the
+ * start of extended RAM: mote, sprites + 6 * 4, $0200, XRAM+$C400. */
 typedef struct
 {
     uint16_t addr;
     bool xram;
     int overlay;   /* that a symbol is in, or OVERLAY_NONE */
     uint32_t size; /* of a symbol alone, 1 with more around it; 0 without one that is an address */
-    bool named;    /* it has a symbol, which another build of the program can move */
+    bool named;    /* it has a name of the program, which another build can move */
 } dbg_place_t;
 /* The places that a text means: one, or for a symbol that overlays which take
  * turns have, one in each of them (program_places). Returns how many of out[]

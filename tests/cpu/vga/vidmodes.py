@@ -31,23 +31,23 @@ HEAD = """
 
 .macro mode1_config left, top, columns, rows, cells, palette=$FFFF, font=$FFFF, x_wrap=0, y_wrap=0
         .byte   x_wrap, y_wrap
-        int16   left, top, columns, rows
+        int16([left, top, columns, rows])
         .word   cells, palette, font
 .end
 
 .macro mode2_config left, top, columns, rows, cells, tiles, palette=$FFFF, x_wrap=0, y_wrap=0
         .byte   x_wrap, y_wrap
-        int16   left, top, columns, rows
+        int16([left, top, columns, rows])
         .word   cells, palette, tiles
 .end
 
 .macro mode3_config left, top, width, height, pixels, palette=$FFFF, x_wrap=0, y_wrap=0
         .byte   x_wrap, y_wrap
-        int16   left, top, width, height
+        int16([left, top, width, height])
         .word   pixels, palette
 .end
 
-        .org $0200
+        .segment CODE, at=$0200
 reset:
 """
 
@@ -105,12 +105,11 @@ def bitmap(p, left, top, w, h, attr=3, bpp=8):
     """A bitmap on plane 0 for sprites to be drawn over."""
     p.asm("""
         xreg    1, 0, 1, 3, attr, $01A0, 0, 0, 0
-    .xram
-        .org $01A0
+        .segment BITMAP_CONFIG, at=$01A0, in=XRAM
         mode3_config left, top, w, h, $2000
-        .org $2000
+        .segment BITMAP, at=$2000, in=XRAM
         .byte   ramp(bitmap_size(w, h, bpp))
-    .end
+        .segment CODE
     """)
 
 
@@ -123,16 +122,15 @@ def mode3(name, canvas, attr, bpp, w, h, left, top, xram_pal,
         data = ramp(bitmap_size(w, h, bpp))
     rom(name, canvas).asm("""
         xreg    1, 0, 1, 3, attr, config_ptr, 0, 0, 0
-    .xram
-        .org config_ptr
+        .segment CONFIG, at=config_ptr, in=XRAM
         mode3_config left, top, w, h, data_ptr, pal_ptr, int(x_wrap), int(y_wrap)
-        .org data_ptr
+        .segment PIXELS, at=data_ptr, in=XRAM
         .byte   data
     .if xram_pal
-        .org pal_ptr
-        uint16  palette(1 << bpp)
+        .segment PALETTE, at=pal_ptr, in=XRAM
+        uint16(palette(1 << bpp))
     .end
-    .end
+        .segment CODE
     """)
 
 
@@ -146,10 +144,9 @@ def mode1(name, canvas, attr, wchars, hchars, left, top, xram_pal, xram_font,
     font_ptr = 0x4000 if xram_font else 0xFFFF
     rom(name, canvas).asm("""
         xreg    1, 0, 1, 1, attr, config_ptr, 0, 0, 0
-    .xram
-        .org config_ptr
+        .segment CONFIG, at=config_ptr, in=XRAM
         mode1_config left, top, wchars, hchars, $0800, pal_ptr, font_ptr, int(x_wrap), int(y_wrap)
-        .org $0800
+        .segment CELLS, at=$0800, in=XRAM
     .if fmt == 0                    ; 1 bpp
         .byte   letters(wchars * hchars)
     .elif fmt <= 2                  ; 4 bpp
@@ -161,18 +158,18 @@ def mode1(name, canvas, attr, wchars, hchars, left, top, xram_pal, xram_font,
     .else                           ; 16 bpp
       .for i, letter in enumerate(letters(wchars * hchars))
         .byte   letter, i & $FF     ; VGA ignores the attributes byte
-        uint16  (OPAQUE | i * 3141) & $FFFF, (OPAQUE | i * 2718 + 9) & $FFFF
+        uint16([(OPAQUE | i * 3141) & $FFFF, (OPAQUE | i * 2718 + 9) & $FFFF])
       .end
     .end
     .if xram_pal
-        .org pal_ptr
-        uint16  palette(colors, first=5)
+        .segment PALETTE, at=pal_ptr, in=XRAM
+        uint16(palette(colors, first=5))
     .end
     .if xram_font
-        .org font_ptr
+        .segment FONT, at=font_ptr, in=XRAM
         .byte   ramp(256 * font_height, 7, 3)
     .end
-    .end
+        .segment CODE
     """)
 
 
@@ -211,22 +208,21 @@ def mode2(name, canvas, attr, wt, ht, left, top, x_wrap, y_wrap, xram_pal,
     fits = 0x10000 - tile_ptr
     rom(name, canvas).asm("""
         xreg    1, 0, 1, 2, attr, $0100, 0, 0, 0
-    .xram
-        .org $0100
+        .segment CONFIG, at=$0100, in=XRAM
         mode2_config left, top, wt, ht, $0800, tile_ptr, pal_ptr, int(x_wrap), int(y_wrap)
-        .org $0800
+        .segment MAP, at=$0800, in=XRAM
         .byte   mode2_map(wt, ht)
-        .org tile_ptr
+        .segment TILES, at=tile_ptr, in=XRAM
         .byte   tiles[:fits]
     .if tiles[fits:]
-        .org $0000
+        .segment TILES_REST, at=$0000, in=XRAM
         .byte   tiles[fits:]
     .end
     .if xram_pal
-        .org pal_ptr
-        uint16  palette(1 << bpp)
+        .segment PALETTE, at=pal_ptr, in=XRAM
+        uint16(palette(1 << bpp))
     .end
-    .end
+        .segment CODE
     """)
 
 
@@ -269,13 +265,12 @@ def mode5(name, canvas, attr, plane, sprites, n_pals=1, before=None,
         before(p)
     p.asm("""
         xreg    1, 0, 1, 5, attr, desc_ptr, len(sprites), plane, 0, 0
-    .xram
-        .org desc_ptr
+        .segment SPRITES, at=desc_ptr, in=XRAM
     .for left, top, im, ps in sprites
-        int16   left, top
+        int16([left, top])
         .word   MODE5_IMAGES + im * size, mode5_palette_ptr(ps)
     .end
-        .org MODE5_IMAGES
+        .segment IMAGES, at=MODE5_IMAGES, in=XRAM
     .for im in range(n_images)
         .byte   mode5_image(im, side, side, bpp)
     .end
@@ -283,10 +278,10 @@ def mode5(name, canvas, attr, plane, sprites, n_pals=1, before=None,
     ; whose palette starts a halfword in reads as its last color. XRAM
     ; holds whatever the last ROM left there, so it is written here.
     .for pn in range(n_pals)
-        .org MODE5_PALETTES + pn * $400
-        uint16  mode5_palette(pn, 1 << bpp), 0
+        .segment PALETTE{pn}, at=MODE5_PALETTES + pn * $400, in=XRAM
+        uint16([mode5_palette(pn, 1 << bpp), 0])
     .end
-    .end
+        .segment CODE
     """)
 
 
@@ -316,25 +311,24 @@ def mode5c(name, canvas, plane, images, sprites, n_pals=1, before=None,
         before(p)
     p.asm("""
         xreg    1, 0, 1, 5, $38, desc_ptr, len(sprites), plane, 0, 0
-    .xram
-        .org desc_ptr
+        .segment SPRITES, at=desc_ptr, in=XRAM
     .for left, top, im, ps, opt in sprites
       w, h, bpp, addr, pixels = placed[im]
-        int16   left, top
+        int16([left, top])
         .word   addr, mode5_palette_ptr(ps)
         .byte   (h // 4 - 1) << 4 | w // 4 - 1, opt | bpp.bit_length() - 1
     .end
-    .for w, h, bpp, addr, pixels in placed
+    .for im, (w, h, bpp, addr, pixels) in enumerate(placed)
       .if addr + len(pixels) <= $10000
-        .org addr
+        .segment IMAGE{im}, at=addr, in=XRAM
         .byte   pixels
       .end
     .end
     .for pn in range(n_pals)
-        .org MODE5_PALETTES + pn * $400
-        uint16  mode5_palette(pn)
+        .segment PALETTE{pn}, at=MODE5_PALETTES + pn * $400, in=XRAM
+        uint16(mode5_palette(pn))
     .end
-    .end
+        .segment CODE
     """)
     if after:
         after(p)
@@ -434,19 +428,18 @@ def mode4(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
         before(p)
     p.asm("""
         xreg    1, 0, 1, 4, 0, $0100, len(sprites), plane, 0, 0
-    .xram
-        .org $0100
+        .segment SPRITES, at=$0100, in=XRAM
     .for left, top, im, meta in sprites
-        int16   left, top
+        int16([left, top])
         .word   images + im * size
-        uint8   log_size, int(meta)
+        uint8([log_size, int(meta)])
     .end
-        .org images
+        .segment IMAGES, at=images, in=XRAM
     .for im in range(n_images)
-        uint16  words(side * side, first=im * 47 + 5)
-        uint32  mode4_meta(side)
+        uint16(words(side * side, first=im * 47 + 5))
+        uint32(mode4_meta(side))
     .end
-    .end
+        .segment CODE
     """)
 
 
@@ -461,18 +454,17 @@ def mode4a(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
         before(p)
     p.asm("""
         xreg    1, 0, 1, 4, 1, $0100, len(sprites), plane, 0, 0
-    .xram
-        .org $0100
+        .segment SPRITES, at=$0100, in=XRAM
     .for transform, left, top, im in sprites
-        int16   transform, left, top
+        int16([transform, left, top])
         .word   images + im * size
-        uint8   log_size, 0
+        uint8([log_size, 0])
     .end
-        .org images
+        .segment IMAGES, at=images, in=XRAM
     .for im in range(n_images)
-        uint16  words(side * side, first=im * 47 + 5)
+        uint16(words(side * side, first=im * 47 + 5))
     .end
-    .end
+        .segment CODE
     """)
 
 
@@ -484,25 +476,24 @@ rom("mode2_composite", 1).asm("""
         xreg    1, 0, 1, 3, 3, $0100, 0, 0, 0
         xreg    1, 0, 1, 2, 0, $0110, 1, 0, 0
         xreg    1, 0, 1, 1, 12, $0120, 2, 0, 0
-.xram
-        .org $0100
+        .segment CONFIG0, at=$0100, in=XRAM
         mode3_config 10, 20, 200, 100, $0800
-        .org $0110
+        .segment CONFIG1, at=$0110, in=XRAM
         mode2_config 60, 50, 20, 8, $6000, $6100
-        .org $0120
+        .segment CONFIG2, at=$0120, in=XRAM
         mode1_config 80, 60, 10, 3, $6800
-        .org $0800
+        .segment PIXELS, at=$0800, in=XRAM
         .byte   ramp(200 * 100)
-        .org $6000
+        .segment MAP, at=$6000, in=XRAM
         .byte   [(i * 3 + 1) % 4 for i in range(20 * 8)]
-        .org $6100
+        .segment TILES, at=$6100, in=XRAM
         .byte   ramp(4 * 8, 37, 5)
-        .org $6800
+        .segment CELLS, at=$6800, in=XRAM
 .for i, letter in enumerate(letters(10 * 3))
         .byte   letter, i           ; VGA ignores the attributes byte
-        uint16  (OPAQUE | i * 3141) & $FFFF, (i * 2718 + 9) & $FFFF & ~OPAQUE
+        uint16([(OPAQUE | i * 3141) & $FFFF, (i * 2718 + 9) & $FFFF & ~OPAQUE])
 .end
-.end
+        .segment CODE
 """)
 
 # Four layers, each on a band of scanlines, some of which overlap.
@@ -511,28 +502,27 @@ rom("prog_bands", 1).asm("""
         xreg    1, 0, 1, 3, 3, $0110, 0, 64, 128
         xreg    1, 0, 1, 1, 3, $0120, 1, 112, 176
         xreg    1, 0, 1, 2, 10, $0130, 2, 144, 208
-.xram
-        .org $0100
+        .segment CONFIG0, at=$0100, in=XRAM
         mode2_config -5, 0, 20, 14, $0600, $4000
-        .org $0110
+        .segment CONFIG1, at=$0110, in=XRAM
         mode3_config 60, 60, 160, 72, $8000
-        .org $0120
+        .segment CONFIG2, at=$0120, in=XRAM
         mode1_config 40, 100, 24, 10, $0800
-        .org $0130
+        .segment CONFIG3, at=$0130, in=XRAM
         mode2_config 170, 136, 8, 5, $0B00, $5000
-        .org $0600
+        .segment MAP1, at=$0600, in=XRAM
         .byte   mode2_map(20, 14)
-        .org $0800
+        .segment CELLS, at=$0800, in=XRAM
         .byte   text_cells(24 * 10)
-        .org $0B00
+        .segment MAP2, at=$0B00, in=XRAM
         .byte   mode2_map(8, 5)
-        .org $4000
+        .segment TILES1, at=$4000, in=XRAM
         .byte   mode2_tiles(8)
-        .org $5000
+        .segment TILES2, at=$5000, in=XRAM
         .byte   mode2_tiles(10)
-        .org $8000
+        .segment PIXELS, at=$8000, in=XRAM
         .byte   ramp(160 * 72)
-.end
+        .segment CODE
 """)
 
 mode3("mode3_8bpp", 3, 3, 8, 64, 64, 10, 20, True)
@@ -617,12 +607,11 @@ def text_above(p):
     """Text on plane 2, over the sprites."""
     p.asm("""
         xreg    1, 0, 1, 1, 0, $01A0, 2, 0, 0
-    .xram
-        .org $01A0
+        .segment TEXT_CONFIG, at=$01A0, in=XRAM
         mode1_config 250, 100, 12, 4, $2000
-        .org $2000
+        .segment TEXT, at=$2000, in=XRAM
         .byte   letters(12 * 4)
-    .end
+        .segment CODE
     """)
 
 
@@ -682,33 +671,32 @@ rom("sprite_stress", 3).asm("""
         xreg    1, 0, 1, 4, 0, $0100, 6, 0, 0, 0
         xreg    1, 0, 1, 5, 18, $0140, 4, 1, 0, 0
         xreg    1, 0, 1, 1, 0, $01C0, 2, 0, 0
-.xram
-        .org $0100
+        .segment SPRITES4, at=$0100, in=XRAM
 .for i in range(6)                  ; mode 4, 64x64
-        int16   i * 100, 20 + i
+        int16([i * 100, 20 + i])
         .word   $4000
-        uint8   6, 0
+        uint8([6, 0])
 .end
-        .org $0140
+        .segment SPRITES5, at=$0140, in=XRAM
 .for i in range(4)                  ; mode 5, 32x32 at 4 bpp
-        int16   50 + i * 150, 30 + i * 8
+        int16([50 + i * 150, 30 + i * 8])
         .word   $6000, $0200
 .end
-        .org $01A0
+        .segment CONFIG0, at=$01A0, in=XRAM
         mode3_config 0, 0, 640, 24, $8000, y_wrap=1
-        .org $01C0
+        .segment CONFIG2, at=$01C0, in=XRAM
         mode1_config 250, 100, 12, 4, $0300
-        .org $0200
-        uint16  mode5_palette(0, 16)
-        .org $0300
+        .segment PALETTE, at=$0200, in=XRAM
+        uint16(mode5_palette(0, 16))
+        .segment TEXT, at=$0300, in=XRAM
         .byte   letters(12 * 4)
-        .org $4000
-        uint16  words(64 * 64)
-        .org $6000
+        .segment IMAGE4, at=$4000, in=XRAM
+        uint16(words(64 * 64))
+        .segment IMAGE5, at=$6000, in=XRAM
         .byte   ramp(512, 7, 3)
-        .org $8000
+        .segment PIXELS, at=$8000, in=XRAM
         .byte   ramp(640 * 24)
-.end
+        .segment CODE
 """)
 
 mode5("mode5_1bpp128", 1, 32, 0, [
@@ -720,43 +708,41 @@ mode5("mode5_4bpp256", 3, 42, 0, [(30, -60, 0, 0)])
 # and a size too large to draw.
 rom("mode4_sizes", 1).asm("""
         xreg    1, 0, 1, 4, 0, $0102, 5, 0, 0, 0
-.xram
-        .org $0102
+        .segment SPRITES, at=$0102, in=XRAM
 .for i in range(3)
-        int16   5 + i, 5 + i
+        int16([5 + i, 5 + i])
         .word   $1000
-        uint8   0, 0
+        uint8([0, 0])
 .end
-        int16   100, 30
+        int16([100, 30])
         .word   $4000
-        uint8   7, 1
-        int16   0, 239
+        uint8([7, 1])
+        int16([0, 239])
         .word   $2000
-        uint8   16, 0
-        .org $1000
-        uint16  $1234 | OPAQUE, $0FF5
-        .org $2000
-        uint16  words(640, 11, 9)
-        .org $4000
-        uint16  words(128 * 128)
-        uint32  mode4_meta(128)
-.end
+        uint8([16, 0])
+        .segment DOT, at=$1000, in=XRAM
+        uint16([$1234 | OPAQUE, $0FF5])
+        .segment CLIPPED, at=$2000, in=XRAM
+        uint16(words(640, 11, 9))
+        .segment IMAGE, at=$4000, in=XRAM
+        uint16(words(128 * 128))
+        uint32(mode4_meta(128))
+        .segment CODE
 """)
 rom("mode4a_sizes", 1).asm("""
         xreg    1, 0, 1, 4, 1, $0102, 2, 0, 0, 0
-.xram
-        .org $0102
-        int16   IDENTITY, 30, 40
+        .segment SPRITES, at=$0102, in=XRAM
+        int16([IDENTITY, 30, 40])
         .word   $1000
-        uint8   3, 0
-        int16   $0DD, $080, 0, -$080, $0DD, $2000, 170, 100
+        uint8([3, 0])
+        int16([$0DD, $080, 0, -$080, $0DD, $2000, 170, 100])
         .word   $8000
-        uint8   7, 0
-        .org $1000
-        uint16  words(8 * 8)
-        .org $8000
-        uint16  words(128 * 128, 5, 11)
-.end
+        uint8([7, 0])
+        .segment IMAGE0, at=$1000, in=XRAM
+        uint16(words(8 * 8))
+        .segment IMAGE1, at=$8000, in=XRAM
+        uint16(words(128 * 128, 5, 11))
+        .segment CODE
 """)
 
 mode5("sprite_overrun", 1, 27, 0,
@@ -848,14 +834,13 @@ mode5c("mode5c_half_even", 1, 0, [(12, 8, 1), (16, 24, 2), (24, 16, 4),
 def end_palettes(p):
     pal8 = mode5_palette(3)
     p.asm("""
-    .xram
-        .org $FE00
-        uint16  pal8[:224]
-        .org $FFC0
-        uint16  mode5_palette(4, 16)
-        .org $FFE0
-        uint16  pal8[240:248]
-    .end
+        .segment PALETTE8, at=$FE00, in=XRAM
+        uint16(pal8[:224])
+        .segment PALETTE4, at=$FFC0, in=XRAM
+        uint16(mode5_palette(4, 16))
+        .segment PALETTE8_END, at=$FFE0, in=XRAM
+        uint16(pal8[240:248])
+        .segment CODE
     """)
 
 
@@ -887,15 +872,14 @@ mode5c("mode5c_same", 1, 0, [(16, 16, 4), (16, 16, 4)],
 def fixed_below(p):
     p.asm("""
         xreg    1, 0, 1, 5, 27, $0200, 2, 0, 0, 0
-    .xram
-        .org $0200
-        int16   10, 40
+        .segment FIXED, at=$0200, in=XRAM
+        int16([10, 40])
         .word   $8000, MODE5_PALETTES
-        int16   220, 40
+        int16([220, 40])
         .word   $8000, MODE5_PALETTES
-        .org $8000
+        .segment FIXED_IMAGE, at=$8000, in=XRAM
         .byte   mode5_image(2, 64, 64, 8)
-    .end
+        .segment CODE
     """)
 
 
@@ -941,12 +925,11 @@ def mode0_over_bitmap(name, canvas, begin=0, end=0, ends_on=None):
     p = rom(name, canvas, MODE0_SAY, ends_on)
     p.asm("""
         xreg    1, 0, 1, 3, 3, $0100, 0, 0, 0
-    .xram
-        .org $0100
+        .segment CONFIG, at=$0100, in=XRAM
         mode3_config 20, 10, 200, 150, $0800
-        .org $0800
+        .segment PIXELS, at=$0800, in=XRAM
         .byte   ramp(200 * 150)
-    .end
+        .segment CODE
     """)
     if ends_on is None:
         p.asm("        xreg    1, 0, 1, 0, 1, begin, end")
@@ -1072,26 +1055,25 @@ rom("fill_three640", 3).asm("""
 .for plane in range(3)
         xreg    1, 0, 1, 3, 3, $0100 + plane * $40, plane, 0, 0
 .end
-.xram
-        .org $0100
+        .segment CONFIG0, at=$0100, in=XRAM
         mode3_config 0, 0, 640, 16, $1000, $0200
-        .org $0140
+        .segment CONFIG1, at=$0140, in=XRAM
         mode3_config 0, 0, 640, 16, $3800, $0400
-        .org $0180
+        .segment CONFIG2, at=$0180, in=XRAM
         mode3_config 0, 0, 640, 16, $6000, $0600
-        .org $0200
-        uint16  palette(256)
-        .org $0400
-        uint16  EVERY_OTHER
-        .org $0600
-        uint16  EVERY_PAIR
-        .org $1000
+        .segment PALETTE0, at=$0200, in=XRAM
+        uint16(palette(256))
+        .segment PALETTE1, at=$0400, in=XRAM
+        uint16(EVERY_OTHER)
+        .segment PALETTE2, at=$0600, in=XRAM
+        uint16(EVERY_PAIR)
+        .segment PIXELS0, at=$1000, in=XRAM
         .byte   ramp(640 * 16, 13, 7)
-        .org $3800
+        .segment PIXELS1, at=$3800, in=XRAM
         .byte   ramp(640 * 16, 11, 3)
-        .org $6000
+        .segment PIXELS2, at=$6000, in=XRAM
         .byte   ramp(640 * 16, 7, 1)
-.end
+        .segment CODE
 """)
 
 # Three 80-column 8bpp text planes with XRAM palettes, every cell of every
@@ -1100,26 +1082,25 @@ rom("text_three640", 3).asm("""
 .for plane in range(3)
         xreg    1, 0, 1, 1, 3, $0100 + plane * $40, plane, 0, 0
 .end
-.xram
-        .org $0100
+        .segment CONFIG0, at=$0100, in=XRAM
         mode1_config 0, 0, 80, 4, $1000, $0200
-        .org $0140
+        .segment CONFIG1, at=$0140, in=XRAM
         mode1_config 0, 0, 80, 4, $1400, $0400
-        .org $0180
+        .segment CONFIG2, at=$0180, in=XRAM
         mode1_config 0, 0, 80, 4, $1800, $0600
-        .org $0200
-        uint16  palette(256, first=5)
-        .org $0400
-        uint16  EVERY_OTHER
-        .org $0600
-        uint16  EVERY_PAIR
-        .org $1000
+        .segment PALETTE0, at=$0200, in=XRAM
+        uint16(palette(256, first=5))
+        .segment PALETTE1, at=$0400, in=XRAM
+        uint16(EVERY_OTHER)
+        .segment PALETTE2, at=$0600, in=XRAM
+        uint16(EVERY_PAIR)
+        .segment CELLS0, at=$1000, in=XRAM
         .byte   text_cells(80 * 4)
-        .org $1400
+        .segment CELLS1, at=$1400, in=XRAM
         .byte   text_cells(80 * 4, 7)
-        .org $1800
+        .segment CELLS2, at=$1800, in=XRAM
         .byte   text_cells(80 * 4, 13)
-.end
+        .segment CODE
 """)
 
 # The console over two of those text planes, which wrap so they are on
@@ -1129,20 +1110,19 @@ rom("text_term640", 3,
         xreg    1, 0, 1, 1, 3, $0100, 0, 0, 0
         xreg    1, 0, 1, 1, 3, $0140, 1, 0, 0
         xreg    1, 0, 1, 0, 2, 0, 0
-.xram
-        .org $0100
+        .segment CONFIG0, at=$0100, in=XRAM
         mode1_config 0, 0, 80, 4, $1000, $0200, y_wrap=1
-        .org $0140
+        .segment CONFIG1, at=$0140, in=XRAM
         mode1_config 0, 0, 80, 4, $1400, $0400, y_wrap=1
-        .org $0200
-        uint16  palette(256, first=5)
-        .org $0400
-        uint16  EVERY_OTHER
-        .org $1000
+        .segment PALETTE0, at=$0200, in=XRAM
+        uint16(palette(256, first=5))
+        .segment PALETTE1, at=$0400, in=XRAM
+        uint16(EVERY_OTHER)
+        .segment CELLS0, at=$1000, in=XRAM
         .byte   text_cells(80 * 4)
-        .org $1400
+        .segment CELLS1, at=$1400, in=XRAM
         .byte   text_cells(80 * 4, 7)
-.end
+        .segment CODE
 """)
 
 # Sixteen-bit pixels at an odd byte, so every other pixel straddles a word,
@@ -1226,10 +1206,9 @@ mode3_pair("mode3_dbl_16bpp", 2, MODE3_HDBL | MODE3_VDBL | 4, 16, 31, 16,
 rom("modes_nothing_draws", 1).asm("""
 .macro layer band, mode, attr, x_wrap, y_wrap, left, top, width, height, *pointers
         xreg    1, 0, 1, mode, attr, $0100 + band * $20, 0, band * 12, (band + 1) * 12
-    .xram
-        .org $0100 + band * $20
+        .segment CONFIG{band}, at=$0100 + band * $20, in=XRAM
         mode{mode}_config left, top, width, height, *pointers, x_wrap=x_wrap, y_wrap=y_wrap
-    .end
+        .segment CODE
 .end
 
 PIXELS = $0800                      ; the cells, maps and bitmaps too
@@ -1254,14 +1233,13 @@ TILES  = $4000
         layer   16, 3, 3, 0, 1, 0, 0, 32, 0, PIXELS
         layer   17, 3, MODE3_HDBL, 1, 0, 0, 0, 20000, 1, PIXELS
 
-.xram
-        .org PIXELS
+        .segment ARTWORK, at=PIXELS, in=XRAM
         .byte   ramp($3800)
-        .org TILES
+        .segment TILE_SET, at=TILES, in=XRAM
         .byte   ramp($1000, 7, 3)
-        .org $FFF0
+        .segment TILES_END, at=$FFF0, in=XRAM
         .byte   ramp($10, 5, 1)
-.end
+        .segment CODE
 """)
 
 # Two 16bpp bitmaps on one line whose data pointers differ in byte parity. A
@@ -1271,16 +1249,15 @@ TILES  = $4000
 rom("mode3_16parity", 3).asm("""
         xreg    1, 0, 1, 3, 4, $0100, 0, 0, 0
         xreg    1, 0, 1, 3, 4, $0180, 1, 0, 0
-.xram
-        .org $0100
+        .segment CONFIG0, at=$0100, in=XRAM
         mode3_config 0, 0, 640, 16, $0801, y_wrap=1
-        .org $0180
+        .segment CONFIG1, at=$0180, in=XRAM
         mode3_config 0, 0, 640, 16, $8000, y_wrap=1
-        .org $0801
+        .segment PIXELS0, at=$0801, in=XRAM
         .byte   ramp(640 * 16 * 2, 13, 7)
-        .org $8000
+        .segment PIXELS1, at=$8000, in=XRAM
         .byte   ramp(640 * 16 * 2, 11, 3)
-.end
+        .segment CODE
 """)
 
 # Three full-width 16bpp bitmaps on one line, the most expensive fill a 640
@@ -1290,18 +1267,17 @@ FILL_16BPP = """
 .for plane in range(3)
         xreg    1, 0, 1, 3, 4, $0100 + plane * $40, plane, 0, 0
 .end
-.xram
 .for plane in range(3)
-        .org $0100 + plane * $40
+        .segment CONFIG{plane}, at=$0100 + plane * $40, in=XRAM
         mode3_config 0, 0, 640, 8, $1000 + plane * $3000, y_wrap=1
 .end
-        .org $1000
+        .segment PIXELS0, at=$1000, in=XRAM
         .byte   ramp(640 * 8 * 2, 13, 7)
-        .org $4000
+        .segment PIXELS1, at=$4000, in=XRAM
         .byte   ramp(640 * 8 * 2, 11, 3)
-        .org $7000
+        .segment PIXELS2, at=$7000, in=XRAM
         .byte   ramp(640 * 8 * 2, 7, 1)
-.end
+        .segment CODE
 """
 rom("fill_three640_16bpp", 3).asm(FILL_16BPP)
 
@@ -1311,22 +1287,21 @@ rom("fill_three640_16bpp", 3).asm(FILL_16BPP)
 # port itself is the limit rather than either engine.
 rom("fill_three640_16bpp_spr", 3).asm(FILL_16BPP + """
         xreg    1, 0, 1, 4, 0, $0200, 16, 2, 0, 0
-.xram
-        .org $0200
+        .segment SPRITES, at=$0200, in=XRAM
 .for i in range(16)
-        int16   i * 38, 100
+        int16([i * 38, 100])
         .word   images + i % 4 * (second - images)
-        uint8   4, 0
+        uint8([4, 0])
 .end
-        .org $A000
-images: uint16  words(16 * 16, first=5)
-        uint32  mode4_meta(16)
+        .segment IMAGES, at=$A000, in=XRAM
+images: uint16(words(16 * 16, first=5))
+        uint32(mode4_meta(16))
 second:
 .for im in range(1, 4)
-        uint16  words(16 * 16, first=im * 47 + 5)
-        uint32  mode4_meta(16)
+        uint16(words(16 * 16, first=im * 47 + 5))
+        uint32(mode4_meta(16))
 .end
-.end
+        .segment CODE
 """)
 
 # Mode 6, the pointer, over a 4 bpp bitmap the pointer is drawn across. The
@@ -1379,41 +1354,40 @@ def mode6(name, canvas, shape, sprites=None):
     .if sprites
         xreg    1, 0, 1, 6, sprites
     .end
-    .xram
-        .org $0100
+        .segment CONFIG, at=$0100, in=XRAM
         mode3_config 0, 0, 160, 120, $2000
-        .org $2000
+        .segment PIXELS, at=$2000, in=XRAM
         .byte   MODE6_CHECKS
     .if sprites
-        .org sprites
+        .segment POINTERS, at=sprites, in=XRAM
     ; 16x16 at 4 bpp, its hot spot 3,2.
-        int16   3, 2
+        int16([3, 2])
         .word   frame, colors
         .byte   $33, 2
     ; The same doubled, its hot spot in the middle of the pixels drawn.
-        int16   8, 8
+        int16([8, 8])
         .word   frame, colors
         .byte   $33, 2 | MODE5_HDBL | MODE5_VDBL
       .if sprites + 30 <= $10000
     ; 8x8 at 8 bpp, flipped both ways, so its red edges show at the bottom and
     ; the right. Its hot spot is the bottom right corner drawn.
-        int16   7, 7
+        int16([7, 7])
         .word   corner, $FFFF
         .byte   $11, 3 | MODE5_HFLIP | MODE5_VFLIP
       .end
-        .org $E100
+        .segment FRAME, at=$E100, in=XRAM
     frame:
         .byte   MODE6_FRAME
-        .org $E180                  ; its top row and left column are red
+        .segment CORNER, at=$E180, in=XRAM    ; its top row and left column are red
     corner:
         .byte   [9 if row == 0 or column == 0 else 0 for row in range(8) for column in range(8)]
-        .org $E200
+        .segment COLORS, at=$E200, in=XRAM
     colors:                         ; clear, white, red, green
-        uint16  0, $FFFF, $003F, $07E0, [OPAQUE] * 12
+        uint16([0, $FFFF, $003F, $07E0, [OPAQUE] * 12])
     .end
-        .org $FF10
+        .segment TABLET, at=$FF10, in=XRAM
     tablet:
-    .end
+        .segment CODE
     """)
 
 

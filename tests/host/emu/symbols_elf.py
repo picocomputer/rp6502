@@ -180,6 +180,15 @@ def adventure():
     point = unit.add("structure_type", name="point_t", byte_size=4)
     point.add("member", name="x", type=int16, data_member_location=0)
     point.add("member", name="y", type=int16, data_member_location=2)
+    # A union with a name.
+    either = unit.add("union_type", name="word_or_bytes", byte_size=2)
+    either.add("member", name="w", type=int16, data_member_location=0)
+    either.add("member", name="c", type=unit.array(uint8, 2), data_member_location=0)
+    crate = unit.add("structure_type", name="crate_t", byte_size=2)
+    crate.add("member", name="only", type=either, data_member_location=0)
+    unit.add("variable", name="mixed", type=either, location=at(0x1900))
+    unit.add("variable", name="crates", type=unit.array(crate, 2), location=at(0x1900))
+    unit.add("variable", name="crate", type=crate, location=at(0x1900))
     unit.add("variable", name="apart", type=point, location=split((2, 0x1940), (2, None)))
     # Two overlays that take turns, where castle has other bytes than cave. The
     # test pokes one or the other there.
@@ -199,6 +208,8 @@ def adventure():
             brick.add("member", name="x", type=char, data_member_location=0)
             brick.add("member", name="y", type=char, data_member_location=1)
             unit.add("variable", name="castle.wall", type=unit.array(brick, 3), location=at(0x4010))
+            # Another name for that place.
+            unit.add("variable", name="bricks", type=unit.array(brick, 3), location=at(0x4010), artificial=1)
             # A name of castle where the overlay inside it is, as one of a segment that overlays share.
             unit.add("variable", name="castle.lobby", type=unit.number(1), location=at(0x4101))
     # An overlay inside castle, which is looked for only while castle is loaded. What is in it has the path of

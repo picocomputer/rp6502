@@ -5,13 +5,13 @@
 .include "test.inc"
 
         .org $0200
-opendir: .res uint8
-readdir: .res uint8
-closedir: .res uint8
-getlabel: .res uint8
-getfree: .res uint8
-des:    .res uint8
-entry:  .res f_stat_t
+opendir:    uint8
+readdir:    uint8
+closedir:   uint8
+getlabel:   uint8
+getfree:    uint8
+des:        uint8
+entry:      f_stat_t
 
         .org $0400
 reset:  f_opendir ""
@@ -21,7 +21,7 @@ reset:  f_opendir ""
 more:   f_readdir des
         stx     readdir
         bmi     close
-        xstack_pop entry, #size(f_stat_t)
+        xstack_pop entry, #sizeof(entry)
         ldx     #0
         lda     entry.fname
         beq     close           ; no name: the one before was the last
@@ -63,12 +63,12 @@ def test_dir(rom):
     with rp6502.Emu(rom) as emu:
         emu("""
             wait status.exit == 0 within 20
-            expect uint8(opendir) == 0
-            expect uint8(readdir) == 0
-            expect uint8(closedir) == 0
+            expect val(opendir) == 0
+            expect val(readdir) == 0
+            expect val(closedir) == 0
             # f_getlabel needs the name of a drive.
-            expect uint8(getlabel) == $FF
-            expect uint8(getfree) == 0
+            expect val(getlabel) == $FF
+            expect val(getfree) == 0
             """)
         # The listing comes in the host's order, which is the order that
         # os.scandir gives for the same folder.

@@ -63,13 +63,14 @@ chdrive     = ria_op($2A, name="string", returns=int8)
 def pattern(count):
     return bytes((i * 7 + (i >> 8) * 37 + 3) & 0xFF for i in range(count))
 
-.asset "payload", pattern(384)
-
-.xram
-payload: .byte  pattern(COPY)
-.segment COPIED
-copied: .res    COPY
+.asset "payload"
+        .byte   pattern(384)
 .end
+
+.segment PAYLOAD, in=XRAM
+payload: .byte  pattern(COPY)
+.segment COPIED, in=XRAM
+copied: uint8 * COPY
 
 .segment TESTS
 head:   .byte   pattern(512)            ; how the payload begins, in RAM
@@ -84,42 +85,42 @@ name_sub: .byte SUBDIR, 0
 label_test: .byte LABEL, 0
 
 .segment ZEROPAGE
-fd_a:   .res    uint8
-fd_b:   .res    uint8
-fd_x:   .res    uint8
-des:    .res    uint8
-is_save: .res   uint8                   ; whether the target is on SAVE:
-failed: .res    uint8                   ; whether a run had a failure
-count:  .res    uint8
-place:  .res    uint16
-rounds: .res    uint8
-last:   .res    uint8
-first:  .res    uint8
-second: .res    uint8
-clean_errno: .res uint8
-label_length: .res uint8
-source:   .res    2
-into:     .res    2
+fd_a:   uint8
+fd_b:   uint8
+fd_x:   uint8
+des:    uint8
+is_save: uint8                          ; whether the target is on SAVE:
+failed: uint8                           ; whether a run had a failure
+count:  uint8
+place:  uint16
+rounds: uint8
+last:   uint8
+first:  uint8
+second: uint8
+clean_errno: uint8
+label_length: uint8
+source: uint16                          ; where the text routines read
+into:   uint16                          ; and write
 
 .segment BUFFERS
-target: .res    256
-drive:  .res    256                     ; of the target, as SAVE:
-base:   .res    256                     ; the paths of what it makes
-file_a: .res    256
-file_b: .res    256
-file_c: .res    256
-sub:    .res    256
-file_d: .res    256                     ; in sub
-path:   .res    256
-cwd_start: .res 256                     ; the working directory at the start
-cwd_drive: .res 256                     ; and that of the target's drive
-cwd:    .res    256
-label_old: .res 16
-label_new: .res 16
-typed:  .res    256
-args:   .res    512
-got:    .res    512
-entry:  .res    f_stat_t
+target: uint8 * 256
+drive:  uint8 * 256                     ; of the target, as SAVE:
+base:   uint8 * 256                     ; the paths of what it makes
+file_a: uint8 * 256
+file_b: uint8 * 256
+file_c: uint8 * 256
+sub:    uint8 * 256
+file_d: uint8 * 256                     ; in sub
+path:   uint8 * 256
+cwd_start: uint8 * 256                  ; the working directory at the start
+cwd_drive: uint8 * 256                  ; and that of the target's drive
+cwd:    uint8 * 256
+label_old: uint8 * 16
+label_new: uint8 * 16
+typed:  uint8 * 256
+args:   uint8 * 512
+got:    uint8 * 512
+entry:  f_stat_t
 
 .segment CODE
 
@@ -362,7 +363,7 @@ same_text:
         xstack_drop
         f_stat  name
         expect
-        xstack_pop entry, #size(f_stat_t)
+        xstack_pop entry, #sizeof(entry)
 .end
 
 ; The attributes in the entry, of these bits: expect_bits AM_DIR, value=AM_DIR
@@ -390,7 +391,7 @@ same_text:
         xstack_drop
         f_readdir des
         expect
-        xstack_pop entry, #size(f_stat_t)
+        xstack_pop entry, #sizeof(entry)
         jsr     entry_kind
 .end
 

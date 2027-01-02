@@ -8,7 +8,7 @@ rp6502_submodule(vendor/sokol SENTINEL sokol_app.h
 
 # The script language, which a test links too.
 set(RP6502_EMU_SCRIPT)
-foreach(_part capture devices expr help hold memory names place png script state status value wav)
+foreach(_part capture class devices expr help hold memory names place png script state status value wav)
     list(APPEND RP6502_EMU_SCRIPT ${CMAKE_CURRENT_LIST_DIR}/cli/${_part}.c)
 endforeach()
 

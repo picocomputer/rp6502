@@ -18,11 +18,11 @@ BUS_COUNTERS = $FF00
 
 .segment ZEROPAGE, at=$00
 counters:                       ; as they go to BUS_COUNTERS
-loops:  .res    uint24
-errors: .res    uint16
+loops:  uint24
+errors: uint16
 counters_end:
-seed:   .res    uint8
-wrong:  .res    uint8           ; every bit that a fixed byte had wrong
+seed:   uint8
+wrong:  uint8                   ; every bit that a fixed byte had wrong
 
 ; Points RIA_ADDR0 or RIA_ADDR1 at a place in XRAM. A is lost.
 .macro point register, place

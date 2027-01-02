@@ -5,7 +5,7 @@
 """The two ways to give the emulator the lines of a script, and what they say of the
 devices."""
 
-import json
+import ast
 import re
 import subprocess
 import sys
@@ -21,10 +21,10 @@ def script(path, lines, *args):
 def test_answers():
     """Each line of stdin has one answer, and a failure ends nothing."""
     cases = [
-        ("5 + 5", 10), ("None", None), ("[True, \"a\\\"\\n\\x01é\"]", [True, "a\"\n\x01é"]), ("uint8(xram(5)) = 1", None),
+        ("5 + 5", 10), ("None", None), ("[True, \"a\\\"\\n\\x01é\"]", [True, "a\"\n\x01é"]), ("val(XRAM+5, uint8) = 1", None),
         ("  1  # one", 1), ("18446744073709551615", 2**64 - 1), ("[]", []),
-        ("expect uint8(5) = 3", "invalid syntax: '='"), ("foo", "symbol 'foo' is not defined"), ("expect \"é\"", "expected \"é\""),
-        ("uint8(xram(5))", 1), ("wait 0 within 1", "wait 0 timed out after 1 frame, got 0"), ("Expect 1", "invalid syntax: '1'"),
+        ("expect val(5, uint8) = 3", "invalid syntax: '='"), ("foo", "symbol 'foo' is not defined"), ("expect \"é\"", "expected \"é\""),
+        ("val(XRAM+5, uint8)", 1), ("(1, [2], (3,), ())", (1, [2], (3,), ())), ("XRAM+5", 5), ("uint8 * 2", "uint8 * 2"), ("status.exit is None", True), ("wait 0 within 1", "wait 0 timed out after 1 frame, got 0"), ("Expect 1", "invalid syntax: '1'"),
         ("print 1", "invalid syntax: '1'"), ("wait exit", "symbol 'exit' is not defined"), ("run -1", "frames must be in range(1, 4294967296), not -1"),
         ("run", "missing required argument"), ("run 0", "frames must be in range(1, 4294967296), not 0"),
         ("run 1 within 5", "invalid syntax: 'within'"), ("run to", "missing required argument"), ("run to 5 5", "invalid syntax: '5'"),
@@ -40,8 +40,11 @@ def test_answers():
         ("screenshot \"/no/such/folder\"", "cannot write '/no/such/folder'"),
         ("wav \"/no/such/folder\" 1", "cannot write '/no/such/folder'"), ("wav \"a\" -1", None),
         ("wav \"a\"", "missing required argument"),
-        ("screenshot", "missing required argument"), ("peek 5", "invalid syntax: '5'"), ("peek uint8(5) 5", "invalid syntax: '5'"),
-        ("peek uint8(xram(5))", 1), ("peek uint8(xram(5), 1)", [1]),
+        ("screenshot", "missing required argument"), ("peek", "missing required argument"), ("peek 5 5", "invalid syntax: '5'"), ("peek 5, uint8, 1", "invalid syntax: ','"),
+        ("peek 5, 1", "expected a class, not 'int'"), ("peek stdout", "expected an integer, not 'str'"), ("peek XRAM+5", 1), ("peek XRAM+5, uint8 * 1", [1]),
+        ("poke 5", "missing required argument"), ("poke 5 1 2", "invalid syntax: '2'"), ("poke XRAM+5 [1, 2, 3]", None), ("peek XRAM+5, uint24", 0x30201),
+        ("poke XRAM+5 -1", "uint8 must be in range(0, 256), not -1"), ("poke XRAM+5 %101", None), ("poke XRAM+6 [7, 256]", "uint8 must be in range(0, 256), not 256"),
+        ("val(XRAM+5, uint8 * 3)", [5, 2, 3]),
         ("status.exit = 1", "cannot assign to 'status.exit'"), ("status.foo", "'status' has no attribute 'foo'"),
         ("status.foo = 1", "'status' has no attribute 'foo'"), ("status = 1", "cannot assign to 'status'"),
         ("status.a = 256", "status.a must be in range(0, 256), not 256"), ("status.pc = 65536", "status.pc must be in range(0, 65536), not 65536"),
@@ -63,7 +66,7 @@ def test_answers():
     errors = []
     for (line, want), answer in zip(cases, answers):
         word, _, value = answer.partition(" ")
-        value = json.loads(value)
+        value = ast.literal_eval(value)
         # A reason that is not told here is one of the operating system's.
         told = word == "fail" if want is None and value is not None else type(value) is type(want) and value == want
         if not told:
@@ -74,10 +77,10 @@ def test_answers():
 def test_file():
     """A file prints values, and its first failure ends it."""
     with open("game.txt", "w", encoding="utf-8") as f:
-        f.write("run 10\n1 + 1\nstderr\ninput \"bb\\r\"\nwait \"b\"\n\"é\" # é\nrun 1\nexpect uint8(5) = 3\n5\n")
+        f.write("run 10\n1 + 1\nstatus.exit is None\n[None, (1,)]\nstderr\ninput \"bb\\r\"\nwait \"b\"\n\"é\" # é\nrun 1\nexpect val(5, uint8) = 3\n5\n")
     ran = script("game.txt", None)
-    assert ran.returncode == 1 and ran.stdout == '2\n"err\\n"\n"é"\nb\n', ran.stdout
-    assert re.fullmatch(r"err\ngame.txt:8: invalid syntax: '='\nPC=\$\w{4} A=\$\w\w .* RESB=1 SEED=.* ROM=.*\n", ran.stderr), ran.stderr
+    assert ran.returncode == 1 and ran.stdout == '2\nTrue\n[None, (1,)]\n"err\\n"\n"é"\nb\n', ran.stdout
+    assert re.fullmatch(r"err\ngame.txt:10: invalid syntax: '='\nPC=\$\w{4} A=\$\w\w .* RESB=1 SEED=.* ROM=.*\n", ran.stderr), ran.stderr
     with open("game.txt", "w", encoding="utf-8") as f:
         f.write("run 10\nexpect status.running")
     ran = script("game.txt", None)
@@ -114,7 +117,7 @@ def test_devices():
         assert emu("gamepad[0]") == want and emu("gamepad[2]") == {"connected": True}, emu("gamepad")
         assert emu('gamepad[0]["start"] and gamepad[0].type == "eastern" and gamepad[2].type == None') is True
         emu("run 5")
-        assert emu("uint8(gamepad, 4)") == [0xE1, 0x24, 0, 0x0A] and emu("gamepad[0]") == want
+        assert emu("val(gamepad, uint8 * 4)") == [0xE1, 0x24, 0, 0x0A] and emu("gamepad[0]") == want
         assert fails("gamepad[0].lx = 128") == "lx must be in range(-128, 128), not 128" and fails("gamepad[0].lt = -1") == "lt must be in range(0, 256), not -1"
         assert fails("gamepad[0].type = \"sega\"") == "unknown gamepad type \"sega\"" and fails("gamepad[0].foo = 1") == "'gamepad' has no attribute 'foo'"
         assert fails("gamepad[4]") == "list index out of range" and fails("gamepad[4].a = 1") == "gamepad index must be in range(0, 4), not 4"
@@ -122,7 +125,7 @@ def test_devices():
         emu("gamepad[0].connected = 1")
         assert emu("gamepad[0]") == {"connected": True}
         emu("gamepad[0].connected = 0\ngamepad[2].connected = 0\nrun 2")
-        assert emu("gamepad") == [{}, {}, {}, {}] and emu("uint8(gamepad)") == 0
+        assert emu("gamepad") == [{}, {}, {}, {}] and emu("val(gamepad, uint8)") == 0
 
         # The mouse moves the pointer of the tablet too.
         assert emu("mouse") == {}
@@ -157,8 +160,8 @@ def test_devices():
 HELP = """
 help commands expressions
 expect wait run call pause continue input peek poke load start stop state screenshot wav profile
-name uint8 xram stdout stderr console clipboard status keyboard gamepad mouse tablet crc
-val addr size type overlay len hex
+name uint8 XRAM stdout stderr console clipboard status keyboard gamepad mouse tablet crc
+val sizeof class len hex
 """.split()
 COMMANDS = HELP[3 : HELP.index("name")]
 
@@ -176,10 +179,10 @@ def test_help():
             assert text.startswith("Usage:\n  ") == (word in COMMANDS) and "\nExamples:\n  " in text, word
             assert all(len(line) < 80 for line in text.split("\n") if line[:1] == " "), word
         for bits in range(8, 65, 8):
-            assert emu(f"? uint{bits}") == emu(f"help int{bits}") == emu("help xram")
+            assert emu(f"? uint{bits}") == emu(f"help int{bits}") == emu("help class")
         assert emu("help gamepad[0].a") == emu("help gamepad") and emu("help run to main") == emu("help run")
         assert "pause" in emu("help continue") and emu("help within") == emu("help wait")
-        for line, about in ("help nosuch", "nosuch"), ("help pad", "pad"), ("help sizeof", "sizeof"), ("help count", "count"), ("help .mouse", ".mouse"), ("help +", "+"), ("? 5", "5"), ("help wai # 5", "wai"):
+        for line, about in ("help nosuch", "nosuch"), ("help pad", "pad"), ("help addr", "addr"), ("help count", "count"), ("help .mouse", ".mouse"), ("help +", "+"), ("? 5", "5"), ("help wai # 5", "wai"):
             try:
                 emu(line)
             except rp6502.ScriptError as e:

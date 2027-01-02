@@ -4,10 +4,8 @@
 
 .include "sound.inc"
 
-        .xram
-        .segment PSG, at=$8000
-psg:    .res    64
-        .end
+        .segment PSG, at=$8000, in=XRAM
+psg:    uint8 * 64
 
 ; Sets the frequency, 440 Hz times 3, and the duty.
 .macro tone

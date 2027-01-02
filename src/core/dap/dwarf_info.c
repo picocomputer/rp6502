@@ -16,6 +16,7 @@
 #include "core/dap/dwarf_cursor.h"
 #include "core/dap/dwarf_elf.h"
 #include "core/dap/dwarf_line.h"
+#include "core/sys/sst.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +59,7 @@ enum
     DW_AT_const_value = 0x1c,
     DW_AT_producer = 0x25,
     DW_AT_address_class = 0x33,
+    DW_AT_artificial = 0x34,
     DW_AT_upper_bound = 0x2f,
     DW_AT_count = 0x37,
     DW_AT_data_member_location = 0x38,
@@ -448,6 +450,7 @@ typedef struct
     int64_t const_value;
     bool has_const_value;
     bool xram;
+    bool artificial;
     bool declaration;
     uint32_t decl_file; /* a number of the file table of the unit's line program */
     uint32_t decl_line; /* 0 for none */
@@ -983,10 +986,12 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth);
 
 /* Makes t an array of row, with the dimension of a subrange DIE, or NULL for one of which
  * nothing is known. count, size and name are for all dimensions together, as the editor
- * shows an array of C, where a dimension without a count, or with 0, is one element. */
+ * shows an array of C, where a dimension without a count, or with 0, is one element. One of
+ * assembly has the name that its source has. */
 static void array_of(dwarf_info_t *di, struct dtype *t, struct dtype *row, struct dtype *inner, const die_t *range)
 {
     char buf[160];
+    const bool rp6asm = range && di->units[range->unit].rp6asm;
     t->kind = DW_KIND_ARRAY;
     t->row = row;
     t->inner = inner;
@@ -994,7 +999,7 @@ static void array_of(dwarf_info_t *di, struct dtype *t, struct dtype *row, struc
     {
         t->counted = range->has_count;
         t->rows = (uint32_t)range->count;
-        const bool none = t->counted && !t->rows && di->units[range->unit].rp6asm;
+        const bool none = t->counted && !t->rows && rp6asm;
         const uint64_t total = (uint64_t)(row == inner ? 1 : row->count) * (none ? 0 : t->rows ? t->rows : 1);
         t->count = total > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)total;
     }
@@ -1002,6 +1007,12 @@ static void array_of(dwarf_info_t *di, struct dtype *t, struct dtype *row, struc
     t->size = size > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)size;
     snprintf(buf, sizeof buf, t->count ? "%s [%u]" : "%s []", inner && inner->name ? inner->name : "?", t->count);
     t->name = intern(di, buf);
+    if (rp6asm)
+    {
+        snprintf(buf, sizeof buf, "%s * %u", dwarf_type_plain(row), t->rows);
+        t->name = t->plain = intern(di, buf);
+        return;
+    }
     const struct dtype *base = row;
     while (base && base->kind == DW_KIND_ARRAY)
         base = base->row;
@@ -1184,8 +1195,8 @@ static struct dtype *build_type(cu_ctx *cu, int idx, int depth)
         t->name = d->name ? d->name : (char *)"?";
         break;
     }
-    for (struct dtype *in = t; di->units[d->unit].rp6asm && in && in->plain; in = in->row)
-        in->name = in->plain;
+    if (di->units[d->unit].rp6asm && t->plain)
+        t->name = t->plain;
     return t;
 }
 
@@ -1354,6 +1365,9 @@ static void parse_cu(cu_ctx *cu, const uint8_t *info, const uint8_t *cu_data,
             case DW_AT_address_class:
                 d.xram = v.u == 1; /* rp6asm.py marks a variable in XRAM so */
                 break;
+            case DW_AT_artificial:
+                d.artificial = v.kind != FV_U || v.u;
+                break;
             case DW_AT_const_value:
                 if (v.kind != FV_I && v.kind != FV_U)
                     break;
@@ -1464,7 +1478,7 @@ static const char *keep_path(void *user, const char *path)
 }
 
 /* The names of the units: their constants, variables, functions, labels and
- * structs. */
+ * structs and unions. */
 static void collect_names(cu_ctx *cu, const elf_image *im)
 {
     dwarf_info_t *di = cu->di;
@@ -1487,7 +1501,7 @@ static void collect_names(cu_ctx *cu, const elf_image *im)
         }
         if (d->parent < 0 || cu->dies[d->parent].tag != DW_TAG_compile_unit || !d->name || d->declaration)
             continue;
-        bool type = d->tag == DW_TAG_structure_type || d->tag == DW_TAG_typedef;
+        bool type = d->tag == DW_TAG_structure_type || d->tag == DW_TAG_union_type || d->tag == DW_TAG_typedef;
         bool code = (d->tag == DW_TAG_subprogram || d->tag == DW_TAG_label) && d->has_low;
         if (d->tag != DW_TAG_constant && d->tag != DW_TAG_variable && !type && !code)
             continue;
@@ -1502,7 +1516,7 @@ static void collect_names(cu_ctx *cu, const elf_image *im)
         n->value = d->tag == DW_TAG_constant ? d->const_value : d->low_pc;
         n->has_value = !d->gone;
         n->function = d->tag == DW_TAG_subprogram;
-        n->rp6asm = di->units[d->unit].rp6asm;
+        n->artificial = d->artificial;
         n->sized = code && d->has_byte_size;
         n->extent = n->sized ? d->byte_size : 0;
         if (d->decl_line && di->units[d->unit].has_lines)
@@ -1675,12 +1689,34 @@ static void collect_registers(dwarf_info_t *di, const elf_image *im)
     }
 }
 
+/* Whether rp6asm.py made the whole program. A unit has each label of it then, and the
+ * symbol table alone has the segments, the regions and the overlays. */
+static bool whole_rp6asm(const dwarf_info_t *di)
+{
+    for (int i = 0; i < di->nunits; i++)
+        if (!di->units[i].rp6asm)
+            return false;
+    return di->nunits > 0;
+}
+
+/* A region has no section, and its record says where it is. */
+static void place_region(const overlays_t *ov, dwarf_name_t *name)
+{
+    for (int i = 0; i < ov->nregions; i++)
+        if (!strcmp(ov->regions[i].name, name->name))
+        {
+            name->xram = ov->regions[i].xram;
+            name->overlay = ov->regions[i].overlay;
+        }
+}
+
 /* The symbol table has the names that no unit does, such as those of a library. */
 static void collect_symbols(dwarf_info_t *di, const elf_image *im)
 {
     uint32_t at, size, strings, strings_size;
     if (!symbol_table(im, &at, &size, &strings, &strings_size))
         return;
+    const bool made = whole_rp6asm(di);
     int known = di->nnames;
     if (known)
         qsort(di->names, (size_t)known, sizeof *di->names, name_cmp);
@@ -1711,11 +1747,14 @@ static void collect_symbols(dwarf_info_t *di, const elf_image *im)
         add->value = value;
         add->has_value = true;
         /* A register is absolute too, but it is a place in zero page. */
-        add->number = home == 0xFFF1 /* SHN_ABS */ && !reg;
+        add->number = home == 0xFFF1 /* SHN_ABS */ && !reg && !made;
         add->size = room;
         add->function = kind == 2 /* STT_FUNC */;
         add->overlay = overlays_of_section(di->ov, home);
         add->xram = home < di->ov->nsections && di->ov->in_xram[home];
+        add->made = made;
+        if (made)
+            place_region(di->ov, add);
     }
     qsort(di->names, (size_t)di->nnames, sizeof *di->names, name_cmp);
     int kept = 0;
@@ -2069,6 +2108,32 @@ bool dwarf_type_find(const dtype_t *t, const char *name, size_t len,
         }
     }
     return false;
+}
+
+#define NUMBER(bits, code, word) {.kind = DW_KIND_BASE, .size = (bits) / 8, .encoding = (code), .name = (char *)word #bits}
+#define NUMBERS(code, word)                                                                       \
+    {NUMBER(8, code, word), NUMBER(16, code, word), NUMBER(24, code, word), NUMBER(32, code, word), \
+     NUMBER(40, code, word), NUMBER(48, code, word), NUMBER(56, code, word), NUMBER(64, code, word)}
+static const struct dtype numbers[2][8] = {NUMBERS(DW_ATE_unsigned, "uint"), NUMBERS(DW_ATE_signed, "int")};
+
+#define DWARF_INFO_SST(X) X(SKIP, numbers)
+SST_TABLE(dwarf_info, DWARF_INFO_SST)
+
+const dtype_t *dwarf_type_number(int size, bool is_signed) { return &numbers[is_signed][size - 1]; }
+
+const dtype_t *dwarf_type_array(const dtype_t *row, uint32_t count, void *(*room)(void *user, size_t size), void *user)
+{
+    struct dtype *t = room(user, sizeof *t);
+    uint32_t size;
+    dwarf_type_measure(row, &size);
+    const uint64_t all = (uint64_t)size * count;
+    *t = (struct dtype){.kind = DW_KIND_ARRAY, .row = (struct dtype *)row, .rows = count, .counted = true,
+                        .size = all > UINT32_MAX ? UINT32_MAX : (uint32_t)all};
+    while (dwarf_type_kind(row) == DW_KIND_ARRAY)
+        row = row->row;
+    t->inner = (struct dtype *)row;
+    t->count = row && row->size ? t->size / row->size : 0;
+    return t;
 }
 
 const char *dwarf_type_enum_name(const dtype_t *t, int64_t value)

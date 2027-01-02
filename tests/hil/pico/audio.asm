@@ -7,18 +7,16 @@
 
 AUDIO_LOOPS = $FF00
 
-        .xram
-        .segment SAMPLES, at=$0000
-samples: .res   4 * 4096        ; nobody fills it, so PCM plays noise
-flooded: .res   64
-        .segment PSG, at=$C000
-psg:    .res    64
-        .segment OPL, at=$C100
-opl:    .res    256
-        .end
+        .segment SAMPLES, at=$0000, in=XRAM
+samples: uint8 * (4 * 4096)     ; nobody fills it, so PCM plays noise
+flooded: uint8 * 64
+        .segment PSG, at=$C000, in=XRAM
+psg:    uint8 * 64
+        .segment OPL, at=$C100, in=XRAM
+opl:    uint8 * 256
 
 .segment ZEROPAGE, at=$00
-pcm:    .res    uint8
+pcm:    uint8
 
 .segment CODE
 reset:  jsr     sounds_start

@@ -448,6 +448,14 @@ struct Client
     }
 };
 
+/* As the editor has a number. */
+std::string number_as_shown(unsigned n)
+{
+    char text[32];
+    snprintf(text, sizeof text, "%u ($%0*X)", n, n > 0xFF ? 4 : 2, n);
+    return text;
+}
+
 } // namespace
 
 #define ASSERT_TEXT(want, got)                       \
@@ -491,15 +499,15 @@ UTEST(dap, a_condition_with_an_error_stops_and_says_why_once)
     c.stop();
     ASSERT_TEXT(where + why + "\n", c.console);
 
-    c.at("main:", "uint8(draw) == 1");
-    ASSERT_TEXT("condition \"uint8(draw) == 1\": overlay 'castle' is not loaded",
+    c.at("main:", "val(draw, uint8) == 1");
+    ASSERT_TEXT("condition \"val(draw, uint8) == 1\": overlay 'castle' is not loaded",
                  c.next().description.value(""));
 
-    c.at("main:", "val(turns) == 9 == uint8(turns) and status.pc == main and status.a == $5A");
+    c.at("main:", "val(turns) == 9 == val(turns, uint8) and status.pc == main and status.a == $5A");
     ASSERT_TEXT("", c.next().description.value(""));
     ASSERT_TEXT("9 ($09)", c.value("val(turns)"));
     /* catches: a name that is its value in a condition, as in C. */
-    c.at("main:", "turns == $10 and not cold == -5 and steps[-3] == steps and len(steps) == 3 and overlay(turns) is None");
+    c.at("main:", "turns == $10 and not cold == -5 and steps[-3] == steps and len(steps) == 3 and status.exit is None");
     ASSERT_TEXT("", c.next().description.value(""));
     ASSERT_TEXT("10 ($0A)", c.value("val(turns)"));
 }
@@ -507,7 +515,7 @@ UTEST(dap, a_condition_with_an_error_stops_and_says_why_once)
 UTEST(dap, what_cannot_be_read_is_unverified)
 {
     Client c;
-    ASSERT_TRUE(c.at("main:", "uint8(turns.low[0] + nope) == 1").verified);
+    ASSERT_TRUE(c.at("main:", "val(turns.low[0] + nope, uint8) == 1").verified);
     /* catches: why an array of the program is not what is meant taken for a mistake, where the machine's is. */
     ASSERT_TRUE(c.at("main:", "len(gamepad[1:]) == 1").verified);
     dap::Breakpoint bp = c.at("main:", "turns ==");
@@ -519,6 +527,7 @@ UTEST(dap, what_cannot_be_read_is_unverified)
         {"(turns", "'(' was never closed"},
         {"turns)", "unmatched ')'"},
         {"val(turns) && 1", "invalid syntax: '&'"},
+        {"<val(turns) == %102", "invalid syntax: '2'"},
         {"val(turns) / 2", "expected an integer, not 'float'"},
         /* catches: a condition that changes what it asks for. */
         {"val(turns) = 5", "invalid syntax: '='"},
@@ -552,8 +561,10 @@ UTEST(dap, an_expression_says_what_is_wrong)
         {"turns is 5", "invalid syntax: '5'"},
         {"*turns", "invalid syntax: '*'"},
         {"draw[0]", "'draw' is not an array"},
-        {"uint8(draw)", "overlay 'castle' is not loaded"},
-        {"val(bare)", "'bare' has no type"},
+        {"val(draw, uint8)", "overlay 'castle' is not loaded"},
+        {"val(main)", "'main' has no type: val(main, uint8)"},
+        {"turns + steps", "cannot add two addresses"},
+        {"addr(turns)", "symbol 'addr' is not defined"},
         {"val(turns) = 1", "invalid syntax: '='"},
         {"turns += 1", "invalid syntax: '+='"},
         {"", "missing required argument"},
@@ -599,10 +610,10 @@ UTEST(dap, a_program_of_c_has_expressions_of_c)
         {"g_player.at.nope", "'pt_t' object has no attribute 'nope'"},
         {"&5", "cannot take the address of an rvalue"},
         {"$Q", "unknown register '$Q'"},
-        {"size(nope)", "symbol 'nope' is not defined"},
-        {"size(5)", "symbol '5' is not defined"},
-        {"size()", "symbol '' is not defined"},
-        {"size(sink", "'(' was never closed"},
+        {"sizeof(nope)", "symbol 'nope' is not defined"},
+        {"sizeof(5)", "symbol '5' is not defined"},
+        {"sizeof()", "symbol '' is not defined"},
+        {"sizeof(sink", "'(' was never closed"},
     };
     for (auto &[text, why] : wrong)
         ASSERT_TEXT(std::string("!") + why, c.value_or_error(text));
@@ -610,8 +621,8 @@ UTEST(dap, a_program_of_c_has_expressions_of_c)
     ASSERT_TEXT("!cannot assign to 'sink + 1'", c.set("sink + 1", "1"));
     ASSERT_TEXT("7", c.set("g_player.at.x", "g_player.lives * 2 + 1"));
     ASSERT_TEXT("7 (0x7)", c.value("g_player.at.x + 0"));
-    ASSERT_TEXT("true", c.value("size(g_player) == size(player_t) && size(g_player.at) == 2 * size(pt_t.x)") == "1 (0x1)" ? "true" : "false");
-    ASSERT_TEXT("2 (0x2)", c.value("size( sink )"));
+    ASSERT_TEXT("true", c.value("sizeof(g_player) == sizeof(player_t) && sizeof(g_player.at) == 2 * sizeof(pt_t.x)") == "1 (0x1)" ? "true" : "false");
+    ASSERT_TEXT("2 (0x2)", c.value("sizeof( sink )"));
     ASSERT_TEXT("-8 (0xFFFFFFFFFFFFFFF8)", c.value("-g_player.at.x - 1"));
     const dap::EvaluateResponse player = c.watch("g_player");
     ASSERT_TEXT("player_t", player.type.value(""));
@@ -681,41 +692,43 @@ UTEST(dap, a_watch_of_assembly)
     ASSERT_TEXT("uint16", turns.type.value(""));
     ASSERT_TEXT("0", turns.result);
     ASSERT_TEXT("0x0010", turns.memoryReference.value(""));
-    c.line("val(balls[1]. x) = -7\nval(balls[1].spin) = [3, -4]\nuint16(balls[1].y) = 9");
+    c.line("val(balls[1]. x) = -7\nval(balls[1].spin) = [3, -4]\nval(balls[1].y) = [9, 0]");
     const dap::EvaluateResponse ball = c.watch("balls[val(goes) + 1]");
     ASSERT_TEXT("Ball", ball.type.value(""));
     ASSERT_TEXT("Ball", ball.result);
-    ASSERT_TEXT("x int16 -7|y word 9|spin int8[2] int8[2]|", c.parts(ball.variablesReference));
+    ASSERT_TEXT("x int16 -7|y uint8 * 2 uint8 * 2|spin int8 * 2 int8 * 2|", c.parts(ball.variablesReference));
     ASSERT_TEXT("[0] int8 3|[1] int8 -4|", c.parts(c.part(ball.variablesReference, "spin")));
     ASSERT_TEXT("[0] int8 -1|[1] int8 0|[2] int8 127|", c.parts(c.watch("steps").variablesReference));
     ASSERT_TEXT("127", c.watch("steps[-1]").result);
     ASSERT_TEXT("Ball", c.watch("balls[-1]").type.value(""));
-    ASSERT_TEXT("[3, 2, true]", c.value("[len(steps), len(val(steps)[1:]), overlay(steps) is None]"));
-    ASSERT_TEXT("\"segment\"", c.value("type(CODE)"));
+    ASSERT_TEXT("[3, 2, True]", c.value("[len(steps), len(val(steps)[1:]), status.exit is None]"));
     const std::string main = std::to_string(c.address("main"));
-    static const char *const cases[][2] = {
+    const std::string low = number_as_shown((c.address("main") & 0xFF) + 1);
+    const char *const cases[][2] = {
         {"balls[1].spin[1]", "-4"},
         {"(cold)", "-5"},
         {"bare", "65531"},
-        {"size(ball)", "6 ($06)"},
-        {"size(Ball)", "6 ($06)"},
-        {"size(Ball.spin)", "2 ($02)"},
+        {"sizeof(ball)", "6 ($06)"},
+        {"sizeof(Ball)", "6 ($06)"},
+        {"sizeof(Ball.spin)", "2 ($02)"},
+        {"Ball", "\"Ball\""},
         {"turns + 1", "17 ($11)"},
-        {"addr(turns)", "16 ($10)"},
+        {"<main+1", low.c_str()},
+        {"XRAM+$1000", "4096 ($1000)"},
+        {"XRAM", "0 ($00)"},
         {"val(cold)", "-5"},
         {"val(stars)", "18446744073709551615 ($FFFFFFFFFFFFFFFF)"},
-        {"val(balls[1])", "{\"x\": -7, \"y\": null, \"spin\": [3, -4]}"},
+        {"val(balls[1])", "(-7, [9, 0], [3, -4])"},
+        {"val(balls[1]).spin", "[3, -4]"},
         {"val(steps)[2]", "127 ($7F)"},
-        {"none", "int8[0]"},
-        {"uint8(turns) == 0 and not val(goes)", "true"},
-        {"type(balls)", "\"Ball[3]\""},
-        {"overlay(turns)", "null"},
-        {"overlay(draw)", "\"castle\""},
+        {"none", "int8 * 0"},
+        {"val(turns) == 0 and not val(goes)", "True"},
+        {"val(ball.x, Ball) == val(ball)", "True"},
         {"status.a", "90 ($5A)"},
         {"status.pc - main", "0 ($00)"},
         {"$A", "10 ($0A)"},
         {"$205", "517 ($0205)"},
-        {"mouse.left", "false"},
+        {"mouse.left", "False"},
     };
     for (auto &[text, value] : cases)
         ASSERT_TEXT(value, c.value_or_error(text));
@@ -747,11 +760,13 @@ UTEST(dap, a_change_of_assembly)
     ASSERT_TEXT("-300", c.value("ball.x"));
     ASSERT_TEXT("-9", c.set("val(balls[1 + 1].spin[1])", "-9"));
     ASSERT_TEXT("-9", c.value("balls[2].spin[1]"));
-    ASSERT_TEXT("[1, 2] ", c.set("uint8(bare, 2)", "[1, 2]") + " ");
+    ASSERT_TEXT("[1, 2] ", c.set("val(bare, uint8 * 2)", "[1, 2]") + " ");
     ASSERT_TEXT("513", c.value("bare"));
-    ASSERT_TEXT("7", c.set("mote", "7"));
-    ASSERT_TEXT("7 ($07)", c.value("uint16(mote)"));
-    ASSERT_TEXT("int8[3]", c.set("steps", "[5]"));
+    ASSERT_TEXT("uint8 * 2", c.set("mote", "[7, 8]"));
+    ASSERT_TEXT("2055 ($0807)", c.value("val(mote, uint16)"));
+    ASSERT_TEXT("int8 * 3", c.set("steps", "[5, 0, 127]"));
+    ASSERT_TEXT("Ball", c.set("balls[2]", "(1, [2, 0], [3, 4])"));
+    ASSERT_TEXT("(1, [2, 0], [3, 4])", c.value("val(balls[2])"));
     ASSERT_TEXT("[5, 0, 127]", c.value("val(steps)"));
     ASSERT_TEXT("2 ($02)", c.set("status.x", "2"));
     /* Registers and the scopes. */
@@ -762,19 +777,17 @@ UTEST(dap, a_change_of_assembly)
     ASSERT_TEXT("6", c.set(3, "bare", "val(steps[0]) + 1"));
     const dap::integer balls = c.watch("balls").variablesReference, ball = c.part(balls, "[1]");
     ASSERT_TEXT("8", c.set(ball, "x", "8"));
-    ASSERT_TEXT("9", c.set(ball, "y", "9"));
+    ASSERT_TEXT("9", c.set(c.part(ball, "y"), "[0]", "9"));
     ASSERT_TEXT("-1", c.set(c.part(ball, "spin"), "[1]", "-1"));
-    /* What has no type shows its numbers, which have no names of their own. */
     const dap::integer pair = c.watch("pair").variablesReference;
-    ASSERT_TEXT("[0] word 1|[1] word 2|", c.parts(pair));
+    ASSERT_TEXT("[0] uint16 1|[1] uint16 2|", c.parts(pair));
     ASSERT_TEXT("513", c.set(pair, "[1]", "$201"));
-    ASSERT_TEXT("[1, 513]", c.value("uint16(pair, 2)"));
-    ASSERT_TEXT("!'pair' is not an array", c.value_or_error("pair[1]"));
-    ASSERT_TEXT("[8, 9, 255]", c.value("[val(balls[1].x), uint16(balls[1].y), uint8(balls[1].spin[1])]"));
+    ASSERT_TEXT("[1, 513]", c.value("val(pair)"));
+    ASSERT_TEXT("[8, 9, -1]", c.value("[val(balls[1].x), val(balls[1]).y[0], val(balls[1].spin[1])]"));
     static const char *const wrong[][3] = {
         {"turns", "70000", "uint16 must be in range(0, 65536), not 70000"},
         {"ball.x", "40000", "int16 must be in range(-32768, 32768), not 40000"},
-        {"ball", "1", "cannot assign to a whole struct: 'ball'"},
+        {"ball", "1", "expected a tuple for 'Ball', not 'int'"},
         {"main", "1", "cannot assign to 'main'"},
         {"turns + 1", "1", "cannot assign to 'turns + 1'"},
         {"turns", "7 / 2", "expected an integer, not 'float'"},
@@ -782,13 +795,14 @@ UTEST(dap, a_change_of_assembly)
         {"turns", "", "missing required argument"},
         {"\"a", "b\"", "unterminated string literal"},
         {"draw", "1", "cannot assign to 'draw'"},
+        {"steps", "[1]", "expected a list of 3, got 1"},
         {"status.a", "300", "status.a must be in range(0, 256), not 300"},
         {"nope", "1", "symbol 'nope' is not defined"},
     };
     for (auto &[to, value, why] : wrong)
         ASSERT_TEXT(std::string("!") + why, c.set(to, value));
     ASSERT_TEXT("!int8 must be in range(-128, 128), not 200", c.set(c.part(ball, "spin"), "[0]", "200"));
-    ASSERT_TEXT("!cannot assign to a whole struct: 'balls[1]'", c.set(balls, "[1]", "1"));
+    ASSERT_TEXT("!expected a tuple for 'Ball', not 'int'", c.set(balls, "[1]", "1"));
     ASSERT_TEXT("0", c.value("turns"));
     c.happened();
     /* A program that stands elsewhere is shown there. */
@@ -807,7 +821,7 @@ UTEST(dap, a_watch_changes_nothing)
     c.configured();
     ASSERT_TEXT("ok\nok", c.line("input \"hi\\n\"\nwait \"hi\\n\""));
     ASSERT_TEXT("\"err\\n\"", c.value("stderr"));
-    ASSERT_TEXT("true", c.value("\"rr\" in stderr"));
+    ASSERT_TEXT("True", c.value("\"rr\" in stderr"));
     ASSERT_TEXT("\"err\\n\"", c.value("stderr"));
     ASSERT_TEXT("\"err\\n\"", c.line("stderr"));
     ASSERT_TEXT("\"\"", c.value("stderr"));
@@ -830,7 +844,7 @@ UTEST(dap, a_logpoint_of_assembly)
     ASSERT_TEXT("breakpoint", c.stop().reason);
     ASSERT_TEXT("3", c.value("turns"));
     std::lock_guard<std::mutex> lk(c.mutex);
-    ASSERT_TEXT("2 2 17 int8[3] [-1, 0, 127] Ball true -5 {nope?} {val(turns) = 9?} \"\"\n", c.console);
+    ASSERT_TEXT("2 2 17 int8 * 3 [-1, 0, 127] Ball True -5 {nope?} {val(turns) = 9?} \"\"\n", c.console);
 }
 
 /* catches: a number with a sign that is shown without it, or that compares without it. */
@@ -846,13 +860,13 @@ UTEST(dap, a_number_of_assembly_has_its_sign)
     for (const dap::Variable &v : c.send(globals).variables)
         if (v.name == "cold" || v.name == "depth" || v.name == "bare" || v.name == "debt")
             shown += v.name + " " + v.type.value("") + " " + v.value + "|";
-    ASSERT_TEXT("cold int16 -5|depth int24 -100000|debt int64 -2|bare word 65531|", shown);
+    ASSERT_TEXT("cold int16 -5|depth int24 -100000|debt int64 -2|bare uint16 65531|", shown);
     /* catches: the type of a struct of assembly with the word of C before it. */
     shown.clear();
     for (const dap::Variable &v : c.send(globals).variables)
         if (v.name == "ball" || v.name == "balls" || v.name == "steps")
             shown += v.name + " " + v.type.value("") + "|";
-    ASSERT_TEXT("steps int8[3]|ball Ball|balls Ball[3]|", shown);
+    ASSERT_TEXT("steps int8 * 3|ball Ball|balls Ball * 3|", shown);
     ASSERT_TEXT("-5", c.value("cold"));
     ASSERT_TEXT("-1", c.value("steps[0]"));
     ASSERT_TEXT("18446744073709551615", c.value("stars"));
@@ -884,23 +898,60 @@ UTEST(dap, a_data_breakpoint_has_a_condition)
     char id[32];
     snprintf(id, sizeof id, "%04X:2:balls[1].spin", c.address("balls[1].spin"));
     ASSERT_TEXT(id, c.send(info).dataId.get<dap::string>());
-    /* catches: a row of the scopes that is taken for a part of the machine with its name. */
+    /* catches: an address that is taken for a part of the machine with its name. */
     info.name = "mouse";
-    ASSERT_TEXT("not a memory location", c.send(info).description);
+    snprintf(id, sizeof id, "%04X:1:mouse", c.address("ROOM.mouse"));
+    ASSERT_TEXT(id, c.send(info).dataId.get<dap::string>());
     info.variablesReference = 3;
-    snprintf(id, sizeof id, "%04X:1:", c.address("addr(mouse)"));
     ASSERT_TEXT(id, c.send(info).dataId.get<dap::string>());
     /* catches: a hover on that name in the source that shows the machine's. */
     ASSERT_TEXT("uint8", c.watch("mouse", "hover").type.value(""));
     ASSERT_TEXT("", c.watch("mouse").type.value(""));
+    /* Any address is a place, of a byte when nothing tells. */
     info.variablesReference = {};
-    info.name = "turns + 1";
-    ASSERT_TEXT("not a memory location", c.send(info).description);
+    static const char *const places[][2] = {{"turns + 1", "0011:1:turns + 1"}, {"XRAM+$1000", "11000:1:XRAM+$1000"}, {"$10", "0010:1:$10"}, {"main - main + 5", "0005:1:main - main + 5"}};
+    for (auto &[text, want] : places)
+    {
+        info.name = text;
+        ASSERT_TEXT(want, c.send(info).dataId.get<dap::string>());
+    }
+    info.name = "nope";
+    ASSERT_TEXT("symbol 'nope' is not defined", c.send(info).description);
     const dap::Breakpoint in_xram = c.on_write("mote", "");
     ASSERT_TRUE(in_xram.verified);
     dap::StoppedEvent far = c.next();
     ASSERT_TEXT("data breakpoint", far.reason);
     ASSERT_TEXT(std::to_string(in_xram.id.value(0)) + " ", Client::ids(far));
+}
+
+/* catches: one that is set from a row of the variables and stops for what another
+ * overlay has at the address, unlike one that is set by its name. */
+UTEST(dap, a_data_breakpoint_of_a_row_knows_its_overlay)
+{
+    Client c;
+    c.at_main();
+    dap::DataBreakpointInfoRequest info;
+    dap::SetDataBreakpointsRequest r;
+    dap::VariablesRequest globals;
+    globals.variablesReference = 3;
+    for (const dap::Variable &v : c.send(globals).variables)
+        if (v.name == "balls")
+            info.variablesReference = v.variablesReference;
+    info.name = "[1]";
+    const std::string id = c.send(info).dataId.get<dap::string>();
+    ASSERT_TEXT(":balls[1]", id.substr(id.rfind(':')));
+    info.variablesReference = 3;
+    info.name = "bricks";
+    dap::DataBreakpoint bp;
+    bp.dataId = c.send(info).dataId.get<dap::string>();
+    bp.accessType = "write";
+    r.breakpoints.push_back(bp);
+    c.send(r);
+    ASSERT_TRUE(c.send(r).breakpoints.at(0).verified);
+    /* The castle is copied there, and is not loaded before most of it is. */
+    c.at("draw:");
+    c.set("goes", "1");
+    ASSERT_TEXT("breakpoint", c.next().reason);
 }
 
 UTEST(dap, a_function_breakpoint_has_a_condition)
@@ -1002,7 +1053,7 @@ UTEST(dap, the_editor_is_told_of_a_breakpoint_of_the_overlay)
     dap::StoppedEvent ev = c.next();
     ASSERT_TEXT("breakpoint", ev.reason);
     ASSERT_TEXT(std::to_string(id) + " ", Client::ids(ev));
-    ASSERT_TEXT("true", c.line("status.pc == second"));
+    ASSERT_TEXT("True", c.line("status.pc == second"));
 }
 
 /* catches: a breakpoint of the overlay that is there twice, or under another
@@ -1019,7 +1070,7 @@ UTEST(dap, the_list_of_the_editor_has_the_breakpoint_of_the_overlay)
     ASSERT_TRUE(bp.verified);
     dap::StoppedEvent ev = c.next();
     ASSERT_TEXT(std::to_string(id) + " ", Client::ids(ev));
-    ASSERT_TEXT("true", c.line("status.pc == second"));
+    ASSERT_TEXT("True", c.line("status.pc == second"));
     /* The condition that the editor gave it since is asked. */
     c.at("second:", "goes == 9"); /* which is not so */
     ASSERT_TEXT("ok", c.line("run 3"));
@@ -1088,7 +1139,7 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_emulator)
         ASSERT_TEXT("breakpoint", ev.reason);
         ASSERT_TEXT("breakpoint of the emulator", ev.description.value(""));
         ASSERT_TEXT("", Client::ids(ev));
-        ASSERT_TEXT("true", c.line("status.pc == second"));
+        ASSERT_TEXT("True", c.line("status.pc == second"));
         c.at("reset:"); /* the editor's is taken away */
     }
     /* Switched off, it is still the one breakpoint there, and stops nothing. */
@@ -1100,13 +1151,13 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_emulator)
     ASSERT_TEXT("breakpoint of the emulator", c.next().description.value(""));
     /* One on a value says what it is. */
     c.window('c', second);
-    const int comes = std::stoi(c.line("uint8(turns)")) + 3;
+    const int comes = std::stoi(c.line("val(turns, uint8)")) + 3;
     char text[80];
     snprintf(text, sizeof text, "breakpoint of the emulator: turns: Byte == $%02X", comes);
     c.window('b', c.address("turns"), comes);
     c.happened();
     ASSERT_TEXT(text, c.next().description.value(""));
-    ASSERT_EQ(comes, std::stoi(c.line("uint8(turns)")));
+    ASSERT_EQ(comes, std::stoi(c.line("val(turns, uint8)")));
     /* And one on a write. */
     c.window('w', c.address("turns"));
     c.happened();
@@ -1119,7 +1170,7 @@ UTEST(dap, the_editor_leaves_the_breakpoints_of_the_emulator)
     c.window('o', c.address("turns"));
     const int pushed = 0x100 + std::stoi(c.line("status.sp"));
     c.window('w', (uint16_t)pushed);
-    ASSERT_TEXT("ok", c.line("uint8(goes) = 1"));
+    ASSERT_TEXT("ok", c.line("val(goes) = 1"));
     c.happened();
     snprintf(text, sizeof text, "breakpoint of the emulator: $%04X: Written", pushed);
     ASSERT_TEXT(text, c.next().description.value(""));
@@ -1156,14 +1207,14 @@ UTEST(console, a_line_is_answered)
     Client c;
     c.at_main();
     ASSERT_TEXT("3", c.line("1 + 2"));
-    ASSERT_TEXT("ok", c.line("uint8(deep) = 7"));
-    ASSERT_TEXT("7", c.line("uint8(deep)"));
+    ASSERT_TEXT("ok", c.line("val(deep) = 7"));
+    ASSERT_TEXT("7", c.line("val(deep)"));
     ASSERT_TEXT("7 ($07)", c.value("val(deep)"));
     ASSERT_TEXT("!symbol 'nope' is not defined", c.line("nope"));
     ASSERT_TEXT("ok", c.line("# nothing"));
-    ASSERT_TEXT("ok\n9\n\"a\"", c.line("uint8(deep) = 9\nuint8(deep)\n\"a\""));
-    ASSERT_TEXT("1\nsymbol 'nope' is not defined", c.line("1\nnope\nuint8(deep) = 1").substr(1));
-    ASSERT_TEXT("9", c.line("uint8(deep)"));
+    ASSERT_TEXT("ok\n9\n\"a\"", c.line("val(deep) = 9\nval(deep)\n\"a\""));
+    ASSERT_TEXT("1\nsymbol 'nope' is not defined", c.line("1\nnope\nval(deep) = 1").substr(1));
+    ASSERT_TEXT("9", c.line("val(deep)"));
     ASSERT_TEXT("", c.happened());
 }
 
@@ -1185,7 +1236,7 @@ UTEST(console, a_held_program_is_held_again)
     ASSERT_TEXT("both", c.send(r).stackFrames.at(0).name);
     ASSERT_TEXT("ok", c.line("continue"));
     ASSERT_TEXT("> ", c.happened("> "));
-    ASSERT_TEXT("ok\ntrue", c.line("pause # here\nstatus.pc == status.pc"));
+    ASSERT_TEXT("ok\nTrue", c.line("pause # here\nstatus.pc == status.pc"));
     ASSERT_TEXT("pause ", c.happened("pause "));
 }
 
@@ -1209,7 +1260,7 @@ UTEST(console, what_runs_a_free_program_holds_it)
     c.go();
     ASSERT_TEXT("!symbol 'nope' is not defined", c.line("run to nope"));
     ASSERT_TEXT("", c.happened());
-    ASSERT_TEXT("ok\ntrue", c.line("run to second\nstatus.pc == second"));
+    ASSERT_TEXT("ok\nTrue", c.line("run to second\nstatus.pc == second"));
     ASSERT_TEXT("pause ", c.happened("pause "));
     c.go();
     ASSERT_TEXT("ok\n42", c.line("call twice 21\nstatus.a"));
@@ -1231,9 +1282,9 @@ UTEST(console, others_work_while_a_line_waits)
 {
     Client c;
     c.at_main();
-    ASSERT_TEXT("ok", c.line("uint8(deep) = 0"));
-    auto first = c.type("wait uint8(deep) == 5 within 100000");
-    auto second = c.type("uint8(deep) = 6");
+    ASSERT_TEXT("ok", c.line("val(deep) = 0"));
+    auto first = c.type("wait val(deep) == 5 within 100000");
+    auto second = c.type("val(deep) = 6");
     ASSERT_TRUE(Client::waits(first));
     ASSERT_TRUE(Client::waits(second));
     for (int i = 0; i < 50; i++)
@@ -1252,7 +1303,7 @@ UTEST(console, others_work_while_a_line_waits)
     ASSERT_TEXT("pause ", c.happened("pause "));
 
     /* It was held, and is let go meanwhile. */
-    auto again = c.type("wait uint8(deep) == 5 within 100000");
+    auto again = c.type("wait val(deep) == 5 within 100000");
     ASSERT_TRUE(Client::waits(again));
     ASSERT_TEXT("ok", c.line("continue"));
     c.send(five);
@@ -1270,7 +1321,7 @@ UTEST(console, a_pause_ends_what_waits)
         auto second = c.type("run 100000");
         ASSERT_TRUE(Client::waits(first));
         if (typed)
-            ASSERT_TEXT("ok\ntrue", c.line("pause\nstatus.running"));
+            ASSERT_TEXT("ok\nTrue", c.line("pause\nstatus.running"));
         else
             c.pause();
         ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(first)).substr(0, 25));
@@ -1282,7 +1333,7 @@ UTEST(console, a_pause_ends_what_waits)
     ASSERT_TRUE(Client::waits(call));
     c.pause();
     ASSERT_TEXT("!the program stopped at $", Client::answer(std::move(call)).substr(0, 25));
-    ASSERT_TEXT("true", c.line("status.pc >= forever and status.pc < recurse"));
+    ASSERT_TEXT("True", c.line("status.pc >= forever and status.pc < recurse"));
 }
 
 /* catches: a breakpoint or a step of the user that a line loses. */
@@ -1293,7 +1344,7 @@ UTEST(console, breakpoints_of_the_user_stay)
     c.at("second:");
     ASSERT_TEXT("!the program stopped at $", c.line("wait 0").substr(0, 25));
     ASSERT_TEXT("> breakpoint ", c.happened("> breakpoint "));
-    ASSERT_TEXT("true", c.line("status.pc == second"));
+    ASSERT_TEXT("True", c.line("status.pc == second"));
     /* One where a line of a held program ends has been seen. */
     ASSERT_TEXT("ok", c.line("run to second"));
     ASSERT_TEXT("> pause ", c.happened("> pause "));
@@ -1333,7 +1384,7 @@ UTEST(console, a_program_that_exited)
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
     ASSERT_TEXT("> exited ", c.happened("> exited "));
-    ASSERT_TEXT("false", c.line("status.running"));
+    ASSERT_TEXT("False", c.line("status.running"));
     auto line = c.type("wait 0 within 100000");
     ASSERT_TRUE(Client::waits(line));
     ASSERT_TEXT("> ", c.happened("> "));
@@ -1359,7 +1410,7 @@ UTEST(console, a_program_that_exited)
                         start + "|",
                     c.changes);
     }
-    ASSERT_TEXT("true", c.line("status.pc == reset"));
+    ASSERT_TEXT("True", c.line("status.pc == reset"));
     ASSERT_TEXT("ok", c.line("stop"));
     ASSERT_TEXT("exited", c.stop().reason);
     c.at("main:");
@@ -1367,7 +1418,7 @@ UTEST(console, a_program_that_exited)
     ASSERT_TEXT("ok", c.line("load \"" TEST_FIXTURE "\""));
     ASSERT_TEXT("breakpoint", c.stop().reason);
     ASSERT_TEXT("> breakpoint ", c.happened("> breakpoint "));
-    ASSERT_TEXT("true", c.line("status.pc == main"));
+    ASSERT_TEXT("True", c.line("status.pc == main"));
 }
 
 UTEST(console, what_the_program_prints_is_in_both)
@@ -1389,9 +1440,9 @@ UTEST(console, only_the_text_of_the_program_comes)
     c.configured();
     std::string lines;
     for (char ch : std::string("\x1B[0;37;40m\x1B]104\aa\x1B(Bb\x1B[?25lc\x1BY  d\x1BPno\n\x1B\\e\x1B[1\x18" "f\t\x01\x7F.\r\n"))
-        lines += "poke uint8($FFE1) " + std::to_string((unsigned char)ch) + "\n";
+        lines += "poke $FFE1 " + std::to_string((unsigned char)ch) + "\n";
     ASSERT_TEXT("ok", c.line(lines).substr(0, 2));
-    ASSERT_TEXT("true", c.line("\"[0;37;40m\" in stdout"));
+    ASSERT_TEXT("True", c.line("\"[0;37;40m\" in stdout"));
     c.happened();
     std::lock_guard<std::mutex> lk(c.mutex);
     ASSERT_TEXT("abcdef\t.\n|", c.output);

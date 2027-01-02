@@ -1,24 +1,38 @@
-; Segments of XRAM beside those of RAM, for test_program.c: each memory has
-; lines with no .segment at $0200, and a named segment of XRAM gets bytes from
-; outside .xram.
+; Segments of XRAM beside those of RAM, for test_program.c: both memories have
+; lines at $0200, and a segment without in= is in XRAM, as its region is.
 
 .include "rp6asm.inc"
 
 reset:  lda #<shade             ; org_0200 of RAM
         rts
-count:  uint8  0, 0
+count:  uint8([0, 0])
 
-.xram
-.region  video, at=$0000, max=$0100, holds=(PICTURE)
-.segment SPRITES, at=$8000, init=res
-sprites: .res 16
-.org $0200                      ; org_0200 of XRAM
+.region video, at=$0000, max=$0100, holds=(PICTURE), in=XRAM
+.segment SPRITES, at=$8000, init=res, in=XRAM
+sprites: uint8 * 16
+.segment SHADES, at=$0200, in=XRAM
 shade:  .byte 1, 2, 3, 4
-        .res 4
-.end
+        uint8 * 4
 
-.segment PICTURE                ; in XRAM, as its region is
+.segment PICTURE                ; in XRAM, as video is
 picture: .byte 5, 6
 .in SPRITES
-more:   .res 8
+more:   uint8 * 8
+.end
+
+.region near, at=$1000, max=$1100
+.region far, at=$1000, max=$1100, in=XRAM
+.overlay cellar, in=near
+.segment CELLAR
+lamp:   uint8(1)
+.end
+.overlay attic, in=far
+.segment ATTIC
+lamp:   uint8(2)
+.end
+.asset "cellar"
+        .byte bytes(cellar)
+.end
+.asset "attic"
+        .byte bytes(attic)
 .end

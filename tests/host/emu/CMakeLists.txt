@@ -272,9 +272,10 @@ rp6502_test_rom(dialects host/emu/dialects.asm)
 rp6502_test_rom(xsegments host/emu/xsegments.asm)
 # Overlays that the ROM loads in part.
 rp6502_test_rom(stages host/emu/stages.asm)
-rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom xsegments_rom stages_rom
+rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom dialects_rom xsegments_rom stages_rom symbols_roms
     SOURCES test_program.c ${RP6502_EMU_SCRIPT} DEFS TEST_OVERLAYS="${OVERLAYS_ROM}" TEST_DIALECTS="${DIALECTS_ROM}"
-        TEST_XSEGMENTS="${XSEGMENTS_ROM}" TEST_STAGES="${STAGES_ROM}" TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.elf")
+        TEST_XSEGMENTS="${XSEGMENTS_ROM}" TEST_STAGES="${STAGES_ROM}" TEST_OPTIMIZED="${CMAKE_CURRENT_LIST_DIR}/dwopt.elf"
+        TEST_SYMBOLS="${_folder}/adventure.elf")
 
 # With the machine's end of the event queue, which boots a ROM that the window
 # opens, two ROMs that have an ELF file beside them, and the script language,
@@ -297,6 +298,6 @@ add_custom_command(OUTPUT ${EXPR_CASES}
     COMMENT "Generating the expression test cases"
     VERBATIM)
 add_custom_target(expr_cases DEPENDS ${EXPR_CASES})
-rp6502_add_test(expr ROM ${EXPR_CASES} DEPENDS expr_cases
-    SOURCES test_expr.c ${RP6502_SRC}/host/sokol/cli/expr.c
+rp6502_add_test(expr LIBS emu_core_test ROM ${EXPR_CASES} DEPENDS expr_cases
+    SOURCES test_expr.c ${RP6502_SRC}/host/sokol/cli/class.c ${RP6502_SRC}/host/sokol/cli/expr.c
         ${RP6502_SRC}/host/sokol/cli/value.c)

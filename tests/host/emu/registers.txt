@@ -4,35 +4,35 @@
 
 wait "Would you like instructions?"
 run 2
-expect uint8($FFF1, 2) == [$80, $FE]
+expect val($FFF1, uint8 * 2) == [$80, $FE]
 
-uint8($FFE5) = [$01, $00, $10]
-poke uint8($FFE4) $41
-poke uint8($FFE4) $42
-expect uint8(xram($1000), 2) == [$41, $42]
-expect uint16($FFE6) == $1002
+val($FFE5, uint8 * 3) = [$01, $00, $10]
+poke $FFE4 $41
+poke $FFE4 $42
+expect val(XRAM+$1000, uint8 * 2) == [$41, $42]
+expect val($FFE6, uint16) == $1002
 
 # RW0 steps as it is read.
-uint16($FFE6) = $1000
-expect uint16($FFE6) == $1000
-peek uint8($FFE4)
-expect uint16($FFE6) == $1001
-peek uint8($FFE4)
-expect uint16($FFE6) == $1002
+val($FFE6, uint16) = $1000
+expect val($FFE6, uint16) == $1000
+peek $FFE4
+expect val($FFE6, uint16) == $1001
+peek $FFE4
+expect val($FFE6, uint16) == $1002
 
-poke uint8($FFE1) $41
+poke $FFE1 $41
 expect "A"
 
 # A read of T1CL on the bus clears the T1 flag in IFR.
-poke uint8($FFDD) $7F
-poke uint8($FFD4, 2) [$10, $00]
+poke $FFDD $7F
+poke $FFD4 [$10, $00]
 run 1
-expect uint8($FFDD) == $40
-uint8($FFD4)
-expect uint8($FFDD) == $40
-peek uint8($FFD4)
-expect uint8($FFDD) == $00
-uint8($FFDD) = $40
-expect uint8($FFDD) == $40
-uint8($FFDD) = 0
-expect uint8($FFDD) == $00
+expect val($FFDD, uint8) == $40
+val($FFD4, uint8)
+expect val($FFDD, uint8) == $40
+peek $FFD4
+expect val($FFDD, uint8) == $00
+val($FFDD, uint8) = $40
+expect val($FFDD, uint8) == $40
+val($FFDD, uint8) = 0
+expect val($FFDD, uint8) == $00

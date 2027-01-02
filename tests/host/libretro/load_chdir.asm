@@ -3,12 +3,11 @@
 
 .include "test.inc"
 
-        .xram
-        .segment MADE, at=$0100
-made:   .res uint8
-moved:  .res uint8
-        .end
+        .segment MADE, at=$0100, in=XRAM
+made:   uint8
+moved:  uint8
 
+        .segment CODE
 reset:  store   RIA_STEP0, 1
         store   RIA_ADDR0, <made
         store   RIA_ADDR0+1, >made

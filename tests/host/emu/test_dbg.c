@@ -315,11 +315,11 @@ UTEST(dbg, an_opened_rom_brings_its_own_program)
     dbg_clear_breakpoints();
     dbg_set_active(true);
     ASSERT_TRUE(program_open_beside(TEST_OVERLAYS));
-    program_place_t was, is;
+    program_value_t was, is;
     char why[128];
     ASSERT_EQ(program_places("reset", 5, &was, 1, why, sizeof why), 1);
-    const int id = dbg_bp_window_add(DBG_BP_BYTE, was.addr, was.overlay, DBG_BP_EQ, 0, "reset");
-    const int sum = dbg_bp_window_add(DBG_BP_BYTE, was.addr + 2, was.overlay, DBG_BP_EQ, 0, "(reset + 1) * 1 + 1");
+    const int id = dbg_bp_window_add(DBG_BP_BYTE, was.value, was.overlay, DBG_BP_EQ, 0, "reset");
+    const int sum = dbg_bp_window_add(DBG_BP_BYTE, was.value + 2, was.overlay, DBG_BP_EQ, 0, "(reset + 1) * 1 + 1");
     dbg_request_pause();
     emu_frames(1);
     ASSERT_TRUE(dbg_is_stopped());
@@ -327,10 +327,10 @@ UTEST(dbg, an_opened_rom_brings_its_own_program)
     ASSERT_FALSE(dbg_is_stopped());
     ASSERT_TRUE(program_path() && strstr(program_path(), "dialects.elf"));
     ASSERT_EQ(program_places("reset", 5, &is, 1, why, sizeof why), 1);
-    ASSERT_NE(is.addr, was.addr);
-    ASSERT_EQ(dbg_bp_find(id)->addr, is.addr);
+    ASSERT_NE(is.value, was.value);
+    ASSERT_EQ(dbg_bp_find(id)->addr, is.value);
     /* catches: an expression that keeps the place it was worked out to when another build moves its symbol. */
-    ASSERT_EQ(dbg_bp_find(sum)->addr, is.addr + 2);
+    ASSERT_EQ(dbg_bp_find(sum)->addr, is.value + 2);
     /* A ROM with no ELF file beside it has no names. */
     ASSERT_TRUE(machine_boot_rom(TEST_FIXTURE));
     ASSERT_TRUE(program_path() == NULL);
@@ -391,42 +391,41 @@ UTEST(dbg, a_breakpoint_in_xram)
     ASSERT_TRUE(words.xram);
     ASSERT_EQ(dbg_places(" dialect5.words + 2", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == words.addr + 2);
-    ASSERT_EQ(dbg_places("xram($C400)", &place, 1, why, sizeof why), 1);
+    ASSERT_EQ(dbg_places("XRAM+$C400", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == 0xC400 && !place.size);
     ASSERT_EQ(dbg_places("$C400", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(!place.xram && place.addr == 0xC400);
-    ASSERT_EQ(dbg_places("xram(nope)", &place, 1, why, sizeof why), 0);
+    ASSERT_EQ(dbg_places("XRAM + nope", &place, 1, why, sizeof why), 0);
     ASSERT_STREQ("symbol 'nope' is not defined", why);
-    /* catches: xram( ) that takes a number only, or a symbol of RAM as its number. */
-    ASSERT_EQ(dbg_places("xram(dialect5.words)", &place, 1, why, sizeof why), 1);
-    ASSERT_TRUE(place.xram && place.addr == words.addr);
-    ASSERT_EQ(dbg_places("xram(dialect)", &place, 1, why, sizeof why), 0);
-    ASSERT_STREQ("'dialect' is not in XRAM", why);
-    ASSERT_EQ(dbg_places("xram($C400) + 6", &place, 1, why, sizeof why), 1);
+    /* catches: an address of RAM that is added to one of XRAM. */
+    ASSERT_EQ(dbg_places("XRAM + dialect", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("cannot add two addresses", why);
+    ASSERT_EQ(dbg_places("$C400 + XRAM + 6", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == 0xC406 && !place.size);
     ASSERT_STREQ("", why); /* catches: a place that is found, and why still says that its whole text is no symbol */
     /* catches: a box that reads a place by other rules than a script does: a number
-     * without a $ in hex, no product or brackets, a number alone inside xram( ). */
+     * without a $ in hex, no product or brackets. */
     ASSERT_EQ(dbg_places("512", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(!place.xram && place.addr == 0x200 && !place.size && !place.named);
     ASSERT_EQ(dbg_places("$0200 + 6 * 4", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(!place.xram && place.addr == 0x218 && !place.named);
-    ASSERT_EQ(dbg_places("(dialect5.words + 6) * 1 - 2", &place, 1, why, sizeof why), 1);
+    ASSERT_EQ(dbg_places("(dialect5.words + 3 * 2) - 2", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == words.addr + 4 && place.size == 1 && place.named);
     ASSERT_EQ(place.overlay, words.overlay);
-    ASSERT_EQ(dbg_places("xram($C400 + 6 * 4)", &place, 1, why, sizeof why), 1);
+    ASSERT_EQ(dbg_places("XRAM+$C400 + 6 * 4", &place, 1, why, sizeof why), 1);
     ASSERT_TRUE(place.xram && place.addr == 0xC418);
     ASSERT_EQ(dbg_places("0200", &place, 1, why, sizeof why), 0);
     ASSERT_STREQ("leading zeros in decimal integer literals are not permitted: '0200'", why);
     ASSERT_EQ(dbg_places("$FFFF + 1", &place, 1, why, sizeof why), 0);
     ASSERT_STREQ("address must be in range(0, 65536), not 65536", why);
     /* catches: a place that is kept and came from what memory or a register held. */
-    ASSERT_EQ(dbg_places("uint16(dialect)", &place, 1, why, sizeof why), 0);
-    ASSERT_STREQ("an address cannot depend on memory or registers: 'uint16'", why);
+    ASSERT_EQ(dbg_places("val(dialect)", &place, 1, why, sizeof why), 0);
+    ASSERT_STREQ("an address cannot depend on memory or registers: 'val'", why);
     ASSERT_EQ(dbg_places("status.pc + 1", &place, 1, why, sizeof why), 0);
     ASSERT_STREQ("an address cannot depend on memory or registers: 'status'", why);
     /* catches: a symbol that overlays which take turns have, with a number added, in one of them only. */
     dbg_place_t each[4], moved[4];
+    ASSERT_EQ(dbg_places("DIALECT", each, 4, why, sizeof why), 0);
     const int turns = dbg_places("ov_on", each, 4, why, sizeof why);
     ASSERT_GT(turns, 1);
     ASSERT_EQ(dbg_places("ov_on + 1", moved, 4, why, sizeof why), turns);

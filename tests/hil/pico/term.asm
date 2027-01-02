@@ -19,9 +19,9 @@ LOAD = 0
 TERM_LOOPS = 4
 
 .segment ZEROPAGE, at=$00
-text:   .res    2               ; the next byte for the terminal
-number: .res    uint8           ; of the op
-loops:  .res    uint8           ; left to do
+text:   uint16                  ; the next byte for the terminal
+number: uint8                   ; of the op
+loops:  uint8                   ; left to do
 
 .segment CODE
 reset:
@@ -66,7 +66,7 @@ probe:  say     "\33[2;1H" + "x" * 200 + "\33[6n"
 
 ; Prints the op if the answer is not the right one.
 check:  ldy     length
-        cpy     #right_end - right
+        cpy     #sizeof(right)
         bne     @wrong
 @loop:  lda     answer-1,y
         cmp     right-1,y
@@ -81,7 +81,6 @@ check:  ldy     length
         rts
 
 right:  .byte   "\33[4;41R"
-right_end:
 
 .include "answer.inc"
 
@@ -92,19 +91,18 @@ right_end:
 
 WIDTH, HEIGHT = 640, 100
 
-        .xram
-        .org $0000
-bitmap: .res    WIDTH * HEIGHT
-        .org $FC00
+        .segment BITMAP, at=$0000, in=XRAM
+bitmap: uint8 * (WIDTH * HEIGHT)
+        .segment PALETTE, at=$FC00, in=XRAM
 palette:                        ; no blue, so that a late scanline shows
-        uint16  [(i & $07) << 8 | i | $20 for i in range(256)]  ; opaque, with the red and green of i
-        .org $FF00
+        uint16([(i & $07) << 8 | i | $20 for i in range(256)])      ; opaque, with the red and green of i
+        .segment CONFIG, at=$FF00, in=XRAM
 config: .byte   1, 1            ; repeats across and down
-        int16   0, 0            ; its place
-        int16   WIDTH, HEIGHT
+        int16([0, 0])           ; its place
+        int16([WIDTH, HEIGHT])
         .word   bitmap, palette
-        .end
 
+.segment CODE
 load:   xreg    1, 0, 0, 3
 
         ; Each byte of the bitmap is the low byte of its address, so every

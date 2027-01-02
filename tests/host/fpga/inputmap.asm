@@ -3,14 +3,13 @@
 
 .include "rp6asm.inc"
 
-        .xram
-        .segment KEYBOARD, at=$FE00
-keyboard: .res 32
-        .segment MOUSE, at=$FE40
-mouse:  .res 5
-        .segment GAMEPADS, at=$FF00
-gamepads: .res 4 * 10           ; ten bytes for each player
-        .end
+        .segment KEYBOARD, at=$FE00, in=XRAM
+keyboard: uint8 * 32
+        .segment MOUSE, at=$FE40, in=XRAM
+mouse:  uint8 * 5
+        .segment GAMEPADS, at=$FF00, in=XRAM
+gamepads: uint8 * (4 * 10)      ; ten bytes for each player
 
+        .segment CODE
 reset:  xreg    0, 0, 0, keyboard, mouse, gamepads
         stp

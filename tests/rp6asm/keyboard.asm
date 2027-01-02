@@ -4,14 +4,11 @@
 
 KEY_A   = $04
 
-.struct keyboard_t
-keys:   .res 32                 ; a bit for each key
-.end
+class keyboard_t(Struct):
+    keys: uint8 * 32            # a bit for each key
 
-.xram
-.segment KEYS, init=res
-keyboard: .res keyboard_t       ; the RIA keeps the keys here
-.end
+.segment KEYS, init=res, in=XRAM
+keyboard: keyboard_t            ; the RIA keeps the keys here
 
         .org $0200
 

@@ -35,7 +35,7 @@ named:  say     "\n"
         ria_exit #0
 
 first:  ria_attr_set #1, #RIA_ATTR_LAUNCHER
-        xstack_push child_argv, #size(child_argv)
+        xstack_push child_argv
         ria_exec
         ria_exit #1
 
@@ -62,7 +62,7 @@ def child(path):
 
         again:  xstack_drop
                 say     "child exec\\n"
-                xstack_push own_argv, #size(own_argv)
+                xstack_push own_argv
                 ria_exec
                 ria_exit #1
 

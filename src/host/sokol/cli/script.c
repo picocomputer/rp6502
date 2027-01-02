@@ -7,6 +7,7 @@
 
 #include "host/sokol/cli/script.h"
 #include "host/sokol/cli/capture.h"
+#include "host/sokol/cli/class.h"
 #include "host/sokol/cli/devices.h"
 #include "host/sokol/cli/expr.h"
 #include "host/sokol/cli/help.h"
@@ -93,7 +94,7 @@ static struct
 
     value_t value; /* what the line gives */
     bool has_value;
-    bool prose; /* it is for a person to read, and no value */
+    bool prose; /* it is a text for a person to read */
 
     bool busy; /* a line is not finished */
     bool done; /* but for what script_left does */
@@ -198,7 +199,6 @@ static bool script_crc(const char *name, size_t len, uint32_t *crc)
 static const expr_host_t script_host = {
     .lookup = names_lookup,
     .has = program_has,
-    .assign = names_assign,
     .word = script_word,
     .read = memory_read,
     .write = memory_write,
@@ -228,15 +228,11 @@ value_status_t script_value(value_pool_t *pool, const char *text, value_t *out)
     return expr_read(&e, "", out);
 }
 
-value_status_t script_name(value_pool_t *pool, const char *text, const char **name, size_t *len)
+value_status_t script_address(value_pool_t *pool, const char *text, value_t *out)
 {
     expr_t e;
-    expr_only_t only;
     expr_start(&e, &script_reader, pool, text, strlen(text));
-    const value_status_t status = expr_alone(&e, &only, name, len);
-    if (only != EXPR_ONLY_NAME)
-        *name = NULL;
-    return status;
+    return expr_address(&e, "", out);
 }
 
 value_status_t script_syntax(value_pool_t *pool, const char *text)
@@ -262,7 +258,6 @@ static value_status_t script_set_now(value_pool_t *pool, const expr_part_t *part
 static const expr_host_t script_writer = {
     .lookup = names_lookup,
     .has = program_has,
-    .assign = names_assign,
     .word = script_word,
     .read = memory_read,
     .write = memory_write,
@@ -479,7 +474,7 @@ static value_status_t script_run(void)
     int overlay;
     value_status_t status = expr_address(&script.e, "within", &v);
     if (status == VALUE_OK)
-        status = memory_code(&script.pool, &v, &script.e.origin, &script.addr, &overlay);
+        status = memory_code(&script.pool, &v, &script.addr, &overlay);
     if (status == VALUE_OK)
         status = script_within();
     if (status != VALUE_OK)
@@ -514,7 +509,7 @@ static value_status_t script_call(void)
     int overlay, registers[3] = {-1, -1, -1};
     value_status_t status = expr_address(&script.e, NULL, &v);
     if (status == VALUE_OK)
-        status = memory_code(pool, &v, &script.e.origin, &script.addr, &overlay);
+        status = memory_code(pool, &v, &script.addr, &overlay);
     static const char *const names[] = {"register a", "register x", "register y"};
     for (int i = 0; i < 3 && status == VALUE_OK && expr_more(&script.e); i++)
     {
@@ -676,26 +671,52 @@ static value_status_t script_input(void)
 
 /* ---------------- the other commands ---------------- */
 
-static value_status_t script_peek(void)
+/* The symbol at an address, which is a byte when it has no class. */
+static value_status_t script_at(const char *until, value_t *at)
 {
-    expr_place_t place;
-    value_status_t status = expr_place(&script.e, &place);
+    value_t v;
+    value_status_t status = expr_address(&script.e, until, &v);
     if (status == VALUE_OK)
-        status = expr_end(&script.e);
-    if (status == VALUE_OK)
-        status = memory_load(&script.pool, &place, &script.value);
-    script.has_value = true;
+        status = value_place(&script.pool, &v, at);
+    if (status == VALUE_OK && !class_known(at->type))
+        at->type = dwarf_type_number(1, false);
     return status;
 }
 
+static value_status_t script_peek(void)
+{
+    expr_t *e = &script.e;
+    value_t at, class = value_none();
+    value_status_t status = script_at(",", &at);
+    if (status != VALUE_OK)
+        return status;
+    if (expr_more(e))
+    {
+        e->s++; /* the comma */
+        status = expr_address(e, "", &class);
+        if (status == VALUE_OK && class.kind != VALUE_CLASS)
+            status = value_fail(&script.pool, VALUE_TYPE, "expected a class, not '%s'", value_type(&class));
+        if (status != VALUE_OK)
+            return status;
+        at.type = class.type;
+    }
+    script.has_value = true;
+    return memory_load(&script.pool, &at, &script.value);
+}
+
+/* A list goes to one element after the other, however many the class has. */
 static value_status_t script_poke(void)
 {
-    expr_place_t place;
-    value_t v;
-    value_status_t status = expr_place(&script.e, &place);
+    value_t at, v;
+    value_status_t status = script_at(NULL, &at);
     if (status == VALUE_OK)
         status = expr_read(&script.e, "", &v);
-    return status == VALUE_OK ? memory_store(&script.pool, &place, &v) : status;
+    if (status == VALUE_OK && v.kind == VALUE_LIST)
+    {
+        const bool array = dwarf_type_kind(at.type) == DW_KIND_ARRAY;
+        at.type = class_several(&script.pool, array ? dwarf_type_row(at.type) : at.type, v.count);
+    }
+    return status == VALUE_OK ? memory_store(&script.pool, &at, &v) : status;
 }
 
 /* The script is UTF-8, and the path, a drive path, is converted to OEM, which only
@@ -903,28 +924,27 @@ static value_status_t script_help(const char *about)
 
 /* ---------------- a line ---------------- */
 
-/* A line that is no command. A stream alone is used up. */
+/* A line that is no command. A stream alone is used up. A symbol alone is for a person its
+ * declaration, and for a program its address. */
 static value_status_t script_statement(void)
 {
-    const char *name;
-    size_t len;
     bool assigned = false;
-    script.has_value = true;
-    expr_only_t only;
-    value_status_t status = expr_alone(&script.e, &only, &name, &len);
-    if (status != VALUE_OK)
-        return status;
-    if (only == EXPR_ONLY_NAME)
-        return names_describe(&script.pool, name, len, &script.value);
-    const capture_stream_t stream = only == EXPR_ONLY_WORD ? capture_stream(name, len) : CAPTURE_COUNT;
-    if (stream != CAPTURE_COUNT)
-    {
-        script.value = capture_text(stream);
-        capture_drop(stream);
-        return VALUE_OK;
-    }
-    status = expr_statement(&script.e, &assigned, &script.value);
+    const expr_t *e = &script.e;
+    value_status_t status = expr_statement(&script.e, &assigned, &script.value);
     script.has_value = !assigned;
+    if (status == VALUE_OK && !assigned)
+    {
+        const capture_stream_t stream = e->only == EXPR_ONLY_WORD ? capture_stream(e->part.name, e->part.len) : CAPTURE_COUNT;
+        const char *text = script.from == SCRIPT_STDIN ? NULL : names_declared(&script.pool, &script.value);
+        if (stream != CAPTURE_COUNT)
+            capture_drop(stream);
+        script.prose = text != NULL;
+        if (text)
+            script.value = value_string(text);
+        else
+            status = value_there(&script.pool, &script.value);
+        return status;
+    }
     if (status == VALUE_OK && status_pending() && dbg_is_stopped())
         status_settle();
     else if (status == VALUE_OK && status_pending())
@@ -1007,26 +1027,26 @@ static void script_die(const char *why)
 static void script_answer(bool ok)
 {
     value_pool_t *pool = &script.pool;
-    const char *json = NULL;
+    const char *shown = NULL;
     if (ok && script.has_value)
-        json = script.prose && script.from != SCRIPT_STDIN ? script.value.text : value_json(pool, &script.value);
+        shown = script.prose && script.from != SCRIPT_STDIN ? script.value.text : value_python(pool, &script.value);
     if (script.from == SCRIPT_DEBUGGER)
     {
         script_asked_t *asked = script.asking;
         script.asking = NULL;
-        asked->answer(asked->user, ok, ok ? json : pool->why);
+        asked->answer(asked->user, ok, ok ? shown : pool->why);
         free(asked);
         return;
     }
     if (script.from == SCRIPT_STDIN)
     {
         const value_t why = value_string(pool->why);
-        printf("%s %s\n", ok ? "ok" : "fail", !ok ? value_json(pool, &why) : json ? json : "null");
+        printf("%s %s\n", ok ? "ok" : "fail", !ok ? value_python(pool, &why) : shown ? shown : "None");
     }
     else if (!ok)
         script_die(pool->why);
-    else if (json)
-        printf("%s\n", json);
+    else if (shown)
+        printf("%s\n", shown);
     fflush(stdout);
 }
 
@@ -1225,8 +1245,8 @@ bool script_continue(void)
 
 void script_usage(FILE *out)
 {
-    fputs("\nThe script language. A file prints its values as JSON, and the first line that fails\n"
-          "ends it with exit code 1. With - each line of stdin is answered with ok and the\n"
-          "value, or fail and the reason, both as JSON. # starts a comment.\n\n", out);
+    fputs("\nThe script language. A file prints its values, and the first line that fails ends it\n"
+          "with exit code 1. With - each line of stdin is answered with ok and the value, or\n"
+          "fail and the reason, both as Python writes them. # starts a comment.\n\n", out);
     help_print(out);
 }

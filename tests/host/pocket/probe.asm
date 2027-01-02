@@ -51,4 +51,4 @@ close_fd:
         close_file fd
 @done:  rts
 
-fd:     uint8  0
+fd:     uint8(0)

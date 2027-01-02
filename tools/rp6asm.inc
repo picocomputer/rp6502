@@ -112,10 +112,9 @@ def ria_flat(values):
 ; Sets extended registers: the one at index, and with more values those after
 ; it. This maps the keyboard to its place in XRAM:
 ;
-;         .xram
-;         .segment KEYS, init=res
-; keyboard: .res  32
-;         .end
+;         .segment KEYS, in=XRAM
+; keyboard: uint8 * 32
+;         .segment CODE
 ;         xreg    0, 0, 0, keyboard
 ;
 ; A and X return 0, or -1 if a value was refused. Y is kept.
@@ -129,7 +128,7 @@ def ria_flat(values):
         dex
         bne     @next
         bra     @call
-@table: .byte   [word(value) for value in ria_flat(values)[::-1]]
+@table: .word   ria_flat(values)[::-1]
         .byte   index, channel, device
 @call:  lda     #$01
         sta     RIA_OP
@@ -151,8 +150,9 @@ def ria_flat(values):
 ;
 ; A number:
 ;         #100                    ; this number
-;         fd                      ; the variable at fd, with the type of its declaration
-;         uint8(buffer+2)         ; the same for a place without a type
+;         fd                      ; the variable at fd, as large as its class says
+;         buffer                  ; plain bytes, from .byte or uint8 * 4: as many as the value has
+;         val(buffer+2, uint8)    ; the same for an address without a class
 ;         a                       ; what is in A, for the last value
 ;         ax                      ; what is in A and X, for the last value
 ;
@@ -169,15 +169,15 @@ def ria_flat(values):
 ;
 ; Where the list has pop, the call leaves data on XSTACK. Take it from there:
 ;         f_stat  "scores.dat"
-;         xstack_pop entry, #size(f_stat_t)
+;         xstack_pop entry, #sizeof(entry)
 ;
 ; The values of a call are written in its order. Values that are left out at
 ; the front are taken to be on XSTACK already, where the call before left
 ; them or xstack_push put them. Only what travels on XSTACK can be left out:
-; "push" data, a struct, a 64-bit number, and the strings of ria_exec.
+; "push" data, a structure, a 64-bit number, and the strings of ria_exec.
 ;
 ; Written in the call, "push" data is a text, a list, or a label, which stands
-; for all its bytes, and a struct is the label of one. The call puts them on
+; for all its bytes, and a structure is the label of one. The call puts them on
 ; XSTACK. For a part of a buffer, use xstack_push with a count:
 ;         xstack_push buffer, count
 ;         write_xstack fd
@@ -206,15 +206,21 @@ def ria_is_data(value):
     return isinstance(value, (str, bytes)) or ria_is_list(value)
 
 
+; Whether a value is a number that is known while the source runs. The address
+; of a label is not, and what was made for a guess at it would change it.
+def ria_is_known(value):
+    return not hasattr(value, "__symbol__") and isinstance(value, int)
+
+
 RIA_ONLY_LAST = "register '{}' is not the last argument"
 
 ; Whether a value of a call is data on XSTACK, which the call can be written
-; without: "push", or a struct.
+; without: "push", or a structure.
 def ria_pushed(param):
-    return param == "push" or type(param).__name__ == "Struct"
+    return param == "push" or isinstance(param, type) and issubclass(param, Struct)
 
 ; Makes the macro for an operation, from its ABI. The names are those of its
-; values, each with its type, and of constants for them.
+; values, each with its class, and of constants for them.
 def ria_op(op, /, returns, pop=None, **names):
     constants = {name: value for name, value in names.items() if isinstance(value, int)}
     params = {name: value for name, value in names.items() if name not in constants}
@@ -234,10 +240,10 @@ def ria_op(op, /, returns, pop=None, **names):
             return
         last = [*params.values()][-1] if args else None
         if args and args[-1].form in ("a", "ax") and not ria_pushed(last) and last not in ("string", int64):
-            if size(last) < len(args[-1].form):
+            if sizeof(last) < len(args[-1].form):
                 error(f"expected '{last}', not register 'ax'")
             asm("sta RIA_A")                # first, because the other values need A
-            if size(last) == 2:
+            if sizeof(last) == 2:
                 asm("stx RIA_X" if args[-1].form == "ax" else "stz RIA_X")
             args = args[:-1] + (None,)
         for param, arg in zip([*params.values()][len(left_out):], args):
@@ -248,14 +254,14 @@ def ria_op(op, /, returns, pop=None, **names):
             elif param == "push" or ria_pushed(param) and ria_is_data(arg.value):
                 xstack_push(arg)
             elif ria_pushed(param):
-                var = arg.form != "(" and arg.variable
-                if var and var.type and str(var.type) != str(param):
-                    error(f"expected '{param}', not '{var.type}'")
+                kind = None if arg.form == "(" else arg.type
+                if kind and kind != param:
+                    error(f"expected '{param}', not '{kind}'")
                 else:
-                    xstack_push(arg, raw("#", size(param)))
+                    xstack_push(arg, raw("#", sizeof(param)))
             elif param == "string":
                 ria_string(arg)
-            elif arg is args[-1] and size(param) <= 4:
+            elif arg is args[-1] and sizeof(param) <= 4:
                 for byte, register in zip(ria_value(arg, param), ("RIA_A", "RIA_X", "RIA_SREG", "RIA_SREG+1")):
                     ria_store(byte, register)
             else:
@@ -275,30 +281,31 @@ def ria_op(op, /, returns, pop=None, **names):
 ; address. A short one has only as many as it needs, and the RIA fills in the
 ; rest.
 def ria_value(arg, param, short=False):
+    signed = param.__signed__
     if arg.form == "#":
-        value, count = arg.value, size(param)
-        if isinstance(value, int):      # the address of a label is not known yet
-            fits = ria_range(count, param.signed)
+        value, count = arg.value, sizeof(param)
+        if ria_is_known(value):
+            fits = ria_range(count, signed)
             if value not in fits:
                 error(f"{param} must be in {fits}, not {value}")
-            while short and count > 1 and value in ria_range(count - 1, param.signed):
+            while short and count > 1 and value in ria_range(count - 1, signed):
                 count -= 1
         return [("#", value >> 8 * i & 0xFF) for i in range(count)]
 
-    var = arg.variable or param(arg.value)
-    kind = type(arg.value).__name__ if ria_is_data(arg.value) else var.type or param
-    if isinstance(kind, str) or size(kind) > size(param) or size(kind) < size(param) and kind.signed and not short:
+    kind = type(arg.value).__name__ if ria_is_data(arg.value) else arg.type or param
+    if isinstance(kind, str) or not issubclass(kind, int) or sizeof(kind) > sizeof(param) or (
+            sizeof(kind) < sizeof(param) and kind.__signed__ and not short):
         error(f"expected '{param}', not '{kind}'")
-        return [("#", 0)] * size(param)
-    missing = size(param) - size(kind)
+        return [("#", 0)] * sizeof(param)
+    missing = sizeof(param) - sizeof(kind)
     if short:                           # one 0 keeps an unsigned value positive
-        missing = 1 if missing and param.signed and not kind.signed else 0
-    return [("", var.place + i) for i in range(size(kind))] + [("#", 0)] * missing
+        missing = 1 if missing and signed and not kind.__signed__ else 0
+    return [("", arg.value + i) for i in range(sizeof(kind))] + [("#", 0)] * missing
 
 
 def ria_store(byte, to):
     form, value = byte
-    if form and isinstance(value, int) and value == 0:
+    if form and ria_is_known(value) and value == 0:
         asm(f"stz {to}")
     else:
         asm(f"""
@@ -381,13 +388,11 @@ def ria_address(arg):
 def xstack_push(source: raw, count: raw = None):
     if ria_is_data(source.value):
         source = ria_kept(source.value)
-    elif not count:
-        var = source.variable
-        if source.form or not var or var.place is not source.value:     # uint8(x) is no label either
-            error("not a label: use xstack_push with a count")
-            return
+    elif not count and (source.form or not source.sized):
+        error("not a label: use xstack_push with a count")
+        return
     xstack_place(source, "xstack_from")
-    xstack_count(count or raw("#", size(source.value)))
+    xstack_count(count or raw("#", sizeof(source.value)))
     asm("jsr xstack_push_bytes")
 
 
@@ -396,7 +401,7 @@ def xstack_push(source: raw, count: raw = None):
 ;         read_xstack #100, fd
 ;         xstack_pop buffer              ; as many bytes as it read
 ;         f_stat  "scores.dat"
-;         xstack_pop entry, #size(f_stat_t)
+;         xstack_pop entry, #sizeof(entry)
 def xstack_pop(target: raw, count: raw = None):
     xstack_place(target, "xstack_to")
     xstack_count(count)
@@ -430,8 +435,8 @@ def xstack_count(count):
         if count.form == "#":
             if count.value > 512:
                 error("too many bytes for XSTACK: limit 512")
-        elif not low and not (count.variable and count.variable.type):
-            error("the count needs a size: uint8() or uint16()")
+        elif not low and not count.type:
+            error("the count needs a class, as in val(count, uint8)")
         asm(f"""
             lda {low}first
             ldx {high}second
@@ -509,9 +514,9 @@ xstack_push_table:
         stz     xstack_strings
         rts
 
-xstack_strings: uint8   0
-xstack_offset:  uint16  0
-xstack_lengths: uint8   [0] * 16
+xstack_strings: uint8(0)
+xstack_offset:  uint16(0)
+xstack_lengths: uint8([0] * 16)
 .end
 .end
 
@@ -561,29 +566,27 @@ xstack_pop_bytes:
 
 
 ; What f_stat and f_readdir return on XSTACK
-.struct f_stat_t
-fsize:  .res    uint32
-fdate:  .res    uint16
-ftime:  .res    uint16
-crdate: .res    uint16
-crtime: .res    uint16
-fattrib: .res   uint8
-altname: .res   13
-fname:  .res    256
-.end
+class f_stat_t(Struct):
+    fsize: uint32
+    fdate: uint16
+    ftime: uint16
+    crdate: uint16
+    crtime: uint16
+    fattrib: uint8
+    altname: uint8 * 13
+    fname: uint8 * 256
 
 ; A date and time in parts
-.struct tm
-tm_sec: .res    int16
-tm_min: .res    int16
-tm_hour: .res   int16
-tm_mday: .res   int16           ; 1 to 31
-tm_mon: .res    int16           ; 0 to 11
-tm_year: .res   int16           ; years since 1900
-tm_wday: .res   int16           ; 0 is Sunday
-tm_yday: .res   int16           ; 0 to 365
-tm_isdst: .res  int16
-.end
+class tm(Struct):
+    tm_sec: int16
+    tm_min: int16
+    tm_hour: int16
+    tm_mday: int16              # 1 to 31
+    tm_mon: int16               # 0 to 11
+    tm_year: int16              # years since 1900
+    tm_wday: int16              # 0 is Sunday
+    tm_yday: int16              # 0 to 365
+    tm_isdst: int16
 
 ; The program
 ria_exit        = ria_op($FF, status=int16, returns=None)

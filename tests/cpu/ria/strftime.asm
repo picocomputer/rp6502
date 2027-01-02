@@ -5,11 +5,10 @@
 
 NEW_YEAR = 1735732800                       ; 2025-01-01 12:00:00 UTC
 
-.xram
-        .segment RESULT, at=$0000
-result: .res 64
-.end
+        .segment RESULT, at=$0000, in=XRAM
+result: uint8 * 64
 
+        .segment CODE
 reset:  gmtime  #NEW_YEAR
         strftime "%Y-%m-%d %H:%M:%S"    ; of the tm that gmtime left on XSTACK
 

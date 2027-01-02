@@ -49,7 +49,7 @@ def test_emu_answers(emu):
     """The answer is a Python value, and that of the last line."""
     for line, want in (
         ("run 20", None), ("1 == 1", True), ("0xFFFFFFFFFFFFFFFF", 2**64 - 1), ("[1, -2]", [1, -2]),
-        (r'"\"é\\\n"', '"é\\\n'), ("uint8(reset, 2)", [0xA2, LINES]), ("status.exit", None),
+        (r'"\"é\\\n"', '"é\\\n'), ("val(reset, uint8 * 2)", [0xA2, LINES]), ("status.exit", None),
         ("", None), ("  # 5", None), ("5\n\n    # 6\n", 5), ("5\n6", 6),
     ):
         got = emu(line)
@@ -63,15 +63,15 @@ def test_emu_fails(emu):
     emu("run 20")
     error = error_of(lambda: emu("""
         # catches: the place of the call, or of the line after it
-        expect uint8(reset) == 7
+        expect val(reset, uint8) == 7
         expect 1
         """))
-    assert error.reason == "expected uint8(reset) == 7, got 162 == 7", error.reason
+    assert error.reason == "expected val(reset, uint8) == 7, got 162 == 7", error.reason
     first, status, *last = str(error).split("\n")
     where, _, message = first.partition(": error: ")
     path, _, line = where.rpartition(":")
     source = file("emu_class.asm").decode().splitlines()
-    assert path.endswith("emu_class.asm") and source[int(line) - 1].strip() == "expect uint8(reset) == 7", first
+    assert path.endswith("emu_class.asm") and source[int(line) - 1].strip() == "expect val(reset, uint8) == 7", first
     assert message == error.reason, first
     s = emu("status")
     assert status.startswith(f"PC=${s['pc']:04X} A=${s['a']:02X} ") and status.endswith(f" ROM={s['rom']}"), status

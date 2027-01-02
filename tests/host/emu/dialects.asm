@@ -2,8 +2,8 @@
 ; always there, boot code that the ROM loads with it, and two dialects that take turns
 ; in all the memory below, each with a cache where overlays come and go.
 .segment LOADER, end=$FF00                      ; always there
-dialect: uint8  0                               ; which dialect is in
-greets: uint8 0                                 ; 1 while the greeting shows
+dialect: uint8(0)                               ; which dialect is in
+greets: uint8(0)                                ; 1 while the greeting shows
 reset:  jmp boot.boot_run
 
 .overlay boot, init=rom                         ; just under the loader
@@ -13,11 +13,9 @@ boot_run: lda #5
         rts
 .end
 
-.xram
-.segment PARTS, at=$0000, init=res
-parts:  .res uint8                              ; 1 while the parting shows
-.region xr_tab, at=$C400, max=$DB00             ; the tables of the dialect that is in
-.end
+.segment PARTS, at=$0000, init=res, in=XRAM
+parts:  uint8                                   ; 1 while the parting shows
+.region xr_tab, at=$C400, max=$DB00, in=XRAM    ; the tables of the dialect that is in
 
 .overlay hello, init=rom, loaded=greets, is=1   ; under the boot code
 .segment HELLO, end=boot
@@ -66,7 +64,7 @@ DIALECT = D
 ; at the bottom of the cache: a mode at a time, after the variables of any mode
 .segment GVARS, in=frames, init=res
 .for n, m in enumerate("ABC", 1)
-.overlay mode{m}, in=frames, at=GVARS.end, loaded=g_mode, is=n
+.overlay mode{m}, in=frames, at=GVARS+sizeof(GVARS), loaded=g_mode, is=n
 .segment DRAW
 .end
 .end

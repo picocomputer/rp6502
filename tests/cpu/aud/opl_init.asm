@@ -3,10 +3,8 @@
 
 .include "sound.inc"
 
-        .xram
-        .segment OPL, at=$F000
-opl:    .res    256
-        .end
+        .segment OPL, at=$F000, in=XRAM
+opl:    uint8 * 256
 
         .org $0300
 ; The page has 135 registers. The queue holds them and the eleven writes of

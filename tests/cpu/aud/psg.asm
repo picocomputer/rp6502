@@ -2,10 +2,8 @@
 
 .include "sound.inc"
 
-        .xram
-        .segment PSG, at=$8000
-psg:    .res    64
-        .end
+        .segment PSG, at=$8000, in=XRAM
+psg:    uint8 * 64
 
         .org $0300
 reset:  xreg    0, 1, 0, psg
@@ -30,21 +28,21 @@ def test_psg(emu):
     # An assignment to the gate byte changes XRAM only. The PSG takes its
     # registers only as the RIA writes them, so it plays on.
     emu("""
-        uint8(psg+6) = 0
+        val(psg[6]) = 0
         run 1
         """)
     assert max(record(emu, 2).peaks()) > LOUD, "an assignment to the gate released the note"
 
     # poke writes it the way the RIA does, and the note is released.
     emu("""
-        poke uint8(psg+6) 0
+        poke psg[6] 0
         run 1
         """)
     assert not max(record(emu, 2).peaks()), "the note plays on after a poke of the gate"
 
     # catches: a recording with its sides swapped, or of the wrong length or speed
     emu("""
-        poke uint8(psg+6) $83      # the gate, with the pan at the left
+        poke psg[6] $83          # the gate, with the pan at the left
         run 2
         """)
     note = record(emu, 12)

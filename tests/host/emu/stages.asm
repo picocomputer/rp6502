@@ -1,7 +1,7 @@
 ; Overlays that are in memory at the start with only some of their segments.
 
 .include "rp6asm.inc"
-import json, rp6502
+import ast, rp6502
 
 .region stage, at=$4000, max=$5000
 .overlay title, in=stage, init=rom      ; code that the ROM loads, and room
@@ -13,11 +13,11 @@ import json, rp6502
 .end
 .overlay beyond, in=stage               ; its bytes are only over the room of the title
 .segment MIST
-.segment BEYOND, at=MIST.end
+.segment BEYOND, at=MIST+sizeof(MIST)
 .end
-title_copy:  .byte title.PLAN.data
-level_copy:  .byte level.data
-beyond_copy: .byte beyond.BEYOND.data
+title_copy:  .byte bytes(title.PLAN)
+level_copy:  .byte bytes(level)
+beyond_copy: .byte bytes(beyond.BEYOND)
 
 .region side, at=$5000, max=$6000
 .overlay score, in=side, loaded=shown, is=1, init=rom   ; the same with a sentinel
@@ -27,7 +27,7 @@ beyond_copy: .byte beyond.BEYOND.data
 .overlay menu, in=side, loaded=shown, is=2
 .segment MENU
 .end
-menu_copy:   .byte menu.data
+menu_copy:   .byte bytes(menu)
 
 .region far, at=$6000, max=$6F00
 .overlay party, in=far                  ; few bytes of the ROM, and many that the program loads
@@ -37,8 +37,8 @@ menu_copy:   .byte menu.data
 .overlay storm, in=far
 .segment STORM
 .end
-dance_copy:  .byte party.DANCE.data
-storm_copy:  .byte storm.data
+dance_copy:  .byte bytes(party.DANCE)
+storm_copy:  .byte bytes(storm)
 
 .overlay house                          ; it has no bytes of its own
 .segment LAMPS, at=$6F00, init=res
@@ -80,10 +80,10 @@ storm_copy:  .byte storm.data
 .end
 .overlay cargo, in=deck                 ; its bytes are behind those of the crew
 .segment HOLD
-.segment BOXES, at=HOLD.end
+.segment BOXES, at=HOLD+sizeof(HOLD)
 .end
-crew_copy:   .byte crew.SAILORS.data
-cargo_copy:  .byte cargo.BOXES.data
+crew_copy:   .byte bytes(crew.SAILORS)
+cargo_copy:  .byte bytes(cargo.BOXES)
 .overlay screen                         ; only room, with a sentinel further in
 .overlay mine, loaded=shown, is=1
 .segment ROWS, at=$7F00
@@ -96,171 +96,178 @@ cargo_copy:  .byte cargo.BOXES.data
 .overlay wolf, in=pen
 .segment WOLF
 .end
-wolf_copy:   .byte wolf.data
+wolf_copy:   .byte bytes(wolf)
 .overlay barn                           ; what is in it can come before its own bytes
 .segment LOFT, at=$7A00
 .overlay stable
 .segment STALLS, at=$7B00
 .end
 .end
-loft_copy:   .byte barn.LOFT.data
-stable_copy: .byte barn.stable.data
-yard_copy:   .byte house.yard.data
-hull_copy:   .byte ship.HULL.data
-shop_copy:   .byte street.shop.data
-stall_copy:  .byte street.stall.data
+loft_copy:   .byte bytes(barn.LOFT)
+stable_copy: .byte bytes(barn.stable)
+yard_copy:   .byte bytes(house.yard)
+hull_copy:   .byte bytes(ship.HULL)
+shop_copy:   .byte bytes(street.shop)
+stall_copy:  .byte bytes(street.stall)
 
 .in title.PLAN
-plan:   uint8  1, 2, 3, 4
+plan:   uint8([1, 2, 3, 4])
 twinkle: lda plan
         sta star
         rts
 .end
 .in title.STARS
-star:   .res uint8 * 100
+star:   uint8 * 100
 .end
 .in level.LEVEL
-wall:   uint8  [9] * 40
+wall:   uint8([9] * 40)
 .end
 .in beyond.MIST
-mist:   .res uint8 * 64
+mist:   uint8 * 64
 .end
 .in beyond.BEYOND
-moon:   uint8  [8] * 40
+moon:   uint8([8] * 40)
 .end
 
 .overlay harbor, init=rom                ; a little in RAM, and the most in extended RAM
 .segment PIER, at=$9000
-ropes:  uint8  [11] * 4
-.xram
-.segment BOATS, at=$1000
-boats:  uint8  [12] * 20
-.end
+ropes:  uint8([11] * 4)
+.segment BOATS, at=$1000, in=XRAM
+boats:  uint8([12] * 20)
 .end
 
 .segment CODE, at=$0200
 reset:  lda shown
 main:   bra main
-shown:  uint8  1
+shown:  uint8(1)
 
 .in score.DIGITS
-digits: uint8 range(10)
+digits: uint8(range(10))
 .in score.SUM
-total:  .res uint16
+total:  uint16
 .end
 .end
 .in menu.MENU
-lines:  uint8  [7] * 30
+lines:  uint8([7] * 30)
 .end
 
 .in party.NAMES
-names:  uint8  range(5, 13)
+names:  uint8(range(5, 13))
 .end
 .in party.DANCE
-dance:  uint8  [6] * 200
+dance:  uint8([6] * 200)
 .end
 .in storm.STORM
-wind:   uint8  [5] * 150
+wind:   uint8([5] * 150)
 .end
 
 .in house.LAMPS
-lamp:   .res uint8
+lamp:   uint8
 .end
 .in house.hall.HALL
-carpet: uint8 range(20, 40)
+carpet: uint8(range(20, 40))
 .end
 .in house.yard.YARD
-grass:  uint8  [4] * 30
+grass:  uint8([4] * 30)
 .end
 .in ship.HULL
-planks: uint8 [3] * 100
+planks: uint8([3] * 100)
 .end
 .in ship.cabin.CABIN
-bunk:   uint8  range(40, 60)
+bunk:   uint8(range(40, 60))
 .end
 .in street.shop.SHOP
-bread:  uint8  [2] * 20
+bread:  uint8([2] * 20)
 .end
 .in street.stall.STALL
-fruit:  uint8  range(60, 80)
+fruit:  uint8(range(60, 80))
 .end
 
 .in pilot.STICK
-angle:  .res uint8
+angle:  uint8
 .end
 .in pilot.STEER
 steer:  inc angle
         rts
 .end
 .in motor.SPARK
-heat:   .res uint8
+heat:   uint8
 .end
 .in motor.TURN
 turn:   inc heat
         rts
 .end
 .in barn.LOFT
-hay:    uint8  [12] * 50
+hay:    uint8([12] * 50)
 .end
 .in barn.stable.STALLS
-horses: uint8 [13] * 20
+horses: uint8([13] * 20)
 .end
 .in flock.SHEEP
-sheep:  uint8  [14] * 60
+sheep:  uint8([14] * 60)
 .end
 .in wolf.WOLF
-teeth:  uint8  [15] * 12
+teeth:  uint8([15] * 12)
 .end
 .in crew.CAPTAIN
-captain: uint8  1, 2, 3, 4
+captain: uint8([1, 2, 3, 4])
 .end
 .in crew.SAILORS
-sailors: uint8  [10] * 20
+sailors: uint8([10] * 20)
 .end
 .in cargo.HOLD
-.res uint8 * 40
+        uint8 * 40
 .end
 .in cargo.BOXES
-boxes:  uint8  [11] * 20
+boxes:  uint8([11] * 20)
 .end
 .in screen.mine.ROWS
-row:    .res uint8 * 3
+row:    uint8 * 3
 .end
 
 def load(emu, at, copy, size):
-    emu(f"uint8({at}) = uint8({copy}, {size})")
+    emu(f"val({at}, uint8 * {size}) = val({copy}, uint8 * {size})")
+
+def loaded(emu, name):
+    """Whether the overlay of a variable is in memory."""
+    try:
+        emu(f"val({name})")
+    except rp6502.ScriptError as e:
+        assert e.reason.endswith("is not loaded"), e
+        return False
+    return True
 
 def there(emu, *names):
     """Of these variables, each in an overlay of its own, the first is in memory and the others are not."""
     for name in names:
-        assert (emu(name)["val"] is not None) == (name == names[0]), name
+        assert loaded(emu, name) == (name == names[0]), name
 
 ; catches: an overlay that the ROM loads in part taken for one that is not there, because most of it is
 ; room or comes later; one that stays when another has its place, or that hides what came over its room.
 def test_stages(emu):
     emu("run to main")
     there(emu, "plan", "wall", "moon")
-    assert emu("val(plan)") == [1, 2, 3, 4] and emu("overlay(star)") == "title"
+    assert emu("val(plan)") == [1, 2, 3, 4]
     emu("val(star[-1]) = 7\nexpect val(star[99]) == 7")
-    emu('profile start\ncall twinkle\nprofile stop "stages.json"')
-    with open("stages.json", encoding="utf-8") as file:
-        rows = [row for row in json.load(file) if row["address"] >= 0x4000]
+    emu('profile start\ncall twinkle\nprofile stop "stages.txt"')
+    with open("stages.txt", encoding="utf-8") as file:
+        rows = [row for row in ast.literal_eval(file.read()) if row["address"] >= 0x4000]
     assert {(row["overlay"], row["function"]) for row in rows} == {("title", "twinkle")} and all("stages.asm:" in row["line"] for row in rows), rows
     load(emu, "$4040", "beyond_copy", 40)
     there(emu, "moon", "plan", "wall")
     # catches: two that are both whole, one of which is there in every other look.
-    emu("uint8($4000) = uint8($4000)\nrun 3")
+    emu("val($4000, uint8) = val($4000, uint8)\nrun 3")
     there(emu, "moon", "plan", "wall")
     load(emu, "$4000", "level_copy", 40)
     load(emu, "$4040", "level_copy", 40)
     there(emu, "wall", "plan", "moon")
-    load(emu, "$4000", "title_copy", emu("size(title.PLAN)"))
+    load(emu, "$4000", "title_copy", emu("sizeof(title.PLAN)"))
     there(emu, "plan", "wall", "moon")
 
 def test_stages_with_a_sentinel(emu):
     emu("run to main")
     there(emu, "digits", "lines")
-    assert emu("val(total)") is not None
+    assert loaded(emu, "total")
     load(emu, "$5000", "menu_copy", 30)
     there(emu, "digits", "lines")
     emu("val(shown) = 2")
@@ -282,33 +289,32 @@ def test_stages_of_rom_and_data(emu):
 def test_stages_inside(emu):
     emu("run to main")
     there(emu, "carpet", "grass")
-    assert None not in emu("[val(lamp), val(bunk), val(planks)]")
+    assert all(loaded(emu, name) for name in ("lamp", "bunk", "planks"))
     load(emu, "$7000", "yard_copy", 30)
     there(emu, "grass", "carpet")
     # catches: one that the program loaded not there, because the one around it has bytes that come later.
-    assert [emu(name)["val"] for name in ("hay", "horses")] == [None, None]
+    assert not loaded(emu, "hay") and not loaded(emu, "horses")
     load(emu, "$7B00", "stable_copy", 20)
     assert emu("val(horses)") == [13] * 20
     load(emu, "ship.HULL", "hull_copy", 100)
-    assert None not in emu("[val(lamp), val(bunk), val(planks)]")
+    assert all(loaded(emu, name) for name in ("lamp", "bunk", "planks"))
 
 ; catches: the names of an overlay with no segment of its own taken for names of the first overlay in it.
 def test_stages_without_a_segment(emu):
     emu("run to main")
-    assert emu("[overlay(street), overlay(street.end), overlay(house), val(street)]") == ["street"] * 2 + ["house", None]
     try:
-        raise AssertionError(emu("uint8(street)"))
+        raise AssertionError(emu("val(street, uint8)"))
     except rp6502.ScriptError as e:
         assert e.reason == "overlay 'street' is not loaded", e
     load(emu, "$7E00", "stall_copy", 20)
     there(emu, "fruit", "bread")
-    assert emu("[uint8(street.end - 1), uint8(street)]") == [79, emu("uint8($7D00)")]
+    assert emu("[val(street + sizeof(street) - 1, uint8), val(street, uint8)]") == [79, emu("val($7D00, uint8)")]
 
 ; catches: an overlay hidden by one that has nothing at its addresses, or only room where it has room.
 def test_stages_apart(emu):
     emu("run to main")
     emu("call steer\ncall turn\nexpect val(heat) == val(angle)")
-    assert emu("[overlay(steer), overlay(turn)]") == ["pilot", "motor"]
+    assert emu("[val(steer, uint8), val(turn, uint8)]") == [0xE6, 0xE6]      # inc, of zero page
 
 ; catches: an overlay that got its last bytes now taken for the one that was there before, as its first are from the ROM.
 def test_stages_loaded_later(emu):
@@ -323,9 +329,9 @@ def test_stages_loaded_later(emu):
 ; catches: the loaded= of an overlay with no bytes not asked, as nothing else tells of the one around it.
 def test_stages_of_room(emu):
     emu("run to main")
-    assert emu("len(val(row))") == 3 and emu("overlay(row)") == "screen.mine"
+    assert emu("len(val(row))") == 3
     emu("val(shown) = 2")
-    assert emu("row")["val"] is None
+    assert not loaded(emu, "row")
 
 ; catches: an overlay that loses to another only because one elsewhere came between the two.
 def test_stages_of_three(emu):
@@ -335,12 +341,12 @@ def test_stages_of_three(emu):
     there(emu, "boxes", "captain")
     load(emu, "$8100", "wolf_copy", 12)
     there(emu, "teeth", "sheep")
-    emu("uint8($8100, 3) = [14, 14, 14]")
+    emu("val($8100, uint8 * 3) = [14, 14, 14]")
     there(emu, "sheep", "teeth")
 
 ; catches: the bytes that an overlay has in extended RAM looked for in RAM.
 def test_stages_in_extended_ram(emu):
     emu("run to main")
     assert emu("[val(ropes), val(boats)]") == [[11] * 4, [12] * 20]
-    emu(f"uint8(xram($1000)) = {[0] * 20}")
+    emu(f"val(XRAM+$1000, uint8 * 20) = {[0] * 20}")
     there(emu, "plan", "ropes", "boats")

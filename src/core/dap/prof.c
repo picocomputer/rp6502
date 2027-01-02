@@ -192,7 +192,7 @@ static void prof_text(FILE *out, const char *key, const char *text, int line)
     fprintf(out, ", \"%s\": ", key);
     if (!text)
     {
-        fprintf(out, "null");
+        fprintf(out, "None");
         return;
     }
     fputc('"', out);
@@ -239,7 +239,7 @@ static void prof_write_row(void *user, const prof_row_t *row)
     if (row->branch)
         fprintf(out, "%" PRIu64, row->taken);
     else
-        fprintf(out, "null");
+        fprintf(out, "None");
     fprintf(out, ", \"cycles\": %" PRIu64, row->cycles);
     prof_text(out, "overlay", row->overlay >= 0 ? program_overlays()->at[row->overlay].name : NULL, 0);
     prof_text(out, "function", function, 0);

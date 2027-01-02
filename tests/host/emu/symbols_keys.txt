@@ -6,7 +6,7 @@ keyboard[4] = 1
 keyboard["4"] = 1
 expect keyboard.a and keyboard[$21] and not keyboard["5"]
 run 2
-expect uint8(xram($FF10), 5) == [$12, 0, 0, 0, $02]
+expect val(XRAM+$FF10, uint8 * 5) == [$12, 0, 0, 0, $02]
 keyboard.a = 0
 keyboard[$21] = 0
 wait not status.running

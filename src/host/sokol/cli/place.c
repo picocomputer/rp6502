@@ -7,42 +7,40 @@
 
 #include "host/sokol/cli/place.h"
 #include "core/dap/program.h"
+#include "host/sokol/cli/class.h"
+#include "host/sokol/cli/expr.h"
 #include "host/sokol/cli/names.h"
 #include "host/sokol/cli/script.h"
-#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
 enum { PLACE_MOST = 64 }; /* the places of one symbol */
 
-/* What the symbols of the expression were, and which place is wanted of one that
- * overlays which take turns have. */
+/* Which place is wanted of a symbol that overlays which take turns have. */
 static struct
 {
-    int turn;      /* the place that such a symbol gives */
-    int turns;     /* how many the first such symbol has, or 0 */
-    uint32_t size; /* of the symbol that was looked up last */
-    bool named;    /* there was a symbol */
+    int turn;   /* the place that such a symbol gives */
+    int turns;  /* how many the first such symbol has, or 0 */
+    bool named; /* there was a name of the program */
+    bool symbol; /* which is an address */
 } place;
 
 /* A symbol as a script has it, but one that overlays which take turns have is
  * in each of them, loaded or not (program_places). */
-static value_status_t place_lookup(value_pool_t *pool, expr_form_t form, const char *name, size_t len, value_t *out,
-                                   expr_origin_t *origin)
+static value_status_t place_lookup(value_pool_t *pool, const char *name, size_t len, bool size, value_t *out)
 {
-    program_place_t places[PLACE_MOST];
+    program_value_t places[PLACE_MOST];
     char why[8];
-    const bool at_it = form == EXPR_NAME || form == EXPR_ADDR;
-    const int n = at_it ? program_places(name, len, places, PLACE_MOST, why, sizeof why) : 0;
+    if (names_memory(pool, name, len, out))
+        return VALUE_OK;
+    const int n = program_places(name, len, places, PLACE_MOST, why, sizeof why);
     place.named = true;
-    place.size = n ? places[0].size : 0;
+    place.symbol = place.symbol || n;
     if (n < 2)
-        return names_lookup(pool, form, name, len, out, origin);
+        return names_lookup(pool, name, len, size, out);
     if (!place.turns)
         place.turns = n;
-    const program_place_t *at = &places[place.turn < n ? place.turn : 0];
-    *out = value_number(at->addr);
-    *origin = (expr_origin_t){name, len, at->xram, at->overlay};
+    *out = names_value(pool, &places[place.turn < n ? place.turn : 0], name, len);
     return VALUE_OK;
 }
 
@@ -68,23 +66,20 @@ static bool place_one(value_pool_t *pool, const char *text, int turn, dbg_place_
 {
     expr_t e;
     value_t v;
-    int64_t addr;
+    uint32_t size;
     place.turn = turn;
-    place.size = 0;
-    place.named = false;
+    place.named = place.symbol = false;
     expr_start(&e, &place_host, pool, text, strlen(text));
     expr_fix(&e);
     value_status_t status = expr_read(&e, "", &v);
     if (status == VALUE_OK)
-        status = value_as_number(pool, "address", &v, &addr);
-    if (status == VALUE_OK && (addr < 0 || addr > 0xFFFF))
-        status = value_fail(pool, VALUE_REFUSED, "address must be in range(0, 65536), not %" PRId64, addr);
+        status = value_place(pool, &v, &v);
     if (status != VALUE_OK)
         return false;
     /* A symbol alone is all of its bytes, and anything else that has one is a byte. */
-    const uint32_t size = e.only == EXPR_ONLY_NAME ? place.size : e.origin.name ? 1 : 0;
-    *out = (dbg_place_t){(uint16_t)addr, e.origin.xram, e.origin.name ? e.origin.overlay : OVERLAY_NONE, size,
-                         place.named};
+    if (!v.where->name || !class_size(&v, &size) || !size)
+        size = 1;
+    *out = (dbg_place_t){(uint16_t)v.bits, v.where->xram, v.where->overlay, place.symbol ? size : 0, place.named};
     return true;
 }
 

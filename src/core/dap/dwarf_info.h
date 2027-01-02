@@ -85,7 +85,7 @@ typedef enum
 {
     DWARF_NAME_ADDRESS, /* a variable, a function, a label */
     DWARF_NAME_DEFINE,  /* a #define of C or a constant of assembly */
-    DWARF_NAME_TYPE,    /* a struct */
+    DWARF_NAME_TYPE,    /* a struct or a union */
 } dwarf_name_kind_t;
 typedef struct
 {
@@ -100,7 +100,8 @@ typedef struct
     bool xram;
     int overlay;
     uint32_t size; /* what the symbol table says, for a name without a type */
-    bool rp6asm;     /* rp6asm.py made it, where bytes of no type are an array only to show them */
+    bool made;       /* rp6asm.py made it for a segment, a region or an overlay */
+    bool artificial; /* another name for a place that has one */
     bool sized;      /* rp6asm.py says how many bytes a place in the code is */
     uint32_t extent; /* and how many */
     const dtype_t *type;
@@ -173,8 +174,8 @@ bool dwarf_type_measure(const dtype_t *t, uint32_t *size);
 /* The bits of a bit field and where they begin in its first byte, or 0 for any other type. */
 int dwarf_type_bits(const dtype_t *t, int *at);
 /* Whether only the size of a type is known. rp6502.py makes byte, word and dword of the
- * sizes of cc65 and of assembly without a type, and a struct without members of a
- * struct of cc65. No compiler has a base type with such a name. */
+ * sizes of cc65, and a struct without members of a struct of cc65. No compiler has a base
+ * type with such a name. */
 bool dwarf_type_only_size(const dtype_t *t);
 const char *dwarf_type_name(const dtype_t *t); /* built for display, such as "char [256]" */
 const char *dwarf_type_plain(const dtype_t *t); /* the same with a struct, a union and an enum by its name alone */
@@ -198,5 +199,11 @@ bool dwarf_type_find(const dtype_t *t, const char *name, size_t len,
 
 /* DW_KIND_ENUM: the name of the enumerator with this value, or NULL. */
 const char *dwarf_type_enum_name(const dtype_t *t, int64_t value);
+
+/* The number of 1 to 8 bytes: uint8 to uint64, int8 to int64. */
+const dtype_t *dwarf_type_number(int size, bool is_signed);
+
+/* count of row, one after the other. room gives the memory for it, where it stays. */
+const dtype_t *dwarf_type_array(const dtype_t *row, uint32_t count, void *(*room)(void *user, size_t size), void *user);
 
 #endif /* _CORE_DAP_DWARF_INFO_H_ */
