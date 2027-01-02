@@ -129,7 +129,7 @@ typedef struct
     uint32_t offset;
 } program_value_t;
 
-/* Looks up a name. A . leads to a part of a struct, and .size is a size. A number in [ ]
+/* Looks up a name. A . leads to a part of a struct. A number in [ ]
  * leads to an element of an array, as scores[1] and balls[2].speed, and a negative one
  * counts from its end. What is in an overlay with a block has the path of that before
  * it, as dialect5.LINNUM, whatever is loaded. Without the path it is the one in what is

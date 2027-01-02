@@ -116,7 +116,7 @@ def expect(value=None, low=0, high=0, fails=0, digits=0, at=None, size=4):
     asm("""
     .in TESTS
     right:  .byte   kind, digits
-            .dword  first, high
+            .uint32 first & $FFFFFFFF, high & $FFFFFFFF
     .end
             lda     #<right
             ldx     #>right

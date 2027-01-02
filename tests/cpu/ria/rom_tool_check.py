@@ -223,14 +223,15 @@ def check_symbols(scratch):
         # catches: the bytes that a value is computed from, for the value
         "computed": apart, "computed.x": apart, "partly.x": apart, "partly.y": 0x1510,
         # catches: the address 0 that the linker gives to what it drops
-        "dropped": gone, "dropped.y": gone, "unused": gone, "dropped.size": 8, "split.size": 8,
+        "dropped": gone, "dropped.y": gone, "unused": gone,
         # catches: a member that has only a bit offset, or is of a union without a name
-        "whole.low": 0x1506, "whole.high": 0x1507, "whole.b": 0x1504, "whole.b.size": 2,
+        "whole.low": 0x1506, "whole.high": 0x1507, "whole.b": 0x1504,
         # catches: a struct behind the routine of its name
         "hero_t": 0x300, "hero_t.b": 4, "hero_t.high": 7,
     }.items():  # fmt: skip
         same(name, look(symbols, name), wanted)
-    same("size(split)", symbols.size("split"), 8)
+    for name, wanted in {"split": 8, "dropped": 8, "whole.b": 2}.items():
+        same(f"size({name})", symbols.size(name), wanted)
 
     # catches: elements of a size that no number has, an array of one, and no
     # size for a variable of a source that is outside the project folder

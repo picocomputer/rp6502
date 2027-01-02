@@ -18,7 +18,7 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         ria_attr_get #RIA_ATTR_CODE_PAGE
         keep    page
 
-        xstack_push july, #tm.size
+        xstack_push july, #size(tm)
         strftime "café %z".encode("cp437")
         keep    length
         say     "["
@@ -36,9 +36,9 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         xstack_pop now, #8
 
         gmtime  #SET_TIME
-        xstack_pop utc, #tm.size
+        xstack_pop utc, #size(tm)
         localtime #SET_TIME
-        xstack_pop local, #tm.size
+        xstack_pop local, #size(tm)
 
         ria_attr_set #850, #RIA_ATTR_CODE_PAGE
         ria_attr_get #RIA_ATTR_CODE_PAGE
@@ -53,8 +53,8 @@ refused:    .int16 0
 errno:      .uint16 0
 got:        .int16 0
 now:        .int64 0            ; seconds
-utc:        .byte [0] * tm.size
-local:      .byte [0] * tm.size
+utc:        .byte [0] * size(tm)
+local:      .byte [0] * size(tm)
 new_page:   .uint16 0
 
 def test_clk(rom):

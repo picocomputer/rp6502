@@ -599,6 +599,10 @@ UTEST(dap, a_program_of_c_has_expressions_of_c)
         {"g_player.at.nope", "'pt_t' object has no attribute 'nope'"},
         {"&5", "cannot take the address of an rvalue"},
         {"$Q", "unknown register '$Q'"},
+        {"size(nope)", "symbol 'nope' is not defined"},
+        {"size(5)", "symbol '5' is not defined"},
+        {"size()", "symbol '' is not defined"},
+        {"size(sink", "'(' was never closed"},
     };
     for (auto &[text, why] : wrong)
         ASSERT_TEXT(std::string("!") + why, c.value_or_error(text));
@@ -606,6 +610,8 @@ UTEST(dap, a_program_of_c_has_expressions_of_c)
     ASSERT_TEXT("!cannot assign to 'sink + 1'", c.set("sink + 1", "1"));
     ASSERT_TEXT("7", c.set("g_player.at.x", "g_player.lives * 2 + 1"));
     ASSERT_TEXT("7 (0x7)", c.value("g_player.at.x + 0"));
+    ASSERT_TEXT("true", c.value("size(g_player) == size(player_t) && size(g_player.at) == 2 * size(pt_t.x)") == "1 (0x1)" ? "true" : "false");
+    ASSERT_TEXT("2 (0x2)", c.value("size( sink )"));
     ASSERT_TEXT("-8 (0xFFFFFFFFFFFFFFF8)", c.value("-g_player.at.x - 1"));
     const dap::EvaluateResponse player = c.watch("g_player");
     ASSERT_TEXT("player_t", player.type.value(""));
@@ -691,7 +697,9 @@ UTEST(dap, a_watch_of_assembly)
         {"balls[1].spin[1]", "-4"},
         {"(cold)", "-5"},
         {"bare", "65531"},
-        {"ball.size", "6 ($06)"},
+        {"size(ball)", "6 ($06)"},
+        {"size(Ball)", "6 ($06)"},
+        {"size(Ball.spin)", "2 ($02)"},
         {"turns + 1", "17 ($11)"},
         {"addr(turns)", "16 ($10)"},
         {"val(cold)", "-5"},

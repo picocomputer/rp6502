@@ -16,7 +16,7 @@ mouse_end:
 
         .segment MIRROR, at=$FF50
 mirror: .res mouse_end - mouse
-        .segment TICKS, after=MIRROR
+        .segment TICKS, at=MIRROR.end
 ticks:  .uint8 0
 .end
 

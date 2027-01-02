@@ -538,15 +538,9 @@ static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, f
         if (dwarf_type_kind(in) == DW_KIND_ARRAY) /* the first one has the names */
             in = dwarf_type_element(in, NULL);
         const dtype_t *next;
-        uint32_t in_it, size;
+        uint32_t in_it;
         if (!dwarf_type_find(in, part, len, &in_it, &next))
-        {
-            if (part + len < end || len != 4 || memcmp(part, "size", 4) || !dwarf_type_measure(type, &size))
-                return false;
-            *out = (found_t){.of = n, .block = OVERLAY_NONE, .value = size, .define = true,
-                             .has_value = true};
-            return true;
-        }
+            return false;
         type = next;
         offset += in_it;
         part += len;
@@ -561,15 +555,16 @@ static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, f
     return true;
 }
 
-/* All that a whole name can mean, but not the structs, which are only for their
- * parts and then after a variable of the same name. */
-static int find_whole(const char *name, size_t len, found_t *out, int max, lost_t *lost)
+/* All that a whole name can mean. A struct is only for its size and for its parts, and
+ * then after a variable of the same name. */
+static int find_whole(program_form_t form, const char *name, size_t len, found_t *out, int max, lost_t *lost)
 {
     int n, kept = 0;
     const dwarf_name_t *names = names_of(name, len, &n);
-    for (int i = 0; i < n && kept < max; i++)
-        if (names[i].kind != DWARF_NAME_TYPE)
-            out[kept++] = whole(&names[i]);
+    for (int structs = 0; structs <= (form == PROGRAM_SIZE) && !kept; structs++)
+        for (int i = 0; i < n && kept < max; i++)
+            if ((names[i].kind == DWARF_NAME_TYPE) == structs)
+                out[kept++] = whole(&names[i]);
     if (kept)
         return kept;
     for (const char *dot = name; dot < name + len; dot++)
@@ -590,10 +585,10 @@ static int find_whole(const char *name, size_t len, found_t *out, int max, lost_
 
 /* All that a name can mean. A name is a path, as dialect5.LINNUM, and one that
  * is not the whole of any is looked for in each overlay: LINNUM. */
-static int find(const char *name, size_t len, found_t *out, lost_t *lost)
+static int find(program_form_t form, const char *name, size_t len, found_t *out, lost_t *lost)
 {
     *lost = (lost_t){.text = name};
-    int kept = find_whole(name, len, out, FOUND_MAX, lost);
+    int kept = find_whole(form, name, len, out, FOUND_MAX, lost);
     char path[512];
     if (kept)
         return kept;
@@ -603,7 +598,7 @@ static int find(const char *name, size_t len, found_t *out, lost_t *lost)
         if (size >= (int)sizeof path)
             continue;
         lost->text = path + size - len;
-        const int more = find_whole(path, (size_t)size, out + kept, FOUND_MAX - kept, lost);
+        const int more = find_whole(form, path, (size_t)size, out + kept, FOUND_MAX - kept, lost);
         for (int k = 0; k < more; k++)
             out[kept++].block = i;
     }
@@ -692,12 +687,21 @@ static const char *made_of(const found_t *f)
     return "segment";
 }
 
+/* Whether a name has what a lookup asks for. What the assembler made has a size, also with
+ * nothing in it. */
+static bool has_it(program_form_t form, const found_t *f)
+{
+    return form == PROGRAM_SIZE ? f->has_size || made_of(f)
+           : form == PROGRAM_LEN ? f->has_count
+                                 : f->has_value || (form == PROGRAM_NAME && f->of->place.count);
+}
+
 bool program_look_up(program_form_t form, const char *text, size_t len,
                      program_value_t *out, char *why, size_t why_size)
 {
     found_t found[FOUND_MAX];
     lost_t lost;
-    const int n = find_loaded(found, find(text, len, found, &lost));
+    const int n = find_loaded(found, find(form, text, len, found, &lost));
     if (!n)
     {
         if (lost.why[0])
@@ -706,9 +710,10 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
             snprintf(why, why_size, "symbol '%.*s' is not defined", (int)len, text);
         return false;
     }
+    const bool measured = form == PROGRAM_SIZE || form == PROGRAM_LEN;
     int kept = 0;
     for (int i = 0; i < n; i++)
-        if (!*program_lacks[form] || !found[i].define)
+        if (!*program_lacks[form] || !found[i].define || (measured && has_it(form, &found[i])))
             found[kept++] = found[i];
 
     int missing = 0;
@@ -718,11 +723,8 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
     for (int i = 0; i < kept; i++)
     {
         const found_t *f = &found[i];
-        bool has = form == PROGRAM_SIZE ? f->has_size
-                   : form == PROGRAM_LEN ? f->has_count
-                   : f->has_value || (form == PROGRAM_NAME && f->of->place.count);
         int64_t value = form == PROGRAM_SIZE ? f->size : form == PROGRAM_LEN ? f->count : f->value;
-        if (!has)
+        if (!has_it(form, f))
         {
             missing++;
             split = split || f->of->place.count;
@@ -735,7 +737,6 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
         else if (value != first)
             agree = false;
     }
-    const bool measured = form == PROGRAM_SIZE || form == PROGRAM_LEN;
     if (form == PROGRAM_LEN && missing == kept)
         snprintf(why, why_size, "object of type 'int' %s", program_lacks[form]); /* the address */
     else if (!kept || (measured && missing == kept))
@@ -749,7 +750,7 @@ bool program_look_up(program_form_t form, const char *text, size_t len,
             .value = first, .address = !measured && !from->define && !from->of->number,
             .xram = from->of->xram, .overlay = from->of->overlay,
             .has_value = from->has_value, .define = from->define, .function = from->of->function,
-            .type = from->type, .made = made_of(from), .has_size = from->has_size, .size = from->size, .place = from->of->place, .offset = from->offset};
+            .type = from->type, .made = made_of(from), .has_size = has_it(PROGRAM_SIZE, from), .size = from->size, .place = from->of->place, .offset = from->offset};
         return true;
     }
     else
@@ -781,7 +782,7 @@ int program_places(const char *text, size_t len, program_place_t *out, int max, 
 {
     found_t found[FOUND_MAX];
     lost_t lost;
-    const int n = find(text, len, found, &lost);
+    const int n = find(PROGRAM_ADDRESS, text, len, found, &lost);
     bool turns = n > 1;
     for (int i = 0; i < n && turns; i++)
     {

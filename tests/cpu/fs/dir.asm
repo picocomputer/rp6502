@@ -21,7 +21,7 @@ reset:  f_opendir ""
 more:   f_readdir des
         stx     readdir
         bmi     close
-        xstack_pop entry, #f_stat_t.size
+        xstack_pop entry, #size(f_stat_t)
         ldx     #0
         lda     entry.fname
         beq     close           ; no name: the one before was the last

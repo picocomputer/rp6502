@@ -1696,6 +1696,29 @@ struct Eval
         if (end) p = end;
         return ev_rvalue((int64_t)v, v > INT64_MAX);
     }
+    /* size(name), as in the script language: of a variable, or of any other name of the
+     * program, such as a struct. */
+    EvalResult size()
+    {
+        const char *from = ++p;
+        const EvalResult v = expr();
+        uint32_t bytes;
+        if (only_read || (!err && dwarf_type_measure(v.type, &bytes)))
+        {
+            close('(', ')');
+            return ev_rvalue(only_read ? 0 : bytes);
+        }
+        err = false;
+        p = from;
+        skip();
+        from = p;
+        p += strcspn(p, " \t)");
+        program_value_t found = {};
+        char why[256];
+        if (!program_look_up(PROGRAM_SIZE, from, (size_t)(p - from), &found, why, sizeof why)) fail(why);
+        close('(', ')');
+        return ev_rvalue(found.value);
+    }
     EvalResult primary()
     {
         skip();
@@ -1720,6 +1743,8 @@ struct Eval
                 p++;
                 nm += "." + ident();
             }
+            skip();
+            if (nm == "size" && *p == '(') return size();
             if (only_read) return ev_rvalue(0);
             EvalResult r;
             for (size_t n = nm.size(); n != std::string::npos; n = nm.rfind('.', n - 1))

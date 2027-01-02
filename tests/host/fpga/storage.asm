@@ -153,7 +153,7 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         test    "stat"
         f_stat  "BIG.DAT"
         expect
-        xstack_pop entry, #f_stat_t.size
+        xstack_pop entry, #size(f_stat_t)
         expect  at=entry.fsize, value=SIZE
 
         test    "chmod.set"

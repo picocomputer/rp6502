@@ -444,7 +444,7 @@ def mode4(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
         .org images
     .for im in range(n_images)
         .uint16 words(side * side, first=im * 47 + 5)
-        .dword  mode4_meta(side)
+        .uint32 mode4_meta(side)
     .end
     .end
     """)
@@ -739,7 +739,7 @@ rom("mode4_sizes", 1).asm("""
         .uint16 words(640, 11, 9)
         .org $4000
         .uint16 words(128 * 128)
-        .dword  mode4_meta(128)
+        .uint32 mode4_meta(128)
 .end
 """)
 rom("mode4a_sizes", 1).asm("""
@@ -1320,11 +1320,11 @@ rom("fill_three640_16bpp_spr", 3).asm(FILL_16BPP + """
 .end
         .org $A000
 images: .uint16 words(16 * 16, first=5)
-        .dword  mode4_meta(16)
+        .uint32 mode4_meta(16)
 second:
 .for im in range(1, 4)
         .uint16 words(16 * 16, first=im * 47 + 5)
-        .dword  mode4_meta(16)
+        .uint32 mode4_meta(16)
 .end
 .end
 """)

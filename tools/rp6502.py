@@ -2157,8 +2157,7 @@ class Symbols(dict):
     A lookup takes a name, or a source file's path from the project folder,
     a /, and a name, as in "src/game.c/events". A path picks the Lines of
     that file. A name with no Line of its own in the file is the name of
-    the whole program. A . leads to a part of a struct, as in "player.x",
-    and .size is the size."""
+    the whole program. A . leads to a part of a struct, as in "player.x"."""
 
     # kind is "define" or "address". value is None for a variable that is not
     # in the program or not in one place, path for what is the same in every
@@ -2218,12 +2217,14 @@ class Symbols(dict):
                 if die.tag == "label" and unit.attributes.get("producer") == "cc65":
                     labels.add(die.attributes.get("name"))
         known = set(self.lines)
-        for name, value, size, _, home in elf.symbols():
+        symbols = elf.symbols()
+        places = {symbol.name[:-4] for symbol in symbols if symbol.name.endswith(".end")}  # which rp6asm.py made
+        for name, value, size, _, home in symbols:
             # Link-time optimization gives a static that has the name of
             # another a number, as in hit.6. No name of C has a dot.
             name = re.sub(r"\.\d+$", "", name)
             if name not in known:
-                self._add(Symbols.Line(name, "address", value, size or None, None, None, *homes.get(home, (None if home == Elf.ABSOLUTE else "ram", None))))
+                self._add(Symbols.Line(name, "address", value, size if size or name in places else None, None, None, *homes.get(home, (None if home == Elf.ABSOLUTE else "ram", None))))
             elif size and name in labels:
                 # Bytes among the code: the linker tells their size.
                 self.lines[name] = [line._replace(size=size) if line.value == value and line.size is None else line
@@ -2282,14 +2283,11 @@ class Symbols(dict):
     @staticmethod
     def _member(line, name, parts):
         form, offset, width = line.type, 0, None
-        for i, part in enumerate(parts):
+        for part in parts:
             struct = Dwarf.plain(form)
             if struct and struct.tag == "array_type":  # the first one has the names
                 struct = Dwarf.plain(struct.attributes.get("type"))
             found = Dwarf.member(struct, part)
-            if part == "size" and not found and i + 1 == len(parts):
-                size = Dwarf.measure(form)[0]
-                return size and Symbols.Line(name, "define", size, None, None, line.path)
             if not found:
                 return None
             member, start = found
@@ -2312,6 +2310,8 @@ class Symbols(dict):
         """The value, and the Line that it is from."""
         where, slash, name = text.rpartition("/")
         lines = self.lines.get(name) or self._part(name)
+        if form and not lines and name in self.types:
+            lines = [Symbols.Line(name, "define", None, *Symbols._measure(self.types[name], False))]
         if slash:
             own = [s for s in lines if s.path == where]
             lines = own or [s for s in lines if s.path is None] or lines[: len(lines) == 1]
@@ -2319,7 +2319,7 @@ class Symbols(dict):
             raise KeyError(f"symbol '{text}' is not defined")
         field, why = Symbols._FORMS[form]
         if form:
-            kept = [s for s in lines if s.kind == "address"]
+            kept = [s for s in lines if s.kind == "address" or getattr(s, field) is not None]
         else:
             kept = lines
         values = {getattr(s, field) for s in kept}
@@ -2339,7 +2339,7 @@ class Symbols(dict):
         return self._find("", name)
 
     def size(self, name):
-        """The size of a variable in bytes."""
+        """The size of a variable, a struct, a segment and the like in bytes."""
         return self._find("size", name)
 
     def len(self, name):

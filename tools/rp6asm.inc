@@ -70,7 +70,7 @@ RIA_ATTR_CLK_RUN_S          = $13   ; in seconds
 ;         .word   handler
 
 NMI_VECTOR      = $FFFA
-RESET_VECTOR    = $FFFC         ; where the program begins: the label reset fills it in
+RESET_VECTOR    = $FFFC         ; where the program begins: filled in from the name reset
 IRQ_VECTOR      = $FFFE         ; for brk too
 
 
@@ -120,62 +120,20 @@ def ria_flat(values):
 ;
 ; A and X return 0, or -1 if a value was refused. Y is kept.
 ;
-; Each value is pushed on XSTACK, high byte first. That is done byte by byte,
-; or by a loop where that is shorter.
+; The bytes are pushed on XSTACK, the high byte of each value first.
 
 .macro xreg device, channel, index, *values
-
-.if any([ria_is_list(value) for value in values])
-        xreg    device, channel, index, *ria_flat(values)
-.else
-
-def ria_is_zero(byte):              # a name defined further down is not known yet
-    return isinstance(byte, int) and byte == 0
-
-.macro push byte
-.if ria_is_zero(byte)
-        stz     RIA_XSTACK
-.else
-        lda     #byte
-        sta     RIA_XSTACK
-.end
-.end
-
-.for value in values
-.assert not isinstance(value, int) or -$8000 <= value <= $FFFF, f"word must be in range(-32768, 65536), not {value}"
-.end
-
-count = 3 + 2 * len(values)
-zeros = sum([ria_is_zero(byte) for byte in [device, channel, index]
-             + [byte for v in values if isinstance(v, int) for byte in (>v, <v)]])
-
-; Byte by byte, each takes 5 bytes of code, or 3 if it is zero. The loop takes
-; 13, and 1 for each byte in its table.
-.if 5 * count - 2 * zeros <= 13 + count
-        push    device
-        push    channel
-        push    index
-.for value in values
-        push    >value
-        push    <value
-.end
-.else
-        ldx     #count
+        ldx     #3 + 2 * len(ria_flat(values))
 @next:  lda     @table-1,x      ; from the end of the table to its start
         sta     RIA_XSTACK
         dex
         bne     @next
         bra     @call
-@table:
-.for value in reversed(values)
-        .byte   <value, >value
-.end
+@table: .byte   [word(value) for value in ria_flat(values)[::-1]]
         .byte   index, channel, device
-.end
 @call:  lda     #$01
         sta     RIA_OP
         jsr     RIA_SPIN
-.end
 .end
 
 
@@ -193,8 +151,8 @@ zeros = sum([ria_is_zero(byte) for byte in [device, channel, index]
 ;
 ; A number:
 ;         #100                    ; this number
-;         fd                      ; the variable at fd
-;         uint8(count)            ; a variable of another size than in the list
+;         fd                      ; the variable at fd, with the type of its declaration
+;         uint8(buffer+2)         ; the same for a place without a type
 ;         a                       ; what is in A, for the last value
 ;         ax                      ; what is in A and X, for the last value
 ;
@@ -211,17 +169,18 @@ zeros = sum([ria_is_zero(byte) for byte in [device, channel, index]
 ;
 ; Where the list has pop, the call leaves data on XSTACK. Take it from there:
 ;         f_stat  "scores.dat"
-;         xstack_pop entry, #f_stat_t.size
+;         xstack_pop entry, #size(f_stat_t)
 ;
 ; The values of a call are written in its order. Values that are left out at
 ; the front are taken to be on XSTACK already, where the call before left
 ; them or xstack_push put them. Only what travels on XSTACK can be left out:
 ; "push" data, a struct, a 64-bit number, and the strings of ria_exec.
 ;
-; Written in the call, "push" data is a text or a list, which the call puts
-; on XSTACK, and a struct is the label of one. A label can't stand for "push"
-; data, because how many bytes are there is not known: xstack_push takes the
-; count.
+; Written in the call, "push" data is a text, a list, or a label, which stands
+; for all its bytes, and a struct is the label of one. The call puts them on
+; XSTACK. For a part of a buffer, use xstack_push with a count:
+;         xstack_push buffer, count
+;         write_xstack fd
 ;
 ; A call can use what the one before it left there. This prints the time:
 ;         time
@@ -234,17 +193,17 @@ zeros = sum([ria_is_zero(byte) for byte in [device, channel, index]
 ;
 ; The code and the texts that these use go in memory after your program. In a
 ; program with overlays, put them where they are always in memory:
-;         .segment RP6ASM, after=CODE
+;         .segment RP6ASM, in=main
 
-; Whether a value is uint8(count) or the like: a place in memory with its type.
-def ria_is_variable(value):
-    return type(value).__name__ == "Stored"
+; The numbers that fit in this many bytes.
+def ria_range(count, signed):
+    low = -(1 << 8 * count - 1) if signed else 0
+    return range(low, low + (1 << 8 * count))
 
 
-; Whether a number of this many bytes can be the value.
-def ria_fits(value, size, signed):
-    low = -(1 << 8 * size - 1) if signed else 0
-    return low <= value < low + (1 << 8 * size)
+; Whether a value is a text or a list, and not a place in memory.
+def ria_is_data(value):
+    return isinstance(value, (str, bytes)) or ria_is_list(value)
 
 
 RIA_ONLY_LAST = "register '{}' is not the last argument"
@@ -275,33 +234,28 @@ def ria_op(op, /, returns, pop=None, **names):
             return
         last = [*params.values()][-1] if args else None
         if args and args[-1].form in ("a", "ax") and not ria_pushed(last) and last not in ("string", int64):
-            if last.size < len(args[-1].form):
+            if size(last) < len(args[-1].form):
                 error(f"expected '{last}', not register 'ax'")
             asm("sta RIA_A")                # first, because the other values need A
-            if last.size == 2:
+            if size(last) == 2:
                 asm("stx RIA_X" if args[-1].form == "ax" else "stz RIA_X")
             args = args[:-1] + (None,)
-        for (name, param), arg in zip([*params.items()][len(left_out):], args):
+        for param, arg in zip([*params.values()][len(left_out):], args):
             if arg is None:                 # it is in its register
                 continue
             if arg.form in ("a", "ax"):
                 error(RIA_ONLY_LAST.format(arg.form))
+            elif param == "push" or ria_pushed(param) and ria_is_data(arg.value):
+                xstack_push(arg)
             elif ria_pushed(param):
-                data = arg.value
-                if isinstance(data, (str, bytes)) or ria_is_list(data):
-                    xstack_push(arg)
-                elif param == "push":       # how many bytes are at a label is not known
-                    error(f"argument '{name}' is taken from XSTACK")
+                var = arg.form != "(" and arg.variable
+                if var and var.type and str(var.type) != str(param):
+                    error(f"expected '{param}', not '{var.type}'")
                 else:
-                    xstack_place(arg, "xstack_from")
-                    asm(f"""
-                        lda #<{param.size}
-                        ldx #>{param.size}
-                        jsr xstack_push_bytes
-                    """)
+                    xstack_push(arg, raw("#", size(param)))
             elif param == "string":
                 ria_string(arg)
-            elif arg is args[-1] and param.size <= 4:
+            elif arg is args[-1] and size(param) <= 4:
                 for byte, register in zip(ria_value(arg, param), ("RIA_A", "RIA_X", "RIA_SREG", "RIA_SREG+1")):
                     ria_store(byte, register)
             else:
@@ -322,28 +276,24 @@ def ria_op(op, /, returns, pop=None, **names):
 ; rest.
 def ria_value(arg, param, short=False):
     if arg.form == "#":
-        value, size = arg.value, param.size
+        value, count = arg.value, size(param)
         if isinstance(value, int):      # the address of a label is not known yet
-            if not ria_fits(value, size, param.signed):
-                low = -(1 << 8 * size - 1) if param.signed else 0
-                error(f"{param} must be in range({low}, {low + (1 << 8 * size)}), not {value}")
-            while short and size > 1 and ria_fits(value, size - 1, param.signed):
-                size -= 1
-        return [("#", value >> 8 * i & 0xFF) for i in range(size)]
+            fits = ria_range(count, param.signed)
+            if value not in fits:
+                error(f"{param} must be in {fits}, not {value}")
+            while short and count > 1 and value in ria_range(count - 1, param.signed):
+                count -= 1
+        return [("#", value >> 8 * i & 0xFF) for i in range(count)]
 
-    if isinstance(arg.value, (str, bytes)) or ria_is_list(arg.value):
-        error(f"expected '{param}', not '{type(arg.value).__name__}'")
-        return [("#", 0)] * param.size
-    var = arg.value if ria_is_variable(arg.value) else param(arg.value)
-    missing = param.size - var.type.size
-    if missing < 0:
-        error(f"expected '{param}', not '{var.type}'")
-        return [("#", 0)] * param.size
-    if missing and var.type.signed and not short:
-        error(f"expected '{param}', not '{var.type}'")
+    var = arg.variable or param(arg.value)
+    kind = type(arg.value).__name__ if ria_is_data(arg.value) else var.type or param
+    if isinstance(kind, str) or size(kind) > size(param) or size(kind) < size(param) and kind.signed and not short:
+        error(f"expected '{param}', not '{kind}'")
+        return [("#", 0)] * size(param)
+    missing = size(param) - size(kind)
     if short:                           # one 0 keeps an unsigned value positive
-        missing = 1 if missing and param.signed and not var.type.signed else 0
-    return [("", var.place + i) for i in range(var.type.size)] + [("#", 0)] * missing
+        missing = 1 if missing and param.signed and not kind.signed else 0
+    return [("", var.place + i) for i in range(size(kind))] + [("#", 0)] * missing
 
 
 def ria_store(byte, to):
@@ -380,58 +330,50 @@ def ria_string(arg, routine="xstack_push_string"):
     if ria_is_list(text):
         error(f"expected a string, not '{type(text).__name__}'")
         return
-    if isinstance(text, (str, bytes)) and len(text) > 255:
-        error(f"string is too long: {len(text)} characters, limit 255")
+    if ria_is_data(text):
+        if len(text) > 255:
+            error(f"string is too long: {len(text)} characters, limit 255")
+        arg = raw("", [text, 0])
+    if arg.form == "#":
+        error("expected a string, not a number")
+        return
+    place, low, high = ria_address(arg)
+    asm(f"""
+        lda {low}
+        ldx {high}
+        jsr {routine}
+    """)
+
+
+; The address of data, and the operands for its low and its high byte.
+def ria_address(arg):
     if arg.form == "(":
-        asm("""
-            lda text
-            ldx text+1
-        """)
-    elif isinstance(text, (str, bytes)):
-        asm("""
-            lda #<constant
-            ldx #>constant
-        .in RP6ASM
-        constant: .byte text, 0
-        .end
-        """)
-    else:
-        asm("""
-            lda #<text
-            ldx #>text
-        """)
-    asm(f"jsr {routine}")
+        return arg.value, "place", "place+1"
+    return arg.address, "#<place", "#>place"
 
 
 ; Data to XSTACK, so that it lies there as in memory. The second value is how
-; many bytes, up to 512; without it that is A and X. For one that is in memory
-; write its size too, as uint16(count).
+; many bytes, up to 512:
 ;
 ;         xstack_push buffer, #100
 ;         write_xstack fd
 ;
-; Data that is written here needs no number. It can be all that .byte takes:
+; Without it, a label stands for all its bytes. Data that is written here can
+; be all that .byte takes:
 ;
+;         xstack_push keys
 ;         xstack_push "Hello"
 ;         xstack_push [$CC, $BB, "Hello"]
 def xstack_push(source: raw, count: raw = None):
-    data = source.value
-    if isinstance(data, (str, bytes)) or ria_is_list(data):
-        asm("""
-        .in RP6ASM
-        constant: .byte data
-        .end
-            .assert size(constant) <= 512, "too many bytes for XSTACK: limit 512"
-            ldy #<constant
-            sty xstack_from
-            ldy #>constant
-            sty xstack_from+1
-            lda #<size(constant)
-            ldx #>size(constant)
-        """)
-    else:
-        xstack_place(source, "xstack_from")
-    xstack_count(count)
+    if ria_is_data(source.value):
+        source = raw("", source.address)
+    elif not count:
+        var = source.variable
+        if source.form or not var or var.place is not source.value:     # uint8(x) is no label either
+            error("not a label: use xstack_push with a count")
+            return
+    xstack_place(source, "xstack_from")
+    xstack_count(count or raw("#", size(source.value)))
     asm("jsr xstack_push_bytes")
 
 
@@ -440,7 +382,7 @@ def xstack_push(source: raw, count: raw = None):
 ;         read_xstack #100, fd
 ;         xstack_pop buffer              ; as many bytes as it read
 ;         f_stat  "scores.dat"
-;         xstack_pop entry, #f_stat_t.size
+;         xstack_pop entry, #size(f_stat_t)
 def xstack_pop(target: raw, count: raw = None):
     xstack_place(target, "xstack_to")
     xstack_count(count)
@@ -454,12 +396,10 @@ def xstack_drop():
 
 ; Y does it, because the count can be in A and X.
 def xstack_place(arg, to):
-    if arg.form in ("a", "ax"):
-        error(f"expected an address, not register '{arg.form}'")
+    if arg.form not in ("", "("):
+        error("expected an address, not " + ("a number" if arg.form == "#" else f"register '{arg.form}'"))
         return
-    place, low, high = arg.value, "#<place", "#>place"
-    if arg.form == "(":
-        low, high = "place", "place+1"
+    place, low, high = ria_address(arg)
     asm(f"""
         ldy {low}
         sty {to}
@@ -471,9 +411,12 @@ def xstack_place(arg, to):
 def xstack_count(count):
     if count and count.form == "a":
         asm("ldx #0")
-    elif count and count.form != "ax":      # and with no count it is in A and X too
+    elif count and count.form != "ax":      # and for xstack_pop it is in A and X without a count too
         (low, first), (high, second) = ria_value(count, uint16)
-        if not low and not ria_is_variable(count.value):
+        if count.form == "#":
+            if count.value > 512:
+                error("too many bytes for XSTACK: limit 512")
+        elif not low and not (count.variable and count.variable.type):
             error("the count needs a size: uint8() or uint16()")
         asm(f"""
             lda {low}first

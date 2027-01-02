@@ -193,7 +193,7 @@ reset:  ldx     #$FF
         jsr     run_target
         lda     #1
         jsr     log_status
-        ria_exit uint8(failed)
+        ria_exit failed
 
 defaults:
         copy    target, cwd_start
@@ -362,7 +362,7 @@ same_text:
         xstack_drop
         f_stat  name
         expect
-        xstack_pop entry, #f_stat_t.size
+        xstack_pop entry, #size(f_stat_t)
 .end
 
 ; The attributes in the entry, of these bits: expect_bits AM_DIR, value=AM_DIR
@@ -390,7 +390,7 @@ same_text:
         xstack_drop
         f_readdir des
         expect
-        xstack_pop entry, #f_stat_t.size
+        xstack_pop entry, #size(f_stat_t)
         jsr     entry_kind
 .end
 
@@ -837,17 +837,17 @@ run_target:
         expect  value=8
 
         test    "dup2.ok", needs="dup.ok"
-        dup2    uint8(fd_a), #14
+        dup2    fd_a, #14
         expect  value=14
 
         test    "dup2.same", needs="dup.ok"
-        dup2    uint8(fd_a), fd_a
+        dup2    fd_a, fd_a
         expect
         cmp     fd_a
         expect_equal
 
         test    "dup2.range", needs="dup.ok"
-        dup2    uint8(fd_a), #16
+        dup2    fd_a, #16
         expect  fails=EBADF
 
         test    "dup.close", needs="dup.shared"

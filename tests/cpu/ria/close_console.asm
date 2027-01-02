@@ -24,7 +24,7 @@ reset:  close_file #1
         xstack_push "ok\n"
         write_xstack #1
 
-        ria_exit uint8(wrong)
+        ria_exit wrong
 
 wrong:  .uint8 0
 

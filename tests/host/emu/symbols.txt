@@ -87,18 +87,18 @@ expect uint16(table, 3) == [tiles, bats, tiles] and uint16(xram(SPOT)) == table
 uint8(dude.lives) = 3
 int16(dude.at.x) = [-10, 20]
 expect int16(dude.at.y) == 20 and int16(dude + dude_t.at.x) == -10
-expect dude_t.size == 5
+expect size(dude_t) == 5 and size(dude_t.at) == 4 and size(at_t.y) == 2
 
 # A variable that has the name of its struct, and a struct that has the name
 # of a routine.
-expect player.y == $1822 and player.x == $1820 and player.size == 4
+expect player.y == $1822 and player.x == $1820 and size(player) == 4
 expect blip == $1840
 
 # The parts of a struct that the compiler took apart are each in their place.
-expect hero.x == $1850 and hero.y == $1860 and hero.l == $1855 and hero.size == 5
+expect hero.x == $1850 and hero.y == $1860 and hero.l == $1855 and size(hero) == 5
 expect foe.x == $1870 and foe.l == $1875 and team.y == $1892 and size(foe.y) == 2
 expect row == $1880 and row.l == $1884 and tail.y == $18A2 and merged == $18C4
-expect size(speed) == 2 and gone.size == 6 and len(hits) == 4
+expect size(speed) == 2 and size(gone) == 6 and len(hits) == 4
 
 # A bit field is at the first byte that has bits of it, and the members of a
 # union without a name are those of the struct.

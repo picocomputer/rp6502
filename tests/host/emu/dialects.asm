@@ -66,7 +66,7 @@ DIALECT = D
 ; at the bottom of the cache: a mode at a time, after the variables of any mode
 .segment GVARS, in=frames, init=res
 .for n, m in enumerate("ABC", 1)
-.overlay mode{m}, in=frames, after=GVARS, loaded=g_mode, is=n
+.overlay mode{m}, in=frames, at=GVARS.end, loaded=g_mode, is=n
 .segment DRAW
 .end
 .end

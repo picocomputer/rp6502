@@ -65,15 +65,15 @@ FOUND = [
     ("", "src/x.c/stdout", 0x1400), ("", "stdout", 0x1400),
     ("", "NEG", -20),
     ("", "dude.lives", 0x1800), ("", "dude.at.y", 0x1803), ("size", "dude.at", 4),
-    ("", "dude_t.at.y", 3), ("", "at_t.y", 2), ("", "dude.size", 5),
-    ("", "dude_t.at.size", 4), ("", "dudes.at", 0x1811), ("", "dudes.size", 15),
+    ("", "dude_t.at.y", 3), ("", "at_t.y", 2), ("size", "dude", 5), ("size", "dude_t", 5),
+    ("size", "dude_t.at", 4), ("", "dudes.at", 0x1811), ("size", "dudes", 15),
     ("len", "dudes", 3), ("", "src/game.c/dude.at.x", 0x1801),
     ("", "player.y", 0x1822), ("", "blip", 0x1840), ("", "hero.y", 0x1860),
     ("", "foe.l", 0x1875), ("", "row", 0x1880), ("", "bits.g", 0x18D2),
-    ("", "bits.w", 0x18D4), ("", "gone.size", 6),
+    ("", "bits.w", 0x18D4), ("", "bits_t.c", 4),
     ("len", "deep", 2), ("size", "deep", 96), ("len", "none", 0), ("size", "none", 0),
     # catches: a name inside an overlay that ends at the name of that.
-    ("", "castle.wall.y", 0x4011), ("len", "castle.wall", 3), ("", "castle.wall.size", 6),
+    ("", "castle.wall.y", 0x4011), ("len", "castle.wall", 3), ("size", "castle.wall", 6),
 ]
 
 
