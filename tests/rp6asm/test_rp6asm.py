@@ -4077,7 +4077,8 @@ class ScriptErrors(unittest.TestCase):
             self.assertEqual(runs(text)[0], 2)
             errors("print(zz, 5)")
             self.assertEqual(errors("t: .uint8 5\nprint(len(t))"), ["2:1: TypeError: object of type 'int' has no len()"])
-            self.assertEqual(errors("def f(a): print(a // (b - b))\nb: nop\n f(b)"), ["1:1: ZeroDivisionError: integer division or modulo by zero"])
+            zero, = errors("def f(a): print(a // (b - b))\nb: nop\n f(b)")
+            self.assertRegex(zero, "^1:1: ZeroDivisionError: (integer division or modulo|division) by zero$")  # by the version of Python
         self.assertEqual(out.getvalue(), "at|516|4\n? 5\n?\n?\n")
         self.assertIn("print() got an unexpected keyword argument 'sepp'", errors("print(1, sepp=2)")[0])
 
