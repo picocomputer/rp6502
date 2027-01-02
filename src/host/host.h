@@ -17,6 +17,8 @@ extern "C"
 {
 #endif
 
+    /* Where the stream of core/sys/random.c starts, the same all through a
+     * run. A host with a sys_random of its own has none. */
     uint32_t host_seed(void);
     uint64_t host_clock_us(void);
     uint32_t host_crc32(uint32_t crc, const void *buf, size_t len);

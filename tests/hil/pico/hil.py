@@ -18,7 +18,10 @@ from pathlib import Path
 
 import rig
 import roms
+from irq_rom import irq_result
 import screen
+import terminal
+import texts
 
 import build
 
@@ -28,11 +31,13 @@ UPDATE_NAME = "hil-update.uf2"
 HID_KEY_A = 0x04
 HID_KEY_BACKSPACE = 0x2A
 HID_ROUND_TRIPS = 100
+USB_REBOOTS = 5
+USB_SETTLE = 20  # seconds for the USB devices to enumerate
 
 # The keys of the console tests, by HID usage, and the lines Desk.lay_out
 # types: the tallest console's 32 rows and two to spare.
 HID_KEY_C, HID_KEY_V, HID_KEY_X = 0x06, 0x19, 0x1B
-# Under the quarter second in which the RIA counts a click into a run
+# Under the time in which the RIA counts a click into a run
 # (VTERM_MOUSE_CLICK_MS).
 CLICK_S = 0.2
 HID_KEY_LEFT = 0x50
@@ -220,10 +225,20 @@ def test_tput(r):
     every OPL2 channel, and 48 kHz stereo PCM playing."""
     # On the reference drive of README.md, reads of 16 KB over 1100 KB/s
     # mean the whole read path is healthy.
+    tput_run(r, "hil-tput")
+
+
+def test_tputquiet(r):
+    """tput with no audio playing: the speed of the drive alone, to set
+    beside tput's."""
+    tput_run(r, "hil-tputquiet")
+
+
+def tput_run(r, name):
     b = r.board
     b.wait_for_drive(r.drive())
     b.command(f"CD {r.args.dir}")
-    rom = r.rom("hil-tput")
+    rom = r.rom(name)
     b.upload(rom, rom.name)
     rows, end = 0, "no output for 20 s"
     with Watch(r.probe) as w:
@@ -241,15 +256,15 @@ def test_tput(r):
             rows += bool(re.fullmatch(r" *\d+ +\d+ +\d+ +\(\d+ ms, \d+ ms\)", line))
     if line is None:
         b.stop()
-    for name in (rom.name, roms.TPUT_FILE):
+    for name in (rom.name, texts.TPUT_FILE):
         try:
             b.command(f"UNLINK {name}")
         except RuntimeError:
             pass
     if end:
         raise Fail(end)
-    if rows != len(roms.TPUT_SIZES):
-        raise Fail(f"{rows} of {len(roms.TPUT_SIZES)} block sizes")
+    if rows != len(texts.TPUT_SIZES):
+        raise Fail(f"{rows} of {len(texts.TPUT_SIZES)} block sizes")
     if w.rows is not None:
         check_load(w.rows)
 
@@ -301,11 +316,12 @@ def term_run(r, name):
                 b.stop()
                 break
             if line.startswith("?op"):
-                bad.append(roms.TERM_OPS[int(line[4:], 16)][:24])
+                bad.append(terminal.TERM_OPS[int(line[4:], 16)][:24])
             if line.endswith("done"):
                 end = None
                 break
-        print(f"{len(roms.TERM_OPS) * roms.TERM_LOOPS} probes in "
+        loops = roms.program("term").value("TERM_LOOPS")
+        print(f"{len(terminal.TERM_OPS) * loops} probes in "
               f"{time.monotonic() - t0:.1f} s", flush=True)
         if vga:
             late, overrun = vga.faults()
@@ -346,7 +362,7 @@ def test_sizes(r):
     b.stop()
     if end:
         raise Fail(end)
-    want = [a.replace(b"{h}", h) for _, _, a in roms.SIZE_STEPS]
+    want = [a.replace(b"{h}", h) for a in terminal.SIZE_ANSWERS]
     bad = [f"{i}: {g!r} for {w!r}" for i, (g, w) in enumerate(zip(got, want)) if g != w]
     if len(got) != len(want):
         bad.append(f"{len(got)} answers of {len(want)}")
@@ -527,6 +543,44 @@ def test_pastelines(r):
                    f"the monitor's answer, and {']' + part!r}")
 
 
+def usb_devices(b, want=None):
+    """The lines of STATUS that say what is on the RIA's USB port, once they
+    have been the same for two reads a second apart, and are `want` when
+    that is given. None when they do not settle in USB_SETTLE seconds."""
+    end, last = time.monotonic() + USB_SETTLE, None
+    while time.monotonic() < end:
+        now = [l for l in b.status() if re.match(r"(USB |MSC\d|VCP\d)", l)]
+        if now == last and want in (None, now):
+            return now
+        last = now
+        time.sleep(1)
+    return None
+
+
+def test_usb(r):
+    """What is on the RIA's USB port comes back after a reboot: the devices
+    STATUS lists, and the endpoints left, are the same after each of five
+    reboots as before the first. A ROM the machine boots into is stopped, so
+    the boot setting does not matter. Nobody plugs anything in or out."""
+    b = r.board
+    b.stop()
+    want = usb_devices(b)
+    if want is None:
+        raise Fail(f"the USB devices did not settle in {USB_SETTLE} s")
+    for line in want:
+        print(line, flush=True)
+    for n in range(1, USB_REBOOTS + 1):
+        b.write("REBOOT\r")
+        t0 = time.monotonic()
+        time.sleep(2)
+        b.reopen(30)
+        got = usb_devices(b, want)
+        if got is None:
+            raise Fail(f"reboot {n}: not the devices of before; STATUS has "
+                       + "; ".join(l for l in b.status() if l[:3] in ("USB", "MSC", "VCP")))
+        print(f"reboot {n}: the same after {time.monotonic() - t0:.1f} s", flush=True)
+
+
 def test_audio(r):
     """The audio load of every sound engine at once with the bus busy, read
     through the probe. Needs --elf."""
@@ -535,7 +589,7 @@ def test_audio(r):
     b = r.board
     b.run_in_ram(r.rom("hil-audio"))
     time.sleep(2)
-    with Watch(r.probe, roms.AUDIO_LOOPS) as w:
+    with Watch(r.probe, roms.program("audio").value("AUDIO_LOOPS")) as w:
         time.sleep(r.args.seconds)
     b.stop()
     loops = sum((w.rows[i + 1]["xram"] - w.rows[i]["xram"]) & 0xFF
@@ -552,7 +606,7 @@ def test_bus(r):
     b.run_in_ram(r.rom("hil-bus"))
     time.sleep(r.args.seconds)
     b.stop()
-    v = b.peek(0x10000 + roms.BUS_COUNTERS, 5)
+    v = b.peek(0x10000 + roms.program("bus").value("BUS_COUNTERS"), 5)
     loops, errors = v[0] | v[1] << 8 | v[2] << 16, v[3] | v[4] << 8
     print(f"{loops} loops in {r.args.seconds} s, {errors} errors")
     if errors or not loops:
@@ -572,6 +626,30 @@ def second_login(host, port):
         data = b""
     s.close()
     return f"connected, got {data!r}" if data else "refused (closed)"
+
+
+def test_irq(r):
+    """An interrupt handler makes 60000 calls, each started by the interrupt
+    of the one before, while VSYNC interrupts and the program writes XRAM.
+    Every call interrupts once. Then VSYNC alone for 30 s, none taken
+    twice."""
+    b = r.board
+    bad = []
+    for name, calls in (("hil-irq", 60000), ("hil-irq-vsync", 0)):
+        b.run_in_ram(r.rom(name))
+        got = None
+        for line in b.lines(50):
+            if line is None:
+                break
+            if "irq" in line:
+                got = irq_result(line)
+                break
+        b.stop()
+        print(f"{name}: {got}", flush=True)
+        if got != (calls, 0, 0):
+            bad.append(f"{name}: {got} for {(calls, 0, 0)}")
+    if bad:
+        raise Fail("; ".join(bad))
 
 
 def test_update(r):
@@ -634,9 +712,9 @@ def test_wide(r):
         b.stop()
     print("the capture has the picture {:+g} pixels right and {:+g} down of true, "
           "and {} rows".format(*s.offset, len(s.text)), flush=True)
-    bad = [f"row {y + 1} reads {s.line(y)!r}" for y in range(roms.WIDE_ROWS)
-           if s.line(y) != roms.wide_line(y + 1)]
-    if len(s.text) != roms.WIDE_ROWS or bad:
+    bad = [f"row {y + 1} reads {s.line(y)!r}" for y in range(texts.WIDE_ROWS)
+           if s.line(y) != texts.wide_line(y + 1)]
+    if len(s.text) != texts.WIDE_ROWS or bad:
         raise Fail("; ".join(bad[:3]) or f"{len(s.text)} rows")
 
 
@@ -653,7 +731,7 @@ def test_dcon(r):
     if not isinstance(dev, build.dcon.Device):
         raise Fail("needs -d probe or probe:SERIAL")
     rom = r.rom("hil-dcon")
-    want = roms.dcon_output().encode("ascii")
+    want = texts.dcon_output().encode("ascii")
     rp = build.rp6502.ROM()
     rp.add_rom_file(str(rom))
 
@@ -835,16 +913,22 @@ def main():
         r.probe.flash()
         time.sleep(2)
         r.board.reopen()
-    failed = 0
-    for run in range(1, a.runs + 1):
-        for name in a.tests:
-            print(f"== {name}" + (f" run {run}" if a.runs > 1 else ""), flush=True)
-            try:
-                TESTS[name](r)
-                print("PASS", flush=True)
-            except (Fail, RuntimeError, TimeoutError, OSError) as e:
-                print(f"FAIL: {e}", flush=True)
-                failed += 1
+    # Two failures in a row are the rig or the firmware, not a test: the
+    # rest would fail the same way, so the suite stops there for a person.
+    failed, row = 0, 0
+    for name, run in ((n, run) for run in range(1, a.runs + 1) for n in a.tests):
+        print(f"== {name}" + (f" run {run}" if a.runs > 1 else ""), flush=True)
+        try:
+            TESTS[name](r)
+            print("PASS", flush=True)
+            row = 0
+        except (Fail, RuntimeError, TimeoutError, OSError) as e:
+            print(f"FAIL: {e}", flush=True)
+            failed += 1
+            row += 1
+            if row == 2:
+                print("STOP: two tests failed in a row; the rest were not run", flush=True)
+                break
     r.board.close()
     return 1 if failed else 0
 

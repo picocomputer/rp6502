@@ -2,6 +2,7 @@
     "search.exclude": {
         "vendor": true
     },
+    "git.detectSubmodulesLimit": 32,
     "files.associations": {
         "*.h": "c",
         "*.def": "c"

@@ -18,22 +18,31 @@
 #
 # --user keeps what Quartus writes owned by the runner, so the host side of
 # the build can still write into the directories it created.
+#
+# The image comes from the cache, where the workflow's quartus job put it.
+# QUARTUS_IMAGE, the workflow's, names it.
 name: Quartus
 description: Quartus's tools on the PATH, each a docker run of the image
-inputs:
-  image:
-    description: The Quartus image
-    required: true
 runs:
   using: composite
   steps:
+    - name: The image
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/quartus
+        key: quartus-${{ env.QUARTUS_IMAGE }}
+        fail-on-cache-miss: true
+
     - name: Quartus by way of the container
       shell: bash
-      env:
-        QUARTUS_IMAGE: ${{ inputs.image }}
       run: |
         set -euxo pipefail
-        docker pull "$QUARTUS_IMAGE"
+        changes=()
+        while IFS= read -r line; do
+          changes+=(--change "$line")
+        done < ~/quartus/settings
+        zstd -dcq ~/quartus/files.tar.zst | docker import "${changes[@]}" - quartus
+        rm -r ~/quartus
         shims="$HOME/.quartus-shims"
         mkdir -p "$shims"
         for tool in quartus_map quartus_fit quartus_sta \
@@ -43,7 +52,7 @@ runs:
             'exec docker run --rm \' \
             '  --user "$(id -u):$(id -g)" -e HOME=/tmp \' \
             "  -v \"$GITHUB_WORKSPACE:$GITHUB_WORKSPACE\" -w \"\$PWD\" \\" \
-            "  \"$QUARTUS_IMAGE\" $tool \"\$@\"" \
+            "  quartus $tool \"\$@\"" \
             > "$shims/$tool"
           chmod +x "$shims/$tool"
         done

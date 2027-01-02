@@ -42,6 +42,34 @@ function(rp6502_quartus_tools prefix)
     endif()
 endfunction()
 
+# With RP6502_FITTED, the build takes the fit that <build>/bitstream already
+# holds, which passed its gates in another build of the same fit_key, and
+# needs no Quartus. The caller answers for the key: CI does (ci.yml).
+option(RP6502_FITTED "Package the fit already in bitstream/" OFF)
+
+# rp6502_quartus_fit_key(<host> DEPENDS ... INPUTS ...)
+#
+# The target fit_key, which writes <build>/fit.key, a checksum of INPUTS,
+# the files and folders a fit of src/host/<host> reads, and of the steps and
+# the gates it goes through. It needs no Quartus. DEPENDS is what must be
+# built before INPUTS are all there.
+function(rp6502_quartus_fit_key host)
+    cmake_parse_arguments(PARSE_ARGV 1 K "" "" "DEPENDS;INPUTS")
+    set(gen ${RP6502_SRC}/host/fpga/gen)
+    add_custom_target(fit_key
+        COMMAND ${RP6502_PYTHON} ${gen}/fit_key.py ${CMAKE_BINARY_DIR}/fit.key
+            ${RP6502_ROOT} ${K_INPUTS}
+            ${RP6502_SRC}/host/${host}/CMakeLists.txt
+            ${RP6502_SRC}/host/${host}/quartus
+            ${RP6502_SRC}/host/fpga/quartus.cmake
+            ${RP6502_SRC}/host/fpga/quartus
+            ${gen}/map_gate.py ${gen}/sta_gate.py ${gen}/drc_gate.py
+            ${gen}/assignment_gate.py
+        DEPENDS ${K_DEPENDS}
+        COMMENT "Taking the checksum of what the fit reads"
+        VERBATIM)
+endfunction()
+
 # rp6502_quartus_gates(NAME <name> DIR <dir> PROJECT <project> TOOLS <prefix>
 #     MAX_M10K <blocks> [MAX_REGISTERS <n>] [ROOT <dir>]
 #     DRC_BASELINE <file> SDC <file>... COUNTS <file> [IGNORED <file>]

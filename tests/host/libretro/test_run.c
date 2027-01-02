@@ -75,8 +75,9 @@ UTEST(run, a_program_that_plays_something_is_heard)
 UTEST(run, a_device_at_its_own_rate_still_arrives_at_ours)
 {
     ASSERT_TRUE(fe_load(AUD_ROM_OPL));
-    fe.audio_peak = 0;
+    /* The first frame still has the end of the previous program's sound. */
     fe_run(20);
+    fe.audio_peak = 0;
     fe.audio_frames = 0;
     fe_run(60);
     ASSERT_TRUE(fe.audio_peak > 0);

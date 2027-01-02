@@ -27,8 +27,8 @@ pico` runs it on the same console, with the same `-c`, `-d` and `-k`.
   (src/host/pico/check.cfg), so a RIA build never lands on the VGA.
 - `--runs 2` runs the tests twice. Compare two builds with two runs of each
   on the same drive.
-- `--emit dir` writes the ROMs. The tests assemble them from `roms.py` with
-  the assembler of the test suite.
+- `--emit dir` writes the ROMs. The tests assemble them, as `roms.py` lists them, with
+  `tools/rp6asm.py`.
 
 ## The rig
 
@@ -300,6 +300,16 @@ changes to act_loop, the bus PIO and DMA, the registers, or bus priority.
 The test fails on any mismatch.
 
 Reference, same firmware: about 690 loops a second, no errors.
+
+## irq
+
+The interrupts of $FFF0, which core 0 raises and act_loop on core 1 gives
+the 6502. Run it after changes to act_loop, to api_task, or to what raises
+an interrupt. An interrupt handler makes 60000 calls, each started by the
+interrupt of the one before, while VSYNC interrupts too and the program
+writes XRAM. Every call must interrupt once, with its result ready and
+RIA_BUSY clear. Then VSYNC interrupts alone for 30 s, and none may be taken
+twice.
 
 ## update
 

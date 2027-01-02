@@ -170,11 +170,11 @@ static inline bool api_working(void)
     return true;
 }
 
-// The 6502 pops the xstack as soon as it is released, so $FFEC is set first.
+// api_task releases the 6502 once the handler has returned (ria_op_done). The
+// 6502 pops the xstack as soon as it is released, so $FFEC is set here.
 static inline bool api_return(void)
 {
     API_STACK = xstack[xstack_ptr];
-    api_set_regs_released();
     return false;
 }
 

@@ -23,6 +23,7 @@
 #endif
 #include "host/sokol/app/entry.h"
 #include "host/sokol/app/prompt.h"
+#include "host/sokol/cli/wav.h"
 #include "host/sokol/app/icon.h"
 #include "host/sokol/app/input.h"
 #include "host/sokol/app/evq_machine.h"
@@ -144,6 +145,7 @@ static void app_sound(float *dst, int frames, uint32_t rate)
 {
     aud_set_sink_rate(rate);
     aud_render(dst, frames);
+    wav_play(dst, frames, rate);
 }
 #endif
 

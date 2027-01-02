@@ -477,6 +477,20 @@ UTEST(com, a_stop_drops_what_the_program_never_read)
     ASSERT_EQ(com_rx_peek(COM_SOURCE_KEYBOARD), -1);
 }
 
+/* A stopped machine still queues what is typed at it, and a program started
+ * by name finds none of it, in the window or behind it.
+ * catches: input typed between programs read by the next one. */
+UTEST(com, a_start_by_name_drops_what_was_typed_while_stopped)
+{
+    com_rx_clear();
+    ASSERT_FALSE(sys_active());
+    typed_push("stray", 5);
+    ASSERT_TRUE(ria_reg_read(0xFFE0) & 0x40);
+    proc_start_by_name();
+    ASSERT_FALSE(ria_reg_read(0xFFE0) & 0x40);
+    ASSERT_EQ(com_peek(COM_SOURCE_KEYBOARD, 0), -1);
+}
+
 /* A paste goes with the rest of the type-ahead. */
 UTEST(com, a_paste_goes_only_where_the_type_ahead_goes)
 {

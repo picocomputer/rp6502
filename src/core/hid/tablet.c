@@ -140,6 +140,12 @@ static int16_t HOST_IN_RAM_FUNC tablet_contact_y(const uint8_t *c)
     return (int16_t)(c[1] | (c[3] >> 4) << 8);
 }
 
+tablet_contact_t tablet_contact(int i)
+{
+    const uint8_t *c = &tablet_state[TABLET_OFF_CONTACTS + i * TABLET_CONTACT_SIZE];
+    return (tablet_contact_t){.x = tablet_contact_x(c), .y = tablet_contact_y(c), .flags = c[0]};
+}
+
 /* Every change to the tablet ends here, mapped or not. by_user is false for a
  * pointer the firmware moved, as onto a new canvas. The owner hears of a
  * change to contact 0 or the counters, measured from the last commit. The

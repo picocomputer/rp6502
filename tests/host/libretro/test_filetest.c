@@ -27,7 +27,7 @@ int main(int argc, const char *const argv[])
     return rc;
 }
 
-/* tests/filetest/filetest.py: LOG, LOG_END, STATUS. */
+/* tests/lib/expect.inc: LOG, LOG_END, STATUS. */
 #define LOG 0x8000
 #define LOG_END 0xFF00
 #define STATUS 0xFF00

@@ -34,17 +34,20 @@ endif()
 
 if(RP6502_TEST_TREE STREQUAL "rtl" AND RP6502_SOFT_CPU)
     rp6502_add_machine_test(aud FIRMWARE MACHINE pocket JOBS 2
+        LIBS rp6502_bench_sym
         DEFS AUD_ROM_PSG="${PSG_ROM}"
             AUD_ROM_OPL_EXIT="${OPL_EXIT_ROM}"
             AUD_ROM_OPL_INIT="${OPL_INIT_ROM}"
             AUD_ROM_COUNTS="${AUD_COUNTS_ROM}"
             AUD_ROM_PCM_RULES="${PCM_RULES_ROM}"
             AUD_ROM_PCM_ORDER="${PCM_ORDER_ROM}"
-        DEPENDS aud_roms)
+        DEPENDS psg_rom opl_exit_rom opl_init_rom aud_counts_rom
+            pcm_rules_rom pcm_order_rom)
 endif()
 
 if(TARGET rp6502-emu)
-    foreach(test psg psg_pre opl_init opl_exit opl_bel bel_off pcm pcm_rules)
-        rp6502_add_script_test(NAME ${test} COMMAND aud.py)
+    foreach(test psg psg_pre opl_init opl_exit bel_off pcm pcm_rules)
+        rp6502_add_script_test(NAME ${test} COMMAND ${test}.asm)
     endforeach()
+    rp6502_add_script_test(NAME opl_bel COMMAND opl.asm)
 endif()

@@ -1,13 +1,12 @@
-rp6502_add_test(script LIBS emu_core_test ROM ${GAMEPAD_ROM} DEPENDS gamepad_roms
-    SOURCES test_script.c ${RP6502_SRC}/host/sokol/cli/script.c
-        ${RP6502_SRC}/host/sokol/cli/expr.c
-        ${RP6502_SRC}/host/sokol/cli/png.c ${RP6502_SRC}/host/sokol/cli/state.c)
+rp6502_test_rom(routines host/emu/routines.asm)
+rp6502_add_test(script LIBS emu_core_test ROM ${GAMEPAD_ROM} DEPENDS gamepad_rom routines_rom
+    SOURCES test_script.c ${RP6502_EMU_SCRIPT} DEFS TEST_ROUTINES="${ROUTINES_ROM}")
 
 rp6502_add_script_test(NAME poke COMMAND poke.txt ${GAMEPAD_ROM})
 
-rp6502_add_script_test(NAME state COMMAND state.txt ${GAMEPAD_ROM})
+rp6502_add_script_test(NAME state COMMAND state.py ${GAMEPAD_ROM})
 
-rp6502_add_script_test(NAME state_mode COMMAND state_mode.txt
+rp6502_add_script_test(NAME state_mode COMMAND state.py
     ${RP6502_TEST_CORPUS}/mode3_8bpp.rp6502)
 
 rp6502_add_script_test(NAME state_load_after_stop COMMAND
@@ -15,7 +14,13 @@ rp6502_add_script_test(NAME state_load_after_stop COMMAND
 
 rp6502_add_script_test(NAME capture COMMAND capture.txt ${STDIO_ROM})
 
+rp6502_add_script_test(NAME answers COMMAND lines.py ${ADVENTURE_ROM})
+rp6502_add_script_test(NAME help COMMAND lines.py ${ADVENTURE_ROM})
+rp6502_add_script_test(NAME file COMMAND lines.py ${STDIO_ROM})
+rp6502_add_script_test(NAME devices COMMAND lines.py ${GAMEPAD_ROM})
+
 rp6502_add_script_test(NAME headless_eof COMMAND headless_eof.py ${STDIO_ROM})
+rp6502_add_script_test(NAME headless_frames COMMAND headless_eof.py ${STDIO_ROM})
 
 # A pty stands in for the host's terminal.
 if(NOT WIN32)
@@ -30,32 +35,29 @@ rp6502_add_script_test(NAME registers COMMAND registers.txt ${ADVENTURE_ROM})
 
 rp6502_add_script_test(NAME unassigned COMMAND unassigned.txt ${ADVENTURE_ROM})
 set_tests_properties(script.unassigned PROPERTIES PASS_REGULAR_EXPRESSION
-    "[$]FF00 is unassigned")
+    "address [$]FF00 is unassigned")
 
 # The run fails on purpose, and the test checks the failure and the status
 # line after it.
 rp6502_add_script_test(NAME stuck COMMAND stuck.txt ${ADVENTURE_ROM})
 set_tests_properties(script.stuck PROPERTIES PASS_REGULAR_EXPRESSION
-    "timed out waiting for \"standing at the end of a road\"\nrp6502-emu: PC=[$][0-9A-F]+ A=[$][0-9A-F]+ X=[$][0-9A-F]+ Y=[$][0-9A-F]+ SP=[$][0-9A-F]+ P=[$][0-9A-F]+ OP=[$]16 BUSY=[$]FE RESB=1")
+    "wait \"standing at the end of a road\" timed out after 60 frames\nPC=[$][0-9A-F]+ A=[$][0-9A-F]+ X=[$][0-9A-F]+ Y=[$][0-9A-F]+ SP=[$][0-9A-F]+ P=[$][0-9A-F]+ OP=[$]16 BUSY=[$]FE RESB=1")
 
-# The symbols tests use copies of adventure, each with a hand-written .sym
-# file, so a script can load another copy and check that the symbols change.
-# old.sym has the name and value lines of older tools. A script loads them
-# by their paths from its own folder, script.<name> beside symbols. The
-# build copies them, with the test ROMs, so an edit to one is no reason to
-# configure again.
-set(_symbols_out)
-foreach(_rom adventure other old)
-    set(_out ${CMAKE_CURRENT_BINARY_DIR}/symbols/${_rom})
-    add_custom_command(OUTPUT ${_out}.rp6502 ${_out}.sym
-        COMMAND ${CMAKE_COMMAND} -E copy ${ADVENTURE_ROM} ${_out}.rp6502
-        COMMAND ${CMAKE_COMMAND} -E copy
-            ${CMAKE_CURRENT_LIST_DIR}/symbols/${_rom}.sym ${_out}.sym
-        DEPENDS ${ADVENTURE_ROM} ${CMAKE_CURRENT_LIST_DIR}/symbols/${_rom}.sym
-        COMMENT "Copying the symbols test's ${_rom}"
-        VERBATIM)
-    list(APPEND _symbols_out ${_out}.rp6502 ${_out}.sym)
-endforeach()
+# The symbols tests use copies of adventure, each with an ELF file that
+# symbols_elf.py makes, so a script can load another copy and check that the
+# symbols change. A script loads them by their paths from its own folder,
+# script.<name> beside symbols.
+set(_folder ${CMAKE_CURRENT_BINARY_DIR}/symbols)
+file(MAKE_DIRECTORY ${_folder})
+set(_symbols_out ${_folder}/adventure.rp6502 ${_folder}/other.rp6502
+    ${_folder}/adventure.elf ${_folder}/other.elf)
+add_custom_command(OUTPUT ${_symbols_out}
+    COMMAND ${CMAKE_COMMAND} -E copy ${ADVENTURE_ROM} ${_folder}/adventure.rp6502
+    COMMAND ${CMAKE_COMMAND} -E copy ${ADVENTURE_ROM} ${_folder}/other.rp6502
+    COMMAND ${RP6502_PYTHON} ${CMAKE_CURRENT_LIST_DIR}/symbols_elf.py ${_folder}
+    DEPENDS ${ADVENTURE_ROM} ${CMAKE_CURRENT_LIST_DIR}/symbols_elf.py ${RP6502_PYTHON_LIBS}
+    COMMENT "Making the programs of the symbols tests"
+    VERBATIM)
 add_custom_target(symbols_roms DEPENDS ${_symbols_out})
 add_dependencies(rp6502_test_roms symbols_roms)
 set(_symbols ${CMAKE_CURRENT_BINARY_DIR}/symbols/adventure.rp6502)
@@ -64,6 +66,14 @@ rp6502_add_script_test(NAME symbols_fail COMMAND symbols_fail.py ${_symbols})
 # A Python test with options of its own.
 rp6502_add_script_test(NAME options COMMAND options.py
     --miss 5 --memse 1234 ${ADVENTURE_ROM})
+
+foreach(_test routines registers_of_the_6502 canvas_size call_that_does_not_return state_after_call call_in_another_machine profile profile_of_a_swap
+    profile_of_the_next_program memories)
+    rp6502_add_script_test(NAME ${_test} COMMAND routines.asm)
+endforeach()
+foreach(_test one_stop_each_turn wai call_while_held store_to_the_vector)
+    rp6502_add_script_test(NAME ${_test} COMMAND interrupts.asm)
+endforeach()
 
 rp6502_add_script_test(NAME symbols_keys COMMAND symbols_keys.txt ${KEYBOARD_ROM})
 
@@ -77,6 +87,7 @@ endfunction()
 rp6502_add_cli_test(help --help)
 
 foreach(_case
+    "seed;--seed;x"
     "memseed;--memseed;x"
     "memseed_range;--memseed;4294967296"
     "memfill_random;--memfill;random"
@@ -84,7 +95,7 @@ foreach(_case
     "phi2;--phi2;fast"
     "scale;--scale;abc"
     "cp;--cp;4o7"
-    "frames_without_screenshot;--frames;10"
+    "frames_with_window;--frames;10"
     "headless_with_script;--headless;--script;-"
     "headless_with_crc;--headless;--crc"
     "aspect;--aspect;5:4"
@@ -221,7 +232,7 @@ rp6502_add_test(pointer LIBS emu_core_test INCLUDES ${RP6502_GEN})
 
 rp6502_add_test(mix LIBS emu_core_test SHARDS 8
     DEFS AUD_ROM_OPL_SPREAD="${OPL_SPREAD_ROM}" AUD_ROM_OPL_FLAT="${OPL_FLAT_ROM}"
-    DEPENDS aud_roms)
+    DEPENDS opl_spread_rom opl_flat_rom)
 
 # The window's side of each, the event queue, the machine's end of it, and the events.
 set(EVQ_SOURCES ${RP6502_SRC}/host/sokol/app/evq.c ${RP6502_SRC}/host/sokol/app/evq_machine.c)
@@ -236,22 +247,23 @@ rp6502_add_test(input LIBS emu_core_test
 
 rp6502_add_test(dbg LIBS emu_core_test ROM ${ADVENTURE_ROM})
 
-rp6502_add_test(dwarf5
-    SOURCES test_dwarf5.c
-        ${RP6502_SRC}/core/dap/dwarf_info.c ${RP6502_SRC}/core/dap/dwarf_line.c
-        ${RP6502_SRC}/core/dap/dwarf_cursor.c ${RP6502_SRC}/core/dap/dwarf_elf.c
-    INCLUDES ${RP6502_SRC} ROM host/emu/dwtest.elf)
+# An executable of its own because the emulator serves the Debug Adapter Protocol
+# only from a window. Its machine is a fork.
+if(TARGET cppdap AND NOT WIN32)
+    rp6502_test_library(cppdap)
+    rp6502_add_test(dap LIBS emu_core_test cppdap_test ROM ${ROUTINES_ROM} DEPENDS routines_rom stdio_rom
+        SOURCES test_dap.cpp ${RP6502_SRC}/core/dap/dap.cpp ${RP6502_EMU_SCRIPT}
+        INCLUDES ${RP6502_VENDOR}
+        DEFS TEST_ASM="${CMAKE_CURRENT_LIST_DIR}/routines.asm" TEST_STDIO="${STDIO_ROM}")
+endif()
 
-rp6502_add_test(dwarf_frame
-    SOURCES test_dwarf_frame.c
-        ${RP6502_SRC}/core/dap/dwarf_frame.c ${RP6502_SRC}/core/dap/dwarf_cursor.c
-        ${RP6502_SRC}/core/dap/dwarf_elf.c
-    INCLUDES ${RP6502_SRC} ROM host/emu/dwtest.elf)
+rp6502_test_rom(overlays host/emu/overlays.asm)
+rp6502_add_test(program LIBS emu_core_test ROM host/emu/dwtest.elf DEPENDS overlays_rom
+    SOURCES test_program.c DEFS TEST_OVERLAYS="${OVERLAYS_ROM}")
 
-rp6502_add_test(cc65dbg
-    SOURCES test_cc65dbg.c ${RP6502_SRC}/core/dap/cc65dbg.c
-    INCLUDES ${RP6502_SRC} ROM host/emu/cc65.dbg
-    DEFS TEST_ONCE_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/cc65_once.dbg")
+rp6502_add_test(dwarf_frame LIBS emu_core_test
+    INCLUDES ${RP6502_VENDOR} ROM host/emu/dwtest.rp6502
+    DEFS TEST_ELF="${CMAKE_CURRENT_LIST_DIR}/dwtest.elf")
 
 rp6502_add_test(w65c02dasm INCLUDES ${RP6502_SRC} ${RP6502_VENDOR})
 
@@ -264,4 +276,5 @@ add_custom_command(OUTPUT ${EXPR_CASES}
     VERBATIM)
 add_custom_target(expr_cases DEPENDS ${EXPR_CASES})
 rp6502_add_test(expr ROM ${EXPR_CASES} DEPENDS expr_cases
-    SOURCES test_expr.c ${RP6502_SRC}/host/sokol/cli/expr.c)
+    SOURCES test_expr.c ${RP6502_SRC}/host/sokol/cli/expr.c
+        ${RP6502_SRC}/host/sokol/cli/value.c)

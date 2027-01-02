@@ -14,8 +14,9 @@
 #include <stdint.h>
 #include <time.h>
 
-/* This is not reproducible, so nothing that has to repeat may call it. Each
- * host calls it once and keeps the value as its run seed. */
+/* This is not reproducible, so nothing that has to repeat may call it. A
+ * host with a run seed calls it once and keeps the value; the Pico calls it
+ * for each number a program draws. */
 uint32_t os_random(void);
 
 /* The host's zone at a time in UTC: the seconds it is east of UTC, whether

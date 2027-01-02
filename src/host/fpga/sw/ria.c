@@ -6,6 +6,7 @@
 
 #include "ria.h"
 #include "mmio.h"
+#include "core/api/api.h"
 #include "core/com/com.h"
 #include "core/com/manifold.h"
 #include "core/com/rln.h"
@@ -15,12 +16,18 @@
 
 void ria_trigger_sigint(void)
 {
-    REGS_SIGINT = 0;
+    REGS_IRQ_SET = RIA_IRQ_SIGINT;
+}
+
+void ria_op_done(void)
+{
+    REGS_IRQ_SET = RIA_IRQ_OP;
+    api_set_regs_released();
 }
 
 bool ria_get_sigint(void)
 {
-    return (REGS_SIGINT & 0x4000u) != 0;
+    return (REGS_IRQ_SET & RIA_IRQ_SIGINT << 8) != 0;
 }
 
 void ria_uart_rx_offer(uint8_t ch)

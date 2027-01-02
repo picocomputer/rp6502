@@ -6,7 +6,7 @@
 
 /* SIGINT in regs.sv is bit 6 of the $FFF0 pending byte, so RIA_ATTR_SIGINT and
  * the interrupt are one latch, as on the other machines. The OS sets it with a
- * write of word 27 and takes it with a read of word 27; a $FFF0 read or a
+ * write of its bit to word 27 and takes it with a read of word 27; a $FFF0 read or a
  * $FFF0 write of the bit acknowledges it, and the write of word 17 at the
  * start of a ROM clears it. A word's read value is the one before the edge,
  * which is what the bridge latches, and its side effects land at that edge. */
@@ -17,10 +17,11 @@
 #include "utest.h"
 
 static const uint8_t W_IRQ = 17;
-static const uint8_t W_SIGINT = 27;
+static const uint8_t W_SET = 27;
 static const uint8_t RS_IRQ = 0x10;
 static const uint8_t VSYNC = 0x80;
 static const uint8_t SIGINT = 0x40;
+static const uint8_t OP = 0x20;
 
 static Vregs *dut;
 
@@ -134,18 +135,18 @@ static void power_on()
 UTEST(irqregs, ctrl_c_shows_in_fff0_and_its_read_acknowledges)
 {
     power_on();
-    os_write(W_SIGINT, 0);
+    os_write(W_SET, SIGINT);
     ASSERT_EQ(SIGINT, cpu_read(RS_IRQ));
     ASSERT_EQ(0, pending());
-    ASSERT_EQ(0u, os_read(W_SIGINT) & (SIGINT << 8));
+    ASSERT_EQ(0u, os_read(W_SET) & (SIGINT << 8));
 }
 
 UTEST(irqregs, the_attribute_takes_it_once)
 {
     power_on();
-    os_write(W_SIGINT, 0);
-    ASSERT_EQ((uint32_t)SIGINT << 8, os_read(W_SIGINT) & 0xFF00);
-    ASSERT_EQ(0u, os_read(W_SIGINT) & 0xFF00);
+    os_write(W_SET, SIGINT);
+    ASSERT_EQ((uint32_t)SIGINT << 8, os_read(W_SET) & 0xFF00);
+    ASSERT_EQ(0u, os_read(W_SET) & 0xFF00);
     ASSERT_EQ(0, cpu_read(RS_IRQ));
 }
 
@@ -153,12 +154,12 @@ UTEST(irqregs, it_interrupts_only_when_enabled)
 {
     power_on();
     cpu_write(RS_IRQ, VSYNC);
-    os_write(W_SIGINT, 0);
+    os_write(W_SET, SIGINT);
     ASSERT_FALSE(dut->regs_irq);
     ASSERT_EQ(SIGINT, pending());
     power_on();
     cpu_write(RS_IRQ, SIGINT);
-    os_write(W_SIGINT, 0);
+    os_write(W_SET, SIGINT);
     ASSERT_TRUE(dut->regs_irq);
     cpu_read(RS_IRQ);
     ASSERT_FALSE(dut->regs_irq);
@@ -167,7 +168,7 @@ UTEST(irqregs, it_interrupts_only_when_enabled)
 UTEST(irqregs, enabling_it_acknowledges_one_from_before)
 {
     power_on();
-    os_write(W_SIGINT, 0);
+    os_write(W_SET, SIGINT);
     cpu_write(RS_IRQ, SIGINT);
     ASSERT_FALSE(dut->regs_irq);
     ASSERT_EQ(0, pending());
@@ -176,19 +177,36 @@ UTEST(irqregs, enabling_it_acknowledges_one_from_before)
 UTEST(irqregs, the_start_of_a_rom_clears_it)
 {
     power_on();
-    os_write(W_SIGINT, 0);
+    os_write(W_SET, SIGINT);
     os_write(W_IRQ, 0);
-    ASSERT_EQ(0u, os_read(W_SIGINT) & 0xFF00);
+    ASSERT_EQ(0u, os_read(W_SET) & 0xFF00);
 }
 
 UTEST(irqregs, taking_it_leaves_vsync)
 {
     power_on();
     vsync();
-    os_write(W_SIGINT, 0);
+    os_write(W_SET, SIGINT);
     ASSERT_EQ(VSYNC | SIGINT, pending());
-    os_read(W_SIGINT);
+    os_read(W_SET);
     ASSERT_EQ(VSYNC, pending());
+}
+
+/* catches: a finished op that sets or is cleared as another source is */
+UTEST(irqregs, a_finished_op_is_a_source_of_its_own)
+{
+    power_on();
+    cpu_write(RS_IRQ, OP);
+    os_write(W_SET, SIGINT);
+    ASSERT_FALSE(dut->regs_irq);
+    os_write(W_SET, OP);
+    ASSERT_TRUE(dut->regs_irq);
+    ASSERT_EQ(SIGINT | OP, pending());
+    os_read(W_SET);
+    ASSERT_EQ(OP, pending());
+    ASSERT_EQ(OP, cpu_read(RS_IRQ));
+    ASSERT_FALSE(dut->regs_irq);
+    ASSERT_EQ(0, pending());
 }
 
 UTEST(irqregs, vsync_and_ctrl_c_on_one_edge_both_land)
@@ -197,7 +215,8 @@ UTEST(irqregs, vsync_and_ctrl_c_on_one_edge_both_land)
     cycle c;
     c.vsync = true;
     c.os_write = true;
-    c.word = W_SIGINT;
+    c.word = W_SET;
+    c.wdata = SIGINT;
     step(c);
     ASSERT_EQ(VSYNC | SIGINT, pending());
 }
@@ -209,7 +228,8 @@ UTEST(irqregs, ctrl_c_lands_after_a_same_edge_fff0_read)
     c.cpu = true;
     c.rs = RS_IRQ;
     c.os_write = true;
-    c.word = W_SIGINT;
+    c.word = W_SET;
+    c.wdata = SIGINT;
     step(c);
     ASSERT_EQ(SIGINT, pending());
 }

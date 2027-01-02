@@ -63,6 +63,24 @@ static void HOST_IN_FLASH_FUNC console_rln_callback(bool timeout, const char *bu
     console_rln_needs_nl = true;
 }
 
+/* The console's read starts. A program asks for its line by reading, so a
+ * line end typed for it waits for the program's next read. */
+static void console_rln_begin(void)
+{
+    console_rln_active = true;
+    rln_read_line(console_rln_callback, NULL, &console_kill);
+    rln_hold_line_end();
+}
+
+bool console_rln_start(void)
+{
+    if (console_rln_active || console_closed || console_rln_needs_nl ||
+        console_rln_pos < console_rln_len)
+        return false;
+    console_rln_begin();
+    return true;
+}
+
 rln_read_callback_t console_rln_reader(void)
 {
     return console_rln_callback;
@@ -88,11 +106,10 @@ static std_rw_result console_cooked_read(char *buf, uint32_t count, uint32_t *by
     {
         if (console_closed)
             return STD_OK;
-        if (!console_rln_active)
-        {
-            console_rln_active = true;
-            rln_read_line(console_rln_callback, NULL, &console_kill);
-        }
+        if (console_rln_active)
+            rln_want_line();
+        else
+            console_rln_begin();
         return STD_PENDING;
     }
     const char *line = rln_line();

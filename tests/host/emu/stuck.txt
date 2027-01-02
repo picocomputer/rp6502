@@ -2,4 +2,4 @@
 # program waits for a line, and the failure says where the 6502 is.
 
 wait "Would you like instructions?"
-wait "standing at the end of a road" 60
+wait "standing at the end of a road" within 60

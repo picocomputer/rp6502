@@ -6,13 +6,16 @@ set(RP6502_SOKOL ${CMAKE_CURRENT_LIST_DIR})
 rp6502_submodule(vendor/sokol SENTINEL sokol_app.h
     WANTS "the emulator's window and input")
 
+# The script language, which a test links too.
+set(RP6502_EMU_SCRIPT)
+foreach(_part capture devices expr help hold memory names png script state status value wav)
+    list(APPEND RP6502_EMU_SCRIPT ${CMAKE_CURRENT_LIST_DIR}/cli/${_part}.c)
+endforeach()
+
 set(RP6502_EMU_APP
     ${CMAKE_CURRENT_LIST_DIR}/cli/cli.c
-    ${CMAKE_CURRENT_LIST_DIR}/cli/expr.c
     ${CMAKE_CURRENT_LIST_DIR}/app/input.c
-    ${CMAKE_CURRENT_LIST_DIR}/cli/png.c
-    ${CMAKE_CURRENT_LIST_DIR}/cli/script.c
-    ${CMAKE_CURRENT_LIST_DIR}/cli/state.c
+    ${RP6502_EMU_SCRIPT}
     ${RP6502_SRC}/core/sys/crc32.c
     ${RP6502_SRC}/core/sys/version.c)
 
@@ -55,15 +58,9 @@ function(rp6502_emu_debugger tgt)
     endif()
 
     target_sources(${tgt} PRIVATE
-        ${RP6502_SRC}/core/dap/cc65dbg.c
         ${RP6502_SRC}/core/dap/dap.cpp
         ${RP6502_SOKOL}/dbg/dbgui_layout.cc
         ${RP6502_SOKOL}/dbg/dbgui.cc
-        ${RP6502_SRC}/core/dap/dwarf_cursor.c
-        ${RP6502_SRC}/core/dap/dwarf_elf.c
-        ${RP6502_SRC}/core/dap/dwarf_frame.c
-        ${RP6502_SRC}/core/dap/dwarf_info.c
-        ${RP6502_SRC}/core/dap/dwarf_line.c
         ${RP6502_SOKOL}/dbg/imgui_impl.cc
         ${RP6502_VENDOR}/imgui/imgui_draw.cpp
         ${RP6502_VENDOR}/imgui/imgui_tables.cpp

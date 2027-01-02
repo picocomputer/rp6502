@@ -436,6 +436,7 @@ static uint32_t draw_highlight(unsigned which, unsigned against)
 // the selection, as one picture with the rest.
 void draw_publish(void)
 {
+    const uint32_t before = draw_frame();
     draw_follow_palette();
     const term_grid_t *g = vterm_get_shown(&vterm);
     draw_blinks_t *d = draw_blinks(g);
@@ -502,14 +503,19 @@ void draw_publish(void)
     // Taken whole, no frame started while the publish was open, so the
     // frame after the count read in it is the first to show the scroll. A
     // fabric that met a frame start part way through kept the last frame's
-    // words for that frame, and reads the publish word back 0: a scroll not
-    // yet taken goes again, from the frame after the next publish.
-    if (smooth && !sm->taken)
+    // words for that frame, and reads the publish word back 0. If the frame
+    // kept was the scroll's first, the scroll goes again, from the frame after
+    // the next publish, even one that an earlier publish was taken whole with:
+    // no frame had started to show it.
+    if (smooth)
     {
         if (mode0_regs.publish)
             sm->taken = true;
-        else
+        else if ((int32_t)(before - sm->frame) < 0)
+        {
+            sm->taken = false;
             draw_stale = true;
+        }
     }
 }
 
@@ -555,6 +561,11 @@ static int draw_out_chars(const char *buf, int length, bool force)
             break;
         }
     }
+    // A byte held for a scroll is offered again every pass, and a publish each
+    // time would be open at most frame starts, each of which would keep the
+    // last frame's words.
+    if (!i)
+        return 0;
     if (DRAW_PUBLISH_PER_FRAME)
         draw_stale = true;
     else

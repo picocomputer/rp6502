@@ -36,10 +36,13 @@
 /* At power on the VGA starts with the RIA and is ready later: it runs from
  * RAM, so it first copies itself there, and it builds its fonts and starts
  * its display before it listens to PIX. A request sent before then is lost,
- * since PIX has no handshake. On the bench the VGA first answers when the
- * RIA has been up about 60 ms, so the RIA keeps asking until it has been up
- * this long. A machine with no VGA waits all of it at every start. */
-#define VGA_BOOT_MS 100
+ * since PIX has no handshake. Until its crystal starts, a chip runs from its
+ * ring oscillator, typically 11 MHz on RP2350 A2 and 44 MHz on A3 and A4.
+ * Two A2s on the bench have the VGA answer when the RIA has been up 33 ms,
+ * and an A4 RIA with an A2 VGA works out to about 146 ms, so the RIA keeps
+ * asking until it has been up this long. A machine with no VGA waits all of
+ * it at every start. */
+#define VGA_BOOT_MS 200
 // The UART with nothing arriving for this long is idle: a byte takes 87 us.
 #define VGA_UART_IDLE_MS 1
 // How long to wait before aborting version string

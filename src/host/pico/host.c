@@ -7,6 +7,7 @@
 #include "host/host.h"
 #include "osal/os.h"
 #include "core/sys/debug_log.h"
+#include "core/sys/random.h"
 #include "machine.h"
 
 #include <littlefs/lfs_util.h>
@@ -33,20 +34,12 @@ uint64_t HOST_IN_RAM_FUNC host_clock_us(void)
     return time_us_64();
 }
 
-static uint32_t seed;
-static bool seed_taken;
-
-uint32_t HOST_IN_RAM_FUNC host_seed(void)
+/* The chip draws every number itself, in place of the generator of
+ * core/sys/random.c, because nothing here asks for a stream to repeat. */
+uint32_t HOST_IN_RAM_FUNC sys_random(void)
 {
-    if (!seed_taken)
-    {
-        seed = os_random();
-        seed_taken = true;
-    }
-    return seed;
+    return os_random();
 }
-
-
 
 bool host_mac_keys(void)
 {

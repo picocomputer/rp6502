@@ -164,6 +164,9 @@ void proc_start_by_name(void)
         proc_chain_end();
     }
 #endif
+    /* A machine already stopped has no chain to end, and what was typed at
+     * it is not for the program that starts now. */
+    com_rx_clear();
 }
 
 bool proc_boot(const char *rom, int argc, char *const *args, unsigned flags)
@@ -253,12 +256,16 @@ bool proc_exited(void)
     return !sys_running() && !com_ending();
 }
 
-#if RP6502_HAS_EXEC
 bool proc_exec_inflight(void)
 {
+#if RP6502_HAS_EXEC
     return queued;
+#else
+    return false;
+#endif
 }
 
+#if RP6502_HAS_EXEC
 void proc_exec_task(void)
 {
     if (!queued)

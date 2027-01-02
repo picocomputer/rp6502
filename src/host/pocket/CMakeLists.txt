@@ -15,14 +15,13 @@ include(${RP6502_SRC}/host/fpga/quartus.cmake)
 rp6502_quartus_tools(QUARTUS HINTS $ENV{HOME}/intelFPGA_lite/17.0/quartus/bin
     VERSION "Version 17\\.0\\.2 ")
 
-if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
-    set(POCKET_DIR ${CMAKE_BINARY_DIR}/bitstream)
-    set(BS_QSF ${POCKET_DIR}/rp6502.qsf)
-    set(APF ${RP6502_VENDOR}/openfpga/src/fpga)
-    rp6502_submodule(vendor/openfpga SENTINEL src/fpga/ap_core.qsf
-        WANTS "the Pocket bitstream" OPTIONAL RESULT RP6502_HAVE_APF)
+set(POCKET_DIR ${CMAKE_BINARY_DIR}/bitstream)
+set(BS_QSF ${POCKET_DIR}/rp6502.qsf)
+set(APF ${RP6502_VENDOR}/openfpga/src/fpga)
+rp6502_submodule(vendor/openfpga SENTINEL src/fpga/ap_core.qsf
+    WANTS "the Pocket bitstream" OPTIONAL RESULT RP6502_HAVE_APF)
 
-    if(RP6502_HAVE_APF AND SW_BIN_POCKET AND QUARTUS_ASM)
+if(RP6502_HAVE_APF AND SW_BIN_POCKET)
     file(MAKE_DIRECTORY ${POCKET_DIR})
     # apf_constraints.sdc reads core/core_constraints.sdc by a path relative to
     # the project directory, so this core's copy is staged at that path.
@@ -101,6 +100,9 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     endforeach()
     string(REPLACE ";" "\n" BS_QSF_TEXT "${BS_LINES}")
     file(GENERATE OUTPUT ${BS_QSF} CONTENT "${BS_QSF_TEXT}\n")
+    # As generated, for fit_key, since Quartus rewrites its own.
+    file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/fit.qsf
+        CONTENT "${BS_QSF_TEXT}\n")
     file(WRITE ${POCKET_DIR}/rp6502.qpf "PROJECT_REVISION = \"rp6502\"\n")
 
     # rp6502.qsf is left out of BS_SOURCES because Quartus rewrites it during a
@@ -122,32 +124,45 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
         ${RP6502_SRC}/core/gen.cmake
         ${RP6502_SRC}/host/fpga/quartus.cmake)
 
-    # The firmware is not in the bitstream. The host loads it into the SDRAM
-    # as a data slot, so nothing here depends on it and a firmware change
-    # reaches the package without a Quartus tool running.
-    rp6502_quartus_gates(NAME Pocket DIR ${POCKET_DIR} PROJECT rp6502
-        TOOLS QUARTUS
-        # the 5CEBA4F23C8 has 308 M10K blocks
-        MAX_M10K 308
-        DRC_BASELINE ${RP6502_SRC}/host/pocket/quartus/drc_baseline.txt
-        SDC ${RP6502_RTL_SDC} ${RP6502_SRC}/host/pocket/quartus/pocket.sdc
-        COUNTS ${RP6502_SRC}/host/pocket/quartus/sdc_counts.txt
-        MAP COMMAND ${QUARTUS_MAP} rp6502
-        FIT COMMAND ${QUARTUS_FIT} rp6502
-            COMMAND ${QUARTUS_STA} rp6502
-        DEPENDS ${BS_SOURCES})
+    # The headers and the framework's sources, which the project finds by a
+    # search path and a .qip, come with their submodules and are only here.
+    rp6502_quartus_fit_key(pocket DEPENDS ${BS_SOURCES}
+        INPUTS ${BS_SOURCES} ${RP6502_RTL_INCLUDES} ${RP6502_RTL_HAZARD3}
+            ${APF}/apf ${CMAKE_BINARY_DIR}/fit.qsf
+            ${RP6502_SRC}/host/pocket/gen/rbf_r_gen.py)
 
-    add_custom_command(OUTPUT ${POCKET_DIR}/core.bin
-        COMMAND ${QUARTUS_ASM} rp6502
-        COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/pocket/gen/rbf_r_gen.py
-            ${POCKET_DIR}/output_files/rp6502.rbf
-            ${POCKET_DIR}/core.bin
-        WORKING_DIRECTORY ${POCKET_DIR}
-        DEPENDS ${POCKET_DIR}/signoff.stamp
-            ${RP6502_SRC}/host/pocket/gen/rbf_r_gen.py
-        COMMENT "Assembling the Pocket bitstream"
-        JOB_POOL quartus
-        VERBATIM)
+    if(NOT RP6502_FITTED)
+        if(NOT (QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA AND QUARTUS_ASM))
+            message(STATUS "Quartus 17.0.2 incomplete - no pocket target.")
+            return()
+        endif()
+        # The firmware is not in the bitstream. The host loads it into the SDRAM
+        # as a data slot, so nothing here depends on it and a firmware change
+        # reaches the package without a Quartus tool running.
+        rp6502_quartus_gates(NAME Pocket DIR ${POCKET_DIR} PROJECT rp6502
+            TOOLS QUARTUS
+            # the 5CEBA4F23C8 has 308 M10K blocks
+            MAX_M10K 308
+            DRC_BASELINE ${RP6502_SRC}/host/pocket/quartus/drc_baseline.txt
+            SDC ${RP6502_RTL_SDC} ${RP6502_SRC}/host/pocket/quartus/pocket.sdc
+            COUNTS ${RP6502_SRC}/host/pocket/quartus/sdc_counts.txt
+            MAP COMMAND ${QUARTUS_MAP} rp6502
+            FIT COMMAND ${QUARTUS_FIT} rp6502
+                COMMAND ${QUARTUS_STA} rp6502
+            DEPENDS ${BS_SOURCES})
+
+        add_custom_command(OUTPUT ${POCKET_DIR}/core.bin
+            COMMAND ${QUARTUS_ASM} rp6502
+            COMMAND ${RP6502_PYTHON} ${RP6502_SRC}/host/pocket/gen/rbf_r_gen.py
+                ${POCKET_DIR}/output_files/rp6502.rbf
+                ${POCKET_DIR}/core.bin
+            WORKING_DIRECTORY ${POCKET_DIR}
+            DEPENDS ${POCKET_DIR}/signoff.stamp
+                ${RP6502_SRC}/host/pocket/gen/rbf_r_gen.py
+            COMMENT "Assembling the Pocket bitstream"
+            JOB_POOL quartus
+            VERBATIM)
+    endif()
 
     set(PKG_DIR ${CMAKE_BINARY_DIR}/package)
     set(PKG_DIST ${CMAKE_CURRENT_LIST_DIR}/dist)
@@ -183,14 +198,10 @@ if(QUARTUS_MAP AND QUARTUS_FIT AND QUARTUS_STA)
     # bitstream and the package after it about fifteen seconds together, so
     # stopping early saves nothing and leaves no package to load on a Pocket.
     add_custom_target(pocket ALL DEPENDS ${POCKET_DIR}/package.stamp)
-
-    elseif(NOT RP6502_HAVE_APF)
-        message(STATUS "vendor/openfpga absent - no pocket target.")
-    elseif(NOT SW_BIN_POCKET)
-        message(STATUS
-            "no RISC-V toolchain - no pocket target. "
-            "apt install gcc-riscv64-unknown-elf")
-    else()
-        message(STATUS "quartus_asm missing - no pocket target.")
-    endif()
+elseif(NOT RP6502_HAVE_APF)
+    message(STATUS "vendor/openfpga absent - no pocket target.")
+elseif(NOT SW_BIN_POCKET)
+    message(STATUS
+        "no RISC-V toolchain - no pocket target. "
+        "apt install gcc-riscv64-unknown-elf")
 endif()

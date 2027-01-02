@@ -50,14 +50,14 @@ int64_t dwarf_sleb(dwarf_cur *c)
     {
         b = dwarf_u8(c);
         if (!c->ok) break;
-        v |= (int64_t)(b & 0x7f) << shift;
+        v |= (int64_t)((uint64_t)(b & 0x7f) << shift);
         shift += 7;
         /* Shifting a 64-bit value by 64 or more is undefined, so a malformed
          * LEB128 that never terminates stops here. */
         if (shift > 63) break;
     } while (b & 0x80);
     if (shift < 64 && (b & 0x40))
-        v |= -((int64_t)1 << shift);
+        v |= (int64_t)(~(uint64_t)0 << shift);
     return v;
 }
 const char *dwarf_cstr(dwarf_cur *c)

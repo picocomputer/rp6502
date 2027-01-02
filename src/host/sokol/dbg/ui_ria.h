@@ -167,7 +167,7 @@ void ui_ria_draw(ui_ria_t *win)
                 if (r.addr == 0xFFE0)
                     std::snprintf(buf, sizeof buf, "%s%s", (v & 0x80) ? "TX " : "", (v & 0x40) ? "RX" : "");
                 else if (r.addr == 0xFFF0)
-                    std::snprintf(buf, sizeof buf, "%s%s", (v & 0x80) ? "VSYNC " : "", (v & 0x40) ? "SIGINT" : "");
+                    std::snprintf(buf, sizeof buf, "%s%s%s", (v & 0x80) ? "VSYNC " : "", (v & 0x40) ? "SIGINT " : "", (v & 0x20) ? "OP" : "");
                 else if (r.addr == 0xFFF2 && (v & 0x80))
                     std::snprintf(buf, sizeof buf, "BUSY");
                 if (buf[0])

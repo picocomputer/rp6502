@@ -43,7 +43,13 @@
 /* The C0 controls, as bitmaps of their codes. Linux acts on the ACTION set
  * and draws the rest as glyphs. With CRM (CSI 3 h) it draws everything but
  * the ALWAYS set. Inside a sequence the IN_SEQ set runs and
- * the sequence goes on, as in xterm. */
+ * the sequence goes on, as in xterm.
+ *
+ * ENQ (0x05) is drawn, on purpose, and is not in ACTION. A VT100 and xterm
+ * answer it with the answerback message and draw nothing. Here it is the
+ * code page's club, one of the four card suits at 0x03 to 0x06, which a DOS
+ * machine prints and ANSI art uses. An answerback would be empty, so acting
+ * on ENQ would gain nothing and lose the club alone of the four. */
 #define TERM_C0_ACTION 0x0D00FF81u
 #define TERM_C0_ALWAYS 0x0800F501u
 #define TERM_C0_IN_SEQ 0x0000FF80u
@@ -1441,10 +1447,14 @@ static long term_hex_run(const char *s, unsigned len)
 }
 
 // An X11 color spec, the ones xterm takes for its dynamic colors: #rgb,
-// #rrggbb, #rrrgggbbb, #rrrrggggbbbb, or rgb:r/g/b with 1-4 hex digits each.
+// #rrggbb, #rrrgggbbb, #rrrrggggbbbb, or rgb:r/g/b with 1-4 hex digits each,
+// or rxvt-unicode's rgba:r/g/b/a, the same with an alpha. The pixel has one
+// bit of alpha: opaque when the alpha is more than half, as COLOR_FROM_RGBA
+// rounds it, and every spec without one is opaque.
 static bool term_parse_color(const char *s, unsigned len, uint16_t *color)
 {
     unsigned rgb[3];
+    bool opaque = true;
     if (len >= 4 && s[0] == '#' && (len - 1) % 3 == 0 && len <= 13)
     {
         unsigned n = (len - 1) / 3;
@@ -1456,10 +1466,11 @@ static bool term_parse_color(const char *s, unsigned len, uint16_t *color)
             rgb[c] = (unsigned)(n == 1 ? v * 17 : v >> (4 * (n - 2)));
         }
     }
-    else if (len > 4 && !memcmp(s, "rgb:", 4))
+    else if ((len > 4 && !memcmp(s, "rgb:", 4)) || (len > 5 && !memcmp(s, "rgba:", 5)))
     {
-        unsigned at = 4;
-        for (int c = 0; c < 3; c++)
+        const bool alpha = s[3] == 'a';
+        unsigned at = alpha ? 5 : 4;
+        for (int c = 0; c < (alpha ? 4 : 3); c++)
         {
             unsigned n = 0;
             while (at + n < len && s[at + n] != '/')
@@ -1467,7 +1478,11 @@ static bool term_parse_color(const char *s, unsigned len, uint16_t *color)
             long v = (n >= 1 && n <= 4) ? term_hex_run(&s[at], n) : -1;
             if (v < 0)
                 return false;
-            rgb[c] = (unsigned)(v * 255 / ((1L << (4 * n)) - 1));
+            const long max = (1L << (4 * n)) - 1;
+            if (c < 3)
+                rgb[c] = (unsigned)(v * 255 / max);
+            else
+                opaque = 2 * v > max;
             at += n + 1;
         }
         if (at != len + 1)
@@ -1475,7 +1490,7 @@ static bool term_parse_color(const char *s, unsigned len, uint16_t *color)
     }
     else
         return false;
-    *color = SCANVIDEO_ALPHA_MASK | SCANVIDEO_PIXEL_FROM_RGB8(rgb[0], rgb[1], rgb[2]);
+    *color = (opaque ? SCANVIDEO_ALPHA_MASK : 0) | SCANVIDEO_PIXEL_FROM_RGB8(rgb[0], rgb[1], rgb[2]);
     return true;
 }
 
@@ -1750,7 +1765,7 @@ static void term_print(term_t *t, uint8_t byte)
 // A byte in the ground state. Bytes 0x20-0x7E and 0x80-0xFF are glyphs. A C0
 // control Linux has no action for is drawn too, and with CRM (CSI 3 h)
 // every one but NUL, BS, LF, FF, CR, SO, SI and ESC is, DEL included. ENQ is
-// drawn: there is no answerback.
+// drawn, the club: see TERM_C0_ACTION.
 static void term_ground(term_t *t, uint8_t ch)
 {
     if (ch >= 0x20 && ch != TERM_DEL)
@@ -2269,8 +2284,8 @@ static void term_vt52_byte(term_t *t, uint8_t ch)
     }
 }
 
-// The row and column of ESC Y. A row off the screen leaves the cursor's row
-// alone; a column off it goes to the last column.
+// The row and column of ESC Y. Either one off the screen leaves the cursor's
+// alone.
 static void term_vt52_address(term_t *t, uint8_t ch)
 {
     if (term_seq_control(t, ch))

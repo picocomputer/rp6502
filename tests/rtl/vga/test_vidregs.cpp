@@ -198,7 +198,7 @@ static void store_holds(int *utest_result, uint16_t cp)
         ASSERT_EQ(face_byte(r->wiring__DOT__vga__DOT__font__DOT__f8, i), font8[i]);
 }
 
-/* A ROM of codepage.py, loaded, and what it printed. */
+/* A ROM of codepage.asm, loaded, and what it printed. */
 static bool code_pages(const char *rom_path, std::string *out)
 {
     std::vector<uint8_t> rom;

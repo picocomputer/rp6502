@@ -37,8 +37,9 @@
  * - the left button selects: a drag selects characters, a double click
  *   words and a triple click lines, and a drag after them goes by words or
  *   by lines. A click with no drag selects nothing, which ends the
- *   selection. The selection is on the screen showing, of the grid
- *   showing, and selecting there moves it there (vterm_select);
+ *   selection, and a press is a click until the pointer is
+ *   VTERM_MOUSE_SLOP from it. The selection is on the screen showing, of
+ *   the grid showing, and selecting there moves it there (vterm_select);
  * - a press of the left button on the line the line editor is editing, as
  *   it is laid out at that moment (rln_index_at), selects in the line
  *   instead (core/com/rln.h), and its drag stays in the line. A press
@@ -76,7 +77,18 @@
 
 /* A press within this of the last release, on the machine's clock, goes on
  * from it: a double click, then a triple. */
-#define VTERM_MOUSE_CLICK_MS 250
+#define VTERM_MOUSE_CLICK_MS 300
+
+/* And nearer than this to the last press, across and down, in the pixels of
+ * a 640-wide screen: a hand that moved less than a character between the
+ * clicks is on the same place, the next cell or not. */
+#define VTERM_MOUSE_CLICK_PX 8
+
+/* A press drags once the pointer is this far from it, across or down, in
+ * the pixels of a 640-wide screen: nearer, the hand only moved as it
+ * clicked. At the emulator's window of one and a half times it is four and
+ * a half pixels of the desktop, where Chromium's drag box is 4. */
+#define VTERM_MOUSE_SLOP 3
 
 /* A change of contact 0, as the task takes it. */
 typedef struct

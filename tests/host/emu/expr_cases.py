@@ -2,25 +2,32 @@
 # Copyright (c) 2026 Rumbledethumps
 #
 # SPDX-License-Identifier: BSD-3-Clause
-"""This script writes the cases for test_expr.c, one `<want> <expr>` line per
-case. Each `<want>` is the answer Python gives when every whole number must
-fit in 64 bits. Floats are not allowed, so a float literal, a / or a
-negative power is an error.
+"""This script writes the cases for test_expr.c, one line per case: `<want>`, a
+tab and the expression. Each `<want>` is the answer Python gives, as JSON or the
+name of its exception, when every whole number must be from -2**63 to 2**64-1.
+Floats are not allowed, so a float literal, a / or a negative power is an error.
+The operators of numbers are only for numbers, where Python has some for texts
+and lists too.
 
 address(), define(), sizeof() and countof() take text, such as a path with
 / and ., not an expression, so Python cannot read them. Before Python reads
 a case, each of them becomes a name with the value that test_expr.c gives
-it."""
+it.
+
+A text has double quotes and C's escapes, and becomes a name too. A character in
+single quotes is its number, so it becomes that number."""
 
 import argparse
 import ast
 import io
+import json
 import operator
 import random
 import re
 import tokenize
 import types
 import warnings
+import zlib
 
 # test_expr.c has the same names.
 NAMES = {
@@ -41,8 +48,74 @@ NAMES = {
 # The lookups that test_expr.c refuses, as for a #define's address.
 REFUSED = {"address(b)", "define(a)", "sizeof(b)", "countof(a)"}
 
+class Mem(int):
+    """A number that comes from memory, with its size in bytes for crc()."""
+
+
+def cut(bits, signed):
+    """What test_expr.c has in memory at an address: the address itself, cut
+    to the size of the number. With a count it is a list."""
+    def number(addr):
+        v = addr % (1 << bits)
+        v = Mem(v - (1 << bits) if signed and v >> (bits - 1) else v)
+        v.size = bits // 8
+        return v
+
+    def read(addr, count=None):
+        return number(addr) if count is None else [number(addr + i * (bits // 8)) for i in range(count)]
+    return read
+
+
+MEMORY = {f"{sign}int{bits}": cut(bits, not sign) for sign in ("u", "") for bits in range(8, 65, 8)}
+
+
+def crc(v):
+    """CRC-32 of a text, a number or a list."""
+    if isinstance(v, str):
+        return zlib.crc32(v.encode())
+    data = b""
+    for n in v if isinstance(v, list) else [v]:
+        if not isinstance(n, int):
+            raise TypeError
+        size = getattr(n, "size", 0)
+        if not size and not 0 <= n <= 255:
+            raise ValueError
+        data += (n % (1 << 8 * (size or 1))).to_bytes(size or 1, "little")
+    return zlib.crc32(data)
+
+
+class Hash:
+    """What the machine has under a name: an entry has a key, and one has a number
+    too."""
+    def __init__(self, entries, codes):
+        self.entries, self.codes = entries, codes
+
+    def __getitem__(self, key):
+        if isinstance(key, int) and key in self.codes:
+            key = self.codes[key]
+        if not isinstance(key, str) or key not in self.entries:
+            raise KeyError(key)
+        return self.entries[key]
+
+    def __getattr__(self, key):
+        return self[key]
+
+    def __bool__(self):
+        return any(self.entries.values())
+
+
+KEYS = Hash({"a": True, "b": False, "1": 7, "word": "caf\u00e9", "at": [[1, 2], [3, 4]], "none": None}, {4: "a", 5: "b"})
+WORDS = {"keys": KEYS, "pads": [KEYS, Hash({"a": 0, "b": 0}, {})]}
+
 # A lookup, with spaces allowed before the ( and around the text.
 FORM = re.compile(r"(?<![\w.$])(address|define|sizeof|countof)[ \t]*\(([^)]*)\)")
+
+# A character, with what rp6asm.py takes for one, and what else is in quotes.
+CHARACTER = re.compile(r"'(?:\\.[^']*|[^'\\]*)'")
+
+TEXT = re.compile(r'"(?:\\.|[^"\\])*"')
+ESCAPE = re.compile(r"\\(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|(.))")
+ESCAPES = dict(zip("abfnrtv\\'\"?", "\a\b\f\n\r\t\v\\'\"?"))
 
 EDGES = [
     "INT64_MIN // -1", "INT64_MIN % -1", "-INT64_MIN", "INT64_MIN * -1",
@@ -62,7 +135,40 @@ EDGES = [
     "1.", ".5", "2.5e-3", "1E3", "1e+", "010.5", "01e1", "0_9.5", "1e309",
     "1 and.5", "0 or.5", "not.5", "1e3 / (1", "(1", "1)", "()", "", "1 1",
     "a +", "not", "- not 1", "1 < not 1", "f(1)", "1 if 1 else 2", "1 = 1",
-    "\"a\"", "1j", "sizeof(t) + 1", "countof(src/m.c/t) * 2",
+    "\"a\"", "1j",
+    "18446744073709551615", "18446744073709551616", "-9223372036854775808", "-9223372036854775809",
+    "INT64_MAX * 2 + 1", "INT64_MAX * 2 + 2", "18446744073709551615 - 18446744073709551615",
+    "-18446744073709551615 + 18446744073709551615", "~18446744073709551615", "~INT64_MAX",
+    "18446744073709551615 ^ -1", "18446744073709551615 | -1", "18446744073709551615 & -1", "INT64_MIN & -2",
+    "18446744073709551615 // -1", "18446744073709551615 // -2", "18446744073709551615 % -2", "2 ** 64 - 1",
+    "2 ** 63 * 2 - 1", "18446744073709551615 >> 63", "1 << 63 << 1", "-1 < 18446744073709551615",
+    "INT64_MIN < INT64_MAX * 2", "INT64_MIN // 1", "INT64_MIN * 1", "0 * INT64_MIN", "INT64_MIN >> 63",
+    "True", "False", "None", "True + True", "True == 1", "not None", "None == 0", "None == None", "~True", "-True",
+    "True & False", "True | 0", "True ^ True", "+True", "True < 2", "true", "None + 1", "None < 1", "not \"\"",
+    "\"\" or 5", "[] or \"x\"", "0 or None", "\"a\" == \"a\"", "\"a\" == 'a'", "\"a\" != \"b\"", "\"a\" + \"b\"",
+    "\"a\" * 2", "\"a\" < \"b\"", "[1] + [2]", "[1] < [2]", "[1, 2] == [1, 2]", "[1, 2] == [1, 3]", "[1] == [1, 2]",
+    "[1, True, None, \"x\", [2]]", "[1, 2,]", "[,]", "[1 2]", "[1, 2", "[", "]", "[]", "[1](0)", "1, 2",
+    "\"b\" in \"abc\"", "\"\" in \"\"", "\"d\" in \"abc\"", "\"d\" not in \"abc\"", "1 in \"abc\"", "1 in [1, 2]",
+    "True in [1, 2]", "3 not in [1, 2]", "[1] in [[1], 2]", "1 in 1", "\"a\" in None", "not 1 in [1]", "1 not 2", "1 not",
+    "1 in [1] in [[1]]", "1 in [2] in 3 // 0", "\"a\" in keys", "in", "1 is 1", "None is None",
+    "\"caf\u00e9\"[3]", "\"caf\u00e9\"[-1]", "\"caf\u00e9\"[4]", "\"caf\u00e9\"[-5]", "\"abc\"[1:]", "\"abc\"[:-1]",
+    "\"abc\"[::-1]", "\"caf\u00e9!\"[::-2]", "\"abc\"[5:]", "\"abc\"[-9:2]", "\"abc\"[::0]", "\"abc\"[2:0:-1]",
+    "\"abc\"[None:2]", "\"abc\"[:]", "\"abc\"[::]", "\"abc\"[]", "\"abc\"[:::]", "\"abc\"[\"a\"]", "\"abc\"[None]",
+    "\"abc\"[True]", "\"abc\"[1:\"a\"]", "\"abc\"[0:3:18446744073709551615]", "\"abc\"[INT64_MIN:18446744073709551615]",
+    "\"abc\"[::INT64_MIN]", "[1, 2, 3][1:][0]", "[1, 2, 3][-1]", "[1, 2, 3][3]", "[1, 2, 3][::2]", "[1, 2, 3][::-1]", "[[1, 2], 3][0][1]",
+    "[1, 2][0", "1[0]", "None[0]", "1 [0]", "[1] [0]", "a[0]", "18446744073709551615 in [18446744073709551615]",
+    r'"\t\"\\\x41\101\0\x7f\e"', r'"\t\"\\\x41\101\0\x7f\x1b\?"', r'"\xe9\u20ac\U0001F600"', r'"\ud800"', r'"\x"', r'"\400"',
+    "\"abc", "\"", "\"a\" \"b\"", "\"a\"1", "\"'\" == \"\\'\"", "\"# (\"", "\"uint8(1)\"",
+    "keys.a", "keys[\"a\"]", "keys[4]", "keys[5]", "keys[\"1\"]", "keys.1", "keys[1]", "keys.nope", "keys[\"nope\"]", "keys[None]",
+    "keys.word[-1]", "keys.at[1][0]", "keys.a.b", "keys[\"at\"] == [[1, 2], [3, 4]]", "pads[0].word", "pads[1].a", "pads[2]", "pads[-1].b",
+    "pads[0][\"a\"] + 1", "keys . a", "keys and 1", "pads[1] and 1", "not pads[1]", "keys == keys", "keys + 1", "keys[0:1]", "len(keys)",
+    "\"a\".b", "[1].b", "keys.", "keys[", "keys.a(1)",
+    "uint8(300, 2)", "uint16(300, 1)", "int8(127, 3)", "uint8(1, 0)", "uint8(1, -1)", "uint8(1, 2)[1]", "uint8(1, 2, 3)", "uint8(1,)", "uint8(1, 2,)", "crc(1,)", "(1,)", "uint8(,)", "uint8(1,,)",
+    "uint8(\"a\")", "uint8(1, \"a\")", "uint24(-1)", "int24(-1)", "int40(1 << 39)", "uint48(-2)", "int56(-3)", "uint64(-1)", "int64(-1)",
+    "uint12(1)", "uint72(1)", "uint(1)", "int0(1)", "uint08(1)", "xram.uint24(-1, 2) == [16777215, 2]", "300 in uint16(298, 3)",
+    "crc(\"\")", "crc(\"caf\u00e9\")", "crc([1, 2, 255])", "crc([1, 256])", "crc(5)", "crc(-1)", "crc(None)", "crc([\"a\"])", "crc(uint16(300))",
+    "crc(uint16(300, 3)[1:])", "crc([uint16(300), 5])", "crc(uint16(5) + 1)", "crc(int8(200))", "crc(int64(-5))", "crc()", "crc(1", "crc", "crc(screenshot)",
+    "screenshot", "crc(screenshot) == 1234", "crc(screenshot + 1)", "crc(1, 2)", "crc(True)", "crc([])", "crc([[1]])", "sizeof(t) + 1", "countof(src/m.c/t) * 2",
     "sizeof( src/m.c/t ) - countof (t)", "address(a) // 2", "define(src/m.c/p.q)",
     "define(a)", "1 or define(a)", "sizeof(nope)", "sizeof(src/x.c/t)",
     "sizeof()", "sizeof( )", "sizeof(t", "(sizeof(t)", "sizeof(t))",
@@ -71,6 +177,20 @@ EDGES = [
     "sizeof(src/m.c/t)/2", "2 ** countof(t)", "-sizeof(b)", "count(t)",
     "sizeof(t)and 1", "sizeof(t)or 0", "sizeof(t)1", "sizeof(t)sizeof(t)",
     "$sizeof(t)", "1sizeof(t)", "sizeof(t)if 1 else 2",
+    "uint8(300)", "int8(200)", "int16(-1) + uint16(-1)", "int32(1 << 31)",
+    "xram.uint16(a + 1) == 8", "uint8(uint16(70000) + 1)", "uint8 (a)",
+    "-int8(a)**2", "uint8(a) < 8 < uint16(p.q)", "0 and uint8(nope)",
+    "uint8(nope)", "rom.uint8(1)", "x.y.uint8(1)", "uint8()", "uint8(1, 2)",
+    "uint8(1", "uint8", "uint8 + 1", "uint8(1 / 2)", "uint8(1.5)",
+    "uint8(1 // 0)", "uint8(sizeof(t))", "uint64(1)", "uint8(1)(2)",
+    "uint8(1)and uint8(256)", "uint8.x(1)",
+    "'h'", "' '", "'('", "')' + 1", "'\"'", "'#'", "uint8('A' + 256) == 'A'",
+    "('a'|32)-'a'", "'0'<='7'<='9'", "'a'or 1", "'a'and'b'",
+    r"'\''", r"'\\'", r"'\"'", r"'\a'", r"'\b'", r"'\f'", r"'\n'", r"'\r'",
+    r"'\t'", r"'\v'", r"'\0'", r"'\33'", r"'\101'", r"'\377'", r"'\400'",
+    r"'\x41'", r"'\xb3'", r"'\xFF' == 255", "''", "'ab'", "'\u00e9'", r"'\q'",
+    r"'\8'", r"'\x4'", r"'\x414'", r"'\1011'", r"'\nn'", "1 + 'ab'", "1 'ab'",
+    "'a''b'", "'a' 'b'", "'a'(1)", "b'a'", "1'a'", "'a'1", "'a", "'",
 ]
 
 UNARY = {ast.USub: operator.neg, ast.UAdd: operator.pos,
@@ -84,8 +204,8 @@ BINARY = {ast.Add: operator.add, ast.Sub: operator.sub,
 COMPARE = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
            ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne}
 
-ERRORS = {NameError: "unknown", ZeroDivisionError: "zero",
-          OverflowError: "overflow", ValueError: "shift"}
+ERRORS = {NameError: "name", ZeroDivisionError: "zero", IndexError: "index", KeyError: "key",
+          OverflowError: "overflow", ValueError: "range", TypeError: "type"}
 
 
 class Big(Exception):
@@ -100,12 +220,10 @@ class Refused(Exception):
     """A lookup that test_expr.c refuses."""
 
 
-def forms(text):
-    """The text with each lookup as a name (_f<n>), and a dict of those names
-    to the lookups. The parentheses keep the name one atom, apart from what
-    is next to it. A lookup without text stays, as a call that is bad."""
-    found = {}
-
+def forms(text, found):
+    """The text with each lookup as a name (_f<n>), whose value goes in found. The
+    parentheses keep the name one atom, apart from what is next to it. A lookup
+    without text stays, as a call that is bad."""
     def name(m):
         inside = m.group(2).strip(" \t")
         if not inside:
@@ -113,7 +231,36 @@ def forms(text):
         found[f"_f{len(found)}"] = f"{m.group(1)}({inside})"
         return f"(_f{len(found) - 1})"
 
-    return FORM.sub(name, text), found
+    return FORM.sub(name, text)
+
+
+def quoted(text, found):
+    """The text with each character as its number and each text as a name (_t<n>),
+    whose value goes in found, or None for quotes that hold neither. The
+    parentheses keep each one atom."""
+    bad = False
+
+    def escape(m):
+        nonlocal bad
+        if m[1]:
+            bad = bad or m[1] not in ESCAPES
+            return ESCAPES.get(m[1], "")
+        code = int(m[0][2:], 16) if m[0][1] in "xuU" else int(m[0][1:], 8)
+        bad = bad or 0xD800 <= code < 0xE000
+        return chr(code)
+
+    def replace(m):
+        nonlocal bad
+        if m[0][0] == '"':
+            found[f"_t{len(found)}"] = ESCAPE.sub(escape, m[0][1:-1])
+            return f"(_t{len(found) - 1})"
+        inside = m[0][1:-1]
+        value = ESCAPE.sub(escape, inside)
+        bad = bad or len(value) != 1 or inside in ("\\", "'") or not inside.isascii()
+        return f"({ord(value)})" if not bad else "0"
+
+    text = re.sub(f"{TEXT.pattern}|{CHARACTER.pattern}", replace, text)
+    return None if bad or "'" in text or '"' in text else text
 
 
 def dotted(n):
@@ -126,31 +273,74 @@ def dotted(n):
 
 def supported(n):
     if isinstance(n, ast.Constant):
-        return type(n.value) in (int, float)
-    if isinstance(n, (ast.Name, ast.Attribute)):
-        return dotted(n) is not None
+        return type(n.value) in (int, float, bool, type(None))
+    if isinstance(n, ast.Name):
+        return True
+    if isinstance(n, ast.Attribute):
+        return supported(n.value)
+    if isinstance(n, ast.List):
+        return all(supported(v) for v in n.elts)
+    if isinstance(n, ast.Subscript):
+        index = n.slice
+        if isinstance(index, ast.Slice):
+            index = [v for v in (index.lower, index.upper, index.step) if v]
+        else:
+            index = [index]
+        return supported(n.value) and all(supported(v) for v in index)
     if isinstance(n, ast.UnaryOp):
         return supported(n.operand)
     if isinstance(n, ast.BinOp):
         return type(n.op) in BINARY and supported(n.left) and supported(n.right)
     if isinstance(n, ast.BoolOp):
         return all(supported(v) for v in n.values)
+    if isinstance(n, ast.Call):
+        name = dotted(n.func)
+        if name is None or n.keywords or not all(supported(v) for v in n.args):
+            return False
+        return name == "crc" and len(n.args) == 1 or name.split(".")[-1] in MEMORY and len(n.args) in (1, 2)
     if isinstance(n, ast.Compare):
-        return (all(type(op) in COMPARE for op in n.ops)
+        return (all(type(op) in COMPARE or type(op) in (ast.In, ast.NotIn) for op in n.ops)
                 and all(supported(v) for v in [n.left] + n.comparators))
     return False
 
 
 def fit(v):
-    if not -2**63 <= v < 2**63:
+    if type(v) is not bool and not -2**63 <= v < 2**64:
         raise Big
     return v
+
+
+def numbers(*values):
+    if not all(isinstance(v, int) for v in values):
+        raise TypeError
 
 
 def walk(n, lookups):
     """Works n out in Python's order, stopping at the first error."""
     if isinstance(n, ast.Constant):
-        return fit(n.value)
+        return n.value if n.value is None else fit(n.value)
+    if isinstance(n, ast.Name) and n.id.startswith("_t"):
+        return lookups[n.id]
+    if isinstance(n, ast.Name) and n.id in WORDS:
+        return WORDS[n.id]
+    if isinstance(n, ast.List):
+        return [walk(v, lookups) for v in n.elts]
+    if isinstance(n, ast.Subscript):
+        v = walk(n.value, lookups)
+        if isinstance(n.slice, ast.Slice):
+            parts = [walk(p, lookups) if p else None for p in (n.slice.lower, n.slice.upper, n.slice.step)]
+            if not isinstance(v, (str, list)):
+                raise TypeError
+            return v[slice(*parts)]
+        return v[walk(n.slice, lookups)]
+    root = n
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    if isinstance(n, ast.Attribute) and not (isinstance(root, ast.Name) and root.id not in WORDS and root.id[0] != "_"):
+        v = walk(n.value, lookups)
+        if not isinstance(v, Hash):
+            raise TypeError
+        return v[n.attr]
     if isinstance(n, (ast.Name, ast.Attribute)):
         name = lookups.get(dotted(n), dotted(n))
         if name in REFUSED:
@@ -158,21 +348,42 @@ def walk(n, lookups):
         if name not in NAMES:
             raise NameError(name)
         return NAMES[name]
+    if isinstance(n, ast.Call):
+        if dotted(n.func) == "crc":
+            if isinstance(n.args[0], ast.Name) and n.args[0].id == "screenshot":
+                return 1234
+            return crc(walk(n.args[0], lookups))
+        args = [walk(v, lookups) for v in n.args]
+        numbers(*args)
+        if len(args) == 2 and args[1] < 0:
+            raise ValueError
+        space, _, kind = dotted(n.func).rpartition(".")
+        if not args[0] < 2**63:
+            raise ValueError
+        if space not in ("", "xram"):
+            raise Refused
+        return MEMORY[kind](*args)
     if isinstance(n, ast.UnaryOp):
         v = walk(n.operand, lookups)
         if isinstance(n.op, ast.Not):
-            return int(not v)
+            return not v
+        numbers(v)
         return fit(UNARY[type(n.op)](v))
     if isinstance(n, ast.BinOp):
         a, b = walk(n.left, lookups), walk(n.right, lookups)
         op = type(n.op)
+        numbers(a, b)
         # Python would build a huge number before the check.
-        if op is ast.Pow and b >= 64 and abs(a) >= 2:
+        if op is ast.Pow and b >= 65 and abs(a) >= 2:
             raise Big
         if op is ast.LShift and b >= 64 and a:
             raise Big
         if op is ast.Pow and b < 0 and a:
             raise Power
+        if op is ast.RShift and b >= 2**63:
+            return -1 if a < 0 else 0
+        if op is ast.LShift and b >= 2**63:
+            return 0
         return fit(BINARY[op](a, b))
     if isinstance(n, ast.BoolOp):
         v = walk(n.values[0], lookups)
@@ -184,65 +395,84 @@ def walk(n, lookups):
     a = walk(n.left, lookups)
     for op, x in zip(n.ops, n.comparators):
         b = walk(x, lookups)
-        if not COMPARE[type(op)](a, b):
-            return 0
+        if isinstance(op, (ast.In, ast.NotIn)):
+            if isinstance(b, Hash):
+                raise TypeError
+            holds = (a in b) == isinstance(op, ast.In)
+        elif isinstance(op, (ast.Eq, ast.NotEq)):
+            holds = (a == b) == isinstance(op, ast.Eq)
+        else:
+            numbers(a, b)
+            holds = COMPARE[type(op)](a, b)
+        if not holds:
+            return False
         a = b
-    return 1
+    return True
 
 
 def show(v):
     if type(v) is float:
         return "float"
-    return f"int:{int(v)}"
+    plain = lambda h: {k: x for k, x in h.entries.items() if x}
+    return json.dumps(v, ensure_ascii=False, default=plain).replace("\x7f", "\\u007f")
 
 
 def refused(text):
-    """divide or float for the first / or float literal, else None. These are
-    errors before anything is worked out."""
+    """Whether there is a / or a float, which is an error before anything is worked
+    out."""
     lines = io.StringIO(text.replace("$", "0x")).readline
     for tok in tokenize.generate_tokens(lines):
         if tok.type == tokenize.OP and tok.string == "/":
-            return "divide"
+            return True
         number = tok.string.lower()
         if (tok.type == tokenize.NUMBER and number[:2] not in ("0x", "0o", "0b")
                 and ("." in number or "e" in number)):
-            return "float"
-    return None
+            return True
+    return False
 
 
 def answer(text):
     """The want text, and whether eval() should give it too."""
-    text, lookups = forms(text)
+    lookups = {}
+    text = quoted(text, lookups)
+    if text is None:
+        return "syntax", False
+    text = forms(text, lookups)
     try:
-        tree = ast.parse(text.replace("$", "0x"), mode="eval")
+        tree = ast.parse(text.strip().replace("$", "0x"), mode="eval")
     except SyntaxError:
-        return "bad", True
+        return "syntax", True
     if not supported(tree.body):
-        return "bad", False
-    why = refused(text)
-    if why:
-        return why, False
+        return "syntax", False
+    if refused(text):
+        return "float", False
     try:
-        return show(walk(tree.body, lookups)), True
+        return show(walk(tree.body, lookups)), "screenshot" not in text
     except Big:
         return "overflow", False
     except Power:
         return "float", False
     except Refused:
         return "refused", False
+    except TypeError:
+        return "type", False
     except tuple(ERRORS) as e:
-        return ERRORS[type(e)], True
+        # To eval() a size without its parentheses is a function, not unknown, and
+        # so is a list for what test_expr.c has at an address.
+        return ERRORS[type(e)], "int" not in text and "crc" not in text
 
 
 def python(text):
-    text, lookups = forms(text)
+    lookups = {}
+    text = forms(quoted(text, lookups), lookups)
     names = {k: v for k, v in NAMES.items() if "." not in k}
+    names.update(MEMORY, xram=types.SimpleNamespace(**MEMORY), crc=crc, **WORDS)
     names["p"] = types.SimpleNamespace(q=NAMES["p.q"])
-    names.update({k: NAMES[v] for k, v in lookups.items() if v in NAMES})
+    names.update({k: v if k[1] == "t" else NAMES[v] for k, v in lookups.items() if k[1] == "t" or v in NAMES})
     try:
-        return show(eval(text.replace("$", "0x"), {"__builtins__": {}}, names))
+        return show(eval(text.strip().replace("$", "0x"), {"__builtins__": {}}, names))
     except SyntaxError:
-        return "bad"
+        return "syntax"
     except tuple(ERRORS) as e:
         return ERRORS[type(e)]
 
@@ -305,6 +535,8 @@ def atom(r):
     if k < 0.78:
         return r.choice(sorted(NAMES.keys() - {"a", "b", "p.q", "INT64_MAX", "INT64_MIN"})
                         + sorted(REFUSED) + ["sizeof(nope)", "countof (t)"])
+    if k < 0.81:
+        return repr(chr(r.randrange(128))).replace('"\'"', r"'\''")
     return r.choice(["a", "b", "p.q", "INT64_MAX", "INT64_MIN", "nope"])
 
 
@@ -313,8 +545,71 @@ BINOPS = ["or", "and", "<", "<=", ">", ">=", "==", "!=", "|", "^", "&",
           "<<", ">>", "+", "-", "*", "//", "%", "**"]
 
 
-def expr(r, depth):
+LETTERS = list("abc 01'#()[]") + ["\u00e9", "\u20ac", r"\n", r"\0", r"\"", r"\x41", r"\\"]
+
+
+def text(r, depth):
+    if depth and r.random() < 0.3:
+        return text(r, depth - 1) + index(r, depth - 1)
+    return r.choice(['keys.word', '"' + "".join(r.choice(LETTERS) for _ in range(r.randint(0, 6))) + '"'])
+
+
+def items(r, depth):
     k = r.random()
+    if depth and k < 0.3:
+        return items(r, depth - 1) + index(r, depth - 1)
+    if k < 0.4:
+        return r.choice(["keys.at", "keys.at[0]"])
+    if k < 0.6:
+        kind = r.choice(sorted(MEMORY))
+        return f"{kind}({r.randrange(-9, 70000)}, {r.randrange(5)})"
+    return "[" + ", ".join(any_value(r, depth - 1) for _ in range(r.randint(0, 4))) + "]"
+
+
+def index(r, depth):
+    def part():
+        return "" if r.random() < 0.3 else str(r.randint(-6, 6)) if r.random() < 0.9 else any_value(r, 0)
+    if r.random() < 0.5:
+        return f"[{r.randint(-4, 4)}]"
+    return "[" + ":".join(part() for _ in range(r.randint(2, 3))) + "]"
+
+
+def any_value(r, depth):
+    depth = max(depth, 0)
+    k = r.random()
+    if k < 0.3:
+        return text(r, depth)
+    if k < 0.5:
+        return items(r, depth)
+    if k < 0.6:
+        return r.choice(["True", "False", "None", "keys.none", "keys[4]", "pads[1].b", "[]"])
+    return expr(r, depth, False)
+
+
+def values(r, depth):
+    """An expression of values of all kinds."""
+    k = r.random()
+    if depth == 0 or k < 0.2:
+        return any_value(r, depth)
+    a, b = values(r, depth - 1), values(r, depth - 1)
+    if k < 0.45:
+        what = r.choice([text, items])
+        return f"{what(r, 1)} {r.choice(['in', 'not in'])} {what(r, 1)}"
+    if k < 0.6:
+        return f"{a} {r.choice(['in', 'not in'])} {b}"
+    if k < 0.75:
+        return f"{a} {r.choice(['==', '!='])} {b}"
+    if k < 0.85:
+        return f"{a} {r.choice(['and', 'or'])} {b}"
+    if k < 0.9:
+        return f"crc({a})"
+    return f"({a}){index(r, 1)}" if k < 0.95 else f"not {a}"
+
+
+def expr(r, depth, mixed=True):
+    k = r.random()
+    if mixed and r.random() < 0.3:
+        return values(r, min(depth, 3))
     if depth == 0 or k < 0.25:
         return atom(r)
     if k < 0.4:
@@ -331,7 +626,7 @@ def case(text):
     if check:
         got = python(text)
         assert got == want, f"{text}: walk() gives {want}, eval() gives {got}"
-    return f"{want} {text}\n"
+    return f"{want}\t{text}\n"
 
 
 def main():
@@ -339,8 +634,8 @@ def main():
     ap.add_argument("--emit", required=True)
     ap.add_argument("--seed", type=int, default=6502)
     a = ap.parse_args()
-    # Python 3.12 warns about ~ on True or False, which some cases do.
-    warnings.simplefilter("ignore", DeprecationWarning)
+    # Python warns about ~ on True, and about calls and indexes that cannot work.
+    warnings.simplefilter("ignore")
     lines = [case(text) for text in EDGES]
     seen = set(EDGES)
     r = random.Random(a.seed)

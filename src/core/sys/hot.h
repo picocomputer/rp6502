@@ -9,8 +9,9 @@
  *
  *   HOT_BEGIN ... HOT_END   what lies between is optimized at -O3
  *   HOT_UNROLL(n)           the loop that follows is unrolled n times
+ *   HOT_INLINE              a static function that is part of each caller
  *
- * They are GCC's pragmas. Clang has the unroll alone, and MSVC none of
+ * The first two are GCC's pragmas. Clang has the unroll alone, and MSVC none of
  * them; their builds keep their own level. */
 
 #ifndef _CORE_SYS_HOT_H_
@@ -28,6 +29,12 @@
 #define HOT_UNROLL(n) HOT_PRAGMA(GCC unroll n)
 #else
 #define HOT_UNROLL(n)
+#endif
+
+#ifdef _MSC_VER
+#define HOT_INLINE static __forceinline
+#else
+#define HOT_INLINE static inline __attribute__((always_inline))
 #endif
 
 #endif /* _CORE_SYS_HOT_H_ */

@@ -26,6 +26,7 @@
 #include "osal/console.h"
 #include "core/aud/mix.h"
 #include "core/dap/dbg.h"
+#include "core/dap/program.h"
 #include "host/sokol/cli/png.h"
 #include "core/sys/random.h"
 #include "host/host.h"
@@ -46,6 +47,10 @@
 #include "core/dap/dap.h"
 #include "host/sokol/dbg/dbgui.h"
 #endif
+
+/* The exit code of a --headless run that --frames ended, which is the one
+ * timeout(1) gives. */
+#define HEADLESS_TIMEOUT 124
 
 static uint32_t g_fb[VGA_MAX_WIDTH * VGA_MAX_HEIGHT];
 
@@ -92,8 +97,9 @@ static int run_dap(const cli_options *o)
 #endif
 
 
-/* host_seed returns the first seed of the program's RNG, chosen once from the
- * OS. A script's seed command restarts the RNG from a seed of its own. */
+/* host_seed returns the first seed of the program's RNG: --seed's, or one
+ * chosen once from the OS. A script's status.seed restarts the RNG from a
+ * seed of its own. */
 static uint32_t run_seed;
 static bool run_seed_taken;
 
@@ -146,7 +152,7 @@ static const char *save_file_from(const char *file)
 
 int main(int argc, char **argv)
 {
-    os_console_attach();
+    os_console_init();
 #ifdef _WIN32
     argv = entry_argv_utf8(&argc);
     if (!argv)
@@ -214,11 +220,17 @@ int main(int argc, char **argv)
     }
 #endif
 
-    if (o.have_frames && !o.screenshot && !o.crc)
+    if (o.have_frames && !o.screenshot && !o.crc && !o.headless)
     {
-        fprintf(stderr, "rp6502-emu: --frames only applies to --screenshot or --crc; "
-                        "a script's frames are its own (see 'run')\n");
+        fprintf(stderr, "rp6502-emu: --frames only applies to --headless, --screenshot "
+                        "or --crc; a script's frames are its own (see 'run')\n");
         return 2;
+    }
+
+    if (o.have_seed)
+    {
+        run_seed = o.seed;
+        run_seed_taken = true;
     }
 
     /* The command-line settings are applied as config before sys_init.
@@ -376,9 +388,11 @@ int main(int argc, char **argv)
      * 8 MHz, so it is turned on only where one was asked for. */
     if (o.dap || o.debug)
         dbg_set_active(true);
+    if (o.debug)
+        program_open_beside(o.rom);
 
     /* Armed before the machine starts so the script's first check sees the
-     * program's first output. The script's names come from the .sym file
+     * program's first output. The script's names come from the ELF file
      * beside the booted ROM. */
     if (o.script && !script_load(o.script, o.rom))
         return 1;
@@ -399,10 +413,18 @@ int main(int argc, char **argv)
         /* Paced the way a window paces, without one: a deadline a frame ahead
          * and a sleep up to it. A stall of more than three frames, such as a
          * blocking console read, moves the deadline to now rather than being
-         * made up in a burst of frames. --phi2 0 drops the sleep. */
+         * made up in a burst of frames. --phi2 0 drops the sleep. A program
+         * still running after the last of --frames is stopped there. */
         uint64_t deadline = os_mono_ns() + VGA_FRAME_NS;
+        int frames = 0;
+        bool timed_out = false;
         while (!proc_exited() && !os_console_break_asked())
         {
+            if (o.have_frames && frames++ == o.frames)
+            {
+                timed_out = true;
+                break;
+            }
             vga_run_frame();
             console_idle();
             if (o.unpaced)
@@ -418,6 +440,12 @@ int main(int argc, char **argv)
         fflush(stdout);
         if (os_console_break_asked())
             os_console_break_exit(); /* does not return */
+        if (timed_out)
+        {
+            fprintf(stderr, "rp6502-emu: the program was still running after %d frames\n",
+                    o.frames);
+            return HEADLESS_TIMEOUT;
+        }
         return proc_get_exit_code();
     }
 
@@ -431,11 +459,8 @@ int main(int argc, char **argv)
         while (script_running())
         {
             script_task();
-            if (script_running())
-            {
-                vga_run_frame();
-                script_listen();
-            }
+            if (script_running() && vga_run_frame())
+                script_frame();
         }
         if (script_exit_code() || !(o.screenshot || o.crc))
         {

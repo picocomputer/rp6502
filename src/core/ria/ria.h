@@ -44,12 +44,17 @@ void ria_trigger_vsync(void);
 typedef struct
 {
     uint64_t PINS;       /* the last bus cycle, published for the debug UI */
-    uint8_t irq_enabled; /* $FFF0 enable mask (VSYNC/SIGINT) */
+    uint8_t irq_enabled; /* $FFF0 enable mask, of RIA_IRQ_ bits */
     uint8_t irq_pending; /* latched sources, asserting IRQB while also enabled */
 } ria_t;
 
 uint8_t ria_reg_read(uint16_t addr);
 void ria_reg_write(uint16_t addr, uint8_t data);
+
+/* A read and a write as the 6502 makes them, where RW0 and RW1 have what is at their addresses,
+ * without a cycle of the bus. For a script. */
+uint8_t ria_bus_read(uint16_t addr);
+void ria_bus_write(uint16_t addr, uint8_t data);
 
 /* An XRAM write as RW0 and RW1 make it: the byte, and the PSG or OPL told
  * when the byte is in its block. */

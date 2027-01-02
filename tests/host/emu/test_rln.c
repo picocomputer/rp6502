@@ -1764,6 +1764,136 @@ UTEST(rln, a_stop_empties_what_a_program_killed)
     ASSERT_EQ(console_rln_kill()->len, 0);
 }
 
+/* ----- A program's poke ----- */
+
+/* Pokes as a program does, the string on the xstack. A poke that waits gets
+ * one pass of the line editor's task between its tries, as the main loop
+ * runs rln_task before api_task. */
+static int16_t api_poke(const char *s)
+{
+    const size_t n = strlen(s);
+    xstack_ptr = XSTACK_SIZE - n;
+    memcpy(&xstack[xstack_ptr], s, n);
+    while (rln_api_poke())
+        rln_task();
+    return (int16_t)API_AX;
+}
+
+/* A read of CON:, which never waits, its bytes in buf as a string. */
+static uint32_t con_read(char *buf, uint32_t count)
+{
+    api_errno err;
+    uint32_t n = 0;
+    console_std_read(console_std_open("CON:", 0, &err), buf, count, &n, &err);
+    buf[n] = 0;
+    return n;
+}
+
+static void console_fresh(void)
+{
+    sys_init();
+    fresh();
+    console_reset();
+}
+
+/* A poke with no read starts the console's, ahead of what was typed, and
+ * the typed Enter waits for the program to read the line.
+ * catches: a preload landing after the type-ahead, and a line ended with no
+ * reader for it. */
+UTEST(rln, a_poke_starts_the_read_ahead_of_what_was_typed)
+{
+    char buf[256];
+    console_fresh();
+    typed_push("xy\r", 3);
+    ASSERT_EQ(api_poke("ab"), 0);
+    tasks();
+    ASSERT_TRUE(rln_reading());
+    ASSERT_EQ(con_read(buf, sizeof buf - 1), 0u);
+    tasks();
+    ASSERT_EQ(con_read(buf, sizeof buf - 1), 5u);
+    ASSERT_STREQ(buf, "abxy\n");
+}
+
+/* An Enter typed between a program's reads of a line that a read started
+ * waits for the next read, so a poke still changes the line, as a Tab
+ * completion does.
+ * catches: the line ended on any Enter once the program has read once. */
+UTEST(rln, an_enter_between_reads_waits_for_the_next_read)
+{
+    char buf[256];
+    console_fresh();
+    ASSERT_EQ(con_read(buf, sizeof buf - 1), 0u);
+    typed_push("ab\t\r", 4);
+    tasks();
+    ASSERT_TRUE(rln_reading());
+    ASSERT_EQ(api_poke("c"), 0);
+    ASSERT_EQ(con_read(buf, sizeof buf - 1), 0u);
+    tasks();
+    ASSERT_EQ(con_read(buf, sizeof buf - 1), 4u);
+    ASSERT_STREQ(buf, "abc\n");
+}
+
+/* A poked line end ends the line with no reader for it, and a poke while
+ * that line waits to be read fails and leaves it.
+ * catches: a second poke starting a read over the line not yet read. */
+UTEST(rln, a_poke_while_a_line_waits_to_be_read_is_busy)
+{
+    char buf[256];
+    console_fresh();
+    ASSERT_EQ(api_poke("ok\r"), 0);
+    tasks();
+    ASSERT_FALSE(rln_reading());
+    ASSERT_EQ(api_poke("x"), -1);
+    ASSERT_EQ(API_ERRNO, api_platform_errno(API_EBUSY));
+    ASSERT_EQ(con_read(buf, 2), 2u);
+    ASSERT_EQ(api_poke("x"), -1);
+    ASSERT_EQ(API_ERRNO, api_platform_errno(API_EBUSY));
+    ASSERT_EQ(con_read(buf, sizeof buf - 1), 1u);
+    ASSERT_STREQ(buf, "\n");
+    ASSERT_EQ(api_poke("x"), 0);
+    console_reset();
+    rln_stop();
+}
+
+/* A poke whose read waits to be laid out, behind output still going out at
+ * a slow speed (DECSCS), waits with it, and comes ahead of what was typed.
+ * catches: the poke edited before the line is placed, or the type-ahead
+ * taken in the pass that places it. */
+UTEST(rln, a_poke_waits_for_the_layout_ahead_of_what_was_typed)
+{
+    char buf[256];
+    console_fresh();
+    manifold_set_paced(true);
+    com_printf("\33[0;1*r> ");
+    typed_push("xy", 2);
+    const size_t n = 2;
+    xstack_ptr = XSTACK_SIZE - n;
+    memcpy(&xstack[xstack_ptr], "ab", n);
+    ASSERT_TRUE(rln_api_poke());
+    ASSERT_TRUE(rln_reading());
+    bool waiting = true;
+    for (int i = 0; i < 200 && waiting; i++)
+    {
+        timer_mach_t d = timer_mach_in_ms(10);
+        while (!timer_mach_passed(d))
+            vga_task();
+        manifold_task();
+        rln_task();
+        waiting = rln_api_poke();
+    }
+    ASSERT_FALSE(waiting);
+    ASSERT_EQ((int16_t)API_AX, 0);
+    manifold_set_paced(false);
+    com_printf("\33[0;0*r");
+    tasks();
+    typed_push("\r", 1);
+    tasks();
+    ASSERT_EQ(con_read(buf, sizeof buf - 1), 0u);
+    tasks();
+    ASSERT_EQ(con_read(buf, sizeof buf - 1), 5u);
+    ASSERT_STREQ(buf, "abxy\n");
+}
+
 /* ----- The keyboard queue's entries ----- */
 
 /* Keys typed on the keyboard. */

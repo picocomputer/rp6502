@@ -101,7 +101,8 @@ it is PPP over the UART on stock Main (Decisions, below).
 - **The Template's effort settings stay.** `RP6502.qsf` is Template.qsf
   but for `TIMEQUEST_MULTICORNER_ANALYSIS ON`: `sys/`'s scaler needs
   that effort to close timing, and MiSTer's maintainers rebuild with it.
-  The fit's 17 minutes on CI is the floor we accept.
+  The fit's 17 minutes on CI is the floor we accept, and CI pays it only
+  when something the fit reads has changed (`fit_key`).
 - **`sys/` is never edited and keeps every feature** (HDMI scaler, Y/C,
   adaptive scanlines, ALSA for MidiLink), so users get every video
   option.

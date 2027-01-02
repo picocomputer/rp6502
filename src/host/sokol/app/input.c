@@ -94,6 +94,7 @@ static uint8_t sokol_to_hid(int kc)
     case SAPP_KEYCODE_COMMA: return 0x36;
     case SAPP_KEYCODE_PERIOD: return 0x37;
     case SAPP_KEYCODE_SLASH: return 0x38;
+    case SAPP_KEYCODE_WORLD_1: return 0x64;
     case SAPP_KEYCODE_RIGHT: return 0x4F;
     case SAPP_KEYCODE_LEFT: return 0x50;
     case SAPP_KEYCODE_DOWN: return 0x51;
