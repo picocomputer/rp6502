@@ -5922,7 +5922,7 @@ class Program:
         self._in_memory(region, not region.lines)
         self._give(region, given)
         if not {"in", "at", "after", "end"} & given.keys():
-            self._error(".region missing required argument: 'at', 'after' or 'end'")
+            self._error(".region missing required argument: 'at', 'after', 'end' or 'in'")
 
     @block(".overlay")
     def _overlay_block(self, text, body):

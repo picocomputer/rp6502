@@ -1511,7 +1511,7 @@ load: rts
             (".segment v, in=ww\n.region w, at=5", "1:16: region 'ww' is not defined"),
             (".region w, at=5\n.overlay o, in=ww\n.segment O\n.end", "2:16: overlay or region 'ww' is not defined"),
             (".segment v, after=ww\n.segment w, at=5", "1:19: segment 'ww' is not defined"),
-            (".region w\n", "1:1: .region missing required argument: 'at', 'after' or 'end'"),
+            (".region w\n", "1:1: .region missing required argument: 'at', 'after', 'end' or 'in'"),
             (".region w, at=5\n.segment w\n nop", "2:1: region 'w' is already defined on line 1"),
             (".region w, in=v", "1:15: region 'v' is not defined"),
             # catches: regions that are in each other, which no layout ends; one in an overlay's own region.

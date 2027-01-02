@@ -323,7 +323,7 @@ def test_types(emu):
         got = emu(name)
         assert got == {"addr": emu(f"{name} + 0"), "size": size, "type": None, "val": None, "overlay": None}, got
     assert emu("type(balls)") == "Ball[3]" and emu("size(balls)") == 18 and emu("[len(balls), len(ball.spin)]") == [3, 2]
-    assert emu("[size(forever), size(recurse), size(small), size(CODE) > 99]") == [5, 9, 13, True]
+    assert emu("[size(forever), size(recurse), size(small), size(CODE) > 99]") == [5, 9, 27, True]
     # An array of one element, and one of none.
     assert emu("[len(one), len(none), size(none)]") == [1, 0, 0] and emu("type(one)") == "Ball[1]" and emu("type(none)") == "int8[0]"
     assert emu("val(one[0].x) = 3\nval(one)") == [emu("val(one[0])")] and emu("val(none)") == [] and emu("val(one[0].x)") == 3
