@@ -266,7 +266,7 @@ if(TARGET cppdap AND NOT WIN32)
 endif()
 
 rp6502_test_rom(overlays host/emu/overlays.asm)
-# Overlays inside overlays, with loaded=, which overlays.asm has none of.
+# Overlays inside overlays, with sentinel=, which overlays.asm has none of.
 rp6502_test_rom(dialects host/emu/dialects.asm)
 # Segments of XRAM, with and without a name.
 rp6502_test_rom(xsegments host/emu/xsegments.asm)

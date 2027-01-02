@@ -20,11 +20,11 @@ level_copy:  .byte bytes(level)
 beyond_copy: .byte bytes(beyond.BEYOND)
 
 .region side, at=$5000, max=$6000
-.overlay score, in=side, loaded=shown, is=1, init=rom   ; the same with a sentinel
+.overlay score, in=side, sentinel=shown, is=1, init=rom   ; the same with a sentinel
 .segment DIGITS
 .segment SUM
 .end
-.overlay menu, in=side, loaded=shown, is=2
+.overlay menu, in=side, sentinel=shown, is=2
 .segment MENU
 .end
 menu_copy:   .byte bytes(menu)
@@ -41,7 +41,7 @@ dance_copy:  .byte bytes(party.DANCE)
 storm_copy:  .byte bytes(storm)
 
 .overlay house                          ; it has no bytes of its own
-.segment LAMPS, at=$6F00, init=res
+.segment LAMPS, at=$6F00, init=none
 .region room, at=$7000, max=$7800
 .overlay hall, in=room, init=rom
 .segment HALL
@@ -57,7 +57,7 @@ storm_copy:  .byte bytes(storm)
 .end
 .end
 .overlay street                         ; only an overlay and a region are in it
-.overlay shop, loaded=shown, is=3
+.overlay shop, sentinel=shown, is=3
 .segment SHOP, at=$7D00
 .end
 .region square, at=$7E00
@@ -85,7 +85,7 @@ storm_copy:  .byte bytes(storm)
 crew_copy:   .byte bytes(crew.SAILORS)
 cargo_copy:  .byte bytes(cargo.BOXES)
 .overlay screen                         ; only room, with a sentinel further in
-.overlay mine, loaded=shown, is=1
+.overlay mine, sentinel=shown, is=1
 .segment ROWS, at=$7F00
 .end
 .end
@@ -326,7 +326,7 @@ def test_stages_loaded_later(emu):
     there(emu, "captain", "boxes")
     assert emu("val(sailors)") == [10] * 20
 
-; catches: the loaded= of an overlay with no bytes not asked, as nothing else tells of the one around it.
+; catches: the sentinel= of an overlay with no bytes not asked, as nothing else tells of the one around it.
 def test_stages_of_room(emu):
     emu("run to main")
     assert emu("len(val(row))") == 3

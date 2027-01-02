@@ -7,7 +7,7 @@ KEY_A   = $04
 class keyboard_t(Struct):
     keys: uint8 * 32            # a bit for each key
 
-.segment KEYS, init=res, in=XRAM
+.segment KEYS, init=none, in=XRAM
 keyboard: keyboard_t            ; the RIA keeps the keys here
 
         .org $0200

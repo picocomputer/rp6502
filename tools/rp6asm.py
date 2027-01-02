@@ -2464,7 +2464,7 @@ class Place(Node):
     is one of the whole machine, and it is where the bytes of them are."""
 
     free = False
-    is_res = False  # whether it only reserves room
+    is_room = False  # whether it only reserves room
 
     def __init__(self, name, where, scope, block=None):
         self.given_name = name  # None for the lines after an .org, and for those before any .segment
@@ -2548,7 +2548,7 @@ class Place(Node):
         return min(start for start, _ in spans), max(end for _, end in spans)
 
     @property
-    def res(self):
+    def vacant(self):
         """How many bytes of room there are in its segments."""
         return sum(s.needs - s.data for s in self.values)
 
@@ -2632,7 +2632,7 @@ class Place(Node):
 
     @property
     def said(self):
-        """What that init= says: rom, data, res, or None without one."""
+        """What that init= says: rom, bytes, none, or None without one."""
         place = self.says()
         return place.given["init"][0] if place else None
 
@@ -2709,7 +2709,7 @@ class Place(Node):
                 room = next((s for s in self.values if s.xram == xram and s.start <= low < s.end), None)
                 what = "gap" if start > at else "overlap"
                 if room and start > at:
-                    what = f"{room.title} {'is res' if low < room.start + room.bulk else 'is not full'}"
+                    what = f"{room.title} {'is room' if low < room.start + room.bulk else 'is not full'}"
                 raise AsmError(f"{self.title} is not one run of bytes: {what} at ${low:04X}")
             at = end
         return [*dict.fromkeys(segment for *_, segment in found)]
@@ -2868,9 +2868,9 @@ class Overlay(Place):
 
     @property
     def init(self):
-        """What is true of all the contents in it: rom or data, None for
-        some of each, and res without any."""
-        words = {s.init for s in self.every if s.data} or {"res"}
+        """What is true of all the contents in it: rom or bytes, None for
+        some of each, and none without any."""
+        words = {s.init for s in self.every if s.data} or {"none"}
         return words.pop() if len(words) == 1 else None
 
     @property
@@ -2926,10 +2926,10 @@ class Section(Place):
         or no line has bytes, and what each .align is: room there and beside
         other room, and zeros anywhere else."""
         lines = [item for item in self.items if isinstance(item, (Instruction, Data, Align))]
-        self.is_res = self.said == "res" or bool(lines) and all(isinstance(item, Align) or item.reserved for item in lines)
+        self.is_room = self.said == "none" or bool(lines) and all(isinstance(item, Align) or item.reserved for item in lines)
         for item in lines:
             if isinstance(item, Align):
-                item.reserved = self.is_res
+                item.reserved = self.is_room
         for way in lines, reversed(lines):
             beside = False
             for item in way:
@@ -2942,10 +2942,10 @@ class Section(Place):
     def init(self):
         """What the init= of its line says, or else what is true of its
         contents. rom: the ROM loads the bytes before the program starts.
-        data: the program loads them. res: there are none."""
-        if self.is_res and "init" not in self.given:
-            return "res"
-        return self.said or ("data" if self.within else "rom")
+        bytes: the program loads them. none: there are none."""
+        if self.is_room and "init" not in self.given:
+            return "none"
+        return self.said or ("bytes" if self.within else "rom")
 
     @property
     def there(self):
@@ -2974,7 +2974,7 @@ class Section(Place):
             low, high = max(item.addr, start), min(item.addr + item.size, start + size)
             if low < high:
                 if item.reserved:
-                    raise AsmError(f"symbol '{name}' is not one run of bytes: it is res at ${low:04X}")
+                    raise AsmError(f"symbol '{name}' is not one run of bytes: it is room at ${low:04X}")
                 out += self.program._encode_item(item, self)[low - item.addr : high - item.addr]
         return bytes(out)
 
@@ -3993,20 +3993,20 @@ def read_names(text, pos, what):
 
 
 NUMBERS = "at", "end", "min", "max", "size", "align"
-INITS = "rom", "data", "res"  # what an init= can say
+INITS = "rom", "bytes", "none"  # what an init= can say
 # What the line of each kind of place can say, and what only one of them has: what lies in it in which order, and
 # who can use and find what is loaded as one.
 OPTIONS = *NUMBERS, "in", "init"
-MORE_OPTIONS = {".segment": (), ".region": ("holds",), ".overlay": ("public", "loaded", "is")}
+MORE_OPTIONS = {".segment": (), ".region": ("holds",), ".overlay": ("public", "sentinel", "is")}
 
 
-def read_loaded(text, pos):
-    """What a loaded= says: the name of the byte that tells whether the
+def read_sentinel(text, pos):
+    """What a sentinel= says: the name of the byte that tells whether the
     overlay is there, and the expression for its address."""
     name = text[pos:].strip()
     if not PATH.fullmatch(name):
-        raise AsmError(misread(text[pos:], "loaded=", "a symbol"), SPACE.match(text, pos).end())
-    return name, expression(tokenize(text, pos), len(text), "loaded=")
+        raise AsmError(misread(text[pos:], "sentinel=", "a symbol"), SPACE.match(text, pos).end())
+    return name, expression(tokenize(text, pos), len(text), "sentinel=")
 
 
 def read_place(word, text):
@@ -4036,15 +4036,15 @@ def read_place(word, text):
                 raise AsmError(misread(value, "in=", "a region"), start)
         elif name in NUMBERS or name == "is":
             value = expression(tokenize(text[:end], k.end()), end, f"{name}=")
-        elif name == "loaded":
-            value = read_loaded(text[:end], k.end())
+        elif name == "sentinel":
+            value = read_sentinel(text[:end], k.end())
         elif name == "init":
             value = shown
             if value not in INITS:
-                raise AsmError(f"'init=' must be 'rom', 'data' or 'res', not '{value}'", start)
+                raise AsmError(f"'init=' must be 'rom', 'bytes' or 'none', not '{value}'", start)
         given[name] = value, start, shown
-    if "is" in given and "loaded" not in given:
-        raise AsmError("'is=' not allowed without 'loaded='", given["is"][1])
+    if "is" in given and "sentinel" not in given:
+        raise AsmError("'is=' not allowed without 'sentinel='", given["is"][1])
     return [m[1], given]
 
 
@@ -6076,10 +6076,10 @@ class Program:
             self._places.append(place)
         if given or kind is not Section and not place.lines:
             line = PlaceLine(self._optional, self._where, self._scope, given)
-            for word in (*NUMBERS, "is", "loaded"):
+            for word in (*NUMBERS, "is", "sentinel"):
                 if word in given:
                     value = given[word][0]
-                    line.options[word] = self._later(value[1] if word == "loaded" else value, None)
+                    line.options[word] = self._later(value[1] if word == "sentinel" else value, None)
             if {"at", "end", "size"} <= given.keys():
                 self._error("'size=' not allowed with 'at=' and 'end='", given["size"][1])
                 del line.options["size"]
@@ -6446,7 +6446,7 @@ class Program:
         self._put_rest()
         for place in self._places:
             if "holds" not in place.given:  # which gives an order
-                place.parts.sort(key=lambda part: (part.is_res, part.given_name == OWN_SEGMENT))
+                place.parts.sort(key=lambda part: (part.is_room, part.given_name == OWN_SEGMENT))
         self._find_init()
         self._check_places()
         for place in self._places:
@@ -6551,13 +6551,13 @@ class Program:
 
     def _find_init(self):
         """Finds what the bytes() of each place has. Reports an init= in a place
-        with one that says something else. What says res has no values, so it
+        with one that says something else. What says none has no values, so it
         can be in any."""
         for place in self._places:
             init = place.says()
             for outer in place.holder, place.block:
                 by = outer and outer.says()
-                if by and init.said not in (by.said, "res") and place.name not in self._lost:
+                if by and init.said not in (by.said, "none") and place.name not in self._lost:
                     self._error(f"'init={init.said}' not allowed for {place.title} in {by.title} with 'init={by.said}'",
                                 place.position("init" if init is place else "in"), place.where)
                     break
@@ -7454,7 +7454,7 @@ class Program:
                             None, self._loaded_from(addr)[0].where)
         self._files = self._encode_assets()
         # The byte that tells whether an overlay is there may be in XRAM.
-        places = ((place, value) for place in self._places if not place.xram for word, value in place.options.items() if word != "loaded")
+        places = ((place, value) for place in self._places if not place.xram for word, value in place.options.items() if word != "sentinel")
         for item, value in itertools.chain(self._addressed, places):
             with self._reported(item):
                 try:
@@ -7486,12 +7486,12 @@ class Program:
                 self._error(f"{place.title} has bytes that are kept nowhere", None, place.where)
 
     def _check_loaded(self):
-        """Reports a loaded= or an is= that is no byte."""
+        """Reports a sentinel= or an is= that is no byte."""
         for overlay in self._places:
-            if "loaded" not in overlay.options or overlay.name in self._lost:
+            if "sentinel" not in overlay.options or overlay.name in self._lost:
                 continue
             with self._reported(overlay):
-                address(number(overlay.options["loaded"].value, overlay.position("loaded")), overlay.position("loaded"))
+                address(number(overlay.options["sentinel"].value, overlay.position("sentinel")), overlay.position("sentinel"))
                 value = overlay.option("is", 0)
                 if not 0 <= value <= 0xFF:
                     raise AsmError(f"byte must be in range(0, 256), not {brief(value)}", overlay.options["is"])
@@ -7520,8 +7520,8 @@ class Program:
                 place, why = waits or place, "is not loaded at the start"
             elif place.xram:
                 why = "is not in RAM"
-            elif isinstance(place, Section) and place.is_res:
-                why = "is res"
+            elif isinstance(place, Section) and place.is_room:
+                why = "is room"
             elif not loaded:
                 why = "is not loaded at the start"
             else:
@@ -7585,10 +7585,10 @@ class Program:
         if isinstance(item, Instruction):
             if segment.xram:
                 return f"instruction in {segment.title}, which is in extended RAM"
-            if segment.is_res:
-                return f"instruction in res {segment.title}"
-        elif item.size and isinstance(item, Data) and not item.reserved and segment.is_res:
-            return f"value in res {segment.title}"
+            if segment.is_room:
+                return f"instruction in {segment.title} with 'init=none'"
+        elif item.size and isinstance(item, Data) and not item.reserved and segment.is_room:
+            return f"value in {segment.title} with 'init=none'"
 
     def _check_overlap(self):
         """Reports what lies where something else is. Overlays that begin or
@@ -7772,9 +7772,9 @@ class Program:
         self.build()
         rows = []
 
-        def add(start, end, name, left=None, data=0, res=0):
+        def add(start, end, name, left=None, data=0, room=0):
             last = f"-${end - 1:04X}" if start < end else ""
-            rows.append(f"${start:04X}{last:6}{data or '':>8}{res or '':>8}{'' if left is None else left:>8}  {name}")
+            rows.append(f"${start:04X}{last:6}{data or '':>8}{room or '':>8}{'' if left is None else left:>8}  {name}")
 
         def add_gap(start, end, xram):
             # The page of the stack is not free.
@@ -7789,16 +7789,16 @@ class Program:
             the place above it is or is in: a place of another block has
             its whole name."""
             notes = [place.init] if isinstance(place, Section) else [f"{'an' if isinstance(place, Overlay) else 'a'} {place.kind}"]
-            if "loaded" in place.options:
+            if "sentinel" in place.options:
                 value = place.option("is")
-                notes.append(f"there while {place.given['loaded'][0][0]}{'' if value is None else f' = {value}'}")
+                notes.append(f"there while {place.given['sentinel'][0][0]}{'' if value is None else f' = {value}'}")
             if isinstance(place, Overlay) and place.init:
                 notes.append(f"init={place.init}")
             also = "also " * (isinstance(place, Section) and place.loaded)
             for home in dict.fromkeys(home for _, home in place.users if home):
                 where = f'the asset "{home.name.value}"' if isinstance(home, Asset) else home.name
                 notes.append(f"{also}in {where}")
-            counts = () if isinstance(place, Region) else (sum(s.data for s in place.values), place.res)
+            counts = () if isinstance(place, Region) else (sum(s.data for s in place.values), place.vacant)
             add(place.start, place.end, before + ", ".join([place.name if place.block is block else place.path, *notes]), place.left(), *counts)
             parts = [part for part in place.parts if part.size or isinstance(part, Region)]
             if place.free or place.turns:  # as they lie in memory, and not as the source has them
@@ -7811,7 +7811,7 @@ class Program:
                      for part in (p.parts if isinstance(p, Rest) else [p]) if part.size or isinstance(part, Region)]
             if xram and not spans:
                 continue
-            rows += [""] * bool(rows) + [f"{title:<11}{'data':>8}{'res':>8}{'left':>8}"]
+            rows += [""] * bool(rows) + [f"{title:<11}{'bytes':>8}{'room':>8}{'left':>8}"]
             last = 0
             for place in sorted(spans, key=lambda p: p.reach[0]):
                 add_gap(last, place.reach[0], xram)
@@ -7819,7 +7819,7 @@ class Program:
                 last = max(last, place.reach[1])
             add_gap(last, 0x10000, xram)
         if self._files:
-            rows += ["", f"{'Assets':<11}{'data':>8}"] + [f"{len(data):19}{name:>{len(name) + 18}}" for name, data in self._files.items()]
+            rows += ["", f"{'Assets':<11}{'bytes':>8}"] + [f"{len(data):19}{name:>{len(name) + 18}}" for name, data in self._files.items()]
         return "\n".join(rows) + "\n"
 
     def listing(self, file):
@@ -7998,7 +7998,7 @@ class ElfWriter:
             last = start + len(data)
             if data:
                 kind = Elf.WRITE if code.isdisjoint(range(start, last)) else Elf.EXEC
-                yield {"data": data, "flags": flags | kind | Elf.LATER * (segment.init == "data"), "addr": start}
+                yield {"data": data, "flags": flags | kind | Elf.LATER * (segment.init == "bytes"), "addr": start}
 
     @staticmethod
     def region(place):
@@ -8025,9 +8025,9 @@ class ElfWriter:
                 start=place.reach[0], end=place.reach[1], xram=place.xram)
             if isinstance(place, Overlay):
                 row["at_start"] = place.at_start
-                if "loaded" in place.options:
-                    at = place.options["loaded"].value
-                    row["loaded"] = int(at) + 0x10000 * (isinstance(at, Symbol) and at.__place__.xram), place.option("is")
+                if "sentinel" in place.options:
+                    at = place.options["sentinel"].value
+                    row["sentinel"] = int(at) + 0x10000 * (isinstance(at, Symbol) and at.__place__.xram), place.option("is")
             row["waits"] = self.waits(place)
             rows.append(row)
         if rows:

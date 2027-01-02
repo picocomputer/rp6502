@@ -695,8 +695,8 @@ UTEST(dap, a_watch_of_assembly)
     c.line("val(balls[1]. x) = -7\nval(balls[1].spin) = [3, -4]\nval(balls[1].y) = [9, 0]");
     const dap::EvaluateResponse ball = c.watch("balls[val(goes) + 1]");
     ASSERT_TEXT("Ball", ball.type.value(""));
-    ASSERT_TEXT("Ball", ball.result);
-    ASSERT_TEXT("x int16 -7|y uint8 * 2 uint8 * 2|spin int8 * 2 int8 * 2|", c.parts(ball.variablesReference));
+    ASSERT_TEXT("Ball(-7, [9, 0], [3, -4])", ball.result);
+    ASSERT_TEXT("x int16 -7|y uint8 * 2 uint8([9, 0])|spin int8 * 2 int8([3, -4])|", c.parts(ball.variablesReference));
     ASSERT_TEXT("[0] int8 3|[1] int8 -4|", c.parts(c.part(ball.variablesReference, "spin")));
     ASSERT_TEXT("[0] int8 -1|[1] int8 0|[2] int8 127|", c.parts(c.watch("steps").variablesReference));
     ASSERT_TEXT("127", c.watch("steps[-1]").result);
@@ -736,6 +736,53 @@ UTEST(dap, a_watch_of_assembly)
     ASSERT_TEXT("16384 ($4000)", c.value("draw")); /* it has no value to show, so nothing of it is missing */
 }
 
+/* catches: a hover without the address, a name in it that the editor shows already, and a
+ * long array of which all is sent. */
+UTEST(dap, a_hover_of_assembly)
+{
+    Client c;
+    c.at_main();
+    ASSERT_TEXT("Symbol(address=0x0010, value=uint16(0))", c.watch("turns", "hover").result);
+    const dap::EvaluateResponse steps = c.watch("steps", "hover");
+    char want[96];
+    snprintf(want, sizeof want, "Symbol(address=0x%04X, value=int8([-1, 0, 127]))", c.address("steps"));
+    ASSERT_TEXT(want, steps.result);
+    ASSERT_TEXT("[0] int8 -1|[1] int8 0|[2] int8 127|", c.parts(steps.variablesReference));
+    snprintf(want, sizeof want, "Symbol(address=0x%04X)", c.address("main"));
+    ASSERT_TEXT(want, c.watch("main", "hover").result);
+    snprintf(want, sizeof want, "Symbol(address=0x%04X, type=int16 * 2, overlay=\"castle\", loaded=False)", c.address("bricks"));
+    ASSERT_TEXT(want, c.watch("bricks", "hover").result);
+}
+
+/* catches: names of the wrong place, those of an overlay that is not loaded, a part that
+ * is put after what is typed of it, and names inside a text or a number. */
+UTEST(dap, what_can_end_a_line)
+{
+    Client c;
+    c.at_main();
+    static const char *const cases[][2] = {
+        {"tur", "turns 1+3|"},
+        {"ru", "run 1+2|"},
+        {"val(ball.", "spin 10+0|x 10+0|y 10+0|"},
+        {"val(balls[1].sp", "spin 14+2|"},
+        {"expect gamepad[0].conn", "connected 19+4|"},
+        {"size", "sizeof 1+4|"},
+        {"brick", ""},
+        {"expect \"tur", ""},
+        {"$F", ""},
+    };
+    for (auto &[text, want] : cases)
+    {
+        dap::CompletionsRequest r;
+        r.text = text;
+        r.column = (dap::integer)strlen(text) + 1;
+        std::string got;
+        for (const dap::CompletionItem &item : c.send(r).targets)
+            got += item.label + " " + std::to_string((int64_t)item.start.value(0)) + "+" + std::to_string((int64_t)item.length.value(0)) + "|";
+        ASSERT_TEXT(want, got);
+    }
+}
+
 /* catches: an element inside an overlay that only the whole array of leads to. */
 UTEST(dap, an_element_in_an_overlay)
 {
@@ -762,10 +809,10 @@ UTEST(dap, a_change_of_assembly)
     ASSERT_TEXT("-9", c.value("balls[2].spin[1]"));
     ASSERT_TEXT("[1, 2] ", c.set("val(bare, uint8 * 2)", "[1, 2]") + " ");
     ASSERT_TEXT("513", c.value("bare"));
-    ASSERT_TEXT("uint8 * 2", c.set("mote", "[7, 8]"));
+    ASSERT_TEXT("uint8([7, 8])", c.set("mote", "[7, 8]"));
     ASSERT_TEXT("2055 ($0807)", c.value("val(mote, uint16)"));
-    ASSERT_TEXT("int8 * 3", c.set("steps", "[5, 0, 127]"));
-    ASSERT_TEXT("Ball", c.set("balls[2]", "(1, [2, 0], [3, 4])"));
+    ASSERT_TEXT("int8([5, 0, 127])", c.set("steps", "[5, 0, 127]"));
+    ASSERT_TEXT("Ball(1, [2, 0], [3, 4])", c.set("balls[2]", "(1, [2, 0], [3, 4])"));
     ASSERT_TEXT("(1, [2, 0], [3, 4])", c.value("val(balls[2])"));
     ASSERT_TEXT("[5, 0, 127]", c.value("val(steps)"));
     ASSERT_TEXT("2 ($02)", c.set("status.x", "2"));
@@ -835,7 +882,7 @@ UTEST(dap, a_logpoint_of_assembly)
     dap::SourceBreakpoint log, stop;
     log.line = line_of("main:");
     log.condition = "val(turns) == 2";
-    log.logMessage = "{turns} {val(turns)} {turns + 1} {steps} {val(steps)} {ball} {status.a == $5A} {cold} {nope} {val(turns) = 9} {stdout}";
+    log.logMessage = "{turns} {val(turns)} {turns + 1} {steps} {val(steps)} {status.a == $5A} {cold} {nope} {val(turns) = 9} {stdout}";
     stop.line = line_of("second:");
     stop.condition = "val(turns) == 3";
     r.breakpoints = dap::array<dap::SourceBreakpoint>{log, stop};
@@ -844,7 +891,7 @@ UTEST(dap, a_logpoint_of_assembly)
     ASSERT_TEXT("breakpoint", c.stop().reason);
     ASSERT_TEXT("3", c.value("turns"));
     std::lock_guard<std::mutex> lk(c.mutex);
-    ASSERT_TEXT("2 2 17 int8 * 3 [-1, 0, 127] Ball True -5 {nope?} {val(turns) = 9?} \"\"\n", c.console);
+    ASSERT_TEXT("2 2 17 int8([-1, 0, 127]) [-1, 0, 127] True -5 {nope?} {val(turns) = 9?} \"\"\n", c.console);
 }
 
 /* catches: a number with a sign that is shown without it, or that compares without it. */

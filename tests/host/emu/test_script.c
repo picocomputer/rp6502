@@ -259,8 +259,8 @@ UTEST(debugger, a_free_machine_goes_on)
     ask((const char *const[]){"1 + 2", "val(turns) == val(turns)", "", "# nothing", "\"a\\n\"", "nope", "val(deep) = 9",
                               "val(deep)", "steps", "main", "(1, None)", NULL}, 1, &frames);
     char want[256];
-    snprintf(want, sizeof want, "3\nTrue\n-\n-\n\"a\\n\"\n!symbol 'nope' is not defined\n-\n9\nsteps: int8([-1, 0, 127])  # $%04X\n"
-             "main:  # $%04X\n(1, None)\n", address("steps"), address("main"));
+    snprintf(want, sizeof want, "3\nTrue\n-\n-\n\"a\\n\"\n!symbol 'nope' is not defined\n-\n9\nSymbol(name=\"steps\", address=0x%04X, value=int8([-1, 0, 127]))\n"
+             "Symbol(name=\"main\", address=0x%04X)\n(1, None)\n", address("steps"), address("main"));
     ASSERT_STREQ(answers, want);
     ASSERT_EQ(frames, 0ul);
     ASSERT_STREQ(ASK("status.a = 5", "status.running", "expect 0", "run nope", "wait nope", "wait -\"a\"", "input \"a\""),

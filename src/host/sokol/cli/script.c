@@ -909,6 +909,13 @@ static const struct
     {"profile", script_profile},
 };
 
+const char *script_command(size_t index)
+{
+    static const char *const others[] = {"help", "pause", "continue"};
+    const size_t count = sizeof script_commands / sizeof *script_commands;
+    return index < count ? script_commands[index].word : index - count < 3 ? others[index - count] : NULL;
+}
+
 static value_status_t script_help(const char *about)
 {
     const char *text = help_about(about);
@@ -924,8 +931,8 @@ static value_status_t script_help(const char *about)
 
 /* ---------------- a line ---------------- */
 
-/* A line that is no command. A stream alone is used up. A symbol alone is for a person its
- * declaration, and for a program its address. */
+/* A line that is no command. A stream alone is used up. A symbol alone is for a person the
+ * object, and for a program its address. */
 static value_status_t script_statement(void)
 {
     bool assigned = false;
@@ -935,7 +942,7 @@ static value_status_t script_statement(void)
     if (status == VALUE_OK && !assigned)
     {
         const capture_stream_t stream = e->only == EXPR_ONLY_WORD ? capture_stream(e->part.name, e->part.len) : CAPTURE_COUNT;
-        const char *text = script.from == SCRIPT_STDIN ? NULL : names_declared(&script.pool, &script.value);
+        const char *text = script.from == SCRIPT_STDIN ? NULL : names_shown(&script.pool, &script.value, true, false);
         if (stream != CAPTURE_COUNT)
             capture_drop(stream);
         script.prose = text != NULL;

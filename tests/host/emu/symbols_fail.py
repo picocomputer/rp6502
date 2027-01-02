@@ -280,45 +280,45 @@ CASES = [
 
 # What a file shows of a symbol alone, and what the pipe has for it: its address.
 NAMES = [
-    ("table", "table:  # $1500, 14 bytes", 0x1500),
-    ("(table)", "table:  # $1500, 14 bytes", 0x1500),
-    ("tiles", "tiles:  # XRAM+$3000, 4 bytes", 0x3000),
+    ("table", 'Symbol(name="table", address=0x1500, size=14)', 0x1500),
+    ("(table)", 'Symbol(name="table", address=0x1500, size=14)', 0x1500),
+    ("tiles", 'Symbol(name="tiles", address=XRAM+0x3000, size=4)', 0x3000),
     ("main", "528", 0x210),
     ("XRAM_PSG", "4608", 0x1200),
     ("dude_t.at.y", "3", 3),
     ("sizeof(table)", "14", 14),
-    ("table[-1]", "table[-1]:  # $150C, 2 bytes", 0x150C),
+    ("table[-1]", 'Symbol(name="table[-1]", address=0x150C, size=2)', 0x150C),
     ("table + 1", "5377", 0x1501),
     ("hex(table[3])", '"0x1506"', "0x1506"),
-    ("XRAM", "XRAM:  # XRAM+$0000, 65536 bytes", 0),
+    ("XRAM", 'Segment(name="XRAM", address=XRAM+0x0000, size=65536)', 0),
     # A struct with members whose size alone is known, and one that was taken apart.
-    ("dude.at", "dude.at: at_t(None, None)  # $1801", 0x1801),
-    ("dudes[1]", "dudes[1]: dude_t(None, (None, None))  # $1815", 0x1815),
-    ("dudes[1].at.y", "dudes[1].at.y:  # $1818, 2 bytes", 0x1818),
-    ("shot", "shot: shot_t(-2, [[1, 2, 3], [4, 5, 6]], 1, -1, 4660, None, 5, -3, 513, [1, 2])  # $1900", 0x1900),
-    ("shot.x", "shot.x: int16(-2)  # $1900", 0x1900),
-    ("shot.at", "shot.at: uint8([[1, 2, 3], [4, 5, 6]])  # $1902", 0x1902),
-    ("shot.at[1]", "shot.at[1]: uint8([4, 5, 6])  # $1905", 0x1905),
-    ("( shot.at [ 2 - 1 ] ) [ val($1902, uint8) ]", "shot.at[1][1]: uint8(5)  # $1906", 0x1906),
-    ("shot.up", "shot.up: _Bool(1)  # $1908", 0x1908),
-    ("shot.kind", "shot.kind: kind(-1)  # $1909", 0x1909),
-    ("shot.next", "shot.next: shot_t *(4660)  # $190A", 0x190A),
-    ("shot.speed", "shot.speed: float  # $190C", 0x190C),
-    ("apart", "apart: point_t(258, None)  # not in memory as it is declared", None),
-    ("never", "never:  # not in the linked program, 2 bytes", None),
-    ("open", "open: int16[]  # $1900", 0x1900),
-    ("none", "none: int16([])  # $1900", 0x1900),
-    ("deep[1][1]", "deep[1][1]: int16([[[0, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 0, 0]]])  # $1948", 0x1948),
+    ("dude.at", 'Symbol(name="dude.at", address=0x1801, value=at_t(None, None))', 0x1801),
+    ("dudes[1]", 'Symbol(name="dudes[1]", address=0x1815, value=dude_t(None, (None, None)))', 0x1815),
+    ("dudes[1].at.y", 'Symbol(name="dudes[1].at.y", address=0x1818, size=2)', 0x1818),
+    ("shot", 'Symbol(name="shot", address=0x1900, value=shot_t(-2, [[1, 2, 3], [4, 5, 6]], 1, -1, 4660, None, 5, -3, 513, [1, 2]))', 0x1900),
+    ("shot.x", 'Symbol(name="shot.x", address=0x1900, value=int16(-2))', 0x1900),
+    ("shot.at", 'Symbol(name="shot.at", address=0x1902, value=uint8([[1, 2, 3], [4, 5, 6]]))', 0x1902),
+    ("shot.at[1]", 'Symbol(name="shot.at[1]", address=0x1905, value=uint8([4, 5, 6]))', 0x1905),
+    ("( shot.at [ 2 - 1 ] ) [ val($1902, uint8) ]", 'Symbol(name="shot.at[1][1]", address=0x1906, value=uint8(5))', 0x1906),
+    ("shot.up", 'Symbol(name="shot.up", address=0x1908, value=_Bool(1))', 0x1908),
+    ("shot.kind", 'Symbol(name="shot.kind", address=0x1909, value=kind(-1))', 0x1909),
+    ("shot.next", 'Symbol(name="shot.next", address=0x190A, value=shot_t *(4660))', 0x190A),
+    ("shot.speed", 'Symbol(name="shot.speed", address=0x190C, type=float)', 0x190C),
+    ("apart", 'Symbol(name="apart", address=None, value=point_t(258, None))', None),
+    ("never", 'Symbol(name="never", address=None, size=2)', None),
+    ("open", 'Symbol(name="open", address=0x1900, type=int16[])', 0x1900),
+    ("none", 'Symbol(name="none", address=0x1900, value=int16([]))', 0x1900),
+    ("deep[1][1]", 'Symbol(name="deep[1][1]", address=0x1948, value=int16([[[0, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 0, 0]]]))', 0x1948),
     # A union, by the part that has all of it, and alone in a struct.
-    ("mixed", "mixed: word_or_bytes(w=-2)  # $1900", 0x1900),
-    ("crate", "crate: crate_t(word_or_bytes(w=-2))  # $1900", 0x1900),
-    ("crates", "crates: crate_t([(word_or_bytes(w=-2),), (word_or_bytes(w=513),)])  # $1900", 0x1900),
+    ("mixed", 'Symbol(name="mixed", address=0x1900, value=word_or_bytes(w=-2))', 0x1900),
+    ("crate", 'Symbol(name="crate", address=0x1900, value=crate_t(word_or_bytes(w=-2)))', 0x1900),
+    ("crates", 'Symbol(name="crates", address=0x1900, value=crate_t([(word_or_bytes(w=-2),), (word_or_bytes(w=513),)]))', 0x1900),
     ("val(crates)", "[((-2, [254, 255]),), ((513, [1, 2]),)]", [((-2, [254, 255]),), ((513, [1, 2]),)]),
     # A struct of cc65, of which only the size is known.
-    ("sealed", "sealed:  # $1950, 5 bytes", 0x1950),
+    ("sealed", 'Symbol(name="sealed", address=0x1950, size=5)', 0x1950),
     ("blip", "6208", 0x1840),
-    ("point_t", "point_t  # 4 bytes", "point_t"),
-    ("uint8 * 2", "uint8 * 2  # 2 bytes", "uint8 * 2"),
+    ("point_t", "<class 'point_t'>", "point_t"),
+    ("uint8 * 2", "<class 'uint8 * 2'>", "uint8 * 2"),
 ]
 SHOT = ("val($1900, uint8 * 19) = [$FE, $FF, 1, 2, 3, 4, 5, 6, 1, $FF, $34, $12, 0, 0, $80, $3F, $D5, 1, 2]",
         "val($1940, uint16) = 258", f"val($1948, uint8 * 24) = {[0] * 24}")
@@ -344,10 +344,10 @@ def test_symbols_fail():
 
 
 def test_names():
-    """A name alone is its declaration for a person, and its address for a program."""
+    """A name alone is the object for a person, and its address for a program."""
     errors = []
-    gates = [(CASTLE, "door:  # $4008 in castle, 1 byte", "gate: uint8(24)  # $4008 in castle"),
-             (CAVE, "door:  # $4008 in castle, 1 byte, not loaded", "gate: uint8  # $4008 in castle, not loaded")]
+    gates = [(CASTLE, 'Symbol(name="door", address=0x4008, size=1, overlay="castle")', 'Symbol(name="gate", address=0x4008, value=uint8(24), overlay="castle")'),
+             (CAVE, 'Symbol(name="door", address=0x4008, size=1, overlay="castle", loaded=False)', 'Symbol(name="gate", address=0x4008, type=uint8, overlay="castle", loaded=False)')]
     with open("names.txt", "w", encoding="utf-8") as f:
         f.write("\n".join([*SHOT, *(name for name, _, _ in NAMES), *(f"{line}\ndoor\ngate" for line, _, _ in gates)]))
     ran = subprocess.run(rp6502.Emu.command("--script", "names.txt"), capture_output=True, encoding="utf-8", timeout=60)

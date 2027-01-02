@@ -260,7 +260,7 @@ static const struct
      "  run 600\n"
      "  profile stop \"game.txt\"\n"},
     {" name names symbol symbols address addresses val sizeof RAM XRAM ",
-     "A symbol of your program is an address, and it knows what is there. By itself on a line, it shows its declaration, with its value and its address.\n"
+     "A symbol of your program is an address, and it knows what is there. By itself on a line, it shows all of that, with its value.\n"
      "\n"
      "  <name>               The address, or the number of a constant.\n"
      "  <name>.<field>       The address of a field of a structure.\n"

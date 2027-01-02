@@ -496,7 +496,7 @@ UTEST(overlays, one_inside_another_needs_it)
     program_close();
 }
 
-/* catches: an overlay with loaded= is told by its bytes, so that one whose code
+/* catches: an overlay with sentinel= is told by its bytes, so that one whose code
  * has not arrived yet, or was left in memory, is taken for the other, or is
  * not there while its byte says that it is. */
 UTEST(overlays, the_byte_of_loaded_decides)
@@ -539,7 +539,7 @@ UTEST(overlays, two_with_one_test_are_told_by_their_bytes)
     program_close();
 }
 
-/* catches: an overlay with no loaded= that is there without most of its bytes,
+/* catches: an overlay with no sentinel= that is there without most of its bytes,
  * or while the byte of another says that this one has its place, or while its
  * dialect is not there, or that stays gone when its bytes are back; an arrival
  * between two looks that is missed; one whose byte is in XRAM told by the byte
@@ -1133,7 +1133,7 @@ UTEST(where, segments_of_xram_are_listed_apart)
     /* A segment with no bytes in the file, and what was added to it from another one. */
     ASSERT_EQ(0x8000, sprites->addr);
     ASSERT_EQ(24u, sprites->size);
-    ASSERT_STREQ("res", sprites->init);
+    ASSERT_STREQ("none", sprites->init);
     ASSERT_STREQ("rom", code->init);
     ASSERT_STREQ("rom", picture->init);
     ASSERT_TRUE(sprites->region == NULL);
@@ -1160,7 +1160,7 @@ UTEST(where, segments_of_xram_are_listed_apart)
     ASSERT_STREQ("count", w.base);
     /* The room behind its bytes is a section of its own, and still part of the variable. */
     ASSERT_EQ(0x0204, lines[1].addr);
-    ASSERT_STREQ("res", lines[1].init);
+    ASSERT_STREQ("none", lines[1].init);
     program_where_xram(0x0204, &w);
     ASSERT_STREQ("SHADES", w.section);
     ASSERT_STREQ("shade", w.base);
@@ -1215,12 +1215,12 @@ UTEST(where, a_segment_of_an_overlay_in_xram)
     ASSERT_STREQ("xr_tab", five->region);
     ASSERT_EQ(OVERLAY_NONE, parts->overlay);
     /* catches: bytes that the program loads taken for those that the ROM does. */
-    ASSERT_STREQ("data", five->init);
-    ASSERT_STREQ("res", parts->init);
+    ASSERT_STREQ("bytes", five->init);
+    ASSERT_STREQ("none", parts->init);
     ASSERT_STREQ("rom", section_of(sections, n, false, "LOADER")->init);
     ASSERT_STREQ("rom", section_of(sections, n, false, "boot.BOOT")->init);
-    ASSERT_STREQ("data", section_of(sections, n, false, "dialect5.HEADER")->init);
-    ASSERT_STREQ("res", section_of(sections, n, false, "dialect5.ZEROPAGE")->init);
+    ASSERT_STREQ("bytes", section_of(sections, n, false, "dialect5.HEADER")->init);
+    ASSERT_STREQ("none", section_of(sections, n, false, "dialect5.ZEROPAGE")->init);
     ASSERT_TRUE(section_of(sections, n, false, "dialect5.tables.TABLE") == NULL);
 
     memset((uint8_t *)xram, 0xEE, 0x10000);

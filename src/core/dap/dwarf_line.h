@@ -89,7 +89,7 @@ typedef struct
     bool xram;        /* addr is an address of XRAM */
     uint16_t addr;
     uint32_t size;
-    const char *init;   /* rom, data or res, as overlay.h has it */
+    const char *init;   /* rom, bytes or none, as overlay.h has it */
     int overlay;
     const char *region; /* owned by dl; NULL for none */
 } dwarf_section_t;

@@ -234,7 +234,7 @@ static bool load_rows(overlays_t *ov, const elf_image *im)
 }
 
 /* Whether what tells of an overlay tells that one around it is there too: its
- * bytes do, and the loaded= of one with no bytes when the one around it has
+ * bytes do, and the sentinel= of one with no bytes when the one around it has
  * none of its own either. */
 static bool tells_of(const overlay_t *o, const overlay_t *outer)
 {
@@ -416,7 +416,7 @@ static bool told_now(const overlays_t *ov, overlay_t *o, const uint8_t *ram, con
     return told(o);
 }
 
-/* The same for one around it: one with no bytes has only its loaded= to tell. */
+/* The same for one around it: one with no bytes has only its sentinel= to tell. */
 static bool tells_now(const overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_t *xram)
 {
     return o->size ? told_now(ov, o, ram, xram) : passes(o, (o->test_xram ? xram : ram)[o->test_addr]);
@@ -485,7 +485,7 @@ static int later(const overlay_t *a, const overlay_t *b)
     return (a->since[1] == last_a) - (b->since[1] == last_b);
 }
 
-/* Of two that meet, the one with a byte that says so: where loaded= is given
+/* Of two that meet, the one with a byte that says so: where sentinel= is given
  * the byte decides. Then the one that came later, if their bytes do not meet,
  * because one leaves the bytes of the other as they are. Then the one more
  * like memory, then the first. */

@@ -6,7 +6,7 @@
 picture: .byte file("picture.bin")
 picture_end:
 
-.segment ZEROPAGE, at=$00, init=res
+.segment ZEROPAGE, at=$00, init=none
 target: uint16
 fd:     uint8
 

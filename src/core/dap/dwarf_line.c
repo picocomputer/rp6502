@@ -637,7 +637,7 @@ dwarf_line_t *dwarf_line_load(const elf_image *im, const overlays_t *ov,
         dl->sections[dl->nsections].xram = in_xram;
         dl->sections[dl->nsections].addr = (uint16_t)saddr;
         dl->sections[dl->nsections].size = ssize;
-        dl->sections[dl->nsections].init = elf_shdr_u32(im, i, 4) == 8 /* SHT_NOBITS */ ? "res" : flags & 0x20000000 ? "data" : "rom";
+        dl->sections[dl->nsections].init = elf_shdr_u32(im, i, 4) == 8 /* SHT_NOBITS */ ? "none" : flags & 0x20000000 ? "bytes" : "rom";
         dl->sections[dl->nsections].overlay = overlays_of_section(ov, i);
         const char *region = overlays_region_of_section(ov, i);
         dl->sections[dl->nsections].region = region ? intern(dl, region) : NULL;

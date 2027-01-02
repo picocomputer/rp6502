@@ -1294,14 +1294,14 @@ class Elf:
 
         A dict for each gives name, region (whether it is one), overlay and
         holder (indexes or None), start, end, xram, and for some at_start,
-        loaded (the address, $10000 up in XRAM, and the value or None) and waits
+        sentinel (the address, $10000 up in XRAM, and the value or None) and waits
         (the name or the index, whether in XRAM or None for an asset, the offset
         and the count). Call it right before add_memory()."""
         data = b""
         for row in rows:
             bits = row["xram"] | 2 * row.get("at_start", False)
-            at, value = row.get("loaded") or (0, None)
-            bits |= 4 * ("loaded" in row) | 8 * (value is not None) | 128 * (at > 0xFFFF)
+            at, value = row.get("sentinel") or (0, None)
+            bits |= 4 * ("sentinel" in row) | 8 * (value is not None) | 128 * (at > 0xFFFF)
             place, xram, offset, count = row.get("waits") or (0, None, 0, 0)
             if row.get("waits"):
                 bits |= 16 if xram is None else 32 | 64 * xram
@@ -1323,7 +1323,7 @@ class Elf:
             if not kind:
                 row["at_start"] = bool(bits & 2)
             if bits & 4:
-                row["loaded"] = at + 0x10000 * bool(bits & 128), value if bits & 8 else None
+                row["sentinel"] = at + 0x10000 * bool(bits & 128), value if bits & 8 else None
             if bits & 16:
                 row["waits"] = Elf._string(strings, place), None, offset, count
             elif bits & 32:

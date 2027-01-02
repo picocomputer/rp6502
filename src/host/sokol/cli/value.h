@@ -49,6 +49,7 @@ typedef struct
     bool xram;
     int overlay;
     bool code;     /* an instruction is there */
+    bool made;     /* it is a segment, a region or an overlay */
     bool has_size; /* without a class it can have one */
     uint32_t size;
     dwarf_place_t place; /* of a variable, which begins at offset in it */

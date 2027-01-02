@@ -72,7 +72,7 @@
  *   bit 1    2   of an overlay: the ROM loads bytes of it, or of what is in
  *                it, with the program. Those are the ones of its sections
  *                without the flag 0x20000000. The program loads the others
- *   bit 2    4   it has a loaded=: it is there while the byte at word 28 is
+ *   bit 2    4   it has a sentinel=: it is there while the byte at word 28 is
  *                not zero
  *   bit 3    8   and that is while the byte equals word 32
  *   bit 4   16   its bytes wait in the asset that word 36 names
@@ -86,13 +86,13 @@
  * Nothing tells the emulator that a program loaded an overlay, so it looks:
  *
  *   - One inside another is looked for only while that one is there.
- *   - With loaded=, the byte decides.
+ *   - With sentinel=, the byte decides.
  *   - Any other is there while most of its bytes are in memory. Code that
  *     modifies itself changes few bytes, and another overlay is different
  *     in most.
  *   - Most of its bytes are most of them all, or most of those that the ROM
  *     loads: the program loads the others later, or never. Those of one in it
- *     tell of it too. When neither has bytes, the loaded= of the one in it does.
+ *     tell of it too. When neither has bytes, the sentinel= of the one in it does.
  *   - Two that are in the same overlay, or in none, take turns if a segment in
  *     one meets a segment in the other. They cannot both be there if bytes of
  *     one are where the other has bytes or room. Room that meets room tells of
@@ -165,7 +165,7 @@ typedef struct
     uint32_t start, end;
     bool loaded; /* as of the last look */
 
-    bool tested; /* it has a loaded=, and the byte at test_addr decides */
+    bool tested; /* it has a sentinel=, and the byte at test_addr decides */
     bool equals; /* it is there while that byte is test_value, else while it is not 0 */
     bool test_xram; /* that byte is in XRAM */
     uint16_t test_addr;
@@ -177,7 +177,7 @@ typedef struct
 
     uint32_t size, same; /* its bytes, and how many of them are in memory */
     uint32_t rom_size, rom_same; /* of those that the ROM loads */
-    bool tells;          /* its bytes, or its loaded=, tell of an overlay around it too */
+    bool tells;          /* its bytes, or its sentinel=, tell of an overlay around it too */
     uint32_t since[2];   /* the look that found most of what the ROM loads of it, and of what the
                           * program loads, while that told that it is there; 0: it did not */
     overlay_count_t count;

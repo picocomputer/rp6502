@@ -38,6 +38,8 @@ extern "C"
 #include "core/dap/program.h"
 #include "core/sys/xram.h"
 #include "host/sokol/cli/class.h"
+#include "host/sokol/cli/complete.h"
+#include "host/sokol/cli/names.h"
 #include "host/sokol/cli/script.h"
 }
 #include "chips/chips/w65c02.h"
@@ -1017,6 +1019,19 @@ bool type_expandable(const dtype_t *t)
 /* Build a DAP Variable for (name, where, type). type == nullptr -> an untyped
  * hex word (the cc65 path): `width` bytes wide (1/2/4), defaulting to 2. path is
  * the whole name of a part. */
+/* What a structure or an array of assembly has, for the line that it is on. Empty when it
+ * cannot be read. */
+std::string contents_shown(const Where &where, const dtype_t *t)
+{
+    value_pool_t pool = {};
+    const value_place_t at = {.there = true, .xram = (where.addr & IN_XRAM) != 0, .overlay = OVERLAY_NONE};
+    const value_t v = value_symbol((uint16_t)where.addr, t, &at);
+    const char *text = names_contents(&pool, &v, true);
+    const std::string shown = text ? text : "";
+    value_clear(&pool);
+    return shown;
+}
+
 dap::Variable make_var(const std::string &name, const Where &where, const dtype_t *t,
                        int width = 0, const std::string &path = "")
 {
@@ -1099,6 +1114,9 @@ dap::Variable make_var(const std::string &name, const Where &where, const dtype_
     }
     if (type_expandable(t))
         v.variablesReference = var_ref(where, t, path.empty() ? name : path);
+    if (program_rp6asm() && v.variablesReference)
+        if (const std::string shown = contents_shown(where, t); !shown.empty())
+            v.value = shown;
     return v;
 }
 
@@ -2491,7 +2509,24 @@ dap::ResponseOrError<dap::EvaluateResponse> evaluate(const dap::EvaluateRequest 
         value_t v = value_none();
         std::string why;
         if (req.context.value("") == "hover")
-            e = script_named(req.expression); /* a name in the source is the program's */
+        {
+            /* A name in the source is the program's: where it is and what is there. */
+            const bool ok = script_expression(req.expression, e, v, why, true);
+            const char *shown = v.kind == VALUE_SYMBOL || v.kind == VALUE_CLASS ? names_shown(&g_values, &v, false, true) : nullptr;
+            if (shown)
+            {
+                r.result = shown;
+                r.variablesReference = 0;
+                if (ok && e.ok)
+                {
+                    const dap::Variable of = make_var("", e, e.type, e.width, e.what);
+                    r.type = of.type;
+                    r.variablesReference = of.variablesReference;
+                    r.memoryReference = of.memoryReference;
+                }
+                return r;
+            }
+        }
         if (!e.ok && !script_expression(req.expression, e, v, why))
             return dap::Error(why);
         if (!e.ok)
@@ -2780,6 +2815,7 @@ extern "C" void dap_start(void)
         r.supportsConditionalBreakpoints = true;
         r.supportsHitConditionalBreakpoints = true;
         r.supportsLogPoints = true;
+        r.supportsCompletionsRequest = true;
         r.supportsDataBreakpoints = true;
         r.supportsFunctionBreakpoints = true;
         /* Variable.type + Variable.memoryReference are gated on CLIENT caps
@@ -3091,6 +3127,36 @@ extern "C" void dap_start(void)
             size_t idx = (size_t)(ref - 1000);
             if (idx < g_varnodes.size())
                 r.variables = expand_node(g_varnodes[idx]);
+        }
+        return r;
+    });
+
+    /* What can end the line of the Debug Console that is typed up to column. */
+    g_session->registerHandler([](const dap::CompletionsRequest &req) {
+        dap::CompletionsResponse r;
+        std::istringstream lines(req.text);
+        std::string line;
+        for (int64_t i = req.line.value(1); i > 0 && std::getline(lines, line); i--) {}
+        line.resize(std::min<size_t>(line.size(), (size_t)std::max<int64_t>(req.column - 1, 0)));
+        struct Found
+        {
+            std::map<std::string, complete_kind_t> names;
+        } found;
+        machine_lock lk;
+        value_pool_t pool = {};
+        const size_t typed = complete(&pool, line.data(), line.size(), [](void *user, complete_kind_t kind, const char *name, size_t len) {
+            static_cast<Found *>(user)->names.emplace(std::string(name, len), kind);
+        }, &found);
+        value_clear(&pool);
+        static const char *const kinds[] = {"keyword", "function", "class", "variable", "field"};
+        for (const auto &[name, kind] : found.names)
+        {
+            dap::CompletionItem item;
+            item.label = name;
+            item.type = kinds[kind];
+            item.start = (int64_t)(line.size() - typed + 1);
+            item.length = (int64_t)typed;
+            r.targets.push_back(item);
         }
         return r;
     });

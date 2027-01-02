@@ -8,7 +8,7 @@ reset:  lda #<shade             ; org_0200 of RAM
 count:  uint8([0, 0])
 
 .region video, at=$0000, max=$0100, holds=(PICTURE), in=XRAM
-.segment SPRITES, at=$8000, init=res, in=XRAM
+.segment SPRITES, at=$8000, init=none, in=XRAM
 sprites: uint8 * 16
 .segment SHADES, at=$0200, in=XRAM
 shade:  .byte 1, 2, 3, 4

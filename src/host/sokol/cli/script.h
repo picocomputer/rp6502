@@ -26,7 +26,7 @@ extern "C"
  * what the program printed that nothing used follows on stdout. On stdin each line is
  * answered, once it is finished, with a line on stdout: `ok` and the value, or `fail` and
  * the reason, both as literals of Python. A failure ends nothing there. A value is always
- * as Python writes it, but for a symbol alone: that is its declaration where a person
+ * as Python writes it, but for a symbol alone: that is the object where a person
  * reads it, and its address on stdin.
  *
  * script.c has the lines and the commands, expr.c, value.c and class.c the language, and
@@ -87,6 +87,9 @@ void script_pause(void);
 /* The user lets the program go on: a line that runs does not hold it again. False when
  * there is none. */
 bool script_continue(void);
+
+/* The word that a command begins with, of each in turn, and NULL after the last. */
+const char *script_command(size_t index);
 
 /* ---- one expression of a debugger ----
  *
