@@ -91,16 +91,16 @@ static bool load_records(overlays_t *ov, const elf_image *im)
     table_t t;
     if (!table(im, ".rp6.overlays", &t))
         return true;
-    const uint32_t count = t.size / 52;
+    const uint32_t count = t.size / 48;
     /* A record is in one that comes before it, an overlay, and an overlay or
      * a region is in a region that does. A file where that is not so has none. */
     for (uint32_t i = 0; i < count; i++)
     {
-        const uint8_t *r = t.at + i * 52;
+        const uint8_t *r = t.at + i * 48;
         const uint32_t outer = u32(r + 8), region = u32(r + 12);
-        if (outer != NONE && (outer >= i || u32(t.at + outer * 52)))
+        if (outer != NONE && (outer >= i || u32(t.at + outer * 48)))
             return true;
-        if (region != NONE && (region >= i || !u32(t.at + region * 52)))
+        if (region != NONE && (region >= i || !u32(t.at + region * 48)))
             return true;
     }
     int *index = malloc(count * sizeof *index); /* of each record among the overlays, or the regions */
@@ -113,7 +113,7 @@ static bool load_records(overlays_t *ov, const elf_image *im)
     }
     for (uint32_t i = 0; i < count; i++)
     {
-        const uint8_t *r = t.at + i * 52;
+        const uint8_t *r = t.at + i * 48;
         const uint32_t bits = u32(r + 24);
         char *name = strdup(name_at(&t, u32(r + 4)));
         const int outer = u32(r + 8) == NONE ? OVERLAY_NONE : index[u32(r + 8)];
@@ -132,9 +132,8 @@ static bool load_records(overlays_t *ov, const elf_image *im)
             .name = name, .last = last_of(name), .parent = outer, .region = region,
             .depth = outer < 0 ? 0 : ov->at[outer].depth + 1,
             .xram = bits & 1, .start = u32(r + 16), .end = u32(r + 20),
-            .tested = bits & 4, .equals = bits & 8, .test_xram = bits & 512,
+            .tested = bits & 4, .equals = bits & 8, .test_xram = bits & 128,
             .test_addr = (uint16_t)u32(r + 28), .test_value = (uint8_t)u32(r + 32),
-            .with = bits & 128 ? strdup(name_at(&t, u32(r + 48))) : NULL, .with_region = bits & 256,
             .waits = waits(im, &t, r), .unit = NONE, .cie = NONE};
         if (o->depth > ov->depth)
             ov->depth = o->depth;
@@ -287,7 +286,6 @@ void overlays_free(overlays_t *ov)
             free(ov->at[i].parts[k].bytes);
         free(ov->at[i].parts);
         free(ov->at[i].name);
-        free(ov->at[i].with);
         free(ov->at[i].waits.in);
     }
     for (int i = 0; i < ov->nregions; i++)
@@ -425,9 +423,8 @@ static bool tells_now(const overlays_t *ov, overlay_t *o, const uint8_t *ram, co
 }
 
 /* Whether an overlay is there by what tells of it alone: its parent, then its
- * byte, or else its bytes and those in it that tell of it. One that came with
- * a place is there from when its bytes are, once for each time its parent
- * arrives. by is the one that told, itself or one in it. */
+ * byte, or else its bytes and those in it that tell of it. by is the one that
+ * told, itself or one in it. */
 static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_t *xram, const overlay_t **by)
 {
     *by = o;
@@ -439,30 +436,12 @@ static bool there(overlays_t *ov, overlay_t *o, const uint8_t *ram, const uint8_
     }
     if (o->tested)
         return passes(o, (o->test_xram ? xram : ram)[o->test_addr]);
-    if (o->with)
-    {
-        const uint32_t arrival = o->parent >= 0 ? ov->at[o->parent].arrived : 0;
-        if (o->arrival != arrival)
-        {
-            o->arrival = arrival;
-            o->came = OVERLAY_CAME_WAITING;
-        }
-        if (o->came == OVERLAY_CAME_GONE)
-            return false;
-    }
     bool is = told_now(ov, o, ram, xram);
     for (int i = (int)(o - ov->at) + 1; i < ov->count && !is; i++)
     {
         *by = &ov->at[i];
         is = ov->at[i].tells && tells_of(&ov->at[i], o) && overlays_within(ov, i, (int)(o - ov->at)) &&
              tells_now(ov, &ov->at[i], ram, xram);
-    }
-    if (o->with && is)
-        o->came = OVERLAY_CAME_THERE;
-    else if (o->with && o->came == OVERLAY_CAME_THERE)
-    {
-        o->came = OVERLAY_CAME_GONE;
-        o->count = OVERLAY_COUNT_STALE;
     }
     return is;
 }
@@ -679,10 +658,7 @@ int overlays_instead(const overlays_t *ov, int overlay)
 void overlays_restart(const overlays_t *ov)
 {
     for (int i = 0; i < ov->count; i++)
-    {
-        ov->at[i].came = OVERLAY_CAME_WAITING;
         ov->at[i].since[0] = ov->at[i].since[1] = 0;
-    }
     overlays_unseen(ov);
 }
 

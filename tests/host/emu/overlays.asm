@@ -9,12 +9,12 @@
 .overlay cave, in=level
 .segment CAVE
 .end
-.asset "castle", castle
-.asset "cave", cave
+.asset "castle", castle.data
+.asset "cave", cave.data
 
 .segment CODE, at=$0200
-reset:  jsr level.start
-        jsr level.start
+reset:  jsr level
+        jsr level
         rts
 
 .in castle.CASTLE

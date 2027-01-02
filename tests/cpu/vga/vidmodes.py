@@ -31,17 +31,20 @@ HEAD = """
 
 .macro mode1_config left, top, columns, rows, cells, palette=$FFFF, font=$FFFF, x_wrap=0, y_wrap=0
         .byte   x_wrap, y_wrap
-        .word   left, top, columns, rows, cells, palette, font
+        .int16  left, top, columns, rows
+        .word   cells, palette, font
 .end
 
 .macro mode2_config left, top, columns, rows, cells, tiles, palette=$FFFF, x_wrap=0, y_wrap=0
         .byte   x_wrap, y_wrap
-        .word   left, top, columns, rows, cells, palette, tiles
+        .int16  left, top, columns, rows
+        .word   cells, palette, tiles
 .end
 
 .macro mode3_config left, top, width, height, pixels, palette=$FFFF, x_wrap=0, y_wrap=0
         .byte   x_wrap, y_wrap
-        .word   left, top, width, height, pixels, palette
+        .int16  left, top, width, height
+        .word   pixels, palette
 .end
 
         .org $0200
@@ -127,7 +130,7 @@ def mode3(name, canvas, attr, bpp, w, h, left, top, xram_pal,
         .byte   data
     .if xram_pal
         .org pal_ptr
-        .word   palette(1 << bpp)
+        .uint16 palette(1 << bpp)
     .end
     .end
     """)
@@ -158,12 +161,12 @@ def mode1(name, canvas, attr, wchars, hchars, left, top, xram_pal, xram_font,
     .else                           ; 16 bpp
       .for i, letter in enumerate(letters(wchars * hchars))
         .byte   letter, i & $FF     ; VGA ignores the attributes byte
-        .word   (OPAQUE | i * 3141) & $FFFF, (OPAQUE | i * 2718 + 9) & $FFFF
+        .uint16 (OPAQUE | i * 3141) & $FFFF, (OPAQUE | i * 2718 + 9) & $FFFF
       .end
     .end
     .if xram_pal
         .org pal_ptr
-        .word   palette(colors, first=5)
+        .uint16 palette(colors, first=5)
     .end
     .if xram_font
         .org font_ptr
@@ -221,7 +224,7 @@ def mode2(name, canvas, attr, wt, ht, left, top, x_wrap, y_wrap, xram_pal,
     .end
     .if xram_pal
         .org pal_ptr
-        .word   palette(1 << bpp)
+        .uint16 palette(1 << bpp)
     .end
     .end
     """)
@@ -269,7 +272,8 @@ def mode5(name, canvas, attr, plane, sprites, n_pals=1, before=None,
     .xram
         .org desc_ptr
     .for left, top, im, ps in sprites
-        .word   left, top, MODE5_IMAGES + im * size, mode5_palette_ptr(ps)
+        .int16  left, top
+        .word   MODE5_IMAGES + im * size, mode5_palette_ptr(ps)
     .end
         .org MODE5_IMAGES
     .for im in range(n_images)
@@ -280,7 +284,7 @@ def mode5(name, canvas, attr, plane, sprites, n_pals=1, before=None,
     ; holds whatever the last ROM left there, so it is written here.
     .for pn in range(n_pals)
         .org MODE5_PALETTES + pn * $400
-        .word   mode5_palette(pn, 1 << bpp), 0
+        .uint16 mode5_palette(pn, 1 << bpp), 0
     .end
     .end
     """)
@@ -316,7 +320,8 @@ def mode5c(name, canvas, plane, images, sprites, n_pals=1, before=None,
         .org desc_ptr
     .for left, top, im, ps, opt in sprites
       w, h, bpp, addr, pixels = placed[im]
-        .word   left, top, addr, mode5_palette_ptr(ps)
+        .int16  left, top
+        .word   addr, mode5_palette_ptr(ps)
         .byte   (h // 4 - 1) << 4 | w // 4 - 1, opt | bpp.bit_length() - 1
     .end
     .for w, h, bpp, addr, pixels in placed
@@ -327,7 +332,7 @@ def mode5c(name, canvas, plane, images, sprites, n_pals=1, before=None,
     .end
     .for pn in range(n_pals)
         .org MODE5_PALETTES + pn * $400
-        .word   mode5_palette(pn)
+        .uint16 mode5_palette(pn)
     .end
     .end
     """)
@@ -432,12 +437,13 @@ def mode4(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
     .xram
         .org $0100
     .for left, top, im, meta in sprites
-        .word   left, top, images + im * size
-        .byte   log_size, int(meta)
+        .int16  left, top
+        .word   images + im * size
+        .uint8  log_size, int(meta)
     .end
         .org images
     .for im in range(n_images)
-        .word   words(side * side, first=im * 47 + 5)
+        .uint16 words(side * side, first=im * 47 + 5)
         .dword  mode4_meta(side)
     .end
     .end
@@ -458,12 +464,13 @@ def mode4a(name, canvas, plane, log_size, sprites, before=None, images=0x6000):
     .xram
         .org $0100
     .for transform, left, top, im in sprites
-        .word   transform, left, top, images + im * size
-        .byte   log_size, 0
+        .int16  transform, left, top
+        .word   images + im * size
+        .uint8  log_size, 0
     .end
         .org images
     .for im in range(n_images)
-        .word   words(side * side, first=im * 47 + 5)
+        .uint16 words(side * side, first=im * 47 + 5)
     .end
     .end
     """)
@@ -493,7 +500,7 @@ rom("mode2_composite", 1).asm("""
         .org $6800
 .for i, letter in enumerate(letters(10 * 3))
         .byte   letter, i           ; VGA ignores the attributes byte
-        .word   (OPAQUE | i * 3141) & $FFFF, (i * 2718 + 9) & $FFFF & ~OPAQUE
+        .uint16 (OPAQUE | i * 3141) & $FFFF, (i * 2718 + 9) & $FFFF & ~OPAQUE
 .end
 .end
 """)
@@ -678,23 +685,25 @@ rom("sprite_stress", 3).asm("""
 .xram
         .org $0100
 .for i in range(6)                  ; mode 4, 64x64
-        .word   i * 100, 20 + i, $4000
-        .byte   6, 0
+        .int16  i * 100, 20 + i
+        .word   $4000
+        .uint8  6, 0
 .end
         .org $0140
 .for i in range(4)                  ; mode 5, 32x32 at 4 bpp
-        .word   50 + i * 150, 30 + i * 8, $6000, $0200
+        .int16  50 + i * 150, 30 + i * 8
+        .word   $6000, $0200
 .end
         .org $01A0
         mode3_config 0, 0, 640, 24, $8000, y_wrap=1
         .org $01C0
         mode1_config 250, 100, 12, 4, $0300
         .org $0200
-        .word   mode5_palette(0, 16)
+        .uint16 mode5_palette(0, 16)
         .org $0300
         .byte   letters(12 * 4)
         .org $4000
-        .word   words(64 * 64)
+        .uint16 words(64 * 64)
         .org $6000
         .byte   ramp(512, 7, 3)
         .org $8000
@@ -714,19 +723,22 @@ rom("mode4_sizes", 1).asm("""
 .xram
         .org $0102
 .for i in range(3)
-        .word   5 + i, 5 + i, $1000
-        .byte   0, 0
+        .int16  5 + i, 5 + i
+        .word   $1000
+        .uint8  0, 0
 .end
-        .word   100, 30, $4000
-        .byte   7, 1
-        .word   0, 239, $2000
-        .byte   16, 0
+        .int16  100, 30
+        .word   $4000
+        .uint8  7, 1
+        .int16  0, 239
+        .word   $2000
+        .uint8  16, 0
         .org $1000
-        .word   $1234 | OPAQUE, $0FF5
+        .uint16 $1234 | OPAQUE, $0FF5
         .org $2000
-        .word   words(640, 11, 9)
+        .uint16 words(640, 11, 9)
         .org $4000
-        .word   words(128 * 128)
+        .uint16 words(128 * 128)
         .dword  mode4_meta(128)
 .end
 """)
@@ -734,14 +746,16 @@ rom("mode4a_sizes", 1).asm("""
         xreg    1, 0, 1, 4, 1, $0102, 2, 0, 0, 0
 .xram
         .org $0102
-        .word   IDENTITY, 30, 40, $1000
-        .byte   3, 0
-        .word   $0DD, $080, 0, -$080, $0DD, $2000, 170, 100, $8000
-        .byte   7, 0
+        .int16  IDENTITY, 30, 40
+        .word   $1000
+        .uint8  3, 0
+        .int16  $0DD, $080, 0, -$080, $0DD, $2000, 170, 100
+        .word   $8000
+        .uint8  7, 0
         .org $1000
-        .word   words(8 * 8)
+        .uint16 words(8 * 8)
         .org $8000
-        .word   words(128 * 128, 5, 11)
+        .uint16 words(128 * 128, 5, 11)
 .end
 """)
 
@@ -836,11 +850,11 @@ def end_palettes(p):
     p.asm("""
     .xram
         .org $FE00
-        .word   pal8[:224]
+        .uint16 pal8[:224]
         .org $FFC0
-        .word   mode5_palette(4, 16)
+        .uint16 mode5_palette(4, 16)
         .org $FFE0
-        .word   pal8[240:248]
+        .uint16 pal8[240:248]
     .end
     """)
 
@@ -875,8 +889,10 @@ def fixed_below(p):
         xreg    1, 0, 1, 5, 27, $0200, 2, 0, 0, 0
     .xram
         .org $0200
-        .word   10, 40, $8000, MODE5_PALETTES
-        .word   220, 40, $8000, MODE5_PALETTES
+        .int16  10, 40
+        .word   $8000, MODE5_PALETTES
+        .int16  220, 40
+        .word   $8000, MODE5_PALETTES
         .org $8000
         .byte   mode5_image(2, 64, 64, 8)
     .end
@@ -1064,11 +1080,11 @@ rom("fill_three640", 3).asm("""
         .org $0180
         mode3_config 0, 0, 640, 16, $6000, $0600
         .org $0200
-        .word   palette(256)
+        .uint16 palette(256)
         .org $0400
-        .word   EVERY_OTHER
+        .uint16 EVERY_OTHER
         .org $0600
-        .word   EVERY_PAIR
+        .uint16 EVERY_PAIR
         .org $1000
         .byte   ramp(640 * 16, 13, 7)
         .org $3800
@@ -1092,11 +1108,11 @@ rom("text_three640", 3).asm("""
         .org $0180
         mode1_config 0, 0, 80, 4, $1800, $0600
         .org $0200
-        .word   palette(256, first=5)
+        .uint16 palette(256, first=5)
         .org $0400
-        .word   EVERY_OTHER
+        .uint16 EVERY_OTHER
         .org $0600
-        .word   EVERY_PAIR
+        .uint16 EVERY_PAIR
         .org $1000
         .byte   text_cells(80 * 4)
         .org $1400
@@ -1119,9 +1135,9 @@ rom("text_term640", 3,
         .org $0140
         mode1_config 0, 0, 80, 4, $1400, $0400, y_wrap=1
         .org $0200
-        .word   palette(256, first=5)
+        .uint16 palette(256, first=5)
         .org $0400
-        .word   EVERY_OTHER
+        .uint16 EVERY_OTHER
         .org $1000
         .byte   text_cells(80 * 4)
         .org $1400
@@ -1298,15 +1314,16 @@ rom("fill_three640_16bpp_spr", 3).asm(FILL_16BPP + """
 .xram
         .org $0200
 .for i in range(16)
-        .word   i * 38, 100, images + i % 4 * (second - images)
-        .byte   4, 0
+        .int16  i * 38, 100
+        .word   images + i % 4 * (second - images)
+        .uint8  4, 0
 .end
         .org $A000
-images: .word   words(16 * 16, first=5)
+images: .uint16 words(16 * 16, first=5)
         .dword  mode4_meta(16)
 second:
 .for im in range(1, 4)
-        .word   words(16 * 16, first=im * 47 + 5)
+        .uint16 words(16 * 16, first=im * 47 + 5)
         .dword  mode4_meta(16)
 .end
 .end
@@ -1370,15 +1387,18 @@ def mode6(name, canvas, shape, sprites=None):
     .if sprites
         .org sprites
     ; 16x16 at 4 bpp, its hot spot 3,2.
-        .word   3, 2, frame, colors
+        .int16  3, 2
+        .word   frame, colors
         .byte   $33, 2
     ; The same doubled, its hot spot in the middle of the pixels drawn.
-        .word   8, 8, frame, colors
+        .int16  8, 8
+        .word   frame, colors
         .byte   $33, 2 | MODE5_HDBL | MODE5_VDBL
       .if sprites + 30 <= $10000
     ; 8x8 at 8 bpp, flipped both ways, so its red edges show at the bottom and
     ; the right. Its hot spot is the bottom right corner drawn.
-        .word   7, 7, corner, $FFFF
+        .int16  7, 7
+        .word   corner, $FFFF
         .byte   $11, 3 | MODE5_HFLIP | MODE5_VFLIP
       .end
         .org $E100
@@ -1389,7 +1409,7 @@ def mode6(name, canvas, shape, sprites=None):
         .byte   [9 if row == 0 or column == 0 else 0 for row in range(8) for column in range(8)]
         .org $E200
     colors:                         ; clear, white, red, green
-        .word   0, $FFFF, $003F, $07E0, [OPAQUE] * 12
+        .uint16 0, $FFFF, $003F, $07E0, [OPAQUE] * 12
     .end
         .org $FF10
     tablet:

@@ -17,7 +17,7 @@ which has a keys too. What follows a name of the program belongs to it, so
 t[1] is a name of its own. len() of such a name alone is a number that test_expr.c
 knows, and any other len() is Python's.
 
-A text has double quotes and C's escapes, and becomes a name too. A character in
+A text has double quotes and Python's escapes, and becomes a name too. A character in
 single quotes is its number, so it becomes that number."""
 
 import argparse
@@ -61,7 +61,7 @@ NAMES = {
     "overlay(t)": None,
 }
 
-# The lookups that test_expr.c refuses, as for a #define's size.
+# The lookups that test_expr.c refuses, as for a constant's size.
 REFUSED = {"val(b)"}
 
 class Mem(int):
@@ -130,8 +130,8 @@ FORM = re.compile(r"(?<![\w.$])(addr|size|type|val|overlay)[ \t]*\([ \t]*([A-Za-
 CHARACTER = re.compile(r"'(?:\\.[^']*|[^'\\]*)'")
 
 TEXT = re.compile(r'"(?:\\.|[^"\\])*"')
-ESCAPE = re.compile(r"\\(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|(.))")
-ESCAPES = dict(zip("abfnrtv\\'\"?", "\a\b\f\n\r\t\v\\'\"?"))
+ESCAPE = re.compile(r"\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|(.))")
+ESCAPES = dict(zip("abfnrtv\\'\"", "\a\b\f\n\r\t\v\\'\""))
 
 EDGES = [
     "INT64_MIN // -1", "INT64_MIN % -1", "-INT64_MIN", "INT64_MIN * -1",
@@ -173,7 +173,7 @@ EDGES = [
     "\"abc\"[True]", "\"abc\"[1:\"a\"]", "\"abc\"[0:3:18446744073709551615]", "\"abc\"[INT64_MIN:18446744073709551615]",
     "\"abc\"[::INT64_MIN]", "[1, 2, 3][1:][0]", "[1, 2, 3][-1]", "[1, 2, 3][3]", "[1, 2, 3][::2]", "[1, 2, 3][::-1]", "[[1, 2], 3][0][1]",
     "[1, 2][0", "1[0]", "None[0]", "1 [0]", "[1] [0]", "a[0]", "18446744073709551615 in [18446744073709551615]",
-    r'"\t\"\\\x41\101\0\x7f\e"', r'"\t\"\\\x41\101\0\x7f\x1b\?"', r'"\xe9\u20ac\U0001F600"', r'"\ud800"', r'"\x"', r'"\400"',
+    r'"\t\"\\\x41\101\0\x7f\e"', r'"\t\"\\\x41\101\0\x7f\x1b"', r'"\?"', r'"\x4"', r'"\x4g"', r'"\xe9\u20ac\U0001F600"', r'"\ud800"', r'"\x"', r'"\400"',
     "\"abc", "\"", "\"a\" \"b\"", "\"a\"1", "\"'\" == \"\\'\"", "\"# (\"", "\"uint8(1)\"",
     "keys.a", "keys[\"a\"]", "keys[4]", "keys[5]", "keys[\"1\"]", "keys.1", "keys[1]", "keys.nope", "keys[\"nope\"]", "keys[None]",
     "keys.word[-1]", "keys.at[1][0]", "keys.a.b", "keys[\"at\"] == [[1, 2], [3, 4]]", "pads[0].word", "pads[1].a", "pads[2]", "pads[-1].b",
@@ -227,7 +227,7 @@ EDGES = [
     r"'\''", r"'\\'", r"'\"'", r"'\a'", r"'\b'", r"'\f'", r"'\n'", r"'\r'",
     r"'\t'", r"'\v'", r"'\0'", r"'\33'", r"'\101'", r"'\377'", r"'\400'",
     r"'\x41'", r"'\xb3'", r"'\xFF' == 255", "''", "'ab'", "'\u00e9'", r"'\q'",
-    r"'\8'", r"'\x4'", r"'\x414'", r"'\1011'", r"'\nn'", "1 + 'ab'", "1 'ab'",
+    r"'\8'", r"'\x4'", r"'\?'", r"'\x414'", r"'\1011'", r"'\nn'", "1 + 'ab'", "1 'ab'",
     "'a''b'", "'a' 'b'", "'a'(1)", "b'a'", "1'a'", "'a'1", "'a", "'",
 ]
 

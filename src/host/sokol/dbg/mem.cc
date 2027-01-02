@@ -647,10 +647,10 @@ struct seg_node
     bool open = false; /* the next draw opens it */
     /* The texts of its row. */
     std::string label, start_text, end_text, bytes_text;
-    std::string sentinel, is, with; /* of an overlay: its loaded=, the value written after it, its with= */
-    std::string init;               /* rom, data or res: of a segment, and of an overlay (seg_init) */
-    std::string waits;              /* where its bytes are until the program loads them */
-    bool painted;                   /* it has a color: a segment with bytes */
+    std::string sentinel, is; /* of an overlay: its loaded=, and the value written after it */
+    std::string init;         /* rom, data or res: of a segment, and of an overlay (seg_init) */
+    std::string waits;        /* where its bytes are until the program loads them */
+    bool painted;             /* it has a color: a segment with bytes */
     ImVec4 tint;
     std::vector<int> bars; /* the painted rows that are it and in it, as its bar has them */
     /* As of what is loaded and what is chosen (seg_work). */
@@ -744,8 +744,6 @@ static void seg_tree_make(const overlays_t *ov)
             if (o.equals)
                 n.is = std::to_string(o.test_value);
         }
-        if (o.with)
-            n.with = seg_name_in(ov, o.parent, o.with);
         n.init = seg_init(ov, i);
         g_nodes.push_back(n);
     }
@@ -931,8 +929,6 @@ static void seg_row(const overlays_t *ov, int at, bool above)
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(n.init.c_str());
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(n.with.c_str());
-        ImGui::TableNextColumn();
         ImGui::TextUnformatted(n.waits.c_str());
         ImGui::TableNextColumn();
         const ImVec2 bar = ImGui::GetCursorScreenPos();
@@ -1051,7 +1047,7 @@ void mem_segments_draw(const char *title, bool *open)
     }
 
     if (!g_sections.empty() &&
-        ImGui::BeginTable("##segments", 12, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
+        ImGui::BeginTable("##segments", 11, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                                                 ImGuiTableFlags_Hideable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -1067,7 +1063,6 @@ void mem_segments_draw(const char *title, bool *open)
         ImGui::TableSetupColumn("is=", 0, em * 1.7f);
         ImGui::TableSetupColumn("now", 0, em * 1.7f);
         ImGui::TableSetupColumn("init=", 0, em * 3.3f);
-        ImGui::TableSetupColumn("with=", 0, em * 3.3f);
         ImGui::TableSetupColumn("asset", 0, em * 6.5f);
         ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();

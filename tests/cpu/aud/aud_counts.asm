@@ -5,7 +5,7 @@
 
         .xram
         .org $1000
-silence: .byte  [128] * 480     ; 10 ms at 48000 Hz
+silence: .uint8 [128] * 480     ; 10 ms at 48000 Hz
         .segment OPL, at=$F000
 opl:    .res    256
         .end

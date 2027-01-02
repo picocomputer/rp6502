@@ -689,15 +689,9 @@ errnos:
         .byte   {name}
 .end
 errno_low:
-.for i in range(len(ERRNOS))
-        .byte   <(errno_names + sum(len(n) + 1 for n in ERRNOS[:i]))
-.end
+        .byte   [<(errno_names + sum(len(n) + 1 for n in ERRNOS[:i])) for i in range(len(ERRNOS))]
 errno_high:
-.for i in range(len(ERRNOS))
-        .byte   >(errno_names + sum(len(n) + 1 for n in ERRNOS[:i]))
-.end
+        .byte   [>(errno_names + sum(len(n) + 1 for n in ERRNOS[:i])) for i in range(len(ERRNOS))]
 errno_names:
-.for name in ERRNOS
-        .byte   name, 0
-.end
+        .byte   [(name, 0) for name in ERRNOS]
 .segment CODE

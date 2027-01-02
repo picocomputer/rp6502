@@ -9,8 +9,8 @@ picture_end:
 .end
 
 .segment ZEROPAGE, at=$00, init=res
-target: .res 2
-fd:     .res 1
+target: .res uint16
+fd:     .res uint8
 
 .region level, at=$4000, max=$6000      ; the levels take turns here
 
@@ -25,7 +25,7 @@ fd:     .res 1
         dex
         bpl @push
         jsr load
-        jsr level.start
+        jsr level
         bra done
 text:   .byte "ROM:", name
 done:
@@ -45,9 +45,9 @@ load:   lda #1                  ; only to read; the name is on XSTACK
         sta RIA_OP
         jsr RIA_SPIN
         sta fd
-        lda #<level.start
+        lda #<level
         sta target
-        lda #>level.start
+        lda #>level
         sta target+1
 @more:  lda #128                ; bytes to read at a time
         sta RIA_XSTACK
@@ -108,5 +108,5 @@ string: .byte text, 0
         say "A cave.\n"
 .end
 
-.asset "castle", castle
-.asset "cave", cave
+.asset "castle", castle.data
+.asset "cave", cave.data

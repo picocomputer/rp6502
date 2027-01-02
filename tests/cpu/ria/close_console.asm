@@ -26,7 +26,7 @@ reset:  close_file #1
 
         ria_exit uint8(wrong)
 
-wrong:  .byte 0
+wrong:  .uint8 0
 
 def test_close_console(emu):
     emu(r"""

@@ -10,12 +10,12 @@ from math import pi, sin
 
 def two_tones(count):
     """Stereo, 21 samples a cycle on the left and 34 on the right."""
-    return [round(peak * sin(2 * pi * i / period)) & 0xFFFF
+    return [round(peak * sin(2 * pi * i / period))
             for i in range(count) for peak, period in ((12000, 21), (9000, 34))]
 
         .xram
         .org $2000
-samples: .word  two_tones(768)
+samples: .int16 two_tones(768)
         .segment PSG, at=$8000
 psg:    .res    64
         .segment OPL, at=$F000

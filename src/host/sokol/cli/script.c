@@ -158,6 +158,8 @@ static value_status_t script_set(value_pool_t *pool, const expr_part_t *part, co
         capture_drop(stream);
         return VALUE_OK;
     }
+    if (memchr(value->text, 0, value->count))
+        return value_fail(pool, VALUE_RANGE, "embedded null character");
     char *text = value_alloc(pool, value->count + 1);
     memcpy(text, value->text, value->count);
     text[value->count] = 0;

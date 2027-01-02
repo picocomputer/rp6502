@@ -6,7 +6,7 @@
 
 reset:  lda #<shade             ; org_0200 of RAM
         rts
-count:  .byte 0, 0
+count:  .uint8 0, 0
 
 .xram
 .region  video, at=$0000, max=$0100, holds=(PICTURE)

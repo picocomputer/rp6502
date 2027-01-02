@@ -219,11 +219,11 @@ static const char *expr_number(const char *s, const char *end, uint64_t *whole,
     return s;
 }
 
-/* The escape of C after a backslash. Hex takes one or two digits and octal one to
+/* The escape of Python after a backslash. Hex takes two digits and octal one to
  * three. NULL for no escape. */
 static const char *expr_escape(const char *s, const char *end, uint32_t *code)
 {
-    static const char names[] = "\\'\"?abfnrtv", codes[] = "\\'\"?\a\b\f\n\r\t\v";
+    static const char names[] = "\\'\"abfnrtv", codes[] = "\\'\"\a\b\f\n\r\t\v";
     if (s == end)
         return NULL;
     const char *name = *s ? strchr(names, *s) : NULL;
@@ -232,13 +232,13 @@ static const char *expr_escape(const char *s, const char *end, uint32_t *code)
         *code = (uint32_t)codes[name - names];
         return s + 1;
     }
-    int base = 16, least = 1, most = 2;
+    int base = 16, least = 2, most = 2;
     if (*s == 'u')
         least = most = 4;
     else if (*s == 'U')
         least = most = 8;
     else if (*s != 'x')
-        base = 8, most = 3;
+        base = 8, least = 1, most = 3;
     if (base == 16)
         s++;
     int digits = 0;

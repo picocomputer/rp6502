@@ -11,6 +11,11 @@
  * is an offset in the string table that sh_link of the section names, and 0 is
  * no name. A name is a whole path: dialect5.sound is sound in dialect5.
  *
+ * In the symbol table the name of a segment, an overlay or a region has its
+ * address and its size, and castle.end is the address after its last. The
+ * sizes castle.size, and castle.res of an overlay, are constants in the debug
+ * information.
+ *
  * .rp6.memory has a row of 6 words (sh_entsize 24) for each section that has
  * bytes or room, and for an empty one of each overlay with no other section
  * that is in it and in no overlay inside it. The names of an overlay are
@@ -34,7 +39,7 @@
  * says it or not: res is a section with no bytes (SHT_NOBITS). Of those with
  * bytes, data has the flag 0x20000000 in sh_flags, and rom does not.
  *
- * .rp6.overlays has a record of 13 words (sh_entsize 52) for each overlay and
+ * .rp6.overlays has a record of 12 words (sh_entsize 48) for each overlay and
  * each region, and sh_info is how many. It comes right before .rp6.memory, and
  * a program with no overlay and no region has none. A record that is in
  * another comes after it.
@@ -54,14 +59,12 @@
  *   20  end      the address after its last
  *   24  bits     see below
  *   28  byte     the address of the byte that tells whether it is there
- *                (bit 2), in RAM or in XRAM (bit 9)
+ *                (bit 2), in RAM or in XRAM (bit 7)
  *   32  value    the value of that byte (bit 3), else 0
  *   36  where    where its bytes wait until the program loads them: the name
  *                of an asset (bit 4) or the index of a section (bit 5)
  *   40  offset   where they begin in that asset or section
  *   44  count    how many they are
- *   48  with     the name of the segment or the region that it came with
- *                (bit 7), else 0. A segment's name is that of its section
  *
  * The bits of word 24:
  *
@@ -76,9 +79,7 @@
  *   bit 4   16   its bytes wait in the asset that word 36 names
  *   bit 5   32   its bytes wait in the section with the index of word 36
  *   bit 6   64   that section is in XRAM
- *   bit 7  128   of an overlay: it came with the place that word 48 names
- *   bit 8  256   that place is a region, and without this bit a segment
- *   bit 9  512   the byte at word 28 is in XRAM
+ *   bit 7  128   the byte at word 28 is in XRAM
  *
  * Bits 4 and 5 are never both set. With neither, no one place has all the
  * bytes.
@@ -87,10 +88,6 @@
  *
  *   - One inside another is looked for only while that one is there.
  *   - With loaded=, the byte decides.
- *   - One that came with a segment or a region is there from when its bytes
- *     are, once each time the overlay around it arrives, or once in all for
- *     one that the ROM loads. When most of its bytes are no longer in memory
- *     it is gone until then.
  *   - Any other is there while most of its bytes are in memory. Code that
  *     modifies itself changes few bytes, and another overlay is different
  *     in most.
@@ -107,9 +104,7 @@
  *     has a byte that says so. Else it is the one that came later, if their
  *     bytes do not meet: one has only room where the other has bytes, so both
  *     have all of them. Of two that one look found, what the program loads came
- *     after what the ROM loads. Else it is the one more like memory. So one
- *     that came with a place is not there while the byte of another says that
- *     this one has its place.
+ *     after what the ROM loads. Else it is the one more like memory.
  *
  * While the debugger or the profiler is on, bus.c reports each write, which keeps
  * the number of bytes that are the same true without another look at them all.
@@ -151,14 +146,6 @@ typedef struct
     uint16_t addr; /* of the first of them, in a section */
 } overlay_waits_t;
 
-/* What became of an overlay that came with a segment or a region. */
-typedef enum
-{
-    OVERLAY_CAME_WAITING, /* its bytes were not seen yet */
-    OVERLAY_CAME_THERE,
-    OVERLAY_CAME_GONE, /* until what it came with arrives again */
-} overlay_came_t;
-
 /* What is known of the bytes of an overlay that are the same in memory. */
 typedef enum
 {
@@ -185,11 +172,7 @@ typedef struct
     uint16_t test_addr;
     uint8_t test_value;
 
-    char *with;       /* the segment or the region that it came with, or NULL */
-    bool with_region; /* that is a region */
-    overlay_came_t came;
     uint32_t arrived; /* how many times it came to be there */
-    uint32_t arrival; /* which arrival of its parent came is about */
 
     overlay_waits_t waits;
 
@@ -305,8 +288,7 @@ static inline void overlays_unseen(const overlays_t *ov)
         ov->seen->behind = true;
 }
 
-/* The machine starts over or is another one: memory is not what was seen,
- * and what came with a place can come again. */
+/* The machine starts over or is another one: memory is not what was seen. */
 void overlays_restart(const overlays_t *ov);
 
 /* Whether an overlay can be at an address of RAM. */

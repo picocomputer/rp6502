@@ -100,6 +100,9 @@ typedef struct
     bool xram;
     int overlay;
     uint32_t size; /* what the symbol table says, for a name without a type */
+    bool rp6asm;     /* rp6asm.py made it, where bytes of no type are an array only to show them */
+    bool sized;      /* rp6asm.py says how many bytes a place in the code is */
+    uint32_t extent; /* and how many */
     const dtype_t *type;
     const char *file; /* where the source defines it, as dwarf_line_addr_to_src names a file; NULL for unknown */
     int line;         /* 1-based; 0 for unknown */
@@ -169,6 +172,10 @@ uint32_t dwarf_type_extent(const dtype_t *t);  /* the same, but for a bit field 
 bool dwarf_type_measure(const dtype_t *t, uint32_t *size);
 /* The bits of a bit field and where they begin in its first byte, or 0 for any other type. */
 int dwarf_type_bits(const dtype_t *t, int *at);
+/* Whether only the size of a type is known. rp6502.py makes byte, word and dword of the
+ * sizes of cc65 and of assembly without a type, and a struct without members of a
+ * struct of cc65. No compiler has a base type with such a name. */
+bool dwarf_type_only_size(const dtype_t *t);
 const char *dwarf_type_name(const dtype_t *t); /* built for display, such as "char [256]" */
 const char *dwarf_type_plain(const dtype_t *t); /* the same with a struct, a union and an enum by its name alone */
 int dwarf_type_encoding(const dtype_t *t);     /* a DW_ATE_ for DW_KIND_BASE, else 0 */

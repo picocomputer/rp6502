@@ -48,7 +48,7 @@ def test_answers():
         ("status.seed = 2 ** 32", "status.seed must be in range(0, 4294967296), not 4294967296"), ("status.seed = 7", None), ("status.seed", 7),
         ("stdout = \"x\"", "stdout must be \"\", not \"x\""), ("stdout = 5", "expected a string, not 'int'"),
         ("stdout.x = 5", "cannot assign to part of 'stdout'"), ("clipboard = 5", "expected a string, not 'int'"),
-        ("clipboard = \"a\\né\"", None), ("clipboard", "a\né"),
+        ("clipboard = \"a\\né\"", None), ("clipboard = \"b\\0\"", "embedded null character"), ("clipboard", "a\né"),
         ("expect \"b\" in clipboard", "expected \"b\" in clipboard, got \"b\" in \"a\\n\u00e9\""),
         ("expect not 1", "expected not 1, got False"), ("expect 1 == 1 and 0", "expected 1 == 1 and 0, got 0"),
         ("expect 1 == 2 or 1 < 1 and 1 // 0", "expected 1 == 2 or 1 < 1 and 1 // 0, got 1 < 1"),

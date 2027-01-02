@@ -409,7 +409,7 @@ UTEST(debugger, one_expression_changes_nothing)
     ASSERT_STREQ(look("stdout"), "\"Ready\"");
     ASSERT_STREQ(ASK("expect \"Ready\"", "stdout"), "-\n\"\"\n");
     ASSERT_STREQ(look("val(cold) + 1"), "-4");
-    ASSERT_STREQ(look("status.pc == main and uint8(pair[1]) == 2"), "true");
+    ASSERT_STREQ(look("status.pc == main and uint8(pair + 2) == 2"), "true");
     ASSERT_STREQ(look("steps == addr(steps)"), "true");
     ASSERT_STREQ(look("crc(screenshot) == crc(screenshot)"), "true");
     ASSERT_STREQ(look("val(turns) = 5"), "invalid syntax: '='");
@@ -419,7 +419,7 @@ UTEST(debugger, one_expression_changes_nothing)
     ASSERT_STREQ(look(""), "missing required argument");
 
     ASSERT_STREQ(named("turns"), "turns");
-    ASSERT_STREQ(named(" (balls)[uint8(pair[1])] . spin[0]"), "balls[2].spin[0]");
+    ASSERT_STREQ(named(" (balls)[uint8(pair + 2)] . spin[0]"), "balls[2].spin[0]");
     ASSERT_STREQ(named("nope"), "nope");
     ASSERT_STREQ(named("steps[9]"), "steps[9]");
     ASSERT_STREQ(named("steps[nope]"), "symbol 'nope' is not defined");

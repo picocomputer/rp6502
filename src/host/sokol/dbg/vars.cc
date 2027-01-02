@@ -247,11 +247,11 @@ static void list_under(Node &n, const ImGuiTextFilter *filter)
     }
 }
 
-/* Makes the rows of the table, in the table. */
+/* Makes the rows of the table, in the table. A program of rp6asm.py has no locals. */
 static void list_rows(void)
 {
     g_rows.clear();
-    if (!g_frames.empty())
+    if (!g_frames.empty() && !program_rp6asm())
     {
         g_rows.push_back(&g_locals);
         if (ImGui::GetStateStorage()->GetInt(g_locals.id, 1))

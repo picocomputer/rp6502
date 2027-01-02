@@ -54,7 +54,7 @@ arrow:  .byte pixels("2...............")
 ; Clear, then white, black, red, green, blue and yellow, each with the alpha
 ; bit, bit 5, set.
         .org $F000
-palette: .word $0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF
+palette: .uint16 $0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF
 
         .segment TABLET, at=$FF10
 tablet: .res 4                  ; its first byte is the shape

@@ -45,7 +45,7 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         keep    new_page
         ria_exit #0
 
-july:       .word 0, 0, 12, 1, 6, 125, 2, 181, 0    ; 2025-07-01 12:00:00, a Tuesday
+july:       .int16 0, 0, 12, 1, 6, 125, 2, 181, 0    ; 2025-07-01 12:00:00, a Tuesday
 
 page:       .uint16 0
 length:     .uint16 0

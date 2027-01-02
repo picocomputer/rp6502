@@ -15,9 +15,9 @@ import json, rp6502
 .segment MIST
 .segment BEYOND
 .end
-title_copy:  .byte title.PLAN
-level_copy:  .byte level
-beyond_copy: .byte beyond.BEYOND
+title_copy:  .byte title.PLAN.data
+level_copy:  .byte level.data
+beyond_copy: .byte beyond.BEYOND.data
 
 .region side, at=$5000, max=$6000
 .overlay score, in=side, loaded=shown, is=1, init=rom   ; the same with a sentinel
@@ -27,7 +27,7 @@ beyond_copy: .byte beyond.BEYOND
 .overlay menu, in=side, loaded=shown, is=2
 .segment MENU
 .end
-menu_copy:   .byte menu
+menu_copy:   .byte menu.data
 
 .region far, at=$6000, max=$6F00
 .overlay party, in=far                  ; few bytes of the ROM, and many that the program loads
@@ -37,8 +37,8 @@ menu_copy:   .byte menu
 .overlay storm, in=far
 .segment STORM
 .end
-dance_copy:  .byte party.DANCE
-storm_copy:  .byte storm
+dance_copy:  .byte party.DANCE.data
+storm_copy:  .byte storm.data
 
 .overlay house                          ; it has no bytes of its own
 .segment LAMPS, at=$6F00, init=res
@@ -82,8 +82,8 @@ storm_copy:  .byte storm
 .segment HOLD
 .segment BOXES
 .end
-crew_copy:   .byte crew.SAILORS
-cargo_copy:  .byte cargo.BOXES
+crew_copy:   .byte crew.SAILORS.data
+cargo_copy:  .byte cargo.BOXES.data
 .overlay screen                         ; only room, with a sentinel further in
 .overlay mine, loaded=shown, is=1
 .segment ROWS, at=$7F00
@@ -96,19 +96,19 @@ cargo_copy:  .byte cargo.BOXES
 .overlay wolf, in=pen
 .segment WOLF
 .end
-wolf_copy:   .byte wolf
+wolf_copy:   .byte wolf.data
 .overlay barn                           ; what is in it can come before its own bytes
 .segment LOFT, at=$7A00
 .overlay stable
 .segment STALLS, at=$7B00
 .end
 .end
-loft_copy:   .byte barn.LOFT
-stable_copy: .byte barn.stable
-yard_copy:   .byte house.yard
-hull_copy:   .byte ship.HULL
-shop_copy:   .byte street.shop
-stall_copy:  .byte street.stall
+loft_copy:   .byte barn.LOFT.data
+stable_copy: .byte barn.stable.data
+yard_copy:   .byte house.yard.data
+hull_copy:   .byte ship.HULL.data
+shop_copy:   .byte street.shop.data
+stall_copy:  .byte street.stall.data
 
 .in title.PLAN
 plan:   .uint8 1, 2, 3, 4
@@ -295,14 +295,14 @@ def test_stages_inside(emu):
 ; catches: the names of an overlay with no segment of its own taken for names of the first overlay in it.
 def test_stages_without_a_segment(emu):
     emu("run to main")
-    assert emu("[overlay(street), overlay(street.start), overlay(street.end), overlay(house), val(street)]") == ["street"] * 3 + ["house", None]
+    assert emu("[overlay(street), overlay(street.end), overlay(house), val(street)]") == ["street"] * 2 + ["house", None]
     try:
-        raise AssertionError(emu("uint8(street.start)"))
+        raise AssertionError(emu("uint8(street)"))
     except rp6502.ScriptError as e:
         assert e.reason == "overlay 'street' is not loaded", e
     load(emu, "$7E00", "stall_copy", 20)
     there(emu, "fruit", "bread")
-    assert emu("[uint8(street.end - 1), uint8(street.start)]") == [79, emu("uint8($7D00)")]
+    assert emu("[uint8(street.end - 1), uint8(street)]") == [79, emu("uint8($7D00)")]
 
 ; catches: an overlay hidden by one that has nothing at its addresses, or only room where it has room.
 def test_stages_apart(emu):

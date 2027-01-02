@@ -32,7 +32,7 @@ init:   lda #DIALECT
         sta dialect
         stz snd_in
 .in startup.INITFD
-        .byte CHRGETZP
+        .byte CHRGETZP.data
 .end
         rts
 .end
@@ -58,11 +58,11 @@ ov_own:                         ; a name that only the group has
 ov{g}:  .byte [DIALECT] * (520 + 30 * "AB".index(g))
 .end
 .end
-.asset f"dialect-{DIALECT}", word(dialect{DIALECT}.start), dialect{DIALECT}
+.asset f"dialect-{DIALECT}", word(startup), startup.data, dialect{DIALECT}.data
 .for m in "ABC"
-.asset f"mode-{DIALECT}{m.lower()}", mode{m}
+.asset f"mode-{DIALECT}{m.lower()}", mode{m}.data
 .end
-.asset f"sound-{DIALECT}", sound
-.asset f"music-{DIALECT}", music
-.asset f"groups-{DIALECT}", groupA, groupB
-.asset f"tables-{DIALECT}", tables
+.asset f"sound-{DIALECT}", sound.data
+.asset f"music-{DIALECT}", music.data
+.asset f"groups-{DIALECT}", groupA.data, groupB.data
+.asset f"tables-{DIALECT}", tables.data

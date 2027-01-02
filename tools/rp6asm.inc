@@ -161,18 +161,18 @@ zeros = sum([ria_is_zero(byte) for byte in [device, channel, index]
 .end
 .else
         ldx     #count
-@next:  lda     table-1,x       ; from the end of the table to its start
+@next:  lda     @table-1,x      ; from the end of the table to its start
         sta     RIA_XSTACK
         dex
         bne     @next
-        bra     call
-table:
+        bra     @call
+@table:
 .for value in reversed(values)
         .byte   <value, >value
 .end
         .byte   index, channel, device
 .end
-call:   lda     #$01
+@call:  lda     #$01
         sta     RIA_OP
         jsr     RIA_SPIN
 .end
@@ -552,9 +552,9 @@ xstack_push_table:
         stz     xstack_strings
         rts
 
-xstack_strings: .byte   0
-xstack_offset:  .word   0
-xstack_lengths: .byte   [0] * 16
+xstack_strings: .uint8  0
+xstack_offset:  .uint16 0
+xstack_lengths: .uint8  [0] * 16
 .end
 .end
 

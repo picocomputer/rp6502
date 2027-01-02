@@ -42,7 +42,7 @@ static struct
 } where;
 
 /* What a name lacks for a lookup. */
-static const char *const program_lacks[] = {"", "has no size", "has no len()", "is a #define", ""};
+static const char *const program_lacks[] = {"", "has no size", "has no len()", "is a constant", ""};
 
 /* The host's, so the savestate carries none of it. */
 #define PROGRAM_SST(X)          \
@@ -228,7 +228,7 @@ static uint32_t where_loaded(void)
 static bool where_made(const char *name)
 {
     const char *dot = strrchr(name, '.');
-    if (dot && (!strcmp(dot, ".start") || !strcmp(dot, ".end")))
+    if (dot && !strcmp(dot, ".end"))
         return true;
     for (int i = 0; i < where.nsections; i++)
         if (!strcmp(name, where.sections[i].name) ||
@@ -443,12 +443,22 @@ typedef struct
     uint32_t offset;
 } found_t;
 
+/* Whether a part of a name of rp6asm.py is bytes of no type, which have no elements. */
+static bool untyped(const dwarf_name_t *n, const dtype_t *type)
+{
+    while (dwarf_type_kind(type) == DW_KIND_ARRAY)
+        type = dwarf_type_row(type);
+    return n->rp6asm && dwarf_type_only_size(type);
+}
+
 static void measure(found_t *f, const dtype_t *type)
 {
     f->has_size = dwarf_type_measure(type, &f->size);
     if (!f->has_size)
         f->size = 0;
-    f->has_count = dwarf_type_count(type, &f->count);
+    f->has_count = dwarf_type_count(type, &f->count) && !untyped(f->of, type);
+    if (!f->has_count)
+        f->count = 0;
 }
 
 static found_t whole(const dwarf_name_t *n)
@@ -459,7 +469,10 @@ static found_t whole(const dwarf_name_t *n)
     if (n->type)
         measure(&f, n->type);
     else
-        f.has_size = f.size = n->size;
+    {
+        f.size = n->sized ? n->extent : n->size;
+        f.has_size = n->sized || n->size;
+    }
     return f;
 }
 
@@ -473,11 +486,11 @@ typedef struct
 
 /* Takes the [ ] at part, which has a number. type is then that of the element, and
  * offset where it begins. */
-static bool element_of(const char **part, const char *end, const dtype_t **type, uint32_t *offset, lost_t *lost)
+static bool element_of(const dwarf_name_t *n, const char **part, const char *end, const dtype_t **type, uint32_t *offset, lost_t *lost)
 {
     const char *s = *part + 1;
     const size_t room = lost->why[0] ? 0 : sizeof lost->why;
-    if (dwarf_type_kind(*type) != DW_KIND_ARRAY)
+    if (dwarf_type_kind(*type) != DW_KIND_ARRAY || untyped(n, *type))
     {
         snprintf(lost->why, room, "'%.*s' is not an array", (int)(*part - lost->text), lost->text);
         return false;
@@ -513,7 +526,7 @@ static bool part_of(const dwarf_name_t *n, const char *parts, const char *end, f
     {
         if (*part == '[')
         {
-            if (!element_of(&part, end, &type, &offset, lost))
+            if (!element_of(n, &part, end, &type, &offset, lost))
                 return false;
             continue;
         }

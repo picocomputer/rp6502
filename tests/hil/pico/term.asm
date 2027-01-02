@@ -97,13 +97,11 @@ WIDTH, HEIGHT = 640, 100
 bitmap: .res    WIDTH * HEIGHT
         .org $FC00
 palette:                        ; no blue, so that a late scanline shows
-.for i in range(256)
-        .word   (i & $07) << 8 | i | $20  ; opaque, with the red and green of i
-.end
+        .uint16 [(i & $07) << 8 | i | $20 for i in range(256)]  ; opaque, with the red and green of i
         .org $FF00
 config: .byte   1, 1            ; repeats across and down
-        .word   0, 0            ; its place
-        .word   WIDTH, HEIGHT
+        .int16  0, 0            ; its place
+        .int16  WIDTH, HEIGHT
         .word   bitmap, palette
         .end
 
@@ -130,8 +128,4 @@ load:   xreg    1, 0, 0, 3
 
 ; Each op ends with a 0, and all of them with one more.
 .segment OPS
-ops:
-.for op in TERM_OPS
-        .byte   op, 0
-.end
-        .byte   0
+ops:    .byte   [(op, 0) for op in TERM_OPS], 0

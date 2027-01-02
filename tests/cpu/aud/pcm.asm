@@ -10,11 +10,11 @@ PEAK = 16000
 
 def tone(samples):
     """A sine of 21 samples a cycle."""
-    return [round(PEAK * sin(2 * pi * i / 21)) & 0xFFFF for i in range(samples)]
+    return [round(PEAK * sin(2 * pi * i / 21)) for i in range(samples)]
 
         .xram
         .org $1000
-table:  .word   tone(97 * 21)   ; whole cycles, so it repeats without a click
+table:  .int16  tone(97 * 21)   ; whole cycles, so it repeats without a click
 table_end:
         .end
 

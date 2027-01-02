@@ -1502,6 +1502,9 @@ static void collect_names(cu_ctx *cu, const elf_image *im)
         n->value = d->tag == DW_TAG_constant ? d->const_value : d->low_pc;
         n->has_value = !d->gone;
         n->function = d->tag == DW_TAG_subprogram;
+        n->rp6asm = di->units[d->unit].rp6asm;
+        n->sized = code && d->has_byte_size;
+        n->extent = n->sized ? d->byte_size : 0;
         if (d->decl_line && di->units[d->unit].has_lines)
         {
             if (files_of != d->unit)
@@ -2008,6 +2011,16 @@ bool dwarf_type_count(const dtype_t *t, uint32_t *count)
     *count = t && t->counted ? t->rows : 0;
     return t && t->counted;
 }
+
+bool dwarf_type_only_size(const dtype_t *t)
+{
+    if (dwarf_type_kind(t) == DW_KIND_STRUCT)
+        return !dwarf_type_member_count(t);
+    const char *name = dwarf_type_name(t);
+    return dwarf_type_kind(t) == DW_KIND_BASE &&
+           (!strcmp(name, "byte") || !strcmp(name, "word") || !strcmp(name, "dword"));
+}
+
 const dtype_t *dwarf_type_row(const dtype_t *t) { return t ? t->row : NULL; }
 
 bool dwarf_type_measure(const dtype_t *t, uint32_t *size)

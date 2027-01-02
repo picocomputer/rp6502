@@ -5,8 +5,8 @@
 
         .xram
         .segment BEFORE, at=$0100
-before: .res 1
-after:  .res 1
+before: .res uint8
+after:  .res uint8
         .end
 
 reset:  store   RIA_STEP0, 1

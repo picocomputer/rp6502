@@ -93,9 +93,9 @@ failed: .res    uint8                   ; whether a run had a failure
 count:  .res    uint8
 place:  .res    uint16
 rounds: .res    uint8
-last:   .res    1
-first:  .res    1
-second: .res    1
+last:   .res    uint8
+first:  .res    uint8
+second: .res    uint8
 clean_errno: .res uint8
 label_length: .res uint8
 source:   .res    2

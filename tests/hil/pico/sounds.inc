@@ -39,14 +39,14 @@ sounds_start:
 WAVES = (0, 1, 2, 4, 0, 1, 4, 3)        ; of the PSG's voices; 4 is noise
 
 psg_voices:
-.for voice in range(8)
-        .word   600 + 350 * voice       ; the frequency, in hertz times 3
-        .byte   $80                     ; the duty, half of each cycle
-        .byte   $00, $00                ; attack and decay to full volume
-        .byte   WAVES[voice] << 4       ; the wave, the fastest release
-        .byte   (60 * voice - 210) & $FE | 1    ; from left to right, the gate
-        .byte   0
-.end
+        .byte   [(
+            word(600 + 350 * voice),        ; the frequency, in hertz times 3
+            $80,                            ; the duty, half of each cycle
+            $00, $00,                       ; attack and decay to full volume
+            WAVES[voice] << 4,              ; the wave, the fastest release
+            (60 * voice - 210) & $FE | 1,   ; from left to right, the gate
+            0,
+        ) for voice in range(8)]
 
 ; Pairs: a register and its value.
 OPERATORS = (0, 1, 2, 8, 9, 10, 16, 17, 18)     ; the first of each channel

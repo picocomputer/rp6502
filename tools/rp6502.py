@@ -1264,7 +1264,7 @@ class Elf:
     def add_overlays(self, rows, strings):
         """Adds .rp6.overlays, which says of each overlay and each region
         of the program what .rp6.memory, a row for each section, has no
-        place for. A record is thirteen 32-bit words, and one that is in
+        place for. A record is twelve 32-bit words, and one that is in
         another comes after it:
 
          0  what it is: 0 an overlay, 1 a region
@@ -1283,59 +1283,50 @@ class Elf:
             there; 8 that is while the byte equals word 8, and without this
             bit while the byte is not zero; 16 its bytes wait in the asset of
             word 9; 32 they wait in the section of word 9; 64 that section
-            is in XRAM; 128 it came with the place of word 12, and its bytes
-            are where the bytes of that are; 256 that place is a region, and
-            without this bit a segment; 512 the byte of word 7 is in XRAM
+            is in XRAM; 128 the byte of word 7 is in XRAM
          7  the address of the byte that tells whether it is there
          8  the value of that byte
          9  where its bytes wait until the program loads them: the name of an
             asset, or the index of a section
         10  where they begin in that
         11  how many they are
-        12  the name of the segment or the region that it came with, written
-            as word 1 is: a segment's is the name of its section
 
         A dict for each gives name, region (whether it is one), overlay and
         holder (indexes or None), start, end, xram, and for some at_start,
-        loaded (the address, $10000 up in XRAM, and the value or None), waits (the name or
-        the index, whether in XRAM or None for an asset, the offset and the
-        count) and with (the name, and whether it is a region). Call it
-        right before add_memory()."""
+        loaded (the address, $10000 up in XRAM, and the value or None) and waits
+        (the name or the index, whether in XRAM or None for an asset, the offset
+        and the count). Call it right before add_memory()."""
         data = b""
         for row in rows:
             bits = row["xram"] | 2 * row.get("at_start", False)
             at, value = row.get("loaded") or (0, None)
-            bits |= 4 * ("loaded" in row) | 8 * (value is not None) | 512 * (at > 0xFFFF)
+            bits |= 4 * ("loaded" in row) | 8 * (value is not None) | 128 * (at > 0xFFFF)
             place, xram, offset, count = row.get("waits") or (0, None, 0, 0)
             if row.get("waits"):
                 bits |= 16 if xram is None else 32 | 64 * xram
                 place = strings.add(place) if xram is None else place
-            came, region = row.get("with") or (None, False)
-            bits |= 128 * (came is not None) | 256 * region
             links = [0xFFFFFFFF if row[word] is None else row[word] for word in ("overlay", "holder")]
-            data += struct.pack("<13I", row["region"], strings.add(row["name"]), *links, row["start"], row["end"], bits,
-                                at & 0xFFFF, value or 0, place, offset, count, strings.add(came) if came else 0)  # fmt: skip
-        self.add(".rp6.overlays", data, kind=Elf.MEMORY, link=len(self.sections) + 3, info=len(rows), align=4, entry=52)
+            data += struct.pack("<12I", row["region"], strings.add(row["name"]), *links, row["start"], row["end"], bits,
+                                at & 0xFFFF, value or 0, place, offset, count)  # fmt: skip
+        self.add(".rp6.overlays", data, kind=Elf.MEMORY, link=len(self.sections) + 3, info=len(rows), align=4, entry=48)
 
     def overlays(self):
         """The records of .rp6.overlays as add_overlays() takes them."""
         table = self.section(".rp6.overlays")
         rows = []
-        for kind, name, overlay, holder, start, end, bits, at, value, place, offset, count, came in struct.iter_unpack(
-                "<13I", table.data if table else b""):
+        for kind, name, overlay, holder, start, end, bits, at, value, place, offset, count in struct.iter_unpack(
+                "<12I", table.data if table else b""):
             strings = self.sections[table.link].data
             row = dict(name=Elf._string(strings, name), region=bool(kind), overlay=None if overlay == 0xFFFFFFFF else overlay,
                        holder=None if holder == 0xFFFFFFFF else holder, start=start, end=end, xram=bool(bits & 1))  # fmt: skip
             if not kind:
                 row["at_start"] = bool(bits & 2)
             if bits & 4:
-                row["loaded"] = at + 0x10000 * bool(bits & 512), value if bits & 8 else None
+                row["loaded"] = at + 0x10000 * bool(bits & 128), value if bits & 8 else None
             if bits & 16:
                 row["waits"] = Elf._string(strings, place), None, offset, count
             elif bits & 32:
                 row["waits"] = place, bool(bits & 64), offset, count
-            if bits & 128:
-                row["with"] = Elf._string(strings, came), bool(bits & 256)
             rows.append(row)
         return rows
 
@@ -2173,9 +2164,9 @@ class Symbols(dict):
     # in the program or not in one place, path for what is the same in every
     # source. memory is "ram", "xram", or None when nothing tells, and overlay
     # the name of one or None. pieces are those of a variable in the program,
-    # as Dwarf.pieces() has them.
-    Line = collections.namedtuple("Line", "name kind value size count path memory overlay type pieces")
-    Line.__new__.__defaults__ = (None,) * 7
+    # as Dwarf.pieces() has them. rp6asm is whether rp6asm.py made it.
+    Line = collections.namedtuple("Line", "name kind value size count path memory overlay type pieces rp6asm")
+    Line.__new__.__defaults__ = (None,) * 8
 
     # What each lookup reads, and why a Line does not have it.
     _FORMS = {
@@ -2223,7 +2214,7 @@ class Symbols(dict):
             # and cc65 leave nothing out, and can have something there.
             gone = None if unit.attributes.get("producer") in ("rp6asm.py", "cc65") else 0
             for die in unit.children:
-                self._add_die(die, path, owners.get(unit.at), gone)
+                self._add_die(die, path, owners.get(unit.at), gone, unit.attributes.get("producer") == "rp6asm.py")
                 if die.tag == "label" and unit.attributes.get("producer") == "cc65":
                     labels.add(die.attributes.get("name"))
         known = set(self.lines)
@@ -2243,7 +2234,7 @@ class Symbols(dict):
         if line not in lines:
             lines.append(line)
 
-    def _add_die(self, die, path, overlay, gone):
+    def _add_die(self, die, path, overlay, gone, rp6asm):
         have = die.attributes
         name = have.get("name")
         if not name or "declaration" in have:
@@ -2252,14 +2243,14 @@ class Symbols(dict):
             self._add(Symbols.Line(name, "define", have["const_value"], None, None, path))
         elif die.tag == "variable":
             pieces, form = Dwarf.pieces(have.get("location", b""), gone), have.get("type")
-            size, count = Dwarf.measure(form)
+            size, count = Symbols._measure(form, rp6asm)
             value = Dwarf.place(pieces, 0, size)
             memory = "xram" if have.get("address_class") == 1 else "ram"
-            self._add(Symbols.Line(name, "address", value, size, count, path, memory, overlay, form, pieces))
+            self._add(Symbols.Line(name, "address", value, size, count, path, memory, overlay, form, pieces, rp6asm))
         elif die.tag in ("subprogram", "label") and "low_pc" in have:
             memory = "xram" if have.get("address_class") == 1 else "ram"
             value = None if have["low_pc"] == gone else have["low_pc"]
-            self._add(Symbols.Line(name, "address", value, None, None, path, memory, overlay))
+            self._add(Symbols.Line(name, "address", value, have.get("byte_size"), None, path, memory, overlay))
         elif die.tag in ("structure_type", "typedef") and Dwarf.measure(die)[0]:
             self.types.setdefault(name, die)
 
@@ -2279,6 +2270,16 @@ class Symbols(dict):
         return []
 
     @staticmethod
+    def _measure(form, rp6asm):
+        """The size and the count of a type. Bytes of no type of rp6asm.py
+        are an array only to show them, and have no count."""
+        size, count = Dwarf.measure(form)
+        while form and form.tag == "array_type":
+            form = Dwarf.plain(form.attributes.get("type"))
+        bare = rp6asm and form and form.tag == "base_type" and form.attributes.get("name") in ("byte", "word", "dword")
+        return size, None if bare else count
+
+    @staticmethod
     def _member(line, name, parts):
         form, offset, width = line.type, 0, None
         for i, part in enumerate(parts):
@@ -2294,7 +2295,7 @@ class Symbols(dict):
             member, start = found
             form, width = member.attributes.get("type"), member.attributes.get("bit_size")
             offset += start
-        size, count = Dwarf.measure(form)
+        size, count = Symbols._measure(form, line.rp6asm)
         first = offset // 8
         if line.kind == "define":
             value = line.value + first

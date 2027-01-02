@@ -10,8 +10,8 @@ import json, rp6502, types
 .overlay cave, in=level
 .segment CAVE
 .end
-castle_copy: .byte castle
-cave_copy:   .byte cave
+castle_copy: .byte castle.data
+cave_copy:   .byte cave.data
 
 .segment ZEROPAGE, at=$10
 turns:  .res uint16
@@ -305,7 +305,8 @@ def test_profile_of_a_swap(emu):
     emu(f"profile start\ncall hum\nuint8($4000) = {castle}\ncall $4000")
     assert runs(profile(emu)) == each_once
 
-; catches: a number of assembly without its sign or without its type, and a type made up for what has only a size.
+; catches: a number of assembly without its sign or without its type, and a type or elements made up for what has only a size;
+; a place in the code without the size that the assembler gives it.
 def test_types(emu):
     emu("run to main\nint16(ball) = -3\nuint16(ball.y) = 7\nint8(ball.spin) = [-128, 1]")
     for name, kind, value in [
@@ -318,21 +319,22 @@ def test_types(emu):
         want = {"addr": emu(f"{name} + 0"), "size": emu(f"size({name})"), "type": kind, "val": value, "overlay": None}
         assert got == want and list(got) == list(want), got
         assert [emu(f"{part}({name})") for part in want] == list(want.values()), got
-    for name, size in ("bare", 2), ("pair", 4), ("pair[1]", 2), ("ball.y", 2):
+    for name, size in ("bare", 2), ("pair", 4), ("ball.y", 2):
         got = emu(name)
         assert got == {"addr": emu(f"{name} + 0"), "size": size, "type": None, "val": None, "overlay": None}, got
-    assert emu("type(balls)") == "Ball[3]" and emu("size(balls)") == 18 and emu("[len(balls), len(ball.spin), len(pair)]") == [3, 2, 2]
+    assert emu("type(balls)") == "Ball[3]" and emu("size(balls)") == 18 and emu("[len(balls), len(ball.spin)]") == [3, 2]
+    assert emu("[size(forever), size(recurse), size(small), size(CODE) > 99]") == [5, 9, 13, True]
     # An array of one element, and one of none.
     assert emu("[len(one), len(none), size(none)]") == [1, 0, 0] and emu("type(one)") == "Ball[1]" and emu("type(none)") == "int8[0]"
     assert emu("val(one[0].x) = 3\nval(one)") == [emu("val(one[0])")] and emu("val(none)") == [] and emu("val(one[0].x)") == 3
     assert emu("[balls[-1].spin[-1] - balls, val(steps[-1]), val(steps[-3]), one[-1] - one]") == [17, 127, -1, 0]
     # An array that has a name of the machine's.
     assert emu("[len(gamepad), size(gamepad), len(gamepad[-1].spin), len([gamepad[0].left]), len(stdout) == len(stdout[:])]") == [3, 18, 2, 1, True]
-    assert emu("balls[2].spin[1] - balls") == 17 and emu("addr(pair[1]) - pair") == 2
+    assert emu("balls[2].spin[1] - balls") == 17
     emu("""
         val(balls[2].x) = -7
         val(balls[2].x) += 1
-        expect val(balls[uint8(pair[1])].x) == -6 == int16(balls + 12)
+        expect val(balls[uint8(pair + 2)].x) == -6 == int16(balls + 12)
         val(balls[1].spin) = [4, 6]
         val(balls[1].spin) = [5]
         expect val(balls[1].spin) == [5, 6]
@@ -354,6 +356,7 @@ def test_types(emu):
         ("val(ball) = 1", "cannot assign to a whole struct: 'ball'"), ("val(balls) = [1]", "cannot assign to a whole struct: 'balls'"),
         ("val(turns) = -1", "uint16 must be in range(0, 65536), not -1"), ("val(bare)", "'bare' has no type"),
         ("steps[3]", "list index out of range"), ("cold[0]", "'cold' is not an array"),
+        ("pair[1]", "'pair' is not an array"), ("len(pair)", "object of type 'int' has no len()"), ("ball.y[0]", "'ball.y' is not an array"),
         ("val(steps) += 1", "unsupported operand type(s) for +: 'list' and 'int'"), ("mouse", None), ("len(mouse)", "object of type 'dict' has no len()"),
         ("steps[-4]", "list index out of range"), ("one[1]", "list index out of range"), ("none[0]", "list index out of range"),
     ]:
@@ -370,7 +373,7 @@ def test_parts_of_the_memory_map(emu):
     for name, kind, overlay in [
         ("level", "region", None), ("castle", "overlay", "castle"), ("cave", "overlay", "cave"), ("castle.CASTLE", "segment", "castle"),
         ("CAVE", "segment", "cave"), ("CODE", "segment", None), ("VACANT", "segment", None), ("MOTE", "segment", None),
-        ("castle.start", None, "castle"), ("CODE.end", None, None),
+        ("CODE.end", None, None),
     ]:
         want = {"addr": emu(f"{name} + 0"), "size": emu(f"size({name})"), "type": kind, "val": None, "overlay": overlay}
         assert emu(name) == (want if name != "MOTE" else {**want, "memory": "xram"}) and emu(f"type({name})") == kind, emu(name)
@@ -390,9 +393,9 @@ def test_memories(emu):
     # Both ways of writing are for an overlay too.
     emu("uint8(draw + 1) = 5\nexpect uint8(draw + 1) == 5\npoke uint8(draw + 1) 6\nexpect uint8(draw + 1) == 6")
     # catches: the first address of an overlay that is read as a number of RAM, whatever is loaded.
-    assert emu("uint8(castle.start + 1)") == 6
+    assert emu("uint8(castle + 1)") == 6
     try:
-        emu("uint8(cave.start + 1)")
+        emu("uint8(cave + 1)")
         raise AssertionError("cave is read while castle is loaded")
     except rp6502.ScriptError as e:
         assert e.reason == "overlay 'cave' is not loaded", e

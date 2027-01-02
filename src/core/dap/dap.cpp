@@ -362,7 +362,7 @@ void show_stopped(const std::string &reason, const std::string &description,
     g_shown_sp = w65c02_s(cpu());
 }
 
-std::string hex16(addr_t v);
+std::string address_text(addr_t v);
 
 /* A breakpoint of the overlay in the words of a stop. The client has no mark
  * for one, so the stop says whose it is. */
@@ -380,7 +380,7 @@ std::string window_text(const dbg_bp_t *bp)
         program_where_xram(bp->addr, &w);
     else
         program_where(bp->addr, &w);
-    const std::string place = w.label ? w.label : (bp->xram ? "XRAM " : "") + hex16(bp->addr);
+    const std::string place = w.label ? w.label : (bp->xram ? "XRAM " : "") + address_text(bp->addr);
     return text + ": " + place + ": " + what; /* "turns: Byte == $05", "turns: Written" */
 }
 
@@ -612,6 +612,17 @@ std::string hex16(addr_t v)
 {
     char b[16];
     snprintf(b, sizeof b, "0x%04X", (unsigned)v);
+    return b;
+}
+
+/* An address in a text for people, in the syntax of the language of the program.
+ * The fields of the protocol have hex16. */
+std::string address_text(addr_t v)
+{
+    if (!program_rp6asm())
+        return hex16(v);
+    char b[16];
+    snprintf(b, sizeof b, "$%04X", (unsigned)v);
     return b;
 }
 
@@ -1650,7 +1661,9 @@ struct Eval
             uint32_t c;
             const dtype_t *e = dwarf_type_element(v.type, &c);
             int es = e ? (int)dwarf_type_size(e) : 1; if (es <= 0) es = 1;
-            return part(v, (uint32_t)(i * es), e, "[" + std::to_string(i) + "]");
+            /* What has no type has no elements in the script language. */
+            const bool untyped = program_rp6asm() && dwarf_type_only_size(e);
+            return part(v, (uint32_t)(i * es), e, untyped ? " + " + std::to_string(i * es) : "[" + std::to_string(i) + "]");
         }
         if (k == DW_KIND_POINTER)
         {
@@ -1836,6 +1849,7 @@ EvalResult resolve_child(const VarNode &pn, const std::string &name)
     static_cast<Where &>(base) = pn.where;
     base.ok = base.lvalue = true;
     base.type = pn.type;
+    base.what = pn.name;
     Eval e;
     e.p = "";
     e.fc.pc = dbg_stop_pc();
@@ -1993,7 +2007,7 @@ void bp_wrong(BpMeta &m, uint16_t pc, const std::string &wrong)
     int line;
     std::string msg = src_addr_to_line(pc, &file, &line)
                           ? base_name(file) + ":" + std::to_string(line)
-                          : hex16(pc);
+                          : address_text(pc);
     msg += ": " + wrong + "\n";
     out_append("console", msg.data(), msg.size());
 }
@@ -2395,11 +2409,17 @@ R assigned(const EvalResult &e)
     return r;
 }
 
-/* A number that was worked out. */
+/* A number that was worked out, with its hexadecimal in the syntax of the language of
+ * the program. In assembly a negative number has none. */
 std::string number_shown(const Number &n)
 {
     char b[24];
-    snprintf(b, sizeof b, " (0x%llX)", (unsigned long long)n.bits);
+    if (!program_rp6asm())
+        snprintf(b, sizeof b, " (0x%llX)", (unsigned long long)n.bits);
+    else if (n.big || n.bits >= 0)
+        snprintf(b, sizeof b, " ($%0*llX)", (uint64_t)n.bits > 0xFF ? 4 : 2, (unsigned long long)n.bits);
+    else
+        return number_text(n);
     return number_text(n) + b;
 }
 
@@ -2483,7 +2503,8 @@ std::string register_shown(const std::string &name)
 dap::ResponseOrError<dap::SetVariableResponse> script_set_variable(const dap::SetVariableRequest &req)
 {
     const int64_t ref = req.variablesReference;
-    std::string name = req.name;
+    const std::string name = req.name;
+    EvalResult e;
     if (ref == 1)
     {
         std::string to = "status.";
@@ -2501,9 +2522,10 @@ dap::ResponseOrError<dap::SetVariableResponse> script_set_variable(const dap::Se
         const size_t idx = (size_t)(ref - 1000);
         if (idx >= g_varnodes.size())
             return dap::Error("stale variable reference");
-        name = g_varnodes[idx].name + (name[0] == '[' ? "" : ".") + name;
+        e = resolve_child(g_varnodes[idx], name);
     }
-    const EvalResult e = script_named(name);
+    else
+        e = script_named(name);
     const std::string wrong = e.ok ? script_change(script_target(e), req.value) : e.err;
     if (!wrong.empty())
         return dap::Error(wrong);
@@ -2937,10 +2959,11 @@ extern "C" void dap_start(void)
         have_map = program_info() != nullptr;
         /* Locals apply to any frame (the Variables handler resolves them against
          * that frame's reconstructed base, marking unresolvable ones unavailable).
+         * A program of rp6asm.py has none.
          * Globals are frame-independent (fixed addresses). Registers are the live
          * top frame only — a caller's registers aren't recoverable without CFI. */
         bool valid_frame = req.frameId >= 0 && (size_t)req.frameId < g_frames.size();
-        if (have_map && valid_frame)
+        if (have_map && valid_frame && !program_rp6asm())
         {
             dap::Scope loc;
             loc.name = "Locals";

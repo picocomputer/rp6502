@@ -25,18 +25,6 @@ static const char *names_text(value_pool_t *pool, const char *fmt, ...)
     return text;
 }
 
-/* rp6502.py makes byte, word and dword of the sizes of cc65 and of assembly without a
- * type, and a struct without members of a struct of cc65. No compiler has a base type
- * with such a name. */
-static bool names_only_size(const dtype_t *type)
-{
-    if (dwarf_type_kind(type) == DW_KIND_STRUCT)
-        return !dwarf_type_member_count(type);
-    const char *name = dwarf_type_name(type);
-    return dwarf_type_kind(type) == DW_KIND_BASE &&
-           (!strcmp(name, "byte") || !strcmp(name, "word") || !strcmp(name, "dword"));
-}
-
 static bool names_integer(const dtype_t *type)
 {
     const int encoding = dwarf_type_encoding(type);
@@ -56,7 +44,7 @@ static const dtype_t *names_base(const dtype_t *type)
  * known. */
 static const char *names_type(value_pool_t *pool, const dtype_t *type)
 {
-    if (names_only_size(type))
+    if (dwarf_type_only_size(type))
         return NULL;
     if (dwarf_type_kind(type) == DW_KIND_BASE && names_integer(type))
     {
@@ -93,7 +81,7 @@ static value_t names_number(const names_where_t *w, const dtype_t *type, uint32_
     uint8_t data[8] = {0};
     const uint32_t size = dwarf_type_extent(type);
     const int encoding = dwarf_type_encoding(type);
-    if (names_only_size(type) || encoding == DW_ATE_float || !size || size > sizeof data ||
+    if (dwarf_type_only_size(type) || encoding == DW_ATE_float || !size || size > sizeof data ||
         !dwarf_place_at(w->place, offset, size, &addr))
         return value_none();
     for (uint32_t i = 0; i < size; i++)
@@ -152,7 +140,7 @@ static value_t names_value(const names_where_t *w, const dtype_t *type, uint32_t
     {
         uint32_t count;
         const dtype_t *row = dwarf_type_row(type);
-        if (!dwarf_type_count(type, &count) || names_only_size(names_base(type)))
+        if (!dwarf_type_count(type, &count) || dwarf_type_only_size(names_base(type)))
             return value_none();
         value_t *list = value_alloc(w->pool, count * sizeof *list);
         for (uint32_t i = 0; i < count; i++)
