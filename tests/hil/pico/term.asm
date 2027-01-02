@@ -97,11 +97,11 @@ WIDTH, HEIGHT = 640, 100
 bitmap: .res    WIDTH * HEIGHT
         .org $FC00
 palette:                        ; no blue, so that a late scanline shows
-        .uint16 [(i & $07) << 8 | i | $20 for i in range(256)]  ; opaque, with the red and green of i
+        uint16  [(i & $07) << 8 | i | $20 for i in range(256)]  ; opaque, with the red and green of i
         .org $FF00
 config: .byte   1, 1            ; repeats across and down
-        .int16  0, 0            ; its place
-        .int16  WIDTH, HEIGHT
+        int16   0, 0            ; its place
+        int16   WIDTH, HEIGHT
         .word   bitmap, palette
         .end
 

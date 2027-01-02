@@ -35,4 +35,4 @@ show:   read_xstack #4, fd
         bne     :-
         rts
 
-fd:     .uint8 0
+fd:     uint8  0

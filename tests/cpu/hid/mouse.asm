@@ -17,7 +17,7 @@ mouse_end:
         .segment MIRROR, at=$FF50
 mirror: .res mouse_end - mouse
         .segment TICKS, at=MIRROR.end
-ticks:  .uint8 0
+ticks:  uint8  0
 .end
 
 PERIOD  = $FFFF                 ; about 8.2 ms at 8 MHz

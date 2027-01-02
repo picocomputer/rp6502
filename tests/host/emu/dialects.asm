@@ -2,8 +2,8 @@
 ; always there, boot code that the ROM loads with it, and two dialects that take turns
 ; in all the memory below, each with a cache where overlays come and go.
 .segment LOADER, end=$FF00                      ; always there
-dialect: .uint8 0                               ; which dialect is in
-greets: .uint8 0                                ; 1 while the greeting shows
+dialect: uint8  0                               ; which dialect is in
+greets: uint8 0                                 ; 1 while the greeting shows
 reset:  jmp boot.boot_run
 
 .overlay boot, init=rom                         ; just under the loader

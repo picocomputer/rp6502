@@ -4,10 +4,10 @@
 .include "test.inc"
 
         .org $0200
-go:     .uint8 0
-fd:     .uint8 0
-count:  .uint16 0               ; what the read returned
-errno:  .uint8 0
+go:     uint8  0
+fd:     uint8  0
+count:  uint16  0               ; what the read returned
+errno:  uint8  0
 text:   .byte 0, 0              ; and what it read
 
 ; $9B is o-slash in 850 and the cent sign in 437, the page the machine starts

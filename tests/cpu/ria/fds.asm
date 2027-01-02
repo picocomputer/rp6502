@@ -48,8 +48,8 @@ child_argv:
         .word   4, 0
         .byte   "fds_child.rp6502", 0
 
-wrong:  .uint8 0
-fd:     .uint8 0
+wrong:  uint8  0
+fd:     uint8  0
 
 def fds_child(path):
     p = Program()
@@ -64,7 +64,7 @@ def fds_child(path):
                 sta     missing
                 ria_exit uint8(missing)
 
-        missing: .uint8 0
+        missing: uint8  0
         """)
     p.write(path)
 

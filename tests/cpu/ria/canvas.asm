@@ -6,8 +6,8 @@
 pixels: .byte [$55] * (40 * 240) ; stripes, 1 bit for each pixel
         .align 2
 config: .byte 0, 0              ; does not repeat across or down
-        .int16 0, 0             ; its place on the canvas
-        .int16 320, 240         ; its size
+        int16  0, 0             ; its place on the canvas
+        int16  320, 240         ; its size
         .word pixels, $FFFF     ; the built-in palette
 .end
 

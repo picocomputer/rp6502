@@ -4,8 +4,8 @@
 .include "test.inc"
 
         .org $0200
-done:   .uint8 0
-ret:    .int16 0
+done:   uint8  0
+ret:    int16  0
 
         .org $0300
 reset:  read_xstack #0, #0

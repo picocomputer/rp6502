@@ -35,9 +35,10 @@
  *   20  cie      the offset in .debug_frame of the CIE that is about this
  *                overlay alone. 0xFFFFFFFF without one
  *
- * The init= of a segment is in the header of its section, whether the source
- * says it or not: res is a section with no bytes (SHT_NOBITS). Of those with
- * bytes, data has the flag 0x20000000 in sh_flags, and rom does not.
+ * A segment has a section for each run of bytes and for each room between them,
+ * one after the other and all with its name. Room is a section with no bytes
+ * (SHT_NOBITS). Of those with bytes, the ones that the program loads have the
+ * flag 0x20000000 in sh_flags, and those that the ROM loads do not.
  *
  * .rp6.overlays has a record of 12 words (sh_entsize 48) for each overlay and
  * each region, and sh_info is how many. It comes right before .rp6.memory, and

@@ -1086,7 +1086,7 @@ UTEST(where, segments_of_xram_are_listed_apart)
     ASSERT_TRUE(program_open_beside(TEST_XSEGMENTS));
     dwarf_section_t sections[16];
     const int n = dwarf_line_sections(program_lines(), sections, 16);
-    ASSERT_EQ(4, n);
+    ASSERT_EQ(5, n);
     const dwarf_section_t *code = section_of(sections, n, false, "org_0200");
     const dwarf_section_t *lines = section_of(sections, n, true, "org_0200");
     const dwarf_section_t *sprites = section_of(sections, n, true, "SPRITES");
@@ -1121,11 +1121,17 @@ UTEST(where, segments_of_xram_are_listed_apart)
     ASSERT_STREQ("org_0200", w.section);
     ASSERT_STREQ("shade", w.base);
     ASSERT_EQ(2u, w.offset);
-    /* The one of RAM is a byte longer. */
     program_where(0x0204, &w);
     ASSERT_STREQ("org_0200", w.section);
     ASSERT_STREQ("count", w.base);
+    /* The room behind its bytes is a section of its own, and still part of the variable. */
+    ASSERT_EQ(0x0204, lines[1].addr);
+    ASSERT_STREQ("res", lines[1].init);
     program_where_xram(0x0204, &w);
+    ASSERT_STREQ("org_0200", w.section);
+    ASSERT_STREQ("shade", w.base);
+    ASSERT_EQ(4u, w.offset);
+    program_where_xram(0x0208, &w);
     ASSERT_TRUE(w.section == NULL && w.base == NULL && w.label == NULL);
 
     program_where_xram(0x8010, &w);

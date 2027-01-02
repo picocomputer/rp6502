@@ -9,7 +9,7 @@ opl:    .res    256
         .end
 
         .org $00
-blocks: .uint8  2
+blocks: uint8   2
 
         .org $0300
 reset:  xreg    0, 1, 1, opl

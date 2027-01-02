@@ -8,7 +8,7 @@ opl:    .res    256
         .end
 
         .org $0200
-bell:   .uint8 0                ; the test sets it before the program starts
+bell:   uint8  0                ; the test sets it before the program starts
 
         .org $0300
 reset:  xreg    0, 1, 1, opl

@@ -54,7 +54,7 @@ arrow:  .byte pixels("2...............")
 ; Clear, then white, black, red, green, blue and yellow, each with the alpha
 ; bit, bit 5, set.
         .org $F000
-palette: .uint16 $0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF
+palette: uint16 $0000, $FFFF, $0020, $003F, $07E0, $F820, $07FF
 
         .segment TABLET, at=$FF10
 tablet: .res 4                  ; its first byte is the shape
@@ -73,11 +73,11 @@ shapes: .word   8, 8, target, palette   ; the hot spot in the middle
 .end
 
         .org $00
-shape:  .uint8 1
-before: .uint8 0                ; the buttons, the last time
-now:    .uint8 0
-pressed: .uint8 0
-canvas: .uint8 1                ; 320x240
+shape:  uint8  1
+before: uint8 0                 ; the buttons, the last time
+now:    uint8  0
+pressed: uint8  0
+canvas: uint8 1                 ; 320x240
 
         .org $0200
 reset:  xreg    0, 0, 3, tablet

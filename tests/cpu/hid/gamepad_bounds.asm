@@ -7,8 +7,8 @@ RECORD  = 10
 LAST    = $10000 - 4 * RECORD
 
         .org $0200
-result: .int16 0, 0
-done:   .uint8 0
+result: int16 0, 0
+done:   uint8  0
 
         .org $0300
 reset:  xreg    0, 0, 2, LAST + 1

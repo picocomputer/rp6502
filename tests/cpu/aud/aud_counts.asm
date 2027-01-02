@@ -5,13 +5,13 @@
 
         .xram
         .org $1000
-silence: .uint8 [128] * 480     ; 10 ms at 48000 Hz
+silence: uint8  [128] * 480     ; 10 ms at 48000 Hz
         .segment OPL, at=$F000
 opl:    .res    256
         .end
 
         .org $00
-fd:     .uint8 0
+fd:     uint8  0
 
         .org $0200
 .struct Answers

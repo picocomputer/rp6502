@@ -4,12 +4,12 @@
 .include "test.inc"
 
         .org $0200
-stage:  .uint8 0                ; how far it has got
-latch:  .uint8 0, 0             ; the attribute, read twice
-early:  .uint8 0                ; interrupts before the second Ctrl-C
-flags:  .uint8 0                ; the handler's RIA_IRQ
-taken:  .uint8 0                ; interrupts taken, $FF at most
-go:     .uint8 0                ; the script sets it
+stage:  uint8  0                ; how far it has got
+latch:  uint8  0, 0             ; the attribute, read twice
+early:  uint8  0                ; interrupts before the second Ctrl-C
+flags:  uint8  0                ; the handler's RIA_IRQ
+taken:  uint8  0                ; interrupts taken, $FF at most
+go:     uint8  0                ; the script sets it
 
         .org $0300
 ; Read the latch until a Ctrl-C sets it, then once more.

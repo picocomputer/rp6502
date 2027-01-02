@@ -50,7 +50,7 @@ drawn:  say     "\x1b[K\n"
         jmp     again
 
 pad:    .byte [0] * RECORD
-player: .uint8 0
+player: uint8 0
 
 def test_gamepad(rom):
     with rp6502.Emu("--memfill", "$55", rom) as emu:

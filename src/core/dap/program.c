@@ -350,6 +350,9 @@ static void where_in(bool xram, uint16_t addr, program_where_t *out)
         out->section = s->name;
         out->overlay = s->overlay;
         low = s->addr;
+        /* A segment with bytes and room has a section for each run of them. */
+        for (; s > where.sections && !strcmp(s[-1].name, s->name) && s[-1].xram == xram && s[-1].addr + s[-1].size == s->addr; s--)
+            low = s[-1].addr;
     }
     if (at[addr])
     {

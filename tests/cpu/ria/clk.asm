@@ -45,17 +45,17 @@ reset:  ria_attr_set #2, #RIA_ATTR_ERRNO_OPT
         keep    new_page
         ria_exit #0
 
-july:       .int16 0, 0, 12, 1, 6, 125, 2, 181, 0    ; 2025-07-01 12:00:00, a Tuesday
+july:       int16  0, 0, 12, 1, 6, 125, 2, 181, 0    ; 2025-07-01 12:00:00, a Tuesday
 
-page:       .uint16 0
-length:     .uint16 0
-refused:    .int16 0
-errno:      .uint16 0
-got:        .int16 0
-now:        .int64 0            ; seconds
+page:       uint16  0
+length:     uint16  0
+refused:    int16  0
+errno:      uint16  0
+got:        int16  0
+now:        int64  0            ; seconds
 utc:        .byte [0] * size(tm)
 local:      .byte [0] * size(tm)
-new_page:   .uint16 0
+new_page:   uint16  0
 
 def test_clk(rom):
     os.environ["TZ"] = "PST8"

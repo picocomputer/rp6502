@@ -321,6 +321,20 @@ def ria_strings(args):
     asm("jsr xstack_push_table")
 
 
+; Puts data in the segment RP6ASM. The value is its label.
+def ria_kept(content):
+    found = []
+    def take(label: raw):
+        found.append(label)
+    asm("""
+        .in RP6ASM
+kept:   .byte   content
+        .end
+        take    kept
+    """)
+    return found[0]
+
+
 ; Pushes a string, with its 0.
 def ria_string(arg, routine="xstack_push_string"):
     text = arg.value
@@ -333,7 +347,7 @@ def ria_string(arg, routine="xstack_push_string"):
     if ria_is_data(text):
         if len(text) > 255:
             error(f"string is too long: {len(text)} characters, limit 255")
-        arg = raw("", [text, 0])
+        arg = ria_kept([text, 0])
     if arg.form == "#":
         error("expected a string, not a number")
         return
@@ -345,7 +359,7 @@ def ria_string(arg, routine="xstack_push_string"):
     """)
 
 
-; The address of data, and the operands for its low and its high byte.
+; The address of a place, and the operands for its low and its high byte.
 def ria_address(arg):
     if arg.form == "(":
         return arg.value, "place", "place+1"
@@ -366,7 +380,7 @@ def ria_address(arg):
 ;         xstack_push [$CC, $BB, "Hello"]
 def xstack_push(source: raw, count: raw = None):
     if ria_is_data(source.value):
-        source = raw("", source.address)
+        source = ria_kept(source.value)
     elif not count:
         var = source.variable
         if source.form or not var or var.place is not source.value:     # uint8(x) is no label either
@@ -495,9 +509,9 @@ xstack_push_table:
         stz     xstack_strings
         rts
 
-xstack_strings: .uint8  0
-xstack_offset:  .uint16 0
-xstack_lengths: .uint8  [0] * 16
+xstack_strings: uint8   0
+xstack_offset:  uint16  0
+xstack_lengths: uint8   [0] * 16
 .end
 .end
 

@@ -9,31 +9,31 @@ samples: .res   8192            ; whatever is there: nobody listens
         .end
 
         .org $00
-fd:     .uint8 0
+fd:     uint8  0
 
         .org $0200
 answers:
-open_48001:     .int16 0        ; 48001 Hz is refused
-errno_48001:    .uint16 0
-open_48000:     .int16 0
-open_busy:      .int16 0        ; so is a second open
-errno_busy:     .uint16 0
-room:           .int16 0        ; SEEK_END: the size of the buffer
-write_8192:     .int16 0        ; takes the 4096 that fit
-left:           .int16 [0] * 3  ; SEEK_CUR, three times as they play
-sync:           .int16 0        ; waits until they have
-left_synced:    .int16 0
-write_4096:     .int16 0
-emptied:        .int16 0        ; SEEK_SET empties the buffer
-left_set:       .int16 0
-closed:         .int16 0
-reopen:         .int16 0
-write_800:      .int16 0        ; 100 ms at 8000 Hz, which the close waits out
-vsync_before:   .uint8 0
-vsync_after:    .uint8 0
-close_800:      .int16 0
-write_exit:     .int16 0        ; half a second, which the exit does not
-done:           .uint8 0
+open_48001:     int16  0        ; 48001 Hz is refused
+errno_48001:    uint16  0
+open_48000:     int16  0
+open_busy:      int16  0        ; so is a second open
+errno_busy:     uint16  0
+room:           int16  0        ; SEEK_END: the size of the buffer
+write_8192:     int16  0        ; takes the 4096 that fit
+left:           int16  [0] * 3  ; SEEK_CUR, three times as they play
+sync:           int16  0        ; waits until they have
+left_synced:    int16  0
+write_4096:     int16  0
+emptied:        int16  0        ; SEEK_SET empties the buffer
+left_set:       int16  0
+closed:         int16  0
+reopen:         int16  0
+write_800:      int16  0        ; 100 ms at 8000 Hz, which the close waits out
+vsync_before:   uint8  0
+vsync_after:    uint8  0
+close_800:      int16  0
+write_exit:     int16  0        ; half a second, which the exit does not
+done:           uint8  0
 
 ; A and X, what a call returned, to a word: keep sync
 .macro keep value

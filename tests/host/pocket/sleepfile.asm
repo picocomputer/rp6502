@@ -118,10 +118,10 @@ show_errno:
         say     "\r\n"
         rts
 
-fd:     .uint8 0                ; the file that is read next
+fd:     uint8  0                ; the file that is read next
 .if CODE_PAGE
-other:  .uint8 0
+other:  uint8  0
 .end
-left:   .uint8 UNITS            ; to write
+left:   uint8  UNITS            ; to write
 head:   .byte 0                 ; the first byte of a read
-counter: .uint16 0
+counter: uint16 0

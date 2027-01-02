@@ -6,7 +6,7 @@
 
 reset:  lda #<shade             ; org_0200 of RAM
         rts
-count:  .uint8 0, 0
+count:  uint8  0, 0
 
 .xram
 .region  video, at=$0000, max=$0100, holds=(PICTURE)
@@ -14,6 +14,7 @@ count:  .uint8 0, 0
 sprites: .res 16
 .org $0200                      ; org_0200 of XRAM
 shade:  .byte 1, 2, 3, 4
+        .res 4
 .end
 
 .segment PICTURE                ; in XRAM, as its region is

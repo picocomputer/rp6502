@@ -13,7 +13,7 @@ import json, rp6502
 .end
 .overlay beyond, in=stage               ; its bytes are only over the room of the title
 .segment MIST
-.segment BEYOND
+.segment BEYOND, at=MIST.end
 .end
 title_copy:  .byte title.PLAN.data
 level_copy:  .byte level.data
@@ -80,7 +80,7 @@ storm_copy:  .byte storm.data
 .end
 .overlay cargo, in=deck                 ; its bytes are behind those of the crew
 .segment HOLD
-.segment BOXES
+.segment BOXES, at=HOLD.end
 .end
 crew_copy:   .byte crew.SAILORS.data
 cargo_copy:  .byte cargo.BOXES.data
@@ -111,7 +111,7 @@ shop_copy:   .byte street.shop.data
 stall_copy:  .byte street.stall.data
 
 .in title.PLAN
-plan:   .uint8 1, 2, 3, 4
+plan:   uint8  1, 2, 3, 4
 twinkle: lda plan
         sta star
         rts
@@ -120,69 +120,69 @@ twinkle: lda plan
 star:   .res uint8 * 100
 .end
 .in level.LEVEL
-wall:   .uint8 [9] * 40
+wall:   uint8  [9] * 40
 .end
 .in beyond.MIST
 mist:   .res uint8 * 64
 .end
 .in beyond.BEYOND
-moon:   .uint8 [8] * 40
+moon:   uint8  [8] * 40
 .end
 
 .overlay harbor, init=rom                ; a little in RAM, and the most in extended RAM
 .segment PIER, at=$9000
-ropes:  .uint8 [11] * 4
+ropes:  uint8  [11] * 4
 .xram
 .segment BOATS, at=$1000
-boats:  .uint8 [12] * 20
+boats:  uint8  [12] * 20
 .end
 .end
 
 .segment CODE, at=$0200
 reset:  lda shown
 main:   bra main
-shown:  .uint8 1
+shown:  uint8  1
 
 .in score.DIGITS
-digits: .uint8 range(10)
+digits: uint8 range(10)
 .in score.SUM
 total:  .res uint16
 .end
 .end
 .in menu.MENU
-lines:  .uint8 [7] * 30
+lines:  uint8  [7] * 30
 .end
 
 .in party.NAMES
-names:  .uint8 range(5, 13)
+names:  uint8  range(5, 13)
 .end
 .in party.DANCE
-dance:  .uint8 [6] * 200
+dance:  uint8  [6] * 200
 .end
 .in storm.STORM
-wind:   .uint8 [5] * 150
+wind:   uint8  [5] * 150
 .end
 
 .in house.LAMPS
 lamp:   .res uint8
 .end
 .in house.hall.HALL
-carpet: .uint8 range(20, 40)
+carpet: uint8 range(20, 40)
 .end
 .in house.yard.YARD
-grass:  .uint8 [4] * 30
+grass:  uint8  [4] * 30
 .end
 .in ship.HULL
-planks: .uint8 [3] * 100
+planks: uint8 [3] * 100
 .end
 .in ship.cabin.CABIN
-bunk:   .uint8 range(40, 60)
+bunk:   uint8  range(40, 60)
 .end
 .in street.shop.SHOP
-bread:  .uint8 [2] * 20
+bread:  uint8  [2] * 20
 .end
 .in street.stall.STALL
-fruit:  .uint8 range(60, 80)
+fruit:  uint8  range(60, 80)
 .end
 
 .in pilot.STICK
@@ -200,28 +200,28 @@ turn:   inc heat
         rts
 .end
 .in barn.LOFT
-hay:    .uint8 [12] * 50
+hay:    uint8  [12] * 50
 .end
 .in barn.stable.STALLS
-horses: .uint8 [13] * 20
+horses: uint8 [13] * 20
 .end
 .in flock.SHEEP
-sheep:  .uint8 [14] * 60
+sheep:  uint8  [14] * 60
 .end
 .in wolf.WOLF
-teeth:  .uint8 [15] * 12
+teeth:  uint8  [15] * 12
 .end
 .in crew.CAPTAIN
-captain: .uint8 1, 2, 3, 4
+captain: uint8  1, 2, 3, 4
 .end
 .in crew.SAILORS
-sailors: .uint8 [10] * 20
+sailors: uint8  [10] * 20
 .end
 .in cargo.HOLD
 .res uint8 * 40
 .end
 .in cargo.BOXES
-boxes:  .uint8 [11] * 20
+boxes:  uint8  [11] * 20
 .end
 .in screen.mine.ROWS
 row:    .res uint8 * 3

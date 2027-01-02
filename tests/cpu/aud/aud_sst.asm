@@ -15,7 +15,7 @@ def two_tones(count):
 
         .xram
         .org $2000
-samples: .int16 two_tones(768)
+samples: int16  two_tones(768)
         .segment PSG, at=$8000
 psg:    .res    64
         .segment OPL, at=$F000
@@ -52,8 +52,8 @@ TUNE = tune()
 PERIOD = 2048                   ; of the loop: 256 us at 8 MHz
 
         .org $00
-fd:     .uint8 0
-count:  .uint8 0
+fd:     uint8  0
+count:  uint8  0
 
         .org $0300
 reset:  xreg    0, 1, 0, psg

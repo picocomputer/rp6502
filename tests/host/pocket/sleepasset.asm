@@ -75,7 +75,7 @@ show_errno:
         say     "\r\n"
         rts
 
-fd:     .uint8 0
+fd:     uint8  0
 letter: .byte 0                 ; what this pass read
 last:   .byte 'A'
-passes: .uint16 0
+passes: uint16  0

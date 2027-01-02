@@ -24,7 +24,7 @@ poll:   read_xstack #1, fd      ; one byte
         ria_exit #7
 sigint: ria_exit #9
 
-fd:     .uint8 0
+fd:     uint8  0
 char:   .byte 0
 
 def test_tty_pipe(rom):

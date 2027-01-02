@@ -23,7 +23,7 @@ draw:   ldx #100                ; 100 turns
 @more:  dex
         bne @more
         rts
-bricks: .int16 5, 6
+bricks: int16 5, 6
 words:  .byte "the walls of the castle are thick and "
 .end
 
@@ -105,11 +105,11 @@ recurse:                        ; A levels deep
 small:  xreg    1, 0, 0, 2      ; a canvas of 320 x 180
         rts
 
-cold:   .int16 -5
-steps:  .int8 -1, 0, 127
-depth:  .int24 -100000
-debt:   .int64 -2
-stars:  .uint64 $FFFFFFFFFFFFFFFF
+cold:   int16  -5
+steps:  int8  -1, 0, 127
+depth:  int24  -100000
+debt:   int64  -2
+stars:  uint64  $FFFFFFFFFFFFFFFF
 bare:   .word $FFFB
 pair:   .word 1, 2
 

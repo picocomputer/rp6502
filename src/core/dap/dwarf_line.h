@@ -80,8 +80,9 @@ const char *dwarf_line_func_in(const dwarf_line_t *dl, uint16_t addr, int overla
  * locals are there only then. addr itself for anything else. */
 uint16_t dwarf_line_after_prologue(const dwarf_line_t *dl, uint16_t addr, int overlay);
 
-/* An ELF section that is a segment of RAM or of XRAM, for the memory map
- * view. One of each memory can have the same name and the same address. */
+/* An ELF section that is a segment of RAM or of XRAM, or one run of bytes or
+ * of room in it, for the memory map view. One of each memory can have the same
+ * name and the same address. */
 typedef struct
 {
     const char *name; /* owned by dl */
